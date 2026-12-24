@@ -6,6 +6,8 @@ namespace host.window
 @derive(Eq, Show)
 pub enum End {
     Quit
+    /// The installer of a new version goes on and starts it.
+    Replaced
     /// Ends and starts anew, and opens this address.
     Again { link: str }
     /// The system has nothing that can draw one.
@@ -54,6 +56,9 @@ fn has(kept: Kept, key: str) -> bool {
 fn Around.stays(a: Around, c: Client) -> bool { a.desk.tray && a.desk.can_hide && c.app.s.core.chose(app.desktop.TO_TRAY, false) }
 
 pub fn Around.close(mut a: Around, c: Client) { if a.stays(c) { a.hidden = true } else { a.ends = .Some(.Quit) } }
+
+/// Whoever quits has left the call, too. After a crash or an update it goes on.
+pub fn Kept.quit(mut k: Kept, how: End) { if !(how is .Replaced) { k.saved.retain { s => !s.key.starts_with("tab.") } } }
 
 fn Around.show(mut a: Around) {
     a.hidden = false
@@ -197,14 +202,18 @@ pub fn Around.called(mut a: Around, mut c: Client, move call: host.system.Call, 
 
 /// Icons are drawn once, large enough for a screen with small pixels.
 const ICON: u32 = 64
+/// The dock shows it this large.
+const DOCK: u32 = 256
 
 pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, now: i64) needs { host.system.Outside, System } {
     match move o {
         .Raise => a.show()
         .Quit => a.ends = .Some(.Quit)
         .Tray(t) => {
-            if host.system.Outside.tray(host.system.icon(t.call, t.mark, ICON), t.tip, t.items) is .Some(here) { a.desk.tray = here }
+            if host.system.Outside.tray(host.system.icon(t.icon, t.call, t.mark, ICON), t.tip, t.items) is .Some(here) { a.desk.tray = here }
             host.system.Outside.badge(app.desktop.badge(t.mark))
+            let was = match a.shown { .Some(old) => old.icon.clone(), .None => "" }
+            if was != t.icon { host.system.Outside.icon(host.system.icon(t.icon, .None, .None, DOCK)) }
             a.shown = .Some(move t)
         }
         .Flash => if !a.front { host.system.Outside.flash() }

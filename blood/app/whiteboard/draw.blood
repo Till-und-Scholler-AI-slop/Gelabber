@@ -1,0 +1,234 @@
+/// The board on the screen: the canvas with everything on it, the tools and the zoom over it.
+namespace app.whiteboard
+
+struct ToolRow { tool: Tool, key: str, icon: str, name: lang.Text }
+
+const TOOLS: [ToolRow; 6] = [
+    ToolRow { tool: .Move, key: "v", icon: "pointer", name: lang.whiteboard.MOVE }
+    ToolRow { tool: .Pen, key: "p", icon: "edit", name: lang.whiteboard.PEN }
+    ToolRow { tool: .Note, key: "n", icon: "note", name: lang.whiteboard.NOTE }
+    ToolRow { tool: .Rectangle, key: "r", icon: "rectangle", name: lang.whiteboard.RECTANGLE }
+    ToolRow { tool: .Arrow, key: "a", icon: "arrow", name: lang.whiteboard.ARROW }
+    ToolRow { tool: .Eraser, key: "e", icon: "eraser", name: lang.whiteboard.ERASER }
+]
+
+const SIZES: [(model.Drawing.Size, str, lang.Text); 3] = [(.Thin, "thin", lang.whiteboard.THIN), (.Medium, "medium", lang.whiteboard.MEDIUM), (.Thick, "thick", lang.whiteboard.THICK)]
+
+/// The end of the names of its looks.
+fn colour_name(c: model.Drawing.Colour) -> str { match c { .Text => "text", .Accent => "accent", .Red => "red", .Amber => "amber", .Green => "green", .Blue => "blue", .Violet => "violet" } }
+
+fn colour_said(c: model.Drawing.Colour) -> lang.Text {
+    match c { .Text => lang.whiteboard.TEXT, .Accent => lang.whiteboard.ACCENT, .Red => lang.whiteboard.RED, .Amber => lang.whiteboard.AMBER, .Green => lang.whiteboard.GREEN, .Blue => lang.whiteboard.BLUE, .Violet => lang.whiteboard.VIOLET }
+}
+
+/// The button in the header that empties the board.
+pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !manages(s, c) || s.all.is_empty() { return }
+    let key = view.key_of("board.clear")
+    let on = b.opens(.Press, key)
+    kit.button_on(mut b, kit.Button { label: c.t(lang.whiteboard.CLEAR), icon: "delete", words: !(c.shape is .Phone), tone: .Bare }, [on])
+    kit.ask(mut b, key, kit.Ask { title: c.t(lang.whiteboard.CLEAR_ASK), text: c.t(lang.whiteboard.CLEAR_TEXT), yes: c.t(lang.whiteboard.CLEAR) }, .Clear)
+}
+
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.phase is .Failed && s.all.is_empty() {
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "warning", c.t(lang.whiteboard.FAILED), c.t(lang.whiteboard.FAILED_TEXT))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, .Retry)
+        }
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "board-page", key: 1 })
+    canvas(s, c, mut b)
+    // Beside the tools the zoom has room only on a wide canvas.
+    let wide = s.w >= 980
+    b.enter(view.Node { kind: .Col, look: if wide { "board-corner" } else { "board-top" }, key: 3 })
+    zoom(s, c, mut b)
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "board-low", key: 2 })
+    tools(s, c, mut b)
+    b.leave()
+    b.leave()
+}
+
+fn canvas(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let on = b.on(.Pen, .Pen { text: "" })
+    let look = if s.hand is .Pan { "board-held" } else { match s.tool { .Move => "board", .Eraser => "board-rub", _ => "board-draw" } }
+    if barred(s, c) is .Some(_) && !(s.hand is .Pan) { look = "board" }
+    b.enter(view.Node { kind: .Canvas, look, key: 1, label: c.t(lang.whiteboard.TITLE), on: [on] })
+    b.enter(view.Node { kind: .Plane, look: "board-plane", key: 1, more: [.Lens { x: std.f64.round(s.lens.x).to_i32(), y: std.f64.round(s.lens.y).to_i32(), zoom: std.f64.round(s.lens.zoom * 1000.0).to_i32() }] })
+    let hide = hidden(s)
+    for x in s.all {
+        let id = x.d.id
+        if hide.contains(id.n) { continue }
+        let key = view.mix(id.n.cast_unsigned(), 3) | 1
+        if x.d.shape is .Note { .. } {
+            let d = now_of(s, id) ?? x.d.clone()
+            if s.hand is .Carry { id: held, to, .. } && held == id { d.shape = moved(d, to.x, to.y) }
+            note(s, c, key, d, mut b)
+        } else { b.memo(key, x.rev) { mut b => ink(key, x.d.shape, mut b) } }
+    }
+    for w in s.waits {
+        match w {
+            .New { key, shape } => fresh(c, view.key_of(key), shape, mut b)
+            .Back { drawings } => for d in drawings { fresh(c, view.mix(d.id.n.cast_unsigned(), 5) | 1, d.shape, mut b) }
+            _ => {}
+        }
+    }
+    match s.hand {
+        .Line { points } => ink(11, .Stroke { colour: s.colour, size: s.size, points: points.clone() }, mut b)
+        .Span { from, to } => if span(s, from, to) is .Some(shape) { ink(11, shape, mut b) }
+        _ => {}
+    }
+    if s.writing is .Some(w) { paper(c, w, mut b) }
+    b.leave()
+    for user in s.pointers.keys_view() {
+        let .Some(p) = s.pointers.lookup(user) else { continue }
+        let x = std.f64.round(s.lens.x + p.at.x.to_f64() * s.lens.zoom).to_i32()
+        let y = std.f64.round(s.lens.y + p.at.y.to_f64() * s.lens.zoom).to_i32()
+        let look = ["red", "amber", "green", "blue", "violet"][(user.n.cast_unsigned() % 5)]
+        b.enter(view.Node { kind: .Row, look: "board-other-$look", key: view.mix(user.n.cast_unsigned(), 9) | 1, flags: view.QUIET, more: [.Spot { x, y, name: "" }] })
+        kit.icon(mut b, "pointer", 20)
+        b.words(.Para, "board-name", c.person(user))
+        b.leave()
+    }
+    b.leave()
+    if s.all.is_empty() && s.waits.is_empty() && s.hand is .None && s.writing is .None {
+        b.enter(view.Node { kind: .Col, look: "board-hint", key: 9, flags: view.QUIET })
+        b.words(.Para, "board-hint-text", c.t(if s.phase is .Loading { lang.LOADING } else if barred(s, c) is .Some(_) { lang.whiteboard.EMPTY } else { lang.whiteboard.EMPTY_TEXT }))
+        b.leave()
+    }
+}
+
+fn ink(key: u64, shape: model.Drawing.Shape, mut b: view.Build<Msg>) {
+    let text = ""
+    for p in lines_of(shape) {
+        if !text.is_empty() { text.push(" ") }
+        std.text.push_i64(mut text, p.to_i64())
+    }
+    b.leaf(view.Node { kind: .Ink, look: "ink-${colour_name(colour_of(shape))}", key, w: width_of(shape).to_u32(), text: move text })
+}
+
+/// Something of this person that has no answer yet.
+fn fresh(c: app.base.Core, key: u64, shape: model.Drawing.Shape, mut b: view.Build<Msg>) {
+    if shape is .Note { colour, x, y, text } {
+        b.enter(view.Node { kind: .Row, look: "note", key, more: [.Spot { x, y, name: "" }] })
+        words(colour, text, mut b)
+        b.leave()
+    } else { ink(key, shape, mut b) }
+}
+
+fn words(colour: model.Drawing.Colour, text: str, mut b: view.Build<Msg>) {
+    b.leaf(view.Node { kind: .Col, look: "note-bar-${colour_name(colour)}", flags: view.QUIET })
+    b.words(.Para, "note-words", text)
+}
+
+/// Every note can be reached with the Tab key and is read out. One's own hears the arrow keys, Enter and Delete.
+fn note(s: State, c: app.base.Core, key: u64, d: model.Drawing, mut b: view.Build<Msg>) {
+    let .Note { colour, x, y, text } = d.shape else { return }
+    let on: Vec<view.On> = []
+    if own_note(s, c, d.id) is .Some(_) {
+        on.push(b.on(.Press, .Edit(d.id)))
+        on.push(b.on(.Key, .Key { id: d.id, key: "" }))
+    }
+    let look = if on.is_empty() || !(s.tool is .Move) { "note" } else if s.hand is .Carry { id, .. } && id == d.id { "note-held" } else { "note-mine" }
+    b.enter(view.Node { kind: .Button, look, key, label: lang.whiteboard.note_of(c.language, c.person(d.by), text), more: [.Spot { x, y, name: "${d.id.n}" }], on })
+    words(colour, text, mut b)
+    b.leave()
+}
+
+/// The note that is being written.
+fn paper(c: app.base.Core, w: Writing, mut b: view.Build<Msg>) {
+    let on = b.on(.Input, .Write { text: "" })
+    let away = b.on(.Cancel, .Cancel)
+    let n = kit.count(w.text.trim())
+    b.enter(view.Node { kind: .Row, look: "note-writing", key: 13, more: [.Spot { x: w.at.x, y: w.at.y, name: "" }], on: [away] })
+    b.leaf(view.Node { kind: .Col, look: "note-bar-${colour_name(w.colour)}", flags: view.QUIET })
+    b.enter(view.Node { kind: .Col, look: "note-sheet" })
+    b.leaf(view.Node { kind: .Area, look: "note-area", key: 1, flags: view.AUTOFOCUS | view.BREAKS | (if too_long(w) { view.INVALID } else { 0 }), text: w.text.clone(), label: c.t(lang.whiteboard.WRITE), hint: c.t(lang.whiteboard.WRITE), on: [on] })
+    if n * 5 >= model.STICKY_MOST * 4 { b.words(if too_long(w) { .Alert } else { .Para }, if too_long(w) { "note-over" } else { "note-count" }, "$n / ${model.STICKY_MOST}") }
+    b.leave()
+    b.leave()
+}
+
+fn zoom(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Row, look: "board-tools", key: 1 })
+    if !(c.shape is .Phone) {
+        kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.OUT), icon: "minus", tone: .Bare, words: false, keys: "−", flags: if s.lens.zoom <= LEAST { view.DISABLED } else { 0 } }, .Zoom { up: false })
+        kit.button(mut b, kit.Button { label: lang.whiteboard.percent(c.language, std.f64.round(s.lens.zoom * 100.0).to_i64()), tone: .Bare, look: "board-percent" }, .Whole)
+        kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.IN), icon: "plus", tone: .Bare, words: false, keys: "+", flags: if s.lens.zoom >= MOST { view.DISABLED } else { 0 } }, .Zoom { up: true })
+    }
+    kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.ALL), icon: "fit", tone: .Bare, words: false }, .Fit)
+    b.leave()
+}
+
+fn tools(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if barred(s, c) is .Some(why) {
+        b.enter(view.Node { kind: .Row, look: "board-note", key: 1 })
+        kit.icon(mut b, "lock", 16)
+        b.words(.Status, "board-why", c.why(why))
+        b.leave()
+        return
+    }
+    let phone = c.shape is .Phone
+    let full = is_full(s)
+    let draws = s.tool is .Pen | .Rectangle | .Arrow
+    if full {
+        b.enter(view.Node { kind: .Row, look: "board-note", key: 2 })
+        kit.icon(mut b, "warning", 16)
+        b.words(.Status, "board-why", c.t(lang.whiteboard.FULL))
+        b.leave()
+    }
+    if phone && !full && (draws || s.tool is .Note) {
+        b.enter(view.Node { kind: .Row, look: "board-tools", key: 3 })
+        colours(s, c, mut b)
+        b.leave()
+        if draws {
+            b.enter(view.Node { kind: .Row, look: "board-tools", key: 4 })
+            sizes(s, c, mut b)
+            b.leave()
+        }
+    }
+    b.enter(view.Node { kind: .Row, look: "board-tools", key: 5 })
+    for t in TOOLS {
+        let off = full && !(t.tool is .Move | .Eraser)
+        kit.button(mut b, kit.Button {
+            label: c.t(t.name), icon: t.icon.clone(), tone: .Bare, words: false, keys: std.text.upper(t.key)
+            why: if off { c.t(lang.whiteboard.FULL) } else if t.tool is .Note && s.tool is .Note { c.t(lang.whiteboard.NOTE_AGAIN) } else { "" }
+            flags: (if s.tool == t.tool { view.SELECTED } else { 0 }) | (if off { view.DISABLED } else { 0 }), look: "board-tool"
+        }, .Tool(t.tool))
+    }
+    if !phone && !full {
+        bar(mut b)
+        colours(s, c, mut b)
+        bar(mut b)
+        sizes(s, c, mut b)
+    }
+    bar(mut b)
+    kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.UNDO), icon: "undo", tone: .Bare, words: false, keys: c.key_name(c.combo("z", false)), flags: if can_undo(s) { 0 } else { view.DISABLED } }, .Undo)
+    b.leave()
+}
+
+fn bar(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "board-line", flags: view.QUIET }) }
+
+fn colours(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Group, look: "board-group", key: 21, label: c.t(lang.whiteboard.COLOUR) })
+    for x in model.DRAWING_COLOURS {
+        let on = b.on(.Press, .Colour(x))
+        b.enter(view.Node { kind: .Radio, look: "board-choice", label: c.t(colour_said(x)), flags: if s.colour == x { view.CHECKED } else { 0 }, on: [on] })
+        b.leaf(view.Node { kind: .Col, look: "board-dot-${colour_name(x)}", flags: view.QUIET })
+        b.leave()
+    }
+    b.leave()
+}
+
+fn sizes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Group, look: "board-group", key: 22, label: c.t(lang.whiteboard.SIZE) })
+    for (x, name, said) in SIZES {
+        let on = b.on(.Press, .Size(x))
+        b.enter(view.Node { kind: .Radio, look: "board-choice", label: c.t(said), flags: if s.size == x { view.CHECKED } else { 0 }, on: [on] })
+        b.leaf(view.Node { kind: .Col, look: "board-size-$name", flags: view.QUIET })
+        b.leave()
+    }
+    b.leave()
+}

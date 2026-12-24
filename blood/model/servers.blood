@@ -3,6 +3,12 @@ namespace model
 
 pub const SERVER_NAME_MOST: u64 = 100
 pub const ROOM_NAME_MOST: u64 = 100
+/// Of a channel's topic and of a forum's guidelines.
+pub const TOPIC_MOST: u64 = 1024
+pub const SERVER_ABOUT_MOST: u64 = 300
+pub const WELCOME_MOST: u64 = 2000
+/// Channels and categories that one server can have.
+pub const ROOMS_MOST: u64 = 1000
 
 @derive(Eq, Show, std.Json, sql.Row)
 pub struct Server {
@@ -10,6 +16,27 @@ pub struct Server {
     name: str
     owner: Id<User>
     picture: Option<Id<File>> = .None
+    /// One line for people who do not know the server yet.
+    about: str = ""
+    /// What members read at the top of the overview.
+    welcome: str = ""
+    /// `0xRRGGBB` in place of the accent of the theme.
+    accent: Option<u32> = .None
+    /// Only for people who are 18 or older.
+    adult: bool = false
+    /// The text channel that says who joined.
+    greet: Option<Id<Room>> = .None
+    banner: Option<Id<File>> = .None
+    rules: str = ""
+    /// When the rules last changed. Who accepts them names it, so that nobody accepts others than they read.
+    rules_ms: i64 = 0
+    /// New people ask, and a moderator lets them in.
+    asks: bool = false
+    /// What stands above their answer.
+    question: str = ""
+    must_answer: bool = false
+    /// None: it does not stand in the directory.
+    listing: Option<Listing> = .None
 }
 
 /// Every place where people write or talk: a channel of a server, a post in a forum, a direct
@@ -28,10 +55,25 @@ pub struct Room {
     seen_by: Option<Admits> = .None
     /// Who writes in a text channel or a forum, who speaks in a voice channel.
     used_by: Option<Admits> = .None
+    /// Of a forum it is the guidelines for its posts.
+    topic: str = ""
+    warning: Warning = .None
+    /// Until somebody renames it, everybody reads the name in their own language.
+    starter: Option<Starter> = .None
+    /// A forum where every post begins with a picture or another file.
+    gallery: bool = false
     /// People at once in a voice channel. Zero is no limit.
     most: i64 = 0
     quality: Call.Quality = Call.Quality.Standard
 }
+
+/// What people confirm before they see a channel for the first time. Each one includes those before it.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Warning { None, Spoiler, Adult }
+
+/// The rooms every new server begins with.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Starter { Texts, General, Voices, LivingRoom }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum RoomKind { Text, Voice, Forum, Post, Category, Direct, Group }
@@ -58,6 +100,38 @@ impl sql.FromVal for RoomKind {
     }
 }
 
+priv const WARNINGS: [(str, Warning); 3] = [("", .None), ("spoiler", .Spoiler), ("adult", .Adult)]
+priv const STARTERS: [(str, Starter); 4] = [("texts", .Texts), ("general", .General), ("voices", .Voices), ("living-room", .LivingRoom)]
+
+impl sql.Param for Warning {
+    fn write_sql(x: Warning, mut b: sql.QueryBuilder) { for (word, y) in WARNINGS { if x == y { b.push_val(.Text(word.clone())) } } }
+}
+
+impl sql.FromVal for Warning {
+    fn from_val(v: sql.Val) -> Warning fails { sql.Error } {
+        let got: str = sql.FromVal.from_val(v)?
+        for (word, x) in WARNINGS { if word == got { return x } }
+        fail .Decode
+    }
+}
+
+impl sql.ToVal for Starter {
+    fn to_val(v: Starter) -> sql.Val fails { sql.Error } {
+        for (word, x) in STARTERS { if x == v { return .Text(word.clone()) } }
+        fail .Usage
+    }
+}
+
+impl sql.FromVal for Starter {
+    fn from_val(v: sql.Val) -> Starter fails { sql.Error } {
+        let got: str = sql.FromVal.from_val(v)?
+        for (word, x) in STARTERS { if word == got { return x } }
+        fail .Decode
+    }
+}
+
+pub fn Warning.covers(confirmed: Warning, asked: Warning) -> bool { asked == .None || confirmed == asked || confirmed == .Adult }
+
 /// The name as it is stored. Text channels and forums are written small and with single dashes.
 pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
     let out = name.trim()
@@ -74,12 +148,56 @@ pub fn Room.clean_name(kind: RoomKind, name: str) -> str fails { Refusal } {
 /// `key` is made up by the client. The same command sent twice then acts once.
 @derive(Eq, Show, std.Json)
 pub enum Server.Command {
-    /// The first rooms are named in this language.
-    Create { key: str, name: str, language: Language = .German }
+    /// Without a layout it gets the rooms of `Layout.usual`.
+    Create { key: str, name: str, layout: Option<Layout> = .None }
+    Change { server: Id<Server>, changes: Vec<Server.Change> }
+    /// To another member. Only they can give it back.
+    Transfer { server: Id<Server>, to: Id<User> }
+    /// With everything in it, for good.
+    Delete { server: Id<Server> }
     /// Members leave, the owner hands the server over or deletes it.
     Leave { server: Id<Server> }
-    AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>> }
+    /// The last one of its category. A list that `changes` does not set is the one of the category.
+    AddRoom { key: str, server: Id<Server>, kind: RoomKind, name: str, parent: Option<Id<Room>>, gallery: bool = false, changes: Vec<Room.Change> = [] }
+    ChangeRoom { room: Id<Room>, changes: Vec<Room.Change> }
+    /// In front of another channel of `parent`, or behind all of them. A category stays outside of others.
+    MoveRoom { room: Id<Room>, parent: Option<Id<Room>>, before: Option<Id<Room>> }
+    /// With everything that was written in it. The channels of a category stay.
+    DeleteRoom { room: Id<Room> }
+    /// `rules_ms` says which rules they read.
+    AcceptRules { server: Id<Server>, rules_ms: i64 }
+    /// Everybody but the owner accepts the rules once more.
+    AskRulesAgain { server: Id<Server> }
+    /// The person saw the warning of a channel, or without one that the server is for adults.
+    Confirm { server: Id<Server>, room: Option<Id<Room>>, warning: Warning }
 }
+
+/// One field each, so that two people who change different ones do not undo each other.
+@derive(Eq, Show, std.Json)
+pub enum Server.Change {
+    Name(str)
+    About(str)
+    Welcome(str)
+    /// None is the accent of the theme.
+    Accent(Option<u32>)
+    Adult(bool)
+    Greet(Option<Id<Room>>)
+    Rules(str)
+    /// Members accept the rules before they take part.
+    MustAccept(bool)
+    /// Only the owner changes this and the rest.
+    Asks(bool)
+    Question { text: str, must_answer: bool }
+    /// None takes it out of the directory.
+    Listing(Option<Listing>)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Room.Change { Name(str), Topic(str), Warning(Warning), SeenBy(Option<Admits>), UsedBy(Option<Admits>) }
+
+/// What a person confirmed: a channel's warning, or without a channel that they may be on a server for adults.
+@derive(Eq, Show, std.Json)
+pub struct Confirmed { server: Id<Server>, room: Option<Id<Room>>, warning: Warning }
 
 @derive(Eq, Show, std.Json)
 pub enum Server.Reply { Created(Id<Server>), Added(Id<Room>) }
@@ -101,8 +219,22 @@ pub enum Server.Event {
     Gone { server: Id<Server>, user: Id<User> }
     /// All holds this person may know of, in place of the earlier ones.
     Holds { server: Id<Server>, holds: Vec<Hold> }
+    /// On another device of this person.
+    Confirmed(Confirmed)
+    /// An operator blocked it, or lifted the block.
+    Blocked { server: Id<Server>, bar: Option<Bar> }
 }
+
+@derive(Eq, Show, std.Json)
+pub struct Server.Blocked { server: Id<Server>, bar: Bar }
 
 /// The people themselves are in `Account.Start`.
 @derive(Eq, Show, std.Json)
-pub struct Server.Start { servers: Vec<Server>, rooms: Vec<Room>, boards: Vec<Board> = [], members: Vec<Server.Members> = [] }
+pub struct Server.Start {
+    servers: Vec<Server>
+    rooms: Vec<Room>
+    boards: Vec<Board> = []
+    members: Vec<Server.Members> = []
+    confirmed: Vec<Confirmed> = []
+    blocked: Vec<Server.Blocked> = []
+}

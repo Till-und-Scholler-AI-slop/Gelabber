@@ -76,6 +76,18 @@ pub fn Moment.date(m: Moment, l: model.Language) -> str {
     match l { .German => "${m.day}. ${MONTHS_DE[mo]} ${m.year}", .English => "${m.day} ${MONTHS_EN[mo]} ${m.year}" }
 }
 
+/// `2026-12-23` in words, and nothing for what is no day.
+pub fn day_words(l: model.Language, day: str) -> Option<str> {
+    let parts = day.split("-")
+    if parts.len() != 3 { return .None }
+    let y = std.num.parse_i64(parts[0]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let m = std.num.parse_i64(parts[1]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let d = std.num.parse_i64(parts[2]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let mo = (m - 1).to_u64()
+    .Some(match l { .German => "$d. ${MONTHS_DE[mo]} $y", .English => "$d ${MONTHS_EN[mo]} $y" })
+}
+
 /// The day, with its year only when it is not this one.
 pub fn Moment.short_date(m: Moment, l: model.Language, today: Moment) -> str {
     if m.year != today.year { return m.date(l) }

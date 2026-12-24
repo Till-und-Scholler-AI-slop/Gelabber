@@ -14,7 +14,7 @@ priv fn fine(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Profile.Comm
 
 priv fn named(name: str) -> model.Profile.Command { .Save { name: name.clone(), wear: model.Wear {}, profile: model.Profile {} } }
 
-priv fn card_for(mut s: srv.live.Stage, viewer: srv.live.Actor, user: srv.live.Actor, server: Option<model.Id<model.Server>> = .None) -> Option<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn card_for(mut s: srv.live.Stage, viewer: srv.live.Actor, user: srv.live.Actor, server: Option<model.Id<model.Server>> = .None) -> Option<model.Profile.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if tried(mut s, viewer, .Card { user: user.user, server })? is .Ok(.Yes(.Profile(.Card(c)))) { .Some(c.clone()) } else { .None }
 }
 
@@ -218,7 +218,7 @@ test "ACC-154 ACC-162 a card is there for people near, and a small one for those
         s.world.put_ask(eva.user, till.user, 0)?
         assert card_for(mut s, till, eva)? is .Some(_)
         s.world.put_manners(rafi.user, srv.live.Manners { let_in: model.LetIn { card_for_friends: true } })?
-        assert card_for(mut s, till, rafi)? == .Some(model.Card { user: model.User { id: rafi.user, name: "rafi", username: "rafi" }, profile: .None })
+        assert card_for(mut s, till, rafi)? == .Some(model.Profile.Card { user: model.User { id: rafi.user, name: "rafi", username: "rafi" }, profile: .None })
         s.world.put_friends(till.user, rafi.user, 0)?
         assert card_for(mut s, till, rafi)? is .Some(c) && c.profile is .Some(_)
         s.world.drop_friends(till.user, rafi.user)?

@@ -1,0 +1,66 @@
+/// Which addresses the server asks. A stranger writes them, so they must never lead into the
+/// operator's own network. Whether the numbers behind a name are public is checked by whoever
+/// connects, because only there it cannot change any more.
+namespace cards
+
+/// Names that only mean something inside a house or company.
+priv const LOCAL: [str; 9] = [".localhost", ".local", ".internal", ".lan", ".home", ".home.arpa", ".intranet", ".corp", ".private"]
+
+/// The address if the server may ask it. `closed` are hosts the operator excluded, with everything below them.
+pub fn allowed(raw: str, closed: Vec<str>) -> Option<std.url.Url> {
+    let read: Option<std.url.Url> = try std.url.parse(raw)
+    let .Some(u) = read else { return .None }
+    if u.scheme != "https" && u.scheme != "http" { return .None }
+    if !u.userinfo.is_empty() { return .None }
+    if u.port is .Some(p) && p != 80 && p != 443 { return .None }
+    let host = host_of(u)
+    if host.is_empty() { return .None }
+    let is_number = host.starts_with("[") || is_v4(host)
+    if !is_number && !host.contains(".") { return .None }
+    for end in LOCAL { if host.ends_with(end) { return .None } }
+    for c in closed { if host == c || host.ends_with(".$c") { return .None } }
+    .Some(u)
+}
+
+/// The host in the form in which two of them can be compared.
+pub fn host_of(u: std.url.Url) -> str { if u.host.ends_with(".") { u.host[0..u.host.len() - 1].clone() } else { u.host.clone() } }
+
+priv fn is_v4(host: str) -> bool {
+    for k in 0..host.len() { if host.byte(k) != '.' && !(host.byte(k) >= '0' && host.byte(k) <= '9') { return false } }
+    true
+}
+
+/// The video behind a YouTube link: watch, short, live, embedded, or `youtu.be`.
+pub fn youtube_video(u: std.url.Url) -> Option<str> {
+    let host = host_of(u)
+    if host.starts_with("www.") { host = host[4..].clone() }
+    let steps = u.path.split("/")
+    let id = if host == "youtu.be" { step(steps, 1) } else if host == "youtube.com" || host == "m.youtube.com" || host == "music.youtube.com" || host == "youtube-nocookie.com" {
+        match step(steps, 1) {
+            "watch" => std.url.query_param(u.query ?? "", "v") ?? ""
+            "shorts" | "live" | "embed" => step(steps, 2)
+            _ => ""
+        }
+    } else { "" }
+    if id.len() != 11 { return .None }
+    for k in 0..id.len() {
+        let c = id.byte(k)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None }
+    }
+    .Some(id)
+}
+
+priv fn step(steps: Vec<str>, i: u64) -> str { steps.get_cloned(i) ?? "" }
+
+/// The last part of the path, for a link to a file.
+pub fn file_name(u: std.url.Url) -> str {
+    let steps = u.path.split("/")
+    for i in 0..steps.len() {
+        let s = steps[steps.len() - 1 - i].clone()
+        if s.is_empty() { continue }
+        let out = ""
+        std.enc.push_percent_decode_lossy(mut out, s)
+        return tidy(out, TITLE_MOST)
+    }
+    ""
+}

@@ -129,8 +129,10 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
     let mine = if tallies.is_empty() { [] } else { sql"SELECT message, emoji FROM reactions WHERE user = $reader AND room = $room AND message >= $first AND message <= $last".query_as<Mine>()? }
     let pins = sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()?
     let polls = polls_between(room, first, last)?
+    let cards = srv.links.between(room, first, last)?
     let next: u64 = 0
     let tally: u64 = 0
+    let card: u64 = 0
     for r in rows {
         let own: Vec<model.File> = []
         while next < files.len() && files[next].0 == r.id {
@@ -145,6 +147,10 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
             m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: mine.any({ x => x.message == t.message && x.emoji == t.emoji }), first: names(room, t.message, t.emoji, model.REACTION_NAMES)? })
         }
         for p in polls { if p.message == r.id { m.poll = .Some(poll_from(p, .Some(reader))?) } }
+        while card < cards.len() && cards[card].0.n <= r.id.n {
+            if cards[card].0 == r.id { m.cards.push(cards[card].1.clone()) }
+            card += 1
+        }
         for p in pins { if p.message == r.id { m.pinned_ms = .Some(p.at_ms) } }
         if r.answers is .Some(id) {
             m.answers = .Some(match row_at(id)? {

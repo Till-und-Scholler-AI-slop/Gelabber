@@ -1,0 +1,92 @@
+/// The large view of a picture, over everything else.
+namespace app.files
+
+/// Dialogs of this subject.
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.edit is .Some(e) { draw_edit(e, c, mut b) }
+    b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_layers(s.gifs, c, mut b) }
+    if s.viewer is .Some(v) { viewer(s, c, v, mut b) }
+}
+
+fn tool(mut b: view.Build<Msg>, label: str, icon: str, off: bool, keys: str, move msg: Msg) {
+    let on = b.on(.Press, move msg)
+    b.enter(view.Node { kind: .Button, look: "files-tool", label: label.clone(), flags: if off { view.DISABLED } else { 0 }, more: kit.extras("", keys, ""), on: [on] })
+    kit.icon(mut b, icon, 20)
+    b.leave()
+}
+
+fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
+    let f = v.all[v.at].file.clone()
+    let phone = c.shape is .Phone
+    let many = v.all.len() > 1
+    let dismiss = b.on(.Dismiss, Msg.Close)
+    b.enter(view.Node { kind: .Dialog, look: "files-viewer", key: 6, label: picture_words(c, f), on: [dismiss] })
+    b.el(.Row, "files-head") { mut b =>
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "files-title", if many { "${f.name} · ${v.at + 1}/${v.all.len()}" } else { f.name.clone() })
+            if v.all[v.at].by is .Some(by) { b.words(.Para, "files-by", "${c.person(by.author)} · ${lang.Moment.at(by.made_ms, c.zone_min).full(c.language)}") }
+        }
+        if !phone {
+            tool(mut b, c.t(lang.files.SMALLER), "minus", v.zoom == ZOOMS[0], "−", Msg.Zoom(-1))
+            b.words(.Status, "files-zoom", "${v.zoom} %")
+            tool(mut b, c.t(lang.files.LARGER), "plus", v.zoom == ZOOMS[ZOOMS.len() - 1], "+", Msg.Zoom(1))
+        }
+        actions(c, v, f, mut b)
+        tool(mut b, c.t(lang.CLOSE), "close", false, "Esc", Msg.Close)
+    }
+    b.el(.Row, "files-stage") { mut b =>
+        if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "back", v.at == 0, "←", Msg.Step(-1)) }
+        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else { large(c, v, f, many, mut b) }
+        if many && !phone { tool(mut b, c.t(lang.files.AFTER), "next", v.at + 1 == v.all.len(), "→", Msg.Step(1)) }
+    }
+    if !f.alt.is_empty() { b.words(.Para, "files-caption", f.alt) }
+    b.leave()
+}
+
+/// The room for the picture: the window without the bar, and without the arrows beside it.
+fn large(c: app.base.Core, v: Viewer, f: model.File, many: bool, mut b: view.Build<Msg>) {
+    let twice = b.on(.Twice, Msg.Whole)
+    let on: Vec<view.On> = [twice]
+    if many && v.zoom == 100 {
+        let next = b.on(.SwipeLeft, Msg.Step(1))
+        let last = b.on(.SwipeRight, Msg.Step(-1))
+        on.push(next)
+        on.push(last)
+    }
+    b.enter(view.Node { kind: .Section, look: "files-large", key: view.mix(key_of(f), v.zoom.to_u64()) | 1, label: picture_words(c, f), on: move on })
+    if v.zoom == 100 { b.leaf(view.Node { kind: .Image, look: "files-whole", href: address(f, 9), flags: view.QUIET }) } else {
+        let (w, h) = fit(f, 960, 640)
+        b.leaf(view.Node { kind: .Image, look: "files-zoomed", href: address(f, 9), w: w * v.zoom / 100, h: h * v.zoom / 100, flags: view.QUIET })
+    }
+    b.leave()
+}
+
+/// What can be done with the picture. The own program has no way yet to give a picture to another one.
+fn actions(c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
+    let key: u64 = 0xF11E5
+    b.enter(view.Node { kind: .Link, look: "files-tool", href: address(f, 9), label: c.t(lang.files.SAVE_AS), more: kit.extras("", "", "") })
+    kit.icon(mut b, "download", 20)
+    b.leave()
+    let open = b.opens(.Press, key)
+    b.enter(view.Node { kind: .Button, look: "files-tool", label: c.t(lang.files.MORE), flags: if b.is_open(key) { view.EXPANDED } else { 0 }, on: [open] })
+    kit.icon(mut b, "more", 20)
+    b.leave()
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: c.t(lang.files.MORE) }) { mut b =>
+        if c.browser { kit.menu_item(mut b, "copy", c.t(lang.files.COPY_PICTURE), false, Msg.CopyPicture) }
+        kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink)
+        if c.browser && c.coarse { kit.menu_item(mut b, "send", c.t(lang.files.SHARE), false, Msg.Share) }
+        if v.all[v.at].by is .Some(by) { kit.menu_item(mut b, "next", c.t(lang.messages.TO_MESSAGE), false, Msg.Seek(by.message)) }
+        if v.all[v.at].by is .Some(by) && by.author == c.me { kit.menu_item(mut b, "edit", c.t(lang.files.WORDS), false, Msg.EditSent(f.clone())) }
+    }
+}
+
+/// The keys of the large view.
+pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
+    let out: Vec<app.base.Short<Msg>> = []
+    for x in app.gifs.shortcuts(c) { out.push(app.base.Short<Msg> { key: x.key.clone(), what: x.what.clone(), msg: .Gifs(x.msg.clone()) }) }
+    if s.viewer is .None || s.edit is .Some(_) { return out }
+    for (key, what, msg) in [("ArrowLeft", lang.files.BEFORE, Msg.Step(-1)), ("ArrowRight", lang.files.AFTER, Msg.Step(1)), ("+", lang.files.LARGER, Msg.Zoom(1)), ("-", lang.files.SMALLER, Msg.Zoom(-1)), ("0", lang.files.WHOLE, Msg.Zoom(-9))] {
+        out.push(app.base.Short<Msg> { key: app.base.Key { key: key.clone() }, what: c.t(what), msg: msg.clone(), anywhere: true })
+    }
+    out
+}

@@ -41,7 +41,7 @@ priv fn list(s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Talk> { start(
 
 test "friends open an ordinary conversation, and the other one notices nothing before the first message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         befriend(mut s, till, eva)?
         let _ = s.heard(eva)?
@@ -61,7 +61,7 @@ test "friends open an ordinary conversation, and the other one notices nothing b
 
 test "strangers are refused, people of one server send a request, and nobody writes to a blocker" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         assert refused(mut s, till, .Open { user: eva.user }) == .Some(.Denied(.NotTaken))
         assert refused(mut s, till, .Open { user: till.user }) == .Some(.Denied(.Oneself))
@@ -82,7 +82,7 @@ test "strangers are refused, people of one server send a request, and nobody wri
 
 test "a request takes three plain messages, counts them, and a yes makes it an ordinary conversation" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let room = opened(mut s, till, .Open { user: rafi.user })?
         assert list(s, till)[0].request == .FromMe { sent: 0 } && list(s, rafi).is_empty()
@@ -101,7 +101,7 @@ test "a request takes three plain messages, counts them, and a yes makes it an o
 
 test "a declined request is gone for one side, and the other does not learn it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let room = opened(mut s, till, .Open { user: rafi.user })?
         write(mut s, till, room)?
@@ -122,7 +122,7 @@ test "a declined request is gone for one side, and the other does not learn it" 
 
 test "a conversation is pinned and closed for one side only, and comes back with the next message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         befriend(mut s, till, eva)?
         let room = opened(mut s, till, .Open { user: eva.user })?
@@ -142,7 +142,7 @@ test "a conversation is pinned and closed for one side only, and comes back with
 
 test "MSG-178 a group takes three to ten friends who do not block each other, and names who does not fit" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         befriend(mut s, till, rafi)?
         assert refused(mut s, till, .Group { key: "a", people: [rafi.user], name: "" }) == .Some(.Bad { field: .People, why: .Short })
@@ -181,7 +181,7 @@ test "MSG-178 a group takes three to ten friends who do not block each other, an
 
 test "everybody in a group renames it, adds friends and leaves, and it goes with the last one" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         let jo: model.Id<model.User> = s.world.new_id()
         s.world.act<()>(.None) { mut w =>
@@ -211,7 +211,7 @@ test "everybody in a group renames it, adds friends and leaves, and it goes with
 
 test "MSG-173 a deleted account takes its unanswered requests with it, and the others keep what was said" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         befriend(mut s, till, eva)?
         befriend(mut s, till, rafi)?

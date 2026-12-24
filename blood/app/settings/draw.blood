@@ -44,6 +44,13 @@ fn appearance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     let motion: u64 = match c.kept(MOTION) { .Some("still") => 1, .Some("full") => 2, _ => 0 }
     pick(c, mut b, Pick { title: lang.settings.MOTION, of: [lang.settings.SYSTEM, lang.settings.STILL, lang.settings.FULL], at: motion, key: MOTION }) { i => Msg.Motion(i) }
+    kit.group(mut b, kit.Group { title: c.t(lang.settings.ICON), text: c.t(if c.browser { lang.settings.ICON_WEB } else { lang.settings.ICON_DESK }), here: true, saved: c.is_done(ICON), mark: ICON }) { mut b =>
+        let at: u64 = 0
+        for i in 0..kit.LOGOS.len() { if kit.LOGOS[i].0 == c.dress.icon { at = i } }
+        b.el(.Row, "choices") { mut b => kit.icon(mut b, "logo-${c.dress.icon}", 48) }
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.settings.AMBER) }, kit.Choice { label: c.t(lang.settings.LIGHT) }, kit.Choice { label: c.t(lang.settings.DARK) }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.settings.ICON), of: move of, at: .Some(at), shown: false }) { i => Msg.Icon(i) }
+    }
 }
 
 fn language(c: app.base.Core, mut b: view.Build<Msg>) {

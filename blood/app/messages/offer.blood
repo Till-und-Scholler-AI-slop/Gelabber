@@ -216,44 +216,44 @@ fn said(c: app.base.Core, o: Offered) -> str {
 fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(o) = offer(s, c) else { return }
     let on = b.on(.Dismiss, Msg.Hush)
-    b.enter(view.Node { kind: .Menu, look: "typing-list", key: 0x0ffe5, label: o.label.clone(), flags: view.ASIDE, on: [on] })
+    b.enter(view.Node { kind: .Menu, look: "suggestions", key: 0x0ffe5, label: o.label.clone(), flags: view.ASIDE, on: [on] })
     for i in 0..o.rows.len() {
         let press = b.on(.Press, Msg.Take(i))
         let here = i == std.num.min(s.row, o.rows.len() - 1)
-        b.enter(view.Node { kind: .Button, look: if here { "typing-here" } else { "typing-row" }, key: i + 1, label: said(c, o.rows[i]), flags: if here { view.SELECTED } else { 0 }, on: [press] })
+        b.enter(view.Node { kind: .Button, look: if here { "suggestion-here" } else { "suggestion" }, key: i + 1, label: said(c, o.rows[i]), flags: if here { view.SELECTED } else { 0 }, on: [press] })
         let row = o.rows[i].clone()
         match row {
             .Person(id) => {
                 kit.avatar(mut b, c.person(id), id.n, 24)
-                b.words(.Para, "typing-name", c.person(id))
-                if c.people.get_view(id) is .Some(u) { b.words(.Para, "typing-more", "@${u.username}") }
+                b.words(.Para, "suggestion-name", c.person(id))
+                if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", "@${u.username}") }
             }
             .Role(id) => {
                 kit.icon(mut b, "shield", 16)
-                b.words(.Para, "typing-name", mark.Names.role(c, id))
-                b.words(.Para, "typing-more", lang.messages.holders(c.language, holders(c, id)))
+                b.words(.Para, "suggestion-name", mark.Names.role(c, id))
+                b.words(.Para, "suggestion-more", lang.messages.holders(c.language, holders(c, id)))
             }
             .Crowd { here } => {
                 kit.icon(mut b, "people", 16)
-                b.words(.Para, "typing-name", if here { "@here" } else { "@everyone" })
-                b.words(.Para, "typing-more", c.t(if here { lang.messages.HERE_ABOUT } else { lang.messages.EVERYONE_ABOUT }))
+                b.words(.Para, "suggestion-name", if here { "@here" } else { "@everyone" })
+                b.words(.Para, "suggestion-more", c.t(if here { lang.messages.HERE_ABOUT } else { lang.messages.EVERYONE_ABOUT }))
             }
             .Time => {
                 kit.icon(mut b, "clock", 16)
-                b.words(.Para, "typing-name", c.t(lang.messages.TIME_OFFER))
+                b.words(.Para, "suggestion-name", c.t(lang.messages.TIME_OFFER))
             }
             .Room(id) => {
                 let voice = match c.room_at(id) { .Some(r) => r.kind is .Voice, .None => false }
                 kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
-                b.words(.Para, "typing-name", match c.room_at(id) { .Some(r) => r.name.clone(), .None => "" })
+                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => r.name.clone(), .None => "" })
             }
             .Emoji { emoji, name } => {
                 app.text.emoji(mut b, emoji)
-                b.words(.Para, "typing-name", ":${mark.short_name(name)}:")
+                b.words(.Para, "suggestion-name", ":${mark.short_name(name)}:")
             }
             .Command(x) => {
-                b.words(.Para, "typing-name", "/${x.name()}")
-                b.words(.Para, "typing-more", c.t(x.about()))
+                b.words(.Para, "suggestion-name", "/${x.name()}")
+                b.words(.Para, "suggestion-more", c.t(x.about()))
             }
         }
         b.leave()

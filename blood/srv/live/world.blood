@@ -6,17 +6,17 @@ pub struct Settings {
     public: str = "http://localhost:8080"
     /// The folder of the uploads.
     files: str = "files"
+    /// The key of the GIF service; without one there is no GIF search. It never leaves the server.
+    gif_key: str = ""
     /// The folder of the operator's own legal texts.
     legal: str = "legal"
     /// The files of the web client contain the demo of the first page.
     demo: bool = false
-    upload_most: u64 = 26_214_400
-    /// What one person may upload in a day and how often in an hour. Zero is no limit.
-    upload_day_most: u64 = 1_073_741_824
-    uploads_an_hour: u64 = 60
     /// A sign-in ends after this long without use.
     idle_ms: i64 = 1_209_600_000
     log: Level = .Info
+    /// People find servers in a public list.
+    directory: bool = false
     /// The addresses of the accounts that may use the operator area, written small.
     operators: Vec<str> = []
     /// None: this server sends no mail.
@@ -50,6 +50,8 @@ pub enum Audience {
     /// Those in the room who may read all of `of`, and of them those who may not read `not`.
     Readers { room: model.Id<model.Room>, of: Vec<Written>, not: Option<Written> }
     Server(model.Id<model.Server>)
+    /// Members who have the whiteboard of the server open.
+    Watchers(model.Id<model.Server>)
     /// Members who hold one of these rights.
     Holders { server: model.Id<model.Server>, any: model.Flags }
     /// This person, their friends, and everybody who shares a server with them.
@@ -60,6 +62,9 @@ pub enum Audience {
     Rest(model.Id<model.User>)
     Everyone
 }
+
+/// Everybody who may read this message.
+pub fn readers_of(room: model.Id<model.Room>, message: model.Id<model.Message>) -> Audience { .Readers { room, of: [Written { room, made_ms: message.made_ms() }], not: .None } }
 
 /// A message as far as the right to read it goes.
 @derive(Eq, Show)
@@ -104,6 +109,8 @@ pub struct World {
     /// This run of a command follows one that waited for a job.
     priv again: bool
     priv limits: Limits
+    /// Kinds of work for the threads of which there is none right now.
+    priv resting: Set<str>
     /// The connection whose command runs.
     priv asking: Option<u64>
     /// Mails that a thread sends right now.
@@ -129,7 +136,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
-        limits: Limits { salt: secret() }, asking: .None, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        limits: Limits { salt: secret() }, asking: .None, resting: Set.new(), mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
         last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?
@@ -158,6 +165,14 @@ pub fn World.told_at(w: World, i: u64) -> Option<(Audience, model.Event)> {
 
 /// The result of the job this command or request waited for, once.
 pub fn World.job_done(mut w: World) -> Option<jobs.Done> { std.mem.replace(mut w.done, .None) }
+
+/// There may be work of this kind for the threads.
+pub fn World.wake(mut w: World, work: str) { let _ = w.resting.remove(work) }
+
+/// There was none. The loop turns all the time, and a look into the database each time would be a waste.
+pub fn World.rest(mut w: World, work: str) { let _ = w.resting.insert(work.clone()) }
+
+pub fn World.is_awake(w: World, work: str) -> bool { !w.resting.contains(work) }
 
 /// Whether an answer from another server is there. A command that needs two jobs sees by this that the
 /// first one is behind it.

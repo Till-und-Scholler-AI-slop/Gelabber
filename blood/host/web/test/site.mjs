@@ -12,7 +12,7 @@ const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
 // What the server sends too: nothing inline, nothing from elsewhere.
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; base-uri 'none'; form-action 'self'"
 
 export const launch = name => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio'] : [] })
 
@@ -30,7 +30,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   page.setDefaultTimeout(8000)
   await page.route('**/*', async route => {
     const { pathname } = new URL(route.request().url())
-    if (pathname.startsWith('/api/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
+    if (/^\/api\/(files|gifs)\//.test(pathname)) return route.fulfill({ contentType: 'image/svg+xml', body: await readFile(new URL('see.svg', HERE)) })
     const file = !extname(pathname) ? 'web/index.html' : pathname === '/demo.html' || pathname === '/demo.js' ? null : pathname === '/demo.wasm' ? 'demo.wasm' : `web${pathname}`
     try {
       const body = await readFile(file ? new URL(file, OUT) : new URL(`.${pathname}`, HERE))
@@ -65,7 +65,7 @@ export async function serve(page) {
   })
   const answer = async route => {
     const r = route.request(), url = new URL(r.url()), path = url.pathname + url.search
-    if (r.method() === 'GET' && path.startsWith('/api/files/')) return route.fallback()
+    if (r.method() === 'GET' && /^\/api\/(files|gifs)\//.test(path)) return route.fallback()
     const [{ Http }] = pass(ask(path.startsWith('/api/files?') ? { Upload: { tag: '', file: '', path } } : { Http: { tag: '', method: r.method(), path, body: r.postData() ?? '' } }))
     await route.fulfill({ status: Http.status, contentType: 'application/json', body: Http.body })
   }
@@ -84,6 +84,7 @@ export async function scene(page, name, coarse = false) {
     if (kind === 'Type') await control(page, s.into).fill(s.text)
     if (kind === 'Pick') await page.getByLabel(s.with, { exact: true }).setInputFiles({ name: s.name, mimeType: s.name.endsWith('.png') ? 'image/png' : 'text/plain', buffer: Buffer.alloc(48_200) })
     if (step === 'Up') await page.getByRole('feed').first().evaluate(el => { el.scrollTop -= 2000 })
+    if (kind === 'Context') await page.getByRole('button', { name: s.on, exact: true }).first().click({ button: 'right' })
     if (kind === 'Menu') await page.locator('article', { hasText: s.on }).last().click({ button: 'right', position: { x: 200, y: 12 } })
   }
 }

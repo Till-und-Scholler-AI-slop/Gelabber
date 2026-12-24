@@ -11,7 +11,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Message.Comma
 }
 
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([srv.post.tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
     s.world.set(.MessagesPerMinute, "1000")?
     s
 }
@@ -174,5 +174,28 @@ test "without the right to read the history a room begins when the person joined
         assert (try page(mut s, eva, .Around(old.id))) is .Err(.Missing)
         assert (try ask(mut s, eva, .Delete { id: old.id })) == .Err(.Missing)
         assert page(mut s, till, .Newest)?.texts == ["Before", "After"]
+    }
+}
+
+test "links get cards only from people who may show them, and the author or a moderator takes them off" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let garden = model.Card { url: "https://garden.example/", kind: .Page, title: "Garden" }
+        let _ = sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES(1, 'https://garden.example/', ${std.json.encode(garden)}, 9000000000000, 9000000000000, 9000000000000)".exec()?
+        let mine = post(mut s, till, "k1", "https://garden.example/")?
+        assert mine.cards == [garden.clone()]
+        let copy = ask(mut s, till, .Forward { key: "k2", id: mine.id, room: s.text })?
+        assert copy is .Yes(.Message(.Sent { message, .. })) && message.cards == [garden.clone()]
+        assert ask(mut s, rafi, .Read { room: s.text, part: .Newest })? is .Yes(.Message(.Page { messages, .. })) && messages[0].cards == [garden.clone()]
+        let his = post(mut s, rafi, "k3", "https://garden.example/")?
+        let (server, room) = (s.server, s.text)
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .SendMessages, .ReadHistory]) })? }?
+        assert post(mut s, rafi, "k4", "https://garden.example/")?.cards.is_empty()
+        let _ = s.heard(rafi)?
+        assert (try ask(mut s, rafi, .DropCards { id: mine.id })) == .Err(.Denied(.Lacks(.ManageMessages)))
+        assert ask(mut s, till, .DropCards { id: his.id })? == .Yes(.Done)
+        assert s.heard(rafi)? == [.Message(.Cards { room, id: his.id, cards: [] })]
     }
 }

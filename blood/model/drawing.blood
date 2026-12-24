@@ -1,0 +1,99 @@
+/// The whiteboard of a server: one surface that all its members draw on.
+namespace model
+
+pub const DRAWINGS_MOST: i64 = 5000
+/// Points of one stroke.
+pub const STROKE_MOST: u64 = 1000
+pub const STICKY_MOST: u64 = 500
+/// How wide a note is drawn. Its height follows from its text.
+pub const NOTE_WIDE: i32 = 200
+/// The largest distance from the middle, to each side.
+pub const EDGE: i32 = 100_000
+/// What one command erases or brings back.
+pub const ERASE_MOST: u64 = 200
+/// How long something erased can come back.
+pub const ERASED_KEPT_MS: i64 = 3_600_000
+/// A pointer moves this often at most, and is gone after so long without a move.
+pub const POINT_EVERY_MS: i64 = 120
+pub const POINT_LASTS_MS: i64 = 30_000
+
+/// Every reader sees these in their own theme.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Drawing.Colour { Text, Accent, Red, Amber, Green, Blue, Violet }
+
+pub const DRAWING_COLOURS: [Drawing.Colour; 7] = [.Text, .Accent, .Red, .Amber, .Green, .Blue, .Violet]
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Drawing.Size { Thin, Medium, Thick }
+
+pub fn Drawing.Size.width(s: Drawing.Size) -> i32 { match s { .Thin => 2, .Medium => 5, .Thick => 12 } }
+
+/// Coordinates are whole numbers. One is a pixel at 100 %, and y grows downwards.
+@derive(Eq, Show, std.Json)
+pub enum Drawing.Shape {
+    /// `points` is `x0, y0, x1, y1, …`. A single point is a dot.
+    Stroke { colour: Drawing.Colour, size: Drawing.Size, points: Vec<i32> }
+    Rectangle { colour: Drawing.Colour, size: Drawing.Size, x: i32, y: i32, w: i32, h: i32 }
+    Arrow { colour: Drawing.Colour, size: Drawing.Size, x: i32, y: i32, to_x: i32, to_y: i32 }
+    Note { colour: Drawing.Colour, x: i32, y: i32, text: str }
+}
+
+/// One thing on a board. The later one has the larger id and covers the earlier one.
+@derive(Eq, Show, std.Json)
+pub struct Drawing { id: Id<Drawing>, by: Id<User>, shape: Drawing.Shape }
+
+@derive(Eq, Show, std.Json)
+pub enum Drawing.Command {
+    /// The board from the start, or what comes after a drawing. From then on this connection hears what
+    /// happens on it, and on no other board.
+    Open { server: Id<Server>, after: Option<Id<Drawing>> = .None }
+    Close { server: Id<Server> }
+    /// `key` is made up by the client. The same command sent twice then draws once.
+    Draw { key: str, server: Id<Server>, shape: Drawing.Shape }
+    /// Moves an own note or changes its words.
+    Change { id: Id<Drawing>, shape: Drawing.Shape }
+    Erase { server: Id<Server>, ids: Vec<Id<Drawing>> }
+    /// Takes the erasing of own drawings back.
+    Back { server: Id<Server>, ids: Vec<Id<Drawing>> }
+    Clear { server: Id<Server> }
+    /// Where the own pointer is. None: it left the board.
+    Point { server: Id<Server>, at: Option<Drawing.Spot> }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Drawing.Spot { x: i32, y: i32 }
+
+@derive(Eq, Show, std.Json)
+pub enum Drawing.Reply {
+    Page { drawings: Vec<Drawing>, more: bool }
+    Drawn(Id<Drawing>)
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Drawing.Event {
+    /// New, changed or back.
+    Put { server: Id<Server>, drawings: Vec<Drawing> }
+    Erased { server: Id<Server>, ids: Vec<Id<Drawing>> }
+    Cleared { server: Id<Server> }
+    Pointed { server: Id<Server>, user: Id<User>, at: Option<Drawing.Spot> }
+}
+
+pub fn Drawing.Spot.fits(s: Drawing.Spot) -> bool { on_board(s.x) && on_board(s.y) }
+priv fn on_board(at: i32) -> bool { at >= -EDGE && at <= EDGE }
+
+/// The shape as it is kept, or why it cannot be drawn.
+pub fn Drawing.Shape.clean(s: Drawing.Shape) -> Drawing.Shape fails { Refusal } {
+    let ok = match s {
+        .Stroke { points, .. } => points.len() % 2 == 0 && points.len() >= 2 && points.len() <= STROKE_MOST * 2 && points.all({ p => on_board(p) })
+        .Rectangle { x, y, w, h, .. } => w >= 1 && h >= 1 && w <= EDGE * 2 && h <= EDGE * 2 && on_board(x) && on_board(y) && on_board(x + w) && on_board(y + h)
+        .Arrow { x, y, to_x, to_y, .. } => on_board(x) && on_board(y) && on_board(to_x) && on_board(to_y)
+        .Note { colour, x, y, text } => {
+            let words = clean_text(text, STICKY_MOST) catch { _ => fail .Bad { field: .Sticky, why: if length(text.trim()) > STICKY_MOST { .Long } else { .Letters } } }
+            if words.is_empty() { fail .Bad { field: .Sticky, why: .Empty } }
+            if on_board(x) && on_board(y) { return .Note { colour, x, y, text: move words } }
+            false
+        }
+    }
+    if !ok { fail .Bad { field: .Drawing, why: .Wrong } }
+    s.clone()
+}

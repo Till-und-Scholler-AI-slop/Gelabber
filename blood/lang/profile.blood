@@ -51,6 +51,7 @@ pub const OWNER: lang.Text = lang.Text { de: "Besitzt diesen Server", en: "Owns 
 pub const OWNER_HOW: lang.Text = lang.Text { de: "Steht nur auf dem Server, der dieser Person gehört.", en: "Shows only on the server that belongs to this person." }
 pub const AGE_HOW: lang.Text = lang.Text { de: "Das Konto besteht seit einem, zwei oder fünf Jahren.", en: "The account has existed for one, two or five years." }
 pub const ENLARGE: lang.Text = lang.Text { de: "Bild vergrößern", en: "Enlarge picture" }
+pub fn picture_of(l: model.Language, name: str) -> str { match l { .German => "Profilbild von $name", .English => "Profile picture of $name" } }
 pub const RESTING: lang.Text = lang.Text { de: "Dieses Konto ist deaktiviert.", en: "This account is deactivated." }
 
 /// The name and the value of a colour that everybody can pick.

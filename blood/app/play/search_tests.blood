@@ -6,6 +6,18 @@ fn find(mut p: Play, text: str) {
     p.wait(300)
 }
 
+fn offered(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    looks(p.app.screen.root, "find-offer-on", mut out)
+    looks(p.app.screen.root, "find-offer", mut out)
+    out
+}
+
+fn looks(n: view.Node, look: str, mut out: Vec<str>) {
+    if n.look == look { out.push(n.name()) }
+    for k in n.kids { looks(k, look, mut out) }
+}
+
 test "MSG-157 the search looks here, on the server or in direct messages, and keeps the last choice" {
     let s = sample()
     let (mira, plans) = (s.mira, s.plans)
@@ -49,8 +61,8 @@ test "MSG-159 filters are typed or picked, stand as chips, and are taken away ag
     let p = Play.start(move s.fake, begin_wide())
     p.press("Nachrichten suchen")
     find(mut p, "von:mi")
-    // One name is offered, and Enter takes it.
-    assert p.app.screen.root.at(p.app.screen.root.find(.Group, "Vorschläge")) is .Some(n) && n.words().contains("Mira Lang") && !n.words().contains("Till")
+    // Names with a word that begins so are offered, and Enter takes the first.
+    assert offered(p) == ["Mira Lang", "Jo mit einem ziemlich langen Anzeigenamen"]
     p.at(p.control("Nachrichten suchen"), .Take, "")
     assert p.has("Filter „Von: Mira Lang“ entfernen") && p.says("3 Treffer")
     find(mut p, "hat:bild ")

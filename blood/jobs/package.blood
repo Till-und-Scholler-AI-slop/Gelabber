@@ -3,6 +3,7 @@ Package {
     name: "jobs"
     deps: [
         Dep { name: "model", caps: [.Clock] }
+        Dep { name: "cards", caps: [.Clock] }
         Dep { name: "upload", caps: [.Clock] }
     ]
     test_deps: [Dep { name: "image", source: .Blood }, Dep { name: "zip", source: .Blood }]

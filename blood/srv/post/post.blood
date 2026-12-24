@@ -47,7 +47,8 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     m.calls = reach.calls.clone()
     insert(m, .None, alone)?
     m.files = store.attach(m.id, room, author, letter.files)?
-    model.File.check_together(m.files, m.text, w.settings.message_most().to_i64())?
+    model.File.check_together(m.files, m.text, w.message_most().to_i64())?
+    m.cards = cards_of(mut w, m)?
     note_active(mut w, author, room)?
     w.note_written(room, author, alone)?
     tell_new(mut w, m, key, old, alone)
@@ -87,6 +88,12 @@ priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<
     w.tell(.Room(m.room), .Message(.New { message: m.clone(), key: key.clone() }))
 }
 
+/// Notes the links of a text and gives the cards that are known already, if its author may show any there.
+priv fn cards_of(mut w: srv.live.World, m: model.Message) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let may = (try srv.live.access(w, m.author, m.room)) is .Ok(a) && a.may(.ShowPreviews, srv.live.now_ms())
+    srv.links.follow(mut w, m, may)?
+}
+
 priv fn note_active(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     if w.rooms.get_view(room) is .Some(r) && r.server is .Some(server) { w.note_active(server, who)? }
 }
@@ -103,7 +110,9 @@ pub fn forward(mut w: srv.live.World, who: model.Id<model.User>, m: model.Messag
     insert(copy, .Some(from.clone()), alone)?
     let ids: Vec<model.Id<model.File>> = []
     for _ in m.files { ids.push(w.new_id()) }
-    copy.files = store.attach_copies(m.files, ids, copy.id, room, who, now)?
+    for i in 0..ids.len() { store.copy_file(m.files[i].id, ids[i], who, now)? }
+    copy.files = store.attach(copy.id, room, who, ids)?
+    copy.cards = cards_of(mut w, copy)?
     let place = srv.live.Written { room: from.room, made_ms: from.made_ms }
     let open = model.Message { forwarded: .Some(.From { room: from.room, message: from.message }), ..copy.clone() }
     w.note_written(room, who, alone)?
@@ -129,7 +138,7 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let files: Vec<model.File> = []
     for f in old.files { if keep is .Some(ids) && !ids.contains(f.id) { store.drop_file(f.id)? } else { files.push(f.clone()) } }
     let clean = model.Message.clean(text, files.len())?
-    model.File.check_together(files, clean, w.settings.message_most().to_i64())?
+    model.File.check_together(files, clean, w.message_most().to_i64())?
     if clean == old.text && files.len() == old.files.len() { return }
     let hearers = readers(old)?
     let reach = if hearers is .User(_) { Reach { calls: .None, notice: .None } } else { reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)? }
@@ -137,6 +146,7 @@ pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option
     let calls: Option<str> = match reach.calls { .Some(c) => .Some(std.json.encode(c)), .None => .None }
     let _ = sql"UPDATE messages SET text = $clean, edited_ms = $now, calls = $calls WHERE id = ${old.id}".exec()?
     let m = model.Message { text: clean, edited_ms: .Some(now), calls: reach.calls, files, ..old.clone() }
+    m.cards = cards_of(mut w, m)?
     w.tell(hearers, .Message(.Edited(move m)))
 }
 
@@ -154,13 +164,19 @@ priv fn readers(m: model.Message) -> srv.live.Audience needs { sql.Db } fails { 
     .Readers { room: m.room, of: [srv.live.Written { room: m.room, made_ms: m.made_ms }], not: .None }
 }
 
-/// Takes a message out with everything that hangs on it.
+/// Deletes a message with everything that hangs on it, and tells nobody.
+pub fn erase(room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM messages WHERE id = $id".exec()?
+    drop_marks(room, id)?
+    store.drop_files(room, id)?
+    srv.links.drop(room, id)?
+    let _ = sql"DELETE FROM polls WHERE message = $id".exec()?
+}
+
+/// Takes a message out, and tells everybody who could see it.
 pub fn remove(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
     let hearers = readers(m)?
-    let _ = sql"DELETE FROM messages WHERE id = ${m.id}".exec()?
-    let _ = sql"DELETE FROM polls WHERE message = ${m.id}".exec()?
-    drop_marks(m)?
-    store.drop_files(m.room, m.id)?
+    erase(m.room, m.id)?
     w.tell(hearers, .Message(.Deleted { room: m.room, id: m.id }))
     // The list of conversations shows the newest message of each.
     for id in w.circle(m.room) {

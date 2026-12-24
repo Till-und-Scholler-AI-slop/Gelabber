@@ -63,6 +63,7 @@ fn hits(s: State, f: Finder) -> Vec<Hit> {
         if all { out.push(move h) } else { hit(mut out, add, move h) }
     }
     if kind.is_empty() {
+        for x in c.servers { hit(mut out, add, Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(.Board(x.id)) }) }
         for x in sections(s, .You) { hit(mut out, add, Hit { name: c.t(x.it.title), where: c.t(lang.settings.TITLE), icon: x.it.icon.clone(), to: .To(.Settings { of: .You, section: x.it.key.clone() }) }) }
     }
     if kind.is_empty() || kind == "@" { for h in people(c, add) { out.push(h.clone()) } }
@@ -133,6 +134,7 @@ fn recent(c: app.base.Core, mut out: Vec<Hit>) {
         match p {
             .Room { server, room } => { if c.room_at(room) is .Some(r) && c.server_at(server) is .Some(x) { out.push(Hit { name: r.name.clone(), where: x.name.clone(), icon: if r.kind is .Voice { "voice-room" } else { "text-room" }, to: .To(p.clone()) }) } }
             .Server(id) | .Overview(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: x.name.clone(), where: c.t(lang.shell.SERVER), icon: "server", to: .To(p.clone()) }) } }
+            .Board(id) => { if c.server_at(id) is .Some(x) { out.push(Hit { name: c.t(lang.whiteboard.TITLE), where: x.name.clone(), icon: "whiteboard", to: .To(p.clone()) }) } }
             _ => {}
         }
     }

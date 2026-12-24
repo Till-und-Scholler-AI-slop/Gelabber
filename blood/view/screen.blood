@@ -125,9 +125,9 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.str(text)
                 s.str(keys)
             }
-            .Range { least, most, value, step } => {
+            .Range { least, most, value, step, leap } => {
                 s.out.push_byte(1)
-                for x in [least, most, value, step] { s.out.push_u32_le(x.cast_unsigned()) }
+                for x in [least, most, value, step, leap] { s.out.push_u32_le(x.cast_unsigned()) }
             }
             .Drag { name } => {
                 s.out.push_byte(2)
@@ -139,7 +139,7 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(if into { 1 } else { 0 })
             }
             .Window { width, height, x, y, w } => {
-                s.out.push_byte(9)
+                s.out.push_byte(13)
                 for n in [width, height, x, y, w] { s.out.push_u32_le(n.cast_unsigned()) }
             }
             // Only `App` looks for marks.
@@ -160,6 +160,23 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
             .Typing { kind } => {
                 s.out.push_byte(5)
                 s.str(kind)
+            }
+            .Wave { bars } => {
+                s.out.push_byte(9)
+                s.str(bars)
+            }
+            .Film { rate } => {
+                s.out.push_byte(10)
+                s.out.push_u32_le(rate.cast_unsigned())
+            }
+            .Lens { x, y, zoom } => {
+                s.out.push_byte(11)
+                for n in [x, y, zoom] { s.out.push_u32_le(n.cast_unsigned()) }
+            }
+            .Spot { x, y, name } => {
+                s.out.push_byte(12)
+                for n in [x, y] { s.out.push_u32_le(n.cast_unsigned()) }
+                s.str(name)
             }
             .Tint { fill, ink, to, angle } => {
                 s.out.push_byte(6)

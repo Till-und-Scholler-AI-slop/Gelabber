@@ -1,0 +1,36 @@
+/// What people confirmed before they saw a channel with a warning, or a server for adults.
+namespace srv.live
+
+@derive(sql.Row)
+priv struct ConfirmedRow { server: model.Id<model.Server>, room: model.Id<model.Room>, warning: model.Warning }
+
+/// Stands for the server itself.
+priv const WHOLE: model.Id<model.Room> = model.Id<model.Room> { n: 0 }
+
+pub fn confirm(user: model.Id<model.User>, c: model.Confirmed) needs { sql.Db } fails { sql.Error } {
+    let room = c.room ?? WHOLE
+    let _ = sql"INSERT INTO confirmed(user, server, room, warning) VALUES($user, ${c.server}, $room, ${c.warning}) ON CONFLICT(user, server, room) DO UPDATE SET warning = excluded.warning".exec()?
+}
+
+pub fn confirmed(user: model.Id<model.User>) -> Vec<model.Confirmed> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.Confirmed> = []
+    for r in sql"SELECT server, room, warning FROM confirmed WHERE user = $user".query_as<ConfirmedRow>()? {
+        out.push(model.Confirmed { server: r.server, room: if r.room == WHOLE { .None } else { .Some(r.room) }, warning: r.warning })
+    }
+    out
+}
+
+/// Whether a warning still stands between this person and what is written in the room. Until they
+/// confirm it, no notification and no list shows them a text from there.
+pub fn World.is_veiled(w: World, user: model.Id<model.User>, room: model.Id<model.Room>) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_view(room) else { return false }
+    let .Some(server) = r.server else { return false }
+    let marked = if r.kind == .Post && r.parent is .Some(p) { p } else { room }
+    let warning = match w.rooms.get_view(marked) { .Some(x) => x.warning, .None => model.Warning.None }
+    let adult = match w.servers.get_view(server) { .Some(c) => c.server.adult, .None => false }
+    if warning == .None && !adult { return false }
+    let seen = sql"SELECT server, room, warning FROM confirmed WHERE user = $user AND server = $server AND room IN ($WHOLE, $marked)".query_as<ConfirmedRow>()?
+    let free = seen.any({ c => c.room == marked && c.warning.covers(warning) }) || warning == .None
+    let grown = seen.any({ c => c.room == WHOLE })
+    !free || adult && !grown
+}

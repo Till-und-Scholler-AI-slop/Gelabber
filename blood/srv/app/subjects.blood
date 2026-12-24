@@ -15,10 +15,15 @@ priv fn tables() -> Vec<store.Tables> {
     all.push(srv.people.tables())
     all.push(srv.profile.tables())
     all.push(srv.later.tables())
+    all.push(srv.live.blocked_tables())
+    all.push(srv.links.tables())
+    all.push(srv.gifs.tables())
     all.push(srv.reports.tables())
     all.push(srv.notify.tables())
     all.push(srv.search.tables())
     all.push(srv.servers.invite_tables())
+    all.push(srv.whiteboard.tables())
+    all.push(srv.servers.join_tables())
     all.push(srv.contact.tables())
     all.push(srv.operator.tables())
     all.push(srv.looks.tables())
@@ -37,6 +42,8 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Profile(c) => srv.profile.handle(mut w, who, move c)?
         .Server(c) => srv.servers.handle(mut w, who, move c)?
         .Invite(c) => srv.servers.handle_invite(mut w, who, move c)?
+        .Join(c) => srv.servers.handle_join(mut w, who, move c)?
+        .Find(c) => srv.servers.handle_found(mut w, who, move c)?
         .Message(c) => srv.messages.handle(mut w, who, move c)?
         .People(c) => srv.people.handle(mut w, who, move c)?
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
@@ -46,23 +53,33 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
         .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
-        .Report(c) => srv.reports.handle(mut w, who, move c)?
+        .Report(c) => {
+            let was = srv.reports.newest()?
+            let answer = srv.reports.handle(mut w, who, move c)?
+            if srv.reports.newest()? != was { srv.operator.report_came(mut w)? }
+            answer
+        }
         .Audit(c) => srv.live.read_log(w, who, c)?
         .Notify(c) => srv.notify.handle(mut w, who, move c)?
         .Search(c) => srv.search.handle(mut w, who, move c)?
         .Contact(c) => srv.contact.handle(mut w, who, move c)?
         .Operator(c) => srv.operator.handle(mut w, who, move c)?
         .File(c) => srv.files.handle(mut w, who, move c)?
+        .Gif(c) => srv.gifs.handle(mut w, who, move c)?
+        .Drawing(c) => srv.whiteboard.handle(mut w, who, move c)?
         .Look(c) => srv.looks.handle(mut w, who, move c)?
     }
 }
 
-/// Reading is not limited by the number of changes.
+/// Reading is not limited by the number of changes. The whiteboard counts its own.
 priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
+        .File(.Shared { .. } | .Links { .. } | .Allowance) => true
+        .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Profile(.Card { .. } | .Mine { .. }) => true
+        .Drawing(_) => true
         .Contact(.Official | .Feedback(.Mine { .. })) => true
         .Operator(_) => true
         .Later(.Read) => true
@@ -75,11 +92,14 @@ priv fn only_reads(cmd: model.Command) -> bool {
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
+        directory: w.settings.directory
+        joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
-        servers: srv.servers.start(w, who)
+        servers: srv.servers.start(w, who)?
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
         later: srv.later.start(who)?
+        gifs: srv.gifs.start(w)
         calls: srv.calls.start(w, who)
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
@@ -110,8 +130,9 @@ priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Req
 /// None when the path belongs to no subject.
 priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     if srv.contact.request(mut w, r)? is .Some(a) { return .Some(a) }
-    if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(code)?)? is .Some(a) { return .Some(a) }
+    if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(w, code)?)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.gifs.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.servers.request(w, who, r)? is .Some(a) { return .Some(a) }
     .None
 }
@@ -127,15 +148,22 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
-    srv.files.tick(mut w)?
     srv.people.tick(mut w)?
     srv.profile.tick()?
     srv.later.tick(mut w)?
+    srv.links.tick(mut w)?
+    srv.gifs.tick(mut w)?
     srv.live.tick()?
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
+    srv.whiteboard.tick()?
     srv.servers.tick()?
+    srv.servers.tick_joins()?
+    srv.messages.clear_graves()?
+    // Behind those that delete messages, so that the bytes go in the same minute.
+    srv.files.tick(mut w)?
     srv.contact.tick(mut w)?
+    srv.operator.tick(mut w)?
     srv.pages.load(mut w)
 }
 

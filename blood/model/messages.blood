@@ -26,6 +26,7 @@ pub struct Message {
     text: str
     @std.Json(omit_empty: true)
     files: Vec<File> = []
+    cards: Vec<Card> = []
     made_ms: i64
     @std.Json(omit_empty: true)
     edited_ms: Option<i64> = .None
@@ -174,6 +175,8 @@ pub enum Message.Command {
     /// Files that are not in `files` go for good. Without a list all stay.
     Edit { id: Id<Message>, text: str, files: Option<Vec<Id<File>>> = .None }
     Delete { id: Id<Message> }
+    /// Takes the cards under its links away, for everybody and for good.
+    DropCards { id: Id<Message> }
     Read { room: Id<Room>, part: Message.Part }
     Forward { key: str, id: Id<Message>, room: Id<Room> }
     React { id: Id<Message>, emoji: str }
@@ -215,6 +218,8 @@ pub enum Message.Event {
     New { message: Message, key: str }
     Edited(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
+    /// The cards came later than their message, or went.
+    Cards { room: Id<Room>, id: Id<Message>, cards: Vec<Card> }
     /// Somebody added a reaction, or it is gone.
     Reacted { room: Id<Room>, id: Id<Message>, emoji: str, user: Id<User>, on: bool }
     /// Nobody has this emoji under the message any more.

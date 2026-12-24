@@ -1,0 +1,280 @@
+/// The dialog of an act that needs a reason, an end, a person or a text.
+namespace app.operator
+
+@derive(Eq, Show)
+pub enum Act {
+    Disable(model.Id<model.User>)
+    Delete(model.Id<model.User>)
+    Write(model.Id<model.User>)
+    Delist(model.Id<model.Server>)
+    Block(model.Id<model.Server>)
+    HandOver(model.Id<model.Server>)
+    Close { id: model.Id<model.Report>, acted: bool }
+}
+
+/// When a disabling or a block ends.
+@derive(Copy, Eq, Show)
+pub enum Ending { Never, Day, Week, Month, Date }
+const ENDINGS: [Ending; 5] = [.Never, .Day, .Week, .Month, .Date]
+
+/// What happens to one server: another member gets it, or it is deleted.
+@derive(Eq, Show)
+pub struct Pick {
+    server: model.Id<model.Server>
+    name: str
+    /// None while the operator has not decided.
+    give: Option<bool> = .None
+    to: Option<model.User> = .None
+    find: str = ""
+    people: Vec<model.User> = []
+    all: i64 = 0
+    asked: bool = false
+}
+
+pub struct Step {
+    /// None: no dialog is open.
+    act: Option<Act> = .None
+    text: str = ""
+    ending: Ending = .Never
+    day: str = ""
+    tell: bool = false
+    email: str = ""
+    picks: Vec<Pick> = []
+    /// Somebody pressed the button, so what is missing shows.
+    tried: bool = false
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Change {
+    Text { text: str }
+    Email { text: str }
+    Ending(u64)
+    Day { text: str }
+    Tell
+    /// Of the server at this place in the list.
+    Give { at: u64, give: bool }
+    To { at: u64, user: u64 }
+    Find { at: u64, text: str }
+}
+
+fn Change.with_text(move x: Change, text: str) -> Change {
+    match move x {
+        .Text { .. } => .Text { text: text.clone() }
+        .Email { .. } => .Email { text: text.clone() }
+        .Day { .. } => .Day { text: text.clone() }
+        .Find { at, .. } => .Find { at, text: text.clone() }
+        other => other
+    }
+}
+
+fn Act.destroys(a: Act) -> bool { a is .Disable(_) | .Delete(_) | .Delist(_) | .Block(_) }
+/// It says why, until when, and tells the person.
+fn Act.bars(a: Act) -> bool { a is .Disable(_) | .Delist(_) | .Block(_) }
+
+fn Act.title(a: Act) -> lang.Text {
+    match a {
+        .Disable(_) => lang.operator.DISABLE
+        .Delete(_) => lang.operator.DELETE
+        .Write(_) => lang.operator.WRITE
+        .Delist(_) => lang.operator.DELIST
+        .Block(_) => lang.operator.BLOCK
+        .HandOver(_) => lang.operator.HAND_OVER
+        .Close { acted, .. } => if acted { lang.operator.ACTED } else { lang.operator.DISMISS }
+    }
+}
+
+fn begin(mut s: State, act: Act, mut c: app.base.Core) {
+    let step = Step { act: .Some(act.clone()) }
+    match act {
+        .HandOver(id) => { if s.server is .Some(o) && o.server == id { step.picks.push(Pick { server: id, name: o.name.clone(), give: .Some(true) }) } }
+        .Delete(_) => { if s.account is .Some(x) { for o in x.owns { step.picks.push(Pick { server: o.server, name: o.name.clone() }) } } }
+        _ => {}
+    }
+    s.step = move step
+    look_for_heirs(mut s, mut c)
+}
+
+const HEIRS: str = "operator.heirs"
+
+/// Asks for the members of every server that is to be handed over and whose list is old.
+fn look_for_heirs(mut s: State, mut c: app.base.Core) {
+    for p in mut s.step.picks {
+        if p.give != .Some(true) || p.asked { continue }
+        p.asked = true
+        ask(mut c, .Heirs { server: p.server, find: p.find.trim() })
+    }
+}
+
+fn change(mut s: State, x: Change, mut c: app.base.Core) {
+    s.step.wrong = .None
+    match x {
+        .Text { text } => s.step.text = text.clone()
+        .Email { text } => s.step.email = text.clone()
+        .Ending(i) => s.step.ending = ENDINGS[i]
+        .Day { text } => s.step.day = text.clone()
+        .Tell => s.step.tell = !s.step.tell
+        .Give { at, give } => s.step.picks[at].give = .Some(give)
+        .To { at, user } => s.step.picks[at].to = s.step.picks[at].people.get_cloned(user)
+        .Find { at, text } => {
+            s.step.picks[at].find = text.clone()
+            s.step.picks[at].asked = false
+            c.fx.push(.After { tag: HEIRS.clone(), ms: FIND_MS })
+            return
+        }
+    }
+    look_for_heirs(mut s, mut c)
+}
+
+fn heirs_came(mut s: State, server: model.Id<model.Server>, find: str, people: Vec<model.User>, all: i64) {
+    for p in mut s.step.picks {
+        if p.server != server || p.find.trim() != find { continue }
+        p.people = people.clone()
+        p.all = all
+    }
+}
+
+/// None when the day that somebody typed cannot be read.
+fn Step.bar(x: Step, c: app.base.Core) -> Option<model.Bar> {
+    let until: Option<i64> = match x.ending {
+        .Never => .None
+        .Day => .Some(c.now_ms + DAY_MS)
+        .Week => .Some(c.now_ms + 7 * DAY_MS)
+        .Month => .Some(c.now_ms + 30 * DAY_MS)
+        // The day itself still counts.
+        .Date => match moment(x.day, "23:59", c.zone_min) { .Some(ms) => .Some(ms + 60_000), .None => return .None }
+    }
+    .Some(model.Bar { why: x.text.trim(), until_ms: until })
+}
+const DAY_MS: i64 = 86_400_000
+
+/// The command that does it, or what is wrong before anybody asks the server.
+fn Step.command(x: Step, act: Act, s: State, c: app.base.Core) -> model.Operator.Command fails { model.Refusal } {
+    let bar = if act.bars() { (x.bar(c) ?? fail .Bad { field: .End, why: .Wrong }).clean(c.now_ms)? } else { model.Bar { why: "" } }
+    match act {
+        .Disable(id) => .Disable { id, bar, tell: x.tell }
+        .Delist(server) => .Delist { server, bar, tell: x.tell }
+        .Block(server) => .Block { server, bar, tell: x.tell }
+        .Write(to) => .Write { to, text: model.Official.clean(x.text)? }
+        .Close { id, acted } => .Close { id, acted, note: model.Operator.reason(x.text, false)? }
+        .HandOver(server) => .HandOver { server, to: (x.picks[0].to ?? fail .Operator(.NoOwner)).id, note: model.Operator.reason(x.text, true)? }
+        .Delete(id) => {
+            let fates: Vec<model.Operator.Fate> = []
+            for p in x.picks {
+                let give = p.give ?? fail .Operator(.Undecided)
+                fates.push(model.Operator.Fate { server: p.server, to: if give { .Some((p.to ?? fail .Operator(.Undecided)).id) } else { .None } })
+            }
+            if s.account is .Some(a) && model.Account.plain_email(x.email) != model.Account.plain_email(a.account.email) { fail .Bad { field: .Email, why: .Wrong } }
+            .Delete { id, email: x.email.trim(), note: model.Operator.reason(x.text, true)?, fates }
+        }
+    }
+}
+
+fn do_step(mut s: State, mut c: app.base.Core) {
+    let .Some(act) = s.step.act else { return }
+    if s.step.busy { return }
+    s.step.tried = true
+    let got = try s.step.command(act, s, c)
+    match got {
+        .Ok(cmd) => {
+            s.step.busy = true
+            s.step.wrong = .None
+            ask(mut c, cmd)
+        }
+        .Err(no) => s.step.wrong = .Some(no)
+    }
+}
+
+/// Whether this command is what the open dialog waits for.
+fn Step.sent(x: Step, cmd: model.Operator.Command) -> bool {
+    x.busy && match (x.act, cmd) {
+        (.Some(.Disable(_)), .Disable { .. }) | (.Some(.Delete(_)), .Delete { .. }) | (.Some(.Write(_)), .Write { .. }) | (.Some(.Delist(_)), .Delist { .. }) | (.Some(.Block(_)), .Block { .. })
+        | (.Some(.HandOver(_)), .HandOver { .. }) | (.Some(.Close { .. }), .Close { .. }) => true
+        _ => false
+    }
+}
+
+fn draw_step(s: State, act: Act, c: app.base.Core, mut b: view.Build<Msg>) {
+    let x: view Step = s.step
+    let phone = c.shape is .Phone
+    let title = c.t(act.title())
+    kit.dialog(mut b, phone, title, Msg.Quit) { mut b =>
+        b.words(.Para, "dialog-text", c.t(match act {
+            .Disable(_) => lang.operator.DISABLE_TEXT
+            .Delete(_) => lang.operator.DELETE_ACCOUNT_TEXT
+            .Write(_) => lang.operator.WRITE_TEXT
+            .Delist(_) => lang.operator.DELIST_TEXT
+            .Block(_) => lang.operator.BLOCK_TEXT
+            .HandOver(_) => lang.operator.HAND_OVER_TEXT
+            .Close { .. } => lang.operator.CLOSE_TEXT
+        }))
+        let submit = b.on(.Submit, Msg.Finish)
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [submit] })
+        if act is .Delete(_) && !x.picks.is_empty() { b.words(.Para, "field-label", c.t(lang.operator.WHAT_WITH)) }
+        for i in 0..x.picks.len() { draw_pick(x, act, i, c, mut b) }
+        let (label, hint, limit) = match act {
+            .Write(_) => (lang.operator.TEXT, "", model.OFFICIAL_MOST)
+            .HandOver(_) | .Delete(_) | .Close { .. } => (lang.operator.NOTE, c.t(lang.operator.NOTE_TEXT), model.REASON_MOST)
+            _ => (lang.operator.REASON, "", model.REASON_MOST)
+        }
+        kit.field(mut b, kit.Field { label: c.t(label), value: x.text.clone(), hint, error: x.fault(.Text, c), limit, lines: true, key: 20 }, Msg.Change(.Text { text: "" }))
+        if act.bars() {
+            let of: Vec<kit.Choice> = []
+            let at: u64 = 0
+            for i in 0..ENDINGS.len() {
+                of.push(kit.Choice { label: c.t(match ENDINGS[i] { .Never => lang.operator.ENDLESS, .Day => lang.operator.DAY_ONE, .Week => lang.operator.DAYS_SEVEN, .Month => lang.operator.DAYS_THIRTY, .Date => lang.operator.ON_A_DAY }) })
+                if x.ending == ENDINGS[i] { at = i }
+            }
+            kit.select(mut b, kit.Select { label: c.t(lang.operator.END), of, at: .Some(at), key: 21 }) { i => Msg.Change(.Ending(i)) }
+            if x.ending is .Date { kit.field(mut b, kit.Field { label: c.t(lang.operator.LAST_DAY), value: x.day.clone(), hint: c.t(lang.operator.DAY_HINT), error: x.fault(.Day, c), kind: "date", key: 22 }, Msg.Change(.Day { text: "" })) }
+            kit.switch(mut b, kit.Switch { label: c.t(lang.operator.TELL), hint: c.t(lang.operator.TELL_TEXT), on: x.tell, key: 23 }, Msg.Change(.Tell))
+        }
+        if act is .Delete(_) { kit.field(mut b, kit.Field { label: c.t(lang.operator.TYPE_ADDRESS), value: x.email.clone(), hint: if s.account is .Some(a) { a.account.email.clone() } else { "" }, error: x.fault(.Email, c), key: 24 }, Msg.Change(.Email { text: "" })) }
+        if x.wrong is .Some(no) && !(no is .Bad { .. } | .Operator(.Undecided | .NoOwner)) { b.words(.Alert, "field-error", lang.refusal(c.language, no)) }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Quit, kit.Button { label: if act is .Write(_) { c.t(lang.operator.SEND) } else { title }, tone: if act.destroys() { .Danger } else { .Main }, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Finish)
+        b.leave()
+    }
+}
+
+enum Spot { Text, Day, Email }
+
+fn Step.fault(x: Step, at: Spot, c: app.base.Core) -> Option<str> {
+    let .Some(no) = x.wrong else { return .None }
+    match (at, no) {
+        (.Text, .Bad { field: .Text, why: .Empty }) => .Some(c.t(lang.contact.EMPTY))
+        (.Text, .Bad { field: .Text | .Reason, .. }) => .Some(lang.refusal(c.language, no))
+        (.Day, .Bad { field: .End, .. }) => .Some(c.t(if bad_day(x.day, "") || x.day.trim().is_empty() { lang.operator.DAY_BAD } else { lang.operator.END_BAD }))
+        (.Email, .Bad { field: .Email, .. }) => .Some(c.t(lang.operator.ADDRESS_WRONG))
+        _ => .None
+    }
+}
+
+fn draw_pick(x: Step, act: Act, i: u64, c: app.base.Core, mut b: view.Build<Msg>) {
+    let p = x.picks[i]
+    b.enter(view.Node { kind: .Group, look: "op-pick", label: p.name.clone(), key: 30 + i })
+    if act is .Delete(_) {
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.operator.GIVE_ON) }, kit.Choice { label: c.t(lang.operator.GIVE_DROP) }]
+        let lacks = x.tried && (p.give.is_none() || p.give == .Some(true) && p.to.is_none())
+        kit.radios(mut b, kit.Radios { label: p.name.clone(), of, at: match p.give { .Some(g) => .Some(if g { 0 } else { 1 }), .None => .None }, error: if lacks { c.t(lang.operator.DECIDE) } else { "" } }) { n => Msg.Change(.Give { at: i, give: n == 0 }) }
+    }
+    if p.give == .Some(true) {
+        if p.all > p.people.len().to_i64() || !p.find.is_empty() {
+            kit.search(mut b, kit.Search { label: c.t(lang.operator.FIND_HEIR), value: p.find.clone(), key: 2 }, Msg.Change(.Find { at: i, text: "" }))
+            b.words(.Status, "field-hint", lang.operator.heirs(c.language, p.people.len().to_i64(), p.all))
+        }
+        let of: Vec<kit.Choice> = []
+        let at: Option<u64> = .None
+        for n in 0..p.people.len() {
+            of.push(kit.Choice { label: "${p.people[n].name} (@${p.people[n].username})" })
+            if p.to is .Some(u) && u.id == p.people[n].id { at = .Some(n) }
+        }
+        let error = if x.tried && p.to.is_none() && act is .HandOver(_) { c.t(lang.operator.PICK_OWNER) } else { "" }
+        if of.is_empty() && p.find.is_empty() { b.words(.Para, "field-hint", c.t(lang.operator.NO_HEIR)) } else {
+            // Whoever was picked stays picked when the search shows others.
+            let none = if p.to is .Some(u) { "${u.name} (@${u.username})" } else { c.t(lang.operator.PICK_OWNER) }
+            kit.select(mut b, kit.Select { label: c.t(lang.operator.NEW_OWNER), of, at, key: 50 + i, none, error }) { n => Msg.Change(.To { at: i, user: n }) }
+        }
+    }
+    b.leave()
+}

@@ -1,0 +1,17 @@
+/// Which connection has the whiteboard of a server open. What happens there goes to those alone.
+namespace srv.live
+
+/// The connection whose command runs looks at this board from now on, and at no other.
+pub fn World.open_board(mut w: World, server: model.Id<model.Server>) { w.watch(.Some(server)) }
+pub fn World.close_board(mut w: World) { w.watch(.None) }
+
+priv fn World.watch(mut w: World, server: Option<model.Id<model.Server>>) {
+    let conn = w.asking
+    if w.sessions.find_index({ s => s.conn.is_some() && s.conn == conn }) is .Some(i) { w.sessions[i].board = server }
+}
+
+/// Whether the session `i` hears an event. Being told of a board takes having it open, besides the right to.
+priv fn listens(w: World, i: u64, audience: Audience) -> bool {
+    if audience is .Watchers(server) && w.sessions[i].board != .Some(server) { return false }
+    hears(w, w.sessions[i].who.user, audience)
+}

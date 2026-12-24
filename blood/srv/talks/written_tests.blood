@@ -27,7 +27,7 @@ priv fn texts(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.R
 
 test "a stranger's request takes three messages without links, mentions and answers with anything else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let room = opened(mut s, till, .Open { user: rafi.user })?
         for text in ["look at https://example.org", "hey <@${rafi.user.n}>"] {
@@ -48,7 +48,7 @@ test "a stranger's request takes three messages without links, mentions and answ
 
 test "what a blocked person writes stays with them, also after the block" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         befriend(mut s, till, eva)?
         let room = opened(mut s, till, .Open { user: eva.user })?
@@ -81,7 +81,7 @@ test "what a blocked person writes stays with them, also after the block" {
 
 test "after a no the asker writes on alone, and a second thought shows the request again" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         let room = opened(mut s, till, .Open { user: rafi.user })?
         let _ = send(mut s, till, room, "one")?
@@ -96,7 +96,7 @@ test "after a no the asker writes on alone, and a second thought shows the reque
 
 test "the list hears which message is the newest when the last one is deleted" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, eva) = (s.till.clone(), s.eva.clone())
         befriend(mut s, till, eva)?
         let room = opened(mut s, till, .Open { user: eva.user })?
@@ -112,7 +112,7 @@ test "the list hears which message is the newest when the last one is deleted" {
 
 test "each change of a group writes a line, and who is added reads only from then on" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([srv.post.tables()])?
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         for i in 0..2i64 {
             let id: model.Id<model.User> = s.world.new_id()

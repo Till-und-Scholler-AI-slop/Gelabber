@@ -103,7 +103,7 @@ pub enum Profile.Command {
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Profile.Reply { Card(Card), Mine(Profile.Mine) }
+pub enum Profile.Reply { Card(Profile.Card), Mine(Profile.Mine) }
 
 @derive(Eq, Show, std.Json)
 pub struct Profile.Mine {
@@ -114,7 +114,7 @@ pub struct Profile.Mine {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Card {
+pub struct Profile.Card {
     user: User
     /// None on the small card that people see whom somebody does not want to show all of it.
     profile: Option<Profile>

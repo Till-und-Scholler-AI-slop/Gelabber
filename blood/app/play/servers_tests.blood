@@ -11,7 +11,7 @@ test "a server that was just made opens, with its first channel" {
     assert !p.has("Name des Servers")
     let main = p.app.screen.root.words()
     assert main.contains("Spieleabend")
-    assert p.has("Nachricht an #allgemein")
+    assert p.has("allgemein") && !p.says("fotos-vom-letzten")
     assert p.fake.servers.len() == 3
 }
 

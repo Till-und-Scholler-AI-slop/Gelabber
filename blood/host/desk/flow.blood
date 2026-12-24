@@ -20,6 +20,9 @@ pub struct Flow {
     icons: Set<(str, u32, kit.Color, bool)> = Set.new()
     /// How much higher the rows of lists are than usual.
     dense: i32 = 0
+    /// The lines of a canvas, and the size of the notes under its lens where that is not their own.
+    inks: Map<u32, Inked> = Map.new()
+    zooms: Map<u32, i32> = Map.new()
 }
 
 pub fn Flow.new(looks: Vec<kit.Look>) -> Flow {
@@ -33,6 +36,7 @@ fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } 
     f.feeds.clear()
     f.inner.clear()
     f.icons.clear()
+    f.zooms.clear()
     f.turn += 1
     f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
     let _ = f.place(root, Env {}, w, h)
@@ -43,6 +47,9 @@ fn Flow.tidy(mut f: Flow) {
     let gone: Vec<u32> = []
     for id in f.texts.keys_view() { if f.texts.get_view(id) is .Some(r) && r.turn + 1 < f.turn { gone.push(id) } }
     for id in gone { let _ = f.texts.remove(id) }
+    gone.clear()
+    for id in f.inks.keys_view() { if f.inks.get_view(id) is .Some(l) && l.turn + 1 < f.turn { gone.push(id) } }
+    for id in gone { let _ = f.inks.remove(id) }
 }
 
 fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
@@ -57,16 +64,21 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
         if n.h > 0 { s.h = .Px(n.h.to_u16()) }
     }
+    if !f.zooms.is_empty() && f.zooms.lookup(n.id) is .Some(zoom) { return scaled(s, zoom) }
     s
 }
 
+/// A box with a size of its own. Where there is less room it keeps its shape.
+fn boxed(n: view.Node) -> bool { n.w > 0 && n.h > 0 && n.kind is .Col | .Button }
+
 fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     let e = up
+    if n.kind is .Plane { e.zoom = n.lens().2 }
     if !(s.text is .Inherit) {
         e.text = s.text
         e.strong = false
@@ -102,7 +114,7 @@ fn chosen(n: view.Node) -> bool { n.has(view.SELECTED) || n.has(view.EXPANDED) |
 fn button_like(n: view.Node) -> bool { n.kind is .Button | .Link | .FilePick | .Switch | .Check | .Radio | .Tab }
 
 /// Whether the node stands over the others and takes no room.
-fn floats(n: view.Node, s: kit.Style) -> bool { n.kind.is_layer() || !(s.pin is .No) }
+fn floats(n: view.Node, s: kit.Style) -> bool { n.kind.is_layer() || n.kind is .Plane || !(s.pin is .No) }
 
 fn inline(k: view.Kind) -> bool { k is .Run | .Strong | .Em | .Strike | .Under | .Span | .Code | .Mention | .Spoiler | .Emoji }
 
@@ -189,10 +201,14 @@ fn Flow.place(mut f: Flow, n: view.Node, up: Env, w: f32, h: f32) -> f32 needs {
     let e = up.enter(n, s)
     let (l, t, r, b) = insets(n, s)
     let iw = std.num.max<f32>(0.0, w - l - r)
-    let outer: f32 = if s.h is .Px(x) { x.to_f32() } else { h }
+    let outer: f32 = if boxed(n) && w < n.w.to_f32() { n.h.to_f32() * w / n.w.to_f32() } else if s.h is .Px(x) { x.to_f32() } else { h }
     let ih: f32 = if outer < 0.0 { -1.0 } else { std.num.max<f32>(0.0, outer - t - b) }
     let least = std.num.max<f32>(0.0, s.min_h.to_f32() - t - b)
     let content: f32 = 0.0
+    if n.kind is .Canvas {
+        f.board(n, e, w, outer)
+        return outer
+    }
     if n.kind is .Icon {
         let _ = f.icons.insert((n.text.clone(), n.w, e.ink, e.apart))
         if !(e.over is .None) { let _ = f.icons.insert((n.text.clone(), n.w, e.over, e.apart)) }
@@ -248,8 +264,8 @@ fn Flow.typed(mut f: Flow, n: view.Node, s: kit.Style, up: Env, w: f32, h: f32) 
     let r = if hint { Rich.words(n.hint, Env { ink: .Muted, line: true, cut: true, ..e }) } else if mine { ed.rich(n.text, e, n.has(view.SECRET), inks) } else { none.rich(n.text, e, n.has(view.SECRET), inks) }
     r.turn = f.turn
     r.layout(if n.kind is .Field && !hint { 100_000.0 } else { w }, f.book)
-    let (_, line, _) = e.text.font()
-    let need = std.num.max<f32>(r.h(), line.to_f32())
+    let (_, line, _) = e.font()
+    let need = std.num.max<f32>(r.h(), line)
     if mine {
         let (_, t, _, b) = insets(n, s)
         let most = if h >= 0.0 { h } else if s.max_h > 0 { s.max_h.to_f32() - t - b } else { need }
@@ -399,7 +415,7 @@ fn Flow.col(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
             .Fill => most(k.s, iw)
             .Auto => if s.align is .Stretch { most(k.s, iw) } else { std.num.min<f32>(f.wide(n.kids[k.i], e), iw) }
         }
-        if n.kids[k.i].kind is .Image { k.w = std.num.min<f32>(k.w, iw) }
+        if n.kids[k.i].kind is .Image || boxed(n.kids[k.i]) { k.w = std.num.min<f32>(k.w, iw) }
         if ih >= 0.0 && k.s.h is .Fill { fills += 1 } else {
             k.h = f.place(n.kids[k.i], e, k.w, -1.0)
             used += k.h

@@ -1,6 +1,6 @@
 namespace outside
 
-pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots }
+pub bundle Reach = { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks }
 
 /// The real network. Every call waits, so only a thread for jobs may use it.
 pub layer Internet: jobs.Outside needs { Reach } {
@@ -8,9 +8,12 @@ pub layer Internet: jobs.Outside needs { Reach } {
     fn fetch(f: jobs.Fetch) -> Option<jobs.Fetched> { load(f) }
 }
 
-/// Addresses inside our own network are refused by `http` itself, after the name was looked up.
+priv const CHUNK: u64 = 65_536
+
+/// Addresses inside our own network are refused by `http` itself, after the name was looked up and
+/// for the very connection that it opens.
 priv fn load(f: jobs.Fetch) -> Option<jobs.Fetched> needs { Reach } {
-    let r = http.ClientRequest.new(if f.post { .Post } else { .Get }, f.url).with_max_response_bytes(f.most)
+    let r = http.ClientRequest.new(if f.post { .Post } else { .Get }, f.url)
         .with_timeout(http.ClientTimeout { connect_ms: f.wait_ms, headers_ms: f.wait_ms, total_ms: f.wait_ms, idle_ms: f.wait_ms })
     if f.post { r = r.with_bytes_body(f.body.clone()) }
     for (name, value) in f.headers {
@@ -18,8 +21,30 @@ priv fn load(f: jobs.Fetch) -> Option<jobs.Fetched> needs { Reach } {
         let .Ok(good) = move with else { return .None }
         r = move good
     }
-    let policy = http.ClientFetchConfig { allow_http: f.private, allow_private_ips: f.private }
-    let got = provide { http.DnsLookup, http.ClientFetch(policy) } { try http.Client.execute(r) }
-    let .Ok(a) = move got else { return .None }
-    .Some(jobs.Fetched { status: a.status, kind: a.header("Content-Type") ?? "", to: a.header("Location") ?? "", body: a.bytes().to_vec() })
+    let began = std.sys.Clock.now()
+    let policy = http.ClientReactorConfig { allow_http: f.private || f.plain, allow_private_ips: f.private, max_idle_per_host: 0 }
+    let got: Option<Option<jobs.Fetched>> = provide { http.DnsLookup, http.Client.Reactor(policy) } { try answer_of(f, r) }
+    let .Some(.Some(a)) = got else { return .None }
+    .Some(jobs.Fetched { took_ms: (std.sys.Clock.now() - began) / 1_000_000, ..a })
+}
+
+/// None when the body is longer than it may be.
+priv fn answer_of(f: jobs.Fetch, r: http.ClientRequest) -> Option<jobs.Fetched> needs { http.Client } fails { http.ClientError } {
+    let (status, headers, body) = http.OpenedResponse.into_parts(http.Client.open(r)?)
+    defer http.Client.close_body_quiet(move body)
+    let out = jobs.Fetched { status, kind: headers.get("Content-Type") ?? "", to: headers.get("Location") ?? "", wait: headers.get("Retry-After") ?? "" }
+    let .Some(want) = f.want_of(out.kind) else { return .Some(out) }
+    let all = std.bytes.Bytes.new()
+    while true {
+        let c = http.Client.read_body(mut body, CHUNK)?
+        all.push_bytes(c.data)
+        if all.len() > want.most {
+            if !want.cut { return .None }
+            all.truncate(want.most)
+            break
+        }
+        if c.done { break }
+    }
+    out.body = std.bytes.Bytes.into_vec(move all)
+    .Some(out)
 }

@@ -6,6 +6,9 @@ Package {
         Dep { name: "lang", caps: [.Clock] }
         Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "jobs", caps: [.Clock] }
+        Dep { name: "srv.links", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.gifs", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.whiteboard", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.accounts", caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "srv.calls", caps: [.Clock, .Fs, .Stdio] }

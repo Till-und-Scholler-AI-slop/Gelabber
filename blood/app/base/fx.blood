@@ -30,8 +30,12 @@ pub enum Input {
     Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
+    Player { told: PlayTold }
+    Recorder { told: RecordTold }
     /// The window came to the front, or something else did.
     Front { front: bool }
+    /// Only a browser says this.
+    Web(Web)
     /// Whether the system shows notices of the program. Told when it changes.
     Notices { may: May }
     /// The browser holds back sounds until the person clicks somewhere.
@@ -108,6 +112,8 @@ pub enum Fx {
     Note { file: str, name: str, text: str }
     /// Forgets the file, and stops its upload.
     Forget { file: str }
+    /// Keeps a value for the next start. What begins with `tab.` belongs to this page alone: it is there
+    /// after a reload, a crash or an update, but not in a second tab, and not after somebody quit the program.
     Save { key: str, value: str }
     /// Offers a small text as a file, as a download does.
     Keep { name: str, mime: str, text: str }
@@ -117,6 +123,12 @@ pub enum Fx {
     /// Only where `Begin.dropper` is true.
     Dropper { tag: str }
     Copy { text: str }
+    /// Puts the picture at `path` into the clipboard. Only a browser is asked; `tag` comes back with 200 or 0.
+    CopyPicture { tag: str, path: str }
+    /// Hands the file at `path` to the menu with which a phone shares things.
+    Share { path: str, name: str, mime: str }
+    Player { order: PlayOrder }
+    Recorder { order: RecordOrder }
     /// Leaves the app for another page. The desktop program opens it in the person's browser and stays.
     Depart { href: str }
     /// Asks the browser for a passkey, or for a new one if `ask` has an owner. Answers as `Input.Http` with
@@ -149,6 +161,8 @@ pub enum Fx {
     Call(CallOrder)
     /// Scrolls the node into sight as little as it takes, without giving it the focus.
     Near { node: u32 }
+    /// Opens the browser's question whether to install the page as an app. Only while `Web.can_ask` is true.
+    ToSystem
     /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
     Show(Banner)
     /// Takes the notice away, and all of them when `tag` is empty.

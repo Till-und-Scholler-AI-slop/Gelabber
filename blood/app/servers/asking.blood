@@ -1,0 +1,256 @@
+/// Asking to join a server, and deciding about those who ask.
+namespace app.servers
+
+/// The form of a request.
+pub struct Asking {
+    server: Option<model.Id<model.Server>> = .None
+    name: str = ""
+    question: str = ""
+    must_answer: bool = false
+    /// The link that led here.
+    code: Option<str> = .None
+    text: str = ""
+}
+
+/// What moderators see of one server.
+pub struct Desk {
+    decided: Vec<model.Join> = []
+    more: bool = false
+    /// The second tab.
+    past: bool = false
+    busy: bool = false
+    invites: Vec<model.Invite> = []
+}
+
+@derive(Eq, Show)
+pub enum AskMsg {
+    /// Opens the form for a server that somebody found or was invited to.
+    Card
+    Found(model.Id<model.Server>)
+    Text { text: str }
+    Send
+    Withdraw(model.Id<model.Join>)
+    Accept(model.Id<model.Join>)
+    Decline(model.Id<model.Join>)
+    /// Those that are on the screen, and none that came in meanwhile.
+    DeclineAll(Vec<model.Id<model.Join>>)
+    Tab(u64)
+    More
+    Revoke { code: str }
+    RevokeAll
+}
+
+fn AskMsg.with_text(move m: AskMsg, text: str) -> AskMsg { match move m { .Text { .. } => .Text { text: text.clone() }, other => other } }
+
+/// The request that waits on this server.
+fn asked_at(c: app.base.Core, server: model.Id<model.Server>) -> Option<model.Asked> {
+    for a in c.joins.asked { if a.server == server { return .Some(a.clone()) } }
+    .None
+}
+
+fn waiting(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Join> {
+    let out: Vec<model.Join> = []
+    for j in c.joins.open { if j.server == server { out.push(j.clone()) } }
+    out
+}
+
+fn ask_for(mut s: State, move a: Asking) {
+    s.asking = move a
+    s.form = .Ask
+    s.wrong = .None
+    s.busy = false
+}
+
+fn on_ask(mut s: State, move m: AskMsg, mut c: app.base.Core) {
+    match move m {
+        .Card => { if s.into.card.clone() is .Some(x) { ask_for(mut s, Asking { server: .Some(x.server), name: x.name.clone(), question: x.question.clone(), must_answer: x.must_answer, code: .Some(x.code.clone()) }) } }
+        .Found(id) => { if s.finding.at(id) is .Some(x) { ask_for(mut s, Asking { server: .Some(id), name: x.name.clone(), question: x.question.clone(), must_answer: x.must_answer }) } }
+        .Text { text } => {
+            s.asking.text = move text
+            s.wrong = .None
+        }
+        .Send => {
+            let .Some(server) = s.asking.server else { return }
+            if s.busy { return }
+            if s.asking.must_answer && s.asking.text.trim().is_empty() {
+                s.wrong = .Some(.Bad { field: .Text, why: .Empty })
+                return
+            }
+            s.busy = true
+            c.ask(.Join(.Ask { server, code: s.asking.code.clone(), text: s.asking.text.trim().clone() }))
+        }
+        .Withdraw(id) => c.ask(.Join(.Withdraw { id }))
+        .Accept(id) => c.ask(.Join(.Accept { id }))
+        .Decline(id) => c.ask(.Join(.Decline { ids: [id] }))
+        .DeclineAll(ids) => c.ask(.Join(.Decline { ids: move ids }))
+        .Tab(i) => {
+            s.desk.past = i == 1
+            if s.desk.past { load_past(mut s, .None, mut c) }
+        }
+        .More => { if !s.desk.decided.is_empty() { load_past(mut s, .Some(s.desk.decided[s.desk.decided.len() - 1].id), mut c) } }
+        .Revoke { code } => c.ask(.Invite(.Revoke { code: move code }))
+        .RevokeAll => { if open_server(c) is .Some(h) { c.ask(.Invite(.RevokeAll { server: h.id })) } }
+    }
+}
+
+fn load_past(mut s: State, before: Option<model.Id<model.Join>>, mut c: app.base.Core) {
+    let .Some(h) = open_server(c) else { return }
+    if s.desk.busy { return }
+    s.desk.busy = true
+    c.ask(.Join(.Decided { server: h.id, before }))
+}
+
+/// Another place is open. Loads what its page shows.
+fn enter(mut s: State, mut c: app.base.Core) {
+    // A server answers only people who are signed in. `Started` comes here again.
+    if !(c.session is .In) { return }
+    match c.place.clone() {
+        .Settings { of: .Server { server }, section } => {
+            s.desk = Desk {}
+            if section == "invites" { c.ask(.Invite(.List { server })) }
+            if section == "directory" && c.directory { c.ask(.Find(.Standing { server })) }
+        }
+        .Invite { code } => {
+            if s.into.typed != code { s.into = Coming { typed: move code }; }
+            if s.into.card is .None { check_pasted(mut s, mut c) }
+        }
+        .Discover { .. } => look_around(mut s, mut c)
+        .Overview(id) => {
+            s.home = Overview {}
+            load_news(mut s, id, mut c)
+        }
+        _ => {}
+    }
+}
+
+fn hear_join(mut s: State, cmd: model.Join.Command, reply: model.Reply, mut c: app.base.Core) {
+    match reply {
+        .Join(.Asked(a)) => {
+            if s.form is .Ask { done(mut s) }
+            c.say(c.t(lang.joining.SENT))
+        }
+        .Join(.Decided { joins, more }) => {
+            s.desk.busy = false
+            let .Decided { server, before } = cmd else { return }
+            if open_server(c) is .Some(h) && h.id == server {
+                if before is .None { s.desk.decided = [] }
+                for j in joins { if !s.desk.decided.any({ x => x.id == j.id }) { s.desk.decided.push(j.clone()) } }
+                s.desk.more = more
+            }
+        }
+        _ => {}
+    }
+}
+
+fn hear_no_join(mut s: State, cmd: model.Join.Command, no: model.Refusal, mut c: app.base.Core) {
+    s.busy = false
+    s.desk.busy = false
+    match cmd {
+        .Ask { .. } => s.wrong = .Some(no.clone())
+        // Another moderator was faster, and the event says so.
+        .Accept { .. } | .Decline { .. } if no is .Missing => {}
+        _ => c.fault(lang.refusal(c.language, no))
+    }
+}
+
+fn draw_asking(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let a = s.asking.clone()
+    let title = "${c.t(lang.joining.ASK)}: ${a.name}"
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        b.words(.Para, "dialog-text", c.t(lang.joining.ASKS_HINT))
+        let on = b.on(.Submit, Msg.Ask(.Send))
+        b.enter(view.Node { kind: .Form, look: "form", label: title.clone(), on: [on] })
+        let error: Option<str> = match s.wrong { .Some(r) => .Some(lang.refusal(c.language, r)), .None => .None }
+        kit.field(mut b, kit.Field { label: if a.question.is_empty() { c.t(lang.joining.MESSAGE) } else { a.question.clone() }, value: a.text.clone(), hint: c.t(lang.joining.MESSAGE_HINT), error: move error, flags: view.AUTOFOCUS, key: 1, limit: model.ANSWER_MOST }, Msg.Ask(.Text { text: "" }))
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.joining.SEND), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Ask(.Send))
+        b.leave()
+    }
+}
+
+/// One's own requests.
+fn draw_mine(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.joins.asked.is_empty() {
+        b.el(.Col, "state") { mut b => kit.message(mut b, "inbox", c.t(lang.joining.NONE_MINE), c.t(lang.joining.NONE_MINE_TEXT)) }
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.MINE) })
+    for a in c.joins.asked {
+        b.enter(view.Node { kind: .Item, look: "join-row", key: a.id.n.to_u64() })
+        kit.avatar(mut b, a.name, a.server.n, 40)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "person-name", a.name)
+            b.words(.Para, "person-user", lang.joining.asked(c.language, a.made_ms, c.zone_min))
+            if a.state is .Declined { b.words(.Para, "join-text", "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone_min)}") } else { b.words(.Para, "join-text", c.t(lang.joining.WAITS)) }
+        }
+        if a.state is .Open { kit.button(mut b, kit.Button { label: c.t(lang.joining.WITHDRAW), small: true }, Msg.Ask(.Withdraw(a.id))) }
+        b.leave()
+    }
+    b.leave()
+}
+
+/// The section of the settings where moderators decide.
+fn draw_requests(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let open = waiting(c, h.id)
+    kit.tabs(mut b, c.t(lang.joining.REQUESTS), [kit.Tab { label: c.t(lang.joining.OPEN), count: open.len() }, kit.Tab { label: c.t(lang.joining.DECIDED) }], if s.desk.past { 1 } else { 0 }) { i => Msg.Ask(.Tab(i)) }
+    if s.desk.past {
+        for j in s.desk.decided { draw_join(c, j, mut b) }
+        if s.desk.decided.is_empty() { b.words(.Para, "dialog-text", c.t(if s.desk.busy { lang.LOADING } else { lang.joining.NONE_DECIDED })) }
+        if s.desk.more { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.joining.MORE), flags: if s.desk.busy { view.BUSY } else { 0 } }, Msg.Ask(.More)) } }
+        return
+    }
+    if open.is_empty() {
+        b.words(.Para, "dialog-text", c.t(lang.joining.NONE_OPEN))
+        return
+    }
+    for j in open { draw_join(c, j, mut b) }
+    let all: Vec<model.Id<model.Join>> = []
+    for j in open { all.push(j.id) }
+    if all.len() > 1 {
+        ask_button(mut b, kit.Button { label: c.t(lang.joining.DECLINE_ALL) }, 84, kit.Ask { title: lang.joining.all_title(c.language, all.len()), text: c.t(lang.joining.DECLINE_ALL_TEXT), yes: c.t(lang.joining.DECLINE_ALL) }, Msg.Ask(.DeclineAll(all.clone())))
+    }
+}
+
+fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Article, look: "join-row", key: j.id.n.to_u64() })
+    kit.avatar(mut b, j.person.name, j.person.id.n, 40)
+    b.el(.Col, "grow") { mut b =>
+        b.words(.Para, "person-name", j.person.name)
+        b.words(.Para, "person-user", "@${j.person.username} · ${lang.Moment.at(j.made_ms, c.zone_min).full(c.language)}")
+        if !j.text.is_empty() { b.words(.Para, "join-text", j.text) }
+        if j.invited_by is .Some(u) { b.words(.Para, "person-user", lang.joining.invited_by(c.language, u.name)) }
+        if j.state != .Open {
+            let by = match j.by { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+            let at = lang.Moment.at(j.decided_ms, c.zone_min).full(c.language)
+            b.words(.Para, "person-user", "${if j.state is .Accepted { lang.joining.accepted_by(c.language, by) } else { lang.joining.declined_by(c.language, by) }}, $at")
+        }
+        if j.state is .Open {
+            b.el(.Row, "join-do") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.joining.DECLINE), small: true }, Msg.Ask(.Decline(j.id)))
+                kit.button(mut b, kit.Button { label: c.t(lang.joining.ACCEPT), tone: .Main, small: true }, Msg.Ask(.Accept(j.id)))
+            }
+        }
+    }
+    b.leave()
+}
+
+/// The section with all links that work.
+fn draw_links(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if s.desk.invites.is_empty() {
+        b.words(.Para, "dialog-text", c.t(lang.joining.NO_INVITES))
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.INVITES) })
+    for i in s.desk.invites {
+        b.enter(view.Node { kind: .Item, look: "join-row", key: view.key_of(i.code) })
+        kit.avatar(mut b, i.maker.name, i.maker.id.n, 32)
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "person-name", i.code)
+            b.words(.Para, "person-user", lang.joining.made_by(c.language, i.maker.name, i.made_ms, c.zone_min))
+            b.words(.Para, "person-user", lang.invites.state(c.language, i, c.zone_min))
+        }
+        kit.button(mut b, kit.Button { label: c.t(lang.joining.REVOKE), small: true, key: view.key_of(i.code) }, Msg.Ask(.Revoke { code: i.code.clone() }))
+        b.leave()
+    }
+    b.leave()
+    ask_button(mut b, kit.Button { label: c.t(lang.joining.REVOKE_ALL) }, 85, kit.Ask { title: "${c.t(lang.joining.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, Msg.Ask(.RevokeAll))
+}

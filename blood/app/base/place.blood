@@ -65,7 +65,8 @@ pub enum Place {
     Board(model.Id<model.Server>)
     /// `section` is empty for the first one, and for the list of sections on a phone.
     Settings { of: Area, section: str }
-    Discover
+    /// The directory of servers. Empty words filter nothing.
+    Discover { find: str = "", tongue: str = "", theme: str = "" }
     JoinRequests
     Share
     Invite { code: str }
@@ -91,28 +92,45 @@ pub enum Side {
     Chat
 }
 
-/// A whole address. `mark` is what stood behind `#`. `message` is the one to show in the conversation; it
-/// comes from outside, as in a notice of the system, and does not stay in the address.
+/// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for. `message` is the
+/// one to show in the conversation; it comes from outside, as in a notice of the system, and does not stay in
+/// the address.
 @derive(Eq, Show)
-pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", message: Option<model.Id<model.Message>> = .None }
+pub struct Address { place: Place, side: Option<Side> = .None, mark: str = "", find: str = "", message: Option<model.Id<model.Message>> = .None }
 
 pub fn Address.of(path: str) -> Address {
     let (rest, mark) = cut(path, "#")
     let (way, query) = cut(rest, "?")
     let side: Option<Side> = .None
+    let (find, tongue, theme) = ("", "", "")
     let message: Option<model.Id<model.Message>> = .None
     for q in query.split("&") {
         let (key, value) = cut(q, "=")
-        if key == "side" { side = Side.of(value) }
-        if key == "m" && number(value) > 0 { message = .Some(model.Id<model.Message> { n: number(value) }) }
+        match key {
+            "side" => side = Side.of(value)
+            "find" => find = words(value)
+            "language" => tongue = words(value)
+            "topic" => theme = words(value)
+            "m" => { if number(value) > 0 { message = .Some(model.Id<model.Message> { n: number(value) }) } }
+            _ => {}
+        }
     }
-    Address { place: place_of(way), side, mark, message }
+    // The directory keeps its words itself, together with its filters.
+    if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark } }
+    Address { place: place_of(way), side, mark, find, message }
 }
 
 /// What stands before the first `at` in `s`, and after it.
 priv fn cut(s: str, at: str) -> (str, str) {
     let i = s.find(at) catch { NotFound => return (s.clone(), "") }
     (s[0..i].clone(), s[i + at.len()..s.len()].clone())
+}
+
+/// A value of a query as people wrote it.
+priv fn words(s: str) -> str {
+    let out = ""
+    let done = try std.url.decode_component(s.replace("+", " "), mut out)
+    if done.is_ok() { out } else { "" }
 }
 
 priv fn number(s: str) -> i64 { std.num.parse_i64(s) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 } }
@@ -157,7 +175,7 @@ priv fn place_of(path: str) -> Place {
         }
         "settings" => settings(.You, nth(parts, 1), n - 1, lost)
         "operator" => settings(.Operator, nth(parts, 1), n - 1, lost)
-        "discover" => if n == 1 { .Discover } else { lost }
+        "discover" => if n == 1 { .Discover {} } else { lost }
         "join-requests" => if n == 1 { .JoinRequests } else { lost }
         "share" => if n == 1 { .Share } else { lost }
         "parts" => if n == 1 { .Parts } else { lost }
@@ -197,7 +215,15 @@ pub fn Place.path(p: Place) -> str {
         .Room { server, room } => "/s/${server.n}/c/${room.n}"
         .Board(id) => "/s/${id.n}/whiteboard"
         .Settings { of, section } => if section.is_empty() { of.path() } else { "${of.path()}/$section" }
-        .Discover => "/discover"
+        .Discover { find, tongue, theme } => {
+            let out = "/discover"
+            for (key, value) in [("find", find.clone()), ("language", tongue.clone()), ("topic", theme.clone())] {
+                if value.is_empty() { continue }
+                out.push("${if out.contains("?") { "&" } else { "?" }}$key=")
+                std.url.encode_component(mut out, value)
+            }
+            out
+        }
         .JoinRequests => "/join-requests"
         .Share => "/share"
         .Invite { code } => "/invite/$code"
@@ -235,7 +261,11 @@ pub fn Side.of(name: str) -> Option<Side> {
 
 pub fn Address.path(a: Address) -> str {
     let out = a.place.path()
-    if a.side is .Some(s) { out.push("?side=${s.name()}") }
+    if a.side is .Some(s) { out.push("${if out.contains("?") { "&" } else { "?" }}side=${s.name()}") }
+    if !a.find.is_empty() {
+        out.push(if out.contains("?") { "&find=" } else { "?find=" })
+        std.enc.push_percent(mut out, a.find, .Component)
+    }
     if !a.mark.is_empty() { out.push("#${a.mark}") }
     out
 }

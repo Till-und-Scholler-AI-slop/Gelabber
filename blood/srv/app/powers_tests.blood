@@ -13,7 +13,7 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> m
 }
 
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    let s = srv.live.Stage.open([srv.post.tables(), srv.servers.invite_tables(), srv.reports.tables()])?
+    let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables(), srv.reports.tables()])?
     s.world.set(.MessagesPerMinute, "1000")?
     s
 }

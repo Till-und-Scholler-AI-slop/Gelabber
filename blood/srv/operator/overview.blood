@@ -22,8 +22,8 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
         servers: model.Operator.Servers { all: w.servers.len().to_i64() }
         messages: model.Operator.Messages { day: day_all, week: week_all, direct_week }
         files: model.Operator.Files {
-            count: sql"SELECT COUNT(*) FROM files WHERE message IS NOT NULL".scalar<i64>()?
-            bytes: sql"SELECT COALESCE(SUM(size), 0) FROM files WHERE message IS NOT NULL".scalar<i64>()?
+            count: sql"SELECT COALESCE(SUM(files), 0) FROM weights".scalar<i64>()?
+            bytes: sql"SELECT COALESCE(SUM(bytes), 0) FROM weights".scalar<i64>()?
             today: sql"SELECT COALESCE(SUM(size), 0) FROM files WHERE id >= $today".scalar<i64>()?
         }
         connections: w.connections().to_i64()

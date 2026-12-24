@@ -50,6 +50,8 @@ fn plain(d: model.Denial) -> Text {
         .Banned => Text { de: "Du bist auf diesem Server gesperrt.", en: "You are banned from this server." }
         .JoinsPaused => Text { de: "Der Server nimmt gerade niemanden auf.", en: "The server is not taking anyone at the moment." }
         .NameBlocked => Text { de: "Dein Name enthält ein Wort, das hier gesperrt ist.", en: "Your name contains a word that is blocked here." }
+        .AsksFirst => Text { de: "Hier musst du erst um Aufnahme bitten.", en: "You have to ask to join here." }
+        .RulesChanged => Text { de: "Die Regeln wurden gerade geändert. Lies sie bitte noch einmal.", en: "The rules have just changed. Please read them again." }
         .Blocked => Text { de: "Du hast diese Person blockiert.", en: "You have blocked this person." }
         .NotTaken => Text { de: "Diese Person nimmt gerade keine Nachrichten von dir an.", en: "This person is not taking messages from you at the moment." }
         .PersonGone => Text { de: "Dieses Konto gibt es nicht mehr.", en: "This account no longer exists." }

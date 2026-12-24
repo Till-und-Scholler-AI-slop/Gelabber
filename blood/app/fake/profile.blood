@@ -96,9 +96,9 @@ fn Fake.wear_picture(mut f: Fake, me: model.Id<model.User>, part: model.Profile.
     f.tell(.Account(.Changed(f.user(me))))
 }
 
-fn Fake.card_of(f: Fake, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Card {
-    if f.shy.contains(user) { return model.Card { user: f.user(user), profile: .None } }
-    let out = model.Card { user: f.user(user), profile: .Some(f.cards.get_cloned(user) ?? model.Profile {}), operator: f.badges.contains(user) }
+fn Fake.card_of(f: Fake, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Profile.Card {
+    if f.shy.contains(user) { return model.Profile.Card { user: f.user(user), profile: .None } }
+    let out = model.Profile.Card { user: f.user(user), profile: .Some(f.cards.get_cloned(user) ?? model.Profile {}), operator: f.badges.contains(user) }
     if server is .Some(s) { out.here = f.here.get_cloned((s, user)) }
     if user == me { return out }
     for m in f.members { if m.members.any({ x => x.user == me }) && m.members.any({ x => x.user == user }) { out.servers.push(m.server) } }

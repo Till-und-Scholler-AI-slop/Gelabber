@@ -1,6 +1,8 @@
 /// Every statement of the server on tables that are too large to read whole. Rule: a command
 /// touches a few pages, however much there is. A new subject adds rows to `fill` and its commands
-/// to the list in the test.
+/// to the list in the test. Three are not in it: the overview of the operators, their list of registrations,
+/// which end after a day, and of invitations, which they make by hand. `OFFSET` reads what it skips, so
+/// a late page of closed reports costs more than the first one, which is in the list.
 namespace srv.app
 
 /// Pages one statement may read. A path to one row and back out through an index is about ten; a
@@ -66,7 +68,11 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO passkeys(id, user, key, public, count, name, made_ms) VALUES($n, $n, ${"$long$n"}, $long, 1, $long, 0)")?
             let _ = tx.exec(sql"INSERT INTO identities(id, user, provider, subject, email, made_ms) VALUES($n, $n, 'test', ${"$long$n"}, $long, 0)")?
             if i <= 500 { let _ = tx.exec(sql"INSERT INTO servers(id, name, owner) VALUES($n, 'Other', $user)")? }
-            let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, $server, $n)")?
+            let at_home = i <= 500
+            let state = if i <= 50 { "open" } else { "declined" }
+            let decided: i64 = if i <= 50 { 0 } else { 9_000_000_000_000 }
+            let _ = tx.exec(sql"INSERT INTO joins(id, server, person, text, made_ms, state, decided_ms) VALUES($n, ${if at_home { server } else { 1 + n % 500 }}, $n, 'Hello', 0, $state, $decided)")?
+            let _ = tx.exec(sql"INSERT INTO rooms(id, kind, name, server, place) VALUES($n, 'text', $long, ${if at_home { server } else { 1 + n % 500 }}, $n)")?
             let _ = tx.exec(sql"INSERT INTO reads(user, room, upto) VALUES($n, $n, 1)")?
             let _ = tx.exec(sql"INSERT INTO notify_choices(user, place, choice) VALUES($n, $n, '')")?
         }
@@ -102,6 +108,11 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
             let _ = tx.exec(sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($n, $where, $user, $long, 0, $n)")?
             if i % 20 == 0 { let _ = tx.exec(sql"INSERT INTO invites(code, server, maker, made_ms, ends_ms) VALUES(${"old$n"}, ${if i == 20 { server } else { 1 + n % 500 }}, $user, 0, 9000000000000)")? }
             let _ = tx.exec(sql"INSERT INTO keys(user, key, made, at_ms) VALUES($user, ${"old$n"}, $n, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($n, ${"https://$n.example/"}, '{}', $n, 9000000000000, 9000000000000)")?
+            let _ = tx.exec(sql"INSERT INTO card_users(id, room, message, place, card, url, hidden) VALUES($n, $where, $n, 1, $n, $long, 0)")?
+            let _ = tx.exec(sql"INSERT INTO room_links(id, room, message, author, pos, url) VALUES($n, $where, $n, $user, ${n * 16}, ${"https://$n.example/"})")?
+            let _ = tx.exec(sql"INSERT INTO gif_answers(question, body, until_ms) VALUES(${"medium $n x"}, ${"{\"gifs\":[],\"more\":true}"}, 9000000000000)")?
+            if i <= 2000 { let _ = tx.exec(sql"INSERT INTO gifs_kept(id, user, slug, body) VALUES($n, $n, $long, $long)")? }
             let _ = tx.exec(sql"INSERT INTO calls(room, message, who, kind) VALUES($where, $n, ${if i % 9 == 0 { user } else { n }}, 0)")?
             for e in ["*", "=$user", "$long$n", "wort"] { let _ = tx.exec(sql"INSERT INTO found(room, entry, back) VALUES($where, $e, ${-n})")? }
             let _ = tx.exec(sql"INSERT INTO indexed(room, message, entries) VALUES($where, $n, '* wort')")?
@@ -115,7 +126,10 @@ priv fn fill(server: i64, room: i64, user: i64) needs { sql.Db } fails { sql.Err
                 let _ = tx.exec(sql"INSERT INTO scheduled(id, user, room, text, files, at_ms, try_ms, waits) VALUES($n, ${1 + n % 2000}, $where, $long, '[]', 9000000000000, 9000000000000, 1)")?
                 let other = 1 + n % 2000
                 let _ = tx.exec(sql"INSERT INTO server_log(id, server, by, kind, action, name, reason, changes) VALUES($n, $server, $other, '\"Rooms\"', '\"RoomAdded\"', $long, '', '[]')")?
-                let _ = tx.exec(sql"INSERT INTO reports(id, by, kind, target, about, reason, details, seen, name) VALUES($n, $other, 'message', $n, '', '', $long, $long, '')")?
+                let id = model.Id<model.User> { n }
+                let seen = model.Report.Seen.Person { user: model.User { id, name: long.clone(), username: "x" }, member: .None }
+                let done: Option<i64> = if i % 1000 > 0 { .Some(n) } else { .None }
+                let _ = tx.exec(sql"INSERT INTO reports(id, by, kind, target, about, reason, details, seen, name, done_ms) VALUES($n, $other, ${if i % 20 == 0 { "person" } else { "server" }}, $n, ${std.json.encode(model.Report.About.Person { user: id, on: .None })}, ${std.json.encode(model.Report.Reason.Spam)}, $long, ${std.json.encode(seen)}, '', $done)")?
                 let _ = tx.exec(sql"INSERT INTO report_notices(id, user, kind, name, by_operator, at_ms) VALUES($n, $other, 'message', $long, 1, 0)")?
             }
             if i % 2 == 0 { let _ = tx.exec(sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message, shown, body, pos) VALUES($n, $user, $long, 'image/png', 1, 1, 1, 1, $n, $where, $n, ${1 + n / 2 % 2}, $n, ${n * 16})")? }
@@ -141,7 +155,7 @@ test "no command reads a whole table" {
         let room = a.world.rooms_of(server)[1].id
         fill(server.n, room.n, who.user.n)?
         // The program starts on the large database. That reads all people and rooms, once.
-        a = App.open(srv.live.Settings { files: "/data/files", operators: ["anna@example.org"], mail: .Some(.Folder { path: "/mail" }) })?
+        a = App.open(srv.live.Settings { files: "/data/files", gif_key: "key", operators: ["anna@example.org"], mail: .Some(.Folder { path: "/mail" }) })?
         a.connect(7, who.clone())
         a.hear(7, hello(.None))
         sql.sqlite.Sqlite.pragma_exec("cache_size = 4")?
@@ -178,6 +192,17 @@ test "no command reads a whole table" {
             .Invite(.Take { code: "aaaaaaaaaaaa" })
             .Invite(.Revoke { code: "aaaaaaaaaaaa" })
             .Server(.AddRoom { key: "r", server, kind: .Text, name: "x", parent: .None })
+            .Server(.Change { server, changes: [.Name("Home 2"), .Adult(true)] })
+            .Server(.ChangeRoom { room, changes: [.Topic("About"), .Warning(.Adult)] })
+            .Server(.Confirm { server, room: .Some(room), warning: .Adult })
+            .Server(.Confirm { server, room: .None, warning: .Adult })
+            .Server(.MoveRoom { room: model.Id<model.Room> { n: 400 }, parent: .None, before: .Some(model.Id<model.Room> { n: 300 }) })
+            .Server(.DeleteRoom { room: model.Id<model.Room> { n: 400 } })
+            .Join(.Accept { id: model.Id<model.Join> { n: 1 } })
+            .Join(.Decline { ids: [model.Id<model.Join> { n: 2 }] })
+            .Join(.Decided { server, before: .Some(model.Id<model.Join> { n: 400 }) })
+            .Server(.Change { server, changes: [.Rules("Be kind")] })
+            .Server(.AskRulesAgain { server })
             .People(.Code { fresh: true })
             .People(.Ask(.Name("other7")))
             .People(.Withdraw { user: other(7) })
@@ -206,7 +231,7 @@ test "no command reads a whole table" {
             .Later(.Save { message: id })
             .Later(.Remind { message: id, at_ms: .Some(srv.live.now_ms() + 3_600_000) })
             .Later(.Unsave { message: id })
-            .Later(.Schedule { key: "l", room, text: "later", at_ms: srv.live.now_ms() + 3_600_000 })
+            .Later(.Schedule { key: "later", room, text: "later", at_ms: srv.live.now_ms() + 3_600_000 })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Edit { id, text: "y" })
@@ -239,6 +264,12 @@ test "no command reads a whole table" {
             .Safety(.SetWords { server, words: ["x"] })
             .Safety(.Pause { server, for_ms: 0, talks: true })
             .Report(.Send { about: .Person { user: model.Id<model.User> { n: 20 }, on: .None }, reason: .Spam, details: "" })
+            .Operator(.Reports {})
+            .Operator(.Reports { done: true })
+            .Operator(.Reports { about: .Some(server) })
+            .Operator(.Reports { done: true, about: .Some(server) })
+            .Operator(.Report { id: model.Id<model.Report> { n: 70 } })
+            .Operator(.Close { id: model.Id<model.Report> { n: 1000 }, acted: true })
             .Report(.Flags { server })
             .Report(.Mine)
             .Audit(.Read { server, by: .None, kind: .None, before: .None })
@@ -248,11 +279,34 @@ test "no command reads a whole table" {
             .File(.Describe { id: model.Id<model.File> { n: 9_996 }, alt: "x" })
             .File(.Cover { id: model.Id<model.File> { n: 9_996 }, spoiler: true })
             .File(.Allowance)
+            .File(.Links { room, before: .None })
+            .Message(.Send { key: "l", room, text: "https://9.example https://new.example" })
+            .Message(.DropCards { id })
+            .Gif(.Search { text: "x", page: 9 })
+            .Gif(.Kept)
+            .Gif(.Unkeep { slug: "x" })
             .Message(.Delete { id })
             .Contact(.Feedback(.Send { key: "f", kind: .Idea, text: "x", about: model.Feedback.About {} }))
             .Contact(.Feedback(.Mine {}))
             .Operator(.Feedback(.List {}))
             .Operator(.Feedback(.List { done: true, kind: .Some(.Idea) }))
+            .Operator(.Accounts { find: "other7" })
+            .Operator(.Accounts { which: .Disabled })
+            .Operator(.Accounts { which: .Resting })
+            .Operator(.Accounts { which: .Leaving })
+            .Operator(.Account { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Disable { id: model.Id<model.User> { n: 77 }, bar: model.Bar { why: "x" }, tell: true })
+            .Operator(.Enable { id: model.Id<model.User> { n: 77 } })
+            .Operator(.MailConfirm { id: model.Id<model.User> { n: 77 } })
+            .Operator(.CodesOff { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Confirm { id: model.Id<model.User> { n: 77 } })
+            .Operator(.Servers { find: "o" })
+            .Operator(.Server { id: server })
+            .Operator(.Heirs { server })
+            .Operator(.Block { server: model.Id<model.Server> { n: 77 }, bar: model.Bar { why: "x" } })
+            .Operator(.Unblock { server: model.Id<model.Server> { n: 77 } })
+            .Operator(.Invite { key: "n", email: "x@example.org", note: "", mail: true })
+            .Operator(.Revoke { id: model.Id<model.Invitation> { n: 77 } })
             .Operator(.Feedback(.Open { id: model.Id<model.Feedback> { n: 77 } }))
             .Search(.Find(model.Search { place: .Room(room), text: "wort xx" }))
             .Search(.Find(model.Search { place: .Server(server), from: .Some(who.user), oldest_first: true }))
@@ -265,17 +319,25 @@ test "no command reads a whole table" {
             .Notify(.Usual(model.Notify.Usual { server, level: .Mentions }))
             .Notify(.Prefs(model.Notify.Prefs {}))
         ].to_vec()
+        let wrong: Vec<str> = []
         for c in commands {
             a.hear(7, asked(5, c))
             a.work_off()
             let got = heard(mut a, 7)
-            assert got.any({ text => text.starts_with("{\"Yes\"") })
+            if !got.any({ text => text.starts_with("{\"Yes\"") }) { wrong.push("${std.json.encode(c)}: ${std.text.join(got, " ")}") }
         }
+        assert std.text.join(wrong, "\n") == ""
+        // A server goes with its members, roles and links, so an empty one shows what is read besides.
+        for id in a.world.servers.keys() {
+            if a.world.servers.get_view(id) is .Some(c) && c.server.name == "Two" { a.hear(7, asked(5, .Server(.Delete { server: id }))) }
+        }
+        assert heard(mut a, 7).len() == 2
         assert a.expect(srv.live.Request { method: .Post, path: "/api/files", token: token.clone(), length: 5 })? is .Store { .. }
         for path in ["/api/files/9996", "/api/files/123456"] {
             a.receive(1, srv.live.Request { method: .Get, path: path.clone(), token: token.clone() })
         }
         assert a.take_answers().len() == 2
+        srv.operator.tick(mut a.world)?
         let mail = std.mem.replace(mut a.world.settings.mail, .None)
         let _ = register(mut a, "bert")
         assert post(mut a, "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "bert@example.org", password: "right horse" })).0 == 200
@@ -291,13 +353,15 @@ test "no command reads a whole table" {
             let _ = sql"UPDATE accounts SET gone_ms = 1, keep = 0 WHERE user = $n".exec()?
             for m in 0i64..40 { let _ = sql"UPDATE messages SET author = $n WHERE id = ${n * 10 + m}".exec()? }
         }
+        // One of these writes is where the journal goes back into the file.
+        let _ = Meter.guilty()
         a.world.settings.accounts.unused_days = 365
         for _ in 0..3 { a.clear_up() }
         assert sql"SELECT count(*) FROM messages WHERE author >= 600 AND author <= 602".scalar<i64>()? < 120
         // Afterwards all people and rooms are read again, as at the start. The end of a person itself goes through
         // twenty tables, and `people_tests` sees to it that each of them has an index for that. A conversation in
         // which nobody is left goes through ten.
-        assert std.text.join(Meter.guilty().filter({ s => s.contains(" WHERE ") && !s.contains("DELETE FROM people") && !s.contains("DELETE FROM rooms") }), "\n") == ""
+        assert std.text.join(Meter.guilty().filter({ s => s.contains(" WHERE ") && !s.contains("FROM rooms WHERE kind") && !s.contains("DELETE FROM people") && !s.contains("DELETE FROM rooms") }), "\n") == ""
 
         // The meter sees a scan when there is one.
         let _ = sql"SELECT count(*) FROM messages WHERE text = 'y'".scalar<i64>()?

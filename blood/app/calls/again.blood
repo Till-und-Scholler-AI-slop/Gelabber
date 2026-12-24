@@ -1,0 +1,115 @@
+/// What outlives a page: the call that this device is in. And how a call ended that nobody left.
+namespace app.calls
+
+/// A host keeps it for this page alone, see `app.base.Fx.Save`.
+const KEPT: str = "tab.call"
+const KEPT_FOR_MS: i64 = 5 * 60_000
+const KEPT_EVERY_MS: i64 = 30_000
+/// The buttons of notices.
+const GET_OUT: str = "call.leave"
+const ONCE_MORE: str = "call.again."
+/// A seat that was lost this often within a minute is lost for good: the servers disagree about it.
+const RENEWALS: u64 = 4
+const RENEWED_MS: i64 = 60_000
+/// Whoever sat this long without losing the seat starts to count anew.
+const CALM_MS: i64 = 30_000
+
+@derive(Eq, Show, std.Json)
+struct KeptCall {
+    user: model.Id<model.User>
+    room: model.Id<model.Room>
+    seat: Option<model.Id<model.Seat>> = .None
+    muted: bool = false
+    deafened: bool = false
+    /// The page was still there then. After a crash nobody can say more.
+    at_ms: i64
+}
+
+/// Writes down where we sit, so that the next page finds it.
+fn hold(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.calls.place() else {
+        if s.kept is .Some(_) { c.save(KEPT, "") }
+        s.kept = .None
+        return
+    }
+    let seat: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
+    let now = KeptCall { user: c.me, room, seat, muted: c.calls.muted, deafened: c.calls.deafened, at_ms: c.now_ms }
+    if s.kept is .Some(k) && c.now_ms < k.at_ms + KEPT_EVERY_MS && k == (KeptCall { at_ms: k.at_ms, ..now.clone() }) { return }
+    c.save(KEPT, std.json.encode(now))
+    s.kept = .Some(move now)
+}
+
+/// Goes back into the call that the page before this one was in, if that is not long ago.
+fn return_to_call(mut s: State, mut c: app.base.Core) {
+    let text = c.kept(KEPT) ?? ""
+    if text.is_empty() || c.calls.place().is_some() { return }
+    // Whatever comes of it, it counts once.
+    c.save(KEPT, "")
+    let .Ok(k) = try std.json.decode<KeptCall>(text) else { return }
+    if k.user != c.me || c.now_ms < k.at_ms || c.now_ms > k.at_ms + KEPT_FOR_MS { return }
+    let .Some(room) = c.room_at(k.room) else { return }
+    c.calls.muted = k.muted
+    c.calls.deafened = k.deafened
+    if (c.calls.sitting(c.me).any { x => k.seat != .Some(x.seat.id) }) {
+        s.asks = .Some(k.room)
+        return
+    }
+    s.over = .None
+    c.note(.Asked)
+    ask(k.room, k.seat, false, mut c)
+    c.offer(lang.calls.back_in(c.language, room.name), c.t(lang.calls.LEAVE), GET_OUT.clone())
+}
+
+/// What a button of our notices does.
+fn chosen(mut s: State, tag: str, mut c: app.base.Core) {
+    if tag == GET_OUT { leave(mut s, mut c) }
+    if !tag.starts_with(ONCE_MORE) { return }
+    let n: Option<i64> = try std.num.parse_i64(tag[ONCE_MORE.len()..])
+    if n is .Some(n) { join(mut s, model.Id<model.Room> { n }, mut c) }
+}
+
+/// Why a call is over that nobody ended.
+@derive(Copy, Eq, Show)
+enum Cause {
+    Lost
+    /// The server gave us a seat, but the one for the calls does not answer.
+    Silent
+    /// Nothing gets through from here, and this program has no other way to try.
+    Blocked
+    Unloaded
+    /// The servers do not agree about our seat.
+    Unsure
+}
+
+fn cause(s: State, h: app.base.Here, c: app.base.Core) -> Cause {
+    if s.unloaded { return .Unloaded }
+    if !(c.link.phase is .Live) { return .Lost }
+    if s.silent { return .Silent }
+    // A browser has tried the way through the web server, too.
+    if h.number == 0 { if c.browser { .Silent } else { .Blocked } } else { .Lost }
+}
+
+fn cause_text(x: Cause) -> lang.Text {
+    match x {
+        .Lost => lang.calls.LOST
+        .Silent => lang.calls.SILENT
+        .Blocked => lang.calls.WALLED
+        .Unloaded => lang.calls.UNLOADED
+        .Unsure => lang.calls.UNSURE
+    }
+}
+
+/// Ends the call that cannot go on. It says why, and offers to join again.
+fn give_up(mut s: State, room: model.Id<model.Room>, x: Cause, mut c: app.base.Core) {
+    close_call(mut c)
+    let text = c.t(cause_text(x))
+    s.over = .Some(Over { room, text: text.clone(), cause: .Some(x) })
+    if c.room != .Some(room) { c.offer(move text, c.t(lang.calls.JOIN_AGAIN), "$ONCE_MORE${room.n}") }
+}
+
+/// Whether the seat goes away again and again. Asked each time it is gone.
+fn is_futile(mut s: State, now_ms: i64) -> bool {
+    if !s.renewals.is_empty() && now_ms >= s.renewals[s.renewals.len() - 1] + CALM_MS { s.renewals = [] }
+    s.renewals.retain { at => now_ms < at + RENEWED_MS }
+    s.renewals.len() + 1 >= RENEWALS
+}

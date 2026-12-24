@@ -10,7 +10,7 @@ priv layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetS
 priv layer Host = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, Callers.Local }
 
 priv fn open(options: Options) -> Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
-    let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 100_000 })?
+    let app = srv.app.App.open(srv.live.Settings { files: "/data/files" })?
     Edge.open(move app, Assets.none(), options)?
 }
 
@@ -93,7 +93,7 @@ priv fn history(mut e: Edge, mut p: edge.client.Person, room: model.Id<model.Roo
             return texts
         }
         let page: Vec<str> = []
-        for m in messages { page.push(m.text.clone()) }
+        for m in messages { if m.line is .None { page.push(m.text.clone()) } }
         page.append_move(move texts)
         texts = move page
         if !older { return texts }
@@ -101,10 +101,10 @@ priv fn history(mut e: Edge, mut p: edge.client.Person, room: model.Id<model.Roo
     }
 }
 
-/// The texts of all new messages this person's client was told of.
+/// The texts of all new messages of people that this person's client was told of.
 priv fn heard(p: edge.client.Person) -> Vec<str> {
     let out: Vec<str> = []
-    for ev in p.events { if ev is .Message(.New { message, .. }) { out.push(message.text.clone()) } }
+    for ev in p.events { if ev is .Message(.New { message, .. }) && message.line is .None { out.push(message.text.clone()) } }
     out
 }
 

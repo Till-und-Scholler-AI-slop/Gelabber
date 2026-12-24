@@ -14,7 +14,66 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
         .UsedUp { .. } => lang.Text { de: "Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.", en: "Your upload limit for today is used up. It starts anew at midnight (UTC)." }.to(l)
         .VoiceTooShort => lang.Text { de: "Die Aufnahme ist zu kurz.", en: "The recording is too short." }.to(l)
         .VoiceTooLong => lang.Text { de: "Eine Sprachnachricht darf höchstens 10 Minuten lang sein.", en: "A voice message may be at most 10 minutes long." }.to(l)
+        .GifAlone => lang.Text { de: "Ein GIF steht allein, ohne andere Dateien.", en: "A GIF stands alone, without other files." }.to(l)
         .VoiceAlone => lang.Text { de: "Eine Sprachnachricht steht allein, ohne Text und andere Dateien.", en: "A voice message stands alone, without text or other files." }.to(l)
         .Moves => lang.Text { de: "Ein bewegtes Bild muss quadratisch sein, höchstens 512 × 512 Pixel, 2 MB und 200 Einzelbilder.", en: "A moving picture must be square, at most 512 × 512 pixels, 2 MB and 200 frames." }.to(l)
     }
 }
+
+fn wait(ms: u64) -> str { if ms <= 90_000 { "${(ms + 999) / 1000} s" } else { "${(ms + 59_999) / 60_000} min" } }
+
+pub fn gif_problem(l: model.Language, p: model.Gif.Problem) -> str {
+    match p {
+        .Paused { wait_ms } => match l {
+            .German => "Der GIF-Dienst nimmt gerade keine Anfragen an. Versuch es in ${wait(wait_ms)} wieder."
+            .English => "The GIF service takes no requests right now. Try again in ${wait(wait_ms)}."
+        }
+        .Down => lang.Text { de: "Der GIF-Dienst antwortet nicht. Versuch es später noch einmal.", en: "The GIF service does not answer. Try again later." }.to(l)
+        .KeptTooMany => lang.Text { de: "Du hast schon ${model.GIFS_KEPT_MOST} Favoriten. Entferne zuerst einen.", en: "You already have ${model.GIFS_KEPT_MOST} favourites. Remove one first." }.to(l)
+    }
+}
+
+pub const SHOW_ALL: lang.Text = lang.Text { de: "Dateien anzeigen", en: "Show files" }
+pub const HIDE_ALL: lang.Text = lang.Text { de: "Dateien ausblenden", en: "Hide files" }
+pub const TAB_PICTURES: lang.Text = lang.Text { de: "Bilder", en: "Pictures" }
+pub const TAB_FILES: lang.Text = lang.Text { de: "Dateien", en: "Files" }
+pub const TAB_LINKS: lang.Text = lang.Text { de: "Links", en: "Links" }
+pub const NO_PICTURES: lang.Text = lang.Text { de: "Noch keine Bilder", en: "No pictures yet" }
+pub const NO_PICTURES_TEXT: lang.Text = lang.Text { de: "Bilder und Videos aus diesem Kanal stehen dann hier.", en: "Pictures and videos from this channel will be here." }
+pub const NO_FILES: lang.Text = lang.Text { de: "Noch keine Dateien", en: "No files yet" }
+pub const NO_FILES_TEXT: lang.Text = lang.Text { de: "Dateien aus diesem Kanal stehen dann hier.", en: "Files from this channel will be here." }
+pub const NO_LINKS: lang.Text = lang.Text { de: "Noch keine Links", en: "No links yet" }
+pub const NO_LINKS_TEXT: lang.Text = lang.Text { de: "Links aus diesem Kanal stehen dann hier.", en: "Links from this channel will be here." }
+pub const LOAD_MORE: lang.Text = lang.Text { de: "Mehr laden", en: "Load more" }
+pub const PICTURE: lang.Text = lang.Text { de: "Bild", en: "Picture" }
+pub const NO_WORDS: lang.Text = lang.Text { de: "ohne Beschreibung", en: "no description" }
+pub const WORDS: lang.Text = lang.Text { de: "Bildbeschreibung", en: "Picture description" }
+pub const WORDS_HINT: lang.Text = lang.Text { de: "Für Menschen, die das Bild nicht sehen können.", en: "For people who cannot see the picture." }
+pub const PLAY: lang.Text = lang.Text { de: "Abspielen", en: "Play" }
+pub const STAND_STILL: lang.Text = lang.Text { de: "Anhalten", en: "Pause" }
+pub const SHOW_SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
+pub const LINK_CARD: lang.Text = lang.Text { de: "Linkvorschau", en: "Link preview" }
+pub const WAITING: lang.Text = lang.Text { de: "Angehängte Dateien", en: "Attached files" }
+pub const EDIT: lang.Text = lang.Text { de: "Datei bearbeiten", en: "Edit file" }
+pub const NAME: lang.Text = lang.Text { de: "Name", en: "Name" }
+pub const SPOILER: lang.Text = lang.Text { de: "Als Spoiler verdecken", en: "Hide as a spoiler" }
+pub const SPOILER_HINT: lang.Text = lang.Text { de: "Alle sehen die Datei erst nach einem Klick.", en: "Everyone sees the file only after a click." }
+pub const UPLOAD_BROKE: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
+pub const SMALLER: lang.Text = lang.Text { de: "Verkleinern", en: "Zoom out" }
+pub const LARGER: lang.Text = lang.Text { de: "Vergrößern", en: "Zoom in" }
+pub const WHOLE: lang.Text = lang.Text { de: "Ganzes Bild", en: "Whole picture" }
+pub const BEFORE: lang.Text = lang.Text { de: "Vorheriges Bild", en: "Previous picture" }
+pub const AFTER: lang.Text = lang.Text { de: "Nächstes Bild", en: "Next picture" }
+pub const SAVE_AS: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
+pub const MORE: lang.Text = lang.Text { de: "Aktionen zum Bild", en: "Picture actions" }
+pub const COPY_PICTURE: lang.Text = lang.Text { de: "Bild kopieren", en: "Copy picture" }
+pub const COPY_LINK: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const SHARE: lang.Text = lang.Text { de: "Teilen", en: "Share" }
+pub const NOT_COPIED: lang.Text = lang.Text { de: "Das Bild wurde nicht kopiert", en: "The picture was not copied" }
+
+pub fn play_at(l: model.Language, site: str) -> str { match l { .German => "Auf $site abspielen", .English => "Play on $site" } }
+pub fn uploading(l: model.Language, name: str) -> str { match l { .German => "$name wird hochgeladen", .English => "Uploading $name" } }
+pub fn edit(l: model.Language, name: str) -> str { match l { .German => "$name bearbeiten", .English => "Edit $name" } }
+pub fn remove(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }
+pub fn cancel(l: model.Language, name: str) -> str { match l { .German => "Hochladen von $name abbrechen", .English => "Cancel the upload of $name" } }
+pub fn part(l: model.Language, percent: i64, size: i64) -> str { match l { .German => "$percent % von ${lang.size(l, size)}", .English => "$percent % of ${lang.size(l, size)}" } }

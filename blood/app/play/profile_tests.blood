@@ -148,9 +148,9 @@ test "ACC-155 ACC-156 a card says since when, and leads to servers and friends i
 test "ACC-158 the picture of a card opens large" {
     let (p, s) = card_of_mira({ mut s => for x in mut s.fake.people { if x.user.id == s.mira { x.user.picture = .Some(model.Id<model.File> { n: 9001 }) } } })
     p.press("Bild vergrößern")
-    assert p.app.screen.root.find(.Image, "Bild Mira Lang") != 0
+    assert p.app.screen.root.find(.Image, "Profilbild von Mira Lang") != 0
     p.press("Schließen")
-    assert p.app.screen.root.find(.Image, "Bild Mira Lang") == 0
+    assert p.app.screen.root.find(.Image, "Profilbild von Mira Lang") == 0
     let _ = s
 }
 

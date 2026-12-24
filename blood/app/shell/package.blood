@@ -21,11 +21,13 @@ Package {
         Dep { name: "app.reports", caps: [.Clock] }
         Dep { name: "app.hits", caps: [.Clock] }
         Dep { name: "app.notify", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
         Dep { name: "app.search", caps: [.Clock] }
         Dep { name: "app.parts", caps: [.Clock] }
         Dep { name: "app.desktop", caps: [.Clock] }
         Dep { name: "app.contact", caps: [.Clock] }
         Dep { name: "app.operator", caps: [.Clock] }
         Dep { name: "app.settings", caps: [.Clock] }
+        Dep { name: "app.whiteboard", caps: [.Clock] }
     ]
 }

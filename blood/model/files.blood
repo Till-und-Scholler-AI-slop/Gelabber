@@ -33,6 +33,8 @@ pub struct File {
     /// Average colour of a picture as 0xRRGGBB.
     colour: Option<u32> = .None
     voice: Option<Voice> = .None
+    /// The name under which the search service knows it, for a GIF that came from there.
+    gif: str = ""
 }
 
 /// What makes a sound file a voice message.
@@ -52,6 +54,8 @@ pub enum File.Command {
     Cover { id: Id<File>, spoiler: bool }
     /// The newest first. `before` is the `at` of the last one that is known.
     Shared { room: Id<Room>, kind: File.Kind, before: Option<i64> }
+    /// Links in the messages of a conversation, in the same order.
+    Links { room: Id<Room>, before: Option<i64> }
     /// How much this person may still upload today.
     Allowance
 }
@@ -60,12 +64,17 @@ pub enum File.Command {
 pub enum File.Reply {
     File(File)
     Shared { files: Vec<File.Shared>, people: Vec<User>, more: bool }
+    Links { links: Vec<File.Link>, people: Vec<User>, more: bool }
     Allowance(File.Allowance)
 }
 
 /// A file in the list of a conversation.
 @derive(Eq, Show, std.Json)
 pub struct File.Shared { file: File, message: Id<Message>, author: Id<User>, made_ms: i64, at: i64 }
+
+/// `title` is what the page calls itself, if the server has asked it.
+@derive(Eq, Show, std.Json)
+pub struct File.Link { url: str, title: str = "", message: Id<Message>, author: Id<User>, made_ms: i64, at: i64 }
 
 @derive(Eq, Show, std.Json)
 pub enum File.Event { Changed { room: Id<Room>, message: Id<Message>, file: File } }
@@ -91,6 +100,8 @@ pub enum File.Problem {
     VoiceTooLong
     /// A voice message comes without text and without other files.
     VoiceAlone
+    /// So does a GIF from the search, but it may carry text.
+    GifAlone
     /// A picture that moves is too large, too long or not a square.
     Moves
 }
@@ -140,5 +151,6 @@ pub fn File.check_together(files: Vec<File>, text: str, most: i64) fails { Refus
     if sum > most { fail .File(.TooLargeTogether { most }) }
     let voices: u64 = 0
     for f in files { if f.voice is .Some(_) { voices += 1 } }
+    if files.len() > 1 && files.any({ f => !f.gif.is_empty() }) { fail .File(.GifAlone) }
     if voices > 0 && (files.len() > 1 || !text.is_empty()) { fail .File(.VoiceAlone) }
 }

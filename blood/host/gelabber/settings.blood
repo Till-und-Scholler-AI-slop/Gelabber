@@ -3,7 +3,7 @@
 namespace gelabber
 
 /// Every variable the program reads. `main` fetches them, so that this file needs no environment.
-pub const NAMES: [str; 25] = [
+pub const NAMES: [str; 26] = [
     "GELABBER_ADDRESS"
     "GELABBER_DATA"
     "GELABBER_PUBLIC"
@@ -29,6 +29,7 @@ pub const NAMES: [str; 25] = [
     "GELABBER_BACKUPS"
     "GELABBER_BACKUPS_KEEP"
     "GELABBER_CALLS"
+    "GELABBER_GIF_KEY"
 ]
 
 pub struct Settings {
@@ -94,6 +95,9 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let mail: Option<jobs.Office> = match of(vars, "GELABBER_MAIL") { .Some(m) => .Some(office(m, host)?), .None => .None }
     let mail_from = of(vars, "GELABBER_MAIL_FROM") ?? "Gelabber <noreply@$host>"
     model.Account.check_email(jobs.bare(mail_from)) catch { _ => fail Wrong { name: "GELABBER_MAIL_FROM", advice: "write an address, such as Gelabber <noreply@example.org>" } }
+    let gif_key = of(vars, "GELABBER_GIF_KEY") ?? ""
+    // It becomes a part of an address.
+    if !gif_key.is_empty() && !model.Gif.is_slug(gif_key) { fail Wrong { name: "GELABBER_GIF_KEY", advice: "copy the key as Klipy shows it: letters, digits, - and _" } }
     let web = of(vars, "GELABBER_WEB") ?? ""
     let keep = std.num.parse_u64(of(vars, "GELABBER_BACKUPS_KEEP") ?? "14") ?? 0
     if keep == 0 { fail Wrong { name: "GELABBER_BACKUPS_KEEP", advice: "write how many daily backups to keep, such as 14" } }
@@ -113,11 +117,12 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             "GELABBER_BACKUPS" => of(vars, name) ?? ""
             "GELABBER_BACKUPS_KEEP" => "$keep"
             "GELABBER_MAIL_FROM" => mail_from.clone()
+            "GELABBER_GIF_KEY" => ""
             _ => account_value(vars, name)
         }
-        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") })
+        fixed.push(model.Operator.Fixed { name: name.clone(), value, given: of(vars, name) is .Some(_), hidden: name.ends_with("SECRET") || name.ends_with("_KEY") })
     }
-    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
+    Settings { address: at, calls, data, web, proxies, daily, live: srv.live.Settings { log, operators, mail, mail_from, gif_key, fixed, accounts: rules(vars)?, idle_ms: idle_ms(vars)?, ..live } }
 }
 
 /// Where mail goes, without the name and the password.

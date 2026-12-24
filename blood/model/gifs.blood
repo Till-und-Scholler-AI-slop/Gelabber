@@ -1,0 +1,66 @@
+/// Moving pictures from a search service. The server asks it and hands the pictures on, so the service
+/// never learns who looks at them.
+namespace model
+
+pub const GIF_SEARCH_MOST: u64 = 100
+pub const GIF_PAGES_MOST: u32 = 50
+/// Favourites of one person.
+pub const GIFS_KEPT_MOST: i64 = 100
+pub const GIF_SLUG_MOST: u64 = 200
+
+/// A search result or a favourite. `path` and `still` load a small version and its first picture from our
+/// own server; `still` is empty when there is none.
+@derive(Eq, Show, std.Json)
+pub struct Gif { slug: str, title: str = "", width: i64, height: i64, path: str, still: str = "" }
+
+/// Whether this instance has a search at all.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Gif.Start { on: bool = false }
+
+@derive(Eq, Show, std.Json)
+pub enum Gif.Command {
+    /// What many send right now. Pages count from 1.
+    Trending { page: u32 }
+    Search { text: str, page: u32 }
+    /// Makes the GIF a file of this person, ready to be sent. `search` is what they typed to find it.
+    Pick { slug: str, search: str }
+    /// The favourites, the newest first.
+    Kept
+    Keep { slug: str }
+    Unkeep { slug: str }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Gif.Reply {
+    Page { gifs: Vec<Gif>, more: bool }
+    File(File)
+    Kept(Vec<Gif>)
+}
+
+/// The favourites changed, here or on another device.
+@derive(Eq, Show, std.Json)
+pub enum Gif.Event { Kept(Vec<Gif>) }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Gif.Problem {
+    /// The service takes no more questions from this instance for now.
+    Paused { wait_ms: u64 }
+    /// It gave no answer, or none that makes sense.
+    Down
+    KeptTooMany
+}
+
+pub fn Gif.is_slug(s: str) -> bool {
+    if s.is_empty() || s.len() > GIF_SLUG_MOST { return false }
+    for k in 0..s.len() {
+        let c = s.byte(k)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return false }
+    }
+    true
+}
+
+/// The same words give the same answer, however they are typed.
+pub fn Gif.clean_search(s: str) -> str fails { Refusal } {
+    check_line(.Search, s, GIF_SEARCH_MOST)?
+    std.text.lower(std.text.join(std.text.split_whitespace(s), " "))
+}

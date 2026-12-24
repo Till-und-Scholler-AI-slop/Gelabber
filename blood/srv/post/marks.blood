@@ -58,15 +58,15 @@ priv fn drop_reactions(which: sql.Query) needs { sql.Db } fails { sql.Error } {
 }
 
 /// Everything that hangs on a message that goes.
-priv fn drop_marks(m: model.Message) needs { sql.Db } fails { sql.Error } {
-    drop_reactions(sql"SELECT id FROM reactions WHERE room = ${m.room} AND message = ${m.id}")?
-    for id in store.ids<model.Message>(sql"SELECT id FROM tallies WHERE room = ${m.room} AND message = ${m.id}")? { let _ = sql"DELETE FROM tallies WHERE id = $id".exec()? }
-    let _ = drop_pin(m)?
+priv fn drop_marks(room: model.Id<model.Room>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    drop_reactions(sql"SELECT id FROM reactions WHERE room = $room AND message = $id")?
+    for t in store.ids<model.Message>(sql"SELECT id FROM tallies WHERE room = $room AND message = $id")? { let _ = sql"DELETE FROM tallies WHERE id = $t".exec()? }
+    let _ = drop_pin(room, id)?
 }
 
-priv fn drop_pin(m: model.Message) -> bool needs { sql.Db } fails { sql.Error } {
-    let .Some(id) = sql"SELECT id FROM pins WHERE room = ${m.room} AND message = ${m.id}".scalar_opt<i64>()? else { return false }
-    let _ = sql"DELETE FROM pins WHERE id = $id".exec()?
+priv fn drop_pin(room: model.Id<model.Room>, id: model.Id<model.Message>) -> bool needs { sql.Db } fails { sql.Error } {
+    let .Some(pin) = sql"SELECT id FROM pins WHERE room = $room AND message = $id".scalar_opt<i64>()? else { return false }
+    let _ = sql"DELETE FROM pins WHERE id = $pin".exec()?
     true
 }
 
@@ -88,7 +88,7 @@ pub fn pin(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message) n
 }
 
 pub fn unpin(mut w: srv.live.World, m: model.Message) needs { sql.Db } fails { sql.Error } {
-    if drop_pin(m)? { w.tell(readers(m)?, .Message(.Unpinned { room: m.room, id: m.id })) }
+    if drop_pin(m.room, m.id)? { w.tell(readers(m)?, .Message(.Unpinned { room: m.room, id: m.id })) }
 }
 
 /// The pinned messages that this person may read, the newest pin first.

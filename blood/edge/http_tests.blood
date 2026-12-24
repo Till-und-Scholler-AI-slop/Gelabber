@@ -98,7 +98,7 @@ test "an upload that breaks off leaves nothing, and a too large one is refused a
             assert std.sys.Fs.list("/data/files")?.is_empty()
             let big = edge.client.Wire.connect(PORT)?
             defer big.close()
-            big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 100001\r\n\r\n"))
+            big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 26214401\r\n\r\n"))
             assert answer(mut e, mut big)?.status == 422
             assert std.sys.Fs.list("/data/files")?.is_empty()
         }

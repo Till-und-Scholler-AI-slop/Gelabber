@@ -364,4 +364,4 @@ fn went_profile(mut s: State, mut c: app.base.Core) {
 }
 
 /// A card as the server told it, for the members of `server` when there is one.
-pub struct Kept { server: Option<model.Id<model.Server>>, card: model.Card }
+pub struct Kept { server: Option<model.Id<model.Server>>, card: model.Profile.Card }
