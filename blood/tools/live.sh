@@ -21,12 +21,17 @@ EOF
 #!/bin/sh
 kill -9 \$(cat "$dir/pid")
 EOF
-    chmod +x "$dir/start" "$dir/stop"
+    mkdir "$dir/guests"
+    cat > "$dir/guest" <<EOF
+#!/bin/sh
+exec "$PWD/.out/tools.ride" "http://localhost:$port" "$dir/guests" guest
+EOF
+    chmod +x "$dir/start" "$dir/stop" "$dir/guest"
     trap '"$dir/stop" 2>/dev/null || true; rm -rf "$dir"' EXIT
     "$dir/start"
     ok=0
     .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
-    if [ -n "${OUT:-}" ]; then for f in picture call gone back failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$f.png"; done; fi
+    if [ -n "${OUT:-}" ]; then for f in picture call camera choose live gone back failed guests/watch guests/failed; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
 if [ $which != desk ]; then

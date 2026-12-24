@@ -28,6 +28,8 @@ pub struct Fake {
     no_camera: Option<app.base.CallNo> = .None
     no_live: Option<app.base.CallNo> = .None
     live_sound: app.base.CallSound = .On
+    /// What the host offers for a Live. Empty when the system asks by itself.
+    screens: Vec<app.base.CallScreen> = []
     echoes: bool = false
     /// What is in the files that a person picks, by the name the host gives them.
     texts: Map<str, str> = Map.new()
