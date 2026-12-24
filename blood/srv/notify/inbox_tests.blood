@@ -47,6 +47,18 @@ test "a look at unread rooms brings the three newest lines of others, and none f
     }
 }
 
+test "a line of the server stays one in the inbox, and a message of a webhook keeps the name it was sent with" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
+        s.world.act<()>(.None) { mut w => let _ = srv.post.note(mut w, till.user, room, .Joined)? }?
+        let id = post(mut s, till, "built", .Some(model.Message.Calls { people: [rafi.user] }))?
+        let _ = sql"UPDATE messages SET hook = 'Build' WHERE id = $id".exec()?
+        assert ask(mut s, rafi, .Notify(.Peek { rooms: [room] }))? is .Notify(.Peeked { messages, .. }) && messages.len() == 2 && messages[0].line == .Some(.Joined) && messages[1].hook == .Some("Build")
+        assert ask(mut s, rafi, .Notify(.Mentions { before: .None }))? is .Notify(.Mentions { messages: called, .. }) && called.len() == 1 && called[0].hook == .Some("Build")
+    }
+}
+
 test "MSG-194 a mute has an end within a year or none at all, and one that is over is no setting" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

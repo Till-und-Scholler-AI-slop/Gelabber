@@ -11,13 +11,14 @@ priv const PEEK_LINES: u64 = 3
 priv const PEEK_LOOK: i64 = 30
 
 @derive(sql.Row)
-priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64, edited_ms: Option<i64>, alone: bool }
+priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64, edited_ms: Option<i64>, line: Option<str>, alone: bool, hook: Option<str> }
 
 /// As much of a message as a line of the inbox shows.
 priv fn message_of(l: Line) -> model.Message needs { sql.Db } fails { sql.Error } {
     let files: Vec<model.File> = []
     for (_, f) in store.files_between(l.room, l.id, l.id)? { files.push(f.clone()) }
-    model.Message { id: l.id, room: l.room, author: l.author, text: l.text.clone(), files, made_ms: l.made_ms, edited_ms: l.edited_ms }
+    let line: Option<model.Message.Line> = match l.line { .Some(t) => (try std.json.decode<model.Message.Line>(t)).ok(), .None => .None }
+    model.Message { id: l.id, room: l.room, author: l.author, text: l.text.clone(), files, made_ms: l.made_ms, edited_ms: l.edited_ms, line, hook: l.hook.clone() }
 }
 
 priv fn authors(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
@@ -31,7 +32,7 @@ priv fn newest_lines(room: model.Id<model.Room>, after: i64) -> Vec<Line> needs 
     let out: Vec<Line> = []
     let below = std.i64.MAX
     while out.len() < PEEK_LOOK.to_u64() {
-        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, alone FROM messages WHERE room = $room AND pos > $after AND pos < $below ORDER BY pos DESC LIMIT $PEEK_LOOK".query_as<Line>()?
+        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, line, alone, hook FROM messages WHERE room = $room AND pos > $after AND pos < $below ORDER BY pos DESC LIMIT $PEEK_LOOK".query_as<Line>()?
         for l in rows { if !l.alone && out.len() < PEEK_LOOK.to_u64() { out.push(l.clone()) } }
         if rows.len() < PEEK_LOOK.to_u64() { break }
         below = rows[rows.len() - 1].id.n
@@ -80,7 +81,7 @@ priv fn mentions(w: srv.live.World, user: model.Id<model.User>, before: Option<m
             older = true
             break
         }
-        for l in sql"SELECT id, room, author, text, made_ms, edited_ms, alone FROM messages WHERE id = $id".query_as<Line>()? {
+        for l in sql"SELECT id, room, author, text, made_ms, edited_ms, line, alone, hook FROM messages WHERE id = $id".query_as<Line>()? {
             if l.author != user && srv.live.reads(w, user, l.room, l.made_ms) { out.push(message_of(l)?) }
         }
     }
