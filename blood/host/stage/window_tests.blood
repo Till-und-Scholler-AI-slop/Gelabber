@@ -493,3 +493,82 @@ test "what just happened stands above the field for messages, not over it" {
     let .Some(field) = t.find("field", BOX) else { assert false }
     assert told.y + told.h < field.y && told.y > field.y - 100.0
 }
+
+/// Where the widest thing with this name stands.
+fn Win.widest(t: Win, name: str) -> ui.Rect {
+    let out = ui.Rect.zero()
+    for n in t.seen() { if n.label == name && n.at.w > out.w { out = n.at } }
+    out
+}
+
+/// How far down the button with this name stands.
+fn Win.level(t: Win, name: str) -> f32 { (t.find("button", name) ?? ui.Rect.zero()).y }
+
+fn Win.push(mut t: Win, up: bool) { t.feed(.Key { key: if up { .Up } else { .Down }, mods: ui.Mods { shift: true, ctrl: true } }) }
+
+test "APP-110 Ctrl+Shift with an arrow moves the focused server, channel or category, and channels only for those who manage them" {
+    let t = win("talk", 1280.0, 800.0)
+    // The open channel: another one would take the focus to its field.
+    t.click("button", "allgemein")
+    assert t.focused() == "allgemein" && t.level("allgemein") < t.level("pläne")
+    t.push(false)
+    assert t.level("pläne") < t.level("allgemein") && t.focused() == "allgemein"
+    t.push(true)
+    assert t.level("allgemein") < t.level("pläne")
+    t.click("button", "Sofa")
+    let (sofa, north) = (t.level("Sofa"), t.level("Klettergruppe Nord"))
+    t.push(sofa > north)
+    assert (t.level("Sofa") > t.level("Klettergruppe Nord")) == (sofa < north)
+}
+
+test "APP-123 in a list the arrows, Home and End move, right and left unfold and fold, and Shift+F10 opens the menu" {
+    let t = win("rooms", 1280.0, 800.0)
+    t.click("button", "allgemein")
+    t.key(.Down)
+    let second = t.focused()
+    assert second == "pläne"
+    t.key(.Up)
+    assert t.focused() == "allgemein"
+    t.key(.End)
+    let last = t.focused()
+    t.key(.Down)
+    assert t.focused() == last && last != second
+    t.key(.Home)
+    assert t.focused() == "Übersicht"
+    // From a channel to the button of its menu, and back.
+    t.click("button", "allgemein")
+    let row = t.focused()
+    t.key(.Right)
+    assert t.focused() != row && t.focused().contains("Menü von")
+    t.key(.Left)
+    assert t.focused() == row
+    // A category folds under the keyboard and keeps it.
+    t.click("button", "Projekte")
+    if t.find("button", "garten") is .None { t.click("button", "Projekte") }
+    t.key(.Left)
+    assert t.find("button", "garten") is .None && t.focused() == "Projekte"
+    t.key(.Right)
+    assert t.find("button", "garten").is_some() && t.focused() == "Projekte"
+    t.key(.Down)
+    assert t.focused() == "garten"
+    t.field_menu()
+    assert t.find("button", "Link zum Kanal kopieren").is_some()
+}
+
+test "APP-034 rail, channels, page and members stand beside each other with the own row at the bottom left, and a narrow window lays the members over the page" {
+    let t = win("talk", 1280.0, 800.0)
+    let zero = ui.Rect.zero()
+    let (tile, room, me, box, person) = (t.find("button", "Sofa") ?? zero, t.find("button", "pläne") ?? zero, t.find("button", "Dein Konto") ?? zero, t.find("field", BOX) ?? zero, t.widest("Mitglieder"))
+    assert tile.w > 0.0 && tile.x + tile.w <= 64.0
+    assert room.x >= 64.0 && room.x + room.w <= 304.0
+    assert me.x < 304.0 && me.y >= 744.0
+    assert person.w > 0.0 && person.x >= 1000.0
+    assert box.x >= 304.0 && box.x + box.w <= 1000.0
+    // Below 1120 the page has the room, and the members come as a drawer over it.
+    let n = win("talk", 1100.0, 800.0)
+    let page = n.find("field", BOX) ?? zero
+    assert n.widest("Mitglieder").w == 0.0
+    n.click("button", "Mitglieder anzeigen")
+    let over = n.widest("Mitglieder")
+    assert over.w > 0.0 && page.x + page.w > over.x
+}

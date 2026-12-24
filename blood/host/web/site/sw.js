@@ -137,5 +137,5 @@ self.addEventListener('pushsubscriptionchange', e => e.waitUntil((async () => {
   const now = e.newSubscription ?? (key && await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }))
   if (!now) return
   const { endpoint, keys } = now.toJSON()
-  await ask({ Follow: { 0: { endpoint, p256dh: keys.p256dh, auth: keys.auth, language: navigator.language.startsWith('en') ? 'English' : 'German' } } })
+  await ask({ Follow: { 0: { endpoint, p256dh: keys.p256dh, auth: keys.auth, language: /^de(-|$)/i.test(navigator.language) ? 'German' : 'English' } } })
 })()))

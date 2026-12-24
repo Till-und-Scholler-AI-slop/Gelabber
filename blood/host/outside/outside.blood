@@ -7,6 +7,7 @@ pub shareable extern service Native {
     priv fn run(path: [u8], line: [u8]) -> u32 = "gab_desk_run"
     priv fn user() -> u32 = "gab_desk_user"
     priv fn give_way() = "gab_desk_give_way"
+    priv fn german() -> u32 = "gab_desk_german"
     priv fn starts() -> u32 = "gab_desk_starts"
     priv fn start_with(line: [u8]) -> u32 = "gab_desk_start_with"
     priv fn alert(title: [u8], text: [u8]) = "gab_desk_alert"
@@ -50,6 +51,9 @@ pub fn open_file(path: str) -> bool needs { Native } { Native.open(std.bytes.of_
 
 /// Starts a program with a command line of its own kind, and does not wait for it.
 pub fn run(path: str, line: str) -> bool needs { Native } { Native.run(std.bytes.of_str(path).view_of(), std.bytes.of_str(line).view_of()) == 1 }
+
+/// Whether Windows speaks German with the person. The other systems say their language elsewhere.
+pub fn german() -> bool needs { Native } { Native.german() == 1 }
 
 /// This start lets the copy that runs already come to the front.
 pub fn give_way() needs { Native } { Native.give_way() }

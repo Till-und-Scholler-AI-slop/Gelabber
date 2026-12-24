@@ -42,15 +42,22 @@ fn Desk.pick_item(mut d: Desk, id: u32) {
     d.want = id
 }
 
-/// The first control of each row.
-fn entries(n: view.Node, mut out: Vec<u32>) {
-    let before = false
+/// The first control of each row. The others of an entry are beside it, not below.
+fn entries(n: view.Node, mut out: Vec<u32>) { let _ = entries_of(n, false, false, mut out) }
+
+/// `stood` is whether the entry around `n` has its stop already. Answers the same for what comes behind `n`.
+fn entries_of(n: view.Node, entry: bool, stood: bool, mut out: Vec<u32>) -> bool {
+    let (before, has) = (false, stood)
     for k in n.kids {
         let mine = control(k)
-        if mine && !before { out.push(k.id) }
-        if !mine { entries(k, mut out) }
+        if mine && !before && !(entry && has) {
+            out.push(k.id)
+            has = true
+        }
+        if !mine { if k.kind is .Item { let _ = entries_of(k, true, false, mut out) } else { has = entries_of(k, entry, has, mut out) } }
         before = mine
     }
+    has
 }
 
 fn controls(n: view.Node, mut out: Vec<u32>) { for k in n.kids { if control(k) { out.push(k.id) } else { controls(k, mut out) } } }
@@ -69,7 +76,9 @@ fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn
     let group = around(a.screen.root, id, { k => k is .Group | .Tabs })
     if group == 0 && around(a.screen.root, id, { k => k is .Feed }) != 0 { return d.step_in(a, id, key) }
     let list = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Nav | .List }) }
-    let row = if group != 0 { group } else { around(a.screen.root, id, { k => k is .Item | .Row }) }
+    // The whole entry, not only the box around one of its buttons.
+    let entry = around(a.screen.root, id, { k => k is .Item })
+    let row = if group != 0 { group } else if entry != 0 { entry } else { around(a.screen.root, id, { k => k is .Row }) }
     let all: Vec<u32> = []
     let across = group == 0 && key is .Left | .Right
     if a.screen.root.at(if across { row } else { list }) is .Some(n) { if across { controls(n, mut all) } else { entries(n, mut all) } }

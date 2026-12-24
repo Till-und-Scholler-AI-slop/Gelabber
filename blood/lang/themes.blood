@@ -94,6 +94,24 @@ pub fn name(id: str) -> lang.Text {
     }
 }
 
+pub const SEND: lang.Text = lang.Text { de: "Senden an …", en: "Send to…" }
+pub const KEEP: lang.Text = lang.Text { de: "Behalten", en: "Keep" }
+
+/// The words that go with a theme into a conversation.
+pub fn handed(l: model.Language, name: str) -> str {
+    match l {
+        .German => "Mein Theme „$name“"
+        .English => "My theme “$name”"
+    }
+}
+
+pub fn kept(l: model.Language, name: str) -> str {
+    match l {
+        .German => "$name ist jetzt bei deinen Themes."
+        .English => "$name is among your themes now."
+    }
+}
+
 pub fn trying(l: model.Language, name: str) -> str {
     match l {
         .German => "Du probierst $name an."

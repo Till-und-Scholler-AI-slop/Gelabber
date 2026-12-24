@@ -90,6 +90,10 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// A file that the app made, and words for it, look for a conversation to go to.
+    Hand { name: str, mime: str, text: str, words: str }
+    /// A theme out of a message: put it on for a look, or keep it among the own ones.
+    Theme { theme: model.Theme, keep: bool }
     /// Somebody wants a link that invites people to this server.
     Invite(model.Id<model.Server>)
     /// Somebody wants to go to another server with the desktop program.
@@ -163,6 +167,8 @@ pub struct Core {
     /// What the system asks for.
     system_dark: bool = true
     system_strong: bool = false
+    system_theme: Option<model.Theme> = .None
+    system_accent: Option<u32> = .None
     system_still: bool = false
     /// Of the window, in the points of the system.
     width: i64 = 1280
@@ -340,7 +346,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
     if at.answer && at.place.room() is .Some(room) { c.news.push(.Answer(room)) }
-    c.language = if b.language.is_empty() || b.language.starts_with("de") { .German } else { .English }
+    c.language = lang.spoken_by(b.language)
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
 }
@@ -573,6 +579,12 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Timer { tag } => {
             if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if tag == COPY_TIMER { c.write_copies() } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
+        }
+        .Own { theme, accent } => {
+            if theme == c.system_theme && accent == c.system_accent { return }
+            c.system_theme = move theme
+            c.system_accent = accent
+            c.news.push(.Dress)
         }
         .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape

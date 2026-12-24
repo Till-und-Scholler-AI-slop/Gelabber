@@ -160,6 +160,10 @@ fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: vie
         b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_film(s.media, c, f, w, h, mut b) }
         return
     }
+    if theme_of(s, f) is .Some(t) {
+        theme_card(c, f, t, mut b)
+        return
+    }
     if is_text(f) {
         text_card(s, c, f, mut b)
         return

@@ -1,11 +1,11 @@
 namespace host.window
 
-test "a Linux system speaks what its first set variable names, and the client German or English" {
+test "APP-003 before the sign-in a device speaks what it showed last, else the language of its system, German for every kind of it, else English" {
     assert linux_language("", "", "de_AT.UTF-8") == "de_AT"
     assert linux_language("", "en_GB.UTF-8", "de_DE.UTF-8") == "en_GB"
     assert linux_language("de_CH", "en_GB", "en_US") == "de_CH"
     assert linux_language("C.UTF-8", "", "de_DE.UTF-8") == "" && linux_language("POSIX", "", "") == "" && linux_language("", "", "") == ""
-    for (given, german) in [("de-AT", true), ("de", true), ("en-GB", false), ("fr-FR", false), ("", true)] {
+    for (given, german) in [("de-AT", true), ("de", true), ("DE-ch", true), ("de_CH", true), ("den", false), ("en-GB", false), ("fr-FR", false), ("", false)] {
         let c = app.base.Core.new(app.base.Begin { seed: 1, now_ms: 0, zone_min: 0, width: 800, coarse: false, dark: true, language: given.clone() })
         assert (c.language is .German) == german
     }

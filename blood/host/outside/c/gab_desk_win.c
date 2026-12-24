@@ -134,6 +134,8 @@ void gab_desk_draw_alone(void) {
 #define RUN L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 
+uint32_t gab_desk_german(void) { return PRIMARYLANGID(GetUserDefaultLangID()) == LANG_GERMAN; }
+
 uint32_t gab_desk_starts(void) {
     DWORD size = 0;
     if (RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, NULL, NULL, &size) != ERROR_SUCCESS) return 0;

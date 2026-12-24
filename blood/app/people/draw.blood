@@ -28,7 +28,7 @@ pub fn found(c: app.base.Core, typed: str, ids: Vec<model.Id<model.User>>) -> Ve
     for id in ids {
         let name = std.text.lower(c.person(id))
         let (real, user): (str, str) = match c.people.get_view(id) { .Some(u) => (std.text.lower(u.name), u.username.clone()), .None => ("", "") }
-        if user.contains(want) || !handle && (name.contains(want) || real.contains(want)) { out.push((name, id)) }
+        if user.contains(want) || !handle && (name.contains(want) || real.contains(want)) { out.push((app.base.folded(name), id)) }
     }
     out.sort_by { x, y => x.0.cmp(y.0) }
     let sorted: Vec<model.Id<model.User>> = []

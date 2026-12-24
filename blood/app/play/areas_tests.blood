@@ -1,0 +1,125 @@
+/// The settings as a whole: their areas, the addresses of their parts, and what leaving them asks.
+namespace app.play
+
+/// The names in the list of the areas, from top to bottom.
+fn Play.areas(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    areas_in(p.app.screen.root, mut out)
+    out
+}
+
+fn areas_in(n: view.Node, mut out: Vec<str>) {
+    if n.look == "set-caps" || n.look == "set-item" || n.look == "set-item-here" { out.push(n.words().trim().clone()) }
+    for k in n.kids { areas_in(k, mut out) }
+}
+
+fn open_settings(mut p: Play) {
+    p.press("Dein Konto")
+    p.press("Einstellungen")
+}
+
+test "APP-131 the settings stand in two groups, feedback only while it is taken, and the gear opens the area visited last, or the sound during a call" {
+    let s = sample()
+    s.fake.contact.feedback = .Some(0)
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    open_settings(mut p)
+    assert p.address() == "/settings/appearance"
+    assert std.text.join(p.areas(), ", ") == "Konto, Profil, Sicherheit, Feedback, Blockierte Personen, App, Darstellung, Sprache und Zeit, Chat, Themes, Audio, Video, Anrufdiagnose, Tastenkürzel, Benachrichtigungen, Privatsphäre, Erweitert, App, Über Gelabber"
+    p.press("Themes")
+    assert p.key(app.base.Key { key: "Escape" })
+    open_settings(mut p)
+    assert p.address() == "/settings/themes"
+    let (quiet, _) = with_mira(begin_wide())
+    open_settings(mut quiet)
+    assert quiet.address() == "/settings/audio" && !quiet.areas().contains("Feedback")
+}
+
+test "APP-133 an address leads to a part of the settings, and those of the app before this one still do" {
+    let lost: Vec<str> = []
+    for (path, there, part) in [
+        ("/settings/appearance#language", "/settings/language", "")
+        ("/settings/appearance#color-scheme", "/settings/appearance", "scheme")
+        ("/settings/appearance#view", "/settings/appearance", "size")
+        ("/settings/appearance#messages", "/settings/chat", "")
+        ("/settings/audio#input", "/settings/audio", "input")
+        ("/settings/audio#output", "/settings/audio", "output")
+        ("/settings/audio#voice-processing", "/settings/audio", "voice-processing")
+        ("/settings/audio#diagnostics", "/settings/call-numbers", "")
+        ("/settings/video#camera", "/settings/video", "camera")
+        ("/settings/video#live", "/settings/video", "live")
+        ("/settings/notifications#messages", "/settings/notifications", "messages")
+        ("/settings/notifications#reactions", "/settings/notifications", "reactions")
+        ("/settings/notifications#live", "/settings/notifications", "live")
+        ("/settings/notifications#servers", "/settings/notifications", "servers")
+        ("/settings/notifications#lock-screen", "/settings/notifications", "lock-screen")
+        ("/settings/privacy#requests", "/settings/privacy", "requests")
+        ("/settings/privacy#saved-conversations", "/settings/privacy", "saved-conversations")
+        ("/settings/privacy#trusted-domains", "/settings/chat", "trusted")
+        ("/settings/security#password", "/settings/security", "password")
+        ("/settings/security#passkeys", "/settings/security", "passkeys")
+        ("/settings/security#two-factor", "/settings/security", "two-factor")
+        ("/settings/security#devices", "/settings/security", "devices")
+        ("/settings/security#delete-account", "/settings/security", "delete-account")
+        ("/settings/konto#two-factor", "/settings/security", "two-factor")
+        ("/settings/darstellung", "/settings/appearance", "")
+    ] {
+        let p = start("/", 1280)
+        p.tell(.Web(app.base.Web { secure: true }))
+        p.tell(.Went { path: path.clone() })
+        let node = p.app.screen.root.marked(part)
+        // `Sight` scrolls there and gives it the focus.
+        let shown = part.is_empty() || node != 0 && p.fake.done.any({ x => x is .Sight { node: n, still, .. } && n == node && !still })
+        if p.where() != there || !shown { lost.push("$path: ${p.address()}") }
+    }
+    assert std.text.join(lost, "; ") == ""
+}
+
+/// Leaves the page, stays, leaves again and lets go.
+priv fn asks_first(mut p: Play, to: str) {
+    let here = p.where()
+    p.press(to)
+    assert p.where() == here && p.says("Änderungen verwerfen?")
+    p.press("Weiter bearbeiten")
+    assert p.where() == here && !p.says("Änderungen verwerfen?")
+    p.press(to)
+    p.press("Verwerfen")
+    assert p.where() != here
+}
+
+test "APP-135 leaving the profile, the settings of a server or the theme editor with something unsaved asks first" {
+    let p = start("/settings/profile", 1280)
+    p.type_into("Anzeigename", "Rafi vom See")
+    asks_first(mut p, "Darstellung")
+    p.press("Profil")
+    assert p.fake.done.len() > 0 && p.app.screen.root.at(p.control("Anzeigename")) is .Some(n) && n.text == "Rafi"
+    p.press("Themes")
+    p.press("Neues Theme")
+    p.type_into("Name", "Abendrot")
+    asks_first(mut p, "Darstellung")
+    let s = sample()
+    let q = Play.start(move s.fake, begin_wide())
+    q.settings("Allgemein")
+    q.type_into("Name", "Sofa am See")
+    asks_first(mut q, "Regeln")
+    assert q.sofa_kept().name == "Sofa"
+}
+
+test "APP-139 days, times, numbers and distances are written as the language does, and names stand in its order" {
+    let at = lang.Moment.at(1_766_588_700_000, 60)
+    assert at.full(.German) == "24. Dezember 2025, 16:05 Uhr" && at.full(.English) == "24 December 2025, 16:05"
+    assert lang.size(.German, 1_536_000) == "1,5 MB" && lang.size(.English, 1_536_000) == "1.5 MB"
+    assert lang.distance(.German, 60_000) == "in 1 Minute" && lang.distance(.German, -3 * DAY) == "vor 3 Tagen"
+    assert lang.distance(.English, 60_000) == "in 1 minute" && lang.distance(.English, -3 * DAY) == "3 days ago"
+    let names: Vec<str> = ["Zoe", "Ölaf", "anton", "Änne", "Oskar", "Anna", "Olga"]
+    names.sort_by { a, b => app.base.by_name(a, b) }
+    assert std.text.join(names, " ") == "Anna Änne anton Ölaf Olga Oskar Zoe"
+    let s = sample()
+    for (name, user) in [("Zoe", "zoe"), ("Änne", "aenne")] {
+        let id = s.fake.add_person(name, user)
+        s.fake.add_member(s.sofa, id)
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    let words = p.app.screen.root.words()
+    let (first, last) = (words.find("Änne") catch { NotFound => 0 }, words.find("Zoe") catch { NotFound => 0 })
+    assert first > 0 && first < last
+}

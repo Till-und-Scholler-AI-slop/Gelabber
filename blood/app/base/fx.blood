@@ -15,6 +15,8 @@ pub enum Input {
     /// `coarse` is true when a finger is the main pointer, `dark` when the system asks for dark colours.
     /// `strong` when it asks for more contrast, `still` for less motion. `width` does not know of `Dress.size`.
     Sized { width: i64, coarse: bool, dark: bool, strong: bool = false, still: bool = false }
+    /// The colours that a Linux desktop has itself, and the one with which it marks things.
+    Own { theme: Option<model.Theme>, accent: Option<u32> }
     /// The person went to another address: back, forward, a link of the app.
     Went { path: str }
     /// Somebody pressed a link, and not to have it in a window of its own.

@@ -57,10 +57,15 @@ const MENU: u64 = 31
 /// The name of the open server, which opens its menu.
 fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let on = b.opens(.Press, MENU)
-    b.enter(view.Node { kind: .Button, look: "server-head", flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
+    if here.banner is .Some(x) {
+        b.enter(view.Node { kind: .Col, look: "server-top" })
+        b.leaf(view.Node { kind: .Image, look: "server-banner", href: app.people.picture_at(x, false), flags: view.QUIET })
+    }
+    b.enter(view.Node { kind: .Button, look: if here.banner.is_some() { "server-head-over" } else { "server-head" }, flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
     b.words(.Para, "head-title", here.name)
     kit.icon(mut b, "chevron", 16)
     b.leave()
+    if here.banner.is_some() { b.leave() }
     b.layer(MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.servers.SERVER_MENU) }) { mut b => server_menu(c, here, mut b) }
 }
 

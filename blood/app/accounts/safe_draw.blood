@@ -288,7 +288,7 @@ fn settling(x: Settling, h: model.Server, heirs: Vec<model.User>, c: app.base.Co
 fn heirs(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.User> {
     let out: Vec<model.User> = []
     for id in c.members_of(server) { if id != c.me && c.people.lookup(id) is .Some(p) && !p.bot { out.push(p) } }
-    out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    out.sort_by { x, y => app.base.by_name(x.name, y.name) }
     out
 }
 

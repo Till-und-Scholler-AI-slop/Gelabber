@@ -37,6 +37,10 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-add", is: kit.Style { bg: .None, line: .Outline, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "head-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
+    kit.Look { name: "server-top", is: kit.Style { w: .Fill, h: .Px(80) } }
+    kit.Look { name: "server-banner", is: kit.Style { w: .Fill, h: .Px(80) } }
+    // The name stands on a ground of its own, because nobody knows how bright the picture is.
+    kit.Look { name: "server-head-over", is: kit.Style { row: true, h: .Px(36), max_w: 224, pad: kit.sides(12, 0), gap: 8, align: .Center, radius: .Md, bg: .Raised, hover: kit.OVER, pressed: kit.DOWN, pin: .BottomStart } }
     kit.Look { name: "server-head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "rooms", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 8), scroll: true } }
     kit.Look { name: "group", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { t: 12, r: 0, b: 4, l: 8 }, align: .Center } }

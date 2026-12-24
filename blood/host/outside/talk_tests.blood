@@ -229,3 +229,35 @@ test "ACC-170 GNOME is asked how long nobody touched the computer, and another d
     t.ask(.Hands { ms: 30_000 })
     assert takes(mut t).is_empty() && t.out.is_empty()
 }
+
+/// Answers every question for a setting that is still open.
+fn settle_settings(mut t: Talk, version: str, all: Vec<(str, host.dbus.Value)>) {
+    for m in std.mem.replace(mut t.out, []) {
+        if m.interface != SETTINGS { continue }
+        let answer: Option<host.dbus.Value> = .None
+        for (key, v) in all { if m.member == version && m.body[1].str() == .Some(key.clone()) { answer = .Some(v.clone()) } }
+        t.hear(match answer { .Some(v) => m.reply([v.clone()]), .None => m.refuse("org.freedesktop.portal.Error.NotFound", "no") })
+    }
+}
+
+fn changed(space: str, key: str, move v: host.dbus.Value) -> host.dbus.Message { host.dbus.signal(PORTAL_AT, SETTINGS, "SettingChanged", [text(space), text(key), host.dbus.Value.any(move v)]) }
+
+test "the desktop says dark or light, its colour, more contrast and less motion, at once and when it changes" {
+    let t = Talk.begin(":1.42", true)
+    let orange: host.dbus.Value = .Struct([.F64(1.0), .F64(0.5), .F64(0.0)])
+    settle_settings(mut t, "ReadOne", [("color-scheme", host.dbus.Value.any(.U32(2))), ("accent-color", host.dbus.Value.any(orange.clone())), ("contrast", host.dbus.Value.any(.U32(1))), ("enable-animations", host.dbus.Value.any(.Bool(false)))])
+    assert takes(mut t) == [.Wants { dark: .Some(false) }, .Accent { rgb: .Some(0xff8000) }, .Wants { strong: .Some(true) }, .Wants { still: .Some(true) }]
+    t.hear(changed(LOOKS, "color-scheme", .U32(1)))
+    t.hear(changed(LOOKS, "accent-color", .Struct([.F64(-1.0), .F64(-1.0), .F64(-1.0)])))
+    t.hear(changed("org.gnome.desktop.interface", "enable-animations", .Bool(true)))
+    t.hear(changed("org.gnome.desktop.interface", "font-name", text("Inter 11")))
+    assert takes(mut t) == [.Wants { dark: .Some(true) }, .Accent { rgb: .None }, .Wants { still: .Some(false) }]
+}
+
+test "an older portal is asked in its own way, once" {
+    let t = Talk.begin(":1.42", true)
+    settle_settings(mut t, "ReadOne", [])
+    settle_settings(mut t, "Read", [("color-scheme", host.dbus.Value.any(host.dbus.Value.any(.U32(1)))), ("AnimationDurationFactor", host.dbus.Value.any(host.dbus.Value.any(text("0"))))])
+    assert takes(mut t) == [.Wants { dark: .Some(true) }, .Wants { still: .Some(true) }]
+    assert !t.out.any({ m => m.interface == SETTINGS })
+}

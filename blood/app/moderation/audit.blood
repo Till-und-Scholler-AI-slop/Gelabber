@@ -45,7 +45,7 @@ fn doers(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec<mode
     }
     for e in s.log.entries { if !ids.contains(e.by) && c.people.contains(e.by) { ids.push(e.by) } }
     if s.log.by is .Some(u) && !ids.contains(u) { ids.push(u) }
-    for u in ids { named.push((std.text.lower(c.person(u)), u)) }
+    for u in ids { named.push((app.base.folded(c.person(u)), u)) }
     named.sort_by { a, b => a.0.cmp(b.0) }
     let out: Vec<model.Id<model.User>> = []
     for n in named { out.push(n.1) }

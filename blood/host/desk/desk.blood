@@ -102,6 +102,9 @@ pub struct Desk {
     pub dark: bool = true
     /// What the system asks for.
     pub asked_dark: bool = true
+    /// More contrast, and less motion.
+    pub asked_strong: bool = false
+    pub asked_still: bool = false
     main: kit.Theme
     side: Option<kit.Theme> = .None
     /// The painter is beside the page now. Painting reads the window only, and this is its one note to itself.
@@ -405,6 +408,19 @@ fn Desk.leave(mut d: Desk, mut a: app.shell.App, now: i64) {
     a.input(now, .Went { path: d.past[d.past.len() - 1].clone() })
 }
 
+/// The system asks for something else now.
+pub fn Desk.wants(mut d: Desk, mut a: app.shell.App, now: i64, dark: Option<bool>, strong: Option<bool>, still: Option<bool>) {
+    d.asked_dark = dark ?? d.asked_dark
+    d.asked_strong = strong ?? d.asked_strong
+    d.asked_still = still ?? d.asked_still
+    d.measured(mut a, now)
+}
+
+fn Desk.measured(d: Desk, mut a: app.shell.App, now: i64) {
+    if d.w <= 0.0 { return }
+    a.input(now, .Sized { width: d.w.to_i64() * d.scale / 1000, coarse: d.coarse, dark: d.asked_dark, strong: d.asked_strong, still: d.asked_still })
+}
+
 /// Does what `m` says. The effects of the client wait in `a` afterwards.
 pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs { TextHost } {
     if d.covered && !(m is .Timer { .. } | .Bell | .Unrest { .. } | .Blur { .. }) { d.stir() }
@@ -413,7 +429,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             if w <= 0.0 || h <= 0.0 { return }
             d.w = w
             d.h = h
-            a.input(now, .Sized { width: w.to_i64() * d.scale / 1000, coarse: d.coarse, dark: d.asked_dark })
+            d.measured(mut a, now)
         }
         .Press { id } => d.press(mut a, now, id)
         .Does { id, event, text } => d.does(mut a, now, id, event, text)

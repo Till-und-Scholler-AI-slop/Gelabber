@@ -36,6 +36,8 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-reader-head", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(16, 0), gap: 4, align: .Center } }
     kit.Look { name: "files-reader-tools", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(16, 8), gap: 24 } }
     kit.Look { name: "files-reader-text", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 8, scroll: true } }
+    kit.Look { name: "files-theme", is: kit.Style { w: .Px(240), pad: kit.all(8), gap: 8, radius: .Lg, line: .Line } }
+    kit.Look { name: "files-theme-end", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "files-both", is: kit.Style { row: true, w: .Fill, max_w: 404, gap: 8, align: .Center } }
     kit.Look { name: "files-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "files-size", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }

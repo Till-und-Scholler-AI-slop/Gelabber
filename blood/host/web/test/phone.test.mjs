@@ -68,4 +68,42 @@ everywhere(it => {
     for (const on of ['.rail', '.lists-phone']) assert.equal(await kept(on), true, on)
     for (const on of ['.rail', '.lists-phone']) assert.equal(await page.locator(on).evaluate(e => getComputedStyle(e).userSelect || getComputedStyle(e).webkitUserSelect), 'none', on)
   })
+
+  it('APP-045 a finger held on a server, a channel, a message or a person opens its menu as a sheet, and one that moves does not', { width: 390, touch: true }, async page => {
+    /** A finger comes down, moves by `drift` pixels, and is lifted after `ms`. */
+    const rest = (where, ms, drift = 0) => where.evaluate(async (e, [ms, drift]) => {
+      const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, pointerType: 'touch', clientX: b.x + Math.min(60, b.width / 2), clientY: b.y + b.height / 2 }
+      e.dispatchEvent(new PointerEvent('pointerdown', at))
+      e.dispatchEvent(new PointerEvent('pointermove', { ...at, clientY: at.clientY + drift }))
+      await new Promise(r => setTimeout(r, ms))
+      e.dispatchEvent(new PointerEvent('pointerup', { ...at, clientY: at.clientY + drift }))
+    }, [ms, drift])
+    const menu = page.getByRole('menu')
+    const opens = async (where, row) => {
+      await where.waitFor()
+      await rest(where, 300)
+      await rest(where, 600, 14)
+      assert.equal(await menu.count(), 0)
+      await rest(where, 600, 6)
+      await page.getByRole('menuitem', { name: row }).first().waitFor()
+      const box = await menu.boundingBox()
+      assert.equal(box.width, 390)
+      assert.ok(Math.abs(box.y + box.height - 800) < 5)
+      // The browser's own menu stays away from bars and lists.
+      assert.equal(await where.evaluate(e => { const c = new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'touch' }); e.dispatchEvent(c); return c.defaultPrevented }), true)
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(() => !document.querySelector('[role=menu]'))
+      // A finger does not get there before the page listens to it again.
+      await page.waitForFunction(at => Date.now() > at, Date.now() + 450)
+    }
+    await scene(page, 'talk', true)
+    await opens(page.locator('article').last(), /Antworten/)
+    await page.goBack()
+    await lists(page).waitFor()
+    await opens(lists(page), /Link zum Kanal/)
+    await opens(page.getByRole('button', { name: /^Sofa/ }).first(), /verlassen|gelesen/)
+    await lists(page).click()
+    await page.getByRole('button', { name: /Mitglieder/ }).first().click()
+    await opens(page.getByRole('button', { name: /Mira Lang/ }).last(), /Profil/)
+  })
 })

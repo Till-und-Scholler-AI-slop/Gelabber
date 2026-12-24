@@ -410,7 +410,7 @@ pub fn person_rows(c: app.base.Core, server: model.Id<model.Server>, user: model
 fn people_of(c: app.base.Core, id: model.Id<model.Server>) -> Vec<model.User> {
     let out: Vec<model.User> = []
     for u in c.members_of(id) { if c.people.lookup(u) is .Some(p) { out.push(p) } }
-    out.sort_by { x, y => std.text.lower(x.name).cmp(std.text.lower(y.name)) }
+    out.sort_by { x, y => app.base.by_name(x.name, y.name) }
     out
 }
 

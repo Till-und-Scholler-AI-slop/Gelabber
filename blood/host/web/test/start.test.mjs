@@ -246,4 +246,29 @@ everywhere(it => {
       assert.equal(await seen('1'), null)
     } finally { await close(); await web.off() }
   })
+
+  it('APP-003 the page speaks the first German or English of the list that the browser has, else English, and then what was shown last', {}, async page => {
+    await serve(page)
+    await page.addInitScript({ content: 'window.name && Object.defineProperty(navigator, "languages", { value: JSON.parse(window.name), configurable: true })' })
+    const speaks = async (list, word, lang) => {
+      await page.evaluate(l => { window.name = JSON.stringify(l) }, list)
+      await page.goto(ORIGIN)
+      await control(page, word).waitFor()
+      assert.equal(await page.evaluate(() => document.documentElement.lang), lang)
+      await page.evaluate(() => localStorage.clear())
+    }
+    await page.goto(ORIGIN)
+    await control(page, 'Passwort').waitFor()
+    await speaks(['fr', 'de-AT', 'en'], 'Passwort', 'de')
+    await speaks(['fr-FR', 'en-US', 'de'], 'Password', 'en')
+    await speaks(['da', 'den'], 'Password', 'en')
+    // Whoever chose another one keeps it, whatever the browser says.
+    await page.evaluate(() => { window.name = JSON.stringify(['de']) })
+    await page.goto(ORIGIN)
+    await control(page, 'Passwort').waitFor()
+    await page.getByRole('button', { name: 'English' }).click()
+    await control(page, 'Password').waitFor()
+    await page.reload()
+    await control(page, 'Password').waitFor()
+  })
 })

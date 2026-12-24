@@ -178,6 +178,8 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 /* With large text the buttons of a header give way before one of them leaves the window. */
 :is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
 .bar { container-type: inline-size }
+/* A long name ends before what stands beside it. */
+.bar-heading > .bar-name { max-width: min(30rem, 100%) }
 @container (width < 15rem) { .bar > .tile-small { display: none } }
 
 /* A picker is a label over the browser's own field for files. */

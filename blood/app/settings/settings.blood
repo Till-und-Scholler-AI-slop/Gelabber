@@ -75,6 +75,8 @@ pub enum Msg {
     Export(str)
     /// A file that somebody picked, as the host tells it.
     Import { files: str }
+    /// Sends a theme into a conversation.
+    Hand(str)
     CloseEdit
     Name { text: str }
     Dark(bool)
@@ -174,7 +176,14 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Wear => {
             let .Some(t) = std.mem.replace(mut s.trying, .None) else { return }
             c.save(ALONE, "")
-            s.change(.Apply(t.id.clone()), mut c)
+            // One out of a message is not among the own ones yet.
+            if s.theme(t.id) is .None {
+                if !s.has_room(mut c) {
+                    s.put_on(mut c)
+                    return
+                }
+                s.change(.Keep(t.clone()), mut c)
+            } else { s.change(.Apply(t.id.clone()), mut c) }
             c.say(c.t(lang.themes.WORN).replace("{name}", theme_name(c, t)))
         }
         .Back => {
@@ -243,6 +252,20 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .Message(.Like(_)), .. } => c.done(CLOCK)
         .Yes { command: .Look(.Put { .. }), reply: .Look(.Put(doc)) } => s.stored(doc, mut c)
         .No { command: .Look(.Put { .. }), refusal } => s.refused_by(refusal, mut c)
+        .Theme { theme, keep } => {
+            let t = model.Theme { id: s.fresh_id(c), ..theme.clone() }
+            if !keep {
+                s.trying = .Some(move t)
+                s.put_on(mut c)
+                return
+            }
+            if !s.has_room(mut c) { return }
+            // Keeping one wears it, and nobody asked for that here.
+            let worn = s.doc().active.clone()
+            s.change(.Keep(t.clone()), mut c)
+            s.change(.Apply(worn), mut c)
+            c.say(lang.themes.kept(c.language, theme_name(c, t)))
+        }
         .Dress => {
             // Whoever says "not now" is asked again once the system stopped asking and starts anew.
             if !c.system_strong { c.choose(NO_HINT, false) }

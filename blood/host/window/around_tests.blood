@@ -356,3 +356,25 @@ test "ACC-170 where the system says nothing the window's own input counts" {
     c.step(.Letter { id: 1, key: "a" }, 60_000)
     assert c.app.s.people.rest.used_ms == app.play.NOW + 60_000
 }
+
+test "APP-163 the colours of a Linux desktop reach the client whenever they change" {
+    provide { host.system.Outside.Pretend, Files, std.sys.MemFs } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        let closet = host.system.Closet.of("/home/mira", "", "Hyprland")
+        let _ = try std.sys.Fs.make_dir_all("/home/mira/.local/state/omarchy/current/theme")
+        let _ = try std.sys.write_text("/home/mira/.local/state/omarchy/current/theme/colors.toml", "background = \"#101010\"\nforeground = \"#f0f0f0\"\naccent = \"#33cc99\"")
+        let _ = try std.sys.write_text("/home/mira/.local/state/omarchy/current/theme.name", "night-owl")
+        host.system.Stage.feed(.Colours { theme: closet.look() })
+        host.system.Stage.feed(.Accent { rgb: .Some(0x123456) })
+        host.system.Stage.feed(.Wants { dark: .Some(false), still: .Some(true) })
+        go(mut a, mut c)
+        let core: view app.base.Core = c.app.s.core
+        assert core.system_theme is .Some(t) && t.name == "Night Owl" && core.system_accent == .Some(0x123456) && !core.system_dark && core.system_still
+        host.system.Stage.feed(.Wants { dark: .Some(true) })
+        host.system.Stage.feed(.Colours { theme: .None })
+        go(mut a, mut c)
+        assert c.app.s.core.system_theme is .None && c.app.s.core.system_dark && c.app.s.core.system_still
+    }
+}

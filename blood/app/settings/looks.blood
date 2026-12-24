@@ -104,6 +104,21 @@ fn State.fitting(s: State, dark: bool, c: app.base.Core) -> str {
     if dark { d.dark } else { d.light }
 }
 
+/// The colours of the desktop itself. An Omarchy theme that the gallery has too is taken from there.
+fn of_desktop(c: app.base.Core) -> Option<model.Theme> {
+    let t = match c.system_theme { .Some(t) => t.clone(), .None => preset(if c.system_dark { "dark" } else { "light" }) ?? return .None }
+    if c.system_theme is .None { t.colors.accent = c.system_accent ?? return .None }
+    let ours: Vec<str> = ["dark", "light", "light-dark-sidebars", "high-contrast-light", "high-contrast-dark"]
+    if !ours.contains(t.id) { if preset(t.id) is .Some(known) { return .Some(known) } }
+    t.id = model.SYSTEM_THEME.clone()
+    .Some(kit.mended(t))
+}
+
+fn preset(id: str) -> Option<model.Theme> {
+    for t in kit.presets() { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
 /// The theme that this device shows when nobody tries another one.
 pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
     if c.session is .Out {
@@ -113,7 +128,10 @@ pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
     let d = s.doc()
     let own = c.kept(ALONE) ?? ""
     let id = if !own.is_empty() && s.theme(own).is_some() { own } else { d.active.clone() }
-    if id == model.SYSTEM_THEME { id = if c.system_dark { d.dark.clone() } else { d.light.clone() } }
+    if id == model.SYSTEM_THEME {
+        if of_desktop(c) is .Some(t) { return t }
+        id = if c.system_dark { d.dark.clone() } else { d.light.clone() }
+    }
     s.theme(id) ?? s.theme(if c.system_dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
 }
 

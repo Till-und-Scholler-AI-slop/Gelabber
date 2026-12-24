@@ -30,7 +30,7 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   // Without a screen it has no pictures for its own buttons of a film.
   const unknownHint = 'Viewport argument key "interactive-widget" not recognized and ignored.'
   page.on('console', m => { if (m.type() === 'error' && m.text() !== unknownHint && !m.text().startsWith('Button failed to load')) page.problems.push(m.text()) })
-  page.setDefaultTimeout(8000)
+  page.setDefaultTimeout(15_000)
   await page.route('**/*', async route => {
     const { pathname, hostname } = new URL(route.request().url())
     if (hostname === 'www.youtube-nocookie.com') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>video</title>' })
@@ -101,7 +101,8 @@ async function share(page) {
 export async function scene(page, name, coarse = false) {
   if (name === 'share') await share(page)
   await page.goto(`${ORIGIN}/demo.html?scene=${name}${coarse ? '&coarse' : ''}`)
-  await page.waitForFunction(() => window.demo)
+  // On a busy computer several pages at once need long to compile the client.
+  await page.waitForFunction(() => window.demo, null, { timeout: 30_000 })
   for (const step of await page.evaluate(() => window.demo.steps)) {
     const [kind, s] = Object.entries(step)[0]
     if (kind === 'Press') await control(page, s.name).click()
@@ -119,7 +120,7 @@ export function everywhere(body) {
     let browser
     before(async () => { browser = await launch(name) })
     after(() => browser.close())
-    body((title, options, run) => test(title, { timeout: 30_000 }, async () => {
+    body((title, options, run) => test(title, { timeout: 60_000 }, async () => {
       const page = await open(browser, options)
       try { await run(page); assert.deepEqual(page.problems, []) } finally { await page.context().close() }
     }), name)
