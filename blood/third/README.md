@@ -1,6 +1,6 @@
 # Third-party packages with our changes
 
-Copies from the Blood repository at v0.0.21 (MIT, see `LICENSE`), changed because the project needs
+Copies from the Blood repository at v0.0.22 (MIT, see `LICENSE`), changed because the project needs
 something they do not do yet. Everything else comes from the Blood distribution itself.
 
 | Folder | From | Our change |

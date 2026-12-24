@@ -2,7 +2,7 @@
 # usage: tools/stale-objects.sh EMPTY_DIR [VERSION] : which commands link old code after two calls or two constants
 # change places (anomalyco/blood#2519). Exit 0 = none does any more, so BLOOD_QUERY_V2_COLD can go from build.sh.
 set -u; export BLOOD_JOBS=4
-ver=${2:-0.0.21}; bad=0; top=${1:?}; mkdir -p "$top"; cd "$top" || exit 1
+ver=${2:-0.0.22}; bad=0; top=${1:?}; mkdir -p "$top"; cd "$top" || exit 1
 body() { case $1 in
  calls) echo "    let a = $2(n)
     $3(a)";;

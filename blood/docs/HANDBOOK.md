@@ -1,6 +1,6 @@
-# Handbook: writing Blood in this project (Blood 0.0.21)
+# Handbook: writing Blood in this project (Blood 0.0.22)
 
-Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 or 0.0.21, except where it says "(read)":
+Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 to 0.0.22, except where it says "(read)":
 that comes from Blood's guides or issues and was not tried. The times at 150,000 lines are from 0.0.19 and 0.0.20; a
 sample at 10,000 and 50,000 lines showed no difference between the two.
 `tools/testkit` holds a running example of every test tool.
@@ -158,7 +158,7 @@ engine (the default); `--engine vm` misses some allocations (read).
 
 ## 5. Traps
 
-**Wrong result, no message.** Tests of these fail on 0.0.21 (`tools/canary`). Change values only through their full
+**Wrong result, no message.** Tests of these fail on 0.0.22 (`tools/canary`). Change values only through their full
 path, never through a new name for a part.
 
 | Do not write | Write |
@@ -237,7 +237,7 @@ tools/new-worktree.sh /absolute/path/agent7 blood/agent7   # worktree + copied s
   other (`source was superseded by a newer owner`).
 - Full suites on the Mac need 2 to 3 GB each. Do not run them in every worktree; that is `tools/full.sh`.
 
-**The pin.** `toolchain: "0.0.21"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
+**The pin.** `toolchain: "0.0.22"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
 its own branch. The machine default does not matter. Blood tries to download a version that is
 missing. Two versions work side by side
 in two worktrees. Changing the version in a worktree throws its store away: 10 s for the check, then all tests again.
@@ -247,17 +247,17 @@ The default may be newer than the pin (0.0.21 with worktrees at 0.0.20 worked).
 
 ```sh
 tools/third.sh OLD_SOURCE NEW_SOURCE   # carries our changes in third/ over, see third/README.md
-tools/upgrade.sh 0.0.22                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
+tools/upgrade.sh 0.0.23                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
 ```
 
-It ran from 0.0.19 to 0.0.21. By hand after it: put the version and hashes into `deploy/Dockerfile` and
+It ran from 0.0.19 to 0.0.22. When a package asks for a new ability, everything above it has to grant it, and each package's own `caps` too. By hand after it: put the version and hashes into `deploy/Dockerfile` and
 `packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges.
 `tools/env.sh` starts its database anew, because one that 0.0.20 made refused code of `http` that 0.0.21 no longer has.
 
 | What `tools/upgrade.sh` prints | What can go |
 |---|---|
 | a canary passes or is refused | its line in the table of section 5 |
-| issue 2519 `fixed` (0.0.21: still there) | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
+| issue 2519 `fixed` (0.0.22: still there) | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
 | `tools/deps.py` | stays until Blood refuses cycles and undeclared uses itself |
 
 ## 8. How to add a subject to the server
@@ -405,7 +405,8 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
 - **A list that changes** needs a `key` per row; more than a screenful goes through `Build.feed`.
 - **Tests** click and type: `p.press("Textkanal erstellen")`, `p.type_into("Name des Kanals", "Neue Fotos")`, `assert p.says(...)`.
   Teach `app/fake` your commands. Then add a scene to `app/play/scenes.blood` and look at it:
-  `tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`.
+  `export GELABBER_QUICK=1; tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`. Quick builds are not
+  optimised: 34 s instead of 112 s for `tools.shot`. Use them for pictures and for tests in browsers, never for what people get or for a measurement.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
 - **Pictures of a call** are nodes of kind `.Stream` whose `href` is `Shot.name()`, such as `12 Live`; the seat 0 is our own. In the page
   `pictures.js` fills them. In the window the thread of the call hangs the newest frame of each on `host.call.Wall`, `Client.hang` takes it
