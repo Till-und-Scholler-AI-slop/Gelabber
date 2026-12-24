@@ -246,7 +246,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     match of {
         .Server { server } => {
             if c.can(server, .Manage) {
-                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
+                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
             }
             if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
@@ -304,6 +304,7 @@ fn general(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) 
         write(s, c, .About, kit.Field { label: c.t(lang.community.ABOUT), value: "", hint: c.t(lang.community.ABOUT_HINT), limit: model.SERVER_ABOUT_MOST }, mut b)
         write(s, c, .Welcome, kit.Field { label: c.t(lang.community.WELCOME), value: "", hint: c.t(lang.community.WELCOME_HINT), limit: model.WELCOME_MOST, lines: true }, mut b)
     }
+    draw_looks(s, c, h, mut b)
     kit.group(mut b, kit.Group { title: c.t(lang.community.ARRIVING) }) { mut b =>
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.community.GREET_NONE) }]
         let to: Vec<Option<model.Id<model.Room>>> = [.None]

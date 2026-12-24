@@ -170,7 +170,7 @@ fn folded_from(c: app.base.Core, h: app.base.History, i: u64) -> Vec<model.Id<mo
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     if is_folded(c, h, i) { return view.mix(view.mix(c.rev, folded_from(c, h, i).len()), if breaks(c, h, i) { 1 } else { 2 }) }
-    let x = view.mix(view.mix(view.mix(c.rev, s.files.rev), h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    let x = view.mix(view.mix(view.mix(view.mix(c.rev, s.files.rev), s.invites.rev), h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
     // A timeout ends without any news, and then the buttons come back.
     let can = may(c, h.rows[i].message)
     x = view.mix(x, (if can.write { 1 } else { 0 }) + (if can.edit { 2 } else { 0 }) + (if can.delete { 4 } else { 0 }) + (if can.react { 8 } else { 0 }))
@@ -268,6 +268,7 @@ fn content(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>)
     }
     body(c, m, mut b)
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw(s.files, c, m, mut b) }
+    b.part({ move x => Msg.Invites(move x) }) { mut b => app.invites.draw(s.invites, c, m.text, mut b) }
 }
 
 /// The text with its marks.

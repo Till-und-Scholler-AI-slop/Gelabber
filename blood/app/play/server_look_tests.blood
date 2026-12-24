@@ -1,0 +1,109 @@
+/// The picture, the banner and the accent of a server, from the settings to where they show.
+namespace app.play
+
+priv fn settings_of(move s: Sample) -> Play {
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Servermenü")
+    p.press("Servereinstellungen")
+    p
+}
+
+priv fn kept_of(p: Play, id: model.Id<model.Server>) -> model.Server {
+    for s in p.fake.servers { if s.id == id { return s.clone() } }
+    model.Server { id, name: "", owner: model.Id<model.User> { n: 0 } }
+}
+
+/// How often this picture is on the screen.
+priv fn hangs(n: view.Node, look: str, id: model.Id<model.File>) -> u64 {
+    let out: u64 = if n.kind is .Image && n.look == look && n.href.starts_with("/api/files/${id.n}") { 1 } else { 0 }
+    for k in n.kids { out += hangs(k, look, id) }
+    out
+}
+
+test "SRV-009 a manager chooses the part of a picture, and it stands in the rail at once" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = settings_of(move s)
+    p.pick("Serverbild wählen", "sofa.png")
+    assert p.app.screen.root.find(.Cutter, "Ausschnitt für das Serverbild") != 0
+    p.press("Speichern")
+    assert p.fake.asked.any({ x => x is .Server(.Picture { part: .Face, cut, server, .. }) && server == sofa && cut == model.Cut { x: 180, y: 0, w: 600 } })
+    let .Some(id) = kept_of(p, sofa).picture else { assert false }
+    assert p.says("Das Serverbild ist gespeichert.") && hangs(p.app.screen.root, "face-square", id) == 2
+    p.press("Serverbild entfernen")
+    assert kept_of(p, sofa).picture == .None && !p.has("Serverbild entfernen")
+}
+
+test "SRV-010 a banner is three times as wide as high and stands above the channels and on the overview" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = settings_of(move s)
+    p.pick("Serverbanner wählen", "sofa.png")
+    p.press("Speichern")
+    assert p.fake.asked.any({ x => x is .Server(.Picture { part: .Banner, cut, .. }) && cut == model.Cut { x: 0, y: 140, w: 960 } })
+    let .Some(id) = kept_of(p, sofa).banner else { assert false }
+    p.press("Sofa")
+    p.press("Übersicht")
+    assert hangs(p.app.screen.root, "banner-rooms", id) == 1 && hangs(p.app.screen.root, "banner-page", id) == 1
+}
+
+test "SRV-011 the accent of a server replaces that of the theme there, and everybody can turn that off for themselves" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = settings_of(move s)
+    let at = kit.COLORS.len()
+    for i in 0..kit.COLORS.len() { if kit.COLORS[i].0 is .Accent { at = i } }
+    let own = p.app.s.core.dress.colors[at]
+    p.press("Akzentfarbe: Blau")
+    assert kept_of(p, sofa).accent == .Some(0x3F72C4)
+    p.type_into("Akzentfarbe: Eigene Farbe", "#12zz99")
+    assert kept_of(p, sofa).accent == .Some(0x3F72C4) && p.hint("Akzentfarbe: Eigene Farbe") == "Schreib die Farbe so: #1a2b3c"
+    p.press("Sofa")
+    let theirs = p.app.s.core.dress.colors[at]
+    assert theirs != own
+    // Elsewhere the colours are the person's own.
+    p.press("Direktnachrichten")
+    assert p.app.s.core.dress.colors[at] == own
+    p.press("Sofa")
+    assert p.app.s.core.dress.colors[at] == theirs
+    p.tell(.Visit { path: "/settings/themes" })
+    p.press("Akzentfarbe des Servers übernehmen")
+    p.press("Sofa")
+    assert p.app.s.core.dress.colors[at] == own
+}
+
+test "SRV-003 a new server gets the picture that was chosen for it, and stays when the picture fails" {
+    for fails in [false, true] {
+        let s = sample()
+        let p = Play.start(move s.fake, begin_wide())
+        p.press("Server hinzufügen")
+        p.type_into("Name des Servers", "Balkon")
+        p.pick("Serverbild wählen", "balkon.png")
+        p.press("Speichern")
+        assert p.field("Name des Servers") == "Balkon" && p.has("Serverbild entfernen")
+        if fails { p.fake.files = [] }
+        p.press("Erstellen")
+        let last = p.fake.servers[p.fake.servers.len() - 1].clone()
+        assert last.name == "Balkon" && last.picture.is_some() == !fails
+        assert p.says("Der Server ist da, nur sein Bild nicht.") == fails
+    }
+}
+
+test "SRV-132 a stranger sees the server behind a link, goes to registering from there, and hears when it is over" {
+    let s = sample()
+    let (sofa, mira) = (s.sofa, s.mira)
+    for x in mut s.fake.servers { if x.id == sofa { x.banner = .Some(model.Id<model.File> { n: 77 }) } }
+    let code = s.fake.add_invite(sofa, mira, model.Invite.Terms {}).code
+    s.fake.me = .None
+    let p = Play.start(move s.fake, app.base.Begin { path: "/invite/$code", ..begin_wide() })
+    assert p.says("Sofa") && p.says("5 Mitglieder") && p.says("Gilt bis") && !p.says("Mira Lang")
+    assert shows_picture(p.app.screen.root, "/api/invites/$code/files/77")
+    p.press("Konto erstellen")
+    assert p.says("Du bist zu „Sofa“ eingeladen.")
+    let s = sample()
+    s.fake.me = .None
+    let p = Play.start(move s.fake, app.base.Begin { path: "/invite/aaaaaaaaaaaa", ..begin_wide() })
+    assert p.says("Diese Einladung gilt nicht mehr.") && p.has("Anmelden") && !p.has("Konto erstellen")
+}
+
+priv fn shows_picture(n: view.Node, href: str) -> bool { n.kind is .Image && n.href == href || n.kids.any({ k => shows_picture(k, href) }) }

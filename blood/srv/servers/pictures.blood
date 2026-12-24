@@ -1,0 +1,39 @@
+/// The picture and the banner of a server.
+namespace srv.servers
+
+priv fn worn(s: model.Server, part: model.Profile.Part) -> Option<model.Id<model.File>> { match part { .Face => s.picture, .Banner => s.banner } }
+
+/// Cuts the picture first. It shows once it is there, and strangers see it on the page of an invite.
+fn picture(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, part: model.Profile.Part, file: model.Id<model.File>, cut: model.Cut) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    match srv.live.cut_upload(mut w, who.user, who.user, part, file, .Some(cut), true)? {
+        .First(job) => .Later(job)
+        .Ready(id) => {
+            hang(mut w, who, server, part, .Some(id))?
+            .Yes(.Done)
+        }
+    }
+}
+
+fn no_picture(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, part: model.Profile.Part) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    hang(mut w, who, server, part, .None)?
+}
+
+priv fn hang(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, part: model.Profile.Part, file: Option<model.Id<model.File>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let s = c.server.clone()
+    let old = worn(s, part)
+    if old == file { return }
+    if old is .Some(before) { store.drop_file(before)? }
+    match part {
+        .Face => s.picture = file
+        .Banner => s.banner = file
+    }
+    w.put_server(s)?
+    let action: model.Audit.Action = match part {
+        .Face => if file is .Some(_) { .PictureSet } else { .PictureRemoved }
+        .Banner => if file is .Some(_) { .BannerSet } else { .BannerRemoved }
+    }
+    w.audit(who, server, action, srv.live.Entry {})?
+}

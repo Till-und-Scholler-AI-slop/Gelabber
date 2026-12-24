@@ -1,0 +1,37 @@
+/// Pictures on their way from an upload to what people see.
+namespace srv.live
+
+pub enum Cutting { First(jobs.Job), Ready(model.Id<model.File>) }
+
+/// Makes an upload of `who` a picture that belongs to `owner`: to themselves, or to a bot or webhook of theirs. The
+/// upload itself goes with the next clean-up. `Ready` comes when the same command runs again after the job.
+///
+/// Faces are for everybody who is signed in. A banner is for those who see the card of its owner, unless it is `open`.
+pub fn cut_upload(mut w: World, who: model.Id<model.User>, owner: model.Id<model.User>, part: model.Profile.Part, file: model.Id<model.File>, wanted: Option<model.Cut>, open: bool = false) -> Cutting needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let raw = raw_of(who, file)?
+    if wanted is .None && part is .Banner { fail .File(.Moves) }
+    match w.job_done() {
+        .Some(.Refused(no)) => fail no
+        .Some(.Cut { id: n, kept }) => {
+            let id = model.Id<model.File> { n }
+            let look = kept.look.clone()
+            let made = model.File { id, name: raw.file.name.clone(), mime: look.mime.clone(), size: kept.size, width: look.width, height: look.height, moves: look.moves, small: kept.small, colour: look.colour }
+            store.add_file(made, owner, now_ms(), kept.small_mime)?
+            store.drop_file(file)?
+            if open || part is .Face { let _ = store.publish(id, owner)? } else { store.publish_banner(id, owner)? }
+            .Ready(id)
+        }
+        _ => {
+            let id: model.Id<model.File> = w.new_id()
+            .First(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
+        }
+    }
+}
+
+/// An upload that is still free to become a picture. Somebody else's looks like none.
+priv fn raw_of(who: model.Id<model.User>, file: model.Id<model.File>) -> store.Held needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(raw) = store.find_file(file)? else { fail .Missing }
+    if raw.owner != who || raw.public || raw.banner || raw.room is .Some(_) { fail .Missing }
+    if raw.file.size > model.RAW_PICTURE_MOST { fail .File(.TooLarge { most: model.RAW_PICTURE_MOST }) }
+    raw
+}

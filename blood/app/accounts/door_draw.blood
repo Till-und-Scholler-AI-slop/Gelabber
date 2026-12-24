@@ -65,9 +65,10 @@ pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 
 fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     match way(c) {
+        .SignIn if c.place is .Invite { .. } => draw_invitation(s, c, mut b)
         .SignIn | .Device | .App => sign_in(s, c, mut b)
         .Register => {
-            invited_note(c, mut b)
+            invited_note(s, c, mut b)
             form(s, c, mut b, 2, "", c.t(lang.accounts.REGISTER)) { mut b =>
                 name_fields(s, c, mut b)
                 kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "email", error: wrong(s, c, .Email), key: 10 }, DoorMsg.Email { text: "" })
@@ -131,7 +132,7 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
             note(s, c, mut b)
             return
         }
-    } else { invited_note(c, mut b) }
+    } else { invited_note(s, c, mut b) }
     if s.sight is .Some(x) && !(way(c) is .App) {
         for u in x.here {
             let name = lang.accounts.also_here(c.language, u.name)
@@ -150,6 +151,13 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
         kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "current-password", error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, DoorMsg.Password { text: "" })
     }
     kit.button(mut b, kit.Button { label: c.t(lang.accounts.FORGOT), tone: .Bare, small: true }, DoorMsg.To(.Forgot))
+    // All at once: a button that moves when another one appears above it gets clicked by mistake.
+    if s.sight.is_some() { ways(s, c, mut b) }
+    other(mut b, c.t(lang.accounts.NO_ACCOUNT), c.t(lang.accounts.REGISTER), .Register)
+}
+
+/// The ways in besides a password.
+fn ways(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     or(c, mut b)
     b.el(.Col, "enter-ways") { mut b =>
         if s.offers_passkeys() && (c.passkeys || !c.browser) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_PASSKEY), icon: "key", wide: true, flags: resting(s) }, DoorMsg.Passkey) }
@@ -157,7 +165,6 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
         // What the server offers comes in above it, and a press at that moment would hit something else.
         if !(way(c) is .App) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_DEVICE), icon: "screen", wide: true, flags: if s.sight is .None { view.DISABLED } else { resting(s) } }, DoorMsg.Device) }
     }
-    other(mut b, c.t(lang.accounts.NO_ACCOUNT), c.t(lang.accounts.REGISTER), .Register)
 }
 
 /// A form with what is wrong with it above its button. While a limit runs, the button counts down.
@@ -238,8 +245,6 @@ fn note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 }
 
 fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, kit.Notice { icon: icon.clone(), text: text.clone(), inside: true }) { mut _ => } }
-
-fn invited_note(c: app.base.Core, mut b: view.Build<DoorMsg>) { if !invited(c).is_empty() { said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED)) } }
 
 /// A step that says something and has no field.
 fn told(mut b: view.Build<DoorMsg>, title: str, text: str) {

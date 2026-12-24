@@ -1,0 +1,75 @@
+/// The server behind a link, for somebody who is not signed in.
+namespace app.accounts
+
+/// What the server told about the link that somebody opened.
+@derive(Eq, Show)
+pub enum Invitation {
+    Unknown
+    Open(model.Invite.Card)
+    /// The link does not work any more.
+    Dead
+}
+
+const INVITE: str = "door.invite"
+
+/// Asks what is behind the link, once for each.
+fn Door.meet(mut s: Door, mut c: app.base.Core) {
+    let code = invited(c)
+    if code == s.met { return }
+    s.met = code.clone()
+    s.invitation = .Unknown
+    if !code.is_empty() { c.fx.push(.Http { tag: INVITE.clone(), method: "GET", path: "/api/invites/$code", body: "" }) }
+}
+
+fn Door.told(mut s: Door, status: i64, body: str) {
+    let card: Option<model.Invite.Card> = if status == 200 { (try std.json.decode<model.Invite.Card>(body)).ok() } else { .None }
+    s.invitation = if card is .Some(x) { .Open(x) } else if status == 404 { .Dead } else { .Unknown }
+}
+
+/// The page of the link itself: what is there, and the two ways to it.
+fn draw_invitation(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    match s.invitation {
+        .Open(card) => draw_card(card, c, mut b)
+        .Dead => told(mut b, c.t(lang.invites.GONE), c.t(lang.invites.DEAD))
+        .Unknown => said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED))
+    }
+    let dead = s.invitation is .Dead
+    b.el(.Col, "enter-ways") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.accounts.SIGN_IN), tone: if dead { .Quiet } else { .Main }, wide: true }, DoorMsg.To(.SignIn))
+        if !dead { kit.button(mut b, kit.Button { label: c.t(lang.accounts.REGISTER), wide: true }, DoorMsg.To(.Register)) }
+        if !dead && c.in_program(app.base.Place.Invite { code: invited(c) }.path()) is .Some(href) { link(mut b, c.t(lang.invites.IN_PROGRAM), href) }
+    }
+}
+
+fn draw_card(card: model.Invite.Card, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    b.el(.Col, "enter-invite") { mut b =>
+        if card.banner is .Some(f) { b.leaf(view.Node { kind: .Image, look: if c.shape is .Phone { "banner-door-small" } else { "banner-door" }, href: picture_of(card, f), w: 288, h: 96, flags: view.QUIET }) }
+        b.el(.Row, "enter-server") { mut b =>
+            draw_server(card, 64, mut b)
+            b.el(.Col, "enter-server-words") { mut b =>
+                b.words(.Heading, "enter-name", card.name)
+                b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
+            }
+        }
+        if !card.about.is_empty() { b.words(.Para, "dialog-text", card.about) }
+        if card.asks { b.words(.Para, "field-hint", c.t(lang.joining.ASKS_HINT)) }
+        if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone_min)) }
+    }
+}
+
+/// The forms for signing in and registering say where it goes on.
+fn invited_note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
+    if invited(c).is_empty() { return }
+    let .Open(card) = s.invitation else { return said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED)) }
+    b.el(.Row, "enter-server") { mut b =>
+        draw_server(card, 40, mut b)
+        b.words(.Para, "enter-goes-on", lang.accounts.invited_to(c.language, card.name))
+    }
+}
+
+fn draw_server(card: model.Invite.Card, size: u32, mut b: view.Build<DoorMsg>) {
+    kit.face(mut b, kit.Face { name: card.name.clone(), id: card.server.n, size, square: true, picture: match card.picture { .Some(f) => picture_of(card, f), .None => "" } })
+}
+
+/// Without a session the server hands out only the pictures of a link that works.
+fn picture_of(card: model.Invite.Card, f: model.Id<model.File>) -> str { "/api/invites/${card.code}/files/${f.n}" }

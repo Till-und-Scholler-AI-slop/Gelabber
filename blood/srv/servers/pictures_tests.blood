@@ -1,0 +1,93 @@
+namespace srv.servers
+
+priv fn server_of(s: srv.live.Stage) -> model.Server fails { model.Refusal } { s.world.servers.get_view(s.server).map({ move c => c.server.clone() }) ?? fail .Missing }
+
+test "SRV-009 SRV-010 a manager hangs up a picture and a banner, everybody signed in sees them, and the log says so" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        let _ = s.heard(rafi)?
+        let one = hung(mut s, till, .Face, 900)?
+        let banner = hung(mut s, till, .Banner, 901)?
+        assert server_of(s)?.picture == .Some(one) && server_of(s)?.banner == .Some(banner)
+        for id in [one, banner] { assert store.find_file(id)? is .Some(h) && h.public }
+        assert store.find_file(model.Id<model.File> { n: 900 })? is .None
+        assert s.heard(rafi)?.any({ e => e is .Server(.Changed(x)) && x.picture == .Some(one) })
+        // The next one takes its place, and nobody needs the one before.
+        let two = hung(mut s, till, .Face, 902)?
+        assert server_of(s)?.picture == .Some(two) && store.find_file(one)? is .None
+        for part in [model.Profile.Part.Face, .Banner] { for _ in 0..2 { let _ = ask(mut s, till, .Server(.NoPicture { server, part }))? } }
+        assert server_of(s)?.picture == .None && server_of(s)?.banner == .None && store.find_file(two)? is .None && store.find_file(banner)? is .None
+        assert [e.action for e in log(s)?] == [model.Audit.Action.PictureSet, .BannerSet, .PictureSet, .PictureRemoved, .BannerRemoved]
+    }
+}
+
+test "SRV-009 only a manager changes the picture, and only with an upload of their own" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
+        let rafis = put_up(s, rafi, .Face, 900)?
+        assert (try ask(mut s, rafi, rafis.clone())) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try ask(mut s, till, rafis.clone())) == .Err(.Missing)
+        assert (try ask(mut s, eva, rafis)) == .Err(.Missing)
+        assert (try ask(mut s, rafi, .Server(.NoPicture { server, part: .Face }))) == .Err(.Denied(.Lacks(.ManageServer)))
+    }
+}
+
+test "the pictures of a server go with it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, server) = (s.till.clone(), s.server)
+        let (picture, banner) = (hung(mut s, till, .Face, 900)?, hung(mut s, till, .Banner, 901)?)
+        let _ = ask(mut s, till, .Server(.Delete { server }))?
+        assert store.find_file(picture)? is .None && store.find_file(banner)? is .None
+    }
+}
+
+test "SRV-132 a stranger sees the picture and the banner through a link that works, and nothing else" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let (picture, banner) = (hung(mut s, till, .Face, 900)?, hung(mut s, till, .Banner, 901)?)
+        let code = link(mut s, till, model.Invite.Terms {})?
+        for id in [picture, banner] { assert request(mut s.world, .None, asks_for(code, id))? is .Some(.File { file, .. }) && file.id == id }
+        let other = model.Id<model.File> { n: 903 }
+        store.add_file(model.File { id: other, name: "secret.jpg", mime: "image/jpeg", size: 9, width: 8, height: 6 }, till.user, 0)?
+        assert refused(mut s, asks_for(code, other))? is .Some(.Missing)
+        let _ = ask(mut s, till, revoke_it(code))?
+        assert refused(mut s, asks_for(code, picture))? is .Some(.Missing)
+    }
+}
+
+test "OPS-118 SRV-132 one address asks for 30 cards and 30 pictures of invites in a minute" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let picture = hung(mut s, till, .Face, 900)?
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let card = srv.live.Request { method: .Get, path: "/api/invites/$code", from: "203.0.113.7" }
+        let file = srv.live.Request { from: "203.0.113.7", ..asks_for(code, picture) }
+        for r in [card.clone(), file] {
+            for _ in 0..30 { assert request(mut s.world, .None, r)? is .Some(_) }
+            assert refused(mut s, r)? is .Some(.TooOften { .. })
+            assert request(mut s.world, .None, srv.live.Request { from: "203.0.113.8", ..r.clone() })? is .Some(_)
+        }
+        wait(60_000)
+        assert request(mut s.world, .None, card)? is .Some(_)
+    }
+}
+
+priv fn asks_for(code: str, file: model.Id<model.File>) -> srv.live.Request { srv.live.Request { method: .Get, path: "/api/invites/$code/files/${file.n}" } }
+
+/// Why the server does not answer, or nothing when it does.
+priv fn refused(mut s: srv.live.Stage, r: srv.live.Request) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    try {
+        let _ = request(mut s.world, .None, r)?
+        Option<model.Refusal>.None
+    } catch {
+        sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
+        | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
+        | sql.Error.Usage | sql.Error.Internal => fail sql.Error.Internal
+        no => .Some(no)
+    }
+}

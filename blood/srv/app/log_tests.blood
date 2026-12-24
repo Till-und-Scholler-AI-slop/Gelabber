@@ -63,7 +63,7 @@ test "SRV-197 the log names every change to a role and to a category, with its n
 test "SRV-198 the log names every change to the server itself, down to its owner" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = whole()?
-        s.world.settings.directory = true
+        s.world.set(.Directory, "yes")?
         let (till, rafi, server, text) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
         let _ = done_by(mut s, till, .Server(.Change { server, changes: [.About("Four friends"), .Accent(.Some(0x3b82f6)), .Greet(.Some(text)), .Rules("Be kind"), .Question { text: "Who are you?", must_answer: true }, .Asks(true)] }))?
         let changes = entry_of(mut s, .ServerChanged)?.changes

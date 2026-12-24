@@ -230,6 +230,7 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Col, look: "rooms-frame" })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
+    if here.banner.is_some() { b.el(.Col, "over-rooms") { mut b => draw_banner(here.banner, "banner-rooms", mut b) } }
     let pins: Vec<model.Room> = []
     for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
     let folds = marked(c, FOLDS, id)
