@@ -4,6 +4,7 @@ namespace app.notify
 
 /// Under these names a device keeps what it announces and how.
 pub const POPUPS: str = "notify.popups"
+pub const PREVIEW: str = "notify.preview"
 pub const SOUND: str = "notify.sound"
 pub const SOUND_OPEN: str = "notify.sound-open"
 pub const BANNERS: str = "notify.banners"
@@ -88,7 +89,13 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     })
 }
 
-fn shows(c: app.base.Core, t: app.base.Tell) -> bool { c.place == app.base.Address.of(t.path).place }
+/// The page that it leads to is open.
+fn stands_at(c: app.base.Core, t: app.base.Tell) -> bool { c.place == app.base.Address.of(t.path).place }
+
+fn shows(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && (c.shows_talk() || !t.tag.starts_with(ROOM)) }
+
+/// It comes from the closed chat of the voice channel whose page is open.
+fn is_preview(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && !shows(c, t) }
 
 /// Decides what happens with it.
 fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
@@ -104,7 +111,7 @@ fn tell(mut s: Telling, t: app.base.Tell, mut c: app.base.Core) {
         if c.chose(SOUND_OPEN, false) { ring(mut s, mut c) }
         return
     }
-    if !c.chose(POPUPS, true) { return }
+    if !c.chose(if is_preview(c, t) { PREVIEW } else { POPUPS }, true) { return }
     show_card(mut s, t, mut c)
     if t.direct && !is_elsewhere(c, t.tag) { ring(mut s, mut c) }
 }

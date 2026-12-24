@@ -49,7 +49,7 @@ test "OPS-035 OPS-036 reports come from old to new with what was seen, close onc
     }
 }
 
-test "blocking a server closes the reports about it as acted on, and no others" {
+test "OPS-036 taking a server out of the directory or blocking it closes the reports about it as acted on, and no others" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
         let rafi = s.rafi.clone()
@@ -61,6 +61,12 @@ test "blocking a server closes the reports about it as acted on, and no others" 
         assert server_of(mut s, .Block { server: s.server, bar: model.Bar { why: "Spam" } })?.reports == 0
         let (done, _) = shown(mut s, .Reports { done: true })?
         assert done.len() == 1 && done[0].done is .Some(d) && d.acted && d.note == "Spam"
+        let _ = server_of(mut s, .Unblock { server: s.server })?
+        std.sys.Clock.Test.advance(std.time.nanos(2 * 86_400_000_000_000))
+        report(mut s, rafi, .Server(s.server))?
+        assert server_of(mut s, .Delist { server: s.server, bar: model.Bar { why: "Ads" } })?.reports == 0
+        let (both, _) = shown(mut s, .Reports { done: true })?
+        assert both.len() == 2 && both.any({ r => r.done is .Some(d) && d.acted && d.note == "Ads" })
         assert shown(mut s, .Reports {})?.1 == 1
     }
 }

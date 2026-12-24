@@ -104,15 +104,18 @@ pub enum Event {
     Caret
     /// The pointer or the focus came onto the node or into it (`1`), or left it (`0`).
     Stay
+    /// A press with Shift held, for what can be done several times in a row. Who does not hear it is pressed.
+    Again
 }
 
 /// The events by the number a host sends.
-pub const EVENTS: [Event; 24] = [
+pub const EVENTS: [Event; 25] = [
     .Press, .Input, .Submit, .Context, .Files, .Dismiss, .Older, .Newer, .Cancel, .Settle
     .Drop, .Nudge, .SwipeLeft, .SwipeRight, .SwipeEdge, .Twice, .Hold, .Free, .Walk, .Take, .Key
     .Caret
     .Pen
     .Stay
+    .Again
 ]
 
 pub fn Event.bit(e: Event) -> u32 {
@@ -122,6 +125,7 @@ pub fn Event.bit(e: Event) -> u32 {
         .Caret => 2097152
         .Pen => 4194304
         .Stay => 8388608
+        .Again => 16777216
     }
 }
 

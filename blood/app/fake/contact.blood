@@ -81,13 +81,14 @@ fn Fake.contact_act(mut f: Fake, me: model.Id<model.User>, c: model.Contact.Comm
             f.tell(.Contact(.OfficialSeen))
             .Done
         }
-        .Feedback(.Send { kind, text, about, picture, .. }) => {
+        .Feedback(.Send { kind, text, about, picture, details, .. }) => {
             let clean = model.Feedback.clean(text)?
             let id = f.add_feedback(kind, clean, true, "rafi@example.test")
             let shot: Option<model.File> = if picture is .Some(p) { .Some(f.file(p)?) } else { .None }
+            let numbers: Option<model.File> = if details is .Some(d) { .Some(model.File { name: "gelabber-feedback-${id.n}.json", ..f.file(d)? }) } else { .None }
             for e in mut f.feedback { if e.id == id {
                 e.picture = shot.clone()
-                if e.inside is .Some(i) { e.inside = .Some(model.Feedback.Inside { about: about.clone(), ..i.clone() }) }
+                if e.inside is .Some(i) { e.inside = .Some(model.Feedback.Inside { about: about.clone(), details: numbers.clone(), ..i.clone() }) }
             } }
             .Done
         }

@@ -40,12 +40,13 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
     let what = plan(converted(c, now.text.source()), !files.is_empty())
     if run(mut s, what, mut c) { return }
     let words = match what { .Say(x) => x.clone(), _ => "" }
-    if !sure && crowd_of(c, room, words) is .Some(n) {
-        s.calling = .Some(n)
-        return
+    if !sure {
+        s.calling = crowd_of(c, room, words)
+        if s.calling.is_some() { return }
     }
     let d = s.drafts.remove(room) ?? Draft {}
     s.offers = false
+    app.files.renew(mut s.files, room, mut c)
     let clean = try model.Message.clean(words, files.len())
     match clean {
         .Err(r) => {
@@ -54,7 +55,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
             s.drafts.insert(room, move d)
         }
         .Ok(text) => {
-            if app.files.busy(files) {
+            if app.files.busy(app.files.pile(s.files, room)) {
                 d.wrong = .None
                 d.waits = true
                 s.drafts.insert(room, move d)
@@ -153,6 +154,9 @@ fn not_sent(mut s: State, key: str, r: model.Refusal, mut c: app.base.Core) {
     pump(mut s, mut c)
     keep(s, mut c)
 }
+
+/// Whether the person may write what this message holds now.
+fn may_send(c: app.base.Core, o: Outgoing) -> bool { c.may(o.room, .Write(rights.Letter { files: !o.files.is_empty() })) }
 
 /// Whether sending the same once more may work. A missing right or a wrong text stays wrong.
 pub fn helps(r: model.Refusal) -> bool { r is .TooOften { .. } | .Broken | .Denied(.TimedOut { .. }) | .Denied(.Waiting { .. }) }

@@ -1,0 +1,24 @@
+/// A part of a picture, as somebody wants to send it.
+namespace upload
+
+/// Better than what a conversation shows, because this is the picture itself.
+priv const CUT_QUALITY: u32 = 92
+
+/// Turns the picture `b` as `how` says and cuts it. What comes out is looked into like any upload.
+pub fn crop(b: [u8], how: model.File.Cut) -> Taken fails { model.Refusal } {
+    let mime = mime_of(b)
+    let got: Option<Shot> = try shot(b, mime)
+    let .Some(s) = got else { fail no(.NotWhatItSays) }
+    if s.moves || !model.PICTURES_CUT.any({ m => m == mime }) || s.w * s.h > PICTURE_PIXELS_MOST { fail no(.NotWhatItSays) }
+    let made: Option<Vec<u8>> = try {
+        let p = image.decode(b, image.Caps { max_pixels: PICTURE_PIXELS_MOST })?
+        if s.turn > 1 { p = turned(p, s.turn) }
+        if how.turns > 0 { p = turned(p, [1u64, 6, 3, 8][how.turns.to_u64()]) }
+        if how.x + how.w > p.w.to_i64() || how.y + how.h > p.h.to_i64() { fail Odd {} }
+        if how.w < p.w.to_i64() || how.h < p.h.to_i64() { p = window(p, how.x.to_u64(), how.y.to_u64(), how.w.to_u64(), how.h.to_u64()) }
+        let profile = if mime == "image/jpeg" { profile_of(b) } else { [] }
+        if mime == "image/png" { image.png_encode(p)? } else { encode(p, profile, CUT_QUALITY)? }
+    }
+    let .Some(bytes) = made else { fail no(.NotWhatItSays) }
+    take(bytes, "")?
+}

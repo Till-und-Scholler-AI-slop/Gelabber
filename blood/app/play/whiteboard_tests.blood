@@ -74,6 +74,17 @@ test "VOX-224 the board of a server shows what everybody drew, and follows what 
     assert p.fake.asked.contains(model.Command.Drawing(.Close { server: sofa }))
 }
 
+test "the overview of a server and its voice channels lead to the whiteboard" {
+    for way in ["overview", "voice"] {
+        let s = sample()
+        let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
+        let path = if way == "overview" { "/s/${s.sofa.n}/overview" } else { "/s/${s.sofa.n}/c/${s.lounge.n}" }
+        let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+        p.press("Whiteboard")
+        assert p.inks() == ["ink-red 5: 0 0 40 0"]
+    }
+}
+
 test "the server menu and the quick switcher lead to the whiteboard" {
     let s = sample()
     let _ = s.draws(s.mira, a_line([0, 0, 40, 0]))
@@ -211,16 +222,20 @@ test "VOX-229 the eraser takes what is one's own, and everybody's only with the 
     }
 }
 
-test "VOX-230 the seven colours are names, so that everybody sees them in their own theme" {
+test "VOX-230 the seven colours are names, so that everybody sees them in their own theme, and no two are alike there" {
     let p = board(sample())
     assert p.key(letter("p"))
-    for (name, look) in [("Textfarbe", "text"), ("Akzentfarbe", "accent"), ("Rot", "red"), ("Orange", "amber"), ("Grün", "green"), ("Blau", "blue"), ("Violett", "violet")] {
+    for (name, look) in [("Textfarbe", "text"), ("Rosa", "pink"), ("Rot", "red"), ("Orange", "amber"), ("Grün", "green"), ("Blau", "blue"), ("Violett", "violet")] {
         p.press(name)
         p.pull("500 300 520 300", "")
         assert p.inks().contains("ink-$look 5: 0 0 20 0")
     }
     for t in [kit.derive(kit.LIGHT), kit.derive(kit.DARK)] {
-        for c in [kit.Color.Text, .AccentText, .DangerText, .WarningText, .SuccessText, .Role2, .Role5] { assert kit.contrast(t.get(c), t.get(.Bg)) >= 4.5 }
+        let seen: Set<u32> = Set.new()
+        for c in [kit.Color.Text, .Role4, .DangerText, .WarningText, .SuccessText, .Role2, .Role5] {
+            assert kit.contrast(t.get(c), t.get(.Bg)) >= 4.5
+            assert seen.insert(t.get(c))
+        }
     }
 }
 

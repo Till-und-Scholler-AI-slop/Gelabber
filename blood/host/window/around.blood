@@ -32,6 +32,8 @@ pub struct Around {
     shown: Option<app.base.Tray> = .None
     pub ends: Option<End> = .None
     front: bool = true
+    /// `GELABBER_MEDIA_LOG=1`: the verbose log tells of calls, too.
+    media: bool = false
     /// Where new versions are asked for.
     updates: str = ""
     /// A start in the background waits this long for a tray, by the clock that never goes back.
@@ -40,6 +42,8 @@ pub struct Around {
 
 /// How long a system may take after the sign-in to have a tray.
 const TRAY_MS: i64 = 5000
+
+fn Around.logs_call(a: Around) -> bool { a.media && a.desk.log_verbose }
 
 /// Whether this start leaves the window in the tray: the system started the program, the person wants it
 /// so, and somebody was signed in.
@@ -148,7 +152,11 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             c.tasks.push(.Keep)
             .None
         }
-        .Dropped { .. } => .None
+        .Dropped { paths, .. } => {
+            let id = app.shell.taker(c.app.screen.root)
+            if id != 0 { c.tasks.push(.Attach { id, paths: move paths }) } else { c.app.input(c.app.s.core.now_ms, .Stray) }
+            .None
+        }
         .Notices { may } => {
             c.app.input(now, .Notices { may })
             .None
@@ -230,6 +238,7 @@ pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, no
             c.tasks.push(.Keep)
             a.ends = .Some(.Again { link: move link })
         }
+        .Probe { address } => c.orders.push(.Probe { address: move address })
         .OpenLogs => System.open_logs()
         .VerboseLog { on } => if !a.desk.log_fixed { a.desk.log_verbose = on }
         .OpenFile { href, name } => {

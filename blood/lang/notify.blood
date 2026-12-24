@@ -179,6 +179,10 @@ pub const NOT_NOW: lang.Text = lang.Text { de: "Nicht jetzt", en: "Not now" }
 
 // Settings of this device.
 pub const MESSAGES: lang.Text = lang.Text { de: "Nachrichten auf diesem Gerät", en: "Messages on this device" }
+pub const PREVIEW: lang.Text = lang.Text { de: "Chat-Vorschau im Sprachkanal", en: "Chat preview in a voice channel" }
+pub const PREVIEW_HINT: lang.Text = lang.Text { de: "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist.", en: "Shows new messages for a moment on the page of the voice channel while its chat is closed." }
+pub const PREVIEW_OFF: lang.Text = lang.Text { de: "Vorschau ausschalten", en: "Turn off preview" }
+pub const PREVIEW_IS_OFF: lang.Text = lang.Text { de: "Die Vorschau ist aus. Du kannst sie unter „Benachrichtigungen“ wieder einschalten.", en: "The preview is off. You can turn it on again under “Notifications”." }
 pub const POPUPS: lang.Text = lang.Text { de: "Karte bei neuen Nachrichten in anderen Unterhaltungen", en: "Card for new messages in other conversations" }
 pub const BANNERS: lang.Text = lang.Text { de: "Benachrichtigung, wenn das Fenster nicht im Vordergrund ist", en: "Notification while the window is in the background" }
 pub const SOUND: lang.Text = lang.Text { de: "Ton bei neuen Nachrichten", en: "Sound for new messages" }

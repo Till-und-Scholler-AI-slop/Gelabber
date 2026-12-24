@@ -176,6 +176,7 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 /// Once a minute.
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
+    srv.accounts.tick_archives(mut w)?
     for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
     srv.people.tick(mut w)?
     srv.profile.tick()?
@@ -205,5 +206,36 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.later.beat(mut w, now_ms)?
     srv.calls.beat(mut w, now_ms)?
     srv.push.beat(mut w)?
+    srv.accounts.beat(mut w, now_ms)?
     srv.bots.beat(mut w, now_ms)?
+}
+
+/// What the archive of a person holds. A subject that keeps something of a person adds a line, and
+/// `people_tests` names every table that has none.
+priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.Parts) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let all: Vec<srv.live.Share> = [.Text { path: "README.txt", text: lang.archive_readme(w.settings.instance()) }]
+    if p.account {
+        all.append_cloned(srv.accounts.share(user)?)
+        all.append_cloned(srv.live.share_memberships(w, user))
+        all.append_cloned(srv.servers.share_invites(user))
+        all.append_cloned(srv.servers.share_joins(user))
+        all.append_cloned(srv.people.share(user))
+        all.append_cloned(srv.profile.share(user)?)
+        all.append_cloned(srv.gifs.share(user))
+        all.append_cloned(srv.whiteboard.share(user))
+        all.append_cloned(srv.looks.share(user)?)
+        all.append_cloned(srv.notify.share(user)?)
+        all.append_cloned(srv.messages.share(user)?)
+        all.append_cloned(srv.contact.share(user))
+        all.append_cloned(srv.reports.share(user))
+        if !p.files { all.append_cloned(srv.files.share_pictures(user)) }
+    }
+    if p.messages {
+        all.append_cloned(srv.post.share(user))
+        all.append_cloned(srv.polls.share(user))
+        all.append_cloned(srv.later.share(user))
+    }
+    if p.files { all.append_cloned(srv.files.share(user)) }
+    if p.servers { all.append_cloned(srv.servers.share(w, user)?) }
+    all
 }

@@ -1,0 +1,10 @@
+namespace srv.contact
+
+/// What the person and the operators told each other. The names of operators stay out.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [
+        .Rows { path: "operator_messages.json", of: sql"SELECT id, NULL AS room, json_object('at', ${srv.live.stamp_of(sql"made_ms")}, 'read_at', ${srv.live.stamp_of(sql"seen_ms")}, 'text', text) AS text FROM officials WHERE user = $user", by: sql"id" }
+        .Rows { path: "feedback.json", of: sql"SELECT f.id, NULL AS room, json_object('id', f.id, 'at', ${srv.live.stamp_of(sql"f.made_ms")}, 'kind', f.kind, 'text', f.text, 'about', json(f.about), 'picture_file', f.picture, 'details_file', f.details) AS text FROM feedback f WHERE f.user = $user", by: sql"f.id" }
+        .Rows { path: "feedback_answers.json", of: sql"SELECT a.id, NULL AS room, json_object('feedback', a.feedback, 'at', ${srv.live.stamp_of(sql"a.made_ms")}, 'from', iif(a.operator, 'operator', 'me'), 'text', a.text) AS text FROM answers a JOIN feedback f ON f.id = a.feedback WHERE f.user = $user", by: sql"a.id" }
+    ]
+}

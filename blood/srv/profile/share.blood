@@ -1,0 +1,12 @@
+namespace srv.profile
+
+/// The card of the person and the usernames they had. `servers.json` has what they say of themselves on a server.
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<srv.live.Share> = [.Rows { path: "profile.json", of: sql"SELECT user AS id, NULL AS room, card AS text FROM profiles WHERE user = $user", by: sql"user" }]
+    let left = sql"SELECT username FROM usernames_left WHERE user = $user ORDER BY until_ms".query_as<Left>()?
+    if !left.is_empty() { out.push(.Text { path: "earlier_usernames.json", text: "${std.json.encode([l.username.clone() for l in left])}\n" }) }
+    out
+}
+
+@derive(sql.Row)
+priv struct Left { username: str }

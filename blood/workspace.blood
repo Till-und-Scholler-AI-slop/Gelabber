@@ -5,6 +5,7 @@ Workspace {
         "view", "kit", "app/*", "host/*"
         "opus", "dsp", "veil", "sfu", "call", "media/*"
         "tools/progress", "tools/testkit", "tools/shot", "tools/ride", "tools/site", "tools/demo"
+        "sim", "tools/sim"
         "third/quic", "third/h3", "third/abi"
         "third/ui", "third/ui/app", "third/ui/authority", "third/ui/desktop", "third/ui/doc", "third/ui/handoff", "third/ui/render_plan", "third/ui/tokens"
     ]

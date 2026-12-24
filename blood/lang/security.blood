@@ -115,6 +115,32 @@ pub fn let_in_ask(l: model.Language, name: str, time: str) -> str { match l {
 pub const ALLOW: lang.Text = lang.Text { de: "Anmelden", en: "Sign it in" }
 pub const LET_IN: lang.Text = lang.Text { de: "Das Gerät wird angemeldet.", en: "The device is being signed in." }
 
+pub const ARCHIVE: lang.Text = lang.Text { de: "Daten exportieren", en: "Export data" }
+pub const ARCHIVE_TEXT: lang.Text = lang.Text { de: "Deine Nachrichten, Dateien und Kontodaten als Archiv.", en: "Your messages, files and account data as an archive." }
+pub const ARCHIVE_MAIL: lang.Text = lang.Text { de: "Du bekommst eine E-Mail, sobald es bereitsteht.", en: "You will get an email as soon as it is ready." }
+pub const ARCHIVE_NO_MAIL: lang.Text = lang.Text { de: "Du kannst es hier herunterladen, sobald es bereitsteht.", en: "You can download it here as soon as it is ready." }
+pub const ARCHIVE_RUNS: lang.Text = lang.Text { de: "Wird erstellt. Das kann eine Weile dauern.", en: "Being prepared. This can take a while." }
+pub const ARCHIVE_FAILED: lang.Text = lang.Text { de: "Etwas ist schiefgelaufen. Versuche es erneut.", en: "Something went wrong. Try again." }
+pub const ARCHIVE_ASK: lang.Text = lang.Text { de: "Export anfordern", en: "Request export" }
+pub const ARCHIVE_NEW: lang.Text = lang.Text { de: "Neuer Export", en: "New export" }
+pub const ARCHIVE_AGAIN: lang.Text = lang.Text { de: "Erneut anfordern", en: "Request again" }
+pub const ARCHIVE_GET: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
+pub const ARCHIVE_CHOOSE: lang.Text = lang.Text { de: "Wähle, was das Archiv enthält.", en: "Choose what the archive contains." }
+pub const ARCHIVE_CHOOSE_NEW: lang.Text = lang.Text { de: "Wähle, was das Archiv enthält. Das bisherige Archiv wird dabei gelöscht.", en: "Choose what the archive contains. This deletes the current archive." }
+pub const ARCHIVE_NOTHING: lang.Text = lang.Text { de: "Wähle mindestens eines aus.", en: "Choose at least one." }
+pub const PART_ACCOUNT: lang.Text = lang.Text { de: "Konto und Profil", en: "Account and profile" }
+pub const PART_MESSAGES: lang.Text = lang.Text { de: "Nachrichten", en: "Messages" }
+pub const PART_FILES: lang.Text = lang.Text { de: "Gesendete Dateien", en: "Files I sent" }
+pub const PART_SERVERS: lang.Text = lang.Text { de: "Eigene Server", en: "Servers I own" }
+pub fn archive_ready(l: model.Language, until: str, size: str) -> str { match l { .German => "Bereit bis $until, $size.", .English => "Ready until $until, $size." } }
+pub fn archive_next(l: model.Language, from: str) -> str { match l { .German => "Einen neuen Export kannst du ab $from anfordern.", .English => "You can request a new export from $from." } }
+pub fn archive_too_large(l: model.Language, size: str, files: bool) -> str { match (l, files) {
+    (.German, true) => "Das Archiv wäre größer als $size. Lass deine Dateien weg und versuche es erneut."
+    (.German, false) => "Das Archiv wäre größer als $size. Wähle weniger aus und versuche es erneut."
+    (.English, true) => "The archive would be larger than $size. Leave out your files and try again."
+    (.English, false) => "The archive would be larger than $size. Choose less and try again."
+} }
+
 pub const END: lang.Text = lang.Text { de: "Konto beenden", en: "End the account" }
 pub const REST: lang.Text = lang.Text { de: "Konto deaktivieren", en: "Deactivate account" }
 pub const REST_ASK: lang.Text = lang.Text { de: "Konto deaktivieren?", en: "Deactivate your account?" }

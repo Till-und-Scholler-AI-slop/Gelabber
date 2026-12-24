@@ -5,7 +5,7 @@ import { openWebTransport, openWebSocket } from "./link.js";
 import { Coder, Source, Tile, gear } from "./pictures.js";
 
 const TURN = 5;
-let engine, join, url, wsUrl, forced = false, blocked = false, away = false, over = false, timer = 0;
+let engine, join, home, url, wsUrl, forced = false, blocked = false, away = false, over = false, timer = 0;
 const links = {};
 const coders = new Map();
 const sources = {};
@@ -94,7 +94,7 @@ const DO = {
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
-    tell(name, ["Rights", "Cleaning", "Coded", "Health"].includes(name) ? fields[0] : fields);
+    tell(name, ["Rights", "Cleaning", "Coded", "Health", "Pictures"].includes(name) ? fields[0] : fields);
   },
 };
 
@@ -154,10 +154,14 @@ function pictures(source, frame) {
   s.take(frame, wanted);
 }
 
+// Calls may have an address of their own.
+const urlOf = (j) => `https://${j.host || home}:${j.udp}/media`;
+
 const HEAR = {
   async Start({ module, join: j, host, ws, detour, synthetic: how }) {
     join = j;
-    url = join && `https://${host}:${join.udp}/media`;
+    home = host;
+    url = join && urlOf(join);
     wsUrl = ws;
     blocked = forced = Boolean(detour);
     engine = await Engine.load(module);
@@ -178,7 +182,7 @@ const HEAR = {
     join = j;
     // The old hashes did not fit the new server, which says nothing about UDP.
     blocked = forced;
-    url = `https://${new URL(url).hostname}:${join.udp}/media`;
+    url = urlOf(join);
     obey(engine.wish({ Renew: { ticket: join.ticket } }));
   },
   Canvas({ seat, source, canvas }) { tile(seat, source).canvas = canvas; },

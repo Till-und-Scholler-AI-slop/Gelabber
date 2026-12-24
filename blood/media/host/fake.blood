@@ -33,7 +33,7 @@ pub shareable service World {
     fn system(can: SoundCan)
     /// Cameras and screens open, but show nothing.
     fn blind(on: bool)
-    /// The machine has lost its hardware for coding pictures: such an `encoder_open` fails.
+    /// The machine has lost its hardware for coding pictures: such encoders fail, also those that are open.
     fn break_hardware()
     /// The number of the picture in `frame`, counted from 1 by the camera or screen that made it.
     fn frame_step(frame: u32) -> u32
@@ -224,6 +224,7 @@ priv fn Machine.pass(mut m: Machine) {
 priv fn Machine.encode(mut m: Machine, encoder: u32, frame: u32, pts_us: i64, key: bool) fails { Trouble } {
     let e = m.encoder(encoder)?
     let f = m.frame(frame)?
+    if m.no_hardware && !m.encoders[e].c.software { fail .System { code: -12903 } }
     if m.encoders[e].starve {
         m.encoders[e].starve = false
         m.encoders[e].ready.push([])

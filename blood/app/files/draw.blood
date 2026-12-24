@@ -68,11 +68,14 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
     let plays = moves_now(s, c, f)
     let on = b.on(.Press, Msg.Look { message: m.id, at: n })
     b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f) })
-    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), on: [on] })
+    let menu = view.mix(key_of(f), 0x3e4) | 1
+    let around = b.opens(.Context, menu)
+    b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), on: [on, around] })
     // The smaller versions of a moving picture stand still.
     b.leaf(view.Node { kind: .Image, look: "files-image", href: if f.moves && plays { address(f, 9) } else { sharp(f, std.num.max(w, h)) }, w, h, flags: view.QUIET })
     if more > 0 { b.words(.Para, "files-more", "+$more") }
     b.leave()
+    picture_menu(c, f, m, n, menu, mut b)
     if f.moves && f.size <= PLAYS_MOST {
         b.el(.Row, "files-corner") { mut b =>
             b.el(.Row, "files-ground") { mut b =>
@@ -122,6 +125,10 @@ fn file(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     if app.media.shows(s.media, c, f) {
         let (w, h) = fit(f, FILM_W, FILM_H)
         b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_film(s.media, c, f, w, h, mut b) }
+        return
+    }
+    if is_text(f) {
+        text_card(s, c, f, mut b)
         return
     }
     if c.desk is .None {

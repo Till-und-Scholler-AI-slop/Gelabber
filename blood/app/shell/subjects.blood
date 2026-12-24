@@ -55,6 +55,8 @@ pub enum Msg {
     Section(str)
     Side(app.base.Side)
     CloseSide
+    /// From the empty field of a voice channel's chat back to the call.
+    ToStage
     Find { text: str }
     /// The bar under a section with something that is not stored.
     Store
@@ -122,6 +124,7 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
     s.core.stakes = stakes(s)
+    s.core.written_here = app.messages.written_here(s.messages, s.core)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
         .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
@@ -147,6 +150,7 @@ pub fn update(mut s: State, move m: Msg) {
         .Section(key) => s.core.open_section(key)
         .Side(x) => s.core.flip_side(x)
         .CloseSide => s.core.close_side()
+        .ToStage => if s.core.shape is .Wide { s.core.focus(CHAT) } else { s.core.close_side() }
         .Find { text } => s.find = move text
         .Store => s.core.news.push(.Store)
         .Reset => s.core.news.push(.Discard)
@@ -175,8 +179,8 @@ pub fn update(mut s: State, move m: Msg) {
         .NextRoom(by) => s.next_room(by)
         .NextUnread { by, called } => s.next_unread(by, called)
         .NextServer(by) => s.next_server(by)
-        .RoomsWidth { to } => s.core.widen("rooms", to)
-        .SideWidth { to } => s.core.widen("side", to)
+        .RoomsWidth { to } => s.core.widen(app.base.rooms_pane(), to)
+        .SideWidth { to } => s.core.widen(s.core.side_pane(), to)
     }
     hear(mut s)
 }
@@ -205,7 +209,14 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
-    app.desktop.show(mut s.desktop, mut s.core)
+    app.desktop.show(mut s.desktop, s.core.mark(), our_call(s.core), mut s.core)
+}
+
+/// Our call as the tray shows it.
+fn our_call(c: app.base.Core) -> Option<app.desktop.Talk> {
+    let .Some(h) = c.calls.here else { return .None }
+    let room = match c.room_at(h.seat.room) { .Some(r) => r.name.clone(), .None => "" }
+    .Some(app.desktop.Talk { room, muted: c.is_quiet(), deafened: c.calls.deafened, mute_locked: app.calls.lock_of(c, c.own_mic()) })
 }
 
 /// What the frame itself does with a piece of news.
@@ -292,10 +303,10 @@ fn draft(s: State) -> app.base.Draft {
     .None
 }
 
-/// What is lost when the person signs out now, in whole sentences.
 fn stakes(s: State) -> Vec<str> {
     let out: Vec<str> = []
-    for x in app.messages.stakes(s.messages, s.core) { out.push(x.clone()) }
+    if s.core.calls.here.is_some() { out.push(s.core.t(lang.accounts.LOSE_CALL)) }
+    if app.messages.is_editing(s.messages) { out.push(s.core.t(lang.messages.LOSE_EDIT)) }
     out
 }
 

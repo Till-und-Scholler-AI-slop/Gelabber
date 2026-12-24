@@ -1,6 +1,7 @@
 /// Compares the list of functions (`docs/functions/*.tsv`) with the tests that name them.
 /// A test covers a function when its title starts with the function's id:
-/// `test "MSG-014 SRV-084 a member edits a message"`.
+/// `test "MSG-014 SRV-084 a member edits a message"`. One with a client and a server side needs a test of
+/// each, or one that drives both together.
 namespace progress
 
 pub struct Function { pub id: str, pub surface: str, pub text: str }
@@ -47,11 +48,30 @@ pub fn is_id(word: str) -> bool {
     true
 }
 
+const CLIENT: [str; 4] = ["app/", "view/", "kit/", "lang/"]
+const SERVER: [str; 7] = ["srv/", "edge/", "store/", "jobs/", "rights/", "upload/", "host/gelabber/"]
+
+/// The sides that a test in this file can show. `app/play` has a server that only pretends. What belongs to
+/// neither list is shared by both, or drives both.
+pub fn sides(path: str) -> Vec<str> {
+    let p = if path.starts_with("./") { path[2..path.len()].clone() } else { path.clone() }
+    if CLIENT.any({ d => p.starts_with(d) }) { return ["client"] }
+    if SERVER.any({ d => p.starts_with(d) }) { return ["server"] }
+    ["client", "server"]
+}
+
+/// The side of a function that no test claims yet, if another one is claimed.
+fn missing_side(f: Function, tested: Set<str>) -> Option<str> {
+    for side in ["client", "server"] { if f.surface.split("+").contains(side) && !tested.contains("${f.id} $side") { return .Some(side.clone()) } }
+    .None
+}
+
 /// What a test begins with, and a step of a test against the real server.
 const BEGINS: [str; 3] = ["test \"", "test('", "await step('"]
 
-/// The ids at the start of every test title in a Blood or JavaScript source.
-pub fn tested(source: str, mut into: Set<str>) {
+/// The ids at the start of every test title in a Blood or JavaScript source, each alone and with the sides
+/// that the file can show.
+pub fn tested(source: str, path: str, mut into: Set<str>) {
     for line in source.lines() {
         let text = line.trim()
         for b in BEGINS {
@@ -59,6 +79,7 @@ pub fn tested(source: str, mut into: Set<str>) {
             for word in text[b.len()..text.len()].clone().split(" ") {
                 if !is_id(word) { break }
                 into.insert(word.clone())
+                for side in sides(path) { into.insert("$word $side") }
             }
         }
     }
@@ -123,7 +144,10 @@ pub fn slices(all: Vec<Function>, owner: Map<str, str>, tested: Set<str>, decide
         }
         let at = place.get(name) ?? 0
         out[at].total += 1
-        if tested.contains(f.id) {
+        let missing = missing_side(f, tested)
+        if tested.contains(f.id) && missing is .Some(side) {
+            out[at].open.push("${f.id}  ${f.text}  (no test of the $side)")
+        } else if tested.contains(f.id) {
             out[at].tested += 1
         } else if is_decided(f.id, tested, decided) {
             out[at].decided += 1

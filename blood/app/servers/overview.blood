@@ -125,6 +125,7 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Heading, "overview-name", h.name)
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
+            b.el(.Row, "overview-ways") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), icon: "whiteboard", small: true }, Msg.Whiteboard(h.id)) }
             if h.listing is .Some(l) && c.directory { b.words(.Para, "field-hint", lang.joining.listed(c.language, l.open && !h.asks)) }
         }
         let waits = waiting(c, h.id).len()

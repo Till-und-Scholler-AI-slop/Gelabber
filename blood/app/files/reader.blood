@@ -1,0 +1,103 @@
+/// Text and code files: the beginning in the message, more of it on request, and all of it in a large window.
+namespace app.files
+
+/// So many lines stand in the message once it is unfolded.
+const LINES_OPEN: u64 = 100
+const LOADED: str = "files.text."
+/// The width of one letter of code, rather too much than too little.
+const LETTER_W: u64 = 9
+
+/// A text file in the large window.
+pub struct Reader { file: model.File, wraps: bool = true, formatted: bool = true }
+
+pub fn is_text(f: model.File) -> bool { !f.head.is_empty() }
+
+/// `rs` of `main.rs`.
+fn ending_of(f: model.File) -> str {
+    let end = std.text.lower(model.File.ending(f.name))
+    if end.is_empty() { end } else { end[1..end.len()].clone() }
+}
+
+fn is_formatted(f: model.File) -> bool { ending_of(f) == "md" || ending_of(f) == "markdown" }
+
+/// Whether the message shows less than the file has.
+fn goes_on(f: model.File) -> bool { f.size > f.head.len().to_i64() + 1 }
+
+/// Asks for the whole text, once.
+fn load(mut s: State, f: model.File, mut c: app.base.Core) {
+    if s.texts.contains(key_of(f)) || !s.loading.insert(key_of(f)) { return }
+    c.fx.push(.Http { tag: "$LOADED${f.id.n}", method: "GET", path: address(f, 9), body: "" })
+}
+
+fn loaded(mut s: State, tag: str, status: i64, body: str, mut c: app.base.Core) {
+    let key = std.num.parse_u64(tag[LOADED.len()..tag.len()]) ?? 0
+    let _ = s.loading.remove(key)
+    if status != 200 {
+        let _ = s.unfolded.remove(key)
+        if s.reader is .Some(r) && key_of(r.file) == key { s.reader = .None }
+        c.say(c.t(lang.files.NOT_READ))
+    } else { s.texts.insert(key, body.replace("\r\n", "\n")) }
+    s.rev += 1
+}
+
+fn first_lines(text: str, most: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..most { at = (text.find_from("\n", at) ?? return text.clone()) + 1 }
+    text[0..at - 1].clone()
+}
+
+fn text_card(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let key = key_of(f)
+    let whole = s.texts.lookup(key)
+    let open = s.unfolded.contains(key) && whole.is_some()
+    b.enter(view.Node { kind: .Section, look: "files-text", key, label: f.name.clone() })
+    b.el(.Row, "files-text-head") { mut b =>
+        card_words(f, lang.size(c.language, f.size), mut b)
+    }
+    app.text.draw_code(mut b, "files-code", ending_of(f), if open { first_lines(whole ?? "", LINES_OPEN) } else { f.head.clone() })
+    // The tools of the message cover the upper corner while the pointer is over it.
+    b.el(.Row, "files-text-end") { mut b =>
+        b.el(.Row, "grow") { mut b =>
+            if goes_on(f) { kit.button(mut b, kit.Button { label: c.t(if open { lang.files.LESS } else { lang.files.MORE_LINES }), tone: .Bare, small: true, icon: if open { "up" } else { "down" }, flags: if s.loading.contains(key) { view.BUSY } else { 0 } }, Msg.Unfold(f.clone())) }
+        }
+        kit.button(mut b, kit.Button { label: "${c.t(lang.files.READ)}: ${f.name}", tone: .Bare, icon: "expand", words: false, small: true }, Msg.Read(f.clone()))
+        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        kit.icon(mut b, "download", 16)
+        b.leave()
+    }
+    b.leave()
+}
+
+fn reader(s: State, c: app.base.Core, r: Reader, mut b: view.Build<Msg>) {
+    let f = r.file.clone()
+    let formatted = is_formatted(f) && r.formatted
+    let dismiss = b.on(.Dismiss, Msg.CloseText)
+    b.enter(view.Node { kind: .Dialog, look: "files-reader", key: 7, label: f.name.clone(), on: [dismiss] })
+    b.el(.Row, "files-reader-head") { mut b =>
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Heading, "files-title", f.name)
+            b.words(.Para, "files-size", lang.size(c.language, f.size))
+        }
+        b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        kit.icon(mut b, "download", 20)
+        b.leave()
+        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, keys: "Esc" }, Msg.CloseText)
+    }
+    b.el(.Row, "files-reader-tools") { mut b =>
+        if is_formatted(f) { kit.switch(mut b, kit.Switch { label: c.t(lang.files.FORMATTED), on: r.formatted }, Msg.Formatted) }
+        if !formatted { kit.switch(mut b, kit.Switch { label: c.t(lang.files.WRAPS), on: r.wraps }, Msg.Wrap) }
+    }
+    b.enter(view.Node { kind: .Section, look: "files-reader-text", key: key_of(f), label: f.name.clone() })
+    match s.texts.lookup(key_of(f)) {
+        .None => b.words(.Status, "files-size", c.t(lang.LOADING))
+        .Some(text) => {
+            if formatted { app.text.draw(mut b, c, text, app.text.Reading { key: view.mix(key_of(f), 5), big: false }) } else {
+                let longest: u64 = 0
+                for l in text.split("\n") { longest = std.num.max(longest, l.len()) }
+                app.text.draw_lines(mut b, ending_of(f), text, if r.wraps { 0 } else { std.num.min(longest * LETTER_W + 64, 60_000).to_u32() })
+            }
+        }
+    }
+    b.leave()
+    b.leave()
+}

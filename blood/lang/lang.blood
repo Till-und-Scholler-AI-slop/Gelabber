@@ -36,6 +36,7 @@ pub const RESTORED: Text = Text { de: "Die Verbindung steht wieder.", en: "Conne
 pub const CONNECTING: Text = Text { de: "Verbindung wird aufgebaut …", en: "Connecting…" }
 pub const NO_NETWORK: Text = Text { de: "Dieses Gerät ist offline.", en: "This device is offline." }
 pub const NO_ANSWER: Text = Text { de: "Der Server antwortet nicht.", en: "The server does not answer." }
+pub const KEEPS_TRYING: Text = Text { de: "Gelabber versucht es von selbst weiter.", en: "Gelabber keeps trying by itself." }
 pub const NO_ANSWER_TEXT: Text = Text { de: "Du bleibst angemeldet. Gelabber versucht es von selbst weiter.", en: "You stay signed in. Gelabber keeps trying by itself." }
 pub const NEW_VERSION: Text = Text { de: "Der Server hat eine neue Version.", en: "The server has a new version." }
 pub const OUTDATED: Text = Text { de: "Diese Version ist zu alt für den Server", en: "This version is too old for the server" }

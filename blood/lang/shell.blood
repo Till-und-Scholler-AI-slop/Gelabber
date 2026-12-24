@@ -58,6 +58,11 @@ pub const FILES: lang.Text = lang.Text { de: "Dateien", en: "Files" }
 pub const INBOX: lang.Text = lang.Text { de: "Eingang", en: "Inbox" }
 pub const PROFILE: lang.Text = lang.Text { de: "Profil", en: "Profile" }
 pub const CHAT: lang.Text = lang.Text { de: "Chat", en: "Chat" }
+pub const CHAT_OPEN: lang.Text = lang.Text { de: "Chat öffnen", en: "Open chat" }
+pub const CHAT_CLOSE: lang.Text = lang.Text { de: "Chat schließen", en: "Close chat" }
+pub const CHAT_FLIP: lang.Text = lang.Text { de: "Chat eines Sprachkanals öffnen oder schließen", en: "Open or close the chat of a voice channel" }
+pub const CHAT_WIDTH: lang.Text = lang.Text { de: "Breite des Chats", en: "Width of the chat" }
+pub const TO_STAGE: lang.Text = lang.Text { de: "Vom leeren Chat zurück zum Anruf", en: "From the empty chat back to the call" }
 pub const CONVERSATIONS: lang.Text = lang.Text { de: "Unterhaltungen", en: "Conversations" }
 pub fn failed(l: model.Language, reference: str) -> str { match l { .German => "Der Server hatte einen Fehler. Wer ihn betreibt, findet ihn unter der Kennung $reference.", .English => "The server had an error. Whoever runs it finds it under the reference $reference." } }
 pub const COPY_REFERENCE: lang.Text = lang.Text { de: "Kennung kopieren", en: "Copy reference" }

@@ -70,6 +70,8 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// Somebody wants to go to another server with the desktop program.
+    OtherServer
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
@@ -92,7 +94,17 @@ pub enum Want {
     Layer { key: u64 }
     /// Into sight as little as it takes, and the focus stays where it is.
     Near { mark: str }
+    /// The file dialog of this button.
+    Choose { mark: str }
 }
+
+/// Whether files are being dragged over the window, and whether something there takes them.
+@derive(Copy, Eq, Show)
+pub enum Dragged { No, Taken, Refused }
+
+/// The settings of this device for photos that are made smaller before they go up, and for the brightness of pictures.
+pub const SMALLER: str = "files.smaller"
+pub const CALM: str = "files.calm"
 
 @derive(Eq, Show)
 pub enum Aim {
@@ -120,6 +132,9 @@ pub struct Core {
     looks: model.Look.Doc = model.Look.Doc {}
     /// How everything looks now.
     dress: Dress = Dress {}
+    dragged: Dragged = .No
+    /// See `Begin.bright`.
+    bright: bool = false
     /// What the system asks for.
     system_dark: bool = true
     system_strong: bool = false
@@ -216,8 +231,10 @@ pub struct Core {
     /// Set by `app.shell` while something typed is not saved. `leaving` is where the person wants to go
     /// all the same.
     guard: bool = false
-    /// What a sign-out loses, one sentence each. Also set by `app.shell`.
+    /// What ends or gets lost with this session, one line each. Also set by `app.shell`.
     stakes: Vec<str> = []
+    /// What only a sign-out loses on top, because this device keeps it for each account.
+    written_here: Vec<str> = []
     leaving: Option<str> = .None
     /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
@@ -240,7 +257,7 @@ pub struct Core {
 
 pub fn Core.new(b: Begin) -> Core {
     let c = Core {
-        link: Link.new(b.seed.to_u64())
+        link: Link { alone: !b.browser, ..Link.new(b.seed.to_u64()) }
         now_ms: b.now_ms
         zone_min: b.zone_min
         system_dark: b.dark
@@ -255,6 +272,7 @@ pub fn Core.new(b: Begin) -> Core {
         scans: b.scans
         home: b.home.clone()
         dropper: b.dropper
+        bright: b.bright
         screens: b.screens
         may: b.may
     }
@@ -471,6 +489,12 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.newest = newest
             c.news.push(.Newest)
         }
+        // `App` knows whether something takes them.
+        .Drag { over } => { if !over { c.dragged = .No } }
+        .Stray => {
+            c.dragged = .No
+            if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
+        }
         .Player { told } => c.news.push(.Player(move told))
         .Recorder { told } => c.news.push(.Recorder(move told))
         .Went { path } => {
@@ -620,7 +644,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
         open.insert(r, History { fresh: false, rows: std.mem.replace(mut h.rows, []) })
     }
     c.histories = move open
-    if c.side.is_none() && c.shape is .Wide { c.side = c.kept_side(c.place) }
+    if c.side.is_none() && c.shape is .Wide && c.kept_side(c.place) is .Some(side) { c.put_side(.Some(side)) }
 }
 
 /// What an event changes for all subjects.
@@ -665,7 +689,11 @@ fn Core.apply(mut c: Core, e: model.Event) {
             let _ = c.blocked.remove(id)
             if c.place.server() == .Some(id) || c.server == .Some(id) { c.turn(.Start) }
         }
-        .Server(.Room(r)) => c.put_room(r)
+        .Server(.Room(r)) => {
+            c.put_room(r)
+            // It may be the first channel that this person sees here.
+            if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
+        }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
@@ -683,7 +711,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 .Some(b) => {
                     c.blocked.insert(server, b.clone())
                     // What was open there is shut, so its page says why.
-                    if c.server == .Some(server) && c.place.room() is .Some(_) { c.turn(.Server(server)) }
+                    if c.place.server() == .Some(server) { c.turn(.Server(server)) }
                 }
                 .None => { let _ = c.blocked.remove(server) }
             }

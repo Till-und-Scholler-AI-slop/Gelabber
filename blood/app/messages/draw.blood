@@ -69,7 +69,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => app.base.room_icon(room) }, 24)
-            b.words(.Heading, "feed-start", if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
+            b.words(.Heading, "feed-start", if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
         }
     }
 }
@@ -78,6 +78,11 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
 fn stamp(s: State, c: app.base.Core, h: app.base.History, i: u64) -> u64 {
     let id = h.rows[i].message.id
     let x = view.mix(view.mix(view.mix(c.rev, s.files.rev), h.rows[i].rev), if follows(c, h, i) { 1 } else { 2 })
+    // A timeout ends without any news, and then the buttons come back.
+    let can = may(c, h.rows[i].message)
+    x = view.mix(x, (if can.write { 1 } else { 0 }) + (if can.edit { 2 } else { 0 }) + (if can.delete { 4 } else { 0 }) + (if can.react { 8 } else { 0 }))
+    // Somebody comes back to a conversation and the emoji beside its messages are others.
+    for emoji in s.quick { x = view.mix(x, view.key_of(emoji)) }
     if first_new(c, h, i) { x = view.mix(x, 6) }
     for e in s.edits {
         if e.id != id { continue }
@@ -148,7 +153,6 @@ fn headed(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms:
     }
     b.enter(view.Node { kind: .Row, look: "message-line" })
     name(c, author, hook, "message-by", mut b)
-    if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
     b.enter(view.Node { kind: .Col, look: "message-rest" })
     body(mut b)
     b.leave()
@@ -284,16 +288,17 @@ fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
 fn name(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, look: str, mut b: view.Build<Msg>) {
     let name = c.writer(author, hook)
     // A webhook is no member, so there is no profile to open.
-    if hook.is_some() { return b.words(.Para, look, name) }
-    b.enter(view.Node { kind: .Link, look: look.clone(), label: name.clone(), href: c.person_path(author) })
-    kit.tinted(mut b, name, c.tint(author))
-    b.leave()
+    if hook.is_some() { b.words(.Para, look, name) } else {
+        b.enter(view.Node { kind: .Link, look: look.clone(), label: name.clone(), href: c.person_path(author) })
+        kit.tinted(mut b, name, c.tint(author))
+        b.leave()
+    }
+    if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
 }
 
 fn who(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
         name(c, author, hook, "message-name", mut b)
-        if c.kind_of(author, hook) is .Some(kind) { kit.chip(mut b, kind) }
         time(c, ms, "message-time", mut b)
     }
 }
@@ -314,7 +319,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         if o.failed is .Some(r) {
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${c.why(r)}")
             b.el(.Row, "message-again") { mut b =>
-                if helps(r) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
+                if helps(r) && may_send(c, o) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.TakeBack { key: key.clone() })
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.DISCARD), tone: .Bare, small: true }, Msg.Discard { key: key.clone() })
             }

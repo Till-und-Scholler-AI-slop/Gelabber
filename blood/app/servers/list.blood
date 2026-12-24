@@ -179,6 +179,13 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.server else { return }
     let .Some(here) = c.server_at(id) else { return }
     let manage = c.can(id, .ManageRooms)
+    if c.blocked.lookup(id) is .Some(bar) {
+        b.el(.Row, "head") { mut b => b.words(.Heading, "head-title", here.name) }
+        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        // On a phone the list is all there is to see; elsewhere the page beside it says why.
+        if c.shape is .Phone { draw_blocked(c, here, bar, mut b) }
+        return
+    }
     draw_head(c, here, mut b)
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
@@ -309,14 +316,15 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     if voice { press.push(b.on(.Twice, Msg.Call(.Join(r.id)))) }
     let badge = c.badge(r)
     let pen = !here && c.drafted.contains(r.id)
-    let words = named(c, if voice { app.calls.row_label(c, r) } else { name }, badge)
+    let label = if voice { app.calls.row_label(c, r) } else { named(c, name, badge) }
+    if pen { label.push(", ${c.t(lang.servers.DRAFT)}") }
     let look = if here { "room-here" } else if !badge.is_empty() { "room-new" } else if c.rule(r).muted_ms > 0 { "room-muted" } else { "room" }
-    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label: if pen { "$words, ${c.t(lang.servers.DRAFT)}" } else { words }, more: grip, on: press })
+    b.enter(view.Node { kind: .Button, look, flags: if here { view.SELECTED } else { 0 }, label, more: grip, on: press })
     kit.dot(mut b, badge.dot)
     kit.icon(mut b, app.base.room_icon(r), 16)
     b.words(.Para, "room-name", name)
-    if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
     if pen { kit.icon(mut b, "edit", 14) }
+    if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
     if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
     if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
     b.leave()

@@ -137,13 +137,24 @@ test "only what somebody may read is found, and what is changed or deleted leave
         let s = stage()?
         let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
         let id = says(mut s, till, "Geheimnis")?
-        assert refusal(mut s, eva, model.Search { place: .Server(server), text: "geheimnis" })? == .Some(.Missing)
+        for text in ["geheimnis", "!!"] { assert refusal(mut s, eva, model.Search { place: .Server(server), text: text.clone() })? == .Some(.Missing) }
         assert found(mut s, eva, model.Search { place: .Directs, text: "geheimnis" })?.texts.is_empty()
         let _ = ask(mut s, till, .Message(.Edit { id, text: "Harmlos" }))?
         assert texts(mut s, "geheimnis")?.is_empty() && texts(mut s, "harmlos")?.len() == 1
         assert sql"SELECT count(*) FROM found WHERE entry = 'geheimnis'".scalar<i64>()? == 0
         let _ = ask(mut s, till, .Message(.Delete { id }))?
         assert sql"SELECT count(*) FROM found".scalar<i64>()? == 0 && sql"SELECT count(*) FROM indexed".scalar<i64>()? == 0
+    }
+}
+
+test "a member who may read no channel searches the server and finds nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, text, voice) = (s.till.clone(), s.rafi.clone(), s.server, s.text, s.voice)
+        let _ = says(mut s, till, "Geheimnis")?
+        for room in [text, voice] { s.limit(room, [], [till.user])? }
+        assert found(mut s, rafi, model.Search { place: .Server(server), text: "geheimnis" })? == Got { texts: [], count: .Some(0), more: false }
+        assert refusal(mut s, rafi, model.Search { place: .Room(text), text: "geheimnis" })? == .Some(.Missing)
     }
 }
 

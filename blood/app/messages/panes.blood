@@ -42,8 +42,7 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
                     kit.avatar(mut b, c.person(u), u.n, 32)
                     b.words(.Para, "file-name", c.person(u))
                     if u == c.me || judge {
-                        let msg = if u == c.me { Msg.React { id: r.id, emoji: r.emoji.clone() } } else { Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u } }
-                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, move msg)
+                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })
                     }
                     b.leave()
                 }
@@ -68,7 +67,7 @@ fn targets(c: app.base.Core, find: str) -> Vec<model.Room> {
 }
 
 fn place_name(c: app.base.Core, r: model.Room) -> str {
-    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "#${r.name} · ${x.name}" } else { "#${r.name}" }
+    if r.server is .Some(s) && c.server_at(s) is .Some(x) { "${c.title(r)} · ${x.name}" } else { c.title(r) }
 }
 
 fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>) {
@@ -133,6 +132,7 @@ pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// The pinned messages of the open room, the newest pin first.
 pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(p) = s.pins else { return }
+    if c.room != .Some(p.room) { return }
     if p.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))

@@ -18,13 +18,20 @@ pub enum Out {
 
 pub const SECOND: u64 = 1_000_000_000
 priv const MS: u64 = 1_000_000
-/// A connection that has not said who it is by then is closed.
-pub const HELLO_WITHIN: u64 = 10 * SECOND
+/// What an operator may change.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    /// A connection that has not said who it is by then is closed.
+    pub hello_within: u64 = 10_000_000_000
+    /// Clients say every four seconds that they are there. A connection without a word for this long is
+    /// gone, also when nobody closed it.
+    pub silent_most: u64 = 15_000_000_000
+    /// Whether a line that was too slow for a picture is tried with a larger one again.
+    pub tries_again: bool = true
+}
+
 /// How long a seat waits for its client to come back.
 pub const COMES_BACK_WITHIN: u64 = 5 * SECOND
-/// Clients say every four seconds that they are there. A connection without a word for this long is
-/// gone, also when nobody closed it.
-pub const SILENT_MOST: u64 = 15 * SECOND
 /// How often `on_time` looks after the calls.
 priv const TICK: u64 = 100 * MS
 priv const SPEAKS_FOR: u64 = 600 * MS
@@ -72,6 +79,7 @@ priv struct Room { members: Vec<u64> = [], last: u16 = 0 }
 priv struct Order { rights: Option<model.Call.Rights> = .None, closed: Option<model.Call.Why> = .None, until: u64 }
 
 pub struct Rooms {
+    pub limits: Limits = Limits {}
     priv signer: media.wire.Signer
     /// The index of a member stays the same as long as it is there; `free` lists the empty places.
     priv members: Vec<Member> = []
@@ -83,11 +91,24 @@ pub struct Rooms {
     priv next_tick: u64 = 0
     /// Pictures that a viewer did not get because its line was behind or it waited for a key frame.
     pub left_out: u64 = 0
+    /// How often a line was given a larger size again, and how often it could not carry that.
+    pub tries: u64 = 0
+    pub tries_failed: u64 = 0
 }
 
 pub fn Rooms.new(move signer: media.wire.Signer) -> Rooms { Rooms { signer: move signer } }
 
 pub fn Rooms.seats(r: Rooms) -> u64 { r.by_seat.len() }
+
+/// Calls with somebody in them.
+pub fn Rooms.calls(r: Rooms) -> u64 { r.rooms.len() }
+
+/// People who get a picture smaller than they asked for, or none, because their line is too slow.
+pub fn Rooms.reduced(r: Rooms) -> u64 {
+    let n: u64 = 0
+    for i in r.by_seat.values() { if r.members[i].views.values().any({ v => !(v.most is .Large) }) { n += 1 } }
+    n
+}
 
 // ---- the main server ----
 
@@ -374,10 +395,10 @@ pub fn Rooms.on_time(mut r: Rooms, now_ns: u64, mut out: Vec<Out>) {
     r.next_tick = now_ns + TICK
     r.orders.retain() { _, o => o.until >= now_ns }
     let late: Vec<Line> = []
-    r.lines.for_each() { line, c => if c.member is .None && now_ns >= c.opened + HELLO_WITHIN { late.push(line) } }
+    r.lines.for_each() { line, c => if c.member is .None && now_ns >= c.opened + r.limits.hello_within { late.push(line) } }
     for line in late { r.bye(line, .Ticket, mut out) }
     let silent: Vec<Line> = []
-    r.lines.for_each() { line, c => if now_ns >= c.heard + SILENT_MOST { silent.push(line) } }
+    r.lines.for_each() { line, c => if now_ns >= c.heard + r.limits.silent_most { silent.push(line) } }
     for line in silent {
         out.push(.Close { line })
         r.closed(line, now_ns)

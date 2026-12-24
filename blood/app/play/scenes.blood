@@ -42,6 +42,7 @@ pub fn scenes() -> Vec<str> {
         "security-codes"
         "security-delete"
         "security-device"
+        "security-archive"
         "sign-out"
         "no-server"
         "new-server"
@@ -79,6 +80,8 @@ pub fn scenes() -> Vec<str> {
         "call-before"
         "call"
         "call-elsewhere"
+        "call-chat"
+        "call-chat-empty"
         "call-person"
         "call-pane"
         "call-many"
@@ -88,6 +91,11 @@ pub fn scenes() -> Vec<str> {
         "airing"
         "app"
         "app-update"
+        "app-setup"
+        "app-setup-wrong"
+        "app-switch"
+        "app-silent"
+        "app-sign-in"
         "app-offer"
         "app-file"
         "rooms"
@@ -112,6 +120,8 @@ pub fn scenes() -> Vec<str> {
         "invite-page"
         "invite-gone"
         "overview"
+        "blocked-server"
+        "blocked-server-own"
         "overview-new"
         "settings"
         "settings-list"
@@ -185,6 +195,13 @@ pub fn scenes() -> Vec<str> {
         "links-pane"
         "attached"
         "file-edit"
+        "file-cut"
+        "text-files"
+        "reader"
+        "reader-formatted"
+        "drop"
+        "attach-menu"
+        "share"
         "viewer"
         "viewer-menu"
         "gifs"
@@ -258,9 +275,11 @@ pub fn scenes() -> Vec<str> {
         "call-live"
         "call-offer"
         "audio-system"
+        "call-watch"
         "call-camera"
         "call-line"
         "call-numbers"
+        "call-report"
         "call-numbers-none"
         "call-over"
     ]
@@ -313,6 +332,7 @@ priv fn address(name: str, entry: i64) -> str {
         "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
+        "share" => "/share"
         "profile" | "profile-changed" | "profile-crop" | "profile-here" => "/settings/profile"
         "card-pane" => "/d"
         "office-accounts" => "/operator/accounts"
@@ -322,7 +342,7 @@ priv fn address(name: str, entry: i64) -> str {
         "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
         "office-server" => "/operator/servers-$entry"
         "office-report" => "/operator/reports-$entry"
-        "security" | "security-second" | "security-codes" | "security-delete" | "security-device" => "/settings/security"
+        "security" | "security-second" | "security-codes" | "security-delete" | "security-device" | "security-archive" => "/settings/security"
         "register-full" => "/register"
         "forgot" => "/forgot-password"
         "reset" => "/reset-password#abc"
@@ -405,6 +425,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("profile") || name == "person-card" || name == "card-pane" { s.introduce() }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
+    if name == "text-files" || name.starts_with("reader") { s.show_texts() }
+    if name == "share" { s.share_some() }
     if name == "link-cards" || name == "links-pane" { s.show_cards() }
     if name == "board" || name == "board-note" || name == "board-full" || name == "board-held" || name == "board-clear" { s.show_board() }
     if name == "board-full" { s.fake.board_full = true }
@@ -415,8 +437,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "airing" { s.fake.sit(s.mira, s.lounge, model.Call.State { live: true }) }
     if name == "talk-more" || name == "pins" || name == "reactors" { s.liven() }
     if name.starts_with("call") && name != "call-empty" && name != "call-test" && name != "call-numbers-none" {
-        let shows = name == "call-pictures" || name == "call-live"
-        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" })
+        let shows = name == "call-pictures" || name == "call-live" || name == "call-watch"
+        s.fake.sit(s.mira, s.lounge, model.Call.State { camera: shows, live: name == "call-live" || name == "call-watch" })
         s.fake.sit(s.till, s.lounge, model.Call.State { muted: true, deafened: true })
         s.fake.sit(s.fake.people[3].user.id, s.lounge, model.Call.State { muted: true })
     }
@@ -460,6 +482,8 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "notice" || name == "operator-notice" { s.fake.contact.notice = .Some(model.Notice { id: model.Id<model.Notice> { n: 1 }, kind: .Maintenance, german: "Wir spielen ein Update ein. Anrufe brechen kurz ab und verbinden sich wieder.", english: "We are installing an update. Calls drop for a moment and reconnect.", starts_ms: .Some(NOW + 6 * 3_600_000), ends_ms: .Some(NOW + 7 * 3_600_000) }) }
     if name == "official" { officials(mut s.fake) }
+    if name == "blocked-server" { s.fake.me = .Some(s.mira) }
+    if name == "call-report" { s.fake.run_it() }
     if name.starts_with("feedback") || name.starts_with("operator") { busy_office(mut s.fake, name) }
     let code = if name == "join-card" || name == "invite-page" { s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code } else { "" }
     if name.starts_with("roles") { let _ = s.roles() }
@@ -510,6 +534,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "security-codes" => [.Press { name: "Neue Codes" }, .Type { into: "Code", text: "123456" }, .Press { name: "Neue Codes" }]
         "security-delete" => [.Press { name: "Konto löschen" }]
         "security-device" => [.Press { name: "Neues Gerät anmelden" }]
+        "security-archive" => [.Press { name: "Neuer Export" }]
         "write" => [.Type { into: "Nachricht an #allgemein", text: "Ich bringe den Grill mit.\nWer hat noch Kohle?" }]
         "sending" => [.Type { into: "Nachricht an #allgemein", text: "Das hier kam zu schnell." }, .Press { name: "Senden" }]
         "edit" => [.Menu { on: "Passt mir auch" }, .Press { name: "Bearbeiten" }]
@@ -527,6 +552,10 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "reactors" => [.Menu { on: "Ich habe Platz" }, .Press { name: "Reaktionen ansehen" }]
         "picture" => [.Press { name: "Bild see.png" }]
         "file-edit" => [.Press { name: "see.png bearbeiten" }]
+        "file-cut" => [.Press { name: "see.png zuschneiden und drehen" }]
+        "reader" => [.Press { name: "Groß anzeigen: fahrplan.rs" }]
+        "reader-formatted" => [.Press { name: "Groß anzeigen: lies-mich.md" }]
+        "attach-menu" => if b.coarse { [.Press { name: "Datei anhängen" }] } else { [] }
         "board-note" => [.Press { name: "Notiz" }, .Press { name: "Notiz" }, .Type { into: "Notiz schreiben", text: "Wer bringt den Grill mit?" }]
         "board" | "board-empty" => [.Press { name: "Stift" }]
         "board-clear" => [.Press { name: "Leeren" }]
@@ -575,6 +604,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "folded" => if b.width < 720 { [] } else { [.Press { name: "Kanalliste einklappen" }] }
         "feedback-thread" => [.Press { name: "Verlauf ansehen" }]
         "members" => if b.width < 1120 { [.Press { name: "Mitglieder anzeigen" }] } else { [] }
+        "call-chat-empty" => [.Press { name: "Chat öffnen" }]
         "call-person" => [.Press { name: "Mira Lang: Lautstärke und mehr" }]
         "call-line" => [.Press { name: "Verbindung: gut · 31 ms · 0,4 % Verlust" }]
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
@@ -593,6 +623,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-pictures" => [.Press { name: "Kamera einschalten" }, .Press { name: "Kamera einschalten" }]
         "audio-system" => [.Press { name: "Echo aller Programme entfernen" }, .Press { name: "Andere Programme leiser stellen, wenn jemand spricht" }]
         "call-offer" => if b.width < 720 { [] } else { [.Press { name: "Live gehen" }] }
+        "call-watch" => [.Press { name: "Zuschauen: Live von Mira Lang" }]
         "call-live" => if b.width < 720 { [.Press { name: "Zuschauen: Live von Mira Lang" }] } else { [.Press { name: "Live gehen" }, .Press { name: "Dein Live" }] }
         "roles-look" => [.Press { name: "Spielleitung, 2 Mitglieder" }]
         "roles-rights" => [.Press { name: "Moderation, 1 Mitglied" }, .Press { name: "Rechte" }, .Press { name: "Sprechen" }]
@@ -690,7 +721,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name.starts_with("call") && name != "call-test" && name != "call-numbers-none" {
         p.press(if name == "call-many" { "Wohnzimmer, 10/12" } else { "Wohnzimmer" })
     }
-    if name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
+    if name.starts_with("call-chat") || name == "call-person" || name == "call-pane" || name == "call" || name == "call-elsewhere" {
         p.press("Beitreten")
         p.press("Mikrofon ausschalten")
         p.fake.speaks(s.mira, true)
@@ -701,20 +732,37 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.press("allgemein")
         }
     }
+    if name == "call-chat" {
+        for text in ["Wer hat die Karten?", "Jonas bringt sie mit.", "Dann fangen wir um **acht** an. Schaut vorher in die Regeln, wir spielen mit der Erweiterung."] { let _ = p.fake.write_to(s.mira, s.lounge, text, .None) }
+        p.settle()
+        // On a phone the card with the message covers the button.
+        p.press("Chat öffnen, ungelesen")
+    }
     if name == "call-over" {
         p.fake.hold_calls = true
         p.press("Beitreten")
         p.tell(.Call(.Ended { why: .Lost }))
     }
-    if name == "call-line" || name == "call-numbers" {
+    if name.starts_with("blocked-server") {
+        p.fake.block(s.sofa, .Some(model.Bar { why: "Mehrere Leute haben Werbung und Betrugsversuche gemeldet.", until_ms: if name == "blocked-server" { .Some(NOW + 14 * DAY) } else { .None } }))
+        p.settle()
+    }
+    if name == "call-line" || name == "call-numbers" || name == "call-report" {
         p.press("Beitreten")
         for i in 0u64..40 { p.measure(if i == 17 { model.Call.Health { ping_ms: .Some(420) } } else { measured(i, s.mira) }) }
         if name == "call-numbers" {
             p.tell(.Went { path: "/settings/call-numbers" })
         }
+        if name == "call-report" {
+            p.tell(.Went { path: "/settings/feedback" })
+            for x in ["Problem", "Diagnose des letzten Anrufs", "Diagnose ansehen"] { p.press(x) }
+        }
     }
-    if name == "call-pictures" || name == "call-live" || name == "call-camera" || name == "call-offer" {
+    if name == "call-pictures" || name == "call-live" || name == "call-watch" || name == "call-camera" || name == "call-offer" {
         p.press("Beitreten")
+        p.app.s.core.set_look(model.Picture.Settings { numbers: name == "call-watch", ..p.app.s.core.calls.pictures.look })
+        let seat = p.fake.person_seat(s.mira)
+        p.tell(.Call(.Pictures { flows: [pixels(0, .Camera, 720, 1_300_000), pixels(0, .Live, 1080, 2_100_000), pixels(seat, .Camera, 540, 900_000), pixels(seat, .Live, 1440, 3_400_000)] }))
     }
     if name == "direct-blocked" || name == "privacy" { p.fake.tell(.People(.Blocked { blocked: model.Blocked { user: s.mira, since_ms: NOW }, person: p.fake.user(s.mira) })) }
     if name == "cards" {
@@ -754,7 +802,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "field-menu" { p.tell(.Desk(.Field(app.base.Field { marked: false, filled: true, fixed: false }))) }
     if name == "leave" { p.tell(.Follow { href: "https://bahn.example/see" }) }
-    if name == "attached" || name == "file-edit" { p.wait_with_files() }
+    if name == "attached" || name == "file-edit" || name == "file-cut" { p.wait_with_files() }
+    if name == "drop" { p.tell(.Drag { over: true }) }
+    if name == "attach-menu" {
+        p.app.s.core.browser = true
+        p.tell(.Front { front: true })
+    }
     if name == "recorder" { p.speak() }
     if name == "app" || name == "app-update" || name == "app-file" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
@@ -766,6 +819,31 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             p.type_into("Pfad", "Urlaub 2.jpg")
         }
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
+    }
+    let program = app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org" }
+    if name.starts_with("app-setup") {
+        p.tell(.Desk(.Is(app.base.Desk { address: "", ..program.clone() })))
+        if name == "app-setup-wrong" {
+            p.type_into("Adresse der Instanz", "chat.example.org")
+            p.press("Verbinden")
+            p.tell(.Desk(.Probed { address: "https://chat.example.org", found: .No { why: .NotFound, detail: "no address for chat.example.org" } }))
+        }
+    }
+    if name == "app-switch" {
+        p.tell(.Desk(.Is(program.clone())))
+        let _ = p.key(app.base.Key { key: "s", ctrl: true, shift: true })
+    }
+    if name == "app-silent" || name == "app-sign-in" {
+        let t = sample()
+        t.fake.up = false
+        t.fake.me = .None
+        p = Play.start(move t.fake, b.clone())
+        p.tell(.Desk(.Is(program.clone())))
+        p.tell(.Desk(.Probed { address: "https://chat.example.org", found: .No { why: .Refused, detail: "Connection refused (os error 111)" } }))
+        if name == "app-sign-in" {
+            p.fake.up = true
+            p.press("Erneut verbinden")
+        }
     }
     if name == "sign-in-app" || name == "sign-in-install" || name == "install" {
         p.tell(.Web(app.base.Web { engine: if phone { .Safari } else { .Chromium }, ios: phone, secure: true, can_ask: !phone }))

@@ -13,7 +13,11 @@ pub struct Attached {
     sent: i64 = 0
     tries: u8 = 0
     made: Option<model.File> = .None
+    /// When it had arrived, by the clock of this device. Zero if this device never had the file itself.
+    up_ms: i64 = 0
     failed: Option<str> = .None
+    /// The picture as it was uploaded, if `made` is a part of it.
+    whole: Option<model.File> = .None
 }
 
 /// What the dialog about one file changes: one that waits in the composer, or one in a message.
@@ -34,9 +38,10 @@ pub struct Viewer { all: Vec<Shown>, at: u64, zoom: u32 = 100 }
 
 pub struct State {
     piles: Map<model.Id<model.Room>, Vec<Attached>> = Map.new()
-    /// Why the last file was not taken.
-    wrong: Option<model.Refusal> = .None
+    /// Files that were not taken, by their names, and why.
+    wrong: Vec<(str, model.Refusal)> = []
     edit: Option<Edit> = .None
+    cut: Option<Cutting> = .None
     viewer: Option<Viewer> = .None
     /// Spoilers that this person has opened, by file or by card.
     opened: Set<u64> = Set.new()
@@ -47,6 +52,11 @@ pub struct State {
     gifs: app.gifs.State = app.gifs.State {}
     media: app.media.State = app.media.State {}
     shared: Shared = Shared {}
+    /// Text files that are here as a whole, and those on their way.
+    texts: Map<u64, str> = Map.new()
+    loading: Set<u64> = Set.new()
+    unfolded: Set<u64> = Set.new()
+    reader: Option<Reader> = .None
     /// Changes with everything here that a row of the conversation shows.
     rev: u64 = 0
 }
@@ -54,6 +64,9 @@ pub struct State {
 @derive(Eq, Show)
 pub enum Msg {
     Picked { json: str }
+    /// From the gallery or the camera of a phone.
+    Photos { json: str }
+    Choose
     Remove { file: str }
     Again { file: str }
     Edit { file: str }
@@ -73,9 +86,10 @@ pub enum Msg {
     Zoom(i64)
     Whole
     Close
-    CopyPicture
-    CopyLink
-    Share
+    CopyPicture(model.File)
+    CopyLink(model.File)
+    Share(model.File)
+    Cut(CutMsg)
     Gifs(app.gifs.Msg)
     Media(app.media.Msg)
     /// The files of the whole conversation, beside it.
@@ -83,14 +97,23 @@ pub enum Msg {
     Tab(u64)
     More
     Seek(model.Id<model.Message>)
+    /// More or less of a text file in its message.
+    Unfold(model.File)
+    Read(model.File)
+    CloseText
+    Wrap
+    Formatted
 }
 
 impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
         match m {
             .Picked { .. } => .Picked { json: text.clone() }
+            .Photos { .. } => .Photos { json: text.clone() }
             .Name { .. } => .Name { text: text.clone() }
             .Alt { .. } => .Alt { text: text.clone() }
+            .Cut(.Pen { .. }) => .Cut(.Pen { text: text.clone() })
+            .Cut(.Key { name, .. }) => .Cut(.Key { name: name.clone(), key: text.clone() })
             .Gifs(x) => .Gifs(view.Typed.with_text(x.clone(), text))
             .Media(x) => .Media(view.Typed.with_text(x.clone(), text))
             _ => m
@@ -99,7 +122,15 @@ impl view.Typed for Msg {
 }
 
 const UPLOAD: str = "files.upload."
+const SMALL: str = "files.small."
+/// The button that opens the file dialog.
+const PICK: str = "attach"
+/// Photos of a phone are far larger than a screen.
+const PHOTO_SIDE: i64 = 2048
+const PHOTO_QUALITY: i64 = 80
 const AGAIN: str = "files.again."
+/// The server deletes what nobody sends within an hour.
+const KEPT_MS: i64 = 50 * 60_000
 /// A broken upload starts again by itself this often.
 const TRIES: u8 = 3
 pub const ZOOMS: [u32; 7] = [100, 150, 200, 300, 400, 600, 800]
@@ -141,6 +172,15 @@ fn ready_file(file: str, f: model.File) -> Attached {
 pub fn busy(all: Vec<Attached>) -> bool { all.any({ a => a.made is .None && a.failed is .None }) }
 pub fn broken(all: Vec<Attached>) -> bool { all.any({ a => a.failed is .Some(_) }) }
 
+/// Uploads once more what has waited so long in a room's composer that the server has forgotten it.
+pub fn renew(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
+    for a in pile(s, room) {
+        if a.made is .None || a.up_ms == 0 || c.now_ms - a.up_ms < KEPT_MS { continue }
+        put(mut s, Attached { made: .None, ..a.clone() })
+        start(mut s, a.from.file, 0, mut c)
+    }
+}
+
 /// Takes the files out of a room's composer to send them, and tells the server what was said about them.
 pub fn take(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) -> Vec<model.File> {
     let out: Vec<model.File> = []
@@ -153,22 +193,17 @@ pub fn take(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) -> V
         if a.spoiler != f.spoiler { c.ask(.File(.Cover { id: f.id, spoiler: a.spoiler })) }
         out.push(model.File { name: a.name.clone(), alt: a.alt.clone(), spoiler: a.spoiler, ..f })
     }
-    s.wrong = .None
+    s.wrong = []
     out
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
-        .Picked { json } => {
-            if c.room is .Some(room) && (try std.json.decode<Vec<app.base.Picked>>(json)) is .Ok(all) {
-                if s.media.recording.is_some() {
-                    for p in all { c.fx.push(.Forget { file: p.file.clone() }) }
-                    c.say(c.t(lang.media.ALONE))
-                } else { attach(mut s, room, all, mut c) }
-            }
-        }
+        .Picked { json } => picked(mut s, json, false, mut c)
+        .Photos { json } => picked(mut s, json, c.kept(app.base.SMALLER) == .Some("yes"), mut c)
+        .Choose => c.wants.push(.Choose { mark: PICK.clone() })
         .Remove { file } => {
-            s.wrong = .None
+            s.wrong = []
             if room_of(s, file) is .Some(room) {
                 let all = s.piles.remove(room) ?? []
                 s.piles.insert(room, all.filter { a => a.from.file != file })
@@ -187,6 +222,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Alt { text } => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { alt: text.clone(), wrong: .None, ..e }) } }
         .Cover => { if move std.mem.take(mut s.edit) is .Some(e) { s.edit = .Some(Edit { spoiler: !e.spoiler, ..e }) } }
         .Save => save(mut s, mut c)
+        .Cut(x) => cut(mut s, move x, mut c)
         .StopEdit => s.edit = .None
         .Uncover(key) => {
             let _ = s.opened.insert(key)
@@ -213,6 +249,21 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Zoom(by) => zoom(mut s, by)
         .Whole => { if move std.mem.take(mut s.viewer) is .Some(v) { s.viewer = .Some(Viewer { zoom: if v.zoom == 100 { 200 } else { 100 }, ..v }) } }
         .Close => s.viewer = .None
+        .Unfold(f) => {
+            if !s.unfolded.remove(key_of(f)) {
+                let _ = s.unfolded.insert(key_of(f))
+                load(mut s, f, mut c)
+            }
+            s.rev += 1
+        }
+        .Read(f) => {
+            s.reader = .Some(Reader { file: f.clone() })
+            load(mut s, f, mut c)
+            s.rev += 1
+        }
+        .CloseText => s.reader = .None
+        .Wrap => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { wraps: !r.wraps, ..r }) } }
+        .Formatted => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { formatted: !r.formatted, ..r }) } }
         .Pane => c.flip_side(.Files)
         .Tab(at) => {
             s.shared.tab = [Tab.Pictures, .Others, .Links][at]
@@ -235,14 +286,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             }
             app.gifs.update(mut s.gifs, move x, mut c)
         }
-        .CopyPicture => { if shown(s) is .Some(f) { c.fx.push(.CopyPicture { path: address(f, 9), tag: COPIED.clone() }) } }
-        .CopyLink => {
-            if shown(s) is .Some(f) {
-                c.fx.push(.Copy { text: "${c.public}${address(f, 9)}" })
-                c.say(c.t(lang.COPIED))
-            }
-        }
-        .Share => { if shown(s) is .Some(f) { c.fx.push(.Share { path: address(f, 9), name: f.name.clone(), mime: f.mime.clone() }) } }
+        .CopyPicture(f) => c.fx.push(.CopyPicture { path: address(f, 9), tag: COPIED.clone() })
+        .CopyLink(f) => c.to_clipboard("${c.public}${address(f, 9)}")
+        .Share(f) => c.fx.push(.Share { path: address(f, 9), name: f.name.clone(), mime: f.mime.clone() })
     }
 }
 
@@ -292,24 +338,56 @@ fn put(mut s: State, move a: Attached) {
     s.piles.insert(room, move all)
 }
 
+fn picked(mut s: State, json: str, smaller: bool, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    let .Ok(all) = (try std.json.decode<Vec<app.base.Picked>>(json)) else { return }
+    if s.media.recording.is_some() {
+        for p in all { c.fx.push(.Forget { file: p.file.clone() }) }
+        c.say(c.t(lang.media.ALONE))
+        return
+    }
+    let whole: Vec<app.base.Picked> = []
+    for p in all {
+        if smaller && is_photo(p.mime) {
+            c.fx.push(.Shrink { tag: "$SMALL${room.n}", file: p.file.clone(), side: PHOTO_SIDE, quality: PHOTO_QUALITY })
+        } else { whole.push(p.clone()) }
+    }
+    if !whole.is_empty() { attach(mut s, room, whole, mut c) }
+}
+
+/// Not one that could move.
+fn is_photo(mime: str) -> bool { mime == "image/jpeg" || mime == "image/png" || mime == "image/heic" || mime == "image/heif" }
+
+/// A picture out of the clipboard has no name, so it gets the time.
+fn named(c: app.base.Core, p: app.base.Picked) -> str {
+    if !p.name.is_empty() { return p.name.clone() }
+    let ending = p.mime.split("/")
+    let end = if ending.len() == 2 { ending[1].replace("jpeg", "jpg").replace("svg+xml", "svg") } else { "bin" }
+    "${c.t(lang.files.PICTURE)} ${lang.Moment.at(c.now_ms, c.zone_min).stamp()}.$end"
+}
+
 fn attach(mut s: State, room: model.Id<model.Room>, picked: Vec<app.base.Picked>, mut c: app.base.Core) {
-    s.wrong = .None
+    s.wrong = []
     let all = s.piles.remove(room) ?? []
     let names: Vec<str> = []
     for p in picked {
         let no = refused(s, c.now_ms, all, p)
         if no is .Some(r) {
-            s.wrong = .Some(r.clone())
+            s.wrong.push((p.name.clone(), r.clone()))
             c.fx.push(.Forget { file: p.file.clone() })
             continue
         }
-        all.push(Attached { from: p.clone(), name: p.name.clone() })
+        let name = named(c, p)
+        all.push(Attached { from: app.base.Picked { name: name.clone(), ..p.clone() }, name })
         names.push(p.file.clone())
     }
     s.piles.insert(room, move all)
     for n in names { start(mut s, n, 0, mut c) }
     c.fx.push(.Write)
 }
+
+/// Why this file will not be taken, for a file that nobody attached yet.
+pub fn too_large(s: State, p: app.base.Picked) -> Option<model.Refusal> { refused(s, 0, [], p) }
 
 /// Why a file is not even uploaded. The server checks all of it again.
 fn refused(s: State, now_ms: i64, all: Vec<Attached>, p: app.base.Picked) -> Option<model.Refusal> {
@@ -394,12 +472,18 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Opened(_) => {
             s.viewer = .None
+            s.reader = .None
             s.edit = .None
-            s.wrong = .None
+            s.cut = .None
+            s.wrong = []
             if s.allowance is .None { c.ask(.File(.Allowance)) }
         }
         .Http { tag, status, body } => {
             if tag.starts_with(UPLOAD) { uploaded(mut s, tag[UPLOAD.len()..tag.len()].clone(), status, body, mut c) }
+            if tag.starts_with(LOADED) { loaded(mut s, tag, status, body, mut c) }
+            if tag.starts_with(SMALL) && (try std.json.decode<app.base.Picked>(body)) is .Ok(p) {
+                attach(mut s, model.Id<model.Room> { n: std.num.parse_i64(tag[SMALL.len()..tag.len()]) ?? 0 }, [p.clone()], mut c)
+            }
             if tag == COPIED { c.say(c.t(if status == 200 { lang.COPIED } else { lang.files.NOT_COPIED })) }
         }
         .Timer { tag } => {
@@ -416,6 +500,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         // The operator may have changed the limits.
         .Started => { if s.allowance is .Some(_) { c.ask(.File(.Allowance)) } }
+        .Yes { command: .File(.Cut { how, .. }), reply: .File(.File(f)) } => cut_done(mut s, how, f, mut c)
+        .No { command: .File(.Cut { .. }), refusal } => cut_failed(mut s, refusal)
         .Yes { reply: .File(.Allowance(a)), .. } => s.allowance = .Some(a.clone())
         .Event(.File(.Changed { file, .. })) => {
             if move std.mem.take(mut s.viewer) is .Some(v) {
@@ -444,5 +530,5 @@ fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Cor
         .Some(match r { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
     }
     if made is .Some(f) && s.allowance is .Some(was) { s.allowance = .Some(model.File.Allowance { used: was.used + f.size, ..was }) }
-    put(mut s, Attached { made, failed: why, ..a })
+    put(mut s, Attached { made, up_ms: c.now_ms, failed: why, ..a })
 }

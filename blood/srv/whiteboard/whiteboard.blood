@@ -193,12 +193,13 @@ priv fn clear(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model
     let ids = store.ids<model.Drawing>(sql"SELECT id FROM drawings WHERE server = $server")?
     if ids.is_empty() { return }
     for id in ids { let _ = sql"DELETE FROM drawings WHERE id = $id".exec()? }
+    w.audit(who, server, .BoardCleared, srv.live.Entry {})?
     w.tell(.Watchers(server), .Drawing(.Cleared { server }))
 }
 
 /// Told only to those who look at the board now. An invisible person has no pointer.
 priv fn point(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, at: Option<model.Drawing.Spot>) {
-    if at is .Some(s) && !s.fits() { return }
+    if at is .Some(s) && (!s.fits() || w.presence(who.user) is .Offline) { return }
     w.tell_now(.Watchers(server), .Drawing(.Pointed { server, user: who.user, at }))
 }
 

@@ -65,6 +65,8 @@ pub enum Msg {
     Listen
     Open(u64)
     ShutCard(u64)
+    /// Ends the previews of a voice channel's chat, from one of them.
+    NoPreview(u64)
     /// The pointer or the focus came onto a card (`1`) or left it (`0`).
     Stay { on: str }
     TurnOn
@@ -147,6 +149,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if !path.is_empty() { c.visit(path) }
         }
         .ShutCard(key) => shut_card(mut s.telling, key)
+        .NoPreview(key) => {
+            shut_card(mut s.telling, key)
+            c.choose(PREVIEW, false)
+            c.say(c.t(lang.notify.PREVIEW_IS_OFF))
+        }
         .Stay { on } => stay(mut s.telling, on == "1", mut c)
         .TurnOn => turn_on(mut s, mut c)
         .NotNow => not_now(mut s, mut c)
@@ -311,7 +318,7 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
 /// Says to the server what this window shows, so that the others know.
 fn report(mut s: Telling, mut c: app.base.Core) {
     if !(c.session is .In) { return }
-    let now = model.Notify.Window { front: c.front, room: if c.place.is_settings() { .None } else { c.room }, announces: c.desk.is_some() && banners_on(c) }
+    let now = model.Notify.Window { front: c.front, room: if c.shows_talk() { c.room } else { .None }, announces: c.desk.is_some() && banners_on(c) }
     if s.window == .Some(now.clone()) { return }
     s.window = .Some(now.clone())
     c.ask(.Notify(.Window(move now)))

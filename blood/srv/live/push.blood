@@ -77,3 +77,8 @@ pub fn World.has_push_room(w: World, class: PushClass) -> bool {
     for p in w.pushes.out { if p.class == class { let _ = about.insert(p.about) } }
     about.len() < PUSHES_MOST
 }
+
+/// Whether the browser of this sign-in gets the person's pushes.
+pub fn World.gets_pushes(w: World, who: Actor) -> bool needs { sql.Db } fails { sql.Error } {
+    w.pushes.users.contains(who.user) && sql"SELECT count(*) FROM push_devices WHERE sign_in = ${who.sign_in}".scalar<i64>()? > 0
+}

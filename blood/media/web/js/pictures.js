@@ -18,12 +18,22 @@ const config = ({ codec, hardware }, size) => ({
 });
 const software = {};
 
+// Whether the largest Live plays without a hitch. Every browser with this codec shows it somehow, and a
+// weak device then stutters for the whole call.
+async function smooth(codec) {
+  const video = { width: 3840, height: 2160, framerate: 30, bitrate: 20_000_000 };
+  const contentType = `video/mp4; codecs="${NAMES[codec]({ ...video, fps: 30 })}"`;
+  const says = await globalThis.navigator?.mediaCapabilities?.decodingInfo({ type: "file", video: { contentType, ...video } }).catch(() => null);
+  return !!says?.supported && says.smooth;
+}
+
 // What this browser says it can do. It cannot be trusted: Firefox says yes to H.264 and fails,
 // WebKit to VP8. So the engine hears of every failure and takes another way.
 export async function gear() {
   const size = { width: 1280, height: 720, fps: 30, bits: 1_500_000 };
   const yes = (ask) => ask.then((a) => a.supported, () => false);
-  const shows = !("VideoDecoder" in globalThis) ? [] : (await Promise.all(Object.keys(NAMES).map(async (codec) => (await yes(VideoDecoder.isConfigSupported({ codec: NAMES[codec](size), optimizeForLatency: true }))) && codec))).filter(Boolean);
+  const decodes = async (codec) => (codec !== "Av1" || (await smooth(codec))) && (await yes(VideoDecoder.isConfigSupported({ codec: NAMES[codec](size), optimizeForLatency: true })));
+  const shows = !("VideoDecoder" in globalThis) ? [] : (await Promise.all(Object.keys(NAMES).map(async (codec) => (await decodes(codec)) && codec))).filter(Boolean);
   if (!("VideoEncoder" in globalThis)) return { shows, codes: [] };
   const can = (coder) => yes(VideoEncoder.isConfigSupported(config(coder, size)));
   const codes = await Promise.all(CODES.map(async (codec) => {

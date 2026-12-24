@@ -231,6 +231,66 @@ test "OPS-238 OPS-239 a connection that asks too fast has to come again later, a
     }
 }
 
+/// Beats for so many seconds, as the edge does.
+priv fn beats(mut a: App, seconds: i64) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } {
+    for _ in 0..seconds {
+        std.sys.Clock.Test.advance(std.time.millis(1000))
+        a.beat()
+    }
+}
+
+test "OPS-129 an open connection closes within ten seconds after its sign-in is over" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        a.world.set(.SignInEndsHours, "1")?
+        let token = register(mut a, "anna")
+        a.connect(7, a.who(token)?)
+        a.hear(7, hello(.None))
+        let _ = heard(mut a, 7)
+        std.sys.Clock.Test.advance(std.time.millis(59 * 60_000))
+        beats(mut a, 60)
+        assert heard(mut a, 7).is_empty()
+        beats(mut a, 10)
+        let last = heard(mut a, 7)
+        assert last.len() == 2 && last[1] == "closed" && std.json.decode<model.FromServer>(last[0])? is .No { refusal: .Account(.Ended(.Unused)), .. }
+        assert (try a.who(token)) is .Err(.Account(.Ended(.Unused)))
+    }
+}
+
+test "ACC-082 a sign-in does not end while its device sits in a call, and ends two minutes after it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        a.world.set(.SignInEndsHours, "1")?
+        let token = register(mut a, "anna")
+        let who = a.who(token)?
+        a.connect(7, who.clone())
+        a.hear(7, hello(.None))
+        a.hear(7, asked(1, .Server(.Create { key: "k", name: "Home" })))
+        let room = a.world.rooms.values().filter({ r => r.kind is .Voice })[0].id
+        let seat = model.Seat { id: model.Id<model.Seat> { n: 5 }, user: who.user, room }
+        a.world.act<()>(.None) { mut w =>
+            w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights: model.Call.Rights {}, asked_ms: srv.live.now_ms(), active_ms: srv.live.now_ms() })
+        }?
+        a.world.act<()>(.None) { mut w => w.call_news(.Joined(seat.clone()), srv.live.now_ms()) }?
+        std.sys.Clock.Test.advance(std.time.millis(50 * 60_000))
+        beats(mut a, 1200)
+        assert a.who(token)?.user == who.user
+        a.world.act<()>(.None) { mut w => w.call_news(.Left { seat: seat.clone(), why: .Left }, srv.live.now_ms()) }?
+        beats(mut a, 30)
+        assert a.who(token)?.user == who.user
+        beats(mut a, 130)
+        assert (try a.who(token)) is .Err(.Account(.Ended(.Unused)))
+    }
+}
+
+test "ACC-100 whoever asks at an address learns that Gelabber answers there, without an account and without encryption" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = App.open(srv.live.Settings { public: "https://chat.example.org" })?
+        a.receive(1, srv.live.Request { method: .Get, path: "/api/door", open: true })
+        assert a.take_answers()[0].1 is .Json { status, body, .. } && status == 200 && std.json.decode<model.Door.Reply>(body)? is .Sight(_)
+    }
+}
+
 /// The last thing a connection heard of the windows of its person.
 priv fn windows(mut a: App, to: u64) -> Option<(Vec<model.Id<model.Room>>, bool)> fails { std.json.Bad } {
     let last: Option<(Vec<model.Id<model.Room>>, bool)> = .None

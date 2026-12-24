@@ -117,6 +117,36 @@ test "the verbose log names what is asked and answered, and no session, text, fi
     assert lines[0] == "POST /api/sign-out" && lines[5] == "heard 6 bytes, turn 1" && lines[6] == "answer 200 to /api/invite/… with 6 bytes"
 }
 
+test "APP-294 the media part of the verbose log tells what the call is asked and answers, and names no person, device, program or window" {
+    let program = app.base.CallProgram { app: "geheim", name: "geheim" }
+    let setup = app.base.CallSetup { microphone: "geheim", system: app.base.CallSystem { hears: program.clone() } }
+    let join = model.Call.Join { ticket: "geheim", udp: 4433, hashes: ["geheim"], certificates: "geheim" }
+    let orders: Vec<app.base.CallOrder> = [
+        .Join { join, muted: true, deafened: false, setup: setup.clone() }, .Tune { setup, reopen: true }
+        .Camera { want: .Some(app.base.CallCamera { device: "geheim", lines: .Some(720) }), air: true }
+    ]
+    let told: Vec<app.base.CallTold> = [
+        .Changed { person: media.wire.Person { seat: 3, user: model.Id<model.User> { n: 77_123 } } }
+        .Devices { devices: app.base.CallDevices { list: [app.base.CallDevice { kind: .Microphone, key: "geheim", name: "geheim" }], programs: [program.clone()] } }
+        .Screens { screens: [app.base.CallScreen { from: app.base.CallFrom { id: 1, window: true }, name: "geheim", width: 640, height: 480, program: .Some(program) }] }
+        .Trouble { what: .Microphone, how: .Missing, why: "no device" }, .Joined { seat: 3 }
+    ]
+    let all: Vec<str> = []
+    for what in move orders { all.push(arranged(.Do { turn: 2, what }) ?? "?") }
+    for what in move told { all.push(learned(host.call.News { turn: 2, what }) ?? "?") }
+    assert !std.text.join(all, "\n").contains("geheim") && !std.text.join(all, "").contains("77123") && !all.contains("?")
+    assert all[0] == "call 2: join over port 4433, muted true, deafened false" && all[2].contains("720 lines")
+    assert all[6].contains("no device") && all[7].contains("Joined")
+    // What comes all the time says nothing.
+    assert learned(host.call.News { turn: 2, what: .Speaks { seat: 3, on: true } }) is .None && arranged(.Boxes { boxes: [] }) is .None
+    let a = Around { desk: a_desk(), media: true }
+    assert !a.logs_call()
+    a.desk.log_verbose = true
+    assert a.logs_call()
+    a.media = false
+    assert !a.logs_call()
+}
+
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
     let c = start(Kept {}, "abc")
     c.orders.clear()
@@ -180,4 +210,48 @@ test "APP-264 a notice waits at most 400 ms for the picture of whoever wrote, an
     c.perform(.Hide { tag: "room.5" }, 3100)
     c.show_faceless(4000)
     assert c.tasks == [.NoNotice { tag: "room.5" }]
+}
+
+fn Client.sounds(mut c: Client, move o: app.base.PlayOrder) { c.perform(.Player { order: move o }, 0) }
+
+test "a sound is fetched once with the session, begins where the person wants it by then, and is fetched again after it failed" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let play = app.base.PlayOrder.Play { path: "/api/files/7", at_ms: 1000, speaker: "Regal" }
+    c.sounds(play.clone())
+    assert c.sound.is_empty() && c.orders.len() == 1 && c.orders[0] is .Sound { href, token } && href == "/api/files/7" && token == "abc"
+    c.sounds(.Go { at_ms: 3000 })
+    c.news(.Sound { href: "/api/files/7", bytes: .Some([1, 2]) })
+    assert c.sound.len() == 1 && c.sound[0] is .Loaded { path, at_ms, speaker, bytes } && path == "/api/files/7" && at_ms == 3000 && speaker == "Regal" && bytes.len() == 2
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.sound.len() == 2 && c.sound[1] is .Player(.Play { .. })
+    c.hear_sound(.Player(.Failed { path: "/api/files/7" }), app.play.NOW)
+    c.sounds(play.clone())
+    assert c.orders.len() == 2
+    // Whoever stops it before it is here hears nothing later.
+    c.sounds(.End)
+    c.sound.clear()
+    c.news(.Sound { href: "/api/files/7", bytes: .Some([1, 2]) })
+    assert c.sound.is_empty()
+}
+
+test "a recorded file goes to the server from this computer, and is deleted once nobody needs it" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let voice = c.name_file("/tmp/downloads/voice-1.ogg", 900)
+    assert voice.mime == "audio/ogg" && voice.name == "voice-1.ogg"
+    c.perform(.Upload { tag: "u", file: voice.file.clone(), path: "/api/files?voice=2000" }, 0)
+    assert c.orders.len() == 1 && c.orders[0] is .Upload { from, .. } && from == "/tmp/downloads/voice-1.ogg"
+    c.tasks.clear()
+    c.perform(.Forget { file: voice.file.clone() }, 0)
+    assert c.tasks.contains(.Drop { path: "/tmp/downloads/voice-1.ogg" })
+    // One that comes after the person left is not needed at all.
+    c.hear_sound(.Taped { path: "/tmp/downloads/voice-2.ogg", size: 900, ms: 2000 }, app.play.NOW)
+    c.step(.Bell)
+    assert c.tasks.contains(.Drop { path: "/tmp/downloads/voice-2.ogg" })
+    // A file of the person stays.
+    let own = c.name_file("/home/till/voice-1.ogg", 900)
+    c.tasks.clear()
+    c.perform(.Forget { file: own.file.clone() }, 0)
+    assert c.tasks.is_empty()
 }

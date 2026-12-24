@@ -241,7 +241,7 @@ test "VOX-056 VOX-049 VOX-060 the volumes of voices, microphone and Lives change
     assert p.says("250 %")
 }
 
-test "APP-183 APP-185 APP-190 APP-191 APP-192 APP-194 APP-199 the switches of the page reach the running call" {
+test "VOX-153 APP-183 APP-185 APP-190 APP-191 APP-192 APP-194 APP-199 the switches of the page Audio reach the running call" {
     let (p, s) = with_mira(begin_wide())
     audio(mut p)
     p.press("Echo-Unterdrückung")
@@ -452,6 +452,20 @@ test "VOX-033 where only push-to-talk is allowed it holds whatever somebody chos
     p.press("Beitreten")
     p.press("Mikrofon einstellen")
     assert p.says("In diesem Kanal darfst du nur mit Push-to-Talk sprechen.") && !setup(p).settings.by_key
+}
+
+test "VOX-155 on a phone the page of the call has large controls and says who speaks, and opens only on a press" {
+    let (p, s) = with_mira(app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    p.press("Zurück")
+    p.press("allgemein")
+    p.wait(1_000)
+    // Elsewhere the call is one bar.
+    assert !p.has("Ton ausschalten") && p.has("Verlassen")
+    p.press("Anruf anzeigen: Wohnzimmer, 0:04")
+    p.fake.speaks(s.mira, true)
+    p.settle()
+    assert p.app.screen.root.find(.Item, "Mira Lang, spricht") != 0
+    for name in ["Mikrofon ausschalten", "Ton ausschalten", "Kamera einschalten", "Alle Audioeinstellungen", "Verlassen"] { assert p.has(name) }
 }
 
 test "VOX-032 on a touch screen a button is held to talk" {

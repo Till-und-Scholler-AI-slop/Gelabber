@@ -165,6 +165,13 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
     out
 }
 
+/// One message with its original, its reactions and its pin, for a reader who may read it.
+pub fn shown(w: srv.live.World, reader: model.Id<model.User>, id: model.Id<model.Message>) -> Option<model.Message> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = row_at(id)? else { return .None }
+    let room = r.room
+    .Some(dress(w, reader, room, [r])?[0].clone())
+}
+
 /// Who used an emoji, the first ones first.
 priv fn names(room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, most: i64) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
     store.ids<model.User>(sql"SELECT user AS id FROM reactions WHERE room = $room AND message = $message AND emoji = $emoji ORDER BY at_ms LIMIT $most")?

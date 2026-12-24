@@ -22,6 +22,35 @@ fn Sample.show_files(mut s: Sample) {
     s.message(s.till, "", [model.File { spoiler: true, ..a_picture(9111, 480, 300) }, model.File { id: model.Id<model.File> { n: 9112 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }, model.File { id: model.Id<model.File> { n: 9113 }, name: "notizen", mime: "application/octet-stream", size: 900 }], [])
 }
 
+/// Two files of text with their first lines.
+fn Sample.show_texts(mut s: Sample) {
+    let code = """
+        // Wann der letzte Zug fährt, und wie lange der Weg zum Bahnhof dauert.
+        struct Zug { gleis: u8, abfahrt: u32 }
+
+        fn letzter(zuege: &[Zug]) -> Option<&Zug> {
+            let spaet = 23 * 60 + 40;
+            zuege.iter().filter(|z| z.abfahrt < spaet).max_by_key(|z| z.abfahrt)
+        }
+
+        fn main() {
+            let zuege = [Zug { gleis: 7, abfahrt: 588 }, Zug { gleis: 2, abfahrt: 1402 }];
+            println!("Gleis {}", letzter(&zuege).map_or(0, |z| z.gleis));
+        }
+        """
+    let note = "# Wochenende am See\n\nTreffpunkt ist **Gleis 7** um 9:48 Uhr.\n\n- Zelt\n- Decke\n- Brötchen\n\n> Wer zu spät kommt, nimmt den nächsten Zug."
+    for (n, name, text) in [(9140i64, "fahrplan.rs", code.clone()), (9141, "lies-mich.md", note.clone())] {
+        s.message(s.mira, "", [model.File { id: model.Id<model.File> { n }, name: name.clone(), mime: "text/plain", size: text.len().to_i64(), head: text.clone() }], [])
+        s.fake.bodies.insert("/api/files/$n", text.clone())
+    }
+}
+
+/// What a phone hands over: a text with an address, a photo, and a film that is too large.
+fn Sample.share_some(mut s: Sample) {
+    let files = [app.base.Picked { file: "a", name: "steg.jpg", size: 2_410_000, mime: "image/jpeg" }, app.base.Picked { file: "b", name: "Anfahrt mit allen Umwegen über die Dörfer am Wasser.mp4", size: 91_000_000, mime: "video/mp4" }]
+    s.fake.shared = .Some(std.json.encode<app.messages.Handed>(app.messages.Handed { at_ms: NOW - 4_000, text: "Hier ist die Stelle am Wasser:\nhttps://karte.example/see", files: files.to_vec() }))
+}
+
 fn Sample.show_sounds(mut s: Sample) {
     let bars = "0123579bdfeca97654579bdeffdb9753123468acefdb97531123579bdfeca97654579bdeffdb9753123468acefdb97531021"
     let plain = model.File { id: model.Id<model.File> { n: 9130 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }
@@ -54,7 +83,7 @@ fn Play.wait_with_files(mut p: Play) {
         app.base.Picked { file: "c", name: "wald.jpg", size: 910_000, mime: "image/jpeg" }
     ]
     p.fake.hold_uploads = true
-    p.at(p.control("Datei anhängen"), .Files, std.json.encode<Vec<app.base.Picked>>(some))
+    p.at(app.shell.taker(p.app.screen.root), .Files, std.json.encode<Vec<app.base.Picked>>(some))
     let done = p.fake.finish_uploads()
     p.tell(done[0].clone())
     p.tell(.Progress { tag: "files.upload.b", sent: 1_900_000 })

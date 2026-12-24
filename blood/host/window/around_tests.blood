@@ -18,6 +18,7 @@ layer Files: System {
     fn show(path: str) -> bool { true }
     fn reveal(path: str) {}
     fn forget_files() {}
+    fn drop(path: str) {}
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
@@ -281,5 +282,17 @@ test "a notice goes to the system, and pressing it brings the window back at the
         assert !a.hidden && a.raise
         host.system.Outside.hide("")
         assert host.system.Stage.seen().notices.is_empty()
+    }
+}
+
+test "APP-281 the button on the taskbar has the number of what is unread up to nine, 9+, a dot for other news, and nothing" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        for (mark, text) in [(app.base.Mark.Count { n: 9 }, "9"), (app.base.Mark.Count { n: 10 }, "9+"), (app.base.Mark.Some, "•"), (app.base.Mark.None, "")] {
+            a.order(mut c, .Tray(app.desktop.tray(.German, "amber", mark, .None)), app.play.NOW)
+            assert host.system.Stage.seen().badge == text
+        }
     }
 }

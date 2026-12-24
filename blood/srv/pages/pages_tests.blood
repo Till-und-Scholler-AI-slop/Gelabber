@@ -27,7 +27,7 @@ test "OPS-183 help and accessibility are there in both languages whatever the op
         let w = world()?
         for (path, title) in [
             ("/de/hilfe", "Hilfe"), ("/de/hilfe/mikrofon", "Mikrofon"), ("/de/hilfe/live", "Live gehen"), ("/de/hilfe/einladungen", "Leute einladen")
-            ("/en/help/go-live", "Go Live"), ("/en/accessibility", "Keyboard and accessibility")
+            ("/en/help/go-live", "Go live"), ("/en/accessibility", "Keyboard and accessibility")
         ] {
             let page = body(w, path)
             assert page.contains("<h1>$title</h1>") && page.contains("<title>$title – Gelabber</title>")
@@ -35,6 +35,35 @@ test "OPS-183 help and accessibility are there in both languages whatever the op
             assert page.split("aria-current").len() == 2
         }
         assert body(w, "/de/hilfe").contains("href=\"/de/hilfe/live\"") && body(w, "/de/hilfe").contains("href=\"/en/help\"")
+    }
+}
+
+test "APP-313 the page on accessibility calls every setting by the name it has in the app, and says what is missing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        let (de, en) = (body(w, "/de/barrierefreiheit"), body(w, "/en/accessibility"))
+        for t in [
+            lang.settings.TITLE, lang.settings.APPEARANCE, lang.settings.MOTION, lang.settings.STILL, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT
+            lang.shell.KEYS, lang.themes.TITLE, lang.themes.MEND, lang.themes.name("high-contrast-light"), lang.themes.name("high-contrast-dark")
+        ] { assert de.contains("„${t.de}“") && en.contains("“${t.en}”") }
+        for (l, t) in [("de", de), ("en", en)] { for x in [lang.public.ACCESSIBILITY_KEYBOARD_TITLE, lang.public.ACCESSIBILITY_CONTRAST_TITLE, lang.public.ACCESSIBILITY_READER_TITLE, lang.public.ACCESSIBILITY_GAPS_TITLE] { assert t.contains("<h2>${if l == "de" { x.de } else { x.en }}</h2>") } }
+    }
+}
+
+test "OPS-183 the help calls everything by the name it has in the app" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let w = world()?
+        let first: Vec<lang.Text> = [lang.settings.TITLE, lang.shell.KEYS]
+        let sound: Vec<lang.Text> = [
+            lang.settings.TITLE, lang.sound.AUDIO, lang.sound.MICROPHONE, lang.sound.SHOW_NAMES, lang.sound.TEST, lang.sound.TEST_BEFORE, lang.sound.BY_KEY, lang.calls.PUSH
+            lang.sound.FILTER, lang.sound.STRONG, lang.sound.NO_FILTER
+        ]
+        let live: Vec<lang.Text> = [lang.settings.TITLE, lang.pictures.VIDEO, lang.pictures.LIVE, lang.pictures.LIVE_SOUND, lang.pictures.LIVE_MENU, lang.pictures.LINES, lang.pictures.RATE, lang.pictures.LIVE_SHARP, lang.pictures.LIVE_END]
+        let invites: Vec<lang.Text> = [lang.invites.INVITE, lang.invites.COPY, lang.invites.HOW_LONG, lang.invites.HOW_OFTEN, lang.invites.ANOTHER, lang.servers.ADD_SERVER]
+        for (german, english, names) in [("/de/hilfe", "/en/help", first), ("/de/hilfe/mikrofon", "/en/help/microphone", sound), ("/de/hilfe/live", "/en/help/go-live", live), ("/de/hilfe/einladungen", "/en/help/invites", invites)] {
+            let (de, en) = (body(w, german), body(w, english))
+            for t in names { assert de.contains("„${t.de}“") && en.contains("“${t.en}”") }
+        }
     }
 }
 

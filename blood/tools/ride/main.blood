@@ -24,6 +24,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn show(path: str) -> bool { (try std.sys.write_text("$folder/shown", path)).is_ok() }
     fn reveal(path: str) { let _ = try std.sys.write_text("$folder/revealed", path) }
     fn forget_files() {}
+    fn drop(path: str) { let _ = try std.sys.Fs.remove(path) }
     fn open_logs() {}
     fn log(line: str) {}
     fn start_with(on: bool) -> app.base.AutoStart { if on { .On } else { .Off } }
@@ -84,7 +85,7 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Kamera einschalten" }, .Streams { count: 1 }, .Shot { name: "camera" }, .Press { name: "Kamera einschalten" }, .Silent { text: "Noch sieht dich niemand" }
         // The settings put a background behind the person, whom this camera does not have.
         .Press { name: "Dein Konto" }, .Press { name: "Einstellungen" }, .Press { name: "Video" }, .Press { name: "Meer" }, .Dressed, .Shot { name: "sea" }, .Press { name: "Aus" }, .Press { name: "Zurück" }
-        .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }
+        .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
@@ -98,7 +99,7 @@ fn first_life() -> Vec<Do> {
 fn guest_life() -> Vec<Do> {
     [
         .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
-        .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Shot { name: "watch" }
+        .Press { name: "Küche" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Press { name: "Ansicht" }, .Press { name: "Technische Angaben" }, .Says { text: "Bilder/s" }, .Shot { name: "watch" }
     ]
 }
 
@@ -189,6 +190,8 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
     let call: std.sync.Channel<host.call.Order> = std.sync.Channel.new(0)
     let told: std.sync.Channel<host.call.News> = std.sync.Channel.new(0)
+    let sound: std.sync.Channel<host.player.Order> = std.sync.Channel.new(0)
+    let heard: std.sync.Channel<host.window.Heard> = std.sync.Channel.new(0)
     let next: u64 = 0
     let stop: std.sync.Channel<bool> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move stop)
@@ -198,9 +201,9 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
             std.sync.Channel.close(stop)
             std.tasks.Task.join_ok(move time)
         }
-        let net = fork { host.window.network(at, folder, orders, line, news, call, told, bells) }
+        let net = fork { host.window.network(at, folder, orders, line, news, call, told, sound, heard, "$folder/loaded", bells) }
         defer {
-            host.window.hang_up(orders, line, call, bells)
+            host.window.hang_up(orders, line, call, sound, bells)
             std.tasks.Task.join_ok(move net)
         }
         let r = if seen { ui.app.Runner.open<ui.app.Main, host.desk.Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>() }
@@ -211,7 +214,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
             provide { Pretend(folder), host.system.Outside.Pretend } {
                 host.system.Stage.set(true, false)
-                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, bells)
+                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
                 // A window that nobody sees does not wait for a bell.
                 host.window.tell(mut r, mut c, .Bell)
                 if done(mut r, mut c, folder, steps[next]) {
@@ -230,6 +233,8 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move call)
     std.sync.Channel.release(move told)
+    std.sync.Channel.release(move sound)
+    std.sync.Channel.release(move heard)
     let ok = next == steps.len()
     if ok { std.sys.Stdio.eprintln("ok: $name (${steps.len()} steps, ${(std.sys.Clock.now() - start) / 1_000_000} ms)") }
     ok

@@ -45,6 +45,14 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Ungenutzte Konten löschen, nach Tagen", en: "Delete unused accounts, after days" }
             about: Text { de: "Vorher bekommt die Person zwei Mails. 0: Konten bleiben, auch wenn sie niemand nutzt.", en: "The person gets two mails before. 0: accounts stay, also when nobody uses them." }
         }
+        .ExportHours => SettingText {
+            name: Text { de: "Datenexport behalten, in Stunden", en: "Keep data exports, in hours" }
+            about: Text { de: "So lange kann eine Person das Archiv mit ihren Daten herunterladen.", en: "How long people can download the archive of their data." }
+        }
+        .ExportMegabytes => SettingText {
+            name: Text { de: "Größe eines Datenexports, in MB", en: "Size of a data export, in MB" }
+            about: Text { de: "Was größer wird, muss die Person in Teilen anfordern.", en: "People have to ask for anything larger in parts." }
+        }
         .PublicPages => SettingText {
             name: Text { de: "Öffentliche Seiten", en: "Public pages" }
             about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }

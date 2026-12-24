@@ -25,10 +25,10 @@ pub struct Env {
     zoom: i32 = 1000
 }
 
-/// Size and height of a line, as large as the reader and the lens make it, and the weight.
+/// Size and height of a line, and the weight: under the lens, and as large as the person reads.
 fn Env.font(e: Env) -> (f32, f32, u16) {
     let (size, line, weight) = e.text.font()
-    let part = e.zoom.to_f32() * e.grown.to_f32() / 1_000_000.0
+    let part = e.zoom.to_f32() / 1000.0 * (e.grown.to_f32() / 1000.0)
     (size.to_f32() * part, line.to_f32() * part, weight)
 }
 

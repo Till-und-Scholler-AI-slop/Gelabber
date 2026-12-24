@@ -159,3 +159,21 @@ test "a finger holds the button to speak, lets go to send, and drags away to dis
     let orders = records(p)
     assert orders[orders.len() - 3] == app.base.RecordOrder.Drop && orders[orders.len() - 1] == app.base.RecordOrder.Stop
 }
+
+test "in a call nobody records a voice message, and a call that begins ends the recording" {
+    let (p, s) = with_mira(begin_wide())
+    p.press("pläne")
+    p.press_disabled("Sprachnachricht aufnehmen")
+    assert records(p).is_empty()
+    let s = sample()
+    let p = plans(mut s)
+    p.press("Sprachnachricht aufnehmen")
+    p.tell(.Recorder { told: .Runs })
+    for _ in 0..20 { p.tell(.Recorder { told: .Loud { level: 50 } }) }
+    p.at(p.control("Wohnzimmer"), .Twice, "")
+    p.wait(3_000)
+    assert records(p)[1] == app.base.RecordOrder.Stop
+    p.tell(.Recorder { told: .Done { file: picked_voice(), ms: 2_000 } })
+    // It waits for the person.
+    assert p.says("Aufnahme beendet") && p.has("Senden")
+}

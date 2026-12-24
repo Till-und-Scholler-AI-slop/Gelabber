@@ -40,7 +40,14 @@ priv fn areas(w: srv.live.World, user: model.Id<model.User>, place: model.Search
         }
         if inside && begins(w, user, r.id) is .Some(first) { out.push(Area { room: r.id, first }) }
     }
-    if out.is_empty() && !(place is .Directs) { fail .Missing }
+    if out.is_empty() {
+        match place {
+            .Room(_) => fail .Missing
+            // A member who may read no channel searches all the same, and finds nothing.
+            .Server(id) => { let _ = srv.live.seat_of(w, user, id)? }
+            .Directs => {}
+        }
+    }
     out
 }
 
@@ -131,6 +138,7 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
     if q.mentions is .Some(id) { filters.push(naming(id)) }
     for kind in q.has { filters.push(holding(kind)) }
     let out: Vec<model.Search.Hit> = []
+    let searched = areas(w, user, q.place)?
     // Only signs were typed.
     if !text.is_empty() && words.is_empty() { return .Found { hits: out, people: [], count: .Some(0), more: false, posts: [] } }
 
@@ -146,7 +154,6 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
     if q.beyond is .Some(id) { if q.oldest_first { s.above = std.num.max(s.above, id.n) } else { s.below = std.num.min(s.below, id.n) } }
 
     let places: Vec<i64> = []
-    let searched = areas(w, user, q.place)?
     let begins = std.num.clamp(BEGIN_ALL / std.num.max(searched.len(), 1), 20, BEGIN_MOST)
     for a in searched {
         let here = Span { above: std.num.max(s.above, a.first - 1), ..s }

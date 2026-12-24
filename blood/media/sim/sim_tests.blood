@@ -63,6 +63,29 @@ test "VOX-161 a call goes on by itself after the server died and started anew, s
     }
 }
 
+test "VOX-175 a camera goes on in software for the rest of the call when the graphics card gives up while it codes" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = World.new(3)?
+        defer w.close()
+        for _ in 0u64..2 { let _ = w.joins(model.Call.Rights {}, HOME, HOME)? }
+        w.run(START + SECOND)?
+        w.people[0].client.share(.Camera, media.host.CaptureConfig { what: .Camera(3), width: 1280, height: 720, fps: 30 })?
+        w.run(START + 2 * SECOND)?
+        w.watches(1)
+        w.run(START + 3 * SECOND)?
+        w.people[1].measure.restart(w.now_ns)
+        w.run(START + 5 * SECOND)?
+        assert w.fps(1, 0, .Camera, 2) >= 28
+        assert w.people[0].client.engine.coded().runs is .Some(c) && c.hardware
+        media.host.World.break_hardware()
+        w.run(START + 6 * SECOND)?
+        w.people[1].measure.restart(w.now_ns)
+        w.run(START + 10 * SECOND)?
+        assert w.fps(1, 0, .Camera, 4) >= 28
+        assert w.people[0].client.engine.coded().runs is .Some(c) && !c.hardware
+    }
+}
+
 test "VOX-147 a good line shows four bars, and one that loses packets fewer, with its ping and loss" {
     provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
         let w = World.new(5)?
@@ -231,4 +254,33 @@ test "25 people hear the three who talk" {
         }
         assert std.text.join(bad, "; ") == ""
     }
+}
+
+test "VOX-102 VOX-124 the pictures are measured every second: none while nobody looks at a Live, and then both ends say the same" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = World.new(11)?
+        defer w.close()
+        for _ in 0u64..2 { let _ = w.joins(model.Call.Rights {}, HOME, HOME)? }
+        w.run(START + 1 * SECOND)?
+        w.people[1].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1280, height: 720, fps: 30 })?
+        w.run(START + 4 * SECOND)?
+        let alone = shown(w.people[1].client.events())
+        assert alone.len() >= 2 && alone.all({ x => x.is_empty() })
+        assert shown(w.people[0].client.events()).is_empty()
+        w.people[0].client.engine.look(model.Picture.Settings { numbers: true })
+        w.people[0].client.engine.show(w.seat_of(1), .Live, .Large)
+        w.run(START + 10 * SECOND)?
+        let (sender, viewer) = (shown(w.people[1].client.events()), shown(w.people[0].client.events()))
+        assert sender.len() >= 5 && sender.len() <= 7
+        for (all, seat) in [(sender, 0u16), (viewer, w.seat_of(1))] {
+            let last = all[all.len() - 1].clone()
+            assert last.len() == 1 && last[0].seat == seat && last[0].stream is .Live && last[0].height == 720 && last[0].fps >= 27 && !last[0].codec.is_empty() && last[0].bits > 100_000
+        }
+    }
+}
+
+priv fn shown(all: Vec<call.Event>) -> Vec<Vec<model.Call.Flow>> {
+    let out: Vec<Vec<model.Call.Flow>> = []
+    for e in all { if e is .Pictures(f) { out.push(f.clone()) } }
+    out
 }

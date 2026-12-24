@@ -8,7 +8,9 @@ fn ordered(o: host.net.Order) -> str {
         .Upload { path, .. } => "upload to ${bare(path)}"
         .Note { path, text, .. } => "upload ${text.len()} bytes of text to ${bare(path)}"
         .Picture { href, .. } => "picture ${bare(href)}"
+        .Sound { href, .. } => "sound ${bare(href)}"
         .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
+        .Probe { address } => "look for a server at $address"
         .Newest { url, platform } => "search for a new version for $platform at $url"
         .Installer { offer, .. } => "load the installer of ${offer.version}"
     }
@@ -29,13 +31,58 @@ fn heard(n: host.net.News) -> str {
         .Line { turn, what: .Closed } => "the connection is closed, turn $turn"
         .Answer { tag, status, body, .. } => "answer $status to ${bare(tag)} with ${body.len()} bytes"
         .Picture { href, picture } => "picture ${bare(href)} ${if picture is .Some(_) { "is here" } else { "did not come" }}"
+        .Sound { href, bytes } => "sound ${bare(href)} ${if bytes is .Some(_) { "is here" } else { "did not come" }}"
         .Downloaded { path, .. } => if path is .Some(_) { "a file is here" } else { "a file did not come" }
         .Called(_) => "the program was started again"
+        .Probed { found, .. } => "what is there: ${if found is .No { why, detail } { "${std.text.show(why)} $detail" } else { "a server" }}"
         .Newest(offer) => "the newest version is ${offer.version}"
         .Loading { percent } => "$percent % of the installer are here"
         .Installer { .. } => "the installer is here"
         .NoUpdate { why, detail } => "no update: ${std.text.show(why)} $detail"
     }
+}
+
+/// What the call is told, `.None` for what comes with every picture of the window. No name of a person, a device,
+/// a program or a window is in it.
+fn arranged(o: host.call.Order) -> Option<str> {
+    let .Do { turn, what } = o else { return .None }
+    let does = match what {
+        .Join { join, muted, deafened, .. } => "join over port ${join.udp}, muted $muted, deafened $deafened"
+        .Renew { .. } => "go on in another seat"
+        .Leave => "leave"
+        .Set { muted, deafened } => "muted $muted, deafened $deafened"
+        .Tune { setup, reopen } => "${if reopen { "open the devices anew" } else { "settings" }}: ${std.text.show(setup.settings)}"
+        .Talk { down } => "the key of push-to-talk is ${if down { "down" } else { "up" }}"
+        .Chime { cue, .. } => "play ${std.text.show(cue)}"
+        .RetryFilter => "load the noise filter again"
+        .StartSound | .Devices { .. } => return .None
+        .Test { on, .. } => "test of the microphone $on"
+        .Record { on } => "record $on"
+        .Replay { .. } => "play the recording"
+        .ForgetTape => "forget the recording"
+        .Camera { want, air } => if want is .Some(w) { "camera with ${wish(w.lines, w.rate)}, for ${if air { "all" } else { "its person" }}" } else { "camera off" }
+        .Live { want, pick } => if want is .Some(w) { "Live with ${wish(w.lines, w.rate)}, sound ${w.sound}, choose $pick" } else { "Live off" }
+        .Watch { seats } => "watch ${seats.len()} Lives"
+        .Reload { seat, source } => "ask anew for ${std.text.show(source)} of seat $seat"
+        .Look { settings } => "pictures: ${std.text.show(settings)}"
+    }
+    .Some("call $turn: $does")
+}
+
+fn wish(lines: Option<u32>, rate: Option<u32>) -> str { "${if lines is .Some(n) { "$n lines" } else { "any size" }} and ${if rate is .Some(n) { "$n pictures a second" } else { "any rate" }}" }
+
+/// What the call tells, `.None` for what comes several times a second.
+fn learned(n: host.call.News) -> Option<str> {
+    let says = match n.what {
+        .Changed { person } => "seat ${person.seat} came or changed"
+        .Devices { devices } => "${devices.list.len()} devices and ${devices.programs.len()} programs, can ${std.text.show(devices.can)}"
+        .Screens { screens } => "${screens.len()} screens and windows to choose from"
+        .Cameras { cameras } => "${cameras.len()} cameras"
+        .Trouble { what, how, why } => "${std.text.show(what)} is ${std.text.show(how)}: $why"
+        .Speaks { .. } | .Gauge { .. } => return .None
+        other => std.text.show(other)
+    }
+    .Some("call ${n.turn} says: $says")
 }
 
 /// An address without what stands behind the `?`, and without a code that opens a door.

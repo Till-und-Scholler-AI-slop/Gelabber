@@ -128,3 +128,43 @@ test "ACC-225 without a contact the way to the operators is their imprint, in on
         assert p.link(if language == "de-DE" { "Betreiber kontaktieren" } else { "Contact the operators" }) == href
     }
 }
+
+test "OPS-048 whoever reports a problem can look at the numbers of the last call first, and those go along" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.run_it()
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Went { path: "/settings/feedback" })
+    p.press("Problem")
+    assert !p.has("Diagnose des letzten Anrufs")
+    p.tell(.Went { path: "/s/${s.sofa.n}/c/${s.lounge.n}" })
+    p.press("Beitreten")
+    for i in 0u64..3 { p.measure(measured(i, mira)) }
+    p.press("Verlassen")
+    p.tell(.Went { path: "/settings/feedback" })
+    assert p.has("Diagnose des letzten Anrufs") && !p.says("\"Voice\"")
+    p.press("Diagnose ansehen")
+    let .Some(text) = p.app.s.core.call_report() else { assert false }
+    assert p.says(text) && p.says("\"Voice\"")
+    p.press("Diagnose des letzten Anrufs")
+    p.type_into("Deine Nachricht", "Es hat geruckelt.")
+    p.press("Senden")
+    assert p.fake.posted.any { x => x.0 == "/api/files?name=gelabber-call.json" && x.1 == text }
+    assert p.fake.feedback[0].inside is .Some(i) && i.details.is_some()
+}
+
+test "a problem goes without the numbers of the last call unless the person adds them" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.run_it()
+    let p = Play.start(move s.fake, begin_wide())
+    p.tell(.Went { path: "/s/${s.sofa.n}/c/${s.lounge.n}" })
+    p.press("Beitreten")
+    p.measure(measured(1, mira))
+    p.press("Verlassen")
+    p.tell(.Went { path: "/settings/feedback" })
+    p.press("Problem")
+    p.type_into("Deine Nachricht", "Es hat geruckelt.")
+    p.press("Senden")
+    assert p.fake.feedback[0].inside is .Some(i) && i.details is .None
+}

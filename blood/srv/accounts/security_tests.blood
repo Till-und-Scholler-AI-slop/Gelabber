@@ -305,7 +305,7 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
         assert who(s.world, token)? is .Some(_)
         let _ = s.world.take_out()
         s.world.set(.SignInEndsHours, "168")?
-        tick(mut s.world)?
+        s.world.act<()>(.None) { mut w => beat(mut w, srv.live.now_ms())? }?
         assert s.world.take_out().len() == 2
     }
 }
