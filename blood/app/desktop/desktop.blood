@@ -300,14 +300,14 @@ fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
 
 /// Tells the program what tray and taskbar show, if that changed. The shell calls it after every turn,
 /// because the language and the mark's colouring change without news.
-pub fn show(mut s: State, mut c: app.base.Core) {
+pub fn show(mut s: State, mark: app.base.Mark, talk: Option<Talk>, mut c: app.base.Core) {
     let .Some(d) = c.desk else { return }
     // After each attempt that failed at the start, so that the page can say why.
     if !d.address.is_empty() && c.link.unreached() is .Some(at) && at != s.looked {
         s.looked = at
         c.fx.push(.Desk(.Probe { address: d.address.clone() }))
     }
-    let t = tray(c.language, c.dress.icon, .None, .None)
+    let t = tray(c.language, c.dress.icon, mark, talk)
     if s.shown is .Some(old) && old == t { return }
     c.fx.push(.Desk(.Tray(t.clone())))
     s.shown = .Some(move t)

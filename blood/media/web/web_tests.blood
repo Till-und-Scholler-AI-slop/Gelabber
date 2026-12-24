@@ -25,6 +25,15 @@ test "a camera is asked for without sound, and a screen with its sound as it is"
     assert !std.json.Cursor.new(Screen { sound: false }.constraints()).field("audio")?.as_bool()?
 }
 
+test "VOX-097 the call stays out of the sound of a Live: the browser leaves it out, or offers no sound of the system" {
+    let spares = constraints(2, "{\"spares\":true}")
+    assert std.json.Cursor.new(spares).field("audio")?.field("restrictOwnAudio")?.as_bool()? && !spares.contains("systemAudio")
+    let cannot = constraints(2, "{\"spares\":false}")
+    assert std.json.Cursor.new(cannot).field("systemAudio")?.as_str()? == "exclude" && !cannot.contains("restrictOwnAudio")
+    // What a tab plays can still be chosen.
+    assert !std.json.Cursor.new(cannot).field("audio")?.field("echoCancellation")?.as_bool()?
+}
+
 /// The records in `b`: their JSON, and how many bytes follow.
 fn split(b: [u8]) -> Vec<(str, u64)> {
     let all: Vec<(str, u64)> = []
