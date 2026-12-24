@@ -23,6 +23,9 @@ uint32_t gab_desk_log(const uint8_t *path, size_t len);
 // The number of the user, where the system has one.
 uint32_t gab_desk_user(void);
 
+// 1 when the locale of the person on Windows is a German one, of any country. The other systems answer 0.
+uint32_t gab_desk_german(void);
+
 // This start of the program lets the copy that runs already come to the front.
 void gab_desk_give_way(void);
 

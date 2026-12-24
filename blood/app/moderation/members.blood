@@ -19,7 +19,7 @@ pub fn listed(s: State, c: app.base.Core, server: model.Id<model.Server>) -> Vec
             let .Some(p) = c.people.get_view(m.user) else { continue }
             if !std.text.lower(p.name).contains(find) && !p.username.contains(find) { continue }
         }
-        named.push((move name, m.joined_ms, m.user))
+        named.push((app.base.folded(name), m.joined_ms, m.user))
     }
     match s.members.sort {
         .Oldest => named.sort_by { a, b => a.1.cmp(b.1) }

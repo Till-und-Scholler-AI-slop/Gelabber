@@ -356,6 +356,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse && c.shows_talk() { c.fx.push(.Write) }
         }
+        .Hand { name, mime, text, words } => hand_on(mut s, name, mime, text, words, mut c)
         .Went => {
             follow_pins(mut s, mut c)
             follow_share(mut s, mut c)
@@ -418,6 +419,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         _ => {}
     }
+    if news is .Opened(_) || news is .Event(.Message(_)) || news is .Yes { command: .Message(_), .. } { app.files.fetch_themes(mut s.files, mut c) }
 }
 
 const EMOJI: str = "messages.emoji"

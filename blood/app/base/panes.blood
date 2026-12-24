@@ -77,8 +77,9 @@ fn Core.was_here(mut c: Core, p: Place) {
 
 const SECTION: str = "settings.last"
 
-/// Opens the settings of the person where they were last.
+/// Opens the settings of the person where they were last, and those of the sound during a call.
 pub fn Core.open_settings(mut c: Core) {
+    if c.calls.place().is_some() { return c.go(.Settings { of: .You, section: "audio" }) }
     if c.place is .Settings { of: .You, .. } { return }
     c.go(.Settings { of: .You, section: if c.shape is .Phone { "" } else { c.kept(SECTION) ?? "appearance" } })
 }

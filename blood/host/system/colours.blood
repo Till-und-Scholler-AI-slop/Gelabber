@@ -1,0 +1,155 @@
+/// The colours that a Linux desktop has itself: Omarchy's theme, else the colour scheme of KDE. Everything
+/// here reads files that the desktop writes; the portal says the rest.
+namespace host.system
+
+/// Themes are a few hundred bytes; what is far larger is none.
+const COLOURS_MOST: u64 = 65536
+
+/// Where a desktop keeps its colours. `kde` in a session of Plasma: elsewhere its file speaks only for some programs.
+@derive(Eq, Show)
+pub struct Closet { home: str, config: str, kde: bool }
+
+pub fn Closet.of(home: str, config: str, desktop: str) -> Closet {
+    Closet { home: home.clone(), config: if config.starts_with("/") { config.clone() } else { "$home/.config" }, kde: desktop.split(":").any({ d => std.text.lower(d) == "kde" }) }
+}
+
+fn Closet.now(c: Closet) -> str { "${c.home}/.local/state/omarchy/current" }
+fn Closet.before(c: Closet) -> str { "${c.config}/omarchy/current/theme" }
+
+/// Changes with the files. Omarchy writes the name last, so a new name means that the colours are complete.
+pub fn Closet.stamp(c: Closet) -> str needs { std.sys.Fs } {
+    let out = ""
+    for p in ["${c.now()}/theme.name", "${c.now()}/theme/colors.toml", "${c.before()}/colors.toml", "${c.config}/kdeglobals"] {
+        if (try std.sys.Fs.stat(p)) is .Ok(s) { out.push("${s.len}.${s.modified.ns}") }
+        out.push(";")
+    }
+    out
+}
+
+fn small(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(bytes) = (try std.sys.Fs.read_regular_bounded(path, COLOURS_MOST)) else { return .None }
+    (try bytes.to_str()).ok()
+}
+
+/// The theme of the desktop. Its id is the short name of an Omarchy theme, or `kde`.
+pub fn Closet.look(c: Closet) -> Option<model.Theme> needs { std.sys.Fs } {
+    if c.omarchy() is .Some(t) { return .Some(t) }
+    if !c.kde { return .None }
+    kde_theme(small("${c.config}/kdeglobals") ?? return .None)
+}
+
+fn Closet.omarchy(c: Closet) -> Option<model.Theme> needs { std.sys.Fs } {
+    let dir = "${c.now()}/theme"
+    let name = match small("${c.now()}/theme.name") {
+        .Some(n) => n.trim().clone()
+        .None => {
+            // An older one: a link to the folder of the theme, which has the name.
+            dir = c.before()
+            let .Ok(real) = (try std.sys.Fs.resolve(dir)) else { return .None }
+            let parts = real.split("/")
+            parts[parts.len() - 1].clone()
+        }
+    }
+    if name.is_empty() { return .None }
+    let text = small("$dir/colors.toml") ?? return .None
+    omarchy_theme(name, text, (try std.sys.Fs.exists("$dir/light.mode")).ok() ?? false)
+}
+
+/// The pairs of a flat file. Values may be in quotes, and a comment may follow.
+fn pairs_of(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("#") || line.starts_with("[") { continue }
+        let at = line.find("=") catch { NotFound => continue }
+        let value = line[at + 1..line.len()].trim().clone()
+        let quote = if value.starts_with("\"") { "\"" } else if value.starts_with("'") { "'" } else { "" }
+        value = if quote.is_empty() { value.split("#")[0].trim().clone() } else { value.split(quote)[1].clone() }
+        out.insert(line[0..at].trim().clone(), move value)
+    }
+    out
+}
+
+/// `#rrggbb`, `rrggbb` or `0xrrggbb`.
+fn six(text: str) -> Option<u32> {
+    let digits = if text.starts_with("#") { text[1..text.len()].clone() } else if text.starts_with("0x") { text[2..text.len()].clone() } else { text.clone() }
+    if digits.len() != 6 { .None } else { kit.color_of("#$digits") }
+}
+
+fn first_of(all: Map<str, str>, keys: Vec<str>) -> Option<u32> {
+    for k in keys { if all.get_view(k) is .Some(v) && six(v) is .Some(c) { return .Some(c) } }
+    .None
+}
+
+/// `tokyo-night` as people read it: "Tokyo Night".
+fn spoken_name(slug: str) -> str {
+    let out: Vec<str> = []
+    for w in slug.split("-") { if !w.is_empty() { out.push("${std.text.upper(w[0..w.floor_char_boundary(1)])}${w[w.floor_char_boundary(1)..w.len()]}") } }
+    std.text.join(out, " ")
+}
+
+fn is_dark(c: u32) -> bool { kit.contrast(c, 0xffffff) > kit.contrast(c, 0) }
+
+/// A theme out of `colors.toml`. Without a background and a colour for text there is none.
+pub fn omarchy_theme(slug: str, text: str, light: bool) -> Option<model.Theme> {
+    let all = pairs_of(text)
+    let background = first_of(all, ["background", "bg"]) ?? return .None
+    let front = first_of(all, ["foreground", "fg"]) ?? return .None
+    let dark = match all.lookup("mode") ?? all.lookup("theme_type") ?? "" { "light" => false, "dark" => true, _ => !light && is_dark(background) }
+    .Some(model.Theme {
+        id: slug.clone(), name: spoken_name(slug), dark, corners: .Clear
+        colors: model.Theme.Colors {
+            background, text: front
+            panel: first_of(all, ["dark_background", "dark_bg"]) ?? kit.mix(background, 0, 0.25)
+            surface: first_of(all, ["lighter_background", "lighter_bg", "color0"]) ?? background
+            rail: first_of(all, ["darker_background", "darker_bg"]) ?? kit.mix(background, 0, 0.5)
+            muted: first_of(all, ["light_foreground", "light_fg", "color7"]) ?? front
+            accent: first_of(all, ["accent", "color4", "blue"]) ?? front
+            border: first_of(all, ["selection", "selection_background", "color8", "color0"]) ?? background
+        }
+        side: .None, runs: []
+    })
+}
+
+/// `12,34,56`, perhaps with a fourth number.
+fn three(text: str) -> Option<u32> {
+    let parts = text.split(",")
+    if parts.len() < 3 { return .None }
+    let out: u32 = 0
+    for i in 0..3 {
+        let n = std.num.parse_u64(parts[i].trim()) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+        if n > 255 { return .None }
+        out = out * 256 + n.to_u32()
+    }
+    .Some(out)
+}
+
+/// A theme out of `kdeglobals`: what is read on `View`, what is around it on `Window`.
+pub fn kde_theme(text: str) -> Option<model.Theme> {
+    let all: Map<str, u32> = Map.new()
+    let group = ""
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("[") && line.ends_with("]") {
+            group = line[1..line.len() - 1].clone()
+            continue
+        }
+        let at = line.find("=") catch { NotFound => continue }
+        if three(line[at + 1..line.len()]) is .Some(c) { all.insert("$group/${line[0..at].trim()}", c) }
+    }
+    let background = all.lookup("Colors:View/BackgroundNormal") ?? return .None
+    let front = all.lookup("Colors:View/ForegroundNormal") ?? return .None
+    let panel = all.lookup("Colors:Window/BackgroundNormal") ?? background
+    .Some(model.Theme {
+        id: "kde", name: "KDE", dark: is_dark(background), corners: .Clear
+        colors: model.Theme.Colors {
+            background, text: front, panel
+            surface: all.lookup("Colors:Button/BackgroundNormal") ?? panel
+            rail: all.lookup("Colors:Header/BackgroundNormal") ?? kit.mix(panel, 0, 0.25)
+            muted: all.lookup("Colors:View/ForegroundInactive") ?? kit.mix(front, background, 0.35)
+            accent: all.lookup("General/AccentColor") ?? all.lookup("Colors:Selection/BackgroundNormal") ?? front
+            border: kit.mix(background, front, 0.15)
+        }
+        side: .None, runs: []
+    })
+}

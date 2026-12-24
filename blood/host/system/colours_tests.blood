@@ -1,0 +1,72 @@
+/// The files that Omarchy and KDE write.
+namespace host.system
+
+const TOKYO: str = """
+mode = "dark"
+
+accent = "#7aa2f7"  # blue
+selection = "#292e42"
+background = "#1a1b26"
+dark_background = "#13141c"
+darker_background = '#0e0e14'
+lighter_background = "0x24283b"
+foreground = "#a9b1d6"
+light_foreground = "b4bee6"
+"""
+
+const BREEZE: str = """
+[Colors:Button]
+BackgroundNormal=49,54,59
+[Colors:Selection]
+BackgroundNormal=61,174,233
+[Colors:View]
+BackgroundNormal=27,30,32
+ForegroundInactive=161,169,177
+ForegroundNormal=252,252,252,255
+[Colors:Window]
+BackgroundNormal=42,46,50
+[General]
+AccentColor=200,60,90
+"""
+
+test "the colours of an Omarchy theme become a theme, also from its older short names" {
+    let t = omarchy_theme("tokyo-night", TOKYO, false) ?? kit.presets()[0].clone()
+    assert t.name == "Tokyo Night" && t.dark && t.corners is .Clear
+    assert t.colors == model.Theme.Colors { background: 0x1a1b26, panel: 0x13141c, surface: 0x24283b, rail: 0x0e0e14, text: 0xa9b1d6, muted: 0xb4bee6, accent: 0x7aa2f7, border: 0x292e42 }
+    let old = omarchy_theme("x", "bg = \"#ffffff\"\nfg = \"#101010\"\ncolor4 = \"#3366cc\"\n[more]\n", false) ?? kit.presets()[0].clone()
+    assert !old.dark && old.colors.accent == 0x3366cc && old.colors.surface == 0xffffff && old.colors.panel == kit.mix(0xffffff, 0, 0.25)
+    // Its marker decides where the file does not say it.
+    assert (omarchy_theme("x", "bg = \"#101010\"\nfg = \"#ffffff\"", true) ?? kit.presets()[0].clone()).dark == false
+    assert omarchy_theme("x", "accent = \"#123456\"", false) is .None && omarchy_theme("x", "bg = \"red\"\nfg = \"#ffffff\"", false) is .None
+}
+
+test "the colour scheme of KDE becomes a theme" {
+    let t = kde_theme(BREEZE) ?? kit.presets()[0].clone()
+    assert t.name == "KDE" && t.dark && t.colors.background == 0x1b1e20 && t.colors.text == 0xfcfcfc && t.colors.panel == 0x2a2e32 && t.colors.accent == 0xc83c5a
+    assert t.colors.rail == kit.mix(0x2a2e32, 0, 0.25) && t.colors.border == kit.mix(0x1b1e20, 0xfcfcfc, 0.15)
+    assert (kde_theme(BREEZE.replace("[General]", "[Other]")) ?? kit.presets()[0].clone()).colors.accent == 0x3daee9
+    assert kde_theme("[General]\nAccentColor=1,2,3") is .None && kde_theme("[Colors:View]\nBackgroundNormal=1,2\nForegroundNormal=300,1,1") is .None
+}
+
+fn put(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")
+    let _ = try std.sys.write_text(path, text)
+}
+
+test "Omarchy comes before KDE, KDE counts only in its own session, and a change is seen" {
+    provide { std.sys.MemFs } {
+        let c = Closet.of("/home/mira", "", "KDE:plasma")
+        assert c.config == "/home/mira/.config" && c.kde && !Closet.of("/home/mira", "/etc/x", "GNOME").kde
+        assert c.look() is .None
+        let none = c.stamp()
+        put("/home/mira/.config/kdeglobals", BREEZE)
+        assert (c.look() ?? kit.presets()[0].clone()).name == "KDE" && c.stamp() != none
+        assert Closet { kde: false, ..c.clone() }.look() is .None
+        let had = c.stamp()
+        put("/home/mira/.local/state/omarchy/current/theme/colors.toml", TOKYO)
+        put("/home/mira/.local/state/omarchy/current/theme.name", "tokyo-night\n")
+        assert (c.look() ?? kit.presets()[0].clone()).id == "tokyo-night" && c.stamp() != had
+        put("/home/mira/.local/state/omarchy/current/theme/colors.toml", "x".repeat(70_000))
+        assert (c.look() ?? kit.presets()[0].clone()).name == "KDE"
+    }
+}

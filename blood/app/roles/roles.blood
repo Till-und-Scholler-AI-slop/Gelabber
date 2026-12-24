@@ -209,7 +209,7 @@ pub fn holders(c: app.base.Core, role: model.Id<model.Role>) -> Vec<model.Id<mod
 
 fn by_name(c: app.base.Core, mut ids: Vec<model.Id<model.User>>) {
     let named: Vec<(str, model.Id<model.User>)> = []
-    for id in ids { named.push((std.text.lower(c.person(id)), id)) }
+    for id in ids { named.push((app.base.folded(c.person(id)), id)) }
     named.sort_by { a, b => a.0.cmp(b.0) }
     ids.clear()
     for n in named { ids.push(n.1) }

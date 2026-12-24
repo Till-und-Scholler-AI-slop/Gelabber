@@ -70,6 +70,7 @@ uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
     return 0;
 }
 void gab_desk_give_way(void) {}
+uint32_t gab_desk_german(void) { return 0; }
 
 uint32_t gab_desk_open(const uint8_t *path, size_t len) { return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text_of(path, len)]]; }
 

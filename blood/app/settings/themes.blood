@@ -72,41 +72,12 @@ fn names(s: State, c: app.base.Core, dark: Option<bool>, mut ids: Vec<str>) -> V
     out
 }
 
-fn bar(fill: u32, w: u32, mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "theme-word", w, h: 6, more: [.Tint { fill: .Some(fill) }] }) }
-
-fn run_to(t: model.Theme, of: model.Theme.Area, from: u32) -> view.More {
-    for r in t.runs { if r.of == of { return .Tint { fill: .Some(from), to: .Some(r.to), angle: r.angle } } }
-    .Tint { fill: .Some(from) }
-}
-
-/// A small window in the colours of a theme.
-fn preview(t: model.Theme, mut b: view.Build<Msg>) {
-    let c = t.colors
-    let beside = t.side ?? model.Theme.Side { text: c.text, muted: c.muted }
-    b.enter(view.Node { kind: .Row, look: "theme-shot", flags: view.QUIET, more: [run_to(t, .Background, c.background)] })
-    b.enter(view.Node { kind: .Col, look: "theme-rail", more: [.Tint { fill: .Some(c.rail) }] })
-    for x in [c.accent, beside.muted, beside.muted] { b.leaf(view.Node { kind: .Col, look: "theme-dot", w: 8, h: 8, more: [.Tint { fill: .Some(x) }] }) }
-    b.leave()
-    b.enter(view.Node { kind: .Col, look: "theme-side", more: [run_to(t, .Side, c.panel)] })
-    bar(beside.text, 28, mut b)
-    bar(beside.muted, 20, mut b)
-    bar(beside.muted, 24, mut b)
-    b.leave()
-    b.enter(view.Node { kind: .Col, look: "theme-page" })
-    bar(c.text, 44, mut b)
-    bar(c.muted, 56, mut b)
-    bar(c.muted, 36, mut b)
-    b.leaf(view.Node { kind: .Col, look: "theme-word", w: 28, h: 10, more: [run_to(t, .Accent, c.accent)] })
-    b.leave()
-    b.leave()
-}
-
 fn card(c: app.base.Core, t: model.Theme, own: bool, worn: bool, mut b: view.Build<Msg>) {
     let name = theme_name(c, t)
     let on = b.on(.Press, Msg.Try(t.id.clone()))
     b.enter(view.Node { kind: .Col, look: "theme-card", key: view.key_of(t.id) })
     b.enter(view.Node { kind: .Button, look: if worn { "theme-pick-on" } else { "theme-pick" }, label: if worn { "$name, ${c.t(lang.themes.IN_USE)}" } else { name.clone() }, flags: if worn { view.SELECTED } else { 0 }, on: [on] })
-    preview(t, mut b)
+    kit.theme_shot(t, mut b)
     b.leave()
     b.el(.Row, "theme-foot") { mut b =>
         b.el(.Col, "grow") { mut b =>
@@ -118,6 +89,7 @@ fn card(c: app.base.Core, t: model.Theme, own: bool, worn: bool, mut b: view.Bui
             if own { kit.menu_item(mut b, "edit", c.t(lang.themes.EDIT), false, Msg.Edit(t.id.clone())) }
             kit.menu_item(mut b, "copy", c.t(lang.themes.COPY), false, Msg.Copy(t.id.clone()))
             kit.menu_item(mut b, "download", c.t(lang.themes.EXPORT), false, Msg.Export(t.id.clone()))
+            kit.menu_item(mut b, "forward", c.t(lang.themes.SEND), false, Msg.Hand(t.id.clone()))
             if own { kit.menu_ask(mut b, "delete", c.t(lang.DELETE), key + 2, kit.Ask { title: lang.themes.drop(c.language, name), text: c.t(lang.themes.DROP_TEXT), yes: c.t(lang.DELETE) }, Msg.Drop(t.id.clone())) }
         }
     }
@@ -221,12 +193,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "theme-pick-on", is: kit.Style { line: .Focus, ..PICK } }
     kit.Look { name: "theme-foot", is: kit.Style { row: true, w: .Fill, gap: 4 } }
     kit.Look { name: "theme-name", is: kit.Style { w: .Fill, text: .Label, ink: .Text } }
-    kit.Look { name: "theme-shot", is: kit.Style { row: true, w: .Fill, h: .Px(84), radius: .Md } }
-    kit.Look { name: "theme-rail", is: kit.Style { w: .Px(16), h: .Fill, pad: kit.sides(4, 8), gap: 6 } }
-    kit.Look { name: "theme-side", is: kit.Style { w: .Px(44), h: .Fill, pad: kit.all(8), gap: 6 } }
-    kit.Look { name: "theme-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(8), gap: 6 } }
-    kit.Look { name: "theme-word", is: kit.Style { radius: .Sm } }
-    kit.Look { name: "theme-dot", is: kit.Style { radius: .Full } }
 ] }
 
 const PICK: kit.Style = kit.Style { w: .Fill, pad: kit.all(4), radius: .Lg, line: .Outline, hover: kit.Paint { bg: .Hover } }

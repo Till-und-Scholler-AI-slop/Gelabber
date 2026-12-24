@@ -79,6 +79,8 @@ pub struct State {
     texts: Map<u64, str> = Map.new()
     loading: Set<u64> = Set.new()
     unfolded: Set<u64> = Set.new()
+    /// Files of themes that were asked for once.
+    themes: Set<u64> = Set.new()
     reader: Option<Reader> = .None
     /// Changes with everything here that a row of the conversation shows.
     rev: u64 = 0
@@ -134,6 +136,7 @@ pub enum Msg {
     /// More or less of a text file in its message.
     Unfold(model.File)
     Read(model.File)
+    Wear { theme: model.Theme, keep: bool }
     CloseText
     Wrap
     Formatted
@@ -319,6 +322,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             load(mut s, f, mut c)
             s.rev += 1
         }
+        .Wear { theme, keep } => c.news.push(.Theme { theme: move theme, keep })
         .CloseText => s.reader = .None
         .Wrap => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { wraps: !r.wraps, ..r }) } }
         .Formatted => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { formatted: !r.formatted, ..r }) } }

@@ -58,6 +58,7 @@ fn toned() -> Vec<Look> {
 pub fn looks() -> Vec<Look> {
     let out = plain()
     for l in toned() { out.push(l.clone()) }
+    for l in shot_looks() { out.push(l.clone()) }
     out
 }
 

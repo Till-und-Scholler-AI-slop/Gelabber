@@ -117,7 +117,31 @@ pub fn Address.of(path: str) -> Address {
     }
     // The directory keeps its words itself, together with its filters.
     if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark, message } }
-    Address { place: place_of(way), side, mark, find, message }
+    let place = place_of(way)
+    if place is .Settings { of: .You, section } {
+        let (now, part) = settled(section, mark)
+        return Address { place: .Settings { of: .You, section: now }, side, mark: part, find, message }
+    }
+    Address { place, side, mark, find, message }
+}
+
+/// Sections of the settings that had another name. Mails and messages link to them.
+const RENAMED: [(str, str); 6] = [("profil", "profile"), ("profilkarte", "profile"), ("konto", "security"), ("blockiert", "blocked"), ("darstellung", "appearance"), ("benachrichtigungen", "notifications")]
+/// Parts of a section that stand elsewhere now: section and part, and where they are.
+const MOVED: [(str, str, str, str); 6] = [
+    ("appearance", "language", "language", "")
+    ("appearance", "color-scheme", "appearance", "scheme")
+    ("appearance", "view", "appearance", "size")
+    ("appearance", "messages", "chat", "")
+    ("audio", "diagnostics", "call-numbers", "")
+    ("privacy", "trusted-domains", "chat", "trusted")
+]
+
+priv fn settled(section: str, mark: str) -> (str, str) {
+    let here = section.clone()
+    for (old, now) in RENAMED { if old == section { here = now.clone() } }
+    for (at, part, now, there) in MOVED { if at == here && part == mark { return (now.clone(), there.clone()) } }
+    (here, mark.clone())
 }
 
 /// What stands before the first `at` in `s`, and after it.

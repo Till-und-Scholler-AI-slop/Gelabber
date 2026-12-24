@@ -48,11 +48,15 @@ fn State.fresh_id(s: State, c: app.base.Core) -> str {
     "own-$n"
 }
 
+/// Whether another own theme fits, and says so if not.
+fn State.has_room(s: State, mut c: app.base.Core) -> bool {
+    if s.doc().own.len() < model.THEMES_MOST { return true }
+    c.fault(c.t(lang.themes.TOO_MANY))
+    false
+}
+
 fn State.open(mut s: State, move t: model.Theme, was: Option<model.Theme>, mut c: app.base.Core) {
-    if was.is_none() && s.doc().own.len() >= model.THEMES_MOST {
-        c.fault(c.t(lang.themes.TOO_MANY))
-        return
-    }
+    if was.is_none() && !s.has_room(mut c) { return }
     s.trying = .None
     s.refused = .None
     s.edit = .Some(Edit.new(t, was))
@@ -87,6 +91,13 @@ fn State.craft(mut s: State, move m: Msg, mut c: app.base.Core) {
             let .Some(t) = s.theme(id) else { return }
             let name = theme_name(c, t)
             c.fx.push(.Keep { name: kit.theme_file_name(name), mime: "application/json", text: kit.theme_file(t, name) })
+        }
+        .Hand(id) => {
+            let .Some(t) = s.theme(id) else { return }
+            let name = theme_name(c, t)
+            // A name must not call anybody.
+            let words = lang.themes.handed(c.language, name.replace("@", "@\u{200b}"))
+            c.news.push(.Hand { name: kit.theme_file_name(name), mime: "application/json", text: kit.theme_file(t, name), words })
         }
         .Import { files } => {
             s.refused = .None

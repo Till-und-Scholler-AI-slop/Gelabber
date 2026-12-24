@@ -51,6 +51,7 @@ uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
     return 0;
 }
 void gab_desk_give_way(void) {}
+uint32_t gab_desk_german(void) { return 0; }
 
 // Runs a program without a shell and says how it ended, or -1 when it did not start.
 static int spawn(char *const argv[]) {

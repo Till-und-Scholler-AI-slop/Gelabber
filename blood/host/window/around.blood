@@ -186,6 +186,18 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             c.app.input(now, .Notices { may })
             .None
         }
+        .Wants { dark, strong, still } => {
+            c.desk.wants(mut c.app, now, dark, strong, still)
+            .None
+        }
+        .Accent { rgb } => {
+            c.app.input(now, .Own { theme: c.app.s.core.system_theme.clone(), accent: rgb })
+            .None
+        }
+        .Colours { theme } => {
+            c.app.input(now, .Own { theme: move theme, accent: c.app.s.core.system_accent })
+            .None
+        }
         .Notice { path } => {
             a.show()
             c.app.input(now, .Visit { path: move path })

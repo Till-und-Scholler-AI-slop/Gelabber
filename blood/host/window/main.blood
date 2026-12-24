@@ -99,7 +99,7 @@ fn setting(name: str) -> str needs { std.sys.Process } {
     if got is .Ok(out) { std.text.from_utf8_lossy(out.stdout.view_of()).trim() } else { "" }
 }
 
-fn begin(width: f32) -> app.base.Begin needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+fn begin(width: f32) -> app.base.Begin needs { host.outside.Native, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let mac = std.os.target() is .MacOs
     let language = system_language()
     let seed: i64 = 0
@@ -187,17 +187,24 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass 
     defer std.sync.Channel.release(move picks)
     let signs: std.sync.Channel<host.system.Sign> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move signs)
+    // Nothing is ever sent here: its end is the end of the program.
+    let over: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move over)
     let uid = host.outside.user()
     let who = host.outside.Who { uid, flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
     scope {
         let bus = fork { host.outside.keep_talking(asks, signs, wake, bells.news, who) }
+        let closet = host.system.Closet.of(who.home, std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "")
+        let colours = fork { host.outside.keep_looking(closet, signs, over, bells.news) }
         let dialogs = fork { host.outside.keep_choosing(picks, signs, bells.news, who) }
         defer {
             std.sync.Channel.close(asks)
             std.sync.Channel.close(picks)
+            std.sync.Channel.close(over)
             wake.ring()
             std.tasks.Task.join_ok(move bus)
             std.tasks.Task.join_ok(move dialogs)
+            std.tasks.Task.join_ok(move colours)
         }
         provide { host.outside.Linux(asks, picks, signs, wake, who) } { live(move l, bells, lock)? }
     }
@@ -330,10 +337,11 @@ fn hand_over(folder: str, start: host.system.Start) -> u8 needs { host.outside.N
     1
 }
 
-fn speaks_german() -> bool needs { std.sys.Env, std.sys.Process } { system_language().starts_with("de") }
+fn speaks_german() -> bool needs { host.outside.Native, std.sys.Env, std.sys.Process } { lang.spoken_by(system_language()) is .German }
 
-fn system_language() -> str needs { std.sys.Env, std.sys.Process } {
+fn system_language() -> str needs { host.outside.Native, std.sys.Env, std.sys.Process } {
     if std.os.target() is .MacOs { return setting("AppleLocale") }
+    if std.os.target() is .Windows { return if host.outside.german() { "de" } else { "en" } }
     linux_language(std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
 }
 

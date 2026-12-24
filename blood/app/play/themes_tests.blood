@@ -414,3 +414,78 @@ test "APP-166 the accent of a server colours the app while the person is there, 
     p.tell(.Went { path: "/s/${sofa.n}" })
     assert p.app.s.core.dress.colors == plain
 }
+
+/// The room #pläne, in which Mira sent this file.
+fn with_theme(f: model.File, body: str) -> Play {
+    let s = sample()
+    let id = s.fake.write(s.mira, s.plans, "Schau")
+    for m in mut s.fake.messages { if m.id == id { m.files = [f.clone()] } }
+    s.fake.bodies.insert("/api/files/${f.id.n}", body.clone())
+    let path = "/s/${s.sofa.n}/c/${s.plans.n}"
+    Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, ..begin_wide() })
+}
+
+test "APP-172 MSG-081 a theme goes into a conversation, where others look at it, try it on and keep it" {
+    let p = start(THEMES, 1280)
+    p.press("Mehr zu Catppuccin Latte")
+    p.press("Senden an …")
+    assert p.says("Teilen in …") && p.says("Catppuccin-Latte.gelabber-theme.json")
+    p.press("#pläne · Sofa")
+    let had = p.fake.messages.len()
+    p.press("Senden")
+    let m = p.fake.messages[p.fake.messages.len() - 1].clone()
+    assert p.fake.messages.len() == had + 1 && m.text == "Mein Theme „Catppuccin Latte“" && m.files.len() == 1
+    let latte = kit.presets()[0].clone()
+    for t in kit.presets() { if t.id == "catppuccin-latte" { latte = t.clone() } }
+    let text = kit.theme_file(latte, "Catppuccin Latte")
+
+    // The others get the first lines with the message, and fetch the rest.
+    let file = model.File { id: model.Id<model.File> { n: 81 }, name: "Latte.Gelabber-Theme.json", mime: "text/plain", size: text.len().to_i64(), head: "{\n  \"version\": 1," }
+    let q = with_theme(file, text)
+    assert q.app.screen.root.find(.Section, "Theme: Catppuccin Latte") != 0 && q.has("Herunterladen: Latte.Gelabber-Theme.json")
+    let worn = q.looks().active.clone()
+    q.press("Anprobieren")
+    assert q.says("Du probierst Catppuccin Latte an.") && q.looks().own.is_empty()
+    q.press("Zurück")
+    assert !q.says("Du probierst Catppuccin Latte an.") && q.looks().active == worn
+    q.press("Behalten")
+    assert q.looks().own.len() == 1 && q.looks().active == worn && q.looks().own[0].colors == latte.colors
+    q.press("Anprobieren")
+    q.press("Verwenden")
+    assert q.looks().own.len() == 2 && q.looks().active == q.looks().own[1].id
+}
+
+test "MSG-081 a file that only calls itself a theme, or is too large for one, stays a text file" {
+    let cases: [(i64, str); 2] = [(20_000, "{ kaputt"), (70_000, "{}")]
+    for (size, body) in cases {
+        let p = with_theme(model.File { id: model.Id<model.File> { n: 81 }, name: "x.gelabber-theme.json", mime: "text/plain", size, head: "{ kaputt" }, body)
+        assert p.has("Mehr Zeilen") && !p.has("Anprobieren") && !p.says(lang.files.NOT_READ.de)
+    }
+}
+
+test "APP-163 System wears the colours of the desktop itself, else its accent with light or dark" {
+    let p = start("/settings/appearance", 1280)
+    p.press("Wie das System")
+    assert p.looks().active == model.SYSTEM_THEME
+    let plain = p.app.s.core.dress.colors.clone()
+    // An Omarchy theme that the gallery has too looks as it does there.
+    let latte = model.Theme { id: "catppuccin-latte", name: "Catppuccin Latte", dark: true, colors: model.Theme.Colors { background: 0, panel: 0, surface: 0, rail: 0, text: 0xffffff, muted: 0xffffff, accent: 0xffffff, border: 0x333333 } }
+    p.tell(.Own { theme: .Some(latte.clone()), accent: .Some(0xcc3366) })
+    let gallery = kit.presets()[0].clone()
+    for t in kit.presets() { if t.id == "catppuccin-latte" { gallery = t.clone() } }
+    assert !p.app.s.core.dress.dark && p.app.s.core.dress.colors[kit.place(.Bg)] == gallery.colors.background
+    p.tell(.Own { theme: .Some(model.Theme { id: "kde", name: "KDE", ..latte.clone() }), accent: .None })
+    assert p.app.s.core.dress.dark && p.app.s.core.dress.colors[kit.place(.Bg)] == 0
+    // Without colours of its own it may still have an accent.
+    p.tell(.Own { theme: .None, accent: .Some(0xcc3366) })
+    assert p.app.s.core.dress.colors != plain && p.app.s.core.dress.colors[kit.place(.Bg)] == plain[kit.place(.Bg)]
+    p.tell(.Own { theme: .None, accent: .None })
+    assert p.app.s.core.dress.colors == plain
+    // A theme that somebody chose stays.
+    p.press("Themes")
+    p.press("Nord")
+    p.press("Verwenden")
+    let nord = p.app.s.core.dress.colors.clone()
+    p.tell(.Own { theme: .Some(latte.clone()), accent: .None })
+    assert p.app.s.core.dress.colors == nord
+}

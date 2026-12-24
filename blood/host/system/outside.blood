@@ -28,6 +28,12 @@ pub enum Sign {
     Notices { may: app.base.May }
     /// The person pressed the notice that leads there.
     Notice { path: str }
+    /// What the desktop asks of every program; what is missing it did not say now.
+    Wants { dark: Option<bool> = .None, strong: Option<bool> = .None, still: Option<bool> = .None }
+    /// The colour with which the desktop marks things, if it has one.
+    Accent { rgb: Option<u32> }
+    /// The colours of the desktop itself.
+    Colours { theme: Option<model.Theme> }
 }
 
 /// What a password store says.

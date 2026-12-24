@@ -34,6 +34,8 @@ enum Awaited {
     Start
     Light
     Service
+    /// A setting of the desktop. An older portal is asked once more in its own way.
+    Setting { space: str, key: str, old: bool }
     Notice { tag: str, path: str }
 }
 
@@ -57,6 +59,8 @@ struct Talk {
     held: Vec<str> = []
     count: i64 = 0
     urgent: bool = false
+    /// Which of the settings for less motion ask for it.
+    stills: [bool; 3] = [false, false, false]
     stands: Vec<Stands> = []
     /// The screen has to stay on: by a request to the portal, or by the number the desktop gave.
     lit: bool = false
@@ -100,8 +104,10 @@ fn Talk.begin(name: str, flatpak: bool) -> Talk {
     t.follow("type='signal',interface='$REQUEST'")
     t.follow("type='signal',interface='$SHORTCUTS'")
     t.follow("type='signal',interface='$NOTICES'")
+    t.follow("type='signal',interface='$SETTINGS',member='SettingChanged'")
     // Has to be the first word to the portal. Older ones do not know it, and in a sandbox it is known already.
     if !flatpak { let _ = t.say(host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.host.portal.Registry", "Register", [text(app_id(false)), host.dbus.options([])])) }
+    for (space, key) in LOOKED_AT { t.read(space, key, false) }
     t
 }
 
@@ -257,6 +263,7 @@ fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
             t.stands.retain { s => s.tag != tag }
             t.stands.push(Stands { tag: tag.clone(), id: id.to_u32(), path: path.clone() })
         }
+        .Setting { space, key, old } => if ok && m.body.len() == 1 { t.wants(space, key, m.body[0]) } else if !ok && !old { t.read(space, key, true) }
         .Folder { path } => if !ok { t.opens.push(std.path.parent(path) ?? "/") }
         // The answer itself comes with a signal; an error means that none will come.
         .Session | .Keys | .Start => if !ok && t.forget(what) {
@@ -276,7 +283,7 @@ fn Talk.signal(mut t: Talk, m: host.dbus.Message) {
     if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(WATCHER.clone()) {
         // The panel started, or it is gone.
         if m.body[2].str() == .Some("") { t.signs.push(.TrayGone) } else if !t.panel.items.is_empty() { t.enter() }
-    } else if m.interface == NOTICES && m.body.len() == 2 {
+    } else if m.interface == SETTINGS && m.member == "SettingChanged" && m.body.len() == 3 { t.wants(m.body[0].str() ?? "", m.body[1].str() ?? "", m.body[2]) } else if m.interface == NOTICES && m.body.len() == 2 {
         let id = m.body[0].number() ?? 0
         for s in t.stands { if s.id.to_i64() == id && m.member == "ActionInvoked" { t.signs.push(.Notice { path: s.path.clone() }) } }
         if m.member == "NotificationClosed" { t.stands.retain { s => s.id.to_i64() != id } }

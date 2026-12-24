@@ -33,9 +33,13 @@ fn loaded(mut s: State, tag: str, status: i64, body: str, mut c: app.base.Core) 
     let key = std.num.parse_u64(tag[LOADED.len()..tag.len()]) ?? 0
     let _ = s.loading.remove(key)
     if status != 200 {
-        let _ = s.unfolded.remove(key)
-        if s.reader is .Some(r) && key_of(r.file) == key { s.reader = .None }
-        c.say(c.t(lang.files.NOT_READ))
+        let asked = s.unfolded.remove(key)
+        if s.reader is .Some(r) && key_of(r.file) == key {
+            s.reader = .None
+            asked = true
+        }
+        // The card of a theme asks by itself, and stays a text file without the answer.
+        if asked { c.say(c.t(lang.files.NOT_READ)) }
     } else { s.texts.insert(key, body.replace("\r\n", "\n")) }
     s.rev += 1
 }

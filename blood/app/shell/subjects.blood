@@ -181,7 +181,7 @@ pub fn update(mut s: State, move m: Msg) {
         .FinderTake(i) => s.open_hit(i)
         .OpenKeys => s.core.go(.Settings { of: .You, section: "keys" })
         // In a call it is the sound that somebody wants to change in a hurry.
-        .OpenSettings => if s.core.calls.place().is_some() { s.core.go(.Settings { of: .You, section: "audio" }) } else { s.core.open_settings() }
+        .OpenSettings => s.core.open_settings()
         .OpenCall => { if s.core.calls.place() is .Some(room) { s.core.open_room(room) } }
         .Fold => s.core.fold()
         .NextRoom(by) => s.next_room(by)

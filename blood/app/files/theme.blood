@@ -1,0 +1,44 @@
+/// The file of a theme shows how the theme looks.
+namespace app.files
+
+fn may_be_theme(f: model.File) -> bool { is_text(f) && f.size <= kit.THEME_FILE_MOST.to_i64() && std.text.lower(f.name).ends_with(kit.THEME_ENDING) }
+
+/// The theme in the file, once all of its text is here.
+fn theme_of(s: State, f: model.File) -> Option<model.Theme> {
+    if !may_be_theme(f) { return .None }
+    let text = if goes_on(f) { s.texts.lookup(key_of(f)) ?? return .None } else { f.head.clone() }
+    (try kit.theme_in(text)).ok()
+}
+
+/// A message has only the first lines of a file, so the rest of a theme is fetched when its room is open.
+/// To be called once the messages stand in the history.
+pub fn fetch_themes(mut s: State, mut c: app.base.Core) {
+    let .Some(room) = c.room else { return }
+    let want: Vec<model.File> = []
+    if c.histories.get_view(room) is .Some(h) {
+        for r in h.rows { for f in r.message.files { if may_be_theme(f) && goes_on(f) && !s.themes.contains(key_of(f)) { want.push(f.clone()) } } }
+    }
+    for f in want {
+        let _ = s.themes.insert(key_of(f))
+        load(mut s, f, mut c)
+    }
+}
+
+fn theme_card(c: app.base.Core, f: model.File, t: model.Theme, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Section, look: "files-theme", key: key_of(f), label: "Theme: ${t.name}" })
+    kit.theme_shot(t, mut b)
+    b.el(.Row, "files-theme-end") { mut b =>
+        b.el(.Col, "grow") { mut b =>
+            b.words(.Para, "files-name", t.name)
+            b.words(.Para, "files-size", "Theme, ${c.t(if t.dark { lang.themes.DARK } else { lang.themes.LIGHT })}")
+        }
+        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        kit.icon(mut b, "download", 16)
+        b.leave()
+    }
+    b.el(.Row, "files-theme-end") { mut b =>
+        kit.button(mut b, kit.Button { label: c.t(lang.themes.TRY), small: true }, Msg.Wear { theme: t.clone(), keep: false })
+        kit.button(mut b, kit.Button { label: c.t(lang.themes.KEEP), tone: .Bare, small: true }, Msg.Wear { theme: t.clone(), keep: true })
+    }
+    b.leave()
+}
