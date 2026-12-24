@@ -32,16 +32,47 @@ async function plugged(ask) {
   return { list, named: list.every((d) => d.name), speakers: 'setSinkId' in AudioContext.prototype }
 }
 
+/** What holds until the engine says something else. A client that takes the call over hears it again. */
+function standing() {
+  const now = new Map()
+  const put = (key, what) => { now.delete(key); now.set(key, what) }
+  const drop = begins => { for (const key of now.keys()) if (begins.some(b => key.startsWith(b))) now.delete(key) }
+  // These hold as they were said last.
+  const plain = new Set(['Rights', 'Cleaning', 'Coded', 'Unheard', 'LiveSilent', 'Blocked', 'Standing', 'Limits', 'Refused', 'Cameras', 'Ended'])
+  return {
+    clear: () => now.clear(),
+    all: () => [...now.values()],
+    note(what) {
+      const name = typeof what === 'string' ? what : Object.keys(what)[0], { seat, person, on, source, what: part } = what[name] ?? {}
+      if (name === 'Joined') { drop(['Broken']); now.set(name, what) }
+      // Nobody is heard any more.
+      else if (name === 'Broken') { drop(['Speaks ']); put(name, what) }
+      else if (name === 'Changed') { drop([`Speaks ${person.seat} `]); put(`Person ${person.seat} `, what) }
+      else if (name === 'Gone') drop([`Person ${seat} `, `Speaks ${seat} `, `Seen ${seat} `])
+      else if (name === 'Speaks') { drop([`Speaks ${seat} `]); if (on) put(`Speaks ${seat} `, what) }
+      else if (name === 'Seen') { drop([`Seen ${seat} ${source}`]); if (on) put(`Seen ${seat} ${source}`, what) }
+      else if (name === 'Trouble') put(`Trouble ${part}`, what)
+      else if (name === 'Works') drop([`Trouble ${part}`])
+      else if (plain.has(name)) put(name, what)
+    },
+  }
+}
+
 /** `tell` takes what the client should hear. */
 export function calls(tell) {
+  const stands = standing()
+  // Whether a call is on its way, while its engine loads.
+  let comes = false
   // `turn` counts the calls, so that nothing is heard of an old one.
   let call = null, turn = 0, wants = {}, setup = null, gauges = false
   // The engine without a call, for a test or a sound of the program.
   let lone = null, test = false
-  const seen = pictures(what => tell({ Call: { 0: what } }), synthetic)
+  // Also while no client is there to hear it.
+  const heard = what => { stands.note(what); tell({ Call: { 0: what } }) }
+  const seen = pictures(heard, synthetic)
   const PARTS = { microphone: 'Microphone', sound: 'Sound', encoder: 'Pictures', decoder: 'Pictures' }
   // A word without fields travels as its name alone.
-  const say = (name, fields) => tell({ Call: { 0: fields ? { [name]: fields } : name } })
+  const say = (name, fields) => heard(fields ? { [name]: fields } : name)
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
     Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
@@ -67,9 +98,12 @@ export function calls(tell) {
     const old = call
     turn++
     call = null
+    comes = false
+    stands.clear()
+    // Before anything is waited for: by then the pictures may belong to the next call.
+    seen.join(null)
     // Its last sound ends first.
     if (old?.chimes) await within(new Promise((r) => { old.quiet = r }), 2000, '').catch(() => {})
-    seen.join(null)
     await old?.leave()
   }
 
@@ -106,6 +140,7 @@ export function calls(tell) {
       leave()
       addEventListener('beforeunload', guard)
       const mine = turn
+      comes = true
       wants = { muted, deafened }
       setup = how
       let fresh
@@ -128,11 +163,20 @@ export function calls(tell) {
         call.gauge(gauges)
         if (!synthetic) call.openSound(devices(setup))
       } catch (e) {
+        if (mine === turn) comes = false
         hear('Trouble', { what: 'engine', how: e.how, why: e.message })
         hear('Ended', { why: 'Lost' })
       }
     },
     Renew({ join }) { call?.renew(join) },
+    Resume() {
+      gauges = false
+      call?.gauge(false)
+      // The key may have come up while nobody listened.
+      call?.talk(false)
+      for (const what of stands.all()) tell({ Call: { 0: what } })
+      seen.resume()
+    },
     Leave: leave,
     Set(now) { wants = now; call?.set(now) },
     async Tune({ setup: how, reopen }) {
@@ -183,5 +227,5 @@ export function calls(tell) {
   /** `runs` says whether somebody would lose a call with this page. */
   // What cannot be loaded now is loaded, or missed, when somebody joins.
   const prepare = () => engine().then(e => e.prepare?.()).catch(() => {})
-  return { order, unguard, prepare, look: seen.look, runs: () => !!call }
+  return { order, unguard, prepare, look: seen.look, runs: () => !!call || comes }
 }

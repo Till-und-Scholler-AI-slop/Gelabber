@@ -63,6 +63,7 @@ pub const REFUSED: lang.Text = lang.Text { de: "Der Server hat abgelehnt", en: "
 pub const JOINED: lang.Text = lang.Text { de: "Verbunden", en: "Connected" }
 pub const LOST: lang.Text = lang.Text { de: "Verbindung unterbrochen", en: "Connection lost" }
 pub const SLEPT: lang.Text = lang.Text { de: "Das Programm stand still und ist wieder da", en: "The program stood still and is back" }
+pub const RESUMED: lang.Text = lang.Text { de: "Die Oberfläche hatte einen Fehler, der Anruf lief weiter", en: "The interface ran into an error, the call kept going" }
 pub const UNHEARD: lang.Text = lang.Text { de: "Das Mikrofon liefert kein Signal", en: "The microphone gives no signal" }
 pub const HEARD_AGAIN: lang.Text = lang.Text { de: "Das Mikrofon liefert wieder ein Signal", en: "The microphone gives a signal again" }
 

@@ -105,8 +105,11 @@ fn broken(s: State, mut b: view.Build<Msg>) {
     notices(s, mut b)
     b.el(.Col, "state") { mut b =>
         b.words(.Alert, "state-title", c.t(lang.shell.BROKEN))
-        b.words(.Para, "state-text", c.t(lang.shell.BROKEN_TEXT))
-        kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), tone: .Main }, Msg.Reload)
+        b.words(.Para, "state-text", c.t(if c.calls.place().is_some() { lang.shell.BROKEN_IN_CALL } else { lang.shell.BROKEN_TEXT }))
+        // Nobody shall have to leave a call to see its page again.
+        let calls = c.calls.place().is_some()
+        if calls { kit.button(mut b, kit.Button { label: c.t(lang.RETRY), tone: .Main }, Msg.Mended) }
+        kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), tone: if calls { .Quiet } else { .Main } }, Msg.Reload)
     }
 }
 
