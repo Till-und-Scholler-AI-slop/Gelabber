@@ -32,6 +32,10 @@ priv struct View {
     /// The highest frame it did not get of each size. An older key frame is of no use.
     skipped_small: Option<u32> = .None
     skipped_large: Option<u32> = .None
+    keep: media.wire.Keep = .AsSent
+    /// How often it kept its size on a line that was behind, and when that was last.
+    stays: u64 = 0
+    stayed_at: u64 = 0
 }
 
 /// How a member's line copes with the pictures sent to it.
@@ -51,6 +55,9 @@ priv const RETRY_FIRST: u64 = 4 * SECOND
 priv const RETRY_DOUBLINGS: u64 = 4
 /// A larger size that was carried for this long did not fail when it has to go later.
 priv const PROVEN: u64 = 15 * SECOND
+
+/// A picture that should stay sharp leaves pictures out this often, each time for longer, before it gets smaller.
+priv const STAYS_MOST: u64 = 8
 
 fn View.skip(mut v: View, slot: media.wire.Slot, seq: u32) {
     if slot.is_small() {
@@ -105,8 +112,13 @@ fn Rooms.share(mut r: Rooms, i: u64, source: media.wire.Source, offer: Option<me
     if r.offer(i, source) == offer { return }
     if source is .Camera { r.members[i].camera = offer } else { r.members[i].live = offer }
     if offer is .None {
+        if source is .Live { r.members[i].limited = .None }
         let w = Watched { seat: r.members[i].seat, source }
-        for m in r.everybody(i) { if r.members[m].views.remove(w) is .Some(_) { r.eased(m, now_ns) } }
+        for m in r.everybody(i) {
+            if r.members[m].views.remove(w) is .None { continue }
+            r.eased(m, now_ns)
+            r.tell_watch(m, source, mut out)
+        }
     }
     r.changed(i, mut out)
     r.tell_sizes(i, source, mut out)
@@ -118,6 +130,7 @@ fn Rooms.want(mut r: Rooms, i: u64, w: Watched, size: media.wire.Size, now_ns: u
     if owner == i || r.offer(owner, w.source) is .None { return }
     let v = r.members[i].views.lookup(w) ?? r.fresh(owner, w.source, .Off, .Large)
     if v.want == size { return }
+    let begins = v.want is .Off
     v.want = size
     if size is .Off {
         r.drop_unfinished(i, w.seat, v.given, mut out)
@@ -126,8 +139,14 @@ fn Rooms.want(mut r: Rooms, i: u64, w: Watched, size: media.wire.Size, now_ns: u
     } else {
         r.members[i].views.insert(w, v)
     }
+    if begins || size is .Off { r.tell_watch(i, w.source, mut out) }
     r.tell_sizes(owner, w.source, mut out)
     if r.aim(v, owner, w.source, now_ns) is .Some(slot) && v.given != .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
+}
+
+/// Tells the room whose Lives member `i` watches now. Who looks at a camera is nobody's business.
+fn Rooms.tell_watch(mut r: Rooms, i: u64, source: media.wire.Source, mut out: Vec<Out>) {
+    if source is .Live { r.tell_others(i, .Person(r.person(i)), mut out) }
 }
 
 fn Rooms.drop_unfinished(r: Rooms, i: u64, seat: u16, slot: Option<media.wire.Slot>, mut out: Vec<Out>) {
@@ -197,7 +216,7 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
             if is_key { v.key = h.seq }
             v.last = std.num.max(v.last, h.seq)
             to.push(at)
-        } else if r.aim(v, i, source, now_ns) == .Some(slot) && is_key && !v.is_past(slot, h.seq) {
+        } else if r.aim(v, i, source, now_ns) == .Some(slot) && is_key && !v.is_past(slot, h.seq) && !r.members[m].asks_at.contains(w) {
             r.drop_unfinished(m, h.track.seat, v.given, mut out)
             if v.given is .Some(old) { v.skip(old, v.last) }
             v.given = .Some(slot)
@@ -208,7 +227,7 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
         } else {
             v.skip(slot, h.seq)
             r.left_out += 1
-            if r.aim(v, i, source, now_ns) == .Some(slot) { need_key = true }
+            if r.aim(v, i, source, now_ns) == .Some(slot) && !r.members[m].asks_at.contains(w) { need_key = true }
         }
         r.members[m].views.insert(w, v)
     }
@@ -273,12 +292,28 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     let .Some(w) = worst else { return }
     let v = r.members[i].views.lookup(w) ?? return
     let .Some(was) = v.given else { return }
-    v.most = if v.most is .Large && !was.is_small() { .Small } else { .Off }
+    if now_ns > v.stayed_at + PROVEN { v.stays = 0 }
+    let sharp = match v.keep { .Sharp => true, .Smooth => false, .AsSent => r.find(i, w.seat) is .Some(o) && r.offer(o, w.source) is .Some(x) && x.sharp }
+    let stays = sharp && w.source is .Live && v.most is .Large && !was.is_small() && v.stays < STAYS_MOST
+    if stays {
+        v.stays += 1
+        v.stayed_at = now_ns
+    } else {
+        v.stays = 0
+        v.most = if v.most is .Large && !was.is_small() { .Small } else { .Off }
+    }
     v.given = .None
     // Whatever was sent of it may be dropped now, so only a later key frame helps.
     v.skip(was, v.last)
     r.members[i].views.insert(w, v)
     r.drop_unfinished(i, w.seat, .Some(was), mut out)
+    if stays {
+        // The size is the same, so the next picture is a whole one, once the line has had time to empty.
+        s.calm_until = now_ns + CALM * v.stays
+        r.members[i].strain = s
+        r.members[i].asks_at.insert(w, s.calm_until)
+        return
+    }
     if s.raised_at is .Some(t) {
         let held = now_ns > t + PROVEN
         if !held { r.tries_failed += 1 }
@@ -297,6 +332,11 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
 /// Gives one view the next larger size again when it is time to try, the smallest first.
 fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     r.relieve(i, now_ns, mut out)
+    for w in r.members[i].asks_at.keys() {
+        if now_ns < (r.members[i].asks_at.lookup(w) ?? 0) { continue }
+        let _ = r.members[i].asks_at.remove(w)
+        if r.members[i].views.contains(w) && r.find(i, w.seat) is .Some(owner) { r.ask_key(owner, w.source.slot(false), now_ns, mut out) }
+    }
     if !r.limits.tries_again { return }
     if now_ns < r.members[i].strain.retry_at || r.members[i].strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
     let next: Option<Watched> = .None

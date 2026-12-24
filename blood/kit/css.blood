@@ -132,8 +132,9 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     }
     if s.strong { out.push("font-weight:600;") }
     if s.center { out.push("text-align:center;") }
-    // `--tile` is the width of the tile. The factor makes one point too few hide everything.
-    if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((var(--tile,0px) - ${px(s.roomy - 1)})*999);") }
+    if s.gauge { out.push("container-type:inline-size;") }
+    // The factor makes one point too few hide everything.
+    if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((100cqw - ${px(s.roomy - 1)})*999);") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
     if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
     match s.pin {
@@ -145,9 +146,13 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
         .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")
     }
+    if s.inset != (Pad {}) { out.push("margin:${px(s.inset.t)} ${px(s.inset.r)} ${px(s.inset.b)} ${px(s.inset.l)};") }
+    if s.pin is .Bottom && s.inset != (Pad {}) { out.push("margin-inline:auto;") }
+    if s.rests { out.push("transition:opacity .18s;") }
     out.push("}\n")
     if s.tiles { out.push(".$name>*{width:var(--tile,240px);aspect-ratio:16/9;flex:none;}\n") }
     if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }
+    if s.rests { out.push("[data-rests] .$name:not(:hover,:has(:focus-visible,[aria-expanded=true])){opacity:0;pointer-events:none}\n") }
     if s.hover != (Paint {}) {
         out.push("@media(hover:hover){")
         state(name, ":hover:not(:disabled,[aria-disabled])", s.hover, s, mut out)

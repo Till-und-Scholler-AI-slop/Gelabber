@@ -13,6 +13,17 @@ pub enum Lane { Main, Sound }
 @derive(Copy, Eq, Show, std.Json)
 pub enum Size { Off, Small, Large }
 
+/// What a viewer gives up first when the line is weak.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Keep {
+    /// Whatever the sender chose for this Live.
+    AsSent
+    /// Every line stays readable, and pictures are left out.
+    Sharp
+    /// It goes on moving, with fewer lines.
+    Smooth
+}
+
 /// A picture somebody offers. The small one has the same shape.
 @derive(Copy, Eq, Show, std.Json)
 pub struct Offer {
@@ -20,6 +31,8 @@ pub struct Offer {
     pub height: u32
     /// A Live can bring the sound of what it shows.
     pub sound: bool = false
+    /// Text should stay readable, even if it moves less.
+    pub sharp: bool = false
 }
 
 @derive(Eq, Show, std.Json)
@@ -31,6 +44,10 @@ pub enum ToServer {
     Share { source: Source, offer: Option<Offer> }
     /// The size a viewer needs for the tile it shows.
     Want { seat: u16, source: Source, size: Size }
+    /// How the Live of `seat` should be on a weak line. Said after `Want`, and forgotten with it.
+    Prefer { seat: u16, keep: Keep }
+    /// What keeps the own Live from being as good as it was meant, without any number.
+    Limited { by: Option<model.Call.Limit> }
     /// What this device can show.
     Shows { codecs: Vec<Codec> }
     /// How much of the voice of `seat` got lost on the whole way, in thousandths.
@@ -55,6 +72,10 @@ pub struct Person {
     pub live: Option<Offer> = .None
     /// Empty until its client has said it.
     pub shows: Vec<Codec> = []
+    /// The seats whose Live it watches.
+    pub watches: Vec<u16> = []
+    /// What holds its Live back.
+    pub limited: Option<model.Call.Limit> = .None
 }
 
 @derive(Eq, Show, std.Json)

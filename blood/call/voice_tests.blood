@@ -341,6 +341,33 @@ test "VOX-167 lost packets come back from the next one, a pause costs nothing, a
     }
 }
 
+test "VOX-101 a Live whose program gives no sound for five seconds says so once, and again when it plays" {
+    provide { opus.Native } {
+        let e = on_air(SCREEN)?
+        defer e.close()
+        assert e.silence_told(0, 4_900) == []
+        assert e.silence_told(4_900, 9_000) == [true]
+        let _ = e.live_sound(Vec.filled(2 * dsp.BLOCK, 0.1f32), 9_000 * SMS)?
+        assert e.silence_told(9_000, 13_000) == [false]
+        // Zeroes are no sound, and a Live without sound is not silent.
+        e.live_sound(Vec.filled(2 * dsp.BLOCK, 0.0f32), 13_000 * SMS)?
+        assert e.silence_told(13_000, 15_000) == [true]
+        e.share(.Live, .Some(media.wire.Offer { sound: false, ..SCREEN }), 30)
+        assert e.silence_told(15_000, 30_000) == [false]
+    }
+}
+
+fn Engine.silence_told(mut e: Engine, from_ms: i64, to_ms: i64) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let now = from_ms
+    while now <= to_ms {
+        e.watch_live_sound(now * SMS)
+        now += 100
+    }
+    for d in move e.take() { if move d is .Tell(.LiveSilent { on }) { out.push(on) } }
+    out
+}
+
 /// Raw samples on a 16-bit scale.
 fn recorded(path: str) -> Vec<f32> needs { std.sys.Fs } fails { std.sys.IoError } {
     let raw = std.sys.Fs.read(path)?

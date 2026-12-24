@@ -57,6 +57,8 @@ priv struct Member {
     deafened: bool = false
     camera: Option<media.wire.Offer> = .None
     live: Option<media.wire.Offer> = .None
+    /// What it says about its Live.
+    limited: Option<model.Call.Limit> = .None
     shows: Vec<media.wire.Codec> = []
     speaks: bool = false
     loud_at: u64 = 0
@@ -66,6 +68,8 @@ priv struct Member {
     /// What it watches, and how well its line carries that.
     views: Map<Watched, View> = Map.new()
     strain: Strain = Strain {}
+    /// When to ask for a whole picture again, for those that keep their size.
+    asks_at: Map<Watched, u64> = Map.new()
     /// About the pictures it sends.
     seen: Map<media.wire.Slot, Latest> = Map.new()
     asked: Map<media.wire.Slot, u64> = Map.new()
@@ -230,6 +234,18 @@ fn Rooms.heard(mut r: Rooms, line: Line, m: media.wire.ToServer, now_ns: u64, mu
             r.changed(i, mut out)
         }
         .Want { seat, source, size } => r.want(i, Watched { seat, source }, size, now_ns, mut out)
+        .Prefer { seat, keep } => {
+            let w = Watched { seat, source: .Live }
+            let .Some(v) = r.members[i].views.lookup(w) else { return }
+            v.keep = keep
+            v.stays = 0
+            r.members[i].views.insert(w, v)
+        }
+        .Limited { by } => {
+            if r.members[i].live is .None || r.members[i].limited == by { return }
+            r.members[i].limited = by
+            r.tell_others(i, .Person(r.person(i)), mut out)
+        }
         .Missing { seat, permille } => if r.find(i, seat) is .Some(s) {
             r.members[s].voice.missing.insert(r.members[i].seat, std.num.min(permille, 1000))
         }
@@ -359,6 +375,8 @@ fn Rooms.person(r: Rooms, i: u64) -> media.wire.Person {
     media.wire.Person {
         seat: r.members[i].seat, user: r.members[i].who.user, muted: r.members[i].muted, deafened: r.members[i].deafened
         speaks: r.members[i].speaks, camera: r.members[i].camera, live: r.members[i].live, shows: r.members[i].shows.clone()
+        watches: [w.seat for w in r.members[i].views.keys() if w.source is .Live]
+        limited: r.members[i].limited
     }
 }
 

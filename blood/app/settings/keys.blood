@@ -77,6 +77,16 @@ fn fixed(c: app.base.Core) -> Vec<(lang.Text, Vec<Fixed>)> {
             Fixed { key: app.base.Key { key: "+" }, what: lang.whiteboard.IN }
             Fixed { key: app.base.Key { key: "-" }, what: lang.whiteboard.OUT }
         ])
+        (lang.pictures.PICTURES, [
+            Fixed { key: app.base.Key { key: "K" }, what: lang.watching.CINEMA }
+            Fixed { key: app.base.Key { key: "M" }, what: lang.watching.MIC_THERE }
+            Fixed { key: app.base.Key { key: " " }, what: lang.watching.MIC_THERE }
+            Fixed { key: app.base.Key { key: "Escape" }, what: lang.watching.LEAVE }
+            Fixed { key: app.base.Key { key: "+" }, what: lang.watching.LARGER }
+            Fixed { key: app.base.Key { key: "-" }, what: lang.watching.SMALLER }
+            Fixed { key: app.base.Key { key: "0" }, what: lang.watching.ENTIRE }
+            Fixed { key: app.base.Key { key: "ArrowLeft" }, what: lang.watching.MOVE }
+        ])
         (lang.shell.LISTS, [
             Fixed { key: app.base.Key { key: "ArrowUp" }, what: lang.shell.ROW_UP }
             Fixed { key: app.base.Key { key: "ArrowDown" }, what: lang.shell.ROW_DOWN }

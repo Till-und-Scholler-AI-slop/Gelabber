@@ -29,7 +29,7 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, ZOOM = 25, PAN = 26, CORNER = 27, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536
 
@@ -192,7 +192,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     const tip = el._tip, had = el._typing
     let inks
     if (el._tinted) el.style.background = el.style.color = ''
-    el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = undefined
+    el._tip = el._drag = el._takes = el._range = el._typing = el._tinted = el._zoom = undefined
     for (let n = u8(); n; n--) switch (u8()) {
       case 0: el._tip = [str(), str()]; break
       case 1: ranged(el, [i32(), i32(), i32(), i32(), i32()]); break
@@ -208,6 +208,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         break
       }
       case 7: el._caret = [i32(), i32()]; break
+      case 14: el._zoom = [i32(), i32(), i32()]; break
       case 8: inks = Array.from({ length: i32() }, () => [i32(), i32()]); break
       case 9: wave(el, str()); break
       case 10: sound.film(el, i32(), !!u8()); break
@@ -228,7 +229,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     }
     if (had !== el._typing) type(el)
     attr(el, 'data-drag', el._drag)
+    if (el._kind === STREAM) zoomed(el)
     if (el._kind === AREA) colour(el, inks)
+  }
+
+  // The enlarged picture stands so that the middle of the visible part is the middle of the box.
+  function zoomed(el) {
+    const [percent, x, y] = el._zoom ?? [100, 5000, 5000]
+    attr(el, 'data-zoom', percent > 100, String(percent))
+    for (const [name, v] of [['--zoom', percent / 100], ['--zoom-x', `${(5000 - x) * percent / 10000}%`], ['--zoom-y', `${(5000 - y) * percent / 10000}%`]]) percent > 100 ? el.style.setProperty(name, v) : el.style.removeProperty(name)
   }
 
   // A text area draws all its text alike, so a copy of the text in colour lies behind it. Nothing in
@@ -345,7 +354,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
           if (s === 'email' || s === 'nickname') { el.autocapitalize = 'none'; el.spellcheck = false }
           break
         }
-        case 13: el._on = u32(); el.style.touchAction = el._on >> SWIPE_LEFT & 3 ? 'pan-y pinch-zoom' : ''; break
+        case 13: el._on = u32(); el.style.touchAction = el._on >> SWIPE_LEFT & 3 ? 'pan-y pinch-zoom' : ''; attr(el, 'data-zooms', el._on >> ZOOM & 1); attr(el, 'data-corner', el._on >> CORNER & 1); break
         case 14: size(el, u32(), u32()); break
         case 15: more(el, u8, i32, u32, str); break
         default: throw Error(`unknown patch operation ${op}`)
@@ -567,6 +576,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     theCall.look(root.querySelectorAll('[data-stream]'))
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
     refocus(was)
+    theHands.look()
     const fx = JSON.parse(text.decode(take((p, size) => x.app_effects(handle, p, size))))
     told ||= fx.length > 0
     for (const f of fx) { const [name] = typeof f === 'string' ? [f] : Object.keys(f); effects[name](f[name] ?? {}) }
@@ -588,6 +598,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
 
   // ---- effects -----------------------------------------------------------------------------
   let socket = null
+  let whole = false // the client wants the whole screen
+  // The screen stays on while `bright`, by a lock that the browser may refuse, as on a battery that runs low.
+  let bright = false, lamp = null
+  async function light() {
+    const mine = await navigator.wakeLock?.request('screen').catch(() => null)
+    if (!mine) return
+    if (bright && (!lamp || lamp.released)) lamp = mine; else mine.release().catch(() => {})
+  }
   const timers = new Map(), files = new Map(), sending = new Map()
   const asks = { dark: matchMedia('(prefers-color-scheme: dark)'), strong: matchMedia('(prefers-contrast: more)'), still: matchMedia('(prefers-reduced-motion: reduce)'), coarse: matchMedia('(pointer: coarse)') }
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
@@ -698,6 +716,16 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
     Look({ dress, language }) { wear(dress, language) },
+    Light({ on }) {
+      bright = on
+      if (on) light(); else { lamp?.release().catch(() => {}); lamp = null }
+    },
+    Whole({ on }) {
+      whole = on
+      // A browser that refuses leaves the picture over the page, which is as large as it gets there.
+      if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {})
+      else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    },
     async Undrawn({ tag, emoji }) { const none = await undrawn(emoji, !begin.saved); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
@@ -932,7 +960,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   /** The app's own shortcuts come first. It answers whether it used the key. In a dialog without a field
    * every key may be one: the large view of a picture has some. */
   function shortcut(e, any) {
-    if (!any && (!(e.ctrlKey || e.metaKey || e.altKey || e.key.length > 1) || /^(Control|Shift|Alt|Meta|Tab|Enter|Arrow.*)$/.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey))) return false
+    if (!any && !(e.ctrlKey || e.metaKey || e.altKey)) {
+      const el = e.target
+      if (/^(Control|Shift|Alt|Meta|Tab|Enter)$/.test(e.key)) return false
+      // A key alone belongs to what has the focus: a field, a message, a list, a button that Space presses.
+      if (e.key.length === 1 && (writes(el) || el.closest?.('article') || e.key === ' ' && el.closest?.('button,a,input'))) return false
+      if (e.key.startsWith('Arrow') && (!root.querySelector('[data-zoom]') || el.closest?.('input,textarea,nav,[role=separator]'))) return false
+    }
     // With Alt a Mac types other letters, so the key itself counts there.
     // A German one has Y where others have Z, and only what it writes tells.
     const key = e.metaKey && e.altKey && /^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.key === '\u00a5' ? 'y' : e.code[3].toLowerCase() : e.key.length === 1 ? e.key.toLowerCase() : e.key
@@ -1090,6 +1124,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))
   addEventListener('focus', sight)
+  // The person or the browser took the screen back.
+  // The browser takes the lock away with the page.
+  document.addEventListener('visibilitychange', () => { if (bright && !document.hidden) light() })
+  document.addEventListener('fullscreenchange', () => { if (whole && !document.fullscreenElement) { whole = false; tell({ Whole: { on: false } }) } })
   addEventListener('blur', sight)
   document.addEventListener('visibilitychange', () => { sight(); if (!document.hidden) tell({ Network: { up: navigator.onLine } }) })
 
@@ -1122,10 +1160,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     scans: scans(),
     dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
     screens: !!navigator.mediaDevices?.getDisplayMedia,
+    fills: !!document.fullscreenEnabled,
     may: theNotices.may(),
     ...begin,
   }))
-  hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
+  const theHands = hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)
   if (!handle) throw Error('the client did not start')
   turn(() => 2)

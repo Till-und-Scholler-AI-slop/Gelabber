@@ -353,6 +353,7 @@ priv fn Desk.move_pictures(mut d: Desk, mut e: call.Engine, i: u64, now_us: i64)
         }
         d.rest = d.rest.slice(at, d.rest.len())
     }
+    if source is .Live { e.watch_live_sound(now_us) }
     match (try media.host.Devices.capture_next(id, 0)) {
         .Err(t) => d.lost.push((source, t))
         .Ok(next) => if next is .Some(p) {
@@ -388,7 +389,7 @@ priv fn Desk.collect_coded(mut d: Desk, mut e: call.Engine, now_us: i64) needs {
         while true {
             match (try media.host.Devices.encoder_next(d.coders[i].id, mut d.bytes, 0)) {
                 // Without a byte: the encoder left the picture out to keep the bitrate.
-                .Ok(.Some(p)) => if p.len > 0 { e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us) }
+                .Ok(.Some(p)) => if p.len > 0 { e.picture(d.coders[i].slot, d.coders[i].coding.coder.codec, p.key, p.pts_us, d.bytes.view_of()[0..p.len], now_us) } else { e.left_out(d.coders[i].slot) }
                 .Ok(.None) => break
                 .Err(t) => {
                     d.encoder_fails(i, t, mut e)
