@@ -96,6 +96,21 @@ test "an upload that breaks off leaves nothing, and a too large one is refused a
             }
             for _ in 0..5 { e.turn(5)? }
             assert std.sys.Fs.list("/data/files")?.is_empty()
+            // One that never ends, but always sends a little more, is over with the hour in which it counts.
+            if true {
+                let slow = edge.client.Wire.connect(PORT)?
+                defer slow.close()
+                slow.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 1000\r\n\r\n"))
+                for i in 0..160 {
+                    slow.talk.write(std.bytes.of_str("a"))
+                    slow.pump()
+                    e.turn(5)?
+                    std.sim.Env.advance(std.time.nanos(25_000_000_000))
+                    e.turn(5)?
+                    if i == 120 { assert std.sys.Fs.list("/data/files")?.len() == 1 }
+                }
+                assert std.sys.Fs.list("/data/files")?.is_empty()
+            }
             let big = edge.client.Wire.connect(PORT)?
             defer big.close()
             big.talk.write(std.bytes.of_str("POST /api/files?name=x HTTP/1.1\r\nHost: test\r\nCookie: sid=$token\r\nContent-Length: 26214401\r\n\r\n"))
@@ -305,6 +320,35 @@ priv layer FullPipe: std.sys.Net needs { std.sys.Net, Stuck } {
         std.sys.Net.send_from(fd, tx, from)?
     }
     ..
+}
+
+test "a client that sends pings and never reads is cut off before their answers fill the memory" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { std.sim.SimNet, StuckFd, FullPipe, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, Callers.Local, sql.sqlite.Memory } {
+            let e = open(Options { behind_most: 50_000, ..options() })?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            w.talk.upgrade(token, "")
+            for _ in 0..20 {
+                w.pump()
+                e.turn(5)?
+            }
+            assert e.sockets() == 1
+            for i in 0..e.peers.len() { if e.peers[i].mode is .Socket { .. } && e.fds[i] is .Some(fd) { Stuck.block(fd.borrow().raw_fd()) } }
+            let ping = std.bytes.Bytes.new()
+            for _ in 0..2_000 { http.ws_encode_frame_into(mut ping, true, 9, "x".repeat(125), .Some([1, 2, 3, 4])) }
+            w.talk.write(ping)
+            for _ in 0..50 {
+                w.pump()
+                e.turn(5)?
+                for p in e.peers { assert behind(p) < 60_000 }
+            }
+            assert e.stats.cut_off == 1 && e.sockets() == 0
+        }
+    }
 }
 
 test "a client that stops reading is cut off, the others hear everything, and it catches up later" {
@@ -522,6 +566,72 @@ test "a connection for the pictures and sound of a call leaves the loop with eve
                 e.turn(5)?
             }
             assert w.talk.answer() is .Some(a) && a.status == 101
+        }
+    }
+}
+
+test "tape: a part of a file never lies outside of it, whatever is asked for" (_seed: u64, mut t: std.Tape) {
+    let bits: [str; 9] = ["bytes=", "-", "0", "7", "18446744073709551615", "99999999999999999999", " ", ",", "+1"]
+    let text = if t.bool() { "bytes=" } else { "" }
+    for _ in 0..t.pick(6) { text.push(bits[t.pick(9)]) }
+    let size = if t.bool() { t.uint_span(0, 20) } else { std.u64.MAX }
+    if range_of(text, size) is .Some((from, to)) { assert from <= to && to <= size }
+}
+
+test "whatever somebody sends, the server goes on for everybody else" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let bits: [str; 24] = [
+                "GET ", "POST ", "PUT ", "/", "/api/files", "/media", "/%00%ff%", "?a=b&%", " HTTP/1.1\r\n", " HTTP/1.0\r\n", "\r\n", "\r\n\r\n", "Content-Length: ", "Transfer-Encoding: chunked\r\n"
+                "18446744073709551615", "5", "ffffffffffffffff\r\n", "Cookie: sid=$token\r\n", "Host: x\r\n", "Range: bytes=9-1\r\n", "X-Forwarded-For: ,::1,\r\n", "Origin: null\r\n", "\0", "{\"Hello\":{\"version\":1}}"
+            ]
+            for round in 0u64..60 {
+                let rolls = std.rand.stream_bytes(round + 1, 200)
+                let odd = edge.client.Wire.connect(PORT)?
+                defer odd.close()
+                if round % 2 == 0 {
+                    odd.talk.upgrade(token, "")
+                    for _ in 0..4 {
+                        odd.pump()
+                        e.turn(5)?
+                    }
+                }
+                for n in 1..rolls[1].to_u64() % 36 + 1 {
+                    let r = rolls.view_of()[n * 5..n * 5 + 5]
+                    let bit = bits[r[1].to_u64() % 24]
+                    match r[0] % 4 {
+                        0 => odd.talk.write([r[1], r[2]])
+                        1 => {
+                            let b = std.bytes.Bytes.new()
+                            http.ws_encode_frame_into(mut b, r[2] % 4 > 0, r[3] % 16, bit, .Some([1, 2, 3, 4]))
+                            odd.talk.write(b)
+                        }
+                        _ => odd.talk.write(std.bytes.of_str(bit))
+                    }
+                    if r[4] % 5 == 0 {
+                        odd.pump()
+                        e.turn(5)?
+                    }
+                }
+                for _ in 0..4 {
+                    odd.pump()
+                    e.turn(5)?
+                }
+            }
+            let fine = edge.client.Wire.connect(PORT)?
+            defer fine.close()
+            fine.talk.request("GET", "/api/me", token, "", [])
+            let status: u16 = 0
+            for _ in 0..10 {
+                fine.pump()
+                e.turn(5)?
+                if fine.talk.answer() is .Some(a) { status = a.status }
+            }
+            assert status != 0 && status != 500
         }
     }
 }

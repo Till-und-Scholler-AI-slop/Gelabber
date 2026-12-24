@@ -295,6 +295,14 @@ test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in th
             let got = ask_door(mut s, token, .Back { wait: wait2, theirs: visit(mut s, again, srv.pretend.Person { subject: subject.clone(), email: "b@example.org" })? })
             assert if reply is .Renewed { got.reply()? is .Renewed } else { got.no() == .Some(.Account(.Elsewhere)) }
         }
+        // Whoever sits at a browser that is still signed in at the provider proves nothing.
+        std.sys.Clock.Test.advance(after(FRESH_MS + 1))
+        for (ago_s, fine) in [(3_600i64, false), (5i64, true)] {
+            let .Ok(.Account(.Go { address: again, wait: wait2 })) = command(mut s, me, .Renew { provider: "test" }) else { assert false }
+            let there = srv.pretend.Person { subject: "b-2", email: "b@example.org", signed_in_s: .Some(srv.live.now_ms() / 1000 - ago_s) }
+            let got = ask_door(mut s, token, .Back { wait: wait2, theirs: visit(mut s, again, there)? })
+            assert if fine { got.reply()? is .Renewed } else { got.no() == .Some(.Account(.Provider)) }
+        }
         assert page(mut s, me)?.recent && command(mut s, me, .ChangePassword { proof: proof(""), new: "a new horse" }) == .Ok(.Done)
     }
 }

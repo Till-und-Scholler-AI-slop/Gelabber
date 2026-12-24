@@ -105,6 +105,15 @@ take it elsewhere:
 It needs [age](https://age-encryption.org). `age-keygen` makes a key; keep the private half away from the server.
 Nothing readable touches a disk on the way.
 
+No backup holds the file `secret`, because it opens the second factors in the database. Keep a copy of it in another
+place, such as a password manager. Without it, a server on a new machine cannot check anybody's second factor.
+
+```sh
+docker compose exec server cat /data/secret
+```
+
+On the new machine put it back as `/data/secret` before the first start.
+
 For a backup at a moment of your choice: `docker compose exec server gelabber backup /backups`.
 
 ## Restore
