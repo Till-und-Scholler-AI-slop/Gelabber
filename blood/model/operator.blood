@@ -46,6 +46,11 @@ pub enum Operator.Command {
     Block { server: Id<Server>, bar: Bar, tell: bool = false }
     Unblock { server: Id<Server> }
     HandOver { server: Id<Server>, to: Id<User>, note: str }
+    /// The open ones from old to new, the closed ones from new to old. `about` leaves only those about one server.
+    Reports { done: bool = false, about: Option<Id<Server>> = .None, skip: i64 = 0 }
+    Report { id: Id<Report> }
+    /// `acted`: something was done about it. Delisting and blocking a server close the reports about it by themselves.
+    Close { id: Id<Report>, acted: bool, note: str = "" }
     Invitations { which: Operator.WhichInvitations = .All, skip: i64 = 0 }
     /// `days` is absent for one without an end.
     Invite { key: str, email: str = "", note: str = "", days: Option<i64> = .Some(7), mail: bool = false }
@@ -65,6 +70,9 @@ pub enum Operator.Reply {
     Server(Operator.Server)
     Heirs { people: Vec<User>, all: i64 }
     Invitations { rows: Vec<Invitation>, all: i64 }
+    /// Nobody counts the closed ones: `more` says that others follow.
+    Reports { rows: Vec<Operator.Report>, all: i64, more: bool }
+    Report(Operator.Report)
     Invited(Invitation)
 }
 

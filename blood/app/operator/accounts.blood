@@ -1,0 +1,120 @@
+/// Accounts as an operator works on them.
+namespace app.operator
+
+fn standing(a: model.Operator.Account) -> lang.Text {
+    match a.standing {
+        .Fine => if a.confirmed { lang.operator.FINE } else { lang.operator.UNCONFIRMED }
+        .Disabled { .. } => lang.operator.DISABLED
+        .Resting => lang.operator.RESTING
+        .Leaving { .. } => lang.operator.LEAVING
+        .Pending => lang.operator.WAITS
+    }
+}
+
+fn draw_accounts(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.search(mut b, kit.Search { label: c.t(lang.operator.SEARCH_ACCOUNTS), value: s.typed.clone(), key: 1 }, Msg.Typed { text: "" })
+    let l: view List<model.Operator.Account> = s.accounts
+    let of: Vec<lang.Text> = []
+    for w in model.OPERATOR_WHICH { of.push(lang.operator.which(w)) }
+    filters(l.which, of, c, mut b)
+    let .Some(rows) = l.rows else {
+        if !failed { kit.skeleton(mut b, 6, true) }
+        return
+    }
+    if rows.is_empty() {
+        nothing("people", lang.operator.NOBODY, lang.operator.NOBODY_TEXT, c, mut b)
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    for a in rows {
+        b.enter(view.Node { kind: .Item, look: "op-item", key: a.user.id.n.to_u64() })
+        let on = b.on(.Press, Msg.Entry(a.user.id.n))
+        b.enter(view.Node { kind: .Button, look: "op-line", label: "${a.user.name} (@${a.user.username}), ${a.email}, ${c.t(standing(a))}", on: [on] })
+        kit.avatar(mut b, a.user.name, a.user.id.n, 32)
+        b.el(.Col, "op-names") { mut b =>
+            b.words(.Para, "op-title", a.user.name)
+            b.words(.Para, "op-under", if a.email.is_empty() { "@${a.user.username}" } else { "@${a.user.username} · ${a.email}" })
+        }
+        b.el(.Col, "op-side") { mut b =>
+            if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) } else if !(a.standing is .Fine) || !a.confirmed { b.words(.Para, if a.standing is .Disabled { .. } | .Leaving { .. } { "op-bad" } else { "op-state" }, c.t(standing(a))) }
+            b.words(.Para, "op-under", if a.standing is .Pending { day(a.made_ms, c) } else { "${lang.operator.servers(c.language, a.servers)} · ${lang.operator.sign_ins(c.language, a.sign_ins)} · ${day(a.made_ms, c)}" })
+        }
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+    pages(l.skip, rows.len(), l.all, l.more, c, mut b)
+}
+
+fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    back(lang.operator.ALL_ACCOUNTS, c, mut b)
+    let .Some(x) = s.account else {
+        if !failed { kit.skeleton(mut b, 4, true) }
+        return
+    }
+    let a = x.account
+    let id = a.user.id
+    kit.group(mut b, kit.Group { title: a.user.name.clone(), key: 1 }) { mut b =>
+        b.el(.Row, "op-row") { mut b =>
+            kit.avatar(mut b, a.user.name, a.user.id.n, 48)
+            kit.chip(mut b, c.t(standing(a)))
+            if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) }
+        }
+        if a.standing is .Disabled { why, until_ms } { kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "$why ${ends(until_ms, c)}", inside: true }) { mut _ => {} } }
+        if a.standing is .Leaving { at_ms } { kit.notice(mut b, kit.Notice { icon: "clock", text: lang.operator.leaves(c.language, day(at_ms, c)), inside: true }) { mut _ => {} } }
+        b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.accounts.USERNAME), "@${a.user.username}", mut b)
+            fact(c.t(lang.operator.EMAIL), "${a.email} (${c.t(if a.confirmed { lang.operator.CONFIRMED } else { lang.operator.NOT_CONFIRMED })})", mut b)
+            fact(c.t(lang.operator.MADE), when(a.made_ms, c), mut b)
+            if !(a.standing is .Pending) {
+                fact(c.t(lang.operator.SERVERS), lang.number(c.language, a.servers), mut b)
+                fact(c.t(lang.operator.DEVICES), lang.number(c.language, a.sign_ins), mut b)
+                fact(c.t(lang.operator.CODES), c.t(if a.codes { lang.operator.ON } else { lang.operator.OFF }), mut b)
+            }
+            fact(c.t(lang.operator.ID), "${id.n}", mut b)
+        }
+        b.el(.Row, "op-row") { mut b =>
+            if !a.confirmed && c.operator is .Some(o) && o.mail && !(a.standing is .Disabled { .. }) { kit.button(mut b, kit.Button { label: c.t(lang.operator.MAIL_AGAIN) }, Msg.Do(.MailConfirm { id })) }
+            if a.standing is .Pending { return }
+            if !a.confirmed && !(a.standing is .Disabled { .. }) { asked(lang.operator.CONFIRM, kit.Ask { title: c.t(lang.operator.CONFIRM_ASK), text: c.t(lang.operator.CONFIRM_TEXT), yes: c.t(lang.operator.CONFIRM), danger: false }, .Confirm { id }, c, mut b) }
+            if a.codes && id != c.me { asked(lang.operator.CODES_OFF, kit.Ask { title: c.t(lang.operator.CODES_ASK), text: c.t(lang.operator.CODES_TEXT), yes: c.t(lang.operator.TURN_OFF) }, .CodesOff { id }, c, mut b) }
+            if a.operator { return }
+            if a.standing is .Disabled { .. } { kit.button(mut b, kit.Button { label: c.t(lang.operator.ENABLE) }, Msg.Do(.Enable { id })) } else { begins(lang.operator.DISABLE, .Disable(id), c, mut b) }
+            begins(lang.operator.DELETE, .Delete(id), c, mut b)
+        }
+    }
+    if a.standing is .Pending { return }
+    if !x.owns.is_empty() {
+        kit.group(mut b, kit.Group { title: c.t(lang.operator.OWN_SERVERS), key: 2 }) { mut b =>
+            b.enter(view.Node { kind: .List, look: "op-list" })
+            for o in x.owns { server_line(o, "servers", c, mut b) }
+            b.leave()
+        }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.LETTERS), key: 3 }) { mut b =>
+        if x.written.is_empty() { b.words(.Para, "field-hint", c.t(lang.operator.NO_LETTERS)) }
+        b.enter(view.Node { kind: .List, look: "op-list" })
+        for i in 0..x.written.len() {
+            let w = x.written[x.written.len() - 1 - i]
+            b.enter(view.Node { kind: .Item, look: "op-letter", key: w.message.id.n.to_u64() })
+            b.words(.Para, "op-under", "${when(w.message.made_ms, c)} · ${w.by ?? c.t(lang.operator.BY_ITSELF)} · ${c.t(if w.seen_ms.is_some() { lang.operator.LETTER_SEEN } else { lang.operator.LETTER_NEW })}")
+            b.words(.Para, "op-text", w.message.text)
+            b.leave()
+        }
+        b.leave()
+        b.el(.Row, "op-row") { mut b => begins(lang.operator.WRITE, .Write(id), c, mut b) }
+    }
+}
+
+/// A button for something that asks once more before it happens.
+fn asked(label: lang.Text, a: kit.Ask, move cmd: model.Operator.Command, c: app.base.Core, mut b: view.Build<Msg>) {
+    let key = view.key_of("ask.${label.en}")
+    let open = b.opens(.Press, key)
+    kit.button_on(mut b, kit.Button { label: c.t(label), tone: if a.danger { .Danger } else { .Quiet } }, [open])
+    kit.ask(mut b, key, a, Msg.Do(move cmd))
+}
+
+/// A button that opens the dialog of an act.
+fn begins(label: lang.Text, act: Act, c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.button(mut b, kit.Button { label: c.t(label), tone: if act.destroys() { .Danger } else { .Quiet } }, Msg.Begin(act.clone()))
+}

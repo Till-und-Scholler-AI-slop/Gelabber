@@ -30,6 +30,7 @@ pub fn tables() -> store.Tables {
             );
             CREATE INDEX report_notices_user ON report_notices(user, id);
             """
+            "CREATE INDEX reports_about ON reports(kind, target, done_ms); CREATE INDEX reports_open ON reports(kind, target) WHERE done_ms IS NULL;"
         ]
     }
 }
@@ -111,7 +112,7 @@ priv struct Row { by: model.Id<model.User>, kind: model.Report.Kind, name: str, 
 /// was handled, and nothing else.
 pub fn close(mut w: srv.live.World, id: model.Id<model.Report>, by: model.Id<model.User>, acted: bool, note: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(r) = sql"SELECT by, kind, name, done_ms FROM reports WHERE id = $id".query_opt<Row>()? else { fail .Missing }
-    if r.done_ms.is_some() { fail .Denied(.Fixed) }
+    if r.done_ms.is_some() { fail .Operator(.Closed) }
     let now = srv.live.now_ms()
     let _ = sql"UPDATE reports SET done_ms = $now, done_by = $by, acted = $acted, note = $note WHERE id = $id".exec()?
     give_notice(mut w, r.by, r.kind, r.name, true)?

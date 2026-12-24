@@ -88,6 +88,27 @@ pub struct Operator.Server {
     reports: i64 = 0
 }
 
+/// A report as an operator sees it.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Report {
+    id: Id<model.Report>
+    by: User
+    by_email: str
+    about: model.Report.About
+    reason: model.Report.Reason
+    details: str
+    /// How it was at that time.
+    seen: model.Report.Seen
+    at_ms: i64
+    /// What it is about is still there to go to.
+    there: bool
+    done: Option<Operator.Closed>
+}
+
+/// How a report ended. `by` is the address of the operator, empty when nobody knows it any more.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Closed { at_ms: i64, by: str, acted: bool, note: str }
+
 /// What happens to a server when the account of its owner is deleted. Without `to` the server goes too.
 @derive(Eq, Show, std.Json)
 pub struct Operator.Fate { server: Id<model.Server>, to: Option<Id<User>> }

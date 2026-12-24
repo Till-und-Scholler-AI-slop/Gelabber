@@ -42,7 +42,7 @@ fn named(u: model.User, find: str) -> bool { std.text.lower(u.name).contains(fin
 fn Fake.account_card(f: Fake, id: model.Id<model.User>) -> model.Reply fails { model.Refusal } {
     let owns: Vec<model.Operator.Server> = []
     for s in f.installed { if s.owner.id == id { owns.push(s.clone()) } }
-    .Operator(.Account(model.Operator.AccountCard { account: f.accounts[f.account(id)?].clone(), owns, written: [] }))
+    .Operator(.Account(model.Operator.AccountCard { account: f.accounts[f.account(id)?].clone(), owns, written: f.letters_to(id) }))
 }
 
 fn Fake.server_card(f: Fake, id: model.Id<model.Server>) -> model.Reply fails { model.Refusal } { .Operator(.Server(f.installed[f.install(id)?].clone())) }
@@ -127,11 +127,12 @@ fn Fake.office(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { mo
             let text = std.text.lower(find.trim())
             let people: Vec<model.User> = []
             for p in f.people { if p.user.id != s.owner.id && named(p.user, text) { people.push(p.user.clone()) } }
-            .Operator(.Heirs { people, all: people.len().to_i64() })
+            .Operator(.Heirs { people: people.slice(0, std.num.min(people.len(), model.PICK_MOST)), all: people.len().to_i64() })
         }
         .Delist { server, bar, .. } => {
             let b = bar.clean(f.now_ms)?
             let i = f.install(server)?
+            f.deal_with(server, b.why)
             f.installed[i].delisted = .Some(b)
             f.installed[i].listed = false
             f.server_card(server)?
@@ -145,6 +146,7 @@ fn Fake.office(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { mo
         .Block { server, bar, .. } => {
             let b = bar.clean(f.now_ms)?
             let i = f.install(server)?
+            f.deal_with(server, b.why)
             f.installed[i].blocked = .Some(b)
             f.server_card(server)?
         }
@@ -188,8 +190,59 @@ fn Fake.office(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { mo
             } }
             fail .Missing
         }
+        .Reports { done, about, skip } => {
+            let all: Vec<model.Operator.Report> = []
+            for r in f.reported { if r.done.is_some() == done && (about is .None || about is .Some(s) && r.about == .Server(s)) { all.push(r.clone()) } }
+            if done { all.sort_by { a, b => (b.done ?? NEVER).at_ms.cmp((a.done ?? NEVER).at_ms) } }
+            let rows = cut(all, skip)
+            let end = skip + rows.len().to_i64()
+            .Operator(.Reports { rows, all: if done { end } else { all.len().to_i64() }, more: end < all.len().to_i64() })
+        }
+        .Report { id } => .Operator(.Report(f.reported[f.find_report(id)?].clone()))
+        .Close { id, acted, note } => {
+            let i = f.find_report(id)?
+            if f.reported[i].done.is_some() { fail .Operator(.Closed) }
+            f.reported[i].done = .Some(model.Operator.Closed { at_ms: f.now_ms, by: "rafi@example.test", acted, note: model.Operator.reason(note, false)? })
+            f.recount_reports()
+            .Operator(.Report(f.reported[i].clone()))
+        }
         _ => fail .Missing
     }
+}
+
+const NEVER: model.Operator.Closed = model.Operator.Closed { at_ms: 0, by: "", acted: false, note: "" }
+
+fn Fake.find_report(f: Fake, id: model.Id<model.Report>) -> u64 fails { model.Refusal } {
+    for i in 0..f.reported.len() { if f.reported[i].id == id { return i } }
+    fail .Missing
+}
+
+/// Tells the operator how many reports wait.
+fn Fake.recount_reports(mut f: Fake) {
+    let n: i64 = 0
+    for r in f.reported { if r.done.is_none() { n += 1 } }
+    if f.operator is .Some(o) {
+        let now = o.clone()
+        now.waiting.reports = n
+        f.operator = .Some(move now)
+        f.tell(.Operator(.Reports(n)))
+    }
+}
+
+/// Somebody reports something to the operators.
+pub fn Fake.add_report(mut f: Fake, by: model.Id<model.User>, about: model.Report.About, reason: model.Report.Reason, details: str, seen: model.Report.Seen) -> model.Id<model.Report> {
+    let id = model.Id<model.Report> { n: f.id() }
+    f.reported.push(model.Operator.Report { id, by: f.user(by), by_email: f.email_of(by), about: about.clone(), reason, details: details.clone(), seen: seen.clone(), at_ms: f.now_ms - 7_200_000, there: true, done: .None })
+    if about is .Server(s) { for x in mut f.installed { if x.server == s { x.reports += 1 } } }
+    f.recount_reports()
+    id
+}
+
+/// Something was done about a server, so the reports about it are dealt with.
+fn Fake.deal_with(mut f: Fake, server: model.Id<model.Server>, why: str) {
+    for r in mut f.reported { if r.about == .Server(server) && r.done.is_none() { r.done = .Some(model.Operator.Closed { at_ms: f.now_ms, by: "rafi@example.test", acted: true, note: why.clone() }) } }
+    for x in mut f.installed { if x.server == server { x.reports = 0 } }
+    f.recount_reports()
 }
 
 fn Fake.email_of(f: Fake, id: model.Id<model.User>) -> str {

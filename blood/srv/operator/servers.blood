@@ -20,18 +20,19 @@ priv fn seen(w: srv.live.World, id: model.Id<model.Server>, weighed: Map<model.I
     let owner = w.people.get_cloned(s.owner) ?? model.User { id: s.owner, name: "", username: "", state: .Gone }
     .Some(model.Operator.Server {
         server: id, name: s.name.clone(), picture: s.picture, owner, owner_email: srv.accounts.email_of(s.owner)? ?? "", members: c.members.len().to_i64()
-        bytes: weighed.lookup(id) ?? 0, blocked: c.blocked.clone()
+        bytes: weighed.lookup(id) ?? 0, blocked: c.blocked.clone(), reports: srv.reports.open_about(id)?.len().to_i64()
     })
 }
 
 priv fn servers(w: srv.live.World, find: str, which: model.Operator.WhichServers, skip: i64) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let text = clean_find(find)?
     let ids: Vec<model.Id<model.Server>> = []
+    let reported = srv.reports.reported()?
     for c in w.servers.values_view() {
         let fits = match which {
             .All => true
             .Listed => false
-            .Reported => false
+            .Reported => reported.contains(c.server.id)
             .Blocked => c.blocked.is_some()
         }
         if !fits { continue }
@@ -85,4 +86,5 @@ priv fn block(mut w: srv.live.World, me: Operator, id: model.Id<model.Server>, w
     w.block(id, .Some(bar.clone()))?
     tell_person(mut w, me, was.owner.id, .Blocked { server: was.name.clone() }, bar, tell)?
     record(mut w, me, "servers.block", id.n, std.json.encode(bar))?
+    close_about(mut w, me, id, bar.why)?
 }

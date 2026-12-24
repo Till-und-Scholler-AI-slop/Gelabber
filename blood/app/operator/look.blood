@@ -19,5 +19,15 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "op-who", is: kit.Style { text: .Body, ink: .Text } }
     kit.Look { name: "op-short", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "op-text", is: kit.Style { w: .Fill, text: .Read, ink: .Text } }
+    kit.Look { name: "op-line", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 8), gap: 12, align: .Center, radius: .Md, line: .Line, hover: kit.Paint { bg: .Hover }, pressed: kit.DOWN } }
+    kit.Look { name: "op-names", is: kit.Style { w: .Fill } }
+    kit.Look { name: "op-side", is: kit.Style { align: .End } }
+    kit.Look { name: "op-title", is: kit.Style { w: .Fill, text: .Label, ink: .Text, strong: true, cut: true } }
+    kit.Look { name: "op-under", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "op-state", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "op-bad", is: kit.Style { text: .Small, ink: .DangerText } }
+    kit.Look { name: "op-letter", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Md, line: .Line } }
+    kit.Look { name: "op-code", is: kit.Style { w: .Fill, text: .Small, ink: .Text } }
+    kit.Look { name: "op-pick", is: kit.Style { w: .Fill, gap: 12 } }
     kit.Look { name: "op-none", is: kit.Style { w: .Fill, pad: kit.sides(16, 32), align: .Center } }
 ] }

@@ -17,6 +17,7 @@ pub fn tables() -> store.Tables {
             CREATE INDEX accounts_away ON accounts(user) WHERE away = 'resting';
             CREATE INDEX accounts_unconfirmed ON accounts(user) WHERE confirmed_ms IS NULL;
             """
+            "CREATE TABLE report_mails(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, upto INTEGER NOT NULL, at_ms INTEGER NOT NULL);"
             // What is attached in each room, kept up by the database: counting it reads every file there is.
             """
             CREATE TABLE weights(room INTEGER PRIMARY KEY, files INTEGER NOT NULL, bytes INTEGER NOT NULL);
@@ -64,6 +65,8 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
         }
         .Choose(c) => {
             let _ = sql"INSERT INTO choices(user, report_mail, badge) VALUES(${me.user}, ${c.report_mail}, ${c.badge}) ON CONFLICT(user) DO UPDATE SET report_mail = excluded.report_mail, badge = excluded.badge".exec()?
+            // Whoever switches the mails on hears of what comes from now on.
+            if c.report_mail { skip_mails(me.user, srv.reports.newest()?, 0)? }
             w.tell(.User(me.user), .Operator(.Choices(c)))
             .Yes(.Done)
         }
@@ -154,6 +157,17 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
             record(mut w, me, "servers.transfer", server.n, "to ${to.n}: $why")?
             .Yes(.Operator(.Server(server_card(w, server)?)))
         }
+        .Reports { done, about, skip } => {
+            let got = reports(w, done, about, skip)?
+            record(mut w, me, "reports.list", 0, "")?
+            .Yes(.Operator(got))
+        }
+        .Report { id } => .Yes(.Operator(.Report(srv.reports.report_at(w, id)? ?? fail .Missing)))
+        .Close { id, acted, note } => {
+            close(mut w, me, id, acted, note)?
+            tell_waiting(mut w)?
+            .Yes(.Operator(.Report(srv.reports.report_at(w, id)? ?? fail .Missing)))
+        }
         .Invitations { which, skip } => {
             let got = invitations(w, which, skip)?
             record(mut w, me, "invitations.list", 0, "")?
@@ -181,7 +195,7 @@ priv fn did(mut w: srv.live.World, me: Operator, act: str, id: model.Id<model.Us
 /// None for everybody who is no operator.
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> Option<model.Operator.Start> needs { sql.Db } fails { sql.Error } {
     if operator(w, who)? is .None { return .None }
-    .Some(model.Operator.Start { waiting: model.Operator.Waiting { feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), warnings: warnings(w) })
+    .Some(model.Operator.Start { waiting: model.Operator.Waiting { reports: srv.reports.count_reports()?, feedback: srv.contact.open_feedback()? }, choices: choices(who.user)?, mail: w.sends_mail(), invited_only: w.settings.accounts.invited_only, warnings: warnings(w) })
 }
 
 @derive(sql.Row)

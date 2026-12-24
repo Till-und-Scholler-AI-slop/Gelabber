@@ -258,6 +258,7 @@ fn draw_layers(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_layers(s.roles, s.core, mut b) }
     b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_layers(s.moderation, s.core, mut b) }
     b.part({ move x => Msg.Reports(move x) }) { mut b => app.reports.draw_layers(s.reports, s.core, mut b) }
+    b.part({ move x => Msg.Operator(move x) }) { mut b => app.operator.draw_layers(s.operator, s.core, mut b) }
     b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_layers(s.settings, s.core, mut b) }
 }
 

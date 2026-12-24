@@ -142,7 +142,7 @@ fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         let key = view.key_of("feedback.delete")
         b.el(.Row, "op-row") { mut b =>
-            kit.button(mut b, kit.Button { label: c.t(if e.done { lang.operator.REOPEN } else { lang.operator.FINISH }) }, Msg.Finish(!e.done))
+            kit.button(mut b, kit.Button { label: c.t(if e.done { lang.operator.REOPEN } else { lang.operator.FINISH }) }, Msg.Mark(!e.done))
             let open = b.opens(.Press, key)
             kit.button_on(mut b, kit.Button { label: c.t(lang.DELETE), tone: .Danger }, [open])
         }

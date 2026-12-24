@@ -70,6 +70,15 @@ pub fn scenes() -> Vec<str> {
         "operator-feedback"
         "operator-entry"
         "operator-config"
+        "office-accounts"
+        "office-account"
+        "office-disable"
+        "office-delete"
+        "office-servers"
+        "office-server"
+        "office-invitations"
+        "office-reports"
+        "office-report"
         "roles"
         "roles-look"
         "roles-rights"
@@ -101,7 +110,7 @@ pub fn scenes() -> Vec<str> {
     ]
 }
 
-/// The address at which a scene starts. `entry` is the feedback it opens.
+/// The address at which a scene starts. `entry` is what it opens in the operator area.
 priv fn address(name: str, entry: i64) -> str {
     match name {
         "parts" | "parts-menu" | "parts-select" | "parts-ask" | "parts-card" => "/parts"
@@ -116,6 +125,13 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
+        "office-accounts" => "/operator/accounts"
+        "office-servers" => "/operator/servers"
+        "office-invitations" => "/operator/invitations"
+        "office-reports" => "/operator/reports"
+        "office-account" | "office-disable" | "office-delete" => "/operator/accounts-$entry"
+        "office-server" => "/operator/servers-$entry"
+        "office-report" => "/operator/reports-$entry"
         "themes" | "theme-menu" | "theme-edit" | "theme-color" | "theme-try" => "/settings/themes"
         "keys" => "/settings/keys"
         "advanced" => "/settings/advanced"
@@ -201,11 +217,16 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "report-flag" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "An Moderation melden …" }, .Press { name: "Sonstiges" }, .Press { name: "Melden" }]
         "server-menu" => [.Press { name: "Servermenü" }]
         "account" => [.Press { name: "Dein Konto" }]
+        "office-disable" => [.Press { name: "Konto sperren" }]
+        "office-delete" => [.Press { name: "Konto löschen" }]
         _ => []
     }
     let on_lists: Vec<str> = ["settings-list", "new-server", "new-room", "account", "finder", "finder-none", "no-server", "invite", "join", "join-card", "server-menu"]
     let phone = b.width < 720
-    let entry = if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
+    let entry = if name.starts_with("office") {
+        let o = s.office()
+        match name { "office-server" => o.chess.n, "office-report" => o.about_text.n, _ => o.lena.n }
+    } else if s.fake.feedback.len() > 1 { s.fake.feedback[1].id.n } else { 0 }
     let home = "/s/${s.sofa.n}"
     let path = match name {
         "access" => "$home/c/${limited.n}/settings/access"

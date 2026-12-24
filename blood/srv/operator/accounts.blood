@@ -102,4 +102,5 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
         w.block(id, .None)?
         record(mut w, SYSTEM, "servers.unblock", id.n, "")?
     }
+    mail_reports(mut w)?
 }

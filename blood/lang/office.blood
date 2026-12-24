@@ -1,0 +1,203 @@
+/// The operator area: accounts, servers, invitations and reports.
+namespace lang.operator
+
+pub const SEARCH_ACCOUNTS: lang.Text = lang.Text { de: "Konten durchsuchen", en: "Search accounts" }
+pub const SEARCH_SERVERS: lang.Text = lang.Text { de: "Server durchsuchen", en: "Search servers" }
+pub const SHOW: lang.Text = lang.Text { de: "Anzeigen", en: "Show" }
+pub const NOBODY: lang.Text = lang.Text { de: "Kein Konto gefunden", en: "No account found" }
+pub const NOBODY_TEXT: lang.Text = lang.Text { de: "Gesucht wird in Namen, Benutzernamen, Adressen und IDs.", en: "The search covers names, usernames, addresses and IDs." }
+pub const NO_SERVER: lang.Text = lang.Text { de: "Kein Server gefunden", en: "No server found" }
+pub const NO_SERVER_TEXT: lang.Text = lang.Text { de: "Gesucht wird in den Namen der Server und ihrer Besitzer und in IDs.", en: "The search covers the names of servers and their owners, and IDs." }
+
+pub fn which(w: model.Operator.Which) -> lang.Text {
+    match w {
+        .All => lang.Text { de: "Alle", en: "All" }
+        .Disabled => DISABLED
+        .Resting => RESTING
+        .Pending => lang.Text { de: "Registrierungen", en: "Registrations" }
+        .Unconfirmed => UNCONFIRMED
+        .Leaving => LEAVING
+    }
+}
+pub const RESTING: lang.Text = lang.Text { de: "Deaktiviert", en: "Deactivated" }
+pub const UNCONFIRMED: lang.Text = lang.Text { de: "Nicht bestätigt", en: "Not confirmed" }
+pub const LEAVING: lang.Text = lang.Text { de: "Wird gelöscht", en: "Being deleted" }
+pub const WAITS: lang.Text = lang.Text { de: "Wartet auf Bestätigung", en: "Waiting for confirmation" }
+pub const FINE: lang.Text = lang.Text { de: "Aktiv", en: "Active" }
+pub const OPERATOR: lang.Text = lang.Text { de: "Betreiber", en: "Operator" }
+
+pub fn which_servers(w: model.Operator.WhichServers) -> lang.Text {
+    match w {
+        .All => lang.Text { de: "Alle", en: "All" }
+        .Listed => lang.Text { de: "Im Verzeichnis", en: "In the directory" }
+        .Reported => lang.Text { de: "Gemeldet", en: "Reported" }
+        .Blocked => BLOCKED
+    }
+}
+
+pub fn servers(l: model.Language, n: i64) -> str { "${lang.number(l, n)} Server${if n == 1 || l is .German { "" } else { "s" }}" }
+pub fn sign_ins(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 Gerät" } else { "${lang.number(l, n)} Geräte" }, .English => if n == 1 { "1 device" } else { "${lang.number(l, n)} devices" } } }
+pub fn members(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 Mitglied" } else { "${lang.number(l, n)} Mitglieder" }, .English => if n == 1 { "1 member" } else { "${lang.number(l, n)} members" } } }
+pub fn open_reports(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 offene Meldung" } else { "${lang.number(l, n)} offene Meldungen" }, .English => if n == 1 { "1 open report" } else { "${lang.number(l, n)} open reports" } } }
+pub fn owned_by(l: model.Language, name: str) -> str { match l { .German => "Gehört $name", .English => "Owned by $name" } }
+
+pub const ACCOUNT: lang.Text = lang.Text { de: "Konto", en: "Account" }
+pub const SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
+pub const ALL_ACCOUNTS: lang.Text = lang.Text { de: "Alle Konten", en: "All accounts" }
+pub const ALL_SERVERS: lang.Text = lang.Text { de: "Alle Server", en: "All servers" }
+pub const ALL_REPORTS: lang.Text = lang.Text { de: "Alle Meldungen", en: "All reports" }
+pub const CONFIRMED: lang.Text = lang.Text { de: "bestätigt", en: "confirmed" }
+pub const NOT_CONFIRMED: lang.Text = lang.Text { de: "nicht bestätigt", en: "not confirmed" }
+pub const MADE: lang.Text = lang.Text { de: "Registriert", en: "Registered" }
+pub const DEVICES: lang.Text = lang.Text { de: "Angemeldete Geräte", en: "Signed-in devices" }
+pub const CODES: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung", en: "Two-factor sign-in" }
+pub const ON: lang.Text = lang.Text { de: "An", en: "On" }
+pub const OFF: lang.Text = lang.Text { de: "Aus", en: "Off" }
+pub const ID: lang.Text = lang.Text { de: "ID", en: "ID" }
+pub const REASON: lang.Text = lang.Text { de: "Begründung", en: "Reason" }
+pub fn until(l: model.Language, when: str) -> str { match l { .German => "Bis $when", .English => "Until $when" } }
+pub const ENDLESS: lang.Text = lang.Text { de: "Ohne Ende", en: "No end" }
+pub fn leaves(l: model.Language, when: str) -> str { match l { .German => "Wird am $when gelöscht", .English => "Will be deleted on $when" } }
+pub const OWN_SERVERS: lang.Text = lang.Text { de: "Eigene Server", en: "Servers owned" }
+pub const DIRECTORY: lang.Text = lang.Text { de: "Verzeichnis", en: "Directory" }
+pub const LISTED: lang.Text = lang.Text { de: "Sichtbar", en: "Listed" }
+pub const NOT_LISTED: lang.Text = lang.Text { de: "Nicht im Verzeichnis", en: "Not listed" }
+pub const DELISTED: lang.Text = lang.Text { de: "Aus dem Verzeichnis genommen", en: "Taken out of the directory" }
+pub const OWNER: lang.Text = lang.Text { de: "Gehört", en: "Owner" }
+pub const MEMBERS: lang.Text = lang.Text { de: "Mitglieder", en: "Members" }
+
+pub const LETTERS: lang.Text = lang.Text { de: "Offizielle Nachrichten", en: "Official messages" }
+pub const NO_LETTERS: lang.Text = lang.Text { de: "Noch keine.", en: "None yet." }
+pub const LETTER_SEEN: lang.Text = lang.Text { de: "Gelesen", en: "Read" }
+pub const LETTER_NEW: lang.Text = lang.Text { de: "Noch nicht gelesen", en: "Not read yet" }
+pub const BY_ITSELF: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
+
+pub const WRITE: lang.Text = lang.Text { de: "Offiziell schreiben", en: "Write officially" }
+pub const WRITE_TEXT: lang.Text = lang.Text { de: "Die Person liest die Nachricht in der App. Dein Name steht nicht dabei. Sie kann nicht antworten.", en: "The person reads the message in the app. Your name is not shown. They cannot answer." }
+pub const TEXT: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
+pub const SEND: lang.Text = lang.Text { de: "Nachricht senden", en: "Send message" }
+pub const WRITTEN: lang.Text = lang.Text { de: "Die Nachricht ist gesendet.", en: "The message is sent." }
+
+pub const MAIL_AGAIN: lang.Text = lang.Text { de: "Bestätigungsmail schicken", en: "Send confirmation email" }
+pub const MAILED_AGAIN: lang.Text = lang.Text { de: "Die Bestätigungsmail ist unterwegs.", en: "The confirmation email is on its way." }
+pub const CONFIRM: lang.Text = lang.Text { de: "Adresse bestätigen", en: "Confirm address" }
+pub const CONFIRM_ASK: lang.Text = lang.Text { de: "Adresse ohne Mail bestätigen?", en: "Confirm the address without an email?" }
+pub const CONFIRM_TEXT: lang.Text = lang.Text { de: "Tu das nur, wenn du sicher bist, dass die Adresse dieser Person gehört.", en: "Do this only if you are sure that the address belongs to this person." }
+pub const CODES_OFF: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung ausschalten", en: "Switch off two-factor sign-in" }
+pub const CODES_ASK: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung ausschalten?", en: "Switch off two-factor sign-in?" }
+pub const CODES_TEXT: lang.Text = lang.Text { de: "Danach reicht das Passwort zum Anmelden. Die Person bekommt eine Mail.", en: "After that the password alone signs in. The person gets an email." }
+pub const TURN_OFF: lang.Text = lang.Text { de: "Ausschalten", en: "Switch off" }
+
+pub const DISABLE: lang.Text = lang.Text { de: "Konto sperren", en: "Disable account" }
+pub const DISABLE_TEXT: lang.Text = lang.Text { de: "Die Person wird überall abgemeldet und liest beim Anmelden die Begründung. Ihre Server und Nachrichten bleiben.", en: "The person is signed out everywhere and reads the reason when signing in. Their servers and messages stay." }
+pub const ENABLE: lang.Text = lang.Text { de: "Konto entsperren", en: "Enable account" }
+pub const DELETE: lang.Text = lang.Text { de: "Konto löschen", en: "Delete account" }
+pub const DELETE_ACCOUNT_TEXT: lang.Text = lang.Text { de: "Das Konto ist sofort weg und lässt sich nicht wiederherstellen.", en: "The account is gone at once and cannot be restored." }
+pub const TYPE_ADDRESS: lang.Text = lang.Text { de: "Adresse des Kontos eingeben", en: "Type the account's address" }
+pub const ADDRESS_WRONG: lang.Text = lang.Text { de: "Das ist nicht die Adresse dieses Kontos.", en: "This is not the address of this account." }
+pub const ACCOUNT_DELETED: lang.Text = lang.Text { de: "Das Konto ist gelöscht.", en: "The account is deleted." }
+pub const NOTE: lang.Text = lang.Text { de: "Notiz", en: "Note" }
+pub const NOTE_TEXT: lang.Text = lang.Text { de: "Nur für Betreiber, im Protokoll.", en: "Only for operators, in the record." }
+pub const WHAT_WITH: lang.Text = lang.Text { de: "Was passiert mit seinen Servern?", en: "What happens to its servers?" }
+pub const GIVE_ON: lang.Text = lang.Text { de: "Übergeben", en: "Hand over" }
+pub const GIVE_DROP: lang.Text = lang.Text { de: "Löschen", en: "Delete" }
+pub const DECIDE: lang.Text = lang.Text { de: "Wähle, was mit diesem Server passiert.", en: "Choose what happens to this server." }
+
+pub const DELIST: lang.Text = lang.Text { de: "Aus dem Verzeichnis nehmen", en: "Take out of the directory" }
+pub const DELIST_TEXT: lang.Text = lang.Text { de: "Niemand findet den Server mehr im Verzeichnis. Auf dem Server selbst ändert sich nichts. Offene Meldungen zu ihm sind dann erledigt.", en: "Nobody finds the server in the directory any more. Nothing changes on the server itself. Open reports about it are then done." }
+pub const RELIST: lang.Text = lang.Text { de: "Im Verzeichnis erlauben", en: "Allow in the directory" }
+pub const BLOCK: lang.Text = lang.Text { de: "Server sperren", en: "Block server" }
+pub const BLOCK_TEXT: lang.Text = lang.Text { de: "Mitglieder sehen statt der Kanäle nur noch die Begründung, und Anrufe enden. Nichts wird gelöscht. Offene Meldungen zum Server sind dann erledigt.", en: "Members see only the reason instead of the channels, and calls end. Nothing is deleted. Open reports about the server are then done." }
+pub const UNBLOCK: lang.Text = lang.Text { de: "Sperre aufheben", en: "Lift block" }
+pub const HAND_OVER: lang.Text = lang.Text { de: "Server übergeben", en: "Hand over server" }
+pub const HAND_OVER_TEXT: lang.Text = lang.Text { de: "Wem der Server gehört, der kann alles auf ihm. Beide Leute bekommen eine Mail.", en: "The owner of a server can do everything on it. Both people get an email." }
+pub const NEW_OWNER: lang.Text = lang.Text { de: "Neuer Besitz", en: "New owner" }
+pub const PICK_OWNER: lang.Text = lang.Text { de: "Mitglied wählen", en: "Choose a member" }
+pub const NO_HEIR: lang.Text = lang.Text { de: "Niemand auf dem Server kann ihn übernehmen.", en: "Nobody on the server can take it over." }
+pub const FIND_HEIR: lang.Text = lang.Text { de: "Mitglieder durchsuchen", en: "Search members" }
+pub fn heirs(l: model.Language, shown: i64, all: i64) -> str { match l { .German => "$shown von ${lang.number(l, all)} Mitgliedern. Such nach den anderen.", .English => "$shown of ${lang.number(l, all)} members. Search for the others." } }
+pub const HANDED: lang.Text = lang.Text { de: "Der Server ist übergeben.", en: "The server is handed over." }
+pub const SEE_REPORTS: lang.Text = lang.Text { de: "Meldungen ansehen", en: "View reports" }
+pub const OPEN_SERVER: lang.Text = lang.Text { de: "Zum Server", en: "Go to server" }
+pub const OPEN_ACCOUNT: lang.Text = lang.Text { de: "Zum Konto", en: "Go to account" }
+pub const OPEN_TALK: lang.Text = lang.Text { de: "Zum Kanal", en: "Go to channel" }
+
+pub const END: lang.Text = lang.Text { de: "Ende", en: "End" }
+pub const DAY_ONE: lang.Text = lang.Text { de: "In 1 Tag", en: "In 1 day" }
+pub const DAYS_SEVEN: lang.Text = lang.Text { de: "In 7 Tagen", en: "In 7 days" }
+pub const DAYS_THIRTY: lang.Text = lang.Text { de: "In 30 Tagen", en: "In 30 days" }
+pub const ON_A_DAY: lang.Text = lang.Text { de: "An einem Tag", en: "On a day" }
+pub const LAST_DAY: lang.Text = lang.Text { de: "Tag, an dem es endet", en: "Day on which it ends" }
+pub const TELL: lang.Text = lang.Text { de: "Auch in der App mitteilen", en: "Also tell them in the app" }
+pub const TELL_TEXT: lang.Text = lang.Text { de: "Als offizielle Nachricht.", en: "As an official message." }
+
+pub const INVITATIONS: lang.Text = lang.Text { de: "Einladungen", en: "Invitations" }
+pub const OPEN_TO_ALL: lang.Text = lang.Text { de: "Zurzeit kann sich jeder registrieren. Einladungen brauchst du nur, wenn die Registrierung auf Einladungen beschränkt ist.", en: "At the moment anybody can register. You need invitations only when registration is limited to them." }
+pub const BY_INVITATION: lang.Text = lang.Text { de: "Ein Konto bekommt nur, wer eine Einladung hat: eine von hier oder einen Link zu einem Server.", en: "Only people with an invitation get an account: one from here, or a link to a server." }
+pub const INVITE_NEW: lang.Text = lang.Text { de: "Neue Einladung", en: "New invitation" }
+pub const INVITE_TEXT: lang.Text = lang.Text { de: "Der Link gilt für ein Konto.", en: "The link is for one account." }
+pub const INVITE_EMAIL: lang.Text = lang.Text { de: "Nur für diese Adresse", en: "Only for this address" }
+pub const INVITE_ANY: lang.Text = lang.Text { de: "Leer lassen, damit jede Adresse geht.", en: "Leave empty to allow any address." }
+pub const INVITE_NOTE: lang.Text = lang.Text { de: "Nur Betreiber sehen sie.", en: "Only operators see it." }
+pub const INVITE_DAYS: lang.Text = lang.Text { de: "Gültig", en: "Valid" }
+pub fn days(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 Tag" } else { "$n Tage" }, .English => if n == 1 { "1 day" } else { "$n days" } } }
+pub const INVITE_MAIL: lang.Text = lang.Text { de: "Link an die Adresse schicken", en: "Send the link to the address" }
+pub const INVITE_NO_MAIL: lang.Text = lang.Text { de: "Dafür fehlt ein Mailserver.", en: "This needs a mail server." }
+pub const INVITE_MAKE: lang.Text = lang.Text { de: "Einladung erstellen", en: "Create invitation" }
+pub const INVITE_COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
+pub const COPIED: lang.Text = lang.Text { de: "Kopiert.", en: "Copied." }
+pub const INVITE_REVOKE: lang.Text = lang.Text { de: "Widerrufen", en: "Revoke" }
+pub const REVOKE_ASK: lang.Text = lang.Text { de: "Einladung widerrufen?", en: "Revoke the invitation?" }
+pub const REVOKE_TEXT: lang.Text = lang.Text { de: "Der Link geht dann nicht mehr.", en: "The link then no longer works." }
+pub const NO_INVITATION: lang.Text = lang.Text { de: "Keine Einladung", en: "No invitation" }
+pub const NO_INVITATION_TEXT: lang.Text = lang.Text { de: "Hier stehen die Einladungen, die Betreiber erstellt haben.", en: "This is where you find the invitations that operators created." }
+pub const FOR_ANYBODY: lang.Text = lang.Text { de: "Für jede Adresse", en: "For any address" }
+pub fn which_invitations(w: model.Operator.WhichInvitations) -> lang.Text {
+    match w { .All => lang.Text { de: "Alle", en: "All" }, .Open => lang.Text { de: "Offen", en: "Open" }, .Used => lang.Text { de: "Benutzt", en: "Used" } }
+}
+pub fn invitation_state(s: model.Invitation.State) -> lang.Text {
+    match s {
+        .Open => lang.Text { de: "Offen", en: "Open" }
+        .Used => lang.Text { de: "Benutzt", en: "Used" }
+        .Revoked => lang.Text { de: "Widerrufen", en: "Revoked" }
+        .Expired => lang.Text { de: "Abgelaufen", en: "Expired" }
+    }
+}
+pub fn made_by(l: model.Language, by: str, when: str) -> str { if by.is_empty() { match l { .German => "Erstellt am $when", .English => "Created on $when" } } else { match l { .German => "Erstellt am $when von $by", .English => "Created on $when by $by" } } }
+pub fn used_by(l: model.Language, name: str, when: str) -> str { match l { .German => "Benutzt am $when von $name", .English => "Used on $when by $name" } }
+
+pub const REPORTS: lang.Text = lang.Text { de: "Meldungen", en: "Reports" }
+pub const NO_REPORTS: lang.Text = lang.Text { de: "Keine offenen Meldungen", en: "No open reports" }
+pub const NO_CLOSED: lang.Text = lang.Text { de: "Noch keine abgeschlossen", en: "None closed yet" }
+pub const NO_REPORTS_TEXT: lang.Text = lang.Text { de: "Hier steht, was Leute über Server, Nachrichten und andere Leute melden.", en: "This is where you find what people report about servers, messages and other people." }
+pub const CLOSED: lang.Text = lang.Text { de: "Abgeschlossen", en: "Closed" }
+pub const ONLY_ABOUT: lang.Text = lang.Text { de: "Nur zu diesem Server", en: "Only about this server" }
+pub const DROP_FILTER: lang.Text = lang.Text { de: "Filter entfernen", en: "Remove filter" }
+pub fn report_title(l: model.Language, about: model.Report.Kind, name: str) -> str {
+    match about {
+        .Server => match l { .German => "Server $name", .English => "Server $name" }
+        .Message => match l { .German => "Nachricht von $name", .English => "Message from $name" }
+        .Person => match l { .German => "Konto $name", .English => "Account $name" }
+    }
+}
+pub const REPORTED_BY: lang.Text = lang.Text { de: "Gemeldet von", en: "Reported by" }
+pub const REPORTED_AT: lang.Text = lang.Text { de: "Gemeldet am", en: "Reported on" }
+pub const REPORT_WHY: lang.Text = lang.Text { de: "Grund", en: "Reason" }
+pub const REPORT_SEEN: lang.Text = lang.Text { de: "Wie es bei der Meldung aussah", en: "How it looked when it was reported" }
+pub const REPORT_GONE: lang.Text = lang.Text { de: "Das gibt es inzwischen nicht mehr.", en: "This no longer exists." }
+pub const SERVER_NAME: lang.Text = lang.Text { de: "Name auf dem Server", en: "Name on the server" }
+pub const ABOUT_ME: lang.Text = lang.Text { de: "Über mich", en: "About me" }
+pub const WHERE: lang.Text = lang.Text { de: "Ort", en: "Place" }
+pub const DISMISS: lang.Text = lang.Text { de: "Ohne Maßnahme schließen", en: "Close without action" }
+pub const ACTED: lang.Text = lang.Text { de: "Als bearbeitet schließen", en: "Close as acted on" }
+pub const CLOSE_TEXT: lang.Text = lang.Text { de: "Wer gemeldet hat, erfährt nur, dass jemand hingesehen hat.", en: "The person who reported only learns that somebody has looked at it." }
+pub const REPORT_CLOSED: lang.Text = lang.Text { de: "Die Meldung ist abgeschlossen.", en: "The report is closed." }
+pub const OUTCOME: lang.Text = lang.Text { de: "Ergebnis", en: "Outcome" }
+pub const DISMISSED: lang.Text = lang.Text { de: "Ohne Maßnahme", en: "No action" }
+pub const WAS_ACTED: lang.Text = lang.Text { de: "Maßnahme ergriffen", en: "Action taken" }
+pub const CLOSED_BY: lang.Text = lang.Text { de: "Abgeschlossen von", en: "Closed by" }
+
+pub const YOURS: lang.Text = lang.Text { de: "Für dich", en: "For you" }
+pub const REPORT_MAILS: lang.Text = lang.Text { de: "Mails über neue Meldungen", en: "Emails about new reports" }
+pub const REPORT_MAILS_TEXT: lang.Text = lang.Text { de: "Sofort, danach höchstens eine in 15 Minuten.", en: "At once, then at most one in 15 minutes." }
+pub const BADGE: lang.Text = lang.Text { de: "„Betreiber“ im Profil zeigen", en: "Show “Operator” on your profile" }

@@ -36,7 +36,12 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
         .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
-        .Report(c) => srv.reports.handle(mut w, who, move c)?
+        .Report(c) => {
+            let was = srv.reports.newest()?
+            let answer = srv.reports.handle(mut w, who, move c)?
+            if srv.reports.newest()? != was { srv.operator.report_came(mut w)? }
+            answer
+        }
         .Audit(c) => srv.live.read_log(w, who, c)?
         .Notify(c) => srv.notify.handle(mut w, who, move c)?
         .Search(c) => srv.search.handle(mut w, who, move c)?
