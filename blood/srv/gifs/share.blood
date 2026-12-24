@@ -1,0 +1,5 @@
+namespace srv.gifs
+
+pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "favourite_gifs.json", of: sql"SELECT id, NULL AS room, json_object('gif', slug) AS text FROM gifs_kept WHERE user = $user", by: sql"id" }]
+}

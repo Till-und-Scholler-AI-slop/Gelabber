@@ -1,0 +1,179 @@
+/// How people stand to each other and what they chose for themselves: tables, and their copy in
+/// memory, because every event asks for it.
+namespace srv.live
+
+/// What somebody chose. It is stored as one text, so a new choice needs no new column.
+@derive(Eq, Show, std.Json)
+pub struct Manners {
+    let_in: model.LetIn = model.LetIn {}
+    mode: model.Mode = .Automatic
+    mode_until_ms: Option<i64> = .None
+    status: Option<model.Status> = .None
+}
+
+/// Change it through the `put_…` and `drop_…` functions of `World`, which write the tables too.
+pub struct Bonds {
+    /// Since when two people are friends, under both orders of the pair.
+    friends: Map<(model.Id<model.User>, model.Id<model.User>), i64>
+    /// Who blocks whom, and since when.
+    blocks: Map<(model.Id<model.User>, model.Id<model.User>), i64>
+    /// Who has asked whom, and waits for the answer.
+    asks: Map<(model.Id<model.User>, model.Id<model.User>), i64>
+    /// Who is missing here chose nothing.
+    manners: Map<model.Id<model.User>, Manners>
+    /// What was last told about somebody.
+    priv told: Map<model.Id<model.User>, model.Shown>
+    /// Before this time no choice ends.
+    priv next_end_ms: i64
+}
+
+pub fn Bonds.new() -> Bonds {
+    Bonds { friends: Map.new(), blocks: Map.new(), asks: Map.new(), manners: Map.new(), told: Map.new(), next_end_ms: std.i64.MAX }
+}
+
+pub fn bond_tables() -> store.Tables {
+    store.Tables {
+        subject: "bonds"
+        steps: [
+            """
+            CREATE TABLE friends(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, friend INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                since_ms INTEGER NOT NULL, PRIMARY KEY(user, friend)
+            ) WITHOUT ROWID;
+            CREATE INDEX friends_friend ON friends(friend);
+            CREATE TABLE blocks(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, blocked INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                since_ms INTEGER NOT NULL, PRIMARY KEY(user, blocked)
+            ) WITHOUT ROWID;
+            CREATE INDEX blocks_blocked ON blocks(blocked);
+            CREATE TABLE friend_asks(
+                asker INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, asked INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                at_ms INTEGER NOT NULL, PRIMARY KEY(asker, asked)
+            ) WITHOUT ROWID;
+            CREATE INDEX friend_asks_asked ON friend_asks(asked);
+            CREATE TABLE manners(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, choice TEXT NOT NULL);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct PairRow { a: model.Id<model.User>, b: model.Id<model.User>, at_ms: i64 }
+
+@derive(sql.Row)
+priv struct MannersRow { user: model.Id<model.User>, choice: str }
+
+priv fn load_bonds(mut w: World) needs { sql.Db } fails { sql.Error } {
+    let b = Bonds.new()
+    for r in sql"SELECT user AS a, friend AS b, since_ms AS at_ms FROM friends".query_as<PairRow>()? { b.friends.insert((r.a, r.b), r.at_ms) }
+    for r in sql"SELECT user AS a, blocked AS b, since_ms AS at_ms FROM blocks".query_as<PairRow>()? { b.blocks.insert((r.a, r.b), r.at_ms) }
+    for r in sql"SELECT asker AS a, asked AS b, at_ms FROM friend_asks".query_as<PairRow>()? { b.asks.insert((r.a, r.b), r.at_ms) }
+    for r in sql"SELECT user, choice FROM manners".query_as<MannersRow>()? {
+        let m = std.json.decode<Manners>(r.choice) catch { std.json.Bad { .. } => fail .Decode }
+        b.note_end(m)
+        b.manners.insert(r.user, move m)
+    }
+    b.told = std.mem.replace(mut w.bonds.told, Map.new())
+    w.bonds = move b
+}
+
+fn Bonds.note_end(mut b: Bonds, m: Manners) {
+    if m.mode_until_ms is .Some(end) { b.next_end_ms = std.num.min(b.next_end_ms, end) }
+    if m.status is .Some(s) && s.until_ms is .Some(end) { b.next_end_ms = std.num.min(b.next_end_ms, end) }
+}
+
+pub fn World.are_friends(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool { w.bonds.friends.contains((a, b)) }
+pub fn World.blocks(w: World, who: model.Id<model.User>, whom: model.Id<model.User>) -> bool { w.bonds.blocks.contains((who, whom)) }
+pub fn World.has_asked(w: World, asker: model.Id<model.User>, asked: model.Id<model.User>) -> bool { w.bonds.asks.contains((asker, asked)) }
+pub fn World.manners_of(w: World, user: model.Id<model.User>) -> Manners { w.bonds.manners.get_cloned(user) ?? Manners {} }
+
+pub fn World.put_friends(mut w: World, a: model.Id<model.User>, b: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    for (x, y) in [(a, b), (b, a)] {
+        let _ = sql"INSERT INTO friends(user, friend, since_ms) VALUES($x, $y, $now_ms)".exec()?
+        w.bonds.friends.insert((x, y), now_ms)
+    }
+    w.touched = true
+}
+
+pub fn World.drop_friends(mut w: World, a: model.Id<model.User>, b: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for (x, y) in [(a, b), (b, a)] {
+        let _ = sql"DELETE FROM friends WHERE user = $x AND friend = $y".exec()?
+        let _ = w.bonds.friends.remove((x, y))
+    }
+    w.touched = true
+}
+
+pub fn World.put_block(mut w: World, who: model.Id<model.User>, whom: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO blocks(user, blocked, since_ms) VALUES($who, $whom, $now_ms)".exec()?
+    w.touched = true
+    w.bonds.blocks.insert((who, whom), now_ms)
+}
+
+pub fn World.drop_block(mut w: World, who: model.Id<model.User>, whom: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM blocks WHERE user = $who AND blocked = $whom".exec()?
+    w.touched = true
+    let _ = w.bonds.blocks.remove((who, whom))
+}
+
+pub fn World.put_ask(mut w: World, asker: model.Id<model.User>, asked: model.Id<model.User>, now_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO friend_asks(asker, asked, at_ms) VALUES($asker, $asked, $now_ms)".exec()?
+    w.touched = true
+    w.bonds.asks.insert((asker, asked), now_ms)
+}
+
+pub fn World.drop_ask(mut w: World, asker: model.Id<model.User>, asked: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM friend_asks WHERE asker = $asker AND asked = $asked".exec()?
+    w.touched = true
+    let _ = w.bonds.asks.remove((asker, asked))
+}
+
+pub fn World.put_manners(mut w: World, user: model.Id<model.User>, move m: Manners) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO manners(user, choice) VALUES($user, ${std.json.encode(m)}) ON CONFLICT(user) DO UPDATE SET choice = excluded.choice".exec()?
+    w.touched = true
+    w.bonds.note_end(m)
+    w.bonds.manners.insert(user, move m)
+}
+
+/// Whether somebody wants to be left alone: nothing pops up, sounds or is pushed. What is unread still counts.
+pub fn World.is_busy(w: World, user: model.Id<model.User>) -> bool { w.bonds.manners.get_view(user) is .Some(m) && m.mode is .Busy }
+
+/// How `me` stands to `other`.
+pub fn World.bond(w: World, me: model.Id<model.User>, other: model.Id<model.User>) -> rights.Bond {
+    rights.Bond {
+        oneself: me == other
+        block: if w.blocks(me, other) { .Mine } else if w.blocks(other, me) { .Theirs } else { .None }
+        friends: w.are_friends(me, other)
+        shared: w.shared(me, other)
+        friendship: if w.has_asked(other, me) { .ByThem } else if w.has_asked(me, other) { .ByMe } else { .None }
+    }
+}
+
+/// What this person lets in.
+pub fn World.doors(w: World, user: model.Id<model.User>) -> rights.Doors {
+    let l = w.manners_of(user).let_in
+    rights.Doors {
+        peer: match w.people.get_view(user) { .Some(u) => match u.state { .Here => .Here, .Resting => .Away, .Gone => .Gone }, .None => .Gone }
+        bot: w.people.get_view(user) is .Some(u) && u.bot
+        message_requests: l.message_requests, friends_from: l.friends_from, card_for_friends: l.card_for_friends
+    }
+}
+
+/// `Paused` when not one of their common servers lets strangers write to each other.
+priv fn World.shared(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> rights.Shared {
+    let out = rights.Shared.None
+    for c in w.servers.values_view() {
+        if !c.members.contains(a) || !c.members.contains(b) { continue }
+        if !c.board.safety.talks_paused { return .Open }
+        out = .Paused
+    }
+    out
+}
+
+pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
+    w.servers.values_view().any({ c => c.members.contains(a) && c.members.contains(b) })
+}
+
+/// Whether the two can know of each other at all.
+pub fn World.are_near(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
+    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.direct(a, b) is .Some(_) || w.share_server(a, b)
+}

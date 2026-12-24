@@ -1,0 +1,12 @@
+/// A picture that somebody picks, for themselves, a bot or a webhook: it is uploaded, and moved and made
+/// larger under a frame until the right part of it is inside.
+Package {
+    name: "app.cut"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

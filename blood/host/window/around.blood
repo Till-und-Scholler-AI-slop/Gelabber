@@ -152,7 +152,11 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             c.tasks.push(.Keep)
             .None
         }
-        .Dropped { .. } => .None
+        .Dropped { paths, .. } => {
+            let id = app.shell.taker(c.app.screen.root)
+            if id != 0 { c.tasks.push(.Attach { id, paths: move paths }) } else { c.app.input(c.app.s.core.now_ms, .Stray) }
+            .None
+        }
         .Notices { may } => {
             c.app.input(now, .Notices { may })
             .None
@@ -234,6 +238,7 @@ pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, no
             c.tasks.push(.Keep)
             a.ends = .Some(.Again { link: move link })
         }
+        .Probe { address } => c.orders.push(.Probe { address: move address })
         .OpenLogs => System.open_logs()
         .VerboseLog { on } => if !a.desk.log_fixed { a.desk.log_verbose = on }
         .OpenFile { href, name } => {

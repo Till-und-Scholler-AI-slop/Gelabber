@@ -20,6 +20,8 @@ pub enum ServerAction {
     ManageJoins
     /// More mentions in one message than the server allows.
     MentionMany
+    /// On the whiteboard.
+    Draw
     /// Nickname, picture and "about me" in this server.
     ChangeOwnProfile
     AcceptRules
@@ -47,6 +49,7 @@ pub fn Member.check(m: Member, action: ServerAction, now_ms: i64) fails { model.
     match action {
         .Manage => m.need(.ManageServer, now_ms)?
         .ReadSafety | .ReadAuditLog | .PauseJoins | .MentionMany => m.need_one(.ManageServer, .ModerateMembers)?
+        .Draw => m.need(.SendMessages, now_ms)?
         .ManageRooms | .MakeEvent => m.need(.ManageChannels, now_ms)?
         .ChangeEvent { yours } => if !yours { m.need(.ManageChannels, now_ms)? }
         .Invite => m.need(.CreateInvites, now_ms)?

@@ -1,0 +1,12 @@
+/// Sound and films in messages, and the recorder of voice messages. The host has one player and one
+/// recorder; `app.files` holds this state and says where the parts stand.
+Package {
+    name: "app.media"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "view", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+    ]
+}

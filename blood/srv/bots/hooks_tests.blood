@@ -1,0 +1,178 @@
+namespace srv.bots
+
+priv fn change_base(mut s: srv.live.Stage, flag: model.Flag, on: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let server = s.server
+    s.world.act<()>(.None) { mut w =>
+        let .Some(c) = w.servers.get_view(server) else { return }
+        let board = c.board.clone()
+        board.base = board.base.with(flag, on)
+        w.put_board(board)?
+    }?
+}
+
+/// The newest message of the text room as Till reads it.
+priv fn newest(mut s: srv.live.Stage) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let (till, room) = (s.till.clone(), s.text)
+    let .Yes(.Message(.Page { messages, .. })) = give(mut s, till, .Message(.Read { room, part: .Newest }))? else { fail .Broken }
+    if messages.is_empty() { fail .Missing }
+    messages[messages.len() - 1].clone()
+}
+
+test "SRV-233 a manager makes a webhook for a text channel and gets its address once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, text, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text, s.voice)
+        assert (try give(mut s, eva, .Hook(.Add { key: "a", room: text, name: "Build" }))) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try give(mut s, rafi, .Hook(.Add { key: "a", room: voice, name: "Build" }))) == .Err(.Denied(.WrongRoom))
+        let .Yes(.Hook(.Address { hook, path })) = give(mut s, rafi, .Hook(.Add { key: "a", room: text, name: " Build " }))? else { assert false }
+        let secret = path.replace("/api/webhooks/${hook.n}/", "")
+        assert secret.len() == 43 && !secret.contains("/") && !is_stored(secret)? && is_stored(stamp(secret))? && log(s)?[0].action == .WebhookAdded
+        assert !srv.live.is_member(s.world, hook, server) && s.world.people.lookup(hook) is .Some(u) && u.name == "Build"
+        for flag in [model.Flag.EmbedLinks, .SendMessages] {
+            change_base(mut s, flag, false)?
+            assert (try give(mut s, rafi, .Hook(.Add { key: "b", room: text, name: "Build" }))) == .Err(.Denied(.Lacks(flag)))
+            change_base(mut s, flag, true)?
+        }
+        for i in 1..model.HOOKS_MOST_IN_ROOM { let _ = hooked(mut s, "Hook $i")? }
+        assert (try give(mut s, till, .Hook(.Add { key: "z", room: text, name: "One more" }))) == .Err(.Denied(.TooMany))
+        s.limit(text, [], [till.user])?
+        assert (try give(mut s, rafi, .Hook(.Add { key: "c", room: text, name: "Build" }))) == .Err(.Missing)
+    }
+}
+
+test "SRV-234 a manager sees the webhooks of the channels they see, each with the end of its address" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, server, text, till) = (s.rafi.clone(), s.server, s.text, s.till.clone())
+        let h = hooked(mut s, "Build")?
+        let .Yes(.Hook(.All { hooks, people })) = give(mut s, rafi, .Hook(.List { server }))? else { assert false }
+        assert hooks.len() == 1 && hooks[0].user == h.user && hooks[0].room == text && hooks[0].by == .Some(till.user) && !hooks[0].calls
+        assert hooks[0].end.len() == 4 && h.path.ends_with(hooks[0].end) && people.any({ p => p.id == h.user && p.name == "Build" })
+        s.limit(text, [], [till.user])?
+        let .Yes(.Hook(.All { hooks: seen, .. })) = give(mut s, rafi, .Hook(.List { server }))? else { assert false }
+        assert seen.is_empty()
+    }
+}
+
+test "SRV-235 a manager renames a webhook, and its picture is one like a bot's" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        let h = hooked(mut s, "Build")?
+        assert (try give(mut s, eva, .Hook(.Change { hook: h.user, name: "Mine", calls: false }))) is .Err(.Denied(_))
+        assert give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Deploy", calls: false }))? == .Yes(.Done)
+        assert s.world.people.lookup(h.user) is .Some(u) && u.name == "Deploy" && log(s)?[0].action == .WebhookChanged && log(s)?[0].changes[0].new == .Text("Deploy")
+        store.add_file(model.File { id: model.Id<model.File> { n: 900 }, name: "b.png", mime: "image/png", size: 9, width: 800, height: 600 }, rafi.user, 0)?
+        let put: model.Command = .Hook(.Picture { hook: h.user, file: model.Id<model.File> { n: 900 }, cut: .Some(model.Cut { x: 0, y: 0, w: 600 }) })
+        let .Later(.Cut { id, .. }) = give(mut s, rafi, put)? else { assert false }
+        assert give(mut s, rafi, put, .Some(.Cut { id, kept: jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 256, height: 256 }, size: 7 } }))? == .Yes(.Done)
+        assert s.world.people.lookup(h.user) is .Some(u) && u.picture == .Some(model.Id<model.File> { n: id })
+    }
+}
+
+test "SRV-236 a webhook calls single people always, and everybody only when somebody who may do that allowed it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        change_base(mut s, .MentionEveryone, false)?
+        let h = hooked(mut s, "Build")?
+        let body = "{\"content\":\"@everyone <@${eva.user.n}> done\"}"
+        assert drop_in(mut s, h.path, body).status == 201
+        assert newest(mut s)?.calls is .Some(c) && !c.everyone && c.people == [eva.user]
+        assert (try give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Build", calls: true }))) == .Err(.Denied(.Lacks(.MentionEveryone)))
+        assert give(mut s, till, .Hook(.Change { hook: h.user, name: "Build", calls: true }))? == .Yes(.Done) && log(s)?[0].changes[0].what == .HookCalls
+        assert drop_in(mut s, h.path, body).status == 201 && newest(mut s)?.calls is .Some(c) && c.everyone
+        // Whoever may not call everybody can still end it.
+        assert give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Build", calls: false }))? == .Yes(.Done)
+    }
+}
+
+test "SRV-237 a new address ends the old one at once, and one that calls everybody is only for whoever may do that" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        change_base(mut s, .MentionEveryone, false)?
+        let h = hooked(mut s, "Build")?
+        let .Yes(.Hook(.Address { path, .. })) = give(mut s, rafi, .Hook(.Renew { hook: h.user }))? else { assert false }
+        assert path != h.path && log(s)?[0].action == .WebhookToken
+        let old = drop_in(mut s, h.path, "{\"content\":\"a\"}")
+        assert old.status == 404 && old.has("\"error\":\"not_found\"") && drop_in(mut s, path, "{\"content\":\"a\"}").status == 201
+        let _ = give(mut s, till, .Hook(.Change { hook: h.user, name: "Build", calls: true }))?
+        assert (try give(mut s, rafi, .Hook(.Renew { hook: h.user }))) == .Err(.Denied(.Lacks(.MentionEveryone))) && give(mut s, till, .Hook(.Renew { hook: h.user }))? is .Yes(_)
+    }
+}
+
+test "SRV-238 a webhook ends when a manager deletes it or its channel goes, and its messages stay" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, server) = (s.rafi.clone(), s.server)
+        let h = hooked(mut s, "Build")?
+        let other = hooked(mut s, "Deploy")?
+        assert drop_in(mut s, h.path, "{\"content\":\"Built\"}").status == 201
+        assert give(mut s, rafi, .Hook(.Delete { hook: h.user }))? == .Yes(.Done) && log(s)?[0].action == .WebhookDeleted
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert drop_in(mut s, h.path, "{\"content\":\"a\"}").status == 404 && newest(mut s)?.text == "Built" && s.world.people.lookup(h.user) is .Some(u) && u.name == "Build"
+        let room = s.text
+        s.world.act<()>(.None) { mut w => w.drop_room(room)? }?
+        assert drop_in(mut s, other.path, "{\"content\":\"a\"}").status == 404
+        let .Yes(.Hook(.All { hooks, .. })) = give(mut s, rafi, .Hook(.List { server }))? else { assert false }
+        assert hooks.is_empty()
+    }
+}
+
+test "SRV-239 MSG-222 a service posts by sending JSON to the address, under another name if it wants" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        let h = hooked(mut s, "Build")?
+        let _ = s.heard(rafi)?
+        let got = drop_in(mut s, h.path, "{\"content\":\" Build 12 is done \",\"embeds\":[{\"title\":\"x\"}],\"avatar_url\":7}")
+        let m = newest(mut s)?
+        assert got.status == 201 && got.body == "{\"id\":\"${m.id.n}\"}" && m.text == "Build 12 is done" && m.author == h.user && m.hook == .Some("")
+        // Members never met the webhook, so its name comes with the message.
+        let told = s.heard(rafi)?
+        assert told[0] is .Account(.Changed(u)) && u.id == h.user && told.any({ e => e is .Message(.New { message, .. }) && message.id == m.id })
+        assert drop_in(mut s, h.path, "{\"content\":\"b\",\"username\":\" CI \"}").status == 201 && newest(mut s)?.hook == .Some("CI")
+        // It is nobody's to edit.
+        for who in [rafi, s.till.clone()] { assert (try give(mut s, who, .Message(.Edit { id: m.id, text: "Mine" }))) is .Err(.Denied(_)) }
+    }
+}
+
+test "SRV-240 a webhook tells the service in English what was wrong" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let h = hooked(mut s, "Build")?
+        for (body, status, part) in [
+            ("[]", 400u16, "JSON object"), ("hello", 400, "JSON object"), ("{}", 400, "missing or empty"), ("{\"content\":\"  \"}", 400, "missing or empty")
+            ("{\"content\":\"a\",\"username\":\"\"}", 400, "username"), ("{\"content\":\"a\",\"username\":\"${"x".repeat(33)}\"}", 400, "username"), ("{\"content\":\"${"x".repeat(2001)}\"}", 413, "2000")
+        ] {
+            let no = drop_in(mut s, h.path, body)
+            assert no.status == status && no.has(part)
+        }
+        let wrong = "${h.path[0..h.path.len() - 1]}!"
+        for path in [wrong, "/api/webhooks/${h.user.n}/", "/api/webhooks/7/${h.path.split("/")[4]}", "/api/webhooks/${h.user.n}"] { assert drop_in(mut s, path, "{\"content\":\"a\"}").status == 404 }
+        let long = refused(srv.live.Request { method: .Post, path: h.path.clone() }, .Bad { field: .Text, why: .Long }, "")
+        assert long is .Json { status: 413, body, .. } && body.contains("65536")
+        let server = s.server
+        s.world.act<()>(.None) { mut w => w.block(server, .Some(model.Bar { why: "Spam" }))? }?
+        let blocked = drop_in(mut s, h.path, "{\"content\":\"a\"}")
+        assert blocked.status == 403 && blocked.has("\"error\":\"server_blocked\"")
+    }
+}
+
+test "SRV-241 OPS-119 posts are limited for each webhook and for each sender" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let a = hooked(mut s, "One")?
+        let b = hooked(mut s, "Two")?
+        let body = "{\"content\":\"a\"}"
+        for i in 0..POSTS_A_MINUTE { assert drop_in(mut s, a.path, body, "203.0.113.$i").status == 201 }
+        let no = drop_in(mut s, a.path, body, "203.0.113.200")
+        assert no.status == 429 && no.has("\"retry_after\":") && no.wait_ms > 0 && drop_in(mut s, b.path, body, "203.0.113.200").status == 201
+        // Wrong addresses count too, so nobody tries them out.
+        for _ in 0..CALLS_A_MINUTE { assert drop_in(mut s, "/api/webhooks/7/wrong", body, "198.51.100.4").status == 404 }
+        assert drop_in(mut s, "/api/webhooks/7/wrong", body, "198.51.100.4").status == 429 && drop_in(mut s, b.path, body, "198.51.100.4").status == 429 && drop_in(mut s, b.path, body, "198.51.100.5").status == 201
+        later(60_000)
+        assert drop_in(mut s, a.path, body, "198.51.100.4").status == 201
+    }
+}

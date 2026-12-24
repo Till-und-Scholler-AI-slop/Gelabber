@@ -1,0 +1,73 @@
+/// Tokens of bots and addresses of webhooks. Whoever has one is the program, so the database holds only
+/// their hashes. They are 256 random bits: nobody guesses one, and a fast hash of it gives nothing away.
+namespace srv.bots
+
+/// A row per program that still works.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "bots"
+        steps: [
+            """
+            CREATE TABLE program_keys(
+                user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, hash TEXT NOT NULL UNIQUE, tail TEXT NOT NULL,
+                by INTEGER REFERENCES people(id) ON DELETE SET NULL, made_ms INTEGER NOT NULL, used_ms INTEGER
+            );
+            CREATE INDEX program_keys_by ON program_keys(by);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct Key { user: model.Id<model.User>, tail: str, by: Option<model.Id<model.User>>, made_ms: i64, used_ms: Option<i64> }
+
+/// Exact enough for the settings, and not a write for each request.
+priv const USED_STEP_MS: i64 = 300_000
+
+priv fn stamp(secret: str) -> str { std.enc.hex_32(std.crypto.sha256(secret)) }
+
+/// Gives a program its first secret.
+priv fn put_key(user: model.Id<model.User>, by: model.Id<model.User>, now: i64) -> str needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let secret = srv.live.secret()
+    let _ = sql"INSERT INTO program_keys(user, hash, tail, by, made_ms) VALUES($user, ${stamp(secret)}, ${tail_of(secret)}, $by, $now)".exec()?
+    secret
+}
+
+/// Gives it another one. Nobody gets in with the old one from here on.
+priv fn renew_key(user: model.Id<model.User>) -> str needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    let secret = srv.live.secret()
+    let _ = sql"UPDATE program_keys SET hash = ${stamp(secret)}, tail = ${tail_of(secret)}, used_ms = NULL WHERE user = $user".exec()?
+    secret
+}
+
+priv fn tail_of(secret: str) -> str { secret[secret.len() - model.HOOK_END..].clone() }
+
+priv fn key_of(user: model.Id<model.User>) -> Option<Key> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT user, tail, by, made_ms, used_ms FROM program_keys WHERE user = $user".query_opt<Key>()?
+}
+
+/// Whose secret this is. The search goes by the hash, so its time tells nobody how much of a guess was right.
+priv fn program_with(w: srv.live.World, secret: str) -> Option<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    if secret.is_empty() { return .None }
+    let user = sql"SELECT user FROM program_keys WHERE hash = ${stamp(secret)}".scalar_opt<i64>()?
+    let .Some(n) = user else { return .None }
+    let id = model.Id<model.User> { n }
+    if w.programs.contains(id) { .Some(id) } else { .None }
+}
+
+/// Keeps when a program last used its token.
+priv fn note_use(user: model.Id<model.User>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let .Some(k) = key_of(user)? else { return }
+    if k.used_ms is .Some(ms) && now - ms < USED_STEP_MS { return }
+    let _ = sql"UPDATE program_keys SET used_ms = $now WHERE user = $user".exec()?
+}
+
+/// The bot behind a token. It has no sign-in, and a number that no sign-in has stands in for one.
+pub fn who(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(user) = program_with(w, token)? else { return .None }
+    if w.programs.lookup(user) is .Some(p) && p.room.is_some() { return .None }
+    note_use(user, srv.live.now_ms())?
+    .Some(actor(user))
+}
+
+priv fn actor(user: model.Id<model.User>) -> srv.live.Actor { srv.live.Actor { user, sign_in: model.Id<model.Account.SignIn> { n: -user.n } } }

@@ -4,25 +4,13 @@ namespace app.messages
 @derive(Copy, Eq, Show)
 pub enum Side { Newest, Older, Newer }
 
-/// A file on its way to the server.
-pub struct Attached {
-    from: app.base.Picked
-    sent: i64 = 0
-    made: Option<model.File> = .None
-    /// When the server had it, by the clock of this device.
-    made_ms: i64 = 0
-    failed: Option<str> = .None
-}
-
-/// The server deletes what nobody sends within an hour.
-const FILE_KEPT_MS: i64 = 50 * 60_000
-
-/// What stands in the composer of one room.
+/// What stands in the composer of one room. Its files are with `app.files`.
 pub struct Draft {
     text: app.text.Written = app.text.Written {}
-    files: Vec<Attached> = []
     answers: Option<model.Message.Answer> = .None
     wrong: Option<model.Refusal> = .None
+    /// It goes as soon as its files are with the server.
+    waits: bool = false
     /// When it changed last. Text and answer are kept for a week from then.
     at_ms: i64 = 0
     /// Goes off by itself as soon as its files are there.
@@ -30,7 +18,7 @@ pub struct Draft {
 }
 
 /// Whether there is something that must not get lost.
-pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.files.is_empty() && d.answers.is_none() }
+pub fn Draft.is_empty(d: Draft) -> bool { d.text.is_empty() && d.answers.is_none() && !d.waits }
 
 /// A message that the server has not confirmed.
 @derive(Eq, Show, std.Json)
@@ -88,7 +76,7 @@ pub struct State {
     drafts: Map<model.Id<model.Room>, Draft> = Map.new()
     outgoing: Vec<Outgoing> = []
     edits: Vec<Editing> = []
-    picture: Option<model.File> = .None
+    files: app.files.State = app.files.State {}
     /// Pages we asked for and do not have yet.
     loading: Vec<(model.Id<model.Room>, Side)> = []
     /// Why the open room has no messages to show.
@@ -119,6 +107,7 @@ pub struct State {
     /// The buttons for formats are open without a selection.
     formats: bool = false
     time: Option<TimeAsk> = .None
+    share: Option<Sharing> = .None
     /// How many people `@everyone` in the draft would call, while the app asks about it.
     calling: Option<Crowd> = .None
     /// Whose drafts and messages these are.
@@ -151,8 +140,7 @@ pub enum Msg {
     DoNotCall
     /// Sends what is too long as a file.
     AsFile
-    Files { json: str }
-    RemoveFile { file: str }
+    Files(app.files.Msg)
     Older
     Newer
     ToNewest
@@ -166,6 +154,7 @@ pub enum Msg {
     StopReply
     CopyText(model.Id<model.Message>)
     CopyLink(model.Id<model.Message>)
+    DropCards(model.Id<model.Message>)
     /// It and all after it are new again.
     KeepUnread(model.Id<model.Message>)
     /// To the operator, or with `flag` to the moderators.
@@ -197,14 +186,12 @@ pub enum Msg {
     ForwardTo(model.Id<model.Room>)
     ForwardNote { text: str }
     ForwardSend
+    ShareFind { text: str }
+    ShareTo(model.Id<model.Room>)
     CloseForward
     Leave
     Stay
     Trust
-    Picture(model.Id<model.Message>, u64)
-    /// Only in the desktop program: the file opens in the program that the system has for it.
-    OpenFile(model.Id<model.Message>, u64)
-    ClosePicture
     Retry
     More(Side)
     /// Two quick taps or clicks. `by` is `touch` for a finger.
@@ -224,7 +211,8 @@ impl view.Typed for Msg {
             .TimeDate { .. } => .TimeDate { text: text.clone() }
             .TimeClock { .. } => .TimeClock { text: text.clone() }
             .EditText { id, .. } => .EditText { id, text: text.clone() }
-            .Files { .. } => .Files { json: text.clone() }
+            .Files(x) => .Files(view.Typed.with_text(x.clone(), text))
+            .ShareFind { .. } => .ShareFind { text: text.clone() }
             .ForwardFind { .. } => .ForwardFind { text: text.clone() }
             .ForwardNote { .. } => .ForwardNote { text: text.clone() }
             .Twice { id, .. } => .Twice { id, by: text.clone() }

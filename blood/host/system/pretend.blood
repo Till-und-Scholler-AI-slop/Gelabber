@@ -20,6 +20,8 @@ pub struct Seen {
     pub starts: Option<bool> = .None
     /// The notices that stand there now.
     pub notices: Vec<app.base.Banner> = []
+    /// The picture beside the last of them.
+    pub face: Option<Icon> = .None
 }
 
 pub struct Pretended {
@@ -92,10 +94,11 @@ pub layer Outside.Pretend: Outside, Stage {
             p.drawer
         })
     }
-    fn show(b: app.base.Banner) {
+    fn show(b: app.base.Banner, face: Option<Icon>) {
         std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| {
             p.seen.notices.retain { x => x.tag != b.tag }
             p.seen.notices.push(b.clone())
+            p.seen.face = face.clone()
         })
     }
     fn hide(tag: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.notices.retain { x => !tag.is_empty() && x.tag != tag } }) }

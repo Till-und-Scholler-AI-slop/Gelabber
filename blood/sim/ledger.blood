@@ -25,6 +25,7 @@ struct Wipe { server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, 
 fn Ledger.doom(mut l: Ledger, c: model.Command, now: i64) {
     match c {
         .Message(.Delete { id }) => { let _ = l.doomed.insert(id) }
+        .Server(.DeleteRoom { room }) => { let _ = l.felled.insert(room) }
         .Report(.Handled { flag, remove: true }) => { if l.flagged.lookup(flag) is .Some(id) { let _ = l.doomed.insert(id) } }
         .Member(.Ban { server, users, wipe_ms, .. }) => if wipe_ms > 0 { l.wipes.push(Wipe { server, users: users.clone(), from_ms: now - wipe_ms }) }
         _ => {}

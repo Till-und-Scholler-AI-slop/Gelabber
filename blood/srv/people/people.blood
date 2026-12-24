@@ -1,0 +1,258 @@
+/// Friends and blocks. The bonds themselves are in `srv.live`, because every event asks for them;
+/// here are the rules by which they come and go.
+namespace srv.people
+
+/// `asked_before` remembers for an hour that somebody said no, and when the other one was last told.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "people"
+        steps: [
+            """
+            CREATE TABLE asked_before(
+                asker INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, asked INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                told_ms INTEGER NOT NULL, declined_ms INTEGER, PRIMARY KEY(asker, asked)
+            ) WITHOUT ROWID;
+            CREATE INDEX asked_before_asked ON asked_before(asked);
+            CREATE INDEX asked_before_age ON asked_before(told_ms);
+            CREATE TABLE nicks(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, other INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, PRIMARY KEY(user, other)
+            ) WITHOUT ROWID;
+            CREATE INDEX nicks_other ON nicks(other);
+            CREATE TABLE friend_codes(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, code TEXT NOT NULL UNIQUE);
+            """
+        ]
+    }
+}
+
+/// How long a no holds, and how long asking again after taking it back stays quiet.
+priv const AGAIN_MS: i64 = 3_600_000
+/// How many names and codes somebody may try, so that nobody finds out who exists.
+priv const LOOKUPS: srv.live.Rate = srv.live.Rate { most: 20, per_ms: 3_600_000 }
+
+pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.People.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let me = who.user
+    match cmd {
+        .Ask(whom) => return .Yes(.People(ask(mut w, me, whom)?))
+        .Answer { user, yes } => answer(mut w, me, user, yes)?
+        .Withdraw { user } => {
+            if !w.has_asked(me, user) { fail .Missing }
+            forget_ask(mut w, me, user)?
+        }
+        .Part { user } => {
+            if !w.are_friends(me, user) { fail .Missing }
+            part(mut w, me, user)?
+        }
+        .Block { user } => block(mut w, me, user)?
+        .Unblock { user } => {
+            if !w.blocks(me, user) { fail .Missing }
+            w.drop_block(me, user)?
+            w.tell(.User(me), .People(.Unblocked { user }))
+            w.tell_shown(user, me)
+        }
+        .Nick { user, name } => nick(mut w, me, user, name)?
+        .Code { fresh } => return .Yes(.People(.Code(code(me, fresh)?)))
+        .LetIn(let_in) => {
+            let before = w.manners_of(me)
+            let near = if before.let_in.card_for_friends != let_in.card_for_friends { strangers_near(w, me) } else { [] }
+            choose(mut w, me, srv.live.Manners { let_in, ..before })?
+            for user in near { w.tell_shown(user, me) }
+        }
+        .Mode { mode, until_ms } => {
+            model.check_end(until_ms, srv.live.now_ms())?
+            choose(mut w, me, srv.live.Manners { mode, mode_until_ms: if mode is .Automatic { .None } else { until_ms }, ..w.manners_of(me) })?
+        }
+        .Status(status) => {
+            let clean: Option<model.Status> = if status is .Some(s) { s.clean(srv.live.now_ms())? } else { .None }
+            choose(mut w, me, srv.live.Manners { status: clean, ..w.manners_of(me) })?
+        }
+        .Idle { away } => {
+            w.set_idle(who, away)
+            w.note_presence(me)
+        }
+    }
+    .Yes(.Done)
+}
+
+priv fn person(w: srv.live.World, id: model.Id<model.User>) -> model.User fails { model.Refusal } { w.people.get_cloned(id) ?? fail model.Refusal.Missing }
+
+/// The person somebody names. Whoever does not exist and whoever does not want to be asked look the same.
+priv fn named(w: srv.live.World, me: model.Id<model.User>, whom: model.Whom) -> (model.Id<model.User>, rights.Way) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    match whom {
+        .User(id) => if w.are_near(me, id) { (id, .Profile) } else { fail .Missing }
+        .Name(typed) => {
+            let name = std.text.ascii_lower_str(typed.trim())
+            if name.starts_with("@") { name = name[1..].clone() }
+            let id = sql"SELECT id FROM people WHERE username = $name".scalar_opt<model.Id<model.User>>()?
+            (id ?? fail model.Refusal.Missing, .Name)
+        }
+        .Code(typed) => {
+            let clean = model.clean_code(typed) ?? fail model.Refusal.Missing
+            let id = sql"SELECT user FROM friend_codes WHERE code = $clean".scalar_opt<model.Id<model.User>>()?
+            (id ?? fail model.Refusal.Missing, .Code)
+        }
+    }
+}
+
+@derive(sql.Row)
+priv struct Before { told_ms: i64, declined_ms: Option<i64> }
+
+priv fn ask(mut w: srv.live.World, me: model.Id<model.User>, whom: model.Whom) -> model.People.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if whom is .Name(_) | .Code(_) { w.limit("friend", "${me.n}", LOOKUPS)? }
+    let (user, way) = named(w, me, whom)?
+    let now = srv.live.now_ms()
+    let before = sql"SELECT told_ms, declined_ms FROM asked_before WHERE asker = $me AND asked = $user".query_opt<Before>()?
+    let bond = w.bond(me, user)
+    if bond.friendship is .None && before is .Some(b) && b.declined_ms is .Some(at) { bond.friendship = .Declined { until_ms: at + AGAIN_MS } }
+    match rights.befriend(bond, w.doors(user), way, now)? {
+        .Accepts => {
+            befriend(mut w, user, me, now)?
+            return .Asked { user, friends: true }
+        }
+        .Waits => return .Asked { user, friends: false }
+        .Asks => {}
+    }
+    if sql"SELECT count(*) FROM friend_asks WHERE asker = $me".scalar<i64>()? >= model.FRIEND_ASKS_MOST { fail .Denied(.TooMany) }
+    let loud = !(before is .Some(b) && now - b.told_ms < AGAIN_MS)
+    let told = if before is .Some(b) && !loud { b.told_ms } else { now }
+    let _ = sql"INSERT INTO asked_before(asker, asked, told_ms) VALUES($me, $user, $told) ON CONFLICT(asker, asked) DO UPDATE SET told_ms = excluded.told_ms, declined_ms = NULL".exec()?
+    w.put_ask(me, user, now)?
+    w.tell(.User(me), .People(.Asked { ask: model.Ask { user, mine: true, at_ms: now }, person: person(w, user)?, loud: false }))
+    w.tell(.User(user), .People(.Asked { ask: model.Ask { user: me, mine: false, at_ms: now }, person: person(w, me)?, loud }))
+    .Asked { user, friends: false }
+}
+
+priv fn answer(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, yes: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if !w.has_asked(user, me) { fail .Missing }
+    let now = srv.live.now_ms()
+    if yes { return befriend(mut w, user, me, now)? }
+    let _ = sql"UPDATE asked_before SET declined_ms = $now WHERE asker = $user AND asked = $me".exec()?
+    forget_ask(mut w, user, me)?
+}
+
+/// The request of `asker` is accepted.
+priv fn befriend(mut w: srv.live.World, asker: model.Id<model.User>, asked: model.Id<model.User>, now: i64) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    forget_ask(mut w, asker, asked)?
+    let _ = sql"DELETE FROM asked_before WHERE asker = $asker AND asked = $asked".exec()?
+    w.put_friends(asker, asked, now)?
+    // Friends need no message request, also not the one they had begun with.
+    if w.direct(asker, asked) is .Some(room) { w.drop_knock(room)? }
+    w.tell(.User(asker), .People(.Befriended { friend: model.Friend { user: asked, since_ms: now }, person: person(w, asked)?, loud: true }))
+    w.tell(.User(asked), .People(.Befriended { friend: model.Friend { user: asker, since_ms: now }, person: person(w, asker)?, loud: false }))
+    w.tell_shown(asker, asked)
+    w.tell_shown(asked, asker)
+}
+
+/// Takes an open request away, on both sides and without a word about why.
+priv fn forget_ask(mut w: srv.live.World, asker: model.Id<model.User>, asked: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    w.drop_ask(asker, asked)?
+    w.tell(.User(asker), .People(.AskGone { user: asked }))
+    w.tell(.User(asked), .People(.AskGone { user: asker }))
+}
+
+priv fn part(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    w.drop_friends(me, user)?
+    for (a, b) in [(me, user), (user, me)] {
+        w.tell(.User(a), .People(.Parted { user: b }))
+        if w.are_near(a, b) { w.tell_shown(a, b) } else { w.tell(.User(a), .People(.Shown(model.Shown { user: b, presence: .Offline }))) }
+    }
+}
+
+priv fn block(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    if user == me { fail .Denied(.Oneself) }
+    let other = person(w, user)?
+    if w.blocks(me, user) { return }
+    if sql"SELECT count(*) FROM blocks WHERE user = $me".scalar<i64>()? >= model.BLOCKS_MOST { fail .Denied(.TooMany) }
+    if w.are_friends(me, user) { part(mut w, me, user)? }
+    if w.has_asked(me, user) { forget_ask(mut w, me, user)? }
+    if w.has_asked(user, me) { forget_ask(mut w, user, me)? }
+    let now = srv.live.now_ms()
+    w.put_block(me, user, now)?
+    w.tell(.User(me), .People(.Blocked { blocked: model.Blocked { user, since_ms: now }, person: other }))
+    w.tell(.User(user), .People(.Shown(model.Shown { user: me, presence: .Offline })))
+}
+
+priv fn nick(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, typed: str) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let name = typed.trim()
+    if name.is_empty() {
+        let _ = sql"DELETE FROM nicks WHERE user = $me AND other = $user".exec()?
+    } else {
+        if !w.are_friends(me, user) { fail .Missing }
+        model.check_line(.Name, name, model.NICK_MOST)?
+        let _ = sql"INSERT INTO nicks(user, other, name) VALUES($me, $user, $name) ON CONFLICT(user, other) DO UPDATE SET name = excluded.name".exec()?
+    }
+    w.tell(.User(me), .People(.Nick(model.Nick { user, name })))
+}
+
+priv fn code(me: model.Id<model.User>, fresh: bool) -> str needs { sql.Db, std.sys.Random } fails { sql.Error } {
+    if !fresh && sql"SELECT code FROM friend_codes WHERE user = $me".scalar_opt<str>()? is .Some(old) { return old }
+    let new = model.code_of(srv.live.random(8))
+    // Out of a million million codes one in use comes up once in a lifetime, and then a second time does not.
+    while sql"SELECT user FROM friend_codes WHERE code = $new".scalar_opt<i64>()? is .Some(_) { new = model.code_of(srv.live.random(8)) }
+    let _ = sql"INSERT INTO friend_codes(user, code) VALUES($me, $new) ON CONFLICT(user) DO UPDATE SET code = excluded.code".exec()?
+    new
+}
+
+/// Keeps what somebody chose and tells their other devices and, if it shows, everybody else.
+priv fn choose(mut w: srv.live.World, me: model.Id<model.User>, move m: srv.live.Manners) needs { sql.Db } fails { sql.Error } {
+    if w.manners_of(me) == m { return }
+    w.tell(.User(me), .People(.Mine(m.mine())))
+    w.put_manners(me, move m)?
+    w.note_presence(me)
+}
+
+/// Everybody on a server with this person who is no friend.
+priv fn strangers_near(w: srv.live.World, me: model.Id<model.User>) -> Vec<model.Id<model.User>> {
+    let out: Set<model.Id<model.User>> = Set.new()
+    for s in w.servers_of(me) {
+        let .Some(c) = w.servers.get_view(s.id) else { continue }
+        for id in c.members.keys_view() { if id != me && !w.are_friends(me, id) { let _ = out.insert(id) } }
+    }
+    out.items_view().to_vec()
+}
+
+@derive(sql.Row)
+priv struct Pair { user: model.Id<model.User>, at_ms: i64 }
+
+/// The part of the first picture that shows how people stand to each other.
+pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.People.Start needs { sql.Db } fails { sql.Error } {
+    let me = who.user
+    let ids: Vec<model.Id<model.User>> = []
+    let out = model.People.Start { mine: w.manners_of(me).mine() }
+    for r in sql"SELECT friend AS user, since_ms AS at_ms FROM friends WHERE user = $me".query_as<Pair>()? {
+        ids.push(r.user)
+        out.friends.push(model.Friend { user: r.user, since_ms: r.at_ms })
+    }
+    for r in sql"SELECT asked AS user, at_ms FROM friend_asks WHERE asker = $me".query_as<Pair>()? {
+        ids.push(r.user)
+        out.asks.push(model.Ask { user: r.user, mine: true, at_ms: r.at_ms })
+    }
+    for r in sql"SELECT asker AS user, at_ms FROM friend_asks WHERE asked = $me".query_as<Pair>()? {
+        ids.push(r.user)
+        out.asks.push(model.Ask { user: r.user, mine: false, at_ms: r.at_ms })
+    }
+    for r in sql"SELECT blocked AS user, since_ms AS at_ms FROM blocks WHERE user = $me".query_as<Pair>()? {
+        ids.push(r.user)
+        out.blocks.push(model.Blocked { user: r.user, since_ms: r.at_ms })
+    }
+    out.nicks = sql"SELECT other AS user, name FROM nicks WHERE user = $me".query_as<model.Nick>()?
+    for n in out.nicks { ids.push(n.user) }
+    out.people = w.people_of(ids)
+    out.shown = w.all_shown_to(me, ids)
+    out
+}
+
+/// Once a second.
+pub fn beat(mut w: srv.live.World, now_ms: i64) needs { sql.Db } fails { sql.Error } { w.end_choices(now_ms)? }
+
+/// Once a minute.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let old = srv.live.now_ms() - AGAIN_MS
+    for r in sql"SELECT asker AS user, asked AS other FROM asked_before WHERE told_ms < $old AND coalesce(declined_ms, 0) < $old".query_as<Asked>()? {
+        if w.has_asked(r.user, r.other) { continue }
+        let _ = sql"DELETE FROM asked_before WHERE asker = ${r.user} AND asked = ${r.other}".exec()?
+    }
+}
+
+@derive(sql.Row)
+priv struct Asked { user: model.Id<model.User>, other: model.Id<model.User> }

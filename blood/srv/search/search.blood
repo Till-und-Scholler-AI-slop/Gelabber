@@ -117,7 +117,7 @@ priv fn rarest(room: model.Id<model.Room>, wants: Vec<mark.Want>, s: Span, begin
 }
 
 @derive(sql.Row)
-priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64 }
+priv struct Line { id: model.Id<model.Message>, room: model.Id<model.Room>, author: model.Id<model.User>, text: str, made_ms: i64, hook: Option<str> }
 
 priv fn has_entry(l: Line, e: str) -> bool needs { sql.Db } fails { sql.Error } {
     sql"SELECT 1 FROM found WHERE room = ${l.room} AND entry = $e AND back = ${-l.id.n}".scalar_opt<i64>()? is .Some(_)
@@ -126,7 +126,7 @@ priv fn has_entry(l: Line, e: str) -> bool needs { sql.Db } fails { sql.Error } 
 priv fn hit(l: Line) -> model.Search.Hit needs { sql.Db } fails { sql.Error } {
     let files: Vec<str> = []
     for (_, f) in store.files_between(l.room, l.id, l.id)? { files.push(f.name.clone()) }
-    model.Search.Hit { id: l.id, room: l.room, author: l.author, made_ms: l.made_ms, text: l.text.clone(), files }
+    model.Search.Hit { id: l.id, room: l.room, author: l.author, made_ms: l.made_ms, text: l.text.clone(), files, hook: l.hook.clone() }
 }
 
 priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> model.Search.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
@@ -172,7 +172,7 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
         if read == READ_MOST { count = model.SEARCH_COUNT_MOST }
         if count >= model.SEARCH_COUNT_MOST || !first && more { break }
         read += 1
-        let line = sql"SELECT id, room, author, text, made_ms FROM messages WHERE id = $id".query_as<Line>()?
+        let line = sql"SELECT id, room, author, text, made_ms, hook FROM messages WHERE id = $id".query_as<Line>()?
         if line.is_empty() { continue }
         let l = line[0].clone()
         if !words.is_empty() && !words.finds(mark.search_text(l.text)) { continue }

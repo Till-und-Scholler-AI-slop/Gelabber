@@ -1,0 +1,14 @@
+/// The whiteboard of each server: what is on it, and who draws there right now.
+Package {
+    name: "srv.whiteboard"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "srv.live", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    test_deps: [
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

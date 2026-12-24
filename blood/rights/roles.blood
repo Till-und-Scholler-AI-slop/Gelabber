@@ -77,12 +77,16 @@ pub fn Server.check_pick(s: Server, m: Member, at: u64, now_ms: i64) fails { mod
     if m.hold.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: m.hold.timeout_until_ms }) }
 }
 
+/// Whether a member may change or delete a bot. One without a role stands below everybody who manages the server.
+pub fn Member.check_bot(m: Member, bot: Member, now_ms: i64) fails { model.Refusal } {
+    m.check(.Manage, now_ms)?
+    if bot.rank != NO_RANK && !m.outranks(bot.rank) { fail .Denied(.Rank) }
+}
+
 /// Whether a member may hold the token of a bot: with it they do and read what the bot does.
 pub fn Member.check_token(m: Member, bot: Member, rooms: [Room], now_ms: i64) fails { model.Refusal } {
-    if m.server_closed { fail .Denied(.ServerClosed) }
-    m.need(.ManageServer, now_ms)?
+    m.check_bot(bot, now_ms)?
     if m.hold.timeout_until_ms > now_ms { fail .Denied(.TimedOut { until_ms: m.hold.timeout_until_ms }) }
-    if bot.rank != NO_RANK && !m.outranks(bot.rank) { fail .Denied(.Rank) }
     m.check_held(bot.held)?
     for r in rooms { if bot.sees(r) && !m.sees(r) { fail .Denied(.NotHeld(.ViewChannels)) } }
 }

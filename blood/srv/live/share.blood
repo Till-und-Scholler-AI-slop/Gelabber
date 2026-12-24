@@ -1,0 +1,49 @@
+/// What a subject puts into the archive of a person. `srv.app` reads it in slices and writes it down.
+namespace srv.live
+
+pub enum Share {
+    /// One file with this text.
+    Text { path: str, text: str }
+    /// A list in JSON. The question answers with `Share.Entry`: `text` is one entry of the list. An entry with a
+    /// room goes into the file of that room, below `path`. `of` ends with its condition, and `by` is the column
+    /// behind `id`, so that each slice asks only for its own rows.
+    Rows { path: str, of: sql.Query, by: sql.Query }
+    /// Files as they were uploaded. `id` names the bytes, `text` the file in the archive.
+    Files { of: sql.Query, by: sql.Query }
+}
+
+/// `id` grows from row to row, and a slice goes on behind the last one.
+@derive(Eq, Show, sql.Row)
+pub struct Share.Entry { id: i64, room: Option<model.Id<model.Room>>, text: str }
+
+/// The rows of a share behind `after`.
+pub fn shared(of: sql.Query, by: sql.Query, after: i64, most: i64) -> Vec<Share.Entry> needs { sql.Db } fails { sql.Error } {
+    sql"$of AND $by > $after ORDER BY $by LIMIT $most".query_as<Share.Entry>()?
+}
+
+/// A time as the archive writes it, for a column of milliseconds.
+pub fn stamp_of(column: sql.Query) -> sql.Query { sql"strftime('%Y-%m-%dT%H:%M:%SZ', $column / 1000, 'unixepoch')" }
+
+/// The file of a room in the archive. Conversations outside of a server have their own folder.
+pub fn World.share_path(w: World, room: model.Id<model.Room>) -> str {
+    let .Some(r) = w.rooms.get_view(room) else { return "other/${room.n}.json" }
+    let name = if r.name.is_empty() { "${room.n}" } else { "${share_name(r.name)}-${room.n}" }
+    let .Some(s) = r.server else { return "direct/$name.json" }
+    let server = match w.servers.get_view(s) { .Some(c) => share_name(c.server.name), .None => "" }
+    "$server-${s.n}/$name.json"
+}
+
+/// A name that every system can unpack.
+pub fn share_name(name: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < name.len() && out.len() < 120 {
+        let end = at + 1
+        while !name.is_char_boundary(end) { end += 1 }
+        let c = name.byte(at)
+        out.push(if c < 32 || c == 127 || "<>:\"/\\|?*".contains(name[at..end]) { "_" } else { name[at..end] })
+        at = end
+    }
+    while out.ends_with(".") || out.ends_with(" ") { out = out[..out.len() - 1].clone() }
+    if out.is_empty() { "_" } else { out }
+}

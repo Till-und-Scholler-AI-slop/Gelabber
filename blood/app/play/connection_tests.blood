@@ -94,7 +94,7 @@ test "APP-018 a connection that died without a word is noticed after 30 seconds"
 test "APP-020 a server that does not answer at the start is asked again after 2, 5, 15 and 30 seconds" {
     let s = sample()
     s.fake.up = false
-    let p = Play.start(move s.fake, known(begin_wide()))
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..known(begin_wide()) })
     assert p.says("Der Server antwortet nicht.") && p.says("Du bleibst angemeldet") && p.says("Nächster Versuch in 2 s")
     p.wait(1000)
     assert p.says("Nächster Versuch in 1 s")

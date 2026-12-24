@@ -1,0 +1,104 @@
+/// Direct conversations and groups, as this client knows them.
+namespace app.base
+
+/// The conversation that belongs to a room without a server.
+pub fn Core.talk(c: Core, room: model.Id<model.Room>) -> Option<model.Talk> {
+    for t in c.talks { if t.room.id == room { return .Some(t.clone()) } }
+    .None
+}
+
+/// The conversation on the screen.
+pub fn Core.open_talk(c: Core) -> Option<model.Talk> { match c.room { .Some(room) => c.talk(room), .None => .None } }
+
+/// The other one in a direct conversation. None in a group and when the account is gone.
+pub fn Core.partner(c: Core, room: model.Id<model.Room>) -> Option<model.Id<model.User>> {
+    let .Some(t) = c.talk(room) else { return .None }
+    if !(t.room.kind is .Direct) { return .None }
+    for id in t.people { if id != c.me && !c.is_gone(id) { return .Some(id) } }
+    .None
+}
+
+/// What decides in a conversation without a server. That the other one blocked this person or is away
+/// only the server knows, and it says so when it matters.
+fn Core.talk_access(c: Core, room: model.Id<model.Room>) -> rights.Access fails { model.Refusal } {
+    let .Some(t) = c.talk(room) else { fail .Missing }
+    if t.room.kind is .Group { return rights.group_access(0) }
+    let .Some(other) = c.partner(room) else { return rights.Talk { peer: .Gone }.access() }
+    let request: rights.Request = match t.request { .None => .None, .ToMe => .ToMe, .FromMe { sent } => .FromMe { sent } }
+    rights.Talk { block: if c.social.blocks(other) { .Mine } else { .None }, request }.access()
+}
+
+/// What a room is called where somebody reads it: "#general", "Mira", "Mira, Till".
+pub fn Core.title(c: Core, r: model.Room) -> str {
+    match r.kind {
+        .Text | .Forum => "#${c.room_name(r)}"
+        .Direct => match c.partner(r.id) { .Some(id) => c.person(id), .None => c.t(lang.security.GONE_PERSON) }
+        .Group => {
+            if !r.name.is_empty() { return r.name.clone() }
+            let names: Vec<str> = []
+            if c.talk(r.id) is .Some(t) { for id in t.people { if id != c.me { names.push(c.person(id)) } } }
+            if names.is_empty() { c.person(c.me) } else { std.text.join(names, ", ") }
+        }
+        _ => c.room_name(r)
+    }
+}
+
+/// Message requests that wait for an answer of this person.
+pub fn Core.requests(c: Core) -> Vec<model.Talk> {
+    let out: Vec<model.Talk> = []
+    for t in c.talks { if t.request is .ToMe && !t.closed { out.push(t.clone()) } }
+    out
+}
+
+/// Conversations in the order of the list: pinned ones, then the one written to last.
+pub fn Core.talks_listed(c: Core) -> Vec<model.Talk> {
+    let out: Vec<model.Talk> = []
+    for t in c.talks { if !t.closed && !(t.request is .ToMe) { out.push(t.clone()) } }
+    out.sort_by { a, b =>
+        match (a.pinned_ms, b.pinned_ms) {
+            (.Some(x), .Some(y)) => x.cmp(y)
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => c.newest_in(b).cmp(c.newest_in(a))
+        }
+    }
+    out
+}
+
+/// A new message, or a change of the newest one, in a conversation.
+fn Core.note_last(mut c: Core, m: model.Message, isnew: bool) {
+    if c.talk(m.room) is .None { return }
+    if isnew || c.last.get_view(m.room) is .Some(old) && old.id == m.id { c.last.insert(m.room, m.clone()) }
+}
+
+/// Ids grow with time, so the newest message or else the room says when something happened last.
+fn Core.newest_in(c: Core, t: model.Talk) -> i64 { match c.last.get_view(t.room.id) { .Some(m) => m.id.n, .None => t.room.id.n } }
+
+fn Core.take_talk(mut c: Core, e: model.Talk.Event) {
+    match e {
+        .Changed { talk, people } => {
+            for u in people { c.meet(u) }
+            c.put_talk(talk)
+        }
+        .Gone(room) => {
+            c.talks.retain { t => t.room.id != room }
+            c.rooms.retain { r => r.id != room }
+            let _ = c.last.remove(room)
+            let _ = c.histories.remove(room)
+            if c.place == .Talk(room) { c.turn(.Home) }
+        }
+        .Asked { .. } | .Accepted { .. } => {}
+        .Last { room, last } => { if last is .Some(m) { c.last.insert(room, m.clone()) } else { let _ = c.last.remove(room) } }
+    }
+}
+
+fn Core.put_talk(mut c: Core, talk: model.Talk) {
+    c.put_room(talk.room)
+    for t in mut c.talks {
+        if t.room.id == talk.room.id {
+            t = talk.clone()
+            return
+        }
+    }
+    c.talks.push(talk.clone())
+}

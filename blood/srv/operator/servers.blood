@@ -14,24 +14,38 @@ priv fn weights(w: srv.live.World) -> Map<model.Id<model.Server>, i64> needs { s
     out
 }
 
-priv fn seen(w: srv.live.World, id: model.Id<model.Server>, weighed: Map<model.Id<model.Server>, i64>) -> Option<model.Operator.Server> needs { sql.Db } fails { sql.Error } {
+/// What a list of servers looks up once and not for each of them.
+priv struct Sums { bytes: Map<model.Id<model.Server>, i64>, out: Map<model.Id<model.Server>, model.Delisted> }
+
+priv fn sums(w: srv.live.World) -> Sums needs { sql.Db, std.sys.Clock } fails { sql.Error } { Sums { bytes: weights(w)?, out: srv.servers.delisted()? } }
+
+priv fn seen(w: srv.live.World, id: model.Id<model.Server>, sums: Sums) -> Option<model.Operator.Server> needs { sql.Db } fails { sql.Error } {
     let .Some(c) = w.servers.get_view(id) else { return .None }
     let s = c.server
     let owner = w.people.get_cloned(s.owner) ?? model.User { id: s.owner, name: "", username: "", state: .Gone }
     .Some(model.Operator.Server {
         server: id, name: s.name.clone(), picture: s.picture, owner, owner_email: srv.accounts.email_of(s.owner)? ?? "", members: c.members.len().to_i64()
-        bytes: weighed.lookup(id) ?? 0, blocked: c.blocked.clone(), reports: srv.reports.open_about(id)?.len().to_i64()
+        bytes: sums.bytes.lookup(id) ?? 0, blocked: c.blocked.clone(), listed: is_listed(w, c, sums.out), delisted: out_of(sums.out, id), reports: srv.reports.open_about(id)?.len().to_i64()
     })
+}
+
+/// It stands in the directory now.
+priv fn is_listed(w: srv.live.World, c: srv.live.Community, out: Map<model.Id<model.Server>, model.Delisted>) -> bool { w.settings.directory && srv.servers.is_listed(c) && !out.contains(c.server.id) }
+
+priv fn out_of(out: Map<model.Id<model.Server>, model.Delisted>, id: model.Id<model.Server>) -> Option<model.Bar> {
+    let .Some(d) = out.lookup(id) else { return .None }
+    .Some(model.Bar { why: d.reason.clone(), until_ms: if d.until_ms == model.FOR_EVER { .None } else { .Some(d.until_ms) } })
 }
 
 priv fn servers(w: srv.live.World, find: str, which: model.Operator.WhichServers, skip: i64) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let text = clean_find(find)?
     let ids: Vec<model.Id<model.Server>> = []
     let reported = srv.reports.reported()?
+    let sums = sums(w)?
     for c in w.servers.values_view() {
         let fits = match which {
             .All => true
-            .Listed => false
+            .Listed => is_listed(w, c, sums.out)
             .Reported => reported.contains(c.server.id)
             .Blocked => c.blocked.is_some()
         }
@@ -43,13 +57,12 @@ priv fn servers(w: srv.live.World, find: str, which: model.Operator.WhichServers
     ids.sort_by { a, b => b.cmp(a) }
     let from = std.num.min(std.num.max(skip, 0).to_u64(), ids.len())
     let rows: Vec<model.Operator.Server> = []
-    let weighed = weights(w)?
-    for id in ids.slice(from, std.num.min(from + model.OPERATOR_PAGE.to_u64(), ids.len())) { if seen(w, id, weighed)? is .Some(x) { rows.push(x) } }
+    for id in ids.slice(from, std.num.min(from + model.OPERATOR_PAGE.to_u64(), ids.len())) { if seen(w, id, sums)? is .Some(x) { rows.push(x) } }
     .Servers { rows, all: ids.len().to_i64() }
 }
 
 priv fn server_card(w: srv.live.World, id: model.Id<model.Server>) -> model.Operator.Server needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let .Some(x) = seen(w, id, weights(w)?)? else { fail .Missing }
+    let .Some(x) = seen(w, id, sums(w)?)? else { fail .Missing }
     x
 }
 
@@ -96,5 +109,16 @@ priv fn block(mut w: srv.live.World, me: Operator, id: model.Id<model.Server>, w
     w.block(id, .Some(bar.clone()))?
     tell_person(mut w, me, was.owner.id, .Blocked { server: was.name.clone() }, bar, tell)?
     record(mut w, me, "servers.block", id.n, std.json.encode(bar))?
+    close_about(mut w, me, id, bar.why)?
+}
+
+/// Out of the directory. On the server itself nothing changes.
+priv fn delist(mut w: srv.live.World, me: Operator, id: model.Id<model.Server>, wanted: model.Bar, tell: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let was = server_card(w, id)?
+    let bar = wanted.clean(srv.live.now_ms())?
+    if was.delisted == .Some(bar.clone()) { return }
+    srv.servers.delist(id, .Some(model.Delisted { reason: bar.why.clone(), until_ms: bar.until_ms ?? model.FOR_EVER }))?
+    tell_person(mut w, me, was.owner.id, .Delisted { server: was.name.clone() }, bar, tell)?
+    record(mut w, me, "servers.delist", id.n, std.json.encode(bar))?
     close_about(mut w, me, id, bar.why)?
 }

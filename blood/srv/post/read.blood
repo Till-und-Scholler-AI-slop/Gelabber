@@ -15,22 +15,43 @@ priv struct Row {
     origin_ms: Option<i64>
     line: Option<str>
     calls: Option<str>
+    alone: bool
+    hook: Option<str>
 }
+
+/// Whether this person sees it at all, as far as blocks and refused requests go.
+priv fn is_for(r: Row, reader: model.Id<model.User>) -> bool { !r.alone || r.author == reader }
 
 priv fn row_at(id: model.Id<model.Message>) -> Option<Row> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls FROM messages WHERE id = $id".query_opt<Row>()?
+    sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE id = $id".query_opt<Row>()?
 }
 
-/// The newest `most` messages below `pos`, from old to new.
-priv fn before(room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
-    let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls FROM messages WHERE room = $room AND pos < $pos ORDER BY pos DESC LIMIT $most".query_as<Row>()?
-    rows.reverse()
-    rows
+/// The newest `most` messages below `pos`, from old to new. The few that only their author sees are left out
+/// here: with a condition outside the index the database reads the whole room before it takes fifty.
+priv fn before(reader: model.Id<model.User>, room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Row> = []
+    let below = pos
+    while out.len() < most.to_u64() {
+        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE room = $room AND pos < $below ORDER BY pos DESC LIMIT $most".query_as<Row>()?
+        for r in rows { if is_for(r, reader) && out.len() < most.to_u64() { out.push(r.clone()) } }
+        if rows.len() < most.to_u64() { break }
+        below = rows[rows.len() - 1].id.n
+    }
+    out.reverse()
+    out
 }
 
 /// The oldest `most` messages from `pos` on.
-priv fn since(room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls FROM messages WHERE room = $room AND pos >= $pos ORDER BY pos LIMIT $most".query_as<Row>()?
+priv fn since(reader: model.Id<model.User>, room: model.Id<model.Room>, pos: i64, most: i64) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Row> = []
+    let from = pos
+    while out.len() < most.to_u64() {
+        let rows = sql"SELECT id, room, author, text, made_ms, edited_ms, answers, origin, origin_room, origin_ms, line, calls, alone, hook FROM messages WHERE room = $room AND pos >= $from ORDER BY pos LIMIT $most".query_as<Row>()?
+        for r in rows { if is_for(r, reader) && out.len() < most.to_u64() { out.push(r.clone()) } }
+        if rows.len() < most.to_u64() { break }
+        from = rows[rows.len() - 1].id.n + 1
+    }
+    out
 }
 
 /// The message without what depends on its reader.
@@ -39,7 +60,7 @@ priv fn plain(r: Row, move files: Vec<model.File>) -> model.Message {
     let calls: Option<model.Message.Calls> = match r.calls { .Some(t) => (try std.json.decode<model.Message.Calls>(t)).ok(), .None => .None }
     model.Message {
         id: r.id, room: r.room, author: r.author, text: r.text.clone(), files, made_ms: r.made_ms, edited_ms: r.edited_ms, line, calls
-        forwarded: if r.origin.is_some() { .Some(.Elsewhere) } else { .None }
+        forwarded: if r.origin.is_some() { .Some(.Elsewhere) } else { .None }, hook: r.hook.clone()
     }
 }
 
@@ -49,25 +70,34 @@ priv fn files_of(r: Row) -> Vec<model.File> needs { sql.Db } fails { sql.Error }
     out
 }
 
+priv fn whole(r: Row, reader: Option<model.Id<model.User>>) -> model.Message needs { sql.Db } fails { sql.Error } {
+    let m = plain(r, files_of(r)?)
+    m.poll = poll_of(r.id, reader)?
+    m
+}
+
 /// The message as everybody in the room knows it: with its files, without its original, its
 /// reactions and its pin.
 pub fn find(id: model.Id<model.Message>) -> Option<model.Message> needs { sql.Db } fails { sql.Error } {
     let .Some(r) = row_at(id)? else { return .None }
-    .Some(plain(r, files_of(r)?))
+    .Some(whole(r, .None)?)
 }
 
 /// A message this person may read. Everything else is missing for them.
 pub fn seen(w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.Message>) -> model.Message needs { sql.Db } fails { sql.Error, model.Refusal } {
-    let .Some(m) = find(id)? else { fail .Missing }
-    if !srv.live.reads(w, who, m.room, m.made_ms) { fail .Missing }
-    m
+    let .Some(r) = row_at(id)? else { fail .Missing }
+    if !is_for(r, who) || !srv.live.reads(w, who, r.room, r.made_ms) { fail .Missing }
+    whole(r, .Some(who))?
 }
 
 /// What an answer shows of the message it answers, for a reader who may read that.
 priv fn original(r: Row) -> model.Message.Original needs { sql.Db } fails { sql.Error } {
     let what: model.Message.Shape = .Text
     let text = mark.excerpt(r.text, mark.REPLY_MOST)
-    if r.line.is_some() { what = .Line } else if r.text.is_empty() {
+    if r.line.is_some() { what = .Line } else if poll_of(r.id, .None)? is .Some(p) {
+        what = .Poll
+        text = p.question.clone()
+    } else if r.text.is_empty() {
         let files = files_of(r)?
         what = .File
         if !files.is_empty() {
@@ -75,7 +105,7 @@ priv fn original(r: Row) -> model.Message.Original needs { sql.Db } fails { sql.
             text = files[0].name.clone()
         }
     }
-    model.Message.Original { id: r.id, what, author: .Some(r.author), text }
+    model.Message.Original { id: r.id, what, author: .Some(r.author), hook: r.hook.clone(), text }
 }
 
 priv fn hidden(id: model.Id<model.Message>) -> model.Message.Original { model.Message.Original { id, what: .Hidden } }
@@ -99,8 +129,11 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
     let tallies = sql"SELECT message, emoji, count FROM tallies WHERE room = $room AND message >= $first AND message <= $last ORDER BY message, id".query_as<Tally>()?
     let mine = if tallies.is_empty() { [] } else { sql"SELECT message, emoji FROM reactions WHERE user = $reader AND room = $room AND message >= $first AND message <= $last".query_as<Mine>()? }
     let pins = sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()?
+    let polls = polls_between(room, first, last)?
+    let cards = srv.links.between(room, first, last)?
     let next: u64 = 0
     let tally: u64 = 0
+    let card: u64 = 0
     for r in rows {
         let own: Vec<model.File> = []
         while next < files.len() && files[next].0 == r.id {
@@ -114,10 +147,15 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
             if t.message != r.id { continue }
             m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: mine.any({ x => x.message == t.message && x.emoji == t.emoji }), first: names(room, t.message, t.emoji, model.REACTION_NAMES)? })
         }
+        for p in polls { if p.message == r.id { m.poll = .Some(poll_from(p, .Some(reader))?) } }
+        while card < cards.len() && cards[card].0.n <= r.id.n {
+            if cards[card].0 == r.id { m.cards.push(cards[card].1.clone()) }
+            card += 1
+        }
         for p in pins { if p.message == r.id { m.pinned_ms = .Some(p.at_ms) } }
         if r.answers is .Some(id) {
             m.answers = .Some(match row_at(id)? {
-                .Some(o) => if srv.live.reads(w, reader, o.room, o.made_ms) { original(o)? } else { hidden(id) }
+                .Some(o) => if is_for(o, reader) && srv.live.reads(w, reader, o.room, o.made_ms) { original(o)? } else { hidden(id) }
                 .None => model.Message.Original { id, what: .Deleted }
             })
         }
@@ -153,23 +191,32 @@ priv fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.
     w.people_of(ids)
 }
 
-priv fn around(room: model.Id<model.Room>, id: model.Id<model.Message>) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
-    let out = before(room, id.n, model.MESSAGE_AROUND)?
-    out.append_move(move since(room, id.n, model.MESSAGE_AROUND + 1)?)
+/// The newest message of a room that this person sees.
+pub fn newest(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error } {
+    let .Ok(from) = try srv.live.reads_from(w, who, room) else { return .None }
+    let rows = before(who, room, std.i64.MAX, 1)?
+    if rows.is_empty() || rows[0].made_ms < from { return .None }
+    let all = dress(w, who, room, rows)?
+    .Some(all[0].clone())
+}
+
+priv fn around(reader: model.Id<model.User>, room: model.Id<model.Room>, id: model.Id<model.Message>) -> Vec<Row> needs { sql.Db } fails { sql.Error } {
+    let out = before(reader, room, id.n, model.MESSAGE_AROUND)?
+    out.append_move(move since(reader, room, id.n, model.MESSAGE_AROUND + 1)?)
     out
 }
 
 pub fn read(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>, part: model.Message.Part) -> model.Message.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
     let from = srv.live.reads_from(w, who, room)?
     let rows = match part {
-        .Newest => before(room, std.i64.MAX, model.MESSAGE_PAGE)?
-        .Before(id) => before(room, id.n, model.MESSAGE_PAGE)?
-        .After(id) => since(room, id.n + 1, model.MESSAGE_PAGE)?
-        .At(id) => around(room, id)?
+        .Newest => before(who, room, std.i64.MAX, model.MESSAGE_PAGE)?
+        .Before(id) => before(who, room, id.n, model.MESSAGE_PAGE)?
+        .After(id) => since(who, room, id.n + 1, model.MESSAGE_PAGE)?
+        .At(id) => around(who, room, id)?
         .Around(id) => {
             let found = row_at(id)?
-            if !(found is .Some(m) && m.room == room && m.made_ms >= from) { fail .Missing }
-            around(room, id)?
+            if !(found is .Some(m) && m.room == room && m.made_ms >= from && is_for(m, who)) { fail .Missing }
+            around(who, room, id)?
         }
     }
     rows.retain { r => r.made_ms >= from }
@@ -177,9 +224,9 @@ pub fn read(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.R
     let (first, last): (i64, i64) = if rows.is_empty() {
         match part { .Newest | .Around(_) | .At(_) => (0, std.i64.MAX), .Before(id) => (id.n, id.n - 1), .After(id) => (id.n + 1, id.n) }
     } else { (rows[0].id.n, rows[rows.len() - 1].id.n) }
-    let past = before(room, first, 1)?
+    let past = before(who, room, first, 1)?
     let older = !past.is_empty() && past[0].made_ms >= from
-    let newer = last < std.i64.MAX && !since(room, last + 1, 1)?.is_empty()
+    let newer = last < std.i64.MAX && !since(who, room, last + 1, 1)?.is_empty()
     let messages = dress(w, who, room, rows)?
     .Page { people: people_in(w, messages), messages, older, newer, new_pin: has_new_pin(who, room)? }
 }

@@ -1,0 +1,16 @@
+/// A server that an operator blocked: why, until when, whom to ask, and the way out of it.
+namespace app.servers
+
+/// Stands in place of the channels and of every page of the server.
+pub fn draw_blocked(c: app.base.Core, here: model.Server, bar: model.Bar, mut b: view.Build<Msg>) {
+    b.el(.Col, "state") { mut b =>
+        kit.message(mut b, "lock", c.t(lang.community.BLOCKED), lang.accounts.blocked_because(c.language, bar.why))
+        b.words(.Para, "state-text", match bar.until_ms { .Some(ms) => lang.accounts.blocked_until(c.language, lang.Moment.at(ms, c.zone_min).full(c.language)), .None => c.t(lang.accounts.BLOCKED_FOREVER) })
+        app.contact.reach(c, mut b)
+        if here.owner == c.me {
+            kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger, icon: "delete" }, Msg.New(.DeleteServer))
+        } else {
+            kit.button(mut b, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, icon: "sign-out" }, Msg.New(.Leave))
+        }
+    }
+}

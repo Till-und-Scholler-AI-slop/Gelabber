@@ -23,7 +23,7 @@ fn Play.elsewhere(mut p: Play, move doc: model.Look.Doc) {
     p.fake.tell(.Look(.Changed(doc)))
 }
 
-fn Play.pick(mut p: Play, name: str, text: str) {
+fn Play.pick_text(mut p: Play, name: str, text: str) {
     p.fake.texts.insert("f1", text.clone())
     let files = std.json.encode<Vec<app.base.Picked>>([app.base.Picked { file: "f1", name: name.clone(), size: text.len().to_i64(), mime: "application/json" }])
     p.at(p.control("Datei öffnen"), .Files, files)
@@ -317,15 +317,15 @@ test "APP-171 a theme goes into a file and comes back the same, and other files 
     p.press("Als Datei speichern")
     let (name, text) = p.fake.offered[0].clone()
     assert name == "Catppuccin-Latte.gelabber-theme.json"
-    p.pick(name, text)
+    p.pick_text(name, text)
     p.press("Speichern")
     let got = p.looks().own[0].clone()
     for t in kit.presets() { if t.id == "catppuccin-latte" { assert got == model.Theme { id: got.id.clone(), ..t.clone() } } }
-    p.pick("x.json", "{}")
+    p.pick_text("x.json", "{}")
     assert p.says("Diese Datei ist kein Theme von Gelabber.")
     let long = ""
     for _ in 0..7000 { long.push("0123456789") }
-    p.pick("x.json", long)
+    p.pick_text("x.json", long)
     assert p.says("Diese Datei ist zu groß.") && p.looks().own.len() == 1
 }
 

@@ -1,0 +1,244 @@
+/// What an HTML page says about itself in its head: Open Graph first, then Twitter's words, then
+/// plain HTML, and JSON-LD for author and day.
+namespace cards
+
+pub const PICTURES_MOST: u64 = 4
+priv const AUTHORS_MOST: u64 = 8
+
+/// Empty is what the page does not say. `day` is the page's own, `2026-12-23`.
+@derive(Eq, Show)
+pub struct Page { title: str = "", text: str = "", site: str = "", author: str = "", day: str = "", colour: Option<u32> = .None, pictures: Vec<str> = [] }
+
+pub fn Page.is_empty(p: Page) -> bool { p.title.is_empty() && p.text.is_empty() && p.pictures.is_empty() }
+
+/// The first of each kind counts, as browsers and other services read it.
+priv struct Words { said: Map<str, str> = Map.new(), pictures: Vec<str> = [], authors: Vec<str> = [] }
+
+priv fn Words.note(mut w: Words, key: str, value: str) { if !w.said.contains(key) { w.said.insert(key.clone(), value.clone()) } }
+
+/// The first of these that says something.
+priv fn Words.first(w: Words, keys: [str], most: u64) -> str {
+    for k in keys {
+        let text = tidy(decoded(w.said.lookup(k) ?? ""), most)
+        // Many pages leave a field empty that they do not use.
+        if !text.is_empty() { return text }
+    }
+    ""
+}
+
+/// `base` is the address the page came from, for the addresses inside it.
+pub fn read_page(body: [u8], charset: str, base: std.url.Url) -> Page {
+    let html = text_of(body, charset)
+    let low = std.text.ascii_lower_str(html)
+    let w = Words {}
+    read_head(html, low, mut w)
+    let p = Page {
+        title: w.first(["og:title", "twitter:title", "<title>"], TITLE_MOST), text: w.first(["og:description", "twitter:description", "description"], TEXT_MOST)
+        site: w.first(["og:site_name"], NAME_MOST), author: line_of(w.authors), day: day_of(w.said.lookup("article:published_time") ?? ""), pictures: addresses(w.pictures, base)
+    }
+    let other = w.said.lookup("twitter:image") ?? w.said.lookup("twitter:image:src") ?? ""
+    if p.pictures.is_empty() && !other.is_empty() { p.pictures = addresses([other], base) }
+    // A colour for one of the two themes only is better than none.
+    for key in ["theme-color", "theme-color media"] { if p.colour is .None { p.colour = colour_of(w.said.lookup(key) ?? "") } }
+    if p.author.is_empty() || p.day.is_empty() { read_scripts(html, low, mut p) }
+    p
+}
+
+priv fn read_head(html: str, low: str, mut w: Words) {
+    let at: u64 = 0
+    while find(low, "<", at) is .Some(from) {
+        let rest = low[from..std.num.min(low.len(), low.floor_char_boundary(from + 16))]
+        if rest.starts_with("<!--") {
+            at = (find(low, "-->", from) ?? low.len()) + 3
+            continue
+        }
+        if rest.starts_with("</head") || rest.starts_with("<body") { return }
+        let .Some(close) = tag_end(low, from) else { return }
+        let name = tag_name(low, from + 1)
+        at = close
+        match name {
+            "script" | "style" | "noscript" | "template" => at = find(low, "</$name", close) ?? low.len()
+            "title" => {
+                at = find(low, "</title", close) ?? low.len()
+                w.note("<title>", html[close..at].clone())
+            }
+            "meta" => read_meta(attributes(html[from + 5..close - 1]), mut w)
+            _ => {}
+        }
+    }
+}
+
+priv fn read_meta(a: Vec<(str, str)>, mut w: Words) {
+    let key = std.text.ascii_lower_str(value_of(a, "property") ?? value_of(a, "name") ?? "")
+    let .Some(content) = value_of(a, "content") else { return }
+    if key.starts_with("og:article:") { key = key[3..].clone() }
+    match key {
+        "og:image" => w.pictures.push(content)
+        "og:image:url" | "og:image:secure_url" => { if w.pictures.is_empty() { w.pictures.push(content) } }
+        "article:author" => w.authors.push(content)
+        "theme-color" => w.note(if value_of(a, "media") is .Some(_) { "theme-color media" } else { key }, content)
+        "og:title" | "twitter:title" | "og:description" | "twitter:description" | "description" | "og:site_name" | "twitter:image" | "twitter:image:src" | "article:published_time" => w.note(key, content)
+        _ => {}
+    }
+}
+
+priv fn value_of(a: Vec<(str, str)>, name: str) -> Option<str> {
+    for (n, v) in a { if n == name { return .Some(v.clone()) } }
+    .None
+}
+
+priv fn tag_name(low: str, from: u64) -> str {
+    let to = from
+    while to < low.len() && (std.text.is_ascii_lower(low.byte(to)) || low.byte(to) >= '0' && low.byte(to) <= '9') { to += 1 }
+    low[from..to].clone()
+}
+
+/// The place behind the `>` of a tag. One in quotes does not end it.
+priv fn tag_end(s: str, from: u64) -> Option<u64> {
+    let quote: u8 = 0
+    for k in from..s.len() {
+        let c = s.byte(k)
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' { quote = c } else if c == '>' { return .Some(k + 1) }
+    }
+    .None
+}
+
+/// Names in small letters, with their values as they stand.
+priv fn attributes(s: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let at: u64 = 0
+    while true {
+        while at < s.len() && (std.text.is_ascii_space(s.byte(at)) || s.byte(at) == '/') { at += 1 }
+        if at >= s.len() { return out }
+        let from = at
+        // An odd `=` in front belongs to the name, as in a browser.
+        at += 1
+        while at < s.len() && !std.text.is_ascii_space(s.byte(at)) && s.byte(at) != '=' && s.byte(at) != '/' { at += 1 }
+        let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(std.bytes.of_str(s)[from..at]))
+        while at < s.len() && std.text.is_ascii_space(s.byte(at)) { at += 1 }
+        if at >= s.len() || s.byte(at) != '=' { continue }
+        at += 1
+        while at < s.len() && std.text.is_ascii_space(s.byte(at)) { at += 1 }
+        let begin = at
+        let end = at
+        if at < s.len() && (s.byte(at) == '"' || s.byte(at) == '\'') {
+            begin = at + 1
+            end = begin
+            while end < s.len() && s.byte(end) != s.byte(at) { end += 1 }
+            at = end + 1
+        } else {
+            while end < s.len() && !std.text.is_ascii_space(s.byte(end)) { end += 1 }
+            at = end
+        }
+        out.push((name, s[begin..end].clone()))
+    }
+    out
+}
+
+/// The addresses of pictures, each once, whether it came over http or https.
+priv fn addresses(raw: Vec<str>, base: std.url.Url) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for r in raw {
+        let got: Option<std.url.Url> = try base.resolve(decoded(r.trim()))
+        let .Some(u) = got else { continue }
+        if u.scheme != "https" && u.scheme != "http" { continue }
+        let same = "${u.host}${u.path}?${u.query ?? ""}"
+        if seen.contains(same) { continue }
+        seen.push(same)
+        out.push(u.href())
+        if out.len() == PICTURES_MOST { break }
+    }
+    out
+}
+
+/// Names as one line. Some pages put the address of a profile there, which nobody wants to read.
+priv fn line_of(raw: Vec<str>) -> str {
+    let names: Vec<str> = []
+    for i in 0..std.num.min(raw.len(), AUTHORS_MOST) {
+        let name = tidy(decoded(raw[i]), NAME_MOST)
+        if !name.is_empty() && !name.contains("://") && !names.contains(name) { names.push(name) }
+    }
+    tidy(std.text.join(names, ", "), NAME_MOST)
+}
+
+/// The day as the page writes it: no time zone, so every reader sees the same.
+priv fn day_of(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() < 10 || !s.is_char_boundary(10) { return "" }
+    if s.len() > 10 && !(s.byte(10) == 'T' || s.byte(10) == 't' || s.byte(10) == ' ') { return "" }
+    for k in 0..10u64 {
+        let c = s.byte(k)
+        if k == 4 || k == 7 { if c != '-' { return "" } } else if c < '0' || c > '9' { return "" }
+    }
+    let year = std.num.parse_u64(s[0..4]) ?? 0
+    let month = std.num.parse_u64(s[5..7]) ?? 0
+    let day = std.num.parse_u64(s[8..10]) ?? 0
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: [u64; 12] = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    if year < 2 || month < 1 || month > 12 || day < 1 || day > days[month - 1] { return "" }
+    s[0..10].clone()
+}
+
+/// `#rgb`, `#rrggbb`, both also with full opacity, and `rgb(1, 2, 3)`.
+priv fn colour_of(raw: str) -> Option<u32> {
+    let s = std.text.ascii_lower_str(raw.trim())
+    if s.starts_with("#") {
+        let d: Vec<u32> = []
+        for k in 1..s.len() {
+            let .Some(x) = digit(s.byte(k)) else { return .None }
+            d.push(x)
+        }
+        if d.len() == 3 || d.len() == 4 {
+            let twice: Vec<u32> = []
+            for x in d { for _ in 0..2 { twice.push(x) } }
+            d = move twice
+        }
+        if d.len() == 8 && d[6] * 16 + d[7] != 255 || d.len() != 6 && d.len() != 8 { return .None }
+        let n: u32 = 0
+        for k in 0..6u64 { n = n * 16 + d[k] }
+        return .Some(n)
+    }
+    if !s.starts_with("rgb(") || !s.ends_with(")") { return .None }
+    let n: u32 = 0
+    let parts: u64 = 0
+    let inside = s[4..s.len() - 1].clone().replace(",", " ")
+    for p in inside.split(" ") {
+        if p.is_empty() { continue }
+        let v = std.num.parse_u64(p) ?? 999
+        if v > 255 || parts == 3 { return .None }
+        n = n * 256 + v.to_u32()
+        parts += 1
+    }
+    if parts == 3 { .Some(n) } else { .None }
+}
+
+/// Author and day out of JSON-LD.
+priv fn read_scripts(html: str, low: str, mut p: Page) {
+    let at: u64 = 0
+    while find(low, "<script", at) is .Some(from) {
+        let .Some(open) = tag_end(low, from) else { return }
+        at = find(low, "</script", open) ?? low.len()
+        if value_of(attributes(low[from + 7..open - 1]), "type") != .Some("application/ld+json") { continue }
+        let got: Option<std.json.Value> = try std.json.decode_value_bytes(std.bytes.of_str(html[open..at]), 32)
+        let .Some(doc) = got else { continue }
+        for n in items_of(field(doc, "@graph") ?? doc.clone()) {
+            if p.author.is_empty() {
+                let names: Vec<str> = []
+                for one in items_of(field(n, "author") ?? .Null) { names.push(one.as_str() ?? (field(one, "name") ?? .Null).as_str() ?? "") }
+                p.author = line_of(names)
+            }
+            if p.day.is_empty() { p.day = day_of((field(n, "datePublished") ?? .Null).as_str() ?? "") }
+        }
+    }
+}
+
+priv fn field(v: std.json.Value, name: str) -> Option<std.json.Value> { try v.get(name) }
+
+priv fn items_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } } else { out.push(v.clone()) }
+    out
+}

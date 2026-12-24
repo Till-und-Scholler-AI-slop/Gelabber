@@ -65,7 +65,7 @@ fn begin(seed: u64, width: i64, language: str) -> app.base.Begin {
 }
 
 fn open() -> edge.Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
-    let app = srv.app.App.open(srv.live.Settings { files: "/data/files", upload_most: 1_000_000 })?
+    let app = srv.app.App.open(srv.live.Settings { files: "/data/files" })?
     edge.Edge.open(move app, edge.Assets.none(), edge.Options { proxies: edge.Proxies.private(), address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) })?
 }
 

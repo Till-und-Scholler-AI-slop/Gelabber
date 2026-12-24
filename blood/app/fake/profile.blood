@@ -1,0 +1,107 @@
+/// Names, pictures and cards, as the server keeps them.
+namespace app.fake
+
+/// What a person wrote on their card, for a test.
+pub fn Fake.write_card(mut f: Fake, user: model.Id<model.User>, wear: model.Wear, profile: model.Profile) {
+    for p in mut f.people { if p.user.id == user { p.user.wear = .Some(wear) } }
+    f.cards.insert(user, profile.clone())
+    f.tell(.Account(.Changed(f.user(user))))
+}
+
+fn Fake.profile_act(mut f: Fake, me: model.Id<model.User>, c: model.Profile.Command) -> model.Reply fails { model.Refusal } {
+    let old = f.cards.get_cloned(me) ?? model.Profile {}
+    match c {
+        .Save { name, wear, profile } => {
+            model.Account.check_name(name)?
+            wear.check()?
+            let clean = profile.clean()?
+            for p in mut f.people { if p.user.id == me { p.user.name = name.trim() } }
+            f.write_card(me, wear, model.Profile { banner: old.banner, ..clean })
+        }
+        .Username(name) => {
+            model.Account.check_username(name)?
+            if f.people.any({ p => p.user.username == name && p.user.id != me }) { fail .Bad { field: .Username, why: .Taken } }
+            if f.renamed >= model.USERNAME_CHANGES_MOST { fail .TooOften { wait_ms: 432_000_000 } }
+            f.renamed += 1
+            for p in mut f.people { if p.user.id == me { p.user.username = name.clone() } }
+            f.tell(.Account(.Changed(f.user(me))))
+        }
+        .Picture { part, server, file, cut } => {
+            let raw = f.file(file)?
+            if cut is .None && raw.width != raw.height { fail .File(.Moves) }
+            let made = model.File { id: model.Id<model.File> { n: f.id() }, small: 0, moves: raw.moves && cut is .None, ..raw.clone() }
+            f.files.push(made.clone())
+            f.wear_picture(me, part, server, .Some(made.id))
+        }
+        .NoPicture { part, server } => f.wear_picture(me, part, server, .None)
+        .Again(file) => {
+            if !f.faces.contains(file) { fail .Missing }
+            f.wear_picture(me, .Face, .None, .Some(file))
+        }
+        .Forget(file) => {
+            f.faces.retain { x => x != file }
+            if f.user(me).picture == .Some(file) { f.wear_picture(me, .Face, .None, .None) }
+        }
+        .Here { server, name, pronouns, about } => {
+            let own: Option<str> = if name.trim().is_empty() { .None } else { .Some(name.trim()) }
+            f.change_seat(server, me) { move m => model.Member { name: own.clone(), ..m } }
+            let was = f.here.get_cloned((server, me)) ?? model.Profile.Here {}
+            f.here.insert((server, me), model.Profile.Here { pronouns: model.clean_pronouns(pronouns)?, about: model.clean_text(about, model.ABOUT_MOST)?, banner: was.banner })
+            f.tell(.Account(.Changed(f.user(me))))
+        }
+        .Card { user, server } => return .Profile(.Card(f.card_of(me, user, server)))
+        .Mine { server } => {
+            let kept: Vec<model.File> = []
+            for id in f.faces { kept.push(f.file(id)?) }
+            return .Profile(.Mine(model.Profile.Mine { profile: old, faces: kept, here: if server is .Some(s) { f.here.get_cloned((s, me)) } else { .None } }))
+        }
+    }
+    .Done
+}
+
+fn Fake.change_seat(mut f: Fake, server: model.Id<model.Server>, user: model.Id<model.User>, change: (move model.Member) -> model.Member) {
+    let told: Option<model.Member> = .None
+    for m in mut f.members {
+        if m.server != server { continue }
+        let all = m.members.clone()
+        for i in 0..all.len() {
+            if all[i].user != user { continue }
+            all[i] = change(all[i].clone())
+            told = .Some(all[i].clone())
+        }
+        m.members = all
+    }
+    if told is .Some(member) { f.tell(.Server(.Member { server, member: member.clone() })) }
+}
+
+fn Fake.wear_picture(mut f: Fake, me: model.Id<model.User>, part: model.Profile.Part, server: Option<model.Id<model.Server>>, file: Option<model.Id<model.File>>) {
+    if server is .Some(s) {
+        match part {
+            .Face => f.change_seat(s, me) { move m => model.Member { picture: file, ..m } }
+            .Banner => f.here.insert((s, me), model.Profile.Here { banner: file, ..f.here.get_cloned((s, me)) ?? model.Profile.Here {} })
+        }
+    } else {
+        match part {
+            .Face => {
+                if file is .Some(new) {
+                    let all: Vec<model.Id<model.File>> = [new]
+                    for x in f.faces { if x != new && all.len() < model.FACES_KEPT { all.push(x) } }
+                    f.faces = all
+                }
+                for p in mut f.people { if p.user.id == me { p.user.picture = file } }
+            }
+            .Banner => f.cards.insert(me, model.Profile { banner: file, ..f.cards.get_cloned(me) ?? model.Profile {} })
+        }
+    }
+    f.tell(.Account(.Changed(f.user(me))))
+}
+
+fn Fake.card_of(f: Fake, me: model.Id<model.User>, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) -> model.Profile.Card {
+    if f.shy.contains(user) { return model.Profile.Card { user: f.user(user), profile: .None } }
+    let out = model.Profile.Card { user: f.user(user), profile: .Some(f.cards.get_cloned(user) ?? model.Profile {}), operator: f.badges.contains(user) }
+    if server is .Some(s) { out.here = f.here.get_cloned((s, user)) }
+    if user == me { return out }
+    for m in f.members { if m.members.any({ x => x.user == me }) && m.members.any({ x => x.user == user }) { out.servers.push(m.server) } }
+    if f.common.get_cloned(user) is .Some(all) { for id in all { out.friends.push(f.user(id)) } }
+    out
+}

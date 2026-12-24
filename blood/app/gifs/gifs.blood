@@ -1,0 +1,146 @@
+/// The picker of moving pictures and the favourites. What somebody picks waits in `picked` until the
+/// conversation takes it.
+namespace app.gifs
+
+pub struct State {
+    open: bool = false
+    /// What stands in the field, and the search whose answer is shown.
+    text: str = ""
+    asked: str = ""
+    gifs: Vec<model.Gif> = []
+    page: u32 = 0
+    more: bool = false
+    loading: bool = false
+    wrong: Option<model.Refusal> = .None
+    kept: Vec<model.Gif> = []
+    /// All favourites are shown and not only the first ones.
+    all: bool = false
+    /// The room of the GIF that the server is fetching.
+    picking: Option<model.Id<model.Room>> = .None
+    picked: Option<(model.Id<model.Room>, model.File)> = .None
+    /// Changes with the favourites, which rows of a conversation show.
+    rev: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Open
+    Close
+    Type { text: str }
+    /// A word that searches at once.
+    Topic { text: str }
+    More
+    Retry
+    Pick { slug: str }
+    All
+    Star { slug: str, keep: bool }
+}
+
+impl view.Typed for Msg {
+    fn with_text(move m: Msg, text: str) -> Msg { match m { .Type { .. } => .Type { text: text.clone() }, _ => m } }
+}
+
+const WAIT: str = "gifs.search"
+/// Typing pauses this long before a search goes out, because each one counts for the person.
+const WAIT_MS: i64 = 550
+
+pub fn is_kept(s: State, slug: str) -> bool { s.kept.any({ g => g.slug == slug }) }
+
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
+    match m {
+        .Open => {
+            if s.open || !c.gifs {
+                s.open = false
+                return
+            }
+            s.open = true
+            s.all = false
+            s.text = ""
+            if s.page == 0 || !s.asked.is_empty() || s.wrong is .Some(_) { search(mut s, "", mut c) }
+        }
+        .Close => s.open = false
+        .Type { text } => {
+            s.text = text.clone()
+            if text.trim().is_empty() { search(mut s, "", mut c) } else { c.fx.push(.After { tag: WAIT.clone(), ms: WAIT_MS }) }
+        }
+        .Topic { text } => {
+            s.text = text.clone()
+            search(mut s, text, mut c)
+        }
+        .More => { if s.more && !s.loading { ask(mut s, s.page + 1, mut c) } }
+        .Retry => ask(mut s, s.page + 1, mut c)
+        .Pick { slug } => {
+            if s.picking.is_some() || c.room is .None { return }
+            s.picking = c.room
+            s.wrong = .None
+            c.ask(.Gif(.Pick { slug: slug.clone(), search: s.asked.clone() }))
+        }
+        .All => s.all = !s.all
+        .Star { slug, keep } => c.ask(.Gif(if keep { .Keep { slug: slug.clone() } } else { .Unkeep { slug: slug.clone() } }))
+    }
+}
+
+fn search(mut s: State, text: str, mut c: app.base.Core) {
+    s.asked = text.trim().clone()
+    s.gifs = []
+    s.page = 0
+    s.more = false
+    ask(mut s, 1, mut c)
+}
+
+fn ask(mut s: State, page: u32, mut c: app.base.Core) {
+    s.loading = true
+    s.wrong = .None
+    c.ask(.Gif(if s.asked.is_empty() { .Trending { page } } else { .Search { text: s.asked.clone(), page } }))
+}
+
+/// The search and the page that a command asked for.
+fn sought(m: model.Gif.Command) -> Option<(str, u32)> {
+    match m { .Trending { page } => .Some(("", page)), .Search { text, page } => .Some((text.clone(), page)), _ => .None }
+}
+
+pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        .Started => { if c.gifs { c.ask(.Gif(.Kept)) } }
+        .Opened(_) => s.open = false
+        .Timer { tag } => { if tag == WAIT && s.open && s.text.trim() != s.asked { search(mut s, s.text.clone(), mut c) } }
+        .Event(.Gif(.Kept(all))) => keep(mut s, all)
+        .Yes { reply: .Gif(.Kept(all)), .. } => keep(mut s, all)
+        .Yes { command: .Gif(q), reply: .Gif(.Page { gifs, more }) } => {
+            // An answer to what was typed before comes too late.
+            if sought(q) is .Some((text, page)) && text == s.asked && page == s.page + 1 {
+                for g in gifs { if !s.gifs.any({ x => x.slug == g.slug }) { s.gifs.push(g.clone()) } }
+                s.page = page
+                s.more = more
+                s.loading = false
+            }
+        }
+        .Yes { command: .Gif(.Pick { .. }), reply: .Gif(.File(f)) } => {
+            if move std.mem.take(mut s.picking) is .Some(room) { s.picked = .Some((room, f.clone())) }
+            s.open = false
+        }
+        .No { command: .Gif(q), refusal } => {
+            match q {
+                .Pick { .. } => {
+                    s.picking = .None
+                    s.wrong = .Some(refusal.clone())
+                }
+                .Keep { .. } | .Unkeep { .. } => c.say(lang.refusal(c.language, refusal))
+                .Kept => {}
+                _ => {
+                    if sought(q) is .Some((text, _)) && text == s.asked {
+                        s.loading = false
+                        s.wrong = .Some(refusal.clone())
+                    }
+                }
+            }
+        }
+        .SignedOut => s = State {}
+        _ => {}
+    }
+}
+
+fn keep(mut s: State, all: Vec<model.Gif>) {
+    s.kept = all.clone()
+    s.rev += 1
+}

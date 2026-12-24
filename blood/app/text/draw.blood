@@ -244,21 +244,8 @@ fn fold<Msg: std.Storable>(b: view.Build<Msg>, r: Reading, i: u64) -> (u64, bool
 /// Code in the colours of its language, with a button that copies it.
 fn code_block<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, lang_name: str, code: str) {
     b.el(.Col, "code-frame") { mut b =>
-        b.enter(view.Node { kind: .Pre, look: "code" })
-        let at: u64 = 0
-        for t in mark.colours(lang_name, code) {
-            if t.at.from > at { b.run(code[at..t.at.from]) }
-            let look = tint(t.colour)
-            if look.is_empty() { b.run(code[t.at.from..t.at.to]) } else { b.words(.Span, look, code[t.at.from..t.at.to]) }
-            at = t.at.to
-        }
-        if at < code.len() { b.run(code[at..code.len()]) }
-        b.leave()
+        draw_code(mut b, "code", lang_name, code)
         let on = b.copies(.Press, code)
         kit.button_on(mut b, kit.Button { label: c.t(lang.places.COPY_CODE), tone: .Bare, icon: "copy", words: false, small: true, look: "code-copy" }, [on])
     }
-}
-
-fn tint(c: mark.Colour) -> str {
-    match c { .Plain => "", .Keyword => "code-word", .Quoted | .Added => "code-text", .Comment | .Sign => "code-quiet", .Number => "code-number", .Call => "code-call", .Removed => "code-gone" }
 }

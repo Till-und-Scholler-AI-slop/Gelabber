@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: tools/live.sh [web|desk] [SERVER] : the client at the real server program, `.out/gelabber` if absent; both hosts without a name.
-# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, and one in a desktop window that nobody sees. OUT=folder keeps pictures.
-# Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within a minute.
+# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and one in a desktop window that nobody sees. OUT=folder keeps pictures.
+# Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within two minutes.
 set -eu
 cd "$(dirname "$0")/.."
 which=all
@@ -37,4 +37,5 @@ fi
 if [ $which != desk ]; then
     [ -d host/web/test/node_modules/playwright-core ] || (cd host/web/test && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --no-audit --no-fund)
     node host/web/test/live.mjs "$server"
+    node host/web/test/accounts.mjs "$server"
 fi

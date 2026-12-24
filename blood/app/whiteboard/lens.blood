@@ -1,0 +1,116 @@
+/// Where things lie on the board, and which part of it is on the screen.
+namespace app.whiteboard
+
+/// The middle of the board lies at `x`, `y` of the canvas.
+@derive(Copy, Eq, Show)
+pub struct Lens { x: f64 = 0.0, y: f64 = 0.0, zoom: f64 = 1.0 }
+
+const LEAST: f64 = 0.25
+const MOST: f64 = 4.0
+/// The zoom buttons go from quarter to quarter.
+const STEP: f64 = 0.25
+/// Free space around everything when all of it is shown, and the height of the toolbar below.
+const MARGIN: f64 = 48.0
+const TOOLBAR: f64 = 64.0
+
+fn whole(v: f64) -> i32 { std.num.clamp<f64>(std.f64.round(v), -model.EDGE.to_f64(), model.EDGE.to_f64()).to_i32() }
+
+/// The place on the board under a place of the canvas.
+fn Lens.under(l: Lens, x: i32, y: i32) -> model.Drawing.Spot { model.Drawing.Spot { x: whole((x.to_f64() - l.x) / l.zoom), y: whole((y.to_f64() - l.y) / l.zoom) } }
+
+/// The same view with another size. What lies under `x`, `y` stays there.
+fn Lens.zoomed(l: Lens, x: f64, y: f64, to: f64) -> Lens {
+    let zoom = std.num.clamp<f64>(to, LEAST, MOST)
+    let part = zoom / l.zoom
+    Lens { x: x - (x - l.x) * part, y: y - (y - l.y) * part, zoom }
+}
+
+/// The next quarter above or below. A zoom that lies almost on one counts as that one.
+fn Lens.step(l: Lens, up: bool) -> f64 { if up { (std.f64.floor(l.zoom / STEP + 0.01) + 1.0) * STEP } else { (std.f64.ceil(l.zoom / STEP - 0.01) - 1.0) * STEP } }
+
+@derive(Copy, Eq, Show)
+pub struct Box { x0: i32, y0: i32, x1: i32, y1: i32 }
+
+fn Box.wider(b: Box, by: i32) -> Box { Box { x0: b.x0 - by, y0: b.y0 - by, x1: b.x1 + by, y1: b.y1 + by } }
+fn Box.with(a: Box, b: Box) -> Box { Box { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) } }
+fn Box.holds(b: Box, s: model.Drawing.Spot) -> bool { s.x >= b.x0 && s.x <= b.x1 && s.y >= b.y0 && s.y <= b.y1 }
+
+/// How high a note becomes is only known to who draws the text. This is about right.
+const LETTER: u64 = 7
+const NOTE_LINE: i32 = 20
+const NOTE_REST: i32 = 18
+
+fn note_height(text: str) -> i32 {
+    let lines: i32 = 0
+    for l in text.split("\n") { lines += 1 + (kit.count(l) * LETTER / (model.NOTE_WIDE.to_u64() - 26)).to_i32() }
+    lines * NOTE_LINE + NOTE_REST
+}
+
+/// Where a drawing lies, without the width of its lines.
+fn box_of(s: model.Drawing.Shape) -> Box {
+    if s is .Note { x, y, text, .. } { return Box { x0: x, y0: y, x1: x + model.NOTE_WIDE, y1: y + note_height(text) } }
+    let p = lines_of(s)
+    let b = Box { x0: p[0], y0: p[1], x1: p[0], y1: p[1] }
+    for i in 0..p.len() / 2 { b = b.with(Box { x0: p[i * 2], y0: p[i * 2 + 1], x1: p[i * 2], y1: p[i * 2 + 1] }) }
+    b
+}
+
+/// Everything in view above the toolbar, and never larger than it is.
+fn fit(all: Option<Box>, w: f64, h: f64) -> Lens {
+    let .Some(b) = all else { return Lens { x: std.f64.round(w / 2.0), y: std.f64.round(h / 2.0), zoom: 1.0 } }
+    let high = h - TOOLBAR
+    let bw = std.num.max(1, b.x1 - b.x0).to_f64()
+    let bh = std.num.max(1, b.y1 - b.y0).to_f64()
+    let zoom = std.num.clamp<f64>(std.num.min<f64>((w - 2.0 * MARGIN) / bw, (high - 2.0 * MARGIN) / bh), LEAST, 1.0)
+    Lens { x: (w - (b.x0 + b.x1).to_f64() * zoom) / 2.0, y: (high - (b.y0 + b.y1).to_f64() * zoom) / 2.0, zoom }
+}
+
+const HEAD: f64 = 10.0
+
+/// The line that a drawing consists of, as `x0, y0, x1, y1, …`. A note has none.
+fn lines_of(s: model.Drawing.Shape) -> Vec<i32> {
+    match s {
+        .Stroke { points, .. } => if points.len() == 2 { [points[0], points[1], points[0], points[1]] } else { points.clone() }
+        .Rectangle { x, y, w, h, .. } => [x, y, x + w, y, x + w, y + h, x, y + h, x, y]
+        .Arrow { size, x, y, to_x, to_y, .. } => {
+            let out: Vec<i32> = [x, y, to_x, to_y]
+            let dx = (x - to_x).to_f64()
+            let dy = (y - to_y).to_f64()
+            let far = std.f64.sqrt(dx * dx + dy * dy)
+            if far == 0.0 { return out }
+            let long = (HEAD + 2.0 * size.width().to_f64()) / far
+            // 30° to either side of the shaft.
+            for side in [0.5f64, -0.5] {
+                out.push(whole(to_x.to_f64() + (dx * 0.866 - dy * side) * long))
+                out.push(whole(to_y.to_f64() + (dx * side + dy * 0.866) * long))
+                if side > 0.0 {
+                    out.push(to_x)
+                    out.push(to_y)
+                }
+            }
+            out
+        }
+        .Note { .. } => []
+    }
+}
+
+fn width_of(s: model.Drawing.Shape) -> i32 { match s { .Stroke { size, .. } | .Rectangle { size, .. } | .Arrow { size, .. } => size.width(), .Note { .. } => 0 } }
+
+fn colour_of(s: model.Drawing.Shape) -> model.Drawing.Colour { match s { .Stroke { colour, .. } | .Rectangle { colour, .. } | .Arrow { colour, .. } | .Note { colour, .. } => colour } }
+
+/// Whether a line of the drawing comes within `reach` of a place. A note is found by the hosts, which
+/// know its height.
+fn touches(s: model.Drawing.Shape, at: model.Drawing.Spot, reach: f64) -> bool {
+    let p = lines_of(s)
+    let far = reach + width_of(s).to_f64() / 2.0
+    for i in 1..p.len() / 2 {
+        let (ax, ay) = (p[i * 2 - 2].to_f64(), p[i * 2 - 1].to_f64())
+        let (dx, dy) = (p[i * 2].to_f64() - ax, p[i * 2 + 1].to_f64() - ay)
+        let (px, py) = (at.x.to_f64() - ax, at.y.to_f64() - ay)
+        let long = dx * dx + dy * dy
+        let part = if long == 0.0 { 0.0 } else { std.num.clamp<f64>((px * dx + py * dy) / long, 0.0, 1.0) }
+        let (ex, ey) = (px - part * dx, py - part * dy)
+        if ex * ex + ey * ey <= far * far { return true }
+    }
+    false
+}

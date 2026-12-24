@@ -83,10 +83,12 @@ pub fn Settings.server_rule(s: Settings, server: model.Id<model.Server>, now_ms:
     Rule { level: c.level ?? s.usual_of(server), muted_ms: if until > now_ms { until } else { 0 }, no_everyone: c.no_everyone }
 }
 
-/// Whether somebody going live on this server is told.
-pub fn Settings.wants_lives(s: Settings, server: model.Id<model.Server>, now_ms: i64) -> bool {
-    let r = s.server_rule(server, now_ms)
-    r.muted_ms == 0 && r.level != .Nothing && (s.of(.Server(server)).lives ?? s.prefs.lives)
+/// Whether somebody going live in this voice channel is told. What the person chose for the server counts
+/// whatever the level; without that only those hear of it who hear everything there.
+pub fn Settings.wants_lives(s: Settings, room: model.Room, now_ms: i64) -> bool {
+    let .Some(server) = room.server else { return false }
+    let r = s.rule(room, now_ms)
+    r.muted_ms == 0 && (s.of(.Server(server)).lives ?? (s.prefs.lives && r.level is .All))
 }
 
 /// Whether a call that begins in this voice channel is told.

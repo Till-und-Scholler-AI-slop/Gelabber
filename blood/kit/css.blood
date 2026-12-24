@@ -140,7 +140,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
         .BottomStart => out.push("position:absolute;bottom:0;inset-inline-start:0;")
-        .Middle => out.push("position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);")
+        .Middle => out.push("position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content;")
         .TopStart => out.push("position:absolute;top:0;inset-inline-start:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")
         .Bottom => out.push("position:absolute;bottom:0;inset-inline:0;margin-inline:auto;width:fit-content;")

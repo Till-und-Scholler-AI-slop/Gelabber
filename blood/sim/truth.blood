@@ -141,7 +141,7 @@ fn check_files(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { st
     files_in(t.devices[i].app.screen.root, mut all)
     // One that waits in the composer may be gone from the server, and goes up again when it is sent.
     let waiting: Vec<str> = []
-    t.devices[i].app.s.messages.drafts.for_each { _, d => for f in d.files { if f.made is .Some(x) { waiting.push("${x.id.n}") } } }
+    for room in app.files.rooms(t.devices[i].app.s.messages.files) { for f in app.files.pile(t.devices[i].app.s.messages.files, room) { if f.made is .Some(x) { waiting.push("${x.id.n}") } } }
     all.retain { path => !waiting.any({ id => path.contains(id) }) }
     let n = all.len()
     for path in all.slice(if n > 6 { n - 6 } else { 0 }, n) {

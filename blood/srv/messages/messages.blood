@@ -52,9 +52,17 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             let _ = srv.live.need_room(w, who, m.room, .Pin)?
             srv.post.unpin(mut w, m)?
         }
+        .DropCards { id } => {
+            let m = srv.post.seen(w, who.user, id)?
+            let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user })?
+            srv.links.remove(m)?
+            w.tell(srv.live.readers_of(m.room, id), .Message(.Cards { room: m.room, id, cards: [] }))
+        }
         .Like(t) => like(mut w, who.user, t)?
         .Typing { room } => {
             let _ = srv.live.need_room(w, who, room, .Write(rights.Letter {}))?
+            // Whoever does not take their messages does not learn that they write.
+            if w.knock(room) is .Some(_) || w.writes_alone(room, who.user) { return .Yes(.Done) }
             w.tell_now(.Room(room), .Message(.Typing { room, user: who.user, for_ms: w.number(.TypingSeconds) * 1000, dots: taste(who.user)?.dots }))
         }
     }
@@ -69,7 +77,8 @@ priv fn log(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Roo
     w.audit(who, server, action, srv.live.Entry { user, name })?
 }
 
-priv fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, letter: srv.post.Letter) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+/// What it does when somebody presses send, with all rights and limits.
+pub fn send(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, letter: srv.post.Letter) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if sent_before(w, who, key, room)? is .Some(m) { return .Sent { message: m, notice: .None } }
     let _ = srv.live.need_room(w, who, room, .Write(srv.post.weigh(letter)))?
     srv.post.count(mut w, who.user)?
@@ -89,7 +98,8 @@ priv fn forward(mut w: srv.live.World, who: srv.live.Actor, key: str, id: model.
     reply
 }
 
-priv fn sent_before(w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error, model.Refusal } {
+/// The message that this key made already.
+pub fn sent_before(w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>) -> Option<model.Message> needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Some(made) = store.made_before(who.user, key)? else { return .None }
     // The client puts this in place of what it has, so nothing may be missing. No message: it was
     // deleted meanwhile, or the key belongs to something else.

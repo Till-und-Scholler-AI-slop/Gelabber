@@ -51,7 +51,9 @@ test "OPS-007 every action of an operator leaves a line that stays, one that was
             (.Disable { id: rafi, bar: WHY }, "accounts.disable ${rafi.n}")
             (.Enable { id: rafi }, "accounts.enable ${rafi.n}")
             (.HandOver { server: home, to: rafi, note: "Asked for it" }, "servers.transfer ${home.n}")
-            (.Block { server: home, bar: WHY }, "servers.block ${home.n}, reports.resolve ${reports[0].id.n}")
+            (.Delist { server: home, bar: WHY }, "servers.delist ${home.n}, reports.resolve ${reports[0].id.n}")
+            (.Relist { server: home }, "servers.relist ${home.n}")
+            (.Block { server: home, bar: WHY }, "servers.block ${home.n}")
             (.Unblock { server: home }, "servers.unblock ${home.n}")
             (.Close { id: reports[1].id, acted: false }, "reports.resolve ${reports[1].id.n}")
             (.Delete { id: eva, email: "eva@example.org", note: "Asked for it", fates: [] }, "accounts.delete ${eva.n}")
@@ -75,12 +77,14 @@ test "OPS-007 every action of an operator leaves a line that stays, one that was
         assert audited()?.len() == all.len()
         let soon = model.Bar { why: "Spam", until_ms: .Some(srv.live.now_ms() + srv.live.DAY_MS) }
         let _ = ask(mut s, s.till.clone(), .Disable { id: rafi, bar: soon.clone() })?
-        let _ = ask(mut s, s.till.clone(), .Block { server: home, bar: soon })?
+        let _ = ask(mut s, s.till.clone(), .Block { server: home, bar: soon.clone() })?
+        let _ = ask(mut s, s.till.clone(), .Delist { server: home, bar: soon })?
         later(2)
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         let ended = audited()?
-        assert ended.len() == all.len() + 4
-        assert ended[all.len() + 2] == Audited { address: "system", act: "accounts.enable", target: rafi.n, detail: "" }
-        assert ended[all.len() + 3] == Audited { address: "system", act: "servers.unblock", target: home.n, detail: "" }
+        assert ended.len() == all.len() + 6
+        assert ended[all.len() + 3] == Audited { address: "system", act: "accounts.enable", target: rafi.n, detail: "" }
+        assert ended[all.len() + 4] == Audited { address: "system", act: "servers.unblock", target: home.n, detail: "" }
+        assert ended[all.len() + 5] == Audited { address: "system", act: "servers.relist", target: home.n, detail: "" }
     }
 }

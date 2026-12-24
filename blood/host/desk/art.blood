@@ -102,6 +102,7 @@ pub fn Desk.needs(d: Desk, root: view.Node) -> Vec<Need> {
 }
 
 fn Desk.gather_needs(d: Desk, n: view.Node, mut out: Vec<Need>) {
+    if n.kind is .Cutter && whole_size(n) is .Some((w, h)) && !d.pictures.contains(picture_key(n.href, w, h)) { out.push(Need { href: n.href.clone(), w, h, cover: false }) }
     if n.kind is .Image && n.id.to_u64() < d.flow.at.len() {
         let r = d.flow.at[n.id.to_u64()]
         if !d.pictures.contains(picture_key(n.href, r.w, r.h)) { out.push(Need { href: n.href.clone(), w: r.w, h: r.h, cover: !(d.flow.style(n).h is .Fill) }) }

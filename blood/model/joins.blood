@@ -58,6 +58,9 @@ pub enum Join.Event {
     New(Join)
     /// Somebody decided it, or the person took it back.
     Settled { server: Id<Server>, id: Id<Join> }
+    /// Moderators should look: at once for the first request, which came just before this, and for those that
+    /// follow within some minutes together. `person` is there when it is one.
+    Waiting { server: Id<Server>, count: i64, person: Option<User> }
     /// For the person who asked.
     Mine(Asked)
     Withdrawn(Id<Join>)

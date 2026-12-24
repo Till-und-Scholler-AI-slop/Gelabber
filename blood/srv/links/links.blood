@@ -1,0 +1,189 @@
+namespace srv.links
+
+/// A page is asked again after a day when somebody posts it again, one that gave nothing after an hour.
+pub const FRESH_MS: i64 = 86_400_000
+pub const RETRY_MS: i64 = 3_600_000
+/// A card that no message uses stays this long, because people often post a link again.
+pub const UNUSED_MS: i64 = 604_800_000
+/// Of the links of one message. Nobody looks for the seventeenth.
+priv const LISTED_MOST: u64 = 16
+/// A site that gave no answer at all is left alone for a while.
+priv const PAUSE: srv.live.Rate = srv.live.Rate { most: 1, per_ms: 600_000 }
+priv const SERVER_FACTOR: u64 = 6
+/// Work that is not back after this was lost in a restart, and later it is worth nothing any more.
+priv const LOST_MS: i64 = 120_000
+priv const WORTHLESS_MS: i64 = 600_000
+
+/// `cards` is what is known about an address, once for all messages; `body` is empty when the page gave
+/// nothing. `card_work` are the cards that messages wait for, each free for a thread
+/// from `free_ms` on. In `card_users` card 0 stands for cards that
+/// somebody removed for good.
+pub fn tables() -> store.Tables {
+    store.Tables {
+        subject: "links"
+        steps: [
+            """
+            CREATE TABLE link_cards(id INTEGER PRIMARY KEY, url TEXT NOT NULL, body TEXT NOT NULL, asked_ms INTEGER NOT NULL, seen_ms INTEGER NOT NULL, check_ms INTEGER NOT NULL);
+            CREATE INDEX link_cards_url ON link_cards(url, asked_ms);
+            CREATE INDEX link_cards_check ON link_cards(check_ms);
+            CREATE TABLE card_users(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, place INTEGER NOT NULL, card INTEGER NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL);
+            CREATE INDEX card_users_message ON card_users(room, message, place);
+            CREATE INDEX card_users_card ON card_users(card);
+            CREATE TABLE card_work(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, place INTEGER NOT NULL, page TEXT NOT NULL, url TEXT NOT NULL, hidden INTEGER NOT NULL, author INTEGER NOT NULL, at_ms INTEGER NOT NULL, free_ms INTEGER NOT NULL);
+            CREATE INDEX card_work_message ON card_work(room, message);
+            CREATE INDEX card_work_page ON card_work(page);
+            CREATE INDEX card_work_age ON card_work(at_ms);
+            CREATE INDEX card_work_free ON card_work(free_ms, id);
+            CREATE TABLE room_links(id INTEGER PRIMARY KEY, room INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, message INTEGER NOT NULL, author INTEGER NOT NULL, pos INTEGER NOT NULL, url TEXT NOT NULL);
+            CREATE INDEX room_links_pos ON room_links(room, pos);
+            """
+        ]
+    }
+}
+
+@derive(sql.Row)
+priv struct Known { id: i64, body: str, asked_ms: i64 }
+
+@derive(sql.Row)
+priv struct Used { message: model.Id<model.Message>, card: i64, url: str, hidden: bool, body: str }
+
+@derive(sql.Row)
+priv struct Waits { id: i64, room: model.Id<model.Room>, message: model.Id<model.Message>, place: i64, page: str, url: str, hidden: bool, author: model.Id<model.User> }
+
+/// What the cards of an address hang on: the address without the part that only the browser reads.
+priv fn page_of(u: std.url.Url) -> str { u.href().split("#")[0].clone() }
+
+/// Notes the links of a message that is new or has a new text, and gives it its cards. Those that are
+/// already known come back at once, the others follow as an event. `may` says whether the author may
+/// show cards in this room.
+pub fn follow(mut w: srv.live.World, m: model.Message, may: bool) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let before = used(m.room, m.id, m.id)?
+    let bare = before.any({ u => u.card == 0 })
+    if !bare { drop_cards(m.room, m.id)? }
+    drop_links(m.room, m.id)?
+    // Most messages lead nowhere and are not worth a parse.
+    if !m.text.contains("://") { return [] }
+    let doc = mark.parse(m.text)
+    let links = doc.links(m.text, LISTED_MOST)
+    for i in 0..links.len() {
+        if !links[i].address.starts_with("http") { continue }
+        let _ = sql"INSERT INTO room_links(room, message, author, pos, url) VALUES(${m.room}, ${m.id}, ${m.author}, ${m.id.n * 16 + 15 - i.to_i64()}, ${links[i].address})".exec()?
+    }
+    if bare || !may || !w.is_on(.LinkCards) { return [] }
+    let now = srv.live.now_ms()
+    let place: i64 = 0
+    for l in doc.previews(m.text) {
+        place += 1
+        let .Some(u) = cards.allowed(l.address, closed(w)) else { continue }
+        if cards.host_of(u) == own_host(w.settings) { continue }
+        let page = page_of(u)
+        // An edit does not change what the message already shows.
+        let card: Option<i64> = .None
+        for b in before { if b.url == l.address { card = .Some(b.card) } }
+        let newest = sql"SELECT id, body, asked_ms FROM link_cards WHERE url = $page ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
+        if card is .None && newest is .Some(k) && now - k.asked_ms < (if k.body.is_empty() { RETRY_MS } else { FRESH_MS }) {
+            card = last_good(page)?
+            if card is .None { continue }
+        }
+        if card is .Some(id) {
+            use_card(m.room, m.id, place, id, l.address, l.hidden)?
+            continue
+        }
+        if !within_limits(mut w, m, cards.host_of(u)) { continue }
+        // Whoever posts an address that is being asked waits for the same answer.
+        let free = sql"SELECT free_ms FROM card_work WHERE page = $page LIMIT 1".scalar_opt<i64>()? ?? 0
+        let _ = sql"INSERT INTO card_work(room, message, place, page, url, hidden, author, at_ms, free_ms) VALUES(${m.room}, ${m.id}, $place, $page, ${l.address}, ${l.hidden}, ${m.author}, $now, $free)".exec()?
+        w.wake("cards")
+    }
+    let out: Vec<model.Card> = []
+    for (_, c) in between(m.room, m.id, m.id)? { out.push(c.clone()) }
+    out
+}
+
+/// Hosts whose pages the operator does not want to be asked.
+priv fn closed(w: srv.live.World) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in w.line(.LinkCardsClosed).split(",") { if !part.trim().is_empty() { out.push(std.text.lower(part.trim())) } }
+    out
+}
+
+/// The host of the instance itself. Its pages need a sign-in, so there is nothing to show.
+priv fn own_host(s: srv.live.Settings) -> str {
+    let u: Option<std.url.Url> = try std.url.parse(s.public)
+    if u is .Some(x) { cards.host_of(x) } else { "" }
+}
+
+/// Over a limit the message simply has no card.
+priv fn within_limits(mut w: srv.live.World, m: model.Message, host: str) -> bool needs { std.sys.Clock } {
+    if w.is_spent("site", host, PAUSE) { return false }
+    let most = w.number(.LinkCardsPerMinute).to_u64()
+    if most == 0 { return true }
+    let where = if w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(s) { s.n } else { m.room.n }
+    let all: Option<()> = try w.limit("cards of a server", "$where", srv.live.Rate { most: most * SERVER_FACTOR, per_ms: srv.live.MINUTE_MS })
+    if all is .None { return false }
+    let one: Option<()> = try w.limit("cards", "${m.author.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })
+    one is .Some(_)
+}
+
+priv fn last_good(page: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    let k = sql"SELECT id, body, asked_ms FROM link_cards WHERE url = $page AND body <> '' ORDER BY asked_ms DESC LIMIT 1".query_opt<Known>()?
+    if k is .Some(x) { .Some(x.id) } else { .None }
+}
+
+priv fn use_card(room: model.Id<model.Room>, message: model.Id<model.Message>, place: i64, card: i64, url: str, hidden: bool) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO card_users(room, message, place, card, url, hidden) VALUES($room, $message, $place, $card, $url, $hidden)".exec()?
+}
+
+priv fn used(room: model.Id<model.Room>, first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<Used> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.message, u.card, u.url, u.hidden, coalesce(c.body, '') AS body FROM card_users u LEFT JOIN link_cards c ON c.id = u.card WHERE u.room = $room AND u.message >= $first AND u.message <= $last ORDER BY u.message, u.place".query_as<Used>()?
+}
+
+/// The cards of a room's messages from `first` to `last`, in the order of their messages.
+pub fn between(room: model.Id<model.Room>, first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<(model.Id<model.Message>, model.Card)> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<(model.Id<model.Message>, model.Card)> = []
+    for u in used(room, first, last)? {
+        let read: Option<model.Card> = try std.json.decode<model.Card>(u.body)
+        if read is .Some(c) { out.push((u.message, model.Card { url: u.url.clone(), hidden: u.hidden, ..c.clone() })) }
+    }
+    out
+}
+
+priv fn drop_cards(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<model.Card>(sql"SELECT id FROM card_users WHERE room = $room AND message = $message")? { let _ = sql"DELETE FROM card_users WHERE id = $id".exec()? }
+    for id in store.ids<model.Card>(sql"SELECT id FROM card_work WHERE room = $room AND message = $message")? { let _ = sql"DELETE FROM card_work WHERE id = $id".exec()? }
+}
+
+priv fn drop_links(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    for id in store.ids<model.File.Link>(sql"SELECT id FROM room_links WHERE room = $room AND pos >= ${message.n * 16} AND pos <= ${message.n * 16 + 15}")? { let _ = sql"DELETE FROM room_links WHERE id = $id".exec()? }
+}
+
+/// For a message that goes.
+pub fn drop(room: model.Id<model.Room>, message: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    drop_cards(room, message)?
+    drop_links(room, message)?
+}
+
+/// Takes the cards off a message for everybody and for good, also after an edit. The caller has asked
+/// whether they may.
+pub fn remove(m: model.Message) needs { sql.Db } fails { sql.Error } {
+    drop_cards(m.room, m.id)?
+    use_card(m.room, m.id, 0, 0, "", false)?
+}
+
+@derive(sql.Row)
+priv struct Listed { message: model.Id<model.Message>, author: model.Id<model.User>, pos: i64, url: str }
+
+/// Links of a conversation, the newest first, from below `before` on and of messages from `since` on.
+pub fn listed(room: model.Id<model.Room>, before: i64, since: model.Id<model.Message>, most: i64) -> Vec<model.File.Link> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<model.File.Link> = []
+    for l in sql"SELECT message, author, pos, url FROM room_links WHERE room = $room AND pos < $before AND pos >= ${since.n * 16} ORDER BY pos DESC LIMIT $most".query_as<Listed>()? {
+        let title = ""
+        if cards.allowed(l.url, []) is .Some(u) && last_good(page_of(u))? is .Some(card) {
+            let body = sql"SELECT body FROM link_cards WHERE id = $card".scalar<str>()?
+            let read: Option<model.Card> = try std.json.decode<model.Card>(body)
+            if read is .Some(c) { title = c.title.clone() }
+        }
+        out.push(model.File.Link { url: l.url.clone(), title, message: l.message, author: l.author, made_ms: l.message.made_ms(), at: l.pos })
+    }
+    out
+}

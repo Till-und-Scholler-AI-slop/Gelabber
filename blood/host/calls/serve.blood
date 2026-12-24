@@ -73,7 +73,7 @@ priv fn reception(mut calls: media.edge.Calls, listener: std.os.Fd, mut poller: 
             let target = if words.len() > 1 { words[1].clone() } else { "" }
             if target == "/media" {
                 let Visitor { fd, head, .. } = move v
-                calls.adopt(move fd, move head)
+                calls.adopt("", move fd, move head)
                 continue
             }
             let (kind, body) = answer(target, mut desk, mut calls, args)

@@ -45,6 +45,7 @@ pub fn Stage.message(s: Stage, step: app.play.Step) -> host.desk.Msg {
     match step {
         .Press { name } => .Press { id: s.play.control(name) }
         .Type { into, text } => .Edit { id: s.play.control(into), op: .Type { text: text.clone() } }
+        .Pick { with, name } => .Files { id: s.play.control(with), json: app.play.one_file(name) }
         .Context { on } => {
             let id = root.hearer(s.play.control(on), .Context)
             let at = s.desk.rect_of(root, id) ?? ui.Rect.zero()
