@@ -60,7 +60,7 @@ fn draw_server(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
             fact(c.t(lang.operator.FILES), lang.size(c.language, o.bytes), mut b)
             fact(c.t(lang.operator.DIRECTORY), c.t(if o.listed { lang.operator.LISTED } else { lang.operator.NOT_LISTED }), mut b)
             fact(c.t(lang.operator.REPORTS), lang.operator.open_reports(c.language, o.reports), mut b)
-            fact(c.t(lang.operator.MADE), when(id.made_ms(), c), mut b)
+            fact(c.t(lang.operator.SERVER_MADE), when(id.made_ms(), c), mut b)
             fact(c.t(lang.operator.ID), "${id.n}", mut b)
         }
         b.el(.Row, "op-row") { mut b =>

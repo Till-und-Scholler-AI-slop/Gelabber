@@ -49,6 +49,7 @@ pub const ALL_REPORTS: lang.Text = lang.Text { de: "Alle Meldungen", en: "All re
 pub const CONFIRMED: lang.Text = lang.Text { de: "bestätigt", en: "confirmed" }
 pub const NOT_CONFIRMED: lang.Text = lang.Text { de: "nicht bestätigt", en: "not confirmed" }
 pub const MADE: lang.Text = lang.Text { de: "Registriert", en: "Registered" }
+pub const SERVER_MADE: lang.Text = lang.Text { de: "Erstellt", en: "Created" }
 pub const DEVICES: lang.Text = lang.Text { de: "Angemeldete Geräte", en: "Signed-in devices" }
 pub const CODES: lang.Text = lang.Text { de: "Zwei-Faktor-Anmeldung", en: "Two-factor sign-in" }
 pub const ON: lang.Text = lang.Text { de: "An", en: "On" }
