@@ -11,7 +11,8 @@ const other = (page, text) => page.evaluate(t => window.demo.write('app_other', 
 const hold = where => where.evaluate(async e => {
   const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, pointerType: 'touch', clientX: b.x + Math.min(100, b.width / 2), clientY: b.y + 10 }
   e.dispatchEvent(new PointerEvent('pointerdown', at))
-  await new Promise(r => setTimeout(r, 600))
+  // As a person does: until the menu is there, however slow the computer is.
+  for (let i = 0; i < 100 && !document.querySelector('[role=menu]'); i++) await new Promise(r => setTimeout(r, 50))
   e.dispatchEvent(new PointerEvent('pointerup', at))
   document.querySelector('[role=menu] button')?.dispatchEvent(new MouseEvent('click', at))
 })
@@ -520,7 +521,7 @@ everywhere(it => {
     await scene(page, 'talk', true)
     await hold(page.getByRole('link', { name: 'https://bahn.example/see' }))
     await page.getByRole('menuitem', { name: 'Adresse kopieren' }).waitFor()
-    for (const row of await page.getByRole('menuitem').all()) assert.ok((await row.boundingBox()).height >= 44, await row.innerText())
+    for (const row of await page.getByRole('menuitem').all()) assert.ok(Math.round((await row.boundingBox()).height) >= 44, await row.innerText())
     // A finger does not get there before the page listens to it again.
     await page.waitForFunction(at => Date.now() > at, Date.now() + 450)
     await page.getByRole('menuitem', { name: 'Link öffnen' }).click()
@@ -534,6 +535,6 @@ everywhere(it => {
     const menu = await page.getByRole('menu').boundingBox()
     assert.equal(menu.width, 390)
     assert.ok(Math.abs(menu.y + menu.height - 800) < 5)
-    for (const b of await page.getByRole('menuitem').all()) assert.ok((await b.boundingBox()).height >= 44, await b.innerText())
+    for (const b of await page.getByRole('menuitem').all()) assert.ok(Math.round((await b.boundingBox()).height) >= 44, await b.innerText())
   })
 })

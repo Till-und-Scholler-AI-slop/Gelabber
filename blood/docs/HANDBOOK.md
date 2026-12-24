@@ -213,11 +213,13 @@ What makes a full run quick, measured on 24 December on a busy computer:
 
 - **Packages of one folder as one program.** Blood links one test program per package and compiles everything it reaches
   again for each. `tools/as-one.py srv` joins the thirty packages of the server in a mirror (`.out/one-srv`): 203 s and
-  not 648 s. It does the same for `app/`. The packages themselves stay, and `blood check` with `tools/deps.py` guards them.
-- **Optimised tests where servers start.** A new database gets 250 tables and indexes, which takes 7 s in a plain program
-  and 0.7 s in an optimised one. So `edge/` and `app/real` run with `--release`: `edge/` takes
-  335 s and not 972 s. It keeps all checks of the language. It does not pay for the server's own tests, where compiling is the long part.
-- **Many parts at once.** `tools/all.sh` runs nine at a time, the longest first.
+  not 648 s. The packages themselves stay, and `blood check` with `tools/deps.py` guards them. For `app/` it gains nothing.
+- **Two parts at a time.** One takes up to 14 GB of memory while it compiles. Nine at once, next to three agents and
+  another project, used up all 64 GB on 24 December, and macOS restarted. `tools/bin/blood` lets nothing start while less than
+  45 % of the memory is free.
+- **No `--release`.** The tests themselves run ten times as fast with it, but a change in a package that everybody uses
+  means optimising everything again: `edge/` took 754 s in a full run and 603 s without. For one package alone, tested again
+  and again, it pays: `blood test --release edge` took 335 s and not 972 s.
 
 A new folder of tests has to get into one of the parts in `tools/all.sh`.
 
@@ -230,7 +232,7 @@ it there and say so in the commit.
 - One worktree, one database. A copy of the folder grows to 4 GB as soon as something is built in it.
 - Stop a process only by a PID you started and looked at. No `pkill`, no `killall`: a pattern matches other people's work.
 - Do not clean shared folders (`~/.cache/blood`, Docker). Below 9 GB free, wait ten minutes; if it does not get better, stop and tell the lead.
-- At most three commands that compile run at a time on this computer. `tools/bin/blood`, which `tools/env.sh` puts in front, waits for a turn and says so. Give a command that may wait a long timeout, or run it in the background. The landing does not wait.
+- At most two commands that compile run at a time on this computer. `tools/bin/blood`, which `tools/env.sh` puts in front, waits for a turn and says so. Give a command that may wait a long timeout, or run it in the background. The landing does not wait.
 - Your own temporary files go under `$TMPDIR/blood-NAME` and away when the piece is done.
 
 ## 7. Worktrees, versions, upgrades
