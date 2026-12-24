@@ -129,9 +129,11 @@ await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, 
   await press(rafi, 'Watch: Live of Till')
   await plays(rafi, 'Live')
   await picture(rafi, 'watching')
-  // Under another page its sound goes on, and the camera is not fetched any more.
+  // Over another page the Live goes on in a small view, and the camera is not fetched any more.
   await press(rafi, 'neue-fotos')
-  await rafi.waitForFunction(() => !document.querySelector('[data-stream]'))
+  await rafi.locator('[data-corner] [data-stream$=Live]').waitFor()
+  await rafi.waitForFunction(() => !document.querySelector('[data-stream$=Camera]'))
+  await plays(rafi, 'Live')
   await press(rafi, 'Küche')
   await plays(rafi, 'Live')
   await press(till, 'Live beenden')

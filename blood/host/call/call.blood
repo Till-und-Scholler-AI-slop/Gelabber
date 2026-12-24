@@ -455,6 +455,7 @@ pub fn simple(mut e: call.Engine, what: app.base.CallOrder) needs { std.sys.Cloc
     match what {
         .Talk { down } => e.talk(down, now_us())
         .Chime { cue, percent } => e.chime(call.cue_at(cue, percent))
+        .Prefer { seat, keep } => e.prefer(seat, keep)
         .RetryFilter => e.retry_filter()
         .Record { on } => e.record(on)
         .Replay { clean } => e.replay(clean)
@@ -571,8 +572,10 @@ pub fn told(e: call.Event) -> app.base.CallTold {
         .Rights(rights) => .Rights { rights }
         .Cleaning(c) => .Cleaning { cleaning: app.base.CallCleaning { runs: filter(c.runs), why: without(c.why) } }
         .Unheard { on } => .Unheard { on }
+        .LiveSilent { on } => .LiveSilent { on }
         .Health(health) => .Health { health: health.clone() }
         .Pictures(flows) => .Pictures { flows: flows.clone() }
+        .Limits(limits) => .Limits { limits: limits.clone() }
         .Coded(c) => .Coded { coded: app.base.CallCoded { codec: if c.runs is .Some(r) { .Some(r.codec) } else { .None }, hardware: c.runs is .Some(r) && r.hardware, declined: declined(c.declined), hardware_failed: c.hardware_failed } }
         .Broken => .Broken
         .NeedsTicket => .NeedsTicket

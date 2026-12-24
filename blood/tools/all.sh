@@ -24,8 +24,10 @@ part() {
 client_part() { blood --db .blood/client check && blood --db .blood/client test --timeout 120 $client; }
 part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
 part calls blood --db .blood/calls test --timeout 120 $calls
-part sim-a blood --db .blood/sim-a test media/sim/long_tests.blood --seeds 0:4
-part sim-b blood --db .blood/sim-b test media/sim/long_tests.blood --seeds 4:4
+# These two run on a clock of their own, so a busy computer only makes them slower.
+bad_network="media.sim.five people on a bad network hear and see each other while they come, go and lose rights"
+part sim-a blood --db .blood/sim-a test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 0:4
+part sim-b blood --db .blood/sim-b test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 4:4
 # One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
 part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
 part edge blood --db .blood/edge test --timeout 120 $edge

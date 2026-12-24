@@ -4,6 +4,8 @@ namespace call
 /// How much a voice may be held back for its camera, and the sound of a Live for its picture.
 priv const VOICE_WAITS_MOST: i64 = 160
 priv const LIVE_WAITS_MOST: i64 = 500
+/// A program may pause between two songs.
+priv const LIVE_SILENT_FOR: i64 = 5_000 * MS
 
 // ---- sound ----
 
@@ -21,11 +23,23 @@ pub fn Engine.mic(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } 
 
 /// 10 ms of what a Live sounds like, left and right in turn.
 pub fn Engine.live_sound(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } fails { opus.Error } requires pcm.len() == 2 * dsp.BLOCK {
+    if pcm.any({ x => x != 0.0 }) { e.live_heard = .Some(now_us) }
     let lane = e.sound_lane()
     let open = lane.is_some() && e.live is .Some(s) && s.offer.sound && (s.small || s.large)
     e.live_sound.set_bits(if e.settings.economy { LIVE_ECONOMY_BITS } else { LIVE_BITS })?
     let made = e.live_sound.take(pcm, open, media.wire.Track { seat: e.seat, slot: .LiveSound }, false, e.repeats, now_us)?
     if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
+}
+
+/// The host calls it again and again while it records a Live, also when the recording brings no sound.
+pub fn Engine.watch_live_sound(mut e: Engine, now_us: i64) {
+    let on = e.live is .Some(s) && s.offer.sound
+    let since = e.live_heard ?? now_us
+    e.live_heard = if on { .Some(since) } else { .None }
+    let silent = on && now_us >= since + LIVE_SILENT_FOR
+    if silent == e.live_silent { return }
+    e.live_silent = silent
+    e.todo.push(.Tell(.LiveSilent { on: silent }))
 }
 
 fn Engine.hears(mut e: Engine, h: media.wire.Header, object: [u8], now_us: i64) needs { opus.Native } fails { opus.Error } {
@@ -121,7 +135,9 @@ fn Engine.keep_together(mut e: Engine, now_us: i64) {
 
 /// Whether the host should code a picture for `slot` now. While the line is behind it only waits.
 pub fn Engine.wants_picture(mut e: Engine, slot: media.wire.Slot, now_us: i64) -> bool {
-    e.main.link is .Up && !e.uplink.is_behind(now_us) && e.layers[place(slot)].takes(now_us)
+    if !(e.main.link is .Up) || e.uplink.is_behind(now_us) || !e.layers[place(slot)].takes(now_us) { return false }
+    e.layers[place(slot)].asked += 1
+    true
 }
 
 /// A picture that the host coded for `slot`. `taken_us` is when the camera or the screen showed it.

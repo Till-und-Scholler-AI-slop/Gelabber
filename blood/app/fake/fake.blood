@@ -12,6 +12,8 @@ pub struct Fake {
     /// Who holds the cookie of the client's browser.
     me: Option<model.Id<model.User>> = .None
     look: model.Look.Doc = model.Look.Doc {}
+    /// Who watches whose Live in our call.
+    viewers: Vec<(model.Id<model.User>, model.Id<model.User>)> = []
     taste: model.Message.Taste = model.Message.Taste {}
     servers: Vec<model.Server> = []
     members: Vec<model.Server.Members> = []

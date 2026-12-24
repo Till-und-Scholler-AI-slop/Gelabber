@@ -31,6 +31,8 @@ struct Layer {
     needs_key: bool = true
     /// When the next picture is due, so that there are not more than wanted.
     due: i64 = 0
+    /// How many pictures the host was told to code since the last look.
+    asked: u64 = 0
 }
 
 /// Whether a picture that is there now should be coded. A camera that is a little early or late

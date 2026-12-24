@@ -60,6 +60,15 @@ fn of_live(c: app.base.Core, r: Runs) -> app.base.Tell {
     let title = lang.notify.is_live(c.language, name)
     app.base.Tell {
         kind: .Voice, tag: "live.${r.server.n}.${r.user.n}", title: title.clone(), place: c.place_of(r.room), hidden: move title
-        path: app.base.Place.Room { server: r.server, room: r.room }.path(), user: .Some(r.user), made_ms: c.now_ms, direct: true
+        path: app.base.Place.Room { server: r.server, room: r.room }.path(), user: .Some(r.user), made_ms: c.now_ms, direct: true, button: button_of(c, r)
     }
+}
+
+/// Watching joins the channel. Whoever sits in another call only goes to look, and whoever may not join gets no button.
+fn button_of(c: app.base.Core, r: Runs) -> Option<(str, str)> {
+    let tag = "${app.base.WATCH}${r.room.n}"
+    if c.calls.place().is_some() { return .Some((c.t(lang.pictures.TO_ROOM), tag)) }
+    let inside = c.present(r.room)
+    if c.why_not(r.room, .Join { inside: inside.len(), moved: false, back: false }).is_some() { return .None }
+    .Some((c.t(lang.pictures.WATCH), tag))
 }

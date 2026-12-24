@@ -97,6 +97,11 @@ pub struct Client {
     faceless: Vec<Faceless> = []
     /// Answers to orders that the client hears next.
     told: Vec<app.base.Input> = []
+    /// The client wants the whole screen, and how far that is.
+    whole: bool = false
+    /// The screen has to stay on.
+    light: bool = false
+    fill: Fill = .No
 }
 
 /// A sound that starts at `at_ms` once its file is here.
@@ -346,6 +351,8 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Title { text } => c.title = move text
         .Player { order } => c.play(move order)
         .Recorder { order } => c.sound.push(.Recorder(move order))
+        .Whole { on } => c.whole = on
+        .Light { on } => c.light = on
         .Depart { href } => c.tasks.push(.Browse { href: move href })
         // Nothing shares to a window.
         .TakeShare { tag, .. } => c.told.push(.Http { tag: move tag, status: 404, body: "" })

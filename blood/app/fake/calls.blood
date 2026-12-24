@@ -26,11 +26,12 @@ fn Fake.is_our_seat(f: Fake, seat: model.Seat) -> bool { f.seat is .Some(s) && s
 /// The number that the call engine gives a seat.
 fn number(seat: model.Seat) -> u16 { (seat.id.n % 60_000).to_u16() }
 
-fn person(s: model.Call.Sitter) -> media.wire.Person {
+fn Fake.person_in(f: Fake, s: model.Call.Sitter) -> media.wire.Person {
     let offer = media.wire.Offer { width: 1280, height: 720 }
     media.wire.Person {
         seat: number(s.seat), user: s.seat.user, muted: s.state.muted, deafened: s.state.deafened
         camera: if s.state.camera { .Some(offer) } else { .None }, live: if s.state.live { .Some(offer) } else { .None }
+        watches: [f.person_seat(v.1) for v in f.viewers if v.0 == s.seat.user]
     }
 }
 
@@ -48,7 +49,7 @@ fn Fake.seat_down(mut f: Fake, seat: model.Seat, state: model.Call.State) {
         f.calls.push(call.clone())
         f.tell(.Call(.Now(move call)))
     } else { f.tell(.Call(.Sits(sitter.clone()))) }
-    if f.seat is .Some(mine) && mine.room == seat.room && mine.id != seat.id { f.out.push(.Call(.Changed { person: person(sitter) })) }
+    if f.seat is .Some(mine) && mine.room == seat.room && mine.id != seat.id { f.out.push(.Call(.Changed { person: f.person_in(sitter) })) }
 }
 
 fn without(call: model.Call, seat: model.Seat) -> Vec<model.Call.Sitter> { [s.clone() for s in call.sitters if s.seat.id != seat.id] }
@@ -77,6 +78,14 @@ pub fn Fake.stand_up(mut f: Fake, who: model.Id<model.User>, room: model.Id<mode
     for call in f.calls.clone() { if call.room == room { for s in call.sitters { if s.seat.user == who { f.rise(s.seat, .Left) } } } }
 }
 
+/// Somebody in our call begins or stops to watch the Live of `whose`.
+pub fn Fake.watch(mut f: Fake, who: model.Id<model.User>, whose: model.Id<model.User>, on: bool) {
+    f.viewers.retain { v => v != (who, whose) }
+    if on { f.viewers.push((who, whose)) }
+    let .Some(mine) = f.seat.clone() else { return }
+    for call in f.calls.clone() { if call.room == mine.room { for s in call.sitters { if s.seat.user == who { f.out.push(.Call(.Changed { person: f.person_in(s) })) } } } }
+}
+
 /// Somebody in our call begins or stops to speak.
 pub fn Fake.speaks(mut f: Fake, who: model.Id<model.User>, on: bool) {
     let .Some(mine) = f.seat.clone() else { return }
@@ -92,7 +101,7 @@ pub fn Fake.let_in(mut f: Fake) {
 fn Fake.enter(mut f: Fake, seat: model.Seat, state: model.Call.State) {
     f.seat_down(seat, state)
     f.out.push(.Call(.Joined { seat: number(seat) }))
-    for call in f.calls.clone() { if call.room == seat.room { for s in call.sitters { if s.seat.id != seat.id { f.out.push(.Call(.Changed { person: person(s) })) } } } }
+    for call in f.calls.clone() { if call.room == seat.room { for s in call.sitters { if s.seat.id != seat.id { f.out.push(.Call(.Changed { person: f.person_in(s) })) } } } }
 }
 
 fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
@@ -113,8 +122,8 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
         .Live { want, pick } => f.take_live(want, pick)
         .Devices { .. } => f.out.push(.Call(.Devices { devices: f.plugged.clone() }))
         // The tests read these from `done`.
-        .Watch { .. } | .Reload { .. } | .Look { .. } => {}
-        .Tune { .. } | .Talk { .. } | .Chime { .. } | .RetryFilter | .StartSound | .Test { .. } | .Record { .. } | .Replay { .. } | .ForgetTape => {}
+        .Watch { .. } | .Prefer { .. } | .Reload { .. } | .Look { .. } => {}
+        .Tune { .. } | .Talk { .. } | .Chime { .. } | .RetryFilter | .StartSound | .StartPictures | .Test { .. } | .Record { .. } | .Replay { .. } | .ForgetTape => {}
         .Set { muted, deafened } => {
             let .Some(mine) = f.seat.clone() else { return }
             for call in f.calls.clone() { for s in call.sitters { if s.seat.id == mine.id { f.seat_down(mine, model.Call.State { muted, deafened, ..s.state }) } } }
