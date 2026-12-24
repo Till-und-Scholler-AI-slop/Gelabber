@@ -1,0 +1,123 @@
+/// Operators and the accounts of people.
+namespace srv.operator
+
+/// Newest first. `ids` are all hits.
+priv fn page(move ids: Vec<model.Id<model.User>>, skip: i64) -> (Vec<model.Id<model.User>>, i64) {
+    ids.sort_by { a, b => b.cmp(a) }
+    let from = std.num.min(std.num.max(skip, 0).to_u64(), ids.len())
+    (ids.slice(from, std.num.min(from + model.OPERATOR_PAGE.to_u64(), ids.len())), ids.len().to_i64())
+}
+
+priv fn clean_find(find: str) -> str fails { model.Refusal } {
+    let text = std.text.lower(find.trim())
+    if model.length(text) > model.SEARCH_MOST { fail .Bad { field: .Name, why: .Long } }
+    text
+}
+
+priv fn accounts(w: srv.live.World, find: str, which: model.Operator.Which, skip: i64) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let text = clean_find(find)?
+    let ids: Vec<model.Id<model.User>> = []
+    if which is .All {
+        for u in w.people.values_view() { if !u.bot && u.state != .Gone { ids.push(u.id) } }
+    } else { ids = srv.accounts.accounts_that(which)? }
+    if !text.is_empty() {
+        let mails: Set<model.Id<model.User>> = Set.new()
+        for id in srv.accounts.accounts_at(text)? { let _ = mails.insert(id) }
+        let hits: Vec<model.Id<model.User>> = []
+        for id in ids {
+            let named = match w.people.get_view(id) {
+                .Some(u) => std.text.lower(u.name).contains(text) || u.username.contains(text)
+                // Few wait at a time, so each may cost a question.
+                .None => srv.accounts.seen_by_operator(w, id)? is .Some(a) && (std.text.lower(a.user.name).contains(text) || a.user.username.contains(text) || a.email.contains(text))
+            }
+            if named || mails.contains(id) || "${id.n}" == text { hits.push(id) }
+        }
+        ids = move hits
+    }
+    let (some, all) = page(move ids, skip)
+    let rows: Vec<model.Operator.Account> = []
+    for id in some { if srv.accounts.seen_by_operator(w, id)? is .Some(a) { rows.push(a) } }
+    .Accounts { rows, all }
+}
+
+priv fn card(w: srv.live.World, id: model.Id<model.User>) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(account) = srv.accounts.seen_by_operator(w, id)? else { fail .Missing }
+    let owns: Vec<model.Operator.Server> = []
+    if w.servers_of(id).any({ s => s.owner == id }) {
+        let weighed = weights(w)?
+        for s in w.servers_of(id) { if s.owner == id && seen(w, s.id, weighed)? is .Some(x) { owns.push(x) } }
+    }
+    .Account(model.Operator.AccountCard { account, owns, written: if w.people.contains(id) { srv.contact.written(w, id)? } else { [] } })
+}
+
+/// Nobody does this to an operator, and no operator to themselves: `GELABBER_OPERATORS` decides who that is.
+priv fn need_ordinary(w: srv.live.World, id: model.Id<model.User>) -> model.Operator.Account needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(a) = srv.accounts.seen_by_operator(w, id)? else { fail .Missing }
+    if a.standing is .Pending { fail .Operator(.Waits) }
+    if a.operator { fail .Operator(.AnOperator) }
+    a
+}
+
+/// Who gets the answer to a mail about a decision.
+priv fn reply_to(w: srv.live.World) -> str {
+    let line = w.line(.Contact)
+    if line.contains("@") && !line.contains("://") { line } else { w.settings.operators.get_cloned(0) ?? "" }
+}
+
+/// Tells a person by mail what was decided, and also officially if the operator wants it.
+priv fn tell_person(mut w: srv.live.World, me: Operator, to: model.Id<model.User>, m: lang.mail.Measure, bar: model.Bar, officially: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    w.mail_with(.Person(to), lang.mail.measure(w.settings.instance(), m, bar, w.whom_to_ask(srv.accounts.language_of(to)?)), reply_to(w), 0)?
+    if officially {
+        srv.contact.write(mut w, to, lang.mail.measure_message(srv.accounts.language_of(to)?, m, bar), .Some(me.email.clone()))?
+        record(mut w, me, "accounts.message", to.n, "")?
+    }
+}
+
+priv fn disable(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, wanted: model.Bar, tell: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let a = need_ordinary(w, id)?
+    let bar = wanted.clean(srv.live.now_ms())?
+    if a.standing is .Disabled { why, until_ms } && why == bar.why && until_ms == bar.until_ms { return }
+    srv.accounts.bar(mut w, id, bar.why, bar.until_ms)?
+    tell_person(mut w, me, id, .Disabled, bar, tell)?
+    record(mut w, me, "accounts.disable", id.n, std.json.encode(bar))?
+}
+
+/// Ends an account at once. Somebody has decided about every server that belongs to it.
+priv fn delete(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, email: str, note: str, fates: Vec<model.Operator.Fate>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let a = need_ordinary(w, id)?
+    if srv.live.plain_email(email) != srv.live.plain_email(a.email) { fail .Bad { field: .Email, why: if email.trim().is_empty() { .Empty } else { .Wrong } } }
+    let why = model.Operator.reason(note, true)?
+    let owned: Vec<model.Server> = []
+    for s in w.servers_of(id) { if s.owner == id { owned.push(s.clone()) } }
+    if fates.len() != owned.len() || !owned.all({ s => fates.any({ f => f.server == s.id }) }) { fail .Operator(.Undecided) }
+    let what = why
+    for f in fates {
+        if f.to is .Some(to) {
+            hand(mut w, f.server, to)?
+            tell_owner(mut w, f.server, to, true)?
+            what = "$what; server ${f.server.n} to ${to.n}"
+        } else {
+            for r in w.rooms_of(f.server) { store.drop_files_of_room(r.id)? }
+            w.drop_server(f.server)?
+            what = "$what; server ${f.server.n} deleted"
+        }
+    }
+    srv.accounts.end_account(mut w, id)?
+    record(mut w, me, "accounts.delete", id.n, what)?
+}
+
+/// Once a minute: ends what had an end.
+pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    for id in srv.accounts.bars_over(now)? {
+        srv.accounts.unbar(id)?
+        record(mut w, SYSTEM, "accounts.enable", id.n, "")?
+    }
+    let over: Vec<model.Id<model.Server>> = []
+    for c in w.servers.values_view() { if c.blocked is .Some(b) && b.until_ms is .Some(end) && end <= now { over.push(c.server.id) } }
+    for id in over {
+        w.block(id, .None)?
+        record(mut w, SYSTEM, "servers.unblock", id.n, "")?
+    }
+    mail_reports(mut w)?
+}

@@ -1,0 +1,58 @@
+/// The lists of the operator area: a filter, a search in the address, and pages.
+namespace app.operator
+
+pub struct List<T> {
+    /// The filter, by its place in the row of filters.
+    which: u64 = 0
+    skip: i64 = 0
+    rows: Option<Vec<T>> = .None
+    all: i64 = 0
+    more: bool = false
+}
+
+fn new_list<T>() -> List<T> { List { rows: .None } }
+
+/// Takes a page that came. False when it was empty and an earlier one has to be asked for.
+fn take<T: std.Clone>(mut l: List<T>, rows: Vec<T>, all: i64, more: bool) -> bool {
+    if rows.is_empty() && l.skip > 0 {
+        l.skip = std.num.max(l.skip - model.OPERATOR_PAGE, 0)
+        return false
+    }
+    l.rows = .Some(rows.clone())
+    l.all = all
+    l.more = more || l.skip + rows.len().to_i64() < all
+    true
+}
+
+const FIND: str = "operator.find"
+const FIND_MS: i64 = 300
+
+fn filters(at: u64, of: Vec<lang.Text>, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Group, look: "op-row", label: c.t(lang.operator.SHOW), key: 2 })
+    for i in 0..of.len() { kit.chip_choice(mut b, c.t(of[i]), i == at, Msg.Which(i)) }
+    b.leave()
+}
+
+/// `1–50 von 120` and the buttons to the pages beside it.
+fn pages(skip: i64, n: u64, all: i64, more: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let to = skip + n.to_i64()
+    b.enter(view.Node { kind: .Row, look: "op-end", key: 4 })
+    b.words(.Status, "grow", lang.operator.range(c.language, skip + 1, to, all, more && all <= to))
+    if skip > 0 { kit.button(mut b, kit.Button { label: c.t(lang.operator.EARLIER), small: true }, Msg.Skip(std.num.max(skip - model.OPERATOR_PAGE, 0))) }
+    if more { kit.button(mut b, kit.Button { label: c.t(lang.operator.LATER), small: true }, Msg.Skip(skip + model.OPERATOR_PAGE)) }
+    b.leave()
+}
+
+fn nothing(icon: str, title: lang.Text, text: lang.Text, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Col, "op-none") { mut b => kit.message(mut b, icon, c.t(title), c.t(text)) }
+}
+
+/// The way back to the list. On a phone the arrow over the page does the same.
+fn back(label: lang.Text, c: app.base.Core, mut b: view.Build<Msg>) {
+    if !(c.shape is .Phone) { b.el(.Row, "op-row") { mut b => kit.button(mut b, kit.Button { label: c.t(label), icon: "back", small: true }, Msg.List) } }
+}
+
+fn day(ms: i64, c: app.base.Core) -> str { lang.Moment.at(ms, c.zone_min).date(c.language) }
+
+/// `Bis 3. Mai 2027, 12:00` or that there is no end.
+fn ends(until_ms: Option<i64>, c: app.base.Core) -> str { match until_ms { .Some(ms) => lang.operator.until(c.language, when(ms, c)), .None => c.t(lang.operator.ENDLESS) } }

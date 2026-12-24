@@ -1,0 +1,33 @@
+/// Servers that an operator blocked. Their members keep the server and lose everything in it: no channel is
+/// seen and no right holds, until the block is lifted. Leaving, and deleting for the owner, still work.
+namespace srv.live
+
+pub fn blocked_tables() -> store.Tables {
+    store.Tables {
+        subject: "blocked"
+        steps: ["CREATE TABLE blocked_servers(server INTEGER PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE, why TEXT NOT NULL, until_ms INTEGER);"]
+    }
+}
+
+@derive(sql.Row)
+priv struct BlockedRow { server: model.Id<model.Server>, why: str, until_ms: Option<i64> }
+
+priv fn load_blocked(mut w: World) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT server, why, until_ms FROM blocked_servers".query_as<BlockedRow>()? {
+        let _ = w.servers.modify(r.server, { mut c => c.blocked = .Some(model.Bar { why: r.why.clone(), until_ms: r.until_ms }) })
+    }
+}
+
+/// None lifts the block. Clients lose the channels, or get them back, and are told why.
+pub fn World.block(mut w: World, server: model.Id<model.Server>, bar: Option<model.Bar>) needs { sql.Db } fails { sql.Error } {
+    match bar {
+        .Some(b) => { let _ = sql"INSERT INTO blocked_servers(server, why, until_ms) VALUES($server, ${b.why}, ${b.until_ms}) ON CONFLICT(server) DO UPDATE SET why = excluded.why, until_ms = excluded.until_ms".exec()? }
+        .None => { let _ = sql"DELETE FROM blocked_servers WHERE server = $server".exec()? }
+    }
+    w.touched = true
+    let _ = w.servers.modify(server, { mut c => c.blocked = bar.clone() })
+    mark(mut w, server, .Board)
+    w.tell(.Server(server), .Server(.Blocked { server, bar: bar.clone() }))
+}
+
+pub fn World.blocked(w: World, server: model.Id<model.Server>) -> Option<model.Bar> { match w.servers.get_view(server) { .Some(c) => c.blocked.clone(), .None => .None } }

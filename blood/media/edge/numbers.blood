@@ -36,10 +36,10 @@ pub fn Node.numbers(n: Node) -> Numbers needs { quic.Native } {
     }
 }
 
-/// The names Prometheus gets them under.
+/// The names Prometheus gets them under. Calls and people are in the numbers of the main server.
 pub fn Numbers.gauges(n: Numbers) -> Vec<(str, u64)> {
     [
-        ("gelabber_calls", n.calls), ("gelabber_call_people", n.people), ("gelabber_call_connections_quic", n.by_quic)
+        ("gelabber_call_connections_quic", n.by_quic)
         ("gelabber_call_connections_websocket", n.by_websocket), ("gelabber_call_jitter_microseconds", n.jitter_us), ("gelabber_call_people_reduced", n.reduced)
         ("gelabber_call_sent_bytes_total", n.sent_bytes), ("gelabber_call_sent_packets_total", n.sent_packets), ("gelabber_call_lost_packets_total", n.lost_packets)
         ("gelabber_call_sent_sounds_total", n.sent_sounds), ("gelabber_call_sent_pictures_total", n.sent_pictures)

@@ -42,3 +42,10 @@ priv fn call_value(vars: Map<str, str>, name: str) -> Option<str> {
     }
     .Some(of(vars, name) ?? usual)
 }
+
+priv fn number(vars: Map<str, str>, name: str, usual: i64, least: i64, most: i64) -> i64 fails { Wrong } {
+    let .Some(text) = of(vars, name) else { return usual }
+    let n: Option<i64> = try std.num.parse_i64(text)
+    if n is .Some(x) && x >= least && x <= most { return x }
+    fail Wrong { name: name.clone(), advice: "write a number from $least to $most" }
+}

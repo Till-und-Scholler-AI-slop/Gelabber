@@ -16,13 +16,13 @@ pub struct Settings {
     /// What one person may upload in a day and how often in an hour. Zero is no limit.
     upload_day_most: u64 = 1_073_741_824
     uploads_an_hour: u64 = 60
-    /// A sign-in ends after this long without use.
-    idle_ms: i64 = 1_209_600_000
     log: Level = .Info
     /// The addresses of the accounts that may use the operator area, written small.
     operators: Vec<str> = []
     /// None: this server sends no mail.
     mail: Option<jobs.Office> = .None
+    /// None: this server sends no pushes.
+    push: Option<Pusher> = .None
     /// What the start fixed, for the operator's page.
     fixed: Vec<model.Operator.Fixed> = []
     /// `Name <address>`
@@ -105,6 +105,7 @@ pub struct World {
     mail_broke_ms: Option<i64>
     /// When a backup last failed, and none succeeded since.
     backup_broke_ms: Option<i64>
+    pushes: Pushes
     priv last_id: i64
     /// The one of `last_id` that is in the database.
     priv kept_id: i64
@@ -120,6 +121,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, asking: .None, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
+        pushes: Pushes { users: Set.new(), news: [], out: [] }
         last_id: 0, kept_id: 0, touched: false
     }
     load(mut w)?

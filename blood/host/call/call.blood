@@ -50,30 +50,39 @@ pub struct Bells { pub orders: host.net.Bell, pub news: host.net.Bell, pub main:
 /// Runs until `orders` closes. `bells.orders` rings after an order was sent.
 pub fn hold(at: host.net.Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: Bells) needs { Machine, std.tasks.Tasks } {
     let wants: std.sync.Channel<Want> = std.sync.Channel.new(0)
+    let wakes: std.sync.Channel<bool> = std.sync.Channel.new(0)
     let round = Round { main: std.sync.Channel.new(0), sound: std.sync.Channel.new(0), news: std.sync.Channel.new(0) }
     let to_main: view std.sync.Channel<host.net.TunnelOrder> = round.main
     let to_sound: view std.sync.Channel<host.net.TunnelOrder> = round.sound
     let told: view std.sync.Channel<host.net.TunnelNews> = round.news
-    scope {
-        let library = fork { fetch(at, wants, orders, bells) }
-        let main = fork { host.net.hold_tunnel(at, MAIN, to_main, bells.main, told, bells.orders) }
-        let sound = fork { host.net.hold_tunnel(at, SOUND, to_sound, bells.sound, told, bells.orders) }
-        run(at, orders, wants, news, bells, round)
-        std.sync.Channel.close(wants)
-        std.sync.Channel.close(round.main)
-        std.sync.Channel.close(round.sound)
-        // A tunnel may still wait for the network, not for orders.
-        bells.main.ring()
-        bells.sound.ring()
-        std.tasks.Task.join_ok(move library)
-        std.tasks.Task.join_ok(move main)
-        std.tasks.Task.join_ok(move sound)
+    provide { Hooks(wakes) } {
+        scope {
+            let tailor = fork { dress(wakes) }
+            let main = fork { host.net.hold_tunnel(at, MAIN, to_main, bells.main, told, bells.orders) }
+            let sound = fork { host.net.hold_tunnel(at, SOUND, to_sound, bells.sound, told, bells.orders) }
+            provide { Dressed } {
+                let library = fork { fetch(at, wants, orders, bells) }
+                run(at, orders, wants, news, bells, round)
+                std.sync.Channel.close(wants)
+                std.tasks.Task.join_ok(move library)
+            }
+            std.sync.Channel.close(wakes)
+            std.sync.Channel.close(round.main)
+            std.sync.Channel.close(round.sound)
+            // A tunnel may still wait for the network, not for orders.
+            bells.main.ring()
+            bells.sound.ring()
+            std.tasks.Task.join_ok(move tailor)
+            std.tasks.Task.join_ok(move main)
+            std.tasks.Task.join_ok(move sound)
+        }
     }
+    std.sync.Channel.release(move wakes)
     std.sync.Channel.release(move wants)
     round.release()
 }
 
-fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) needs { Machine } {
+fn run(at: host.net.Place, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) needs { Machine, Wardrobe } {
     let opened = try std.sys.Poll.open()
     let .Ok(poller) = move opened else { return refuse(orders, news, bells) }
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -179,7 +188,7 @@ fn way_to(at: host.net.Place, join: model.Call.Join) -> std.sys.SocketAddr needs
     found[0]
 }
 
-fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine } fails { NoCall } {
+fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine, Wardrobe } fails { NoCall } {
     let server = way_to(at, join)?
     let any = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0), 0)
     let main = quic.UdpSocket.bind(any) catch { _ => fail NoCall { why: "no UDP port is free" } }
@@ -193,7 +202,7 @@ fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.s
     Running { turn, client: move client, main: move main, sound: move sound, server, turns: [0, 0] }
 }
 
-fn end(move c: Running) needs { Machine } {
+fn end(move c: Running) needs { Machine, Wardrobe } {
     let Running { client, main, sound, .. } = move c
     client.close()
     main.close()
@@ -201,14 +210,14 @@ fn end(move c: Running) needs { Machine } {
 }
 
 /// Goes on in the seat that `join` names, over the same sockets.
-fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine } fails { NoCall } {
+fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine, Wardrobe } fails { NoCall } {
     c.server = way_to(at, join)?
     let address = media.client.Address { local_main: c.main.local_addr(), local_sound: c.sound.local_addr(), server: c.server }
     c.client.renew(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not go on with the ticket of the server" } }
 }
 
 /// The call from its start to its end. Answers an order that came in between and is not for it.
-fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look: model.Picture.Settings, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells, round: Round) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
     // The connections start first, as the devices may take a while to open.
     c.client.on_time(std.sys.Clock.now())?
     c.write(round, bells)
@@ -277,7 +286,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
         studio.tick(now_us())
         c.carry_out(mut studio)
         c.client.tick(std.sys.Clock.now())?
-        for source in c.client.lost() { if source is .Camera { studio.camera.gone(mut studio.out) } else { studio.live.gone(mut studio.out) } }
+        for (source, why) in c.client.lost() { if source is .Camera { studio.camera.gone(why, mut studio.out) } else { studio.live.gone(why, mut studio.out) } }
         // What ended is closed already.
         studio.out.hands.clear()
         studio.speak(c.turn, wants, news, bells)
@@ -319,7 +328,7 @@ fn now_us() -> i64 needs { std.sys.Clock } { (std.sys.Clock.now() / 1_000).to_i6
 
 /// The devices without a call, for a test of the microphone or a sound of the program. Answers an
 /// order that is not for it.
-fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine } fails { opus.Error } {
+fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mut studio: Studio, mut poller: std.sys.Poller, orders: std.sync.Channel<Order>, wants: std.sync.Channel<Want>, news: std.sync.Channel<News>, bells: Bells) -> Option<Order> needs { Machine, Wardrobe } fails { opus.Error } {
     let a = media.client.Alone.open(std.sys.Clock.now())?
     defer a.close()
     let turn: u64 = 0
@@ -555,7 +564,7 @@ fn without(w: Option<call.Without>) -> Option<app.base.CallWithout> {
 }
 
 /// Takes the packets of the sockets that `events` names.
-fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine } fails { opus.Error } {
+fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine, Wardrobe } fails { opus.Error } {
     let now = std.sys.Clock.now()
     for e in events {
         if e.token.raw == ORDERS { continue }
@@ -569,7 +578,7 @@ fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine 
     }
 }
 
-fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine } {
+fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine, Wardrobe } {
     c.send_round(round, bells)
     while c.client.write_udp(std.sys.Clock.now()) is .Some((lane, packets)) {
         for p in packets {
@@ -580,7 +589,7 @@ fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine } {
 }
 
 /// Says goodbye, so that the others see it at once.
-fn Running.leave(mut c: Running, round: Round, bells: Bells) needs { Machine } fails { opus.Error } {
+fn Running.leave(mut c: Running, round: Round, bells: Bells) needs { Machine, Wardrobe } fails { opus.Error } {
     c.client.engine.leave()
     c.client.on_time(std.sys.Clock.now())?
     c.write(round, bells)

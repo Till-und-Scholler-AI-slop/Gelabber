@@ -7,6 +7,8 @@ pub const JOBS_MOST: u64 = 64
 /// How long a key protects against acting twice.
 pub const KEYS_KEPT_MS: i64 = 604_800_000
 priv const MAILS_AT_ONCE: i64 = 4
+/// So many pushes are with the threads at the same time.
+priv const PUSHES_AT_ONCE: u64 = 4
 
 /// `who` is there from the greeting on.
 priv struct Conn { who: srv.live.Actor, greeted: bool, frames: srv.live.Flow = srv.live.Flow.new() }
@@ -16,6 +18,7 @@ priv enum Waiting {
     Command { conn: u64, who: srv.live.Actor, id: u64, command: model.Command }
     Request { conn: u64, request: srv.live.Request }
     Mail(srv.live.Posted)
+    Push(srv.live.Pushed)
 }
 
 pub struct App {
@@ -114,8 +117,7 @@ priv fn App.command(mut a: App, conn: u64, who: srv.live.Actor, id: u64, move co
             if !a.submit(job, waits) { a.world.send(conn, .No { id, refusal: busy() }) }
         }
         .Err(no) => {
-            let reference = if no is .Broken { srv.live.reference() } else { "" }
-            if no is .Broken { a.world.note(.Error, "a command failed", [("id", reference.clone()), ("command", kind_of(command))].to_vec()) }
+            let reference = if no is .Broken { a.failed(srv.live.reference(), "command", kind_of(command)) } else { "" }
             a.world.send(conn, .No { id, refusal: no.clone(), reference })
         }
     }
@@ -149,8 +151,20 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
     match got {
         .Ok(.Later(job)) => { if !a.submit(job, Waiting.Request { conn, request: r }) { a.answers.push((conn, refused(busy()))) } }
         .Ok(answer) => a.answers.push((conn, answer.clone()))
-        .Err(no) => a.answers.push((conn, refused(no)))
+        .Err(no) => a.answers.push((conn, a.decline(r, no)))
     }
+}
+
+/// Writes to the log that something failed, and returns what the person sees of it.
+priv fn App.failed(mut a: App, reference: str, what: str, which: str) -> str needs { std.sys.Clock } {
+    a.world.note(.Error, "a $what failed", [("id", reference.clone()), (what.clone(), which.clone())].to_vec())
+    reference.clone()
+}
+
+/// The answer to a request that is refused, or that the server failed at.
+pub fn App.decline(mut a: App, r: srv.live.Request, no: model.Refusal) -> srv.live.Response needs { std.sys.Clock, std.sys.Random } {
+    if !(no is .Broken) { return refused(no) }
+    .Json { status: 500, body: std.json.encode(model.Failure { reference: a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path)) }) }
 }
 
 priv fn App.do_command(mut a: App, who: srv.live.Actor, command: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
@@ -208,9 +222,29 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
             .Mail(p) => a.mail_went(p, done)
+            .Push(p) => {
+                let status = if done is .Pushed(n) { n } else { 0 }
+                let _: Option<()> = try a.world.act<()>(.None) { mut w => srv.push.went(mut w, p, status)? }
+            }
         }
     }
     a.send_mails()
+    a.send_pushes()
+}
+
+/// Looks who has to hear of what happened, and gives the pushes to the threads a few at a time.
+priv fn App.send_pushes(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock } {
+    while !a.world.pushes.news.is_empty() {
+        let _: Option<bool> = try a.world.act<bool>(.None) { mut w => srv.push.next(mut w)? }
+    }
+    if a.world.pushes.out.is_empty() { return }
+    let busy: u64 = 0
+    for x in a.waiting.values_view() { if x is .Push(_) { busy += 1 } }
+    while busy < PUSHES_AT_ONCE && a.waiting.len() < JOBS_MOST {
+        let .Some(p) = a.world.pushes.out.try_remove(0) else { return }
+        let _ = a.submit(.Push(p.parcel.clone()), .Push(p))
+        busy += 1
+    }
 }
 
 /// Gives the mails that have to go out to the threads, a few at a time.
@@ -234,7 +268,7 @@ priv fn App.mail_went(mut a: App, p: srv.live.Posted, done: jobs.Done) needs { s
     let kept: Option<()> = try a.world.act<()>(.None) { mut w =>
         match done {
             .Mailed(.Some(no)) => {
-                w.mail_failed(p, no.again)?
+                w.mail_failed(p, no.again, no.why)?
                 if !no.again { srv.contact.arrived(p.link, false)? }
             }
             _ => {

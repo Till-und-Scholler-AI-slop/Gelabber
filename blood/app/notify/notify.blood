@@ -22,6 +22,7 @@ pub struct State {
     saving: str = ""
     telling: Telling = Telling {}
     offer: Offer = .No
+    push: Push = .Rests
     /// The person did not want the offer now. It comes back at a later start.
     put_off: bool = false
 }
@@ -74,6 +75,7 @@ pub enum Msg {
     /// The pointer or the focus came onto a card (`1`) or left it (`0`).
     Stay { on: str }
     TurnOn
+    Push
     NotNow
     ShutOffer
 }
@@ -128,6 +130,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Turn(key) => {
             c.choose(key, !c.chose(key, key != SOUND_OPEN))
             c.done(key)
+            if push_on(c) && model.NOTIFY_KINDS.any({ k => kind_key(k) == key }) { join(mut s, mut c) }
         }
         .Banners => {
             // Whoever sets it by hand needs no offer any more.
@@ -138,6 +141,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.done(BANNERS)
             if !c.chose(BANNERS, false) { take_all(mut s.telling, mut c) }
         }
+        .Push => flip_push(mut s, mut c)
         .Listen => c.ring_anyway(.Message)
         .Open(key) => {
             let path: str = ""
@@ -259,7 +263,10 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Started => {
             s.telling.window = .None
             see_lives(mut s.telling, c)
+            // A subscription can end without a word, and this person may be another one than before.
+            if push_on(c) { join(mut s, mut c) }
         }
+        .Following { endpoint, p256dh, auth } => joined(mut s, endpoint, p256dh, auth, mut c)
         .Tell(t) => tell(mut s.telling, t, mut c)
         .Event(.Message(.New { message, .. })) => if of_message(c, message) is .Some(t) {
             if t.direct { offer(mut s, mut c) }
@@ -287,6 +294,7 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .May => {
             answered(mut s, mut c)
+            push_answered(mut s, mut c)
             // What was chosen while the browser asked holds only with its leave.
             if c.may is .Blocked { c.choose(BANNERS, false) }
         }

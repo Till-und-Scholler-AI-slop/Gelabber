@@ -148,13 +148,23 @@ fn Fake.operate(mut f: Fake, c: model.Operator.Command) -> model.Reply fails { m
             f.announce(.None)
             .Done
         }
-        .Write { text, .. } => {
-            let _ = model.Official.clean(text)?
+        .Write { to, text } => {
+            let clean = model.Official.clean(text)?
+            f.letters.push(Letter { to, written: model.Operator.Written { message: model.Official { id: model.Id<model.Official> { n: f.id() }, text: clean, made_ms: f.now_ms }, by: .Some("rafi@example.test"), seen_ms: .None } })
             .Done
         }
-        .Written { .. } => .Operator(.Written([]))
+        .Written { to } => .Operator(.Written(f.letters_to(to)))
         .Feedback(w) => f.work_off(w)?
+        other => f.office(other)?
     }
+}
+
+pub struct Letter { to: model.Id<model.User>, written: model.Operator.Written }
+
+fn Fake.letters_to(f: Fake, to: model.Id<model.User>) -> Vec<model.Operator.Written> {
+    let out: Vec<model.Operator.Written> = []
+    for l in f.letters { if l.to == to { out.push(l.written.clone()) } }
+    out
 }
 
 fn Fake.settings(f: Fake) -> model.Operator.Reply {

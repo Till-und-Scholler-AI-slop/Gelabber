@@ -74,6 +74,19 @@ docker compose exec -T server sh -c 'cat > /data/legal/privacy.de.html' < privac
 
 A page appears with its file and goes with it.
 
+## Notices while the app is closed
+
+Browsers and phones can show notices while Gelabber is closed. That needs a key, made once:
+
+```sh
+docker compose run --rm server gelabber push-key
+```
+
+Write the line it prints into `.env`, and in `GELABBER_PUSH_CONTACT` an address where the push services reach you, such as
+`mailto:you@example.org`. Each person then switches it on in their settings. Another key ends all subscriptions; the devices
+sign up again when the app is next opened. The server contacts only the services of Chrome, Firefox, Edge and Safari;
+`GELABBER_PUSH_HOSTS` names others. They see when a device gets something, not what it says.
+
 ## Backups
 
 The server copies its data once a day while it runs, into the volume `backups`, and keeps the last 14
@@ -134,12 +147,30 @@ docker compose up -d
 The server brings its database to the new version when it starts. An older server refuses a newer database, so going
 back means restoring the backup from before.
 
+To run an image from a registry instead of your own build, name it as `GELABBER_IMAGE` in `.env`. With its digest behind
+it, `GELABBER_IMAGE=registry.example/gelabber@sha256:…`, it stays exactly that one until you change the line; then
+`docker compose pull` takes the place of `git pull` and the build.
+
+## Numbers over time
+
+Not needed, and off until you want it: Prometheus collects the numbers of the server and of the machine every 15
+seconds and keeps them for 15 days, Grafana shows them. In `.env`:
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.monitoring.yaml
+GELABBER_GRAFANA_PASSWORD=a password of your own
+```
+
+The dashboard is at <http://127.0.0.1:3000>, on this machine only: calls and their traffic, requests, limits, processor,
+memory, free disk, the size of the database and of the uploads. Whoever reaches the port may look at it without signing
+in, and only `admin` with the password changes it. With `compose.proxy.yaml`, add it to the same line.
+
 ## When something is wrong
 
 - `docker compose ps` says whether the server is healthy. It counts as healthy when its database and its folder for
   uploads work, which is what `/ready` answers.
-- `docker compose logs server` has one line of JSON for each request, with a number. A client that shows an error shows
-  the same number.
+- `docker compose logs server` has one line of JSON for each request, with a reference of 16 digits. When the server
+  fails, the person who sees the error sees such a reference too: search the log for it.
 - The operator area lists what needs attention, and has the numbers of the last days.
 - `/metrics` has the numbers for Prometheus. It answers only inside the network of the containers, never through a proxy.
 

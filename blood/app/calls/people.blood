@@ -194,9 +194,17 @@ fn pane(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, mut
             kit.avatar(mut b, name, p.user.n, 32)
             b.words(.Heading, "call-name", name)
         }
-        loudness(c, p.user, p.state.live, "", mut b)
-        moderate(c, room, p.user, place, mut b)
+        person(c, room, p, place, mut b)
     }
+}
+
+/// All that can be done with somebody in a call.
+fn person(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, mut b: view.Build<Msg>) {
+    watch_button(c, room, p, mut b)
+    loudness(c, p.user, p.state.live, "", mut b)
+    if p.state.camera { kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.HIDE_CAMERA), on: c.hides(p.user) }, .Scene(.Hide { user: p.user, hide: !c.hides(p.user) })) }
+    kit.button(mut b, kit.Button { label: c.t(lang.shell.PROFILE), icon: "person", small: true, wide: true }, .Scene(.Profile(p.user)))
+    moderate(c, room, p.user, place, mut b)
 }
 
 /// The volumes of one person. `name` names the slider where several stand below each other.

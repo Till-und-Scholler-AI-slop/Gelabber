@@ -4,7 +4,7 @@ name: gelabber
 
 services:
   server:
-    image: gelabber:${GELABBER_VERSION:-latest}
+    image: ${GELABBER_IMAGE:-gelabber:latest}
     build:
       context: ../..
       dockerfile: blood/deploy/Dockerfile
@@ -14,6 +14,9 @@ services:
       GELABBER_OPERATORS: ${GELABBER_OPERATORS:-}
       GELABBER_MAIL: ${GELABBER_MAIL:-}
       GELABBER_MAIL_FROM: ${GELABBER_MAIL_FROM:-}
+      GELABBER_PUSH_KEY: ${GELABBER_PUSH_KEY:-}
+      GELABBER_PUSH_CONTACT: ${GELABBER_PUSH_CONTACT:-}
+      GELABBER_PUSH_HOSTS: ${GELABBER_PUSH_HOSTS:-}
       GELABBER_PROXIES: ${GELABBER_PROXIES:-}
       GELABBER_CALLS: 0.0.0.0:${GELABBER_CALLS_PORT:-4433}
       GELABBER_CALLS_PUBLIC: ${GELABBER_CALLS_PUBLIC:-}

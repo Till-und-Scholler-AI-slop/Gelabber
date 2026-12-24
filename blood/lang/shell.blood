@@ -63,4 +63,6 @@ pub const CHAT_FLIP: lang.Text = lang.Text { de: "Chat eines Sprachkanals öffne
 pub const CHAT_WIDTH: lang.Text = lang.Text { de: "Breite des Chats", en: "Width of the chat" }
 pub const TO_STAGE: lang.Text = lang.Text { de: "Vom leeren Chat zurück zum Anruf", en: "From the empty chat back to the call" }
 pub const CONVERSATIONS: lang.Text = lang.Text { de: "Unterhaltungen", en: "Conversations" }
+pub fn failed(l: model.Language, reference: str) -> str { match l { .German => "Der Server hatte einen Fehler. Wer ihn betreibt, findet ihn unter der Kennung $reference.", .English => "The server had an error. Whoever runs it finds it under the reference $reference." } }
+pub const COPY_REFERENCE: lang.Text = lang.Text { de: "Kennung kopieren", en: "Copy reference" }
 pub const NOTICES: lang.Text = lang.Text { de: "Hinweise", en: "Notices" }

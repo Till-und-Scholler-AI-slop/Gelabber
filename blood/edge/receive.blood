@@ -271,7 +271,11 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
     }
     let plan = try e.app.expect(r.request)
     match move plan {
-        .Err(no) => refuse(mut e, i, no)
+        .Err(no) => {
+            e.peers[i].keep = false
+            let answer = e.app.decline(r.request, no)
+            reply(mut e, i, answer)
+        }
         .Ok(.Read { most }) => {
             if r.request.length > most {
                 refuse(mut e, i, .Bad { field: .Text, why: .Long })
