@@ -83,7 +83,7 @@ pub enum Mark {
 
 /// All that the tray and the taskbar show. The program shows exactly this, whatever it showed before.
 @derive(Eq, Show, std.Json)
-pub struct Tray { call: TrayCall = .None, mark: Mark = .None, tip: str = "", items: Vec<TrayItem> = [] }
+pub struct Tray { icon: str = "amber", call: TrayCall = .None, mark: Mark = .None, tip: str = "", items: Vec<TrayItem> = [] }
 
 /// Why there is no new version, or why it does not get in.
 @derive(Copy, Eq, Show, std.Json)

@@ -18,6 +18,7 @@ pub shareable extern service Native {
     priv fn take(mut out: [u8], mut len: u64) -> u32 = "gab_desk_take"
     priv fn tray(rgba: [u8], size: u32, tip: [u8], items: [u8]) -> u32 = "gab_desk_tray"
     priv fn badge(text: [u8]) = "gab_desk_badge"
+    priv fn icon(rgba: [u8], size: u32) = "gab_desk_icon"
     priv fn flash() = "gab_desk_flash"
     priv fn raise() = "gab_desk_raise"
     priv fn place(mut out: [f32]) -> u32 = "gab_desk_place"
@@ -91,6 +92,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
         .Some(Native.tray(icon.rgba.view_of(), icon.size, std.bytes.of_str(tip).view_of(), std.bytes.of_str(lines_of(items)).view_of()) == 1)
     }
     fn badge(text: str) { Native.badge(std.bytes.of_str(text).view_of()) }
+    fn icon(icon: host.system.Icon) { Native.icon(icon.rgba.view_of(), icon.size) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }
     fn place() -> Option<host.system.Place> { place_of() }

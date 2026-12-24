@@ -6,3 +6,4 @@ blood/.out
 blood/docs
 blood/deploy
 **/.env
+**/node_modules

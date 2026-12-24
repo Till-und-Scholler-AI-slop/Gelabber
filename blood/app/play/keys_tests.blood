@@ -198,7 +198,7 @@ test "APP-109 Ctrl, Alt and an arrow go to the next and the previous server" {
 test "Ctrl and a comma open the settings where they were left" {
     let p = wide("/")
     assert p.key(ctrl(","))
-    assert p.says("Angemeldete Geräte")
+    assert p.says("Dichte der Listen")
     p.press("Themes")
     p.press("Zurück")
     let _ = p.key(ctrl(","))

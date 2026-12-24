@@ -9,7 +9,8 @@ enum Want {
     Model(call.Model)
     Camera { n: u64, want: app.base.CallCamera }
     Screens { n: u64 }
-    Screen { n: u64, want: app.base.CallLive, from: app.base.CallFrom }
+    /// `known`: how large it is, where the system had its own dialog. `hears`: the program whose sound goes with it, empty for all.
+    Screen { n: u64, want: app.base.CallLive, from: app.base.CallFrom, known: Option<app.base.CallScreen>, hears: str }
 }
 
 /// What it answers.
@@ -19,6 +20,8 @@ enum Found {
     Model { model: call.Model, bytes: Option<Vec<u8>> }
     Camera { n: u64, got: std.Result<Open, app.base.CallNo>, cameras: Vec<app.base.CallDevice> }
     Screens { n: u64, got: std.Result<Vec<app.base.CallScreen>, app.base.CallNo> }
+    /// The person chose this in the dialog of the system.
+    Picked { n: u64, screen: app.base.CallScreen }
     Screen { n: u64, got: std.Result<Open, app.base.CallNo> }
 }
 
@@ -74,6 +77,11 @@ struct Studio {
     live_want: Option<app.base.CallLive> = .None
     /// Counts the questions for a list of screens.
     lists: u64 = 0
+    /// What the dialog of the system is open for, and what was chosen in it last.
+    picking: Option<app.base.CallLive> = .None
+    picked: Option<app.base.CallScreen> = .None
+    /// The program whose sound goes with the Live, empty for all.
+    hears: str = ""
     /// The person wants nobody to see their room.
     hides: bool = false
     /// The network that finds the person was asked for.
@@ -104,6 +112,7 @@ fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices
         .Live { want: .None, .. } => {
             s.live_want = .None
             s.lists += 1
+            s.stop_picking()
             s.live.end(mut s.out)
         }
         .Live { want: .Some(w), pick } => s.go_live(w, pick)
@@ -137,9 +146,11 @@ fn Studio.want_person(mut s: Studio) needs { Wardrobe } {
     s.out.wants.push(.Person)
 }
 
-fn Studio.go_live(mut s: Studio, w: app.base.CallLive, pick: bool) {
+fn Studio.go_live(mut s: Studio, w: app.base.CallLive, pick: bool) needs { media.host.Devices } {
     if pick && w.from is .None {
         s.lists += 1
+        s.stop_picking()
+        s.picking = .Some(w)
         s.out.wants.push(.Screens { n: s.lists })
         return
     }
@@ -156,7 +167,21 @@ fn Studio.go_live(mut s: Studio, w: app.base.CallLive, pick: bool) {
         return
     }
     s.live.n += 1
-    s.out.wants.push(.Screen { n: s.live.n, want: next, from })
+    let known: Option<app.base.CallScreen> = if s.picked is .Some(p) && p.from == from { .Some(p.clone()) } else { .None }
+    s.out.wants.push(.Screen { n: s.live.n, want: next, from, known, hears: s.hears.clone() })
+}
+
+/// Nobody waits for the dialog of the system any more.
+fn Studio.stop_picking(mut s: Studio) needs { media.host.Devices } {
+    if s.picking.is_some() { media.host.Devices.screen_pick_end() }
+    s.picking = .None
+}
+
+/// From now on the Live has the sound of this program, or of all.
+fn Studio.hear(mut s: Studio, app: str) needs { media.host.Devices } {
+    if s.hears == app { return }
+    s.hears = app.clone()
+    for x in [s.live.open, s.live.coming] { if x is .Some(open) { let _ = try media.host.Devices.capture_hear(open.id, app) } }
 }
 
 /// The other thread has an answer.
@@ -177,6 +202,7 @@ fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices, W
         }
         .Screens { n, got } => {
             if n != s.lists { return }
+            s.picking = .None
             match got {
                 .Ok(screens) => s.out.told.push(.Screens { screens: screens.clone() })
                 .Err(why) => {
@@ -184,6 +210,16 @@ fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices, W
                     s.live.tell(.Some(why), mut s.out)
                 }
             }
+        }
+        .Picked { n, screen } => {
+            if n != s.lists {
+                // Chosen after the person had given up on it.
+                media.host.Devices.screen_pick_end()
+                return
+            }
+            let .Some(w) = std.mem.replace(mut s.picking, .None) else { return }
+            s.picked = .Some(screen.clone())
+            s.go_live(app.base.CallLive { from: .Some(screen.from), ..w }, true)
         }
         .Screen { n, got } => s.live.opened(n, got, s.live_want is .Some(w) && w.sound, now + FIRST_PICTURE, mut s.out)
     }
@@ -202,6 +238,7 @@ fn Studio.tick(mut s: Studio, now: i64) needs { media.host.Devices, Wall } {
 /// The call is over, and its client has closed what it held.
 fn Studio.left(mut s: Studio) needs { media.host.Devices, Wall } {
     s.lists += 1
+    s.stop_picking()
     s.live_want = .None
     s.air = false
     // What was given is closed already.
@@ -359,19 +396,28 @@ fn open_camera(want: app.base.CallCamera) -> Open needs { media.host.Devices } f
 fn screens() -> Vec<app.base.CallScreen> needs { media.host.Devices } fails { app.base.CallNo } {
     let all = media.host.Devices.screen_sources(false) catch { t => fail no(t) }
     // Windows without a name are parts of the system that nobody means.
-    [app.base.CallScreen { from: app.base.CallFrom { id: s.id, window: s.kind is .Window }, name: s.title.clone(), width: s.width, height: s.height } for s in all if s.kind is .Display || !s.title.is_empty() && s.width >= 100 && s.height >= 100]
+    [named(s) for s in all if s.kind is .Display || !s.title.is_empty() && s.width >= 100 && s.height >= 100]
+}
+
+fn named(s: media.host.Source) -> app.base.CallScreen {
+    let program: Option<app.base.CallProgram> = if s.app.is_empty() { .None } else { .Some(app.base.CallProgram { app: s.app.clone(), name: s.program.clone() }) }
+    app.base.CallScreen { from: app.base.CallFrom { id: s.id, window: s.kind is .Window }, name: s.title.clone(), width: s.width, height: s.height, program }
 }
 
 /// Always with its sound, so that it can be switched on later without another start.
-fn open_screen(want: app.base.CallLive, from: app.base.CallFrom) -> Open needs { media.host.Devices } fails { app.base.CallNo } {
-    for s in screens()? {
+fn open_screen(want: app.base.CallLive, from: app.base.CallFrom, known: Option<app.base.CallScreen>, hears: str) -> Open needs { media.host.Devices } fails { app.base.CallNo } {
+    let all: Vec<app.base.CallScreen> = if known is .Some(x) { [x.clone()] } else { screens()? }
+    for s in all {
         if s.from != from { continue }
         // The size is in points, and most screens have up to two pixels to one.
         let height = std.num.max(2, even(std.num.min(want.lines ?? 1080, 2 * s.height)))
         let width = std.num.max(2, even((height.to_u64() * s.width.to_u64() / s.height.to_u64()).to_u32()))
         let rate = want.rate ?? 30
-        let config = media.host.CaptureConfig { what: if from.window { .Window(from.id) } else { .Display(from.id) }, width, height, fps: rate, sound: true }
-        return Open { id: media.host.Devices.capture_open(config) catch { t => fail no(t) }, rate }
+        let config = media.host.CaptureConfig { what: if from.window { .Window(from.id) } else { .Display(from.id) }, width, height, fps: rate, sound: hears.is_empty() }
+        let id = media.host.Devices.capture_open(config) catch { t => fail no(t) }
+        // Without this program the Live is silent. The others were not chosen.
+        if !hears.is_empty() { let _ = try media.host.Devices.capture_hear(id, hears) }
+        return Open { id, rate }
     }
     fail .NotFound
 }
@@ -389,8 +435,9 @@ fn fetch(at: host.net.Place, wants: std.sync.Channel<Want>, orders: std.sync.Cha
                 let got = try open_camera(want)
                 .Camera { n, got, cameras: cameras() }
             }
-            .Screens { n } => .Screens { n, got: try screens() }
-            .Screen { n, want, from } => .Screen { n, got: try open_screen(want, from) }
+            // `Errands.ask` sends these to the other thread.
+            .Screens { n } => asked(n)
+            .Screen { n, want, from, known, hears } => .Screen { n, got: try open_screen(want, from, known, hears) }
         }
         let _ = orders.try_send(.Found(move found))
         bells.orders.ring()

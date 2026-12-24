@@ -93,6 +93,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "call-loudness", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
     kit.Look { name: "call-who", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "call-caps", is: kit.Style { w: .Fill, text: .Caps, ink: .Muted } }
+    kit.Look { name: "live-caps", is: kit.Style { w: .Fill, pad: kit.sides(8, 4), text: .Caps, ink: .Muted } }
     kit.Look { name: "call-item", is: kit.Style { w: .Fill } }
     kit.Look { name: "call-free", is: kit.Style { line: .Outline, gap: 8, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "call-status", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center } }

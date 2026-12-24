@@ -72,5 +72,5 @@ const SECTION: str = "settings.last"
 /// Opens the settings of the person where they were last.
 pub fn Core.open_settings(mut c: Core) {
     if c.place is .Settings { of: .You, .. } { return }
-    c.go(.Settings { of: .You, section: if c.shape is .Phone { "" } else { c.kept(SECTION) ?? "" } })
+    c.go(.Settings { of: .You, section: if c.shape is .Phone { "" } else { c.kept(SECTION) ?? "appearance" } })
 }

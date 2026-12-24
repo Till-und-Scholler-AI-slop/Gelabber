@@ -122,6 +122,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Report(server) => c.report(.Server(server), false)
         .Leave => { if c.server is .Some(server) && !s.busy {
             s.busy = true
+            c.quits = .Some(server)
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
