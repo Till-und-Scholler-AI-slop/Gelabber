@@ -58,11 +58,10 @@ priv struct Span { above: i64, below: i64, oldest_first: bool }
 @derive(Copy, sql.Row)
 priv struct Place { back: i64 }
 
-/// The newest of an entry's messages between two ids, at most one more than `STEP`. Without ORDER BY,
-/// which would read them all (docs/upstream.md): the table lies in the order of its key.
+/// The newest of an entry's messages between two ids, at most one more than `STEP`.
 priv fn newest(room: model.Id<model.Room>, e: str, above: i64, below: i64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
     let out: Vec<i64> = []
-    for p in sql"SELECT back FROM found WHERE room = $room AND entry = $e AND back > ${-below} AND back < ${-above} LIMIT ${STEP + 1}".query_as<Place>()? { out.push(-p.back) }
+    for p in sql"SELECT back FROM found WHERE room = $room AND entry = $e AND back > ${-below} AND back < ${-above} ORDER BY back LIMIT ${STEP + 1}".query_as<Place>()? { out.push(-p.back) }
     out
 }
 
@@ -94,11 +93,11 @@ priv fn places(room: model.Id<model.Room>, want: mark.Want, s: Span, begins: u64
     let out: Vec<i64> = []
     for e in want.entries { for id in entry(room, e, s)? { out.push(id) } }
     if want.begins.is_empty() { return out }
-    // Without ORDER BY for the same reason as in `newest`: the first row is the next word.
+    // The first row is the next word.
     let end = "${want.begins}\u{10FFFF}"
     let at = want.begins.clone()
     for _ in 0..begins {
-        let next = sql"SELECT entry FROM found WHERE room = $room AND entry > $at AND entry < $end LIMIT 1".scalar_opt<str>()?
+        let next = sql"SELECT entry FROM found WHERE room = $room AND entry > $at AND entry < $end ORDER BY entry LIMIT 1".scalar_opt<str>()?
         let .Some(e) = next else { break }
         for id in entry(room, e, s)? { out.push(id) }
         at = move e
