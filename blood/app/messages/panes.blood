@@ -60,8 +60,7 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
                     kit.avatar(mut b, c.person(u), u.n, 32)
                     b.words(.Para, "file-name", c.person(u))
                     if u == c.me || judge {
-                        let msg = if u == c.me { Msg.React { id: r.id, emoji: r.emoji.clone() } } else { Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u } }
-                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, move msg)
+                        kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })
                     }
                     b.leave()
                 }
