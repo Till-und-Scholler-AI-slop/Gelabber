@@ -15,6 +15,45 @@ everywhere(it => {
     await page.waitForFunction(() => !document.querySelector('dialog[open]'))
   })
 
+  it('the wheel makes the picture larger under the pointer, which then moves it, and a pull goes to the next one', {}, async page => {
+    await scene(page, 'viewer')
+    const picture = page.locator('dialog [data-stands]')
+    await picture.waitFor()
+    const was = await picture.boundingBox(), x = was.x + was.width / 4, y = was.y + was.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.wheel(0, -200)
+    await page.waitForFunction(w => document.querySelector('dialog [data-stands]').getBoundingClientRect().width > w * 1.2, was.width)
+    const larger = await picture.boundingBox()
+    assert.ok(Math.abs((x - larger.x) / larger.width - .25) < .01, JSON.stringify([was, larger]))
+    const pull = async by => { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + by / 2, y); await page.mouse.move(x + by, y); await page.mouse.up() }
+    await pull(-90)
+    await page.waitForFunction(at => Math.abs(document.querySelector('dialog [data-stands]').getBoundingClientRect().x - at) < 2, larger.x - 90)
+    await page.keyboard.press('0')
+    await page.getByText('100 %').waitFor()
+    await pull(-90)
+    await page.getByText('3/5').waitFor()
+  })
+
+  it('a film of another site loads only after a press, and then in its card', {}, async page => {
+    const asked = []
+    page.on('request', r => { const { hostname } = new URL(r.url()); if (hostname && hostname !== 'gelabber.test') asked.push(hostname) })
+    await scene(page, 'link-cards')
+    const play = control(page, 'Abspielen (lädt von YouTube)')
+    await play.scrollIntoViewIfNeeded()
+    assert.deepEqual(asked, [])
+    await play.click()
+    const frame = page.locator('iframe')
+    await frame.waitFor()
+    const box = await frame.boundingBox()
+    assert.ok(Math.abs(box.width / box.height - 16 / 9) < .02, JSON.stringify(box))
+    await control(page, 'Abspielen (lädt von lieder.example)').click()
+    const film = page.locator('video')
+    await film.waitFor()
+    assert.deepEqual(await film.evaluate(v => [v.autoplay, v.controls]), [true, true])
+    assert.equal(await frame.count(), 0)
+    assert.deepEqual([...new Set(asked)].sort(), ['lieder.example', 'www.youtube-nocookie.com'])
+  })
+
   it('a picture that does not come says so in its place, and a press loads it again', {}, async page => {
     let broken = true
     await page.route('**/api/files/*', r => broken ? r.fulfill({ status: 500, body: '' }) : r.fallback())
@@ -34,7 +73,7 @@ everywhere(it => {
 
   it('the waveform of a voice message is a slider with steps of five seconds', {}, async page => {
     await scene(page, 'sounds')
-    const slider = control(page, 'Stelle: Sprachnachricht, 0:42')
+    const slider = control(page, 'Stelle: Sprachnachricht, 0:14')
     await slider.focus()
     const was = Number(await slider.inputValue())
     await page.keyboard.press('ArrowRight')

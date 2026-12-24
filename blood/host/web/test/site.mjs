@@ -12,7 +12,7 @@ const OUT = new URL('../../../.out/', import.meta.url)
 const HERE = new URL('./', import.meta.url)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 // What the server sends too: nothing inline, nothing from elsewhere.
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob: data:; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' https: blob: data:; frame-src https://www.youtube-nocookie.com; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
 
 export const launch = name => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio'] : [] })
 
@@ -32,7 +32,9 @@ export async function open(browser, { width = 1280, height = 800, dark = true, t
   page.on('console', m => { if (m.type() === 'error' && m.text() !== unknownHint && !m.text().startsWith('Button failed to load')) page.problems.push(m.text()) })
   page.setDefaultTimeout(8000)
   await page.route('**/*', async route => {
-    const { pathname } = new URL(route.request().url())
+    const { pathname, hostname } = new URL(route.request().url())
+    if (hostname === 'www.youtube-nocookie.com') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>video</title>' })
+    if (hostname.endsWith('.example')) return route.fulfill({ contentType: 'video/webm', body: await readFile(new URL('film.webm', HERE)) })
     // What the scenes play, without a sound in it.
     const plays = pathname === '/api/files/9131' ? 'film' : /^\/api\/files\/913\d/.test(pathname) ? 'voice' : ''
     if (plays) return route.fulfill({ contentType: plays === 'film' ? 'video/webm' : 'audio/webm', body: await readFile(new URL(`${plays}.webm`, HERE)) })

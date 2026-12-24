@@ -50,6 +50,7 @@ pub const NO_WORDS: lang.Text = lang.Text { de: "ohne Beschreibung", en: "no des
 pub const WORDS: lang.Text = lang.Text { de: "Bildbeschreibung", en: "Picture description" }
 pub const WORDS_HINT: lang.Text = lang.Text { de: "Für Menschen, die das Bild nicht sehen können.", en: "For people who cannot see the picture." }
 pub const PLAY: lang.Text = lang.Text { de: "Abspielen", en: "Play" }
+pub const NOT_PLAYED: lang.Text = lang.Text { de: "Das lässt sich hier nicht abspielen. Der Link oben öffnet die Seite.", en: "This cannot be played here. The link above opens the page." }
 pub const STAND_STILL: lang.Text = lang.Text { de: "Anhalten", en: "Pause" }
 pub const SHOW_SPOILER: lang.Text = lang.Text { de: "Spoiler anzeigen", en: "Show spoiler" }
 pub const LINK_CARD: lang.Text = lang.Text { de: "Linkvorschau", en: "Link preview" }
@@ -106,6 +107,8 @@ pub const COPY_LINK: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link
 pub const SHARE: lang.Text = lang.Text { de: "Teilen", en: "Share" }
 pub const NOT_COPIED: lang.Text = lang.Text { de: "Das Bild wurde nicht kopiert", en: "The picture was not copied" }
 
+/// `site` is where it loads from.
+pub fn play_from(l: model.Language, site: str) -> str { match l { .German => "Abspielen (lädt von $site)", .English => "Play (loads from $site)" } }
 pub fn play_at(l: model.Language, site: str) -> str { match l { .German => "Auf $site abspielen", .English => "Play on $site" } }
 pub fn uploading(l: model.Language, name: str) -> str { match l { .German => "$name wird hochgeladen", .English => "Uploading $name" } }
 pub fn edit(l: model.Language, name: str) -> str { match l { .German => "$name bearbeiten", .English => "Edit $name" } }

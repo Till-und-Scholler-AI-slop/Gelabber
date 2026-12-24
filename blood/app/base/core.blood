@@ -118,6 +118,9 @@ pub enum Aim {
 
 /// The setting of this device under which moving pictures wait for a press.
 pub const STILL: str = "files.still"
+
+/// Whether moving pictures rest until somebody asks for one.
+pub fn Core.at_rest(c: Core) -> bool { c.kept(STILL) == .Some("yes") || c.dress.still }
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {

@@ -53,6 +53,19 @@ test "a message reaches everybody in the room with its files, and nobody else" {
     }
 }
 
+test "MSG-063 an answer to a covered file does not tell its name" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, till, room) = (s.rafi.clone(), s.till.clone(), s.text)
+        for (n, spoiler) in [(900i64, true), (901, false)] {
+            store.add_file(model.File { id: model.Id<model.File> { n }, name: "ending.png", mime: "image/png", size: 5, width: 2, height: 1, spoiler }, rafi.user, 0)?
+            let .Yes(.Message(.Sent { message: m, .. })) = ask(mut s, rafi, .Send { key: "f$n", room, text: "", files: [model.Id<model.File> { n }] })? else { assert false }
+            let .Yes(.Message(.Sent { message: a, .. })) = ask(mut s, till, .Send { key: "a$n", room, text: "Oh", answers: .Some(model.Message.Answer { id: m.id }) })? else { assert false }
+            assert a.answers is .Some(o) && o.what == (if spoiler { model.Message.Shape.Covered } else { .Picture }) && o.text == (if spoiler { "" } else { "ending.png" })
+        }
+    }
+}
+
 test "MSG-002 the same key posts once, also when the text differs, and belongs to one room" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

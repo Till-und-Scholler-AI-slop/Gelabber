@@ -165,9 +165,10 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(9)
                 s.str(bars)
             }
-            .Film { rate } => {
+            .Film { rate, runs } => {
                 s.out.push_byte(10)
                 s.out.push_u32_le(rate.cast_unsigned())
+                s.out.push_byte(if runs { 1 } else { 0 })
             }
             .Lens { x, y, zoom } => {
                 s.out.push_byte(11)

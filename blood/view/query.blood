@@ -105,7 +105,7 @@ pub fn Node.unnamed(n: Node) -> Vec<str> {
 }
 
 priv fn gather_unnamed(n: Node, mut out: Vec<str>) {
-    let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Cutter | .Button | .Link | .Field | .Area | .Image | .Video | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
+    let needs = n.kind is .Switch | .Check | .Radio | .Tab | .Group | .Tabs | .Slider | .Progress | .Grip | .Cutter | .Button | .Link | .Field | .Area | .Image | .Video | .Frame | .Dialog | .Menu | .Popover | .FilePick | .Feed | .Nav | .Form | .Emoji
     if needs && !n.has(QUIET) && n.name().trim().is_empty() { out.push("${n.kind} ${n.look}") }
     for kid in n.kids { gather_unnamed(kid, mut out) }
 }

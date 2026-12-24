@@ -153,6 +153,64 @@ test "MSG-074 a picture opens large, with the next one, a zoom and who sent it" 
     assert !p.has("Vorheriges Bild")
 }
 
+/// The large view of a picture of 1600 by 900 in a room of 800 by 600, where all of it is 800 by 450.
+fn large() -> Play {
+    let p = with_files([picture(71, "eins.png"), picture(73, "zwei.png")], [], "")
+    p.press("Bild eins.png")
+    p.pen("size 800 600")
+    p
+}
+
+/// Where the large picture stands, and how wide it is.
+fn Play.shows_at(p: Play) -> (i32, i32, u32) { at_in(p.app.screen.root) ?? (0, 0, 0) }
+
+fn at_in(n: view.Node) -> Option<(i32, i32, u32)> {
+    if n.kind is .Image && n.spot() is .Some((x, y, _)) { return .Some((x, y, n.w)) }
+    for k in n.kids { if at_in(k) is .Some(a) { return .Some(a) } }
+    .None
+}
+
+test "MSG-074 the wheel, two fingers and a double press make a picture larger where they are, up to eight times" {
+    let p = large()
+    assert p.shows_at() == (0, 75, 800)
+    // The left upper corner of the picture stays under the fingers.
+    p.pen("zoom 0 75 2000")
+    assert p.shows_at() == (0, 0, 1600)
+    assert p.says("200 %")
+    for _ in 0..20 { p.pen("wheel 400 300 0 120") }
+    assert p.says("800 %")
+    for _ in 0..20 { p.pen("wheel 400 300 0 -120") }
+    assert p.says("100 %") && p.shows_at() == (0, 75, 800)
+    p.pen("down 800 300 0 ")
+    p.pen("up")
+    p.at(p.canvas(), .Twice, "")
+    assert p.shows_at() == (-800, -150, 1600)
+    p.at(p.canvas(), .Twice, "")
+    assert p.shows_at() == (0, 75, 800)
+}
+
+test "MSG-074 a larger picture goes with the hand and not beyond its edge; a whole one makes way for the next" {
+    let p = large()
+    p.pen("zoom 400 300 2000")
+    assert p.shows_at() == (-400, -150, 1600)
+    p.pull("400 300 500 320", "")
+    assert p.shows_at() == (-300, -130, 1600)
+    p.pull("400 300 4000 300", "")
+    assert p.shows_at() == (0, -130, 1600)
+    assert p.says("eins.png · 1/2")
+    let _ = p.key(app.base.Key { key: "0" })
+    // Too short, and more down than to the side.
+    p.pull("400 300 370 300", "")
+    p.pull("400 300 300 500", "")
+    assert p.says("eins.png · 1/2") && p.shows_at() == (0, 75, 800)
+    p.pull("400 300 300 310", "")
+    assert p.says("zwei.png · 2/2")
+    p.pull("400 300 300 310", "")
+    assert p.says("zwei.png · 2/2")
+    p.pull("400 300 500 310", "")
+    assert p.says("eins.png · 1/2")
+}
+
 test "MSG-073 a moving picture stops and starts at a press, and a large one waits for the large view" {
     let small = model.File { moves: true, mime: "image/gif", ..picture(71, "tanz.gif") }
     let p = with_files([small.clone()], [], "")
@@ -165,7 +223,35 @@ test "MSG-073 a moving picture stops and starts at a press, and a large one wait
     assert !large.has("Abspielen") && !large.has("Anhalten")
     assert !hrefs(large).contains("/api/files/71")
     large.press("Bild tanz.gif")
+    large.pen("size 800 600")
     assert hrefs(large).contains("/api/files/71")
+}
+
+test "MSG-073 with less motion a moving picture rests until the pointer comes or somebody starts it" {
+    let small = model.File { moves: true, mime: "image/gif", ..picture(71, "tanz.gif") }
+    let p = shown_in(app.base.Begin { still: true, ..begin_wide() }, [small], [], "")
+    assert !hrefs(p).contains("/api/files/71")
+    let there = p.control("Bild tanz.gif")
+    p.at(there, .Stay, "1")
+    assert hrefs(p).contains("/api/files/71")
+    p.press("Anhalten")
+    assert !hrefs(p).contains("/api/files/71")
+    p.at(there, .Stay, "0")
+    p.at(there, .Stay, "1")
+    p.at(there, .Stay, "0")
+    assert !hrefs(p).contains("/api/files/71")
+    p.press("Abspielen")
+    assert hrefs(p).contains("/api/files/71")
+}
+
+test "MSG-063 an answer to a covered file and a notice of it say nothing but Spoiler" {
+    let s = sample()
+    let id = s.fake.write(s.mira, s.plans, "")
+    for m in mut s.fake.messages { if m.id == id { m.files = [model.File { spoiler: true, ..picture(71, "geheim.png") }] } }
+    let _ = s.fake.answer(s.mira, id, "Oha")
+    let p = plans(mut s)
+    assert p.has("Antwort auf Mira Lang: Spoiler")
+    for m in p.fake.messages { if m.id == id { assert p.app.s.core.gist(m) == "Spoiler" } }
 }
 
 fn hrefs(p: Play) -> Vec<str> {
@@ -186,11 +272,15 @@ test "MSG-082 a file shows its name and size and is saved under its name" {
 
 fn card(kind: model.Card.Kind) -> model.Card { model.Card { url: "https://www.garten.example/beet", kind, title: "Das Beet", text: "Was im Dezember wächst", site: "Garten", author: "Ada", day: "2026-12-01", pictures: [picture(81, "")] } }
 
-test "a link shows what it leads to, and asks nobody else for it" {
+fn tinted(n: view.Node, rgb: u32) -> bool { n.tint().0 == .Some(rgb) || n.kids.any({ k => tinted(k, rgb) }) }
+
+test "MSG-105 a link shows what it leads to, and asks nobody else for it" {
     let p = with_files([], [card(.Page)], "Schau: https://www.garten.example/beet")
     assert p.says("Garten · Ada")
     assert p.says("Was im Dezember wächst")
     assert p.says("1. Dezember 2026")
+    let red = with_files([], [model.Card { colour: .Some(0xCC2200), ..card(.Page) }], "Schau: https://www.garten.example/beet")
+    assert tinted(red.app.screen.root, 0xCC2200) && !tinted(p.app.screen.root, 0xCC2200)
     for h in hrefs(p) { assert h.starts_with("/api/") }
     p.press("Bild: Das Beet")
     assert p.has("Schließen")
@@ -212,10 +302,47 @@ test "MSG-106 a link that is only a picture shows the picture instead of its add
     assert more.says("garten.example")
 }
 
-test "a film plays on its own site, and nothing of that site loads before" {
-    let p = with_files([], [model.Card { video: "dQw4w9WgXcQ", ..card(.Page) }], "https://www.garten.example/beet")
-    assert p.app.screen.root.at(p.control("Auf Garten abspielen")) is .Some(n) && n.href == "https://www.garten.example/beet"
+fn in_browser() -> app.base.Begin { app.base.Begin { browser: true, ..begin_wide() } }
+
+fn all_of(p: Play, kind: view.Kind) -> Vec<str> {
+    let out: Vec<str> = []
+    gather_all(p.app.screen.root, kind, mut out)
+    out
+}
+
+fn gather_all(n: view.Node, kind: view.Kind, mut out: Vec<str>) {
+    if n.kind == kind { out.push(n.href.clone()) }
+    for k in n.kids { gather_all(k, kind, mut out) }
+}
+
+test "MSG-107 a YouTube link shows picture and title and plays in its card after a press, or in the browser of the computer" {
+    let video = [model.Card { video: "dQw4w9WgXcQ", site: "YouTube", ..card(.Page) }]
+    let p = shown_in(in_browser(), [], [video[0].clone()], "Schau: https://www.garten.example/beet")
+    assert p.says("Das Beet") && p.has("Bild: Das Beet")
+    assert all_of(p, .Frame).is_empty()
     for h in hrefs(p) { assert h.starts_with("/api/") }
+    p.press("Abspielen (lädt von YouTube)")
+    assert all_of(p, .Frame) == ["https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1"]
+    // Whoever leaves the conversation leaves the video.
+    p.press("allgemein")
+    p.press("pläne")
+    assert all_of(p, .Frame).is_empty() && p.has("Abspielen (lädt von YouTube)")
+    let own = with_files([], [video[0].clone()], "Schau: https://www.garten.example/beet")
+    assert own.app.screen.root.at(own.control("Auf YouTube abspielen")) is .Some(n) && n.href == "https://www.garten.example/beet"
+}
+
+test "MSG-108 a link to a film or a sound plays in its card after a press, says where from, and says so when it does not" {
+    for kind in [model.Card.Kind.Film, .Sound] {
+        let one = model.Card { pictures: [], ..card(kind) }
+        let p = shown_in(in_browser(), [], [one.clone()], "Schau: https://www.garten.example/beet")
+        assert all_of(p, .Video).is_empty()
+        p.press("Abspielen (lädt von garten.example)")
+        assert all_of(p, .Video) == ["https://www.garten.example/beet"]
+        p.tell(.Player { told: .Failed { path: "https://www.garten.example/beet" } })
+        assert all_of(p, .Video).is_empty() && p.says("Das lässt sich hier nicht abspielen. Der Link oben öffnet die Seite.")
+        let own = with_files([], [one], "Schau: https://www.garten.example/beet")
+        assert own.app.screen.root.at(own.control("Auf Garten abspielen")) is .Some(n) && n.href == "https://www.garten.example/beet"
+    }
 }
 
 test "MSG-110 the author or a moderator takes the card off a link for everybody, and nobody else can" {

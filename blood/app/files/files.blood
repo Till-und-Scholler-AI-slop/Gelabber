@@ -33,8 +33,17 @@ pub struct Shown { file: model.File, by: Option<By> = .None }
 @derive(Eq, Show)
 pub struct By { message: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64 }
 
-/// Pictures that belong together, one of them large. `zoom` is in percent of what fits.
-pub struct Viewer { all: Vec<Shown>, at: u64, zoom: u32 = 100 }
+/// Pictures that belong together, one of them large.
+pub struct Viewer {
+    all: Vec<Shown>
+    at: u64
+    /// In percent of what fits.
+    zoom: f64 = 100.0
+    /// How far the middle of the picture is from the middle of its room.
+    x: f64 = 0.0
+    y: f64 = 0.0
+    hold: Option<Grab> = .None
+}
 
 pub struct State {
     piles: Map<model.Id<model.Room>, Vec<Attached>> = Map.new()
@@ -43,6 +52,16 @@ pub struct State {
     edit: Option<Edit> = .None
     cut: Option<Cutting> = .None
     viewer: Option<Viewer> = .None
+    /// The room that the large view has for a picture, once it is known.
+    stage: Stage = Stage {}
+    /// Where the hand came down last.
+    touch_x: i32 = 0
+    touch_y: i32 = 0
+    /// The moving picture under the pointer.
+    pointed: u64 = 0
+    /// The link card that plays, by its key, and the addresses that did not.
+    playing: u64 = 0
+    dead: Set<str> = Set.new()
     /// Spoilers that this person has opened, by file or by card.
     opened: Set<u64> = Set.new()
     /// Addresses of pictures that did not come.
@@ -86,11 +105,18 @@ pub enum Msg {
     /// Only in the desktop program: with the program that the system has for it.
     Open(model.File)
     Play(u64)
+    /// The pointer or the focus came to a moving picture, or left it.
+    Point { key: u64, on: str }
+    /// Loads what a link leads to from its own site, and plays it in the card.
+    PlayCard(u64)
     Look { message: model.Id<model.Message>, at: u64 }
     LookAt { all: Vec<Shown>, at: u64 }
     Step(i64)
     Zoom(i64)
+    /// A double press.
     Whole
+    /// What the hand does in the large view.
+    Pen { text: str }
     Close
     CopyPicture(model.File)
     CopyLink(model.File)
@@ -122,6 +148,8 @@ impl view.Typed for Msg {
             .Photos { .. } => .Photos { json: text.clone() }
             .Name { .. } => .Name { text: text.clone() }
             .Alt { .. } => .Alt { text: text.clone() }
+            .Pen { .. } => .Pen { text: text.clone() }
+            .Point { key, .. } => .Point { key, on: text.clone() }
             .Cut(.Pen { .. }) => .Cut(.Pen { text: text.clone() })
             .Cut(.Key { name, .. }) => .Cut(.Key { name: name.clone(), key: text.clone() })
             .Gifs(x) => .Gifs(view.Typed.with_text(x.clone(), text))
@@ -143,7 +171,6 @@ const AGAIN: str = "files.again."
 const KEPT_MS: i64 = 50 * 60_000
 /// A broken upload starts again by itself this often.
 const TRIES: u8 = 3
-pub const ZOOMS: [u32; 7] = [100, 150, 200, 300, 400, 600, 800]
 
 /// The address of a file; `small` is 0 or 1 for a smaller version of a picture, 9 for the file itself.
 pub fn address(f: model.File, small: u64) -> str { if small < f.small.to_u64() { "/api/files/${f.id.n}?small=$small" } else { "/api/files/${f.id.n}" } }
@@ -245,7 +272,19 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.rev += 1
         }
         .Play(key) => {
-            if !s.turned.remove(key) { let _ = s.turned.insert(key) }
+            // Under the pointer it moves without having been turned on, and rests until the pointer comes again.
+            if s.pointed == key && c.at_rest() && !s.turned.contains(key) { s.pointed = 0 } else if !s.turned.remove(key) { let _ = s.turned.insert(key) }
+            s.rev += 1
+        }
+        .Point { key, on } => {
+            let now: u64 = if on == "1" { key } else if s.pointed == key { 0 } else { s.pointed }
+            if now != s.pointed {
+                s.pointed = now
+                s.rev += 1
+            }
+        }
+        .PlayCard(key) => {
+            s.playing = key
             s.rev += 1
         }
         .Look { message, at } => {
@@ -263,7 +302,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .LookAt { all, at } => { if at < all.len() { s.viewer = .Some(Viewer { all: all.clone(), at }) } }
         .Step(by) => step(mut s, by)
         .Zoom(by) => zoom(mut s, by)
-        .Whole => { if move std.mem.take(mut s.viewer) is .Some(v) { s.viewer = .Some(Viewer { zoom: if v.zoom == 100 { 200 } else { 100 }, ..v }) } }
+        .Whole => whole(mut s)
+        .Pen { text } => { if view.Pen.of(text) is .Some(p) { hand(mut s, p) } }
         .Close => s.viewer = .None
         .Unfold(f) => {
             if !s.unfolded.remove(key_of(f)) {
@@ -312,20 +352,6 @@ const COPIED: str = "files.copied"
 
 /// The picture that the viewer shows.
 pub fn shown(s: State) -> Option<model.File> { match s.viewer { .Some(v) => .Some(v.all[v.at].file.clone()), .None => .None } }
-
-fn step(mut s: State, by: i64) {
-    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
-    let last = v.all.len().to_i64() - 1
-    let at = std.num.clamp(v.at.to_i64() + by, 0, last).to_u64()
-    s.viewer = .Some(Viewer { zoom: if at == v.at { v.zoom } else { 100 }, at, ..v })
-}
-
-fn zoom(mut s: State, by: i64) {
-    let .Some(v) = move std.mem.take(mut s.viewer) else { return }
-    let at: i64 = 0
-    for i in 0..ZOOMS.len() { if ZOOMS[i] <= v.zoom { at = i.to_i64() } }
-    s.viewer = .Some(Viewer { zoom: ZOOMS[std.num.clamp(at + by, 0, ZOOMS.len().to_i64() - 1).to_u64()], ..v })
-}
 
 /// A message of the open room.
 fn find(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -487,6 +513,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     s.shared.hear(news, mut c)
     match news {
         .Opened(_) => {
+            s.playing = 0
             s.viewer = .None
             s.reader = .None
             s.edit = .None
@@ -514,6 +541,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 if one(s, file) is .Some(a) { put(mut s, Attached { sent, ..a }) }
             }
         }
+        .Player(.Failed { path }) => { if path.starts_with("http") && s.dead.insert(path.clone()) { s.rev += 1 } }
+        // Whether pictures move at all may be another choice now.
+        .Dress => s.rev += 1
         // The operator may have changed the limits.
         .Started => {
             if s.allowance is .Some(_) { c.ask(.File(.Allowance)) }
