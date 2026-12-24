@@ -26,7 +26,7 @@ test "SRV-005 SRV-035 a person's own order of servers is kept with the account a
     }
 }
 
-test "a rail holds only servers of its person, and a folder that loses all but one is gone" {
+test "SRV-036 APP-060 a rail holds only servers of its person, and a folder that loses all but one is gone" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

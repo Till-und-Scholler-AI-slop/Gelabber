@@ -185,7 +185,10 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         .NewRoom { kind, parent, from } => draw_new_room(s, c, phone, kind, parent, from, mut b)
         .NewCategory => {
-            kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b => form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b) }
+            kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b =>
+                draw_limit(s, c, mut b)
+                form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b)
+            }
         }
         .Ask => draw_asking(s, c, phone, mut b)
         .Plan => draw_plan_form(s, c, phone, mut b)
@@ -218,6 +221,17 @@ fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, 
         let hint = if same { c.t(lang.rooms.SAME_NAME) } else if kind is .Voice { "" } else { c.t(lang.servers.ROOM_NAME_HINT) }
         form(s, c, phone, c.t(lang.servers.ROOM_NAME), hint, c.t(lang.CREATE), mut b)
     }
+}
+
+/// Who sees the channels of a new category.
+fn draw_limit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let title = c.t(lang.roles.WHO_SEES_CATEGORY)
+    kit.radios(mut b, kit.Radios { label: title, of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if s.only.is_some() { 1 } else { 0 }) }) { i => Msg.Limit(i == 1) }
+    let .Some(only) = s.only.clone() else { return }
+    if c.server is .Some(id) && c.realms.get_view(id) is .Some(r) {
+        for x in r.board.roles { kit.check(mut b, kit.Check { label: x.name.clone(), on: only.contains(x.id), key: x.id.n.to_u64() }, Msg.LimitTo(x.id)) }
+    }
+    if only.is_empty() { b.words(.Para, "field-hint", c.t(lang.roles.ONLY_ADMINS)) }
 }
 
 fn choice(mut b: view.Build<Msg>, label: str, on: bool, move m: Msg) {
