@@ -2,6 +2,14 @@
 /// system. Every subject tells what happened; `app.notify` decides whether and how the person hears of it.
 namespace app.base
 
+/// Under these names a device keeps what it announces and how.
+pub const SOUND: str = "notify.sound"
+pub const BANNERS: str = "notify.banners"
+pub const VOICE_NOTICES: str = "notify.kind.voice"
+
+/// Whether the person wants notices of the system on this device, and the system shows them.
+pub fn Core.shows_banners(c: Core) -> bool { c.may is .Yes && c.chose(BANNERS, c.desk.is_some()) }
+
 @derive(Eq, Show)
 pub struct Tell {
     kind: model.Notify.Kind

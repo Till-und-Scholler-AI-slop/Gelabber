@@ -51,6 +51,9 @@ fn Fake.people_act(mut f: Fake, me: model.Id<model.User>, c: model.People.Comman
             f.forget_ask(user)
             let blocked = model.Blocked { user, since_ms: f.now_ms }
             f.social.blocks.push(blocked.clone())
+            for call in f.calls.clone() {
+                if f.talk(call.room) is .Some(t) && t.room.kind is .Direct && t.people.contains(user) { for s in call.sitters { f.rise(s.seat, .Removed) } }
+            }
             f.tell(.People(.Blocked { blocked, person: f.user(user) }))
         }
         .Unblock { user } => {
