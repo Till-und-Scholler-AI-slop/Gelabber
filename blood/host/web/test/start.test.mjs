@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
-import { control, everywhere, ORIGIN, serve } from './site.mjs'
+import { control, everywhere, open, ORIGIN, serve } from './site.mjs'
 
 const OUT = new URL('../../../.out/web', import.meta.url)
 const root = page => page.evaluate(() => ({ lang: document.documentElement.lang, theme: document.documentElement.dataset.theme ?? 'dark', icon: document.querySelector('link[rel=icon]').getAttribute('href') }))
@@ -72,18 +72,21 @@ everywhere(it => {
   })
 
   it('APP-002 when a file of the client is missing, the page says so and loads itself again', {}, async page => {
-    await serve(page)
     for (const file of ['app.wasm', 'dom.js', 'main.js']) {
-      const lose = route => route.abort()
-      await page.route(`**/${file}`, lose)
-      await page.goto(ORIGIN)
-      await card(page).getByText('Gelabber konnte nicht geladen werden.').waitFor()
-      assert.equal(await page.locator('#splash').count(), 0)
-      await page.unroute(`**/${file}`, lose)
-      await card(page).getByRole('button', { name: 'Neu laden' }).click()
-      await control(page, 'E-Mail-Adresse').waitFor()
+      // A browser of its own for each, because WebKit keeps the files of a page in memory.
+      const mine = await open(page.context().browser())
+      try {
+        await serve(mine)
+        const lose = route => route.abort()
+        await mine.route(`**/${file}`, lose)
+        await mine.goto(ORIGIN)
+        await card(mine).getByText('Gelabber konnte nicht geladen werden.').waitFor()
+        assert.equal(await mine.locator('#splash').count(), 0)
+        await mine.unroute(`**/${file}`, lose)
+        await card(mine).getByRole('button', { name: 'Neu laden' }).click()
+        await control(mine, 'E-Mail-Adresse').waitFor()
+      } finally { await mine.context().close() }
     }
-    page.problems = []
   })
 
   it('a client that stops says so in place of its last picture, and a new one goes on at the same place', {}, async page => {
