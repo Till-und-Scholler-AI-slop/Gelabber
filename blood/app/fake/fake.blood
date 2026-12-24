@@ -120,6 +120,8 @@ pub struct Fake {
     /// How many people `@everyone` would call.
     crowd: i64 = 4
     bans: Vec<(model.Id<model.Server>, model.Ban)> = []
+    /// Channels that the client does not know of, because its person may not see them.
+    hidden: Set<model.Id<model.Room>> = Set.new()
     came: Vec<(model.Id<model.Server>, model.CameIn)> = []
     /// Members who did nothing for a long time.
     idle: Vec<model.Id<model.User>> = []
@@ -145,6 +147,9 @@ pub struct Fake {
     shared: Option<str> = .None
     /// Only new texts are refused, with this.
     refuse_texts: Option<model.Refusal> = .None
+    /// Whoever writes hears nothing until `give_texts`.
+    hold_texts: bool = false
+    priv late: Vec<model.FromServer> = []
     /// Pages of messages do not come.
     refuse_reads: bool = false
     /// How much was uploaded today, and how much may be.
@@ -237,14 +242,14 @@ pub fn Fake.add_room(mut f: Fake, server: model.Id<model.Server>, kind: model.Ro
     let id = model.Id<model.Room> { n: f.id() }
     let r = model.Room { id, kind, name: name.clone(), server: .Some(server), place: f.rooms.len().to_i64() }
     f.rooms.push(r.clone())
-    f.tell(.Server(.Room(move r)))
+    f.tell_room(r)
     id
 }
 
 fn Fake.tell_joined(mut f: Fake, i: u64) {
     let id = f.servers[i].id
     let rooms: Vec<model.Room> = []
-    for r in f.rooms { if r.server == .Some(id) && !(r.kind is .Post) { rooms.push(r.clone()) } }
+    for r in f.rooms { if r.server == .Some(id) && !(r.kind is .Post) && !f.hides(r) { rooms.push(r.clone()) } }
     let people: Vec<model.User> = []
     for m in f.members[i].members { people.push(f.user(m.user)) }
     f.tell(.Server(.Joined { server: f.servers[i].clone(), board: f.boards[i].clone(), members: f.members[i].clone(), rooms: move rooms, people: move people }))
@@ -398,6 +403,12 @@ pub fn Fake.wait(mut f: Fake, ms: i64) -> Vec<app.base.Input> {
     std.mem.replace(mut f.out, [])
 }
 
+/// The answers to texts that were held back arrive.
+pub fn Fake.give_texts(mut f: Fake) {
+    f.hold_texts = false
+    for x in move std.mem.replace(mut f.late, []) { f.push(x) }
+}
+
 pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
     f.hold_uploads = false
     std.mem.replace(mut f.held, [])
@@ -488,6 +499,10 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
         f.files.push(made.clone())
         return (200, std.json.encode(made))
     }
+    if path.starts_with("/api/invites/") {
+        let got = try f.card(model.Id<model.User> { n: 0 }, path.replace("/api/invites/", ""))
+        return match got { .Ok(card) => (200, std.json.encode(model.Invite.Card { maker: .None, inside: false, ..card })), .Err(r) => no(404, r) }
+    }
     let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
     if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
     if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }
@@ -550,10 +565,8 @@ fn Fake.hear(mut f: Fake, text: str) {
                 f.cut(true)
                 return
             }
-            match r {
-                .Ok(reply) => f.push(.Yes { id, reply: reply.clone() })
-                .Err(refusal) => f.push(.No { id, refusal: refusal.clone() })
-            }
+            let answer: model.FromServer = match r { .Ok(reply) => .Yes { id, reply: reply.clone() }, .Err(refusal) => .No { id, refusal: refusal.clone() } }
+            if f.hold_texts && command is .Message(.Send { .. }) { f.late.push(move answer) } else { f.push(answer) }
         }
     }
 }
@@ -580,12 +593,14 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
     let boards: Vec<model.Board> = []
     let rooms: Vec<model.Room> = []
     let people: Vec<model.User> = [f.user(me)]
+    f.hidden = Set.new()
+    for r in f.rooms.clone() { if f.hides(r) { let _ = f.hidden.insert(r.id) } }
     for i in 0..f.servers.len() {
         if !f.members[i].members.any({ m => m.user == me }) { continue }
         mine.push(f.servers[i].clone())
         members.push(model.Server.Members { server: f.servers[i].id, members: f.members[i].members.clone(), holds: f.told_holds(i) })
         boards.push(f.boards[i].clone())
-        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) && !(r.kind is .Post) { rooms.push(r.clone()) } } }
+        if !f.shut.any({ x => x.server == f.servers[i].id }) { for r in f.rooms { if r.server == .Some(f.servers[i].id) && !(r.kind is .Post) && !f.hides(r) { rooms.push(r.clone()) } } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
     f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(), taste: f.taste,
@@ -754,7 +769,8 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
 
 fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> model.Message.Reply {
     let all: Vec<model.Message> = []
-    for m in f.messages { if m.room == room { all.push(m.clone()) } }
+    let from = f.history_from(room)
+    for m in f.messages { if m.room == room && m.made_ms >= from { all.push(m.clone()) } }
     let n = model.MESSAGE_PAGE.to_u64()
     let at = all.len()
     match part { .Before(id) | .After(id) | .Around(id) => { for i in 0..all.len() { if all[i].id == id { at = i } } }, .At(id) => at = all.filter({ m => m.id.n < id.n }).len(), .Newest => {} }
@@ -828,7 +844,7 @@ fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card 
         if i.code != code { continue }
         for at in 0..f.servers.len() {
             if f.servers[at].id != i.server { continue }
-            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }), asks: f.servers[at].asks, question: f.servers[at].question.clone(), must_answer: f.servers[at].must_answer, about: f.servers[at].about.clone() }
+            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }), asks: f.servers[at].asks, question: f.servers[at].question.clone(), must_answer: f.servers[at].must_answer, about: f.servers[at].about.clone(), picture: f.servers[at].picture, banner: f.servers[at].banner, accent: f.servers[at].accent }
         }
     }
     fail .Missing

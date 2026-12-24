@@ -491,3 +491,51 @@ test "VOX-168 the quality of a channel sets how good microphones sound, in calls
         }
     }
 }
+
+/// What the log of the stage's server says, the oldest first: the action, whom it is about, a name and the reason.
+priv fn logged(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let got = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })?
+    let .Yes(.Audit(.Page { entries, .. })) = got else { return [] }
+    let out: Vec<model.Audit> = []
+    for i in 0..entries.len() { out.push(entries[entries.len() - 1 - i].clone()) }
+    out
+}
+
+test "VOX-189 SRV-196 what a moderator does to somebody in a call is in the log once, with the channel" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, voice, server) = (s.till.clone(), s.rafi.clone(), s.voice, s.server)
+        let user = rafi.user
+        let other = add_voice(mut s, "Küche")?
+        let _ = sit(mut s, rafi, voice)?
+        // A second device in the same call is no second entry.
+        let _ = sit(mut s, srv.live.Actor { user, sign_in: model.Id<model.Account.SignIn> { n: 77 } }, voice)?
+        for (muted, deafened) in [(true, false), (true, false), (true, true), (false, false)] { let _ = ask(mut s, till, .Silence { server, user, muted, deafened })? }
+        let _ = ask(mut s, till, .Fetch { user, room: other })?
+        let _ = ask(mut s, till, .Remove { server, user })?
+        // Who may not do it leaves no trace of having tried.
+        assert (try ask(mut s, rafi, .Remove { server, user: till.user })).is_err()
+        let got = logged(s)?
+        let actions: Vec<model.Audit.Action> = [.VoiceMuted, .VoiceDeafened, .VoiceUnmuted, .VoiceUndeafened, .VoiceMoved, .VoiceDisconnected]
+        assert got.map({ e => e.action }) == actions
+        assert got.all { e => e.by == till.user && e.user == .Some(user) }
+        assert got[4].name == "Küche" && got[5].name == "Living room"
+    }
+}
+
+test "SRV-197 SRV-198 the limit and the quality of a channel and the channel for people who are away are in the log with what was before" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, voice, server) = (s.till.clone(), s.voice, s.server)
+        for _ in 0..2 { assert arrange_as(mut s, till, voice, 5, .Standard)? }
+        let _ = ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: voice, after_min: 15 }) })?
+        let _ = ask(mut s, till, .SetAway { server, away: .None })?
+        let got = logged(s)?
+        assert got.map({ e => e.action }) == [.RoomChanged, .ServerChanged, .ServerChanged]
+        assert got[0].name == "Living room" && got[0].changes == [model.Audit.Change { what: .Limit, old: .None, new: .Count(5) }]
+        assert got[1].changes == [
+            model.Audit.Change { what: .AwayRoom, old: .None, new: .Text("Living room") }, model.Audit.Change { what: .AwayAfter, old: .None, new: .Span { ms: 900_000 } }
+        ]
+        assert got[2].changes[0].new == .None
+    }
+}

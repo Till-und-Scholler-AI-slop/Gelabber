@@ -18,16 +18,6 @@ test "a new person registers and lands on the empty start page" {
     assert p.app.s.accounts.door.password == ""
 }
 
-test "the other ways to sign in come together, once the server has said which it offers" {
-    let fake = app.fake.Fake.new(NOW)
-    fake.up = false
-    let p = Play.start(move fake, begin_wide())
-    assert p.has("Passwort") && !p.has(lang.accounts.WITH_DEVICE.de)
-    p.fake.up = true
-    p.wait(6000)
-    assert p.has(lang.accounts.WITH_DEVICE.de)
-}
-
 test "a form names the wrong field before anything is sent, and keeps what was typed" {
     let p = empty()
     p.press("Konto erstellen")

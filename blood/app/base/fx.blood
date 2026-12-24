@@ -104,6 +104,8 @@ pub struct Begin {
     browser: bool = false
     /// The browser can ask for passkeys.
     passkeys: bool = false
+    /// The browser has a share sheet.
+    shares: bool = false
     /// The browser can read QR codes with the camera.
     scans: bool = false
     /// The browser can show others a screen. Phones cannot.

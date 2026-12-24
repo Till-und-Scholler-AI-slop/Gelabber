@@ -339,6 +339,7 @@ pub fn World.put_server(mut w: World, s: model.Server) needs { sql.Db } fails { 
 pub fn World.drop_server(mut w: World, id: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
     for user in w.programs.keys() { if w.programs.lookup(user) is .Some(p) && p.server == id { w.end_program(user)? } }
     for r in w.rooms.values_view() { if r.server == .Some(id) { bury(r.id)? } }
+    if w.servers.get_view(id) is .Some(c) { for x in [c.server.picture, c.server.banner] { if x is .Some(f) { store.drop_file(f)? } } }
     let _ = sql"DELETE FROM servers WHERE id = $id".exec()?
     w.touched = true
     mark(mut w, id, .Record)

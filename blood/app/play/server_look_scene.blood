@@ -1,0 +1,12 @@
+/// A server with a picture, a banner and an accent of its own, for the pictures.
+namespace app.play
+
+fn Sample.adorn(mut s: Sample) {
+    for x in mut s.fake.servers {
+        if x.id != s.sofa { continue }
+        x.picture = .Some(model.Id<model.File> { n: 9_201 })
+        x.banner = .Some(model.Id<model.File> { n: 9_202 })
+        x.accent = .Some(0x2F8F8B)
+        x.about = "Brettspiele am Samstag, Ausflüge am Sonntag."
+    }
+}

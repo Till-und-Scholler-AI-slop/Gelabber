@@ -194,7 +194,7 @@ test "SRV-008 SRV-017 SRV-143 SRV-144 SRV-145 SRV-146 SRV-149 SRV-150 SRV-151 SR
         let eva = s.eva.clone()
         let home = s.server
         assert (try ask(mut s, eva, .Find(.Find {}))) == .Err(.Missing)
-        s.world.settings.directory = true
+        s.world.set(.Directory, "yes")?
         // The description belongs to the listing, and only the owner lists.
         assert (try set_all(mut s, [.Listing(.Some(LISTED))])).err() == .Some(.Bad { field: .Text, why: .Empty })
         set_all(mut s, [.About("Chess and more"), .Listing(.Some(LISTED))])?

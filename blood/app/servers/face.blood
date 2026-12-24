@@ -1,0 +1,194 @@
+/// How a server looks: its picture, its banner and its accent.
+namespace app.servers
+
+pub struct Faces {
+    fresh: Option<app.cut.Fresh> = .None
+    part: model.Profile.Part = .Face
+    /// Chosen in the form for a new server, and how much of it.
+    first: Option<(app.cut.Ready, kit.Crop)> = .None
+    /// The new server whose picture is on its way.
+    making: Option<model.Id<model.Server>> = .None
+    /// An accent of one's own while somebody types it.
+    typed: str = ""
+}
+
+@derive(Eq, Show)
+pub enum FaceMsg {
+    Cut { part: model.Profile.Part, what: app.cut.Msg }
+    Drop(model.Profile.Part)
+    /// Takes the picture back that was chosen for a new server.
+    NoFirst
+    Hue(Option<u32>)
+    OwnHue { text: str }
+}
+
+const PICTURE: str = "servers.picture"
+
+fn FaceMsg.with_text(move m: FaceMsg, text: str) -> FaceMsg {
+    match move m {
+        .Cut { part, what } => .Cut { part, what: view.Typed.with_text(move what, text) }
+        .OwnHue { .. } => .OwnHue { text: text.clone() }
+        other => other
+    }
+}
+
+fn frame(part: model.Profile.Part) -> app.cut.Shape {
+    match part {
+        .Face => app.cut.Shape { tag: PICTURE.clone(), round: false, moves: false }
+        .Banner => app.cut.Shape { tag: PICTURE.clone(), across: 288, down: 96, round: false, moves: false }
+    }
+}
+
+fn on_face(mut s: State, move m: FaceMsg, mut c: app.base.Core) {
+    match move m {
+        .Cut { part, what } => {
+            if what is .Files { .. } { s.face.part = part }
+            let step = app.cut.update(mut s.face.fresh, what, frame(s.face.part), mut c)
+            hang(mut s, step, mut c)
+        }
+        .Drop(part) => { if open_server(c) is .Some(h) { c.ask(.Server(.NoPicture { server: h.id, part })) } }
+        .NoFirst => s.face.first = .None
+        .Hue(to) => {
+            s.face.typed = ""
+            on_edit(mut s, .Set(.Accent(to)), mut c)
+        }
+        .OwnHue { text } => {
+            s.face.typed = move text
+            if kit.whole_color(s.face.typed) is .Some(n) { on_edit(mut s, .Set(.Accent(.Some(n))), mut c) }
+        }
+    }
+}
+
+/// The picture is chosen. A new server gets it as soon as it is there.
+fn hang(mut s: State, step: Option<app.cut.Ready>, mut c: app.base.Core) {
+    let .Some(x) = step else { return }
+    if s.form is .NewServer {
+        if std.mem.replace(mut s.face.fresh, .None) is .Some(f) && f.crop is .Some(at) { s.face.first = .Some((x, at)) }
+        return
+    }
+    if open_server(c) is .Some(h) && x.cut is .Some(cut) { c.ask(.Server(.Picture { server: h.id, part: s.face.part, file: x.file, cut })) }
+}
+
+/// What the pictures make of a piece of news. True when it was only theirs.
+fn hear_face(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
+    match news {
+        .Http { tag, .. } | .Progress { tag, .. } => {
+            if tag != PICTURE { return false }
+            let step = app.cut.hear(mut s.face.fresh, news, frame(s.face.part), mut c)
+            hang(mut s, step, mut c)
+            true
+        }
+        .Yes { reply: .Server(.Created(id)), .. } => {
+            if std.mem.replace(mut s.face.first, .None) is .Some((x, _)) && x.cut is .Some(cut) {
+                s.face.making = .Some(id)
+                c.ask(.Server(.Picture { server: id, part: .Face, file: x.file, cut }))
+            }
+            false
+        }
+        .Yes { command: .Server(.Picture { server, part, .. }), .. } => {
+            if s.face.making == .Some(server) {
+                s.face.making = .None
+                return true
+            }
+            s.face.fresh = .None
+            c.say(c.t(if part is .Face { lang.server_look.PICTURE_KEPT } else { lang.server_look.BANNER_KEPT }))
+            true
+        }
+        .No { command: .Server(.Picture { server, .. }), refusal } => {
+            if s.face.making == .Some(server) {
+                s.face.making = .None
+                c.fault(c.t(lang.server_look.NO_PICTURE_YET))
+                return true
+            }
+            if !app.cut.refused(mut s.face.fresh, refusal, frame(s.face.part)) { c.fault(lang.refusal(c.language, refusal)) }
+            true
+        }
+        .Yes { command: .Server(.NoPicture { .. }), .. } => true
+        .No { command: .Server(.NoPicture { .. }), refusal } => {
+            c.fault(lang.refusal(c.language, refusal))
+            true
+        }
+        .Went => {
+            s.face = Faces { making: s.face.making }
+            false
+        }
+        _ => false
+    }
+}
+
+/// A server beside its name.
+fn draw_face(name: str, id: model.Id<model.Server>, picture: Option<model.Id<model.File>>, size: u32, mut b: view.Build<Msg>) {
+    kit.face(mut b, kit.Face { name: name.clone(), id: id.n, size, square: true, picture: match picture { .Some(f) => app.people.picture_at(f, false), .None => "" } })
+}
+
+/// The banner in one of the looks that begin with `banner`, or nothing.
+fn draw_banner(banner: Option<model.Id<model.File>>, look: str, mut b: view.Build<Msg>) {
+    if banner is .Some(f) { b.leaf(view.Node { kind: .Image, look: look.clone(), href: app.people.picture_at(f, false), w: 288, h: 96, flags: view.QUIET }) }
+}
+
+/// The group in the settings. Everything in it is stored at once.
+fn draw_looks(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.community.LOOK), saved: c.is_done("server.accent") }) { mut b =>
+        b.el(.Row, "server-look") { mut b =>
+            draw_face(h.name, h.id, h.picture, 80, mut b)
+            b.el(.Col, "server-look-words") { mut b =>
+                b.words(.Para, "field-label", c.t(lang.server_look.PICTURE))
+                b.words(.Para, "field-hint", c.t(lang.server_look.PICTURE_HINT))
+                b.el(.Row, "server-look-do") { mut b =>
+                    pick(c, .Face, mut b)
+                    if h.picture.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_PICTURE), tone: .Bare, icon: "delete" }, Msg.Face(.Drop(.Face))) }
+                }
+            }
+        }
+        kit.line(mut b)
+        b.words(.Para, "field-label", c.t(lang.server_look.BANNER))
+        b.words(.Para, "field-hint", c.t(lang.server_look.BANNER_HINT))
+        draw_banner(h.banner, "banner-look", mut b)
+        b.el(.Row, "server-look-do") { mut b =>
+            pick(c, .Banner, mut b)
+            if h.banner.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_BANNER), tone: .Bare, icon: "delete" }, Msg.Face(.Drop(.Banner))) }
+        }
+        b.part({ move x => Msg.Face(.Cut { part: .Face, what: move x }) }) { mut b => app.cut.draw_progress(s.face.fresh, c, mut b) }
+        kit.line(mut b)
+        let of: Vec<(str, u32)> = []
+        let known = h.accent is .None
+        for (name, n) in lang.profile.HUES {
+            of.push((c.t(name), n))
+            if h.accent == .Some(n) { known = true }
+        }
+        let typed = if !s.face.typed.is_empty() || known { s.face.typed.clone() } else { kit.hex(h.accent ?? 0) }
+        let why = s.edit.why(c, "server.accent")
+        let error: Option<str> = if !why.is_empty() { .Some(why) } else if s.face.typed.trim().replace("#", "").len() >= 6 && kit.whole_color(s.face.typed) is .None { .Some(c.t(lang.themes.HEX_WRONG)) } else { .None }
+        kit.hues(mut b, kit.Hues { label: c.t(lang.community.ACCENT), usual: c.t(lang.community.ACCENT_THEME), own: c.t(lang.profile.OWN), hint: c.t(lang.server_look.ACCENT_HINT), of: move of, now: h.accent, typed, error, key: view.key_of("server.accent") }, { to => Msg.Face(.Hue(to)) }, Msg.Face(.OwnHue { text: "" }))
+    }
+}
+
+fn pick(c: app.base.Core, part: model.Profile.Part, mut b: view.Build<Msg>) {
+    b.part({ move x => Msg.Face(.Cut { part, what: move x }) }) { mut b => app.cut.draw_pick(c.t(if part is .Face { lang.server_look.PICK_PICTURE } else { lang.server_look.PICK_BANNER }), mut b) }
+}
+
+/// The picture in the form for a new server.
+fn draw_first(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.el(.Row, "server-look") { mut b =>
+        if s.face.first is .Some((x, at)) {
+            b.leaf(view.Node { kind: .Cutter, look: "cutter-frame", href: "/api/files/${x.file.n}?small=1", w: 64, h: 64, flags: view.QUIET, more: [.Window { width: at.width.to_i32(), height: at.height.to_i32(), x: at.x.to_i32(), y: at.y.to_i32(), w: at.w.to_i32() }] })
+        } else { kit.face(mut b, kit.Face { name: s.name.clone(), id: 0, size: 64, square: true }) }
+        b.el(.Col, "server-look-words") { mut b =>
+            b.el(.Row, "server-look-do") { mut b =>
+                pick(c, .Face, mut b)
+                if s.face.first.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_PICTURE), tone: .Bare, icon: "delete" }, Msg.Face(.NoFirst)) }
+            }
+            b.part({ move x => Msg.Face(.Cut { part: .Face, what: move x }) }) { mut b => app.cut.draw_progress(s.face.fresh, c, mut b) }
+        }
+    }
+}
+
+/// The dialog that chooses the part of a picture. It takes the place of the form that it belongs to.
+fn draw_cut(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) -> bool {
+    let part = s.face.part
+    let shown = s.face.fresh is .Some(f) && f.crop.is_some()
+    b.part({ move x => Msg.Face(.Cut { part, what: move x }) }) { mut b =>
+        let _ = app.cut.draw_frame(s.face.fresh, frame(part), c, phone, c.t(if part is .Face { lang.server_look.CUT_PICTURE } else { lang.server_look.CUT_BANNER }), mut b)
+    }
+    shown
+}

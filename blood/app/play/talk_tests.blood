@@ -377,7 +377,7 @@ test "MSG-014 who may not write reads why, in place of the field" {
     let s = sample()
     let (mira, sofa) = (s.mira, s.sofa)
     s.fake.me = .Some(mira)
-    for b in mut s.fake.boards { if b.server == sofa { b.base = model.Flags.none() } }
+    for b in mut s.fake.boards { if b.server == sofa { b.base = model.Flags.usual().with(.SendMessages, false) } }
     let p = open(mut s)
     assert !p.has(FIELD)
     assert p.says("Dafür brauchst du die Berechtigung")

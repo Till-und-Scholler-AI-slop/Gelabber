@@ -201,7 +201,7 @@ test "OPS-024 servers are listed newest first, found by name, owner and id, and 
         let _ = sql"UPDATE files SET room = NULL, message = NULL WHERE id = 1".exec()?
         let home = server_of(mut s, .Server { id: s.server })?
         assert home.members == 2 && home.bytes == 1400 && home.owner.name == "till" && home.owner_email == "till@example.org" && home.blocked is .None
-        s.world.settings.directory = true
+        s.world.set(.Directory, "yes")?
         s.world.put_server(model.Server { id: second, name: "Chess", owner: s.rafi.user, listing: .Some(LISTED) })?
         let rafi = s.rafi.clone()
         report(mut s, rafi, .Server(s.server))?
@@ -214,7 +214,7 @@ test "OPS-024 servers are listed newest first, found by name, owner and id, and 
 test "OPS-025 OPS-141 a server is taken out of the directory with a reason its owner gets by mail, and comes back" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
-        s.world.settings.directory = true
+        s.world.set(.Directory, "yes")?
         let (till, server) = (s.till.user, s.server)
         s.world.put_server(model.Server { id: server, name: "Home", owner: till, listing: .Some(LISTED) })?
         assert those(mut s, .Listed)? == "Home"

@@ -317,10 +317,22 @@ test "a window that gets narrower keeps its text in it" {
 }
 
 test "SRV-219 the bots stand right below the members" {
-    let t = win("bots-talk", 1280.0, 800.0)
-    let last = t.find("button", "TillOffline") ?? ui.Rect.zero()
-    let bots = t.find("text", "Bots") ?? ui.Rect.zero()
-    assert last.h > 0.0 && bots.y >= last.y + last.h && bots.y - last.y - last.h < 24.0
+    let t = win("members", 1280.0, 800.0)
+    let bots = ui.Rect.zero()
+    for n in t.seen() { if n.role == "button" && n.label.starts_with("Bots · ") { bots = n.at } }
+    assert bots.h > 0.0
+    let above = ""
+    let end = 0.0f32
+    for n in t.seen() {
+        let bottom = n.at.y + n.at.h
+        if n.role == "button" && n.at.x == bots.x && bottom <= bots.y && bottom > end {
+            above = n.label.clone()
+            end = bottom
+        }
+    }
+    // A person, and not the heading of a group: their label goes on with whether they are there.
+    assert above.contains(", ")
+    assert bots.y - end < 24.0
 }
 
 test "SRV-239 the word Webhook stays whole beside a long name on a phone" {

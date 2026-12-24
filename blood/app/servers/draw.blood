@@ -23,8 +23,12 @@ fn draw_rail_end(c: app.base.Core, mut b: view.Build<Msg>) {
 
 /// The tile of a server beside a title.
 pub fn small_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+    if x.picture is .Some(f) {
+        kit.face(mut b, kit.Face { name: x.name.clone(), id: x.id.n, size: 28, square: true, picture: app.people.picture_at(f, false) })
+        return
+    }
     b.enter(view.Node { kind: .Col, look: "tile-small", w: 28, h: 28, flags: view.QUIET })
-    b.run(letters(x.name))
+    b.run(kit.initials(x.name))
     b.leave()
 }
 
@@ -46,18 +50,6 @@ fn notify_rows(c: app.base.Core, place: model.Notify.Place, mut b: view.Build<Ms
 /// The name of a place and what is unread in it.
 fn named(c: app.base.Core, name: str, badge: notice.Badge) -> str {
     if badge.is_empty() { name.clone() } else { "$name, ${lang.notify.badge(c.language, badge.count, badge.dot)}" }
-}
-
-/// The first letters of the first two words.
-fn letters(name: str) -> str {
-    let out = ""
-    let n: u64 = 0
-    for w in name.split(" ") {
-        if n == 2 || w.is_empty() { continue }
-        out.push(kit.initial(w))
-        n += 1
-    }
-    out
 }
 
 const MENU: u64 = 31
@@ -92,6 +84,7 @@ fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     if c.can(id, .ManageJoins) && (here.asks || waits > 0) { kit.menu_item(mut b, "inbox", if waits == 0 { c.t(lang.joining.REQUESTS) } else { "${c.t(lang.joining.REQUESTS)} ($waits)" }, false, Msg.Requests(id)) }
     b.part({ move x => Msg.Moderate(move x) }) { mut b => app.moderation.pause_row(c, id, mut b) }
     if c.flags.lookup(id) is .Some(n) && n > 0 { kit.menu_item(mut b, "flag", lang.reports.open(c.language, n), false, Msg.Flags(id)) }
+    b.part({ move x => Msg.Person(move x) }) { mut b => app.people.here_row(c, id, mut b) }
     if c.viewed_as.is_none() && !c.pickable(id).is_empty() { kit.menu_item(mut b, "shield", c.t(lang.roles.PICK_TITLE), false, Msg.PickRoles) }
     if !here.rules.is_empty() { kit.menu_item(mut b, "check", c.t(lang.community.RULES), false, Msg.New(.Rules)) }
     kit.menu_item(mut b, "whiteboard", c.t(lang.whiteboard.TITLE), false, Msg.Whiteboard(id))
@@ -127,39 +120,9 @@ pub fn draw_people_button(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.button(mut b, kit.Button { label: c.t(if open { lang.servers.HIDE_MEMBERS } else { lang.servers.SHOW_MEMBERS }), tone: .Bare, icon: "people", words: false, flags: if open { view.EXPANDED } else { 0 } }, Msg.People)
 }
 
-pub fn draw_people(c: app.base.Core, mut b: view.Build<Msg>) {
-    let .Some(id) = c.server else { return }
-    let all = people_of(c, id)
-    let people = all.filter({ p => !p.bot })
-    let bots = all.filter({ p => p.bot })
-    b.el(.Col, "people-groups") { mut b =>
-        draw_group(c, people, lang.servers.member_count(c.language, people.len()), c.t(lang.servers.MEMBERS), mut b)
-        if !bots.is_empty() { draw_group(c, bots, c.t(lang.bots.BOTS), c.t(lang.bots.BOTS), mut b) }
-    }
-}
-
-fn draw_group(c: app.base.Core, people: Vec<model.User>, title: str, label: str, mut b: view.Build<Msg>) {
-    b.words(.Heading, "people-title", title)
-    b.enter(view.Node { kind: .List, look: "people-group", label: label.clone() })
-    for p in people {
-        let more = b.opens(.Context, app.base.person_menu(p.id))
-        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(p.id.n.to_u64(), 1) | 1, on: [more] })
-        let card = b.opens(.Press, app.base.person_card(p.id))
-        b.enter(view.Node { kind: .Button, look: "person", on: [card] })
-        // A program is not there or away.
-        kit.face(mut b, kit.Face { presence: if p.bot { .None } else { .Some(app.people.dot(c.social.presence(p.id))) }, ..c.face(p.id, 32) })
-        b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "person-name", c.person(p.id))
-            b.words(.Para, "person-user", if p.bot { c.t(lang.bots.BOT) } else { app.people.under(c, p.id) })
-        }
-        b.leave()
-        b.leave()
-    }
-    b.leave()
-}
-
 pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
+    if draw_cut(s, c, phone, mut b) { return }
     match s.form {
         .None => {}
         .NewServer | .Join => {
@@ -172,6 +135,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                     }
                 }
                 if !join {
+                    draw_first(s, c, mut b)
                     let of: Vec<kit.Choice> = []
                     let at: u64 = 0
                     for i in 0..model.OUTLINES.len() {
