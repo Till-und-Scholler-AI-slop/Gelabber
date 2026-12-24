@@ -107,6 +107,46 @@ test "MSG-193 MSG-195 the dialog of a server and of a channel sets what notifies
     assert p.has("pläne") && p.has("Sofa")
 }
 
+test "MSG-196 a person asks for a push when a call begins on a server, and takes that back" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    row_menu(mut p, "Sofa")
+    p.press("Benachrichtigungen…")
+    p.press("Push, wenn ein Anruf beginnt")
+    assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), calls: true }]
+    p.press("Alle Einstellungen für Benachrichtigungen")
+    assert p.says("Sofa") && p.says("Push, wenn ein Anruf beginnt")
+    p.press("Benachrichtigungen von Sofa ändern")
+    p.press("Push, wenn ein Anruf beginnt")
+    assert !chosen(p).any({ x => x.calls })
+}
+
+test "MSG-197 APP-227 the account says whether Lives are told, and a server can be an exception" {
+    let s = sample()
+    let (mira, till, sofa, lounge) = (s.mira, s.till, s.sofa, s.lounge)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_wide() })
+    assert p.fake.notice.prefs.lives
+    p.press("Hinweise auf Live")
+    assert !p.fake.notice.prefs.lives
+    p.tell(.Went { path: "/s/${sofa.n}/c/${s.general.n}" })
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert !p.has("Mira Lang ist live · Wohnzimmer · Sofa")
+    row_menu(mut p, "Sofa")
+    p.press("Benachrichtigungen…")
+    p.press("Hinweise auf Live")
+    assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), lives: .Some(true) }]
+    p.press("Schließen")
+    p.fake.sit(till, lounge, model.Call.State { live: true })
+    p.settle()
+    assert p.has("Till ist live · Wohnzimmer · Sofa")
+    row_menu(mut p, "Sofa")
+    p.press("Benachrichtigungen…")
+    p.press("Hinweise auf Live")
+    assert !chosen(p).any({ x => x.lives.is_some() })
+}
+
 test "MSG-198 the settings list every place with a setting of its own, change it and take it back" {
     let s = sample()
     let (sofa, plans) = (s.sofa, s.plans)
