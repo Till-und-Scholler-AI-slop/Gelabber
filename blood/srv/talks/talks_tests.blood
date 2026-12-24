@@ -30,7 +30,7 @@ priv fn can_write(s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.R
     (try srv.live.need_room(s.world, who, room, .Write(rights.Letter { plain }))).err()
 }
 
-priv fn befriend(mut s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) needs { sql.Db } fails { sql.Error } {
+priv fn befriend(mut s: srv.live.Stage, a: srv.live.Actor, b: srv.live.Actor) needs { std.sys.Clock, sql.Db } fails { sql.Error } {
     s.world.act<()>(.None) { mut w =>
         w.put_friends(a.user, b.user, 1)?
     }?

@@ -42,6 +42,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
         .Talk(c) => srv.talks.handle(mut w, who, move c)?
         .Poll(c) => srv.polls.handle(mut w, who, move c)?
         .Later(c) => srv.later.handle(mut w, who, move c)?
+        .Call(c) => srv.calls.handle(mut w, who, move c)?
         .Role(c) => srv.roles.handle(mut w, who, move c)?
         .Member(c) => srv.moderation.handle(mut w, who, move c)?
         .Safety(c) => srv.moderation.handle_safety(mut w, who, move c)?
@@ -77,6 +78,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
         later: srv.later.start(who)?
+        calls: srv.calls.start(w, who)
         notify: srv.notify.start(w, who)?
         contact: srv.contact.start(w, who)?
         operator: srv.operator.start(w, who)?
@@ -132,4 +134,5 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.people.beat(mut w, now_ms)?
     srv.polls.beat(mut w, now_ms)?
     srv.later.beat(mut w, now_ms)?
+    srv.calls.beat(mut w, now_ms)?
 }

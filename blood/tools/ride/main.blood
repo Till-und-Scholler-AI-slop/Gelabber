@@ -45,6 +45,8 @@ enum Do {
     Says { text: str }
     Silent { text: str }
     Has { name: str }
+    /// Until a list has an entry that a screen reader calls so.
+    Lists { name: str }
     /// Until every picture in sight is loaded.
     Pictures
     Shot { name: str }
@@ -71,6 +73,10 @@ fn first_life() -> Vec<Do> {
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
         .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
         .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
+        // The voice is one out of numbers, which goes through the call engine and the server.
+        .Press { name: "Sprachkanal erstellen" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
+        .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
+        .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
     for i in 1..=TALK { out.push(.Write { text: hello(i) }) }
     out.push(.Says { text: hello(TALK) })
@@ -97,6 +103,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
         .Says { text } => return root.words().contains(text)
         .Silent { text } => return !root.words().contains(text)
         .Has { name } => return app.play.control(root, name) != 0
+        .Lists { name } => return root.find(.Item, name) != 0
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
         .Server { what } => {
             let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)
@@ -145,7 +152,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.net.Reach, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
     let kept = host.window.read_kept("$folder/state.json")
@@ -160,11 +167,20 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
     let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
     let news: std.sync.Channel<host.net.News> = std.sync.Channel.new(0)
+    let call: std.sync.Channel<host.call.Order> = std.sync.Channel.new(0)
+    let told: std.sync.Channel<host.call.News> = std.sync.Channel.new(0)
     let next: u64 = 0
+    let stop: std.sync.Channel<bool> = std.sync.Channel.new(0)
+    defer std.sync.Channel.release(move stop)
     scope {
-        let net = fork { host.window.network(at, orders, line, news, bells) }
+        let time = fork { host.call.pretend(stop) }
         defer {
-            host.window.hang_up(orders, line, bells)
+            std.sync.Channel.close(stop)
+            std.tasks.Task.join_ok(move time)
+        }
+        let net = fork { host.window.network(at, orders, line, news, call, told, bells) }
+        defer {
+            host.window.hang_up(orders, line, call, bells)
             std.tasks.Task.join_ok(move net)
         }
         let r = if seen { ui.app.Runner.open<ui.app.Main, host.desk.Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>() }
@@ -175,7 +191,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
             provide { Pretend(folder), host.system.Outside.Pretend } {
                 host.system.Stage.set(true, false)
-                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, bells)
+                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, bells)
                 // A window that nobody sees does not wait for a bell.
                 host.window.tell(mut r, mut c, .Bell)
                 if done(mut r, mut c, folder, steps[next]) {
@@ -192,13 +208,15 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move line)
     std.sync.Channel.release(move news)
+    std.sync.Channel.release(move call)
+    std.sync.Channel.release(move told)
     let ok = next == steps.len()
     if ok { std.sys.Stdio.eprintln("ok: $name (${steps.len()} steps, ${(std.sys.Clock.now() - start) / 1_000_000} ms)") }
     ok
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks } {
+    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake } {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"

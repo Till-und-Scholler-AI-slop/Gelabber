@@ -1,0 +1,61 @@
+/// How one device sends and shows pictures in calls. These settings stay on the device.
+namespace model
+
+/// The sizes and rates a person can choose for a camera or a Live.
+pub const PICTURE_LINES: [u32; 5] = [480, 720, 1080, 1440, 2160]
+pub const PICTURE_RATES: [u32; 5] = [15, 24, 30, 45, 60]
+
+/// What is seen behind the person at the camera.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Picture.Background { Off, Blur, Dusk, Sea, Forest, Sand }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Picture.Codec { Automatic, Vp8, H264, Av1 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Picture.Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Picture.Settings {
+    /// Rows and pictures per second. `.None`: as the camera or screen likes it.
+    camera_lines: Option<u32> = .None
+    camera_rate: Option<u32> = .None
+    live_lines: Option<u32> = .None
+    live_rate: Option<u32> = .None
+    /// The person sees the own picture before it goes on air.
+    ask_first: bool = true
+    background: Picture.Background = Picture.Background.Off
+    /// A weak line costs a Live pictures before it costs it rows.
+    sharp: bool = false
+    /// The sound of the screen goes out with a Live. `.None`: as is usual for the host.
+    live_sound: Option<bool> = .None
+    /// Members outside the call see a still picture of the Live.
+    still: bool = false
+    /// The processor codes, also where the hardware could.
+    software: bool = false
+    codec: Picture.Codec = Picture.Codec.Automatic
+    /// New Lives of others start to play by themselves.
+    watch_new: bool = false
+    /// A watched Live stays on the screen on other pages.
+    float: bool = true
+    float_corner: Picture.Corner = Picture.Corner.TopRight
+    float_large: bool = false
+    /// Large pictures show their size, rate, codec and bits.
+    numbers: bool = false
+    hide_own: bool = false
+    only_pictures: bool = false
+}
+
+/// The settings with every number one that can be chosen, whatever was stored.
+pub fn Picture.Settings.tidy(s: Picture.Settings) -> Picture.Settings {
+    Picture.Settings {
+        camera_lines: offered(s.camera_lines, PICTURE_LINES), camera_rate: offered(s.camera_rate, PICTURE_RATES)
+        live_lines: offered(s.live_lines, PICTURE_LINES), live_rate: offered(s.live_rate, PICTURE_RATES), ..s
+    }
+}
+
+priv fn offered(n: Option<u32>, all: [u32; 5]) -> Option<u32> {
+    let .Some(x) = n else { return .None }
+    for a in all { if a == x { return n } }
+    .None
+}

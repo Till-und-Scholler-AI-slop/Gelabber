@@ -20,6 +20,8 @@ pub struct Options {
     address: std.sys.SocketAddr
     /// A client this many bytes behind loses its connection. It comes back and catches up.
     behind_most: u64 = 4_194_304
+    /// Whether somebody takes the connections of `/media` with `take_guest`.
+    media: bool = false
     proxies: Proxies
 }
 
@@ -33,6 +35,8 @@ priv enum Mode {
     Sending
     Download { at: u64, end: u64 }
     Socket { pinged: bool }
+    /// Asked for `/media`, with everything read so far. The media thread goes on with it.
+    Guest(std.bytes.Bytes)
     /// Closes once the buffer is out. `linger` first reads what the peer still sends, or the
     /// answer could be lost in a reset.
     Closing { linger: bool }
@@ -71,10 +75,20 @@ priv struct Asked { id: str = "", method: str = "", path: str = "", at_ns: u64 =
 @derive(Copy, Show)
 pub struct Stats { accepted: u64 = 0, requests: u64 = 0, sent: u64 = 0, cut_off: u64 = 0 }
 
+/// A connection that belongs to the media thread, and what was read of it from the first byte on.
+pub linear struct Guest { fd: std.os.Fd, head: std.bytes.Bytes }
+
+pub fn Guest.take(move g: Guest) -> (std.os.Fd, std.bytes.Bytes) {
+    let Guest { fd, head } = move g
+    (move fd, move head)
+}
+
 pub linear struct Edge {
     app: srv.app.App
     priv web: Assets
     priv behind_most: u64
+    priv media: bool
+    priv guests: Vec<Guest>
     priv proxies: Proxies
     /// Header lines that every answer has.
     priv common: str
@@ -112,7 +126,7 @@ pub fn Edge.open(move app: srv.app.App, move web: Assets, options: Options) -> E
     let policy = policy_of(app.world.settings)
     let now = dates.now()
     Edge {
-        app, web, behind_most: options.behind_most, proxies: options.proxies.clone(), warned_at: .None, is_ready: .None, common, policy, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
+        app, web, behind_most: options.behind_most, media: options.media, guests: Vec.new_linear<Guest>(), proxies: options.proxies.clone(), warned_at: .None, is_ready: .None, common, policy, poller, listener: .Some(move listener), peers: [], fds: Vec.new_linear<Option<std.os.Fd>>(), files: Vec.new_linear<Option<std.os.Fd>>(),
         free: [], ready: [], resting: [], dates, now, sweep_at: now.ms + SWEEP_MS, clear_up_at: now.ms + CLEAR_UP_MS, stop_at: .None, stats: Stats {}
     }
 }
@@ -130,6 +144,9 @@ pub fn Edge.sockets(e: Edge) -> u64 {
     for p in e.peers { if p.mode is .Socket { .. } { n += 1 } }
     n
 }
+
+/// The next connection for the media thread.
+pub fn Edge.take_guest(mut e: Edge) -> Option<Guest> { (try e.guests.swap_remove(0)).ok() }
 
 /// Accepts nobody else, says goodbye to every client and lets running answers finish.
 pub fn Edge.stop(mut e: Edge, drain_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -160,7 +177,11 @@ pub fn Edge.stopped(e: Edge) -> bool {
 
 pub fn Edge.close(move e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     for i in 0..e.peers.len() { drop_peer(mut e, i) }
-    let Edge { poller, listener, fds, files, .. } = move e
+    let Edge { poller, listener, fds, files, guests, .. } = move e
+    guests.drain_with { move g =>
+        let Guest { fd, .. } = move g
+        std.sys.Net.close_quiet(move fd)
+    }
     let _ = try std.sys.Poll.close(mut poller)
     close_socket(move listener)
     fds.drain_with { move f => close_socket(move f) }
@@ -186,7 +207,7 @@ pub fn Edge.turn(mut e: Edge, max_wait_ms: u64) needs { Callers, sql.Db, jobs.Jo
     }
     e.app.work_off()
     if e.now.ms >= e.sweep_at { sweep(mut e) }
-    carry_out(mut e)
+    e.carry_out()
 }
 
 /// Goes on with the texts that came too fast.
@@ -215,7 +236,7 @@ priv fn place_of(e: Edge, n: u64) -> Option<u64> {
 
 /// Does what the application left: answers to requests and texts for clients. All texts for a
 /// client go out in one piece.
-priv fn carry_out(mut e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
+pub fn Edge.carry_out(mut e: Edge) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } {
     for (conn, answer) in e.app.take_answers() {
         let .Some(i) = place_of(e, conn) else { continue }
         reply(mut e, i, answer)
@@ -309,6 +330,15 @@ priv fn new_peer(gen: u32, caller: std.sys.IpAddr) -> Peer {
         gen, mode: .Head, rx: std.bytes.Bytes.new(), at: 0, scan: 0, tx: std.bytes.Bytes.new(), sent: 0, keep: true, head_only: false,
         range: "", if_none_match: "", gzip: false, caller, asked: Asked {}, part: "", until: 0, armed: std.sys.Interest.empty()
     }
+}
+
+/// Lets go of a connection without closing it.
+priv fn hand_to_media(mut e: Edge, i: u64, move head: std.bytes.Bytes) needs { std.sys.Poll } {
+    let .Some(fd) = std.mem.replace(mut e.fds[i], .None) else { return }
+    if !e.peers[i].armed.is_empty() { let _ = try std.sys.Poll.deregister_fd(mut e.poller, fd.borrow()) }
+    e.guests.push_linear(Guest { fd: move fd, head: move head })
+    e.peers[i] = new_peer(e.peers[i].gen + 1, NOWHERE)
+    e.free.push(i)
 }
 
 /// Ends a connection at once. A client's session stays with the application.

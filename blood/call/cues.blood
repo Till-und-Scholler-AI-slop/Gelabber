@@ -1,0 +1,320 @@
+/// The short sounds of a call, made from a few small voices. What goes up arrives or switches on,
+/// what goes down leaves or switches off, and one's own are fuller than those of others.
+namespace call
+
+priv const RATE: f64 = 48_000.0
+/// No sound is longer, with its room.
+priv const CANVAS: u64 = 76_800
+/// How much of the room is in it.
+priv const ROOM: f64 = 0.12
+/// A sound ends where it stays below this.
+priv const SILENT: f64 = 0.002
+
+// D major around D4, in hertz.
+priv const D3: f64 = 146.832
+priv const F3: f64 = 184.997
+priv const A3: f64 = 220.0
+priv const D4: f64 = 293.665
+priv const F4: f64 = 369.994
+priv const A4: f64 = 440.0
+priv const D5: f64 = 587.330
+priv const F5: f64 = 739.989
+
+/// The sound as one channel at 48 kHz, with its peak where it belongs next to voices.
+pub fn cue(c: model.Voice.Cue) -> Vec<f32> {
+    let out: Vec<f64> = Vec.filled(CANVAS, 0.0)
+    draw(c, mut out)
+    room(mut out)
+    let peak: f64 = 0.0
+    for x in out { peak = std.f64.max(peak, x.abs()) }
+    let scale = peak_of(c) / std.f64.max(peak, 0.000001)
+    let end = out.len()
+    while end > 0 && (out[end - 1] * scale).abs() < SILENT { end -= 1 }
+    let len = std.num.min(out.len(), end + 480)
+    // The last 20 ms fade, so that no sound ends in a click.
+    [(out[i] * scale * std.f64.min(1.0, (len - i).to_f64() / 960.0)).to_f32() for i in 0..len]
+}
+
+/// The same, `percent` as loud.
+pub fn cue_at(c: model.Voice.Cue, percent: u32) -> Vec<f32> {
+    let gain = std.num.min(percent, 100).to_f32() / 100.0
+    [x * gain for x in cue(c)]
+}
+
+priv fn peak_of(c: model.Voice.Cue) -> f64 {
+    match c {
+        .Joined => 0.34
+        .Left | .LiveOn => 0.32
+        .Muted | .Unmuted | .Deafened | .Undeafened => 0.3
+        .OtherJoined | .LiveOff => 0.26
+        .OtherLeft | .CameraOn => 0.24
+        .CameraOff => 0.22
+        .ViewerCame | .Message => 0.18
+        .ViewerWent => 0.15
+        .OtherMuted | .OtherUnmuted => 0.14
+        .KeyDown | .KeyUp => 0.12
+    }
+}
+
+priv fn draw(c: model.Voice.Cue, mut out: Vec<f64>) {
+    match c {
+        // A warm tone opens upward, then a chord blooms.
+        .Joined => {
+            glide(mut out, 0.0, D3, A3, Glide { time: 0.16, hold: 0.12, decay: 0.12, loud: 0.7 })
+            felt(mut out, 0.15, F3, 0.45)
+            felt(mut out, 0.17, A3, 0.45)
+            felt(mut out, 0.19, D4, 0.5)
+            bell(mut out, 0.21, A4, 0.08, Bell { decay: 0.6, index: 0.6 })
+        }
+        // Two bubbles rise.
+        .OtherJoined => {
+            bubble(mut out, 0.0, 170.0, 260.0, 0.08, 1.0)
+            bubble(mut out, 0.1, 230.0, 360.0, 0.09, 0.9)
+        }
+        // The tone closes downward and a door falls shut.
+        .Left => {
+            glide(mut out, 0.0, A3, D3, Glide { time: 0.22, hold: 0.14, decay: 0.1, loud: 0.8 })
+            muffle(mut out, 0.3, 1800.0, 160.0, 0.12, [D3, A3])
+            knock(mut out, 0.24, 110.0, 55.0, 0.9, 0.09)
+        }
+        // One bubble sinks, a soft wooden step after it.
+        .OtherLeft => {
+            bubble(mut out, 0.0, 330.0, 190.0, 0.13, 1.0)
+            tones(mut out, 0.12, D3, 0.35, [(1.0, 1.0, 0.3), (3.93, 0.09, 0.04)], 0.006)
+        }
+        // A switch flips and the sound drops into felt.
+        .Muted => {
+            tick(mut out, 0.0, 2600.0, 0.6, 11)
+            knock(mut out, 0.004, 210.0, 140.0, 0.8, 0.05)
+        }
+        // It flips back and the tone lifts.
+        .Unmuted => {
+            tick(mut out, 0.0, 3200.0, 0.6, 12)
+            glide(mut out, 0.004, 150.0, 260.0, Glide { time: 0.05, decay: 0.06, loud: 0.8, attack: 0.003 })
+        }
+        // Somebody else: only a light tap.
+        .OtherMuted => {
+            tick(mut out, 0.0, 2200.0, 0.5, 13)
+            knock(mut out, 0.003, 280.0, 210.0, 0.5, 0.025)
+        }
+        .OtherUnmuted => {
+            tick(mut out, 0.0, 2800.0, 0.5, 14)
+            glide(mut out, 0.003, 210.0, 320.0, Glide { time: 0.04, decay: 0.035, loud: 0.5, attack: 0.003 })
+        }
+        // Hands over the ears: a chord closes into a low hum.
+        .Deafened => {
+            muffle(mut out, 0.3, 2600.0, 170.0, 0.5, [D3, A3, D4])
+            knock(mut out, 0.27, 90.0, 60.0, 0.5, 0.08)
+        }
+        // Hands off: it opens up and pops free.
+        .Undeafened => {
+            muffle(mut out, 0.26, 170.0, 2600.0, 0.5, [D3, A3, D4])
+            tick(mut out, 0.25, 3000.0, 0.4, 15)
+        }
+        // Air rises, three bells climb, one spark on top.
+        .LiveOn => {
+            whoosh(mut out, 0.0, 0.5, 140.0, 2200.0, 0.12)
+            bell(mut out, 0.16, D4, 0.5, Bell {})
+            bell(mut out, 0.25, A4, 0.6, Bell {})
+            bell(mut out, 0.34, D5, 0.75, Bell {})
+            bell(mut out, 0.42, F5, 0.18, Bell { decay: 0.4, index: 0.4 })
+        }
+        // The air falls, two bells step down, the power winds down.
+        .LiveOff => {
+            whoosh(mut out, 0.0, 0.45, 2200.0, 140.0, 0.1)
+            bell(mut out, 0.0, A4, 0.55, Bell {})
+            bell(mut out, 0.12, D4, 0.5, Bell {})
+            glide(mut out, 0.06, 300.0, 100.0, Glide { time: 0.32, hold: 0.25, decay: 0.08, loud: 0.35, pure: true })
+        }
+        // A small glint.
+        .ViewerCame => {
+            bubble(mut out, 0.0, 300.0, 420.0, 0.05, 0.5)
+            bell(mut out, 0.04, A4, 0.5, Bell { decay: 0.35, ratio: 5.0, index: 0.5 })
+        }
+        .ViewerWent => {
+            bell(mut out, 0.0, F4, 0.45, Bell { decay: 0.3, ratio: 5.0, index: 0.4 })
+            bubble(mut out, 0.05, 380.0, 260.0, 0.06, 0.4)
+        }
+        // A shutter: two soft clicks around a short whir.
+        .CameraOn => {
+            tick(mut out, 0.0, 1800.0, 0.6, 21)
+            whoosh(mut out, 0.02, 0.12, 500.0, 1800.0, 0.25)
+            tick(mut out, 0.06, 2600.0, 0.5, 22)
+        }
+        .CameraOff => {
+            whoosh(mut out, 0.0, 0.12, 1800.0, 500.0, 0.22)
+            tick(mut out, 0.1, 1600.0, 0.6, 23)
+        }
+        // One soft drop, with every sentence, so these are the shortest and quietest.
+        .KeyDown => bubble(mut out, 0.0, 300.0, 420.0, 0.02, 1.0)
+        .KeyUp => bubble(mut out, 0.0, 380.0, 270.0, 0.018, 1.0)
+        // A tine that settles, answered a fifth up.
+        .Message => {
+            tine(mut out, 0.0, D4, 0.8)
+            tine(mut out, 0.09, A4, 0.7)
+        }
+    }
+}
+
+priv fn turn(hz: f64) -> f64 { 2.0 * std.f64.PI * hz / RATE }
+priv fn at_most(out: Vec<f64>, start: u64, seconds: f64) -> u64 { std.num.min(out.len() - start, (seconds * RATE).to_u64()) }
+
+/// Tones that die away: ratio to `hz`, loudness, seconds until a third is left.
+priv fn tones(mut out: Vec<f64>, at: f64, hz: f64, loud: f64, list: [(f64, f64, f64)], attack: f64) {
+    let start = (at * RATE).to_u64()
+    for (ratio, part, decay) in list {
+        let w = turn(hz * ratio)
+        for i in 0..at_most(out, start, decay * 7.0) {
+            let t = i.to_f64() / RATE
+            let rise = std.f64.min(1.0, t / attack)
+            out[start + i] = out[start + i] + loud * part * rise * rise * (3.0 - 2.0 * rise) * std.f64.exp(-t / decay) * std.f64.sin(w * i.to_f64())
+        }
+    }
+}
+
+/// A damped pair of piano strings, slightly out of tune.
+priv fn felt(mut out: Vec<f64>, at: f64, hz: f64, loud: f64) { tones(mut out, at, hz, loud, [(1.0, 1.0, 0.45), (1.003, 0.45, 0.4), (2.0, 0.22, 0.18), (3.0, 0.06, 0.08)], 0.012) }
+
+priv struct Glide { time: f64, hold: f64 = 0.0, decay: f64, loud: f64, attack: f64 = 0.008, pure: bool = false }
+
+/// A tone that slides to another pitch, stays and dies away.
+priv fn glide(mut out: Vec<f64>, at: f64, from: f64, to: f64, g: Glide) {
+    let start = (at * RATE).to_u64()
+    let phase: f64 = 0.0
+    for i in 0..at_most(out, start, g.hold + g.decay * 7.0) {
+        let t = i.to_f64() / RATE
+        let left = 1.0 - std.f64.min(1.0, t / g.time)
+        let env = std.f64.min(1.0, t / g.attack) * (if t < g.hold { 1.0 } else { std.f64.exp(-(t - g.hold) / g.decay) })
+        let s = std.f64.sin(phase) + (if g.pure { 0.0 } else { 0.25 * std.f64.sin(2.0 * phase) + 0.08 * std.f64.sin(3.0 * phase) })
+        out[start + i] = out[start + i] + g.loud * env * s
+        phase += turn(from * std.f64.pow(to / from, 1.0 - left * left))
+    }
+}
+
+/// A low, round knock whose pitch drops fast.
+priv fn knock(mut out: Vec<f64>, at: f64, from: f64, to: f64, loud: f64, decay: f64) {
+    let start = (at * RATE).to_u64()
+    let phase: f64 = 0.0
+    for i in 0..at_most(out, start, decay * 7.0) {
+        let t = i.to_f64() / RATE
+        out[start + i] = out[start + i] + loud * std.f64.min(1.0, t / 0.002) * std.f64.exp(-t / decay) * std.f64.sin(phase)
+        phase += turn(to + (from - to) * std.f64.exp(-t / 0.025))
+    }
+}
+
+priv fn bubble(mut out: Vec<f64>, at: f64, from: f64, to: f64, time: f64, loud: f64) {
+    let start = (at * RATE).to_u64()
+    let phase: f64 = 0.0
+    for i in 0..at_most(out, start, time * 5.0) {
+        let t = i.to_f64() / RATE
+        out[start + i] = out[start + i] + loud * std.f64.min(1.0, t / 0.004) * std.f64.exp(-t / (time * 0.9)) * (std.f64.sin(phase) + 0.1 * std.f64.sin(2.0 * phase))
+        phase += turn(from * std.f64.pow(to / from, std.f64.min(1.0, t / time)))
+    }
+}
+
+priv struct Bell { decay: f64 = 0.5, ratio: f64 = 3.5, index: f64 = 1.0 }
+
+priv fn bell(mut out: Vec<f64>, at: f64, hz: f64, loud: f64, b: Bell) {
+    let start = (at * RATE).to_u64()
+    for i in 0..at_most(out, start, b.decay * 6.0) {
+        let n = i.to_f64()
+        let t = n / RATE
+        let env = std.f64.min(1.0, t / 0.004) * std.f64.exp(-t / b.decay)
+        out[start + i] = out[start + i] + loud * env * std.f64.sin(turn(hz) * n + b.index * std.f64.exp(-t / 0.08) * std.f64.sin(turn(hz * b.ratio) * n))
+    }
+}
+
+/// The tongue of a thumb piano, a little flat at first.
+priv fn tine(mut out: Vec<f64>, at: f64, hz: f64, loud: f64) {
+    let start = (at * RATE).to_u64()
+    let phase: f64 = 0.0
+    for i in 0..at_most(out, start, 2.1) {
+        let t = i.to_f64() / RATE
+        out[start + i] = out[start + i] + loud * std.f64.min(1.0, t / 0.003) * std.f64.exp(-t / 0.35) * (std.f64.sin(phase) + 0.3 * std.f64.exp(-t / 0.02) * std.f64.sin(phase * 5.4))
+        phase += turn(hz * (1.0 - 0.025 * std.f64.exp(-t / 0.03)))
+    }
+}
+
+/// A filter with two poles whose pitch may move with every sample.
+@derive(Copy)
+priv struct Sieve { a: f64 = 0.0, b: f64 = 0.0 }
+
+/// Answers what is near `hz` and what is below it.
+priv fn Sieve.pass(mut s: Sieve, x: f64, hz: f64, q: f64) -> (f64, f64) {
+    let angle = std.f64.PI * std.f64.min(hz, RATE * 0.45) / RATE
+    let g = std.f64.sin(angle) / std.f64.cos(angle)
+    let a1 = 1.0 / (1.0 + g * (g + 1.0 / q))
+    let v3 = x - s.b
+    let v1 = a1 * s.a + g * a1 * v3
+    let v2 = s.b + g * a1 * s.a + g * g * a1 * v3
+    s.a = 2.0 * v1 - s.a
+    s.b = 2.0 * v2 - s.b
+    (v1, v2)
+}
+
+/// Noise that is the same at every rendering.
+priv fn hiss(seed: u64) -> std.rand.Rng { std.rand.seeded(seed) }
+
+/// Air that sweeps by.
+priv fn whoosh(mut out: Vec<f64>, at: f64, time: f64, from: f64, to: f64, loud: f64) {
+    let start = (at * RATE).to_u64()
+    let noise = hiss((from + to).to_u64())
+    let s = Sieve {}
+    let n = at_most(out, start, time)
+    for i in 0..n {
+        let p = i.to_f64() / n.to_f64()
+        let env = std.f64.sin(std.f64.PI * p)
+        out[start + i] = out[start + i] + loud * env * env * s.pass(noise.unit() * 2.0 - 1.0, from * std.f64.pow(to / from, p), 0.9).0
+    }
+}
+
+/// A soft tick, like a key or a switch.
+priv fn tick(mut out: Vec<f64>, at: f64, hz: f64, loud: f64, seed: u64) {
+    let start = (at * RATE).to_u64()
+    let noise = hiss(seed)
+    let s = Sieve {}
+    for i in 0..at_most(out, start, 0.02) {
+        out[start + i] = out[start + i] + loud * std.f64.exp(-(i.to_f64()) / RATE / 0.0025) * s.pass(noise.unit() * 2.0 - 1.0, hz, 1.2).0
+    }
+}
+
+/// A chord behind something that closes or opens.
+priv fn muffle(mut out: Vec<f64>, time: f64, from: f64, to: f64, loud: f64, chord: [f64]) {
+    let first = Sieve {}
+    let second = Sieve {}
+    for i in 0..at_most(out, 0, time + 0.3) {
+        let t = i.to_f64() / RATE
+        let hz = from * std.f64.pow(to / from, std.f64.min(1.0, t / time))
+        let s: f64 = 0.0
+        for f in chord { for h in 1..9 { s += std.f64.sin(2.0 * std.f64.PI * f * h.to_f64() * t) / h.to_f64() } }
+        let env = std.f64.min(1.0, t / 0.03) * (if t < time { 1.0 } else { std.f64.exp(-(t - time) / 0.06) })
+        out[i] = out[i] + loud * env * second.pass(first.pass(s, hz, 0.9).1, hz, 0.9).1
+    }
+}
+
+priv struct Loop { line: Vec<f64>, at: u64 = 0, held: f64 = 0.0 }
+
+priv fn loop_of(samples: u64) -> Loop { Loop { line: Vec.filled(samples * 480 / 441, 0.0) } }
+
+/// A small room around it: eight echoes that lose their highs, then four that only blur.
+priv fn room(mut out: Vec<f64>) {
+    let echoes = [loop_of(n) for n in [1116u64, 1188, 1277, 1356, 1422, 1491, 1557, 1617]]
+    let blurs = [loop_of(n) for n in [556u64, 441, 341, 225]]
+    for i in 0..out.len() {
+        let wet: f64 = 0.0
+        for e in mut echoes {
+            let y = e.line[e.at]
+            e.held = y * 0.6 + e.held * 0.4
+            e.line[e.at] = out[i] * 0.015 + e.held * 0.72
+            e.at = (e.at + 1) % e.line.len()
+            wet += y
+        }
+        for b in mut blurs {
+            let y = b.line[b.at]
+            b.line[b.at] = wet + y * 0.5
+            b.at = (b.at + 1) % b.line.len()
+            wet = y - wet
+        }
+        out[i] = out[i] + wet * ROOM
+    }
+}

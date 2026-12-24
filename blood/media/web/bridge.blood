@@ -9,13 +9,17 @@ pub enum Act {
     Disconnect { lane: media.wire.Lane }
     Send { lane: media.wire.Lane, sure: bool, slot: media.wire.Slot, picture: bool }
     Forget { slot: media.wire.Slot }
-    Code { slot: media.wire.Slot, width: u32, height: u32, fps: u32, bits: u32 }
+    Code { slot: media.wire.Slot, width: u32, height: u32, fps: u32, bits: u32, coder: call.Coder }
     Key { slot: media.wire.Slot }
     Stop { slot: media.wire.Slot }
     Decode { seat: u16, source: media.wire.Source, fresh: bool, codec: media.wire.Codec, key: bool, taken_us: u64, show_us: Option<i64> }
     Load { model: call.Model }
     Blank { seat: u16, source: media.wire.Source }
     Tell { event: call.Event }
+    /// The levels in dB, and what the test does right now.
+    Gauge { gauge: call.Gauge, records: bool, taped_ms: u64, plays: bool }
+    /// The last sound of the program is over.
+    Quiet
     /// The last wish says nothing we know.
     Unknown { wish: str }
 }
@@ -26,7 +30,15 @@ pub enum Wish {
     Set { muted: bool, deafened: bool }
     Volume { user: i64, gain: f32 }
     LiveVolume { user: i64, gain: f32 }
+    /// Everybody whose voice or Live is not as loud as it comes, in place of all before.
+    Volumes { voices: Vec<Volume>, lives: Vec<Volume> }
     Tune { settings: model.Voice.Settings }
+    /// The picture settings.
+    Look { settings: model.Picture.Settings }
+    /// What the browser can do with pictures, and what turned out not to work.
+    Gear { gear: call.Gear }
+    CannotCode { coder: call.Coder }
+    CannotShow { codec: media.wire.Codec }
     Talk { down: bool }
     Place { places: Vec<Place> }
     /// No size ends it.
@@ -34,8 +46,23 @@ pub enum Wish {
     Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
     SpeakerDelay { us: i64 }
     RetryFilter
+    /// A sound of the program, this loud in percent.
+    Chime { cue: model.Voice.Cue, percent: u32 }
+    /// Tells the levels of the microphone while it is on.
+    Gauge { on: bool }
+    /// The recording of a test of the microphone.
+    Record { on: bool }
+    Replay { clean: bool }
+    ForgetTape
+    /// A new ticket, after `NeedsTicket`.
+    Renew { ticket: str }
     Leave
 }
+
+@derive(std.Json)
+pub struct Volume { pub user: model.Id<model.User>, pub percent: u32 }
+
+priv fn gains(all: Vec<Volume>) -> Vec<(i64, f32)> { [(v.user.n, v.percent.to_f32() / 100.0) for v in all] }
 
 /// Where somebody is on the screen, from -1 at the left to 1.
 @derive(std.Json)
@@ -53,17 +80,24 @@ pub struct State {
     pub mic_level: f32
     pub speaks: bool
     pub cleaning: call.Cleaning
+    pub coded: call.Coded
     pub bits: u64
     pub hearing: Vec<Hearing>
 }
 
-pub linear struct Bridge { priv engine: call.Engine, priv out: std.bytes.Bytes }
+pub linear struct Bridge { priv engine: call.Engine, priv out: std.bytes.Bytes, priv gauges: bool = false, priv gauged: i64 = 0, priv busy: bool = false }
+
+/// So often the levels are told.
+priv const GAUGE_US: i64 = 80_000
 
 pub fn Bridge.open(ticket: str, now_us: i64) -> Bridge needs { opus.Native } fails { opus.Error } {
     let b = Bridge { engine: call.Engine.open(ticket, now_us)?, out: std.bytes.Bytes.new() }
     b.collect()
     b
 }
+
+/// For a page without a call: a test of the microphone, or a sound of the program.
+pub fn Bridge.alone(now_us: i64) -> Bridge needs { opus.Native } fails { opus.Error } { Bridge { engine: call.Engine.alone(now_us)?, out: std.bytes.Bytes.new() } }
 
 pub fn Bridge.close(move b: Bridge) needs { opus.Native } {
     let Bridge { engine, .. } = move b
@@ -86,7 +120,7 @@ priv fn Bridge.collect(mut b: Bridge) {
                 b.put(.Send { lane, sure, slot, picture: h is .Some(x) && x.kind == .Picture }, object.view_of())
             }
             .Forget { slot } => b.put(.Forget { slot }, [])
-            .Code { slot, coding } => b.put(.Code { slot, width: coding.width, height: coding.height, fps: coding.fps, bits: coding.bits }, [])
+            .Code { slot, coding } => b.put(.Code { slot, width: coding.width, height: coding.height, fps: coding.fps, bits: coding.bits, coder: coding.coder }, [])
             .Key { slot } => b.put(.Key { slot }, [])
             .Stop { slot } => b.put(.Stop { slot }, [])
             .Decode { seat, source, fresh, codec, key, time_us, show_at, object, .. } => {
@@ -107,8 +141,8 @@ priv fn Bridge.put(mut b: Bridge, a: Act, data: [u8]) {
     b.out.push_bytes(data)
 }
 
-pub fn Bridge.up(mut b: Bridge, lane: media.wire.Lane) {
-    b.engine.up(lane)
+pub fn Bridge.up(mut b: Bridge, lane: media.wire.Lane, now_us: i64) {
+    b.engine.up(lane, now_us)
     b.collect()
 }
 
@@ -144,7 +178,7 @@ pub fn Bridge.play(mut b: Bridge, mut out: [f32], now_us: i64) needs { opus.Nati
     if out.len() == 2 * dsp.BLOCK { b.engine.play(mut out, now_us) }
 }
 
-pub fn Bridge.wants_picture(b: Bridge, slot: media.wire.Slot, now_us: i64) -> bool { b.engine.wants_picture(slot, now_us) }
+pub fn Bridge.wants_picture(mut b: Bridge, slot: media.wire.Slot, now_us: i64) -> bool { b.engine.wants_picture(slot, now_us) }
 
 pub fn Bridge.picture(mut b: Bridge, slot: media.wire.Slot, codec: media.wire.Codec, key: bool, taken_us: i64, data: [u8], now_us: i64) {
     b.engine.picture(slot, codec, key, taken_us, data, now_us)
@@ -157,6 +191,12 @@ pub fn Bridge.broke(mut b: Bridge, seat: u16, source: media.wire.Source, now_us:
 }
 
 pub fn Bridge.on_time(mut b: Bridge, now_us: i64) {
+    if b.busy && !b.engine.chimes() { b.put(.Quiet, []) }
+    b.busy = b.engine.chimes()
+    if b.gauges && now_us >= b.gauged + GAUGE_US {
+        b.gauged = now_us
+        b.put(.Gauge { gauge: b.engine.gauge(), records: b.engine.records(), taped_ms: b.engine.recorded_ms(), plays: b.busy }, [])
+    }
     if now_us < b.engine.next_deadline() { return }
     b.engine.on_time(now_us)
     b.collect()
@@ -178,7 +218,12 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         .Set { muted, deafened } => b.engine.set(muted, deafened)
         .Volume { user, gain } => b.engine.volume(model.Id<model.User> { n: user }, gain)
         .LiveVolume { user, gain } => b.engine.live_volume(model.Id<model.User> { n: user }, gain)
+        .Volumes { voices, lives } => b.engine.volumes(gains(voices), gains(lives))
         .Tune { settings } => b.engine.tune(settings)
+        .Look { settings } => b.engine.look(settings)
+        .Gear { gear } => b.engine.gear(move gear)
+        .CannotCode { coder } => b.engine.cannot_code(coder)
+        .CannotShow { codec } => b.engine.cannot_show(codec)
         .Talk { down } => b.engine.talk(down, now_us)
         .Place { places } => b.engine.place([(p.seat, p.x) for p in places])
         .Share { source, width, height, fps, sound } => {
@@ -187,7 +232,13 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         }
         .Show { seat, source, size } => b.engine.show(seat, source, size)
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
+        .Renew { ticket } => b.engine.renew(ticket, now_us)
         .RetryFilter => b.engine.retry_filter()
+        .Chime { cue, percent } => b.engine.chime(call.cue_at(cue, percent))
+        .Gauge { on } => b.gauges = on
+        .Record { on } => b.engine.record(on)
+        .Replay { clean } => b.engine.replay(clean)
+        .ForgetTape => b.engine.forget_tape()
         .Leave => b.engine.leave()
     }
     b.collect()
@@ -203,5 +254,5 @@ pub fn Bridge.state(b: Bridge) -> str {
         }
     }
     let people: Vec<media.wire.Person> = [p.clone() for p in b.engine.people()]
-    std.json.encode(State { seat: b.engine.seat(), rights: b.engine.rights(), people, mic_level: b.engine.mic_level(), speaks: b.engine.speaks(), cleaning: b.engine.cleaning(), bits: b.engine.bits(), hearing })
+    std.json.encode(State { seat: b.engine.seat(), rights: b.engine.rights(), people, mic_level: b.engine.mic_level(), speaks: b.engine.speaks(), cleaning: b.engine.cleaning(), coded: b.engine.coded(), bits: b.engine.bits(), hearing })
 }

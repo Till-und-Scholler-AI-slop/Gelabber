@@ -81,6 +81,7 @@ pub struct World {
     priv pairs: Map<(model.Id<model.User>, model.Id<model.User>), model.Id<model.Room>>
     /// The connection whose command runs.
     conn: u64
+    seats: Seats
     /// Goes up whenever somebody may have won or lost a right. Who keeps something open that a
     /// right allowed, such as a seat in a call, then asks again.
     laws: u64
@@ -124,7 +125,7 @@ pub fn World.open(move settings: Settings) -> World needs { sql.Db, std.sys.Rand
         settings, people: Map.new(), servers: Map.new(), rooms: Map.new()
         bonds: Bonds.new(), circles: Map.new(), pairs: Map.new(), conn: 0
         laws: 0, rules: Map.new(), stale: [], setup: Map.new(), proxy_silent: false, legal: Map.new()
-        meters: Meters.new(), notes: []
+        meters: Meters.new(), notes: [], seats: Seats {}
         sessions: [], texts: Tail.new(8192), out: [], told: [], done: .None, again: false
         limits: Limits { salt: secret() }, mailing: Set.new(), mail_at: 0, mail_broke_ms: .None, backup_broke_ms: .None
         last_id: 0, kept_id: 0, touched: false
@@ -162,13 +163,14 @@ pub fn World.has_fetched(w: World) -> bool { w.done is .Some(.Told(_)) }
 
 /// Runs a command, a request or a clean-up as one: in the database, in memory and in what others
 /// hear, all of it happens or nothing.
-pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> T from { work } fails E) -> T needs { sql.Db, std.sys.Clock } fails { sql.Error, E } {
     let kept = false
     w.done = done.clone()
     w.again = done.is_some()
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
+        if w.touched { w.review_seats(now_ms()) }
         if w.last_id != w.kept_id { store.keep_last_id(w.last_id)? }
         got
     }?
@@ -179,6 +181,7 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     w.kept_id = w.last_id
     // First what there is, then what happened in it.
     sync(mut w)
+    settle_seats(mut w, now_ms())
     deliver(mut w)
     out
 }
@@ -187,6 +190,7 @@ priv fn forget(mut w: World) needs { sql.Db } {
     w.done = .None
     w.again = false
     w.told.clear()
+    w.seats.changes.clear()
     w.stale.clear()
     if !w.touched { return }
     let loaded: Option<()> = try load(mut w)

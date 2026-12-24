@@ -1,0 +1,74 @@
+namespace call
+
+priv const HERE: Coder = Coder { codec: .H264, hardware: true }
+priv fn looked_at(o: media.wire.Offer, fps: u32) -> Option<Sharing> { .Some(Sharing { offer: o, fps, large: true }) }
+priv fn bits(plan: Vec<(media.wire.Slot, Coding)>) -> u64 {
+    let sum: u64 = 0
+    for p in plan { sum += p.1.bits.to_u64() }
+    sum
+}
+priv const FULL: media.wire.Offer = media.wire.Offer { width: 1920, height: 1080 }
+priv const HD: media.wire.Offer = media.wire.Offer { width: 1280, height: 720 }
+
+test "VOX-169 economy mode sends 480 rows, 15 pictures a second and 2.5 Mbit/s for all together" {
+    let t = Thrift { economy: true }
+    for p in divide(50_000_000, looked_at(HD, 30), looked_at(FULL, 60), t, HERE, []) { assert p.1.height == 480 && p.1.width >= 852 && p.1.width <= 854 && p.1.fps == 15 }
+    let huge = media.wire.Offer { width: 3440, height: 1440 }
+    assert bits(divide(50_000_000, looked_at(HD, 30), looked_at(huge, 60), t, HERE, [])) <= 2_500_000
+    assert bits(divide(50_000_000, looked_at(HD, 30), .None, Thrift { economy: true, upload: .Some(500_000) }, HERE, [])) <= 500_000
+}
+
+test "VOX-170 a limit for the upload is shared between camera and Live by pixels and pictures" {
+    let plan = divide(50_000_000, looked_at(HD, 30), looked_at(FULL, 30), Thrift { upload: .Some(4_000_000) }, HERE, [])
+    assert plan.len() == 2 && bits(plan) <= 4_000_000 && bits(plan) > 3_990_000
+    let ratio = plan[1].1.bits.to_f64() / plan[0].1.bits.to_f64()
+    assert (ratio - 2.25).abs() < 0.01
+    assert worth_of(looked_at(HD, 30), looked_at(FULL, 30), Thrift { upload: .Some(4_000_000) }) == 4_000_000
+}
+
+test "VOX-171 without a limit pictures begin at 5 Mbit/s, and may use a tenth of a bit for each pixel" {
+    assert worth_of(looked_at(FULL, 30), .None, Thrift {}) == 6_220_800
+    assert worth_of(looked_at(FULL, 30), looked_at(FULL, 30), Thrift {}) == 12_441_600
+    let four = media.wire.Offer { width: 3840, height: 2160 }
+    let plan = divide(80_000_000, .None, looked_at(four, 120), Thrift {}, HERE, [])
+    assert plan[0].1.fps == 60 && plan[0].1.bits == 49_766_400
+}
+
+test "VOX-171 a camera that nobody looked at for a while still begins at once with all it is worth" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        assert e.bits() == 5_000_000
+        e.share(.Camera, .Some(HD), 30)
+        for t in 1i64..=200 { e.on_time(t * 50_000) }
+        let _ = e.take()
+        e.receive(.Main, say(.Send { source: .Camera, small: false, large: true }, 1), 10_000_000)?
+        assert e.take().any { d => d is .Code { coding, .. } && coding.bits == 2_764_800 }
+    }
+}
+
+test "a line that carries less costs rows, and with sharp text pictures; it comes back only with room to spare" {
+    let few = divide(1_000_000, .None, looked_at(FULL, 30), Thrift {}, HERE, [])
+    assert few[0].1.height == 720 && few[0].1.fps == 30
+    let sharp = divide(1_000_000, .None, looked_at(FULL, 30), Thrift { sharp: true }, HERE, [])
+    assert sharp[0].1.height == 1080 && sharp[0].1.fps == 15
+    assert divide(1_900_000, .None, looked_at(FULL, 30), Thrift {}, HERE, few)[0].1.height == 720
+    assert divide(2_500_000, .None, looked_at(FULL, 30), Thrift {}, HERE, few)[0].1.height == 1080
+    // So little that the small picture of the Live goes instead, unless text has to stay sharp.
+    assert divide(300_000, .None, looked_at(FULL, 30), Thrift {}, HERE, [])[0].0 == .LiveSmall
+    assert divide(300_000, .None, looked_at(FULL, 30), Thrift { sharp: true }, HERE, [])[0].0 == .Live
+}
+
+test "no more pictures are coded than wanted, and a camera that trembles loses none" {
+    for (every, fps, least, most) in [(33_333i64, 30u32, 299u64, 301u64), (16_667, 30, 295, 302), (33_333, 15, 148, 152)] {
+        let l = Layer { slot: .Camera, coding: .Some(Coding { width: 640, height: 360, fps, bits: 500_000, coder: HERE }) }
+        let taken: u64 = 0
+        let n: i64 = 0
+        while n * every < 10_000_000 {
+            let shaken = n * every + (n * 7_919 % 9_000)
+            if l.takes(shaken) { taken += 1 }
+            n += 1
+        }
+        assert taken >= least && taken <= most
+    }
+}

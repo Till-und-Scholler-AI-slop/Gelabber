@@ -84,18 +84,24 @@ fn group(c: app.base.Core, id: model.Id<model.Server>, kind: model.RoomKind, own
     b.leave()
     b.enter(view.Node { kind: .List, look: "room-list", key: if voice { 4 } else { 3 } })
     for r in rooms {
-        let on = b.on(.Press, if voice { Msg.Voice } else { Msg.Room(r.id) })
+        let on = b.on(.Press, Msg.Room(r.id))
         let here = c.room == .Some(r.id)
         let badge = c.badge(r)
         b.enter(view.Node { kind: .Item, look: "room-item", key: view.mix(r.id.n.to_u64(), 1) | 1 })
         let quiet = c.rule(r).muted_ms > 0
-        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else if badge.dot || badge.count > 0 { "room-new" } else if quiet { "room-muted" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, r.name, badge), on: [on, b.opens(.Context, menu_key(r.id.n))] })
+        let on: Vec<view.On> = [on]
+        if voice {
+            on.push(b.on(.Twice, Msg.Call(.Join(r.id))))
+            on.push(b.opens(.Context, app.calls.menu_of(r)))
+        } else { on.push(b.opens(.Context, menu_key(r.id.n))) }
+        b.enter(view.Node { kind: .Button, look: if here { "room-here" } else if badge.dot || badge.count > 0 { "room-new" } else if quiet { "room-muted" } else { "room" }, flags: if here { view.SELECTED } else { 0 }, label: if voice { app.calls.row_label(c, r) } else { named(c, r.name, badge) }, on })
         kit.dot(mut b, badge.dot)
         kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
         b.words(.Para, "room-name", r.name)
         if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
+        if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
         b.leave()
-        place_menu(c, .Room(r.id), r.name, menu_key(r.id.n), mut b)
+        if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_below(c, r, mut b) } } else { place_menu(c, .Room(r.id), r.name, menu_key(r.id.n), mut b) }
         b.leave()
     }
     b.leave()

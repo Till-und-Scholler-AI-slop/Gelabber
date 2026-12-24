@@ -1,0 +1,272 @@
+/// The running calls as everybody sees them, and the one that this device is in.
+namespace app.base
+
+pub struct Calls {
+    running: Vec<model.Call> = []
+    /// Where the person wants to be, until the server has given them a seat there. A call that runs
+    /// goes on meanwhile.
+    going: Option<model.Id<model.Room>> = .None
+    here: Option<Here> = .None
+    /// What the person chose for their microphone. While they are deafened it is off anyway.
+    muted: bool = false
+    deafened: bool = false
+    pictures: Pictures = Pictures {}
+    /// The person may speak since a moment ago. Nobody hears them before they open the microphone.
+    held: bool = false
+    /// The key of push-to-talk is down.
+    talks: bool = false
+    /// What the host uses. It changes only through `app.calls`, which tells the host.
+    setup: CallSetup = CallSetup {}
+    sounds: CallSounds = CallSounds {}
+    devices: CallDevices = CallDevices {}
+    /// The levels, while the person looks at them.
+    trial: Option<CallGauge> = .None
+    /// The person tests their microphone, and nobody else shall hear that.
+    tested: bool = false
+}
+
+/// Which sounds of the program are heard in a call.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CallSounds {
+    on: bool = true
+    /// Percent, times the volume of all voices up to 100.
+    percent: u32 = 35
+    /// Who comes and goes, the person themselves too.
+    presence: bool = true
+    /// The own microphone, sound and camera.
+    controls: bool = true
+    /// The microphones of others.
+    others: bool = true
+    lives: bool = true
+    viewers: bool = true
+    /// The key of push-to-talk.
+    keys: bool = true
+}
+
+pub fn CallSounds.has(s: CallSounds, cue: model.Voice.Cue) -> bool {
+    s.on && match cue {
+        .Joined | .OtherJoined | .Left | .OtherLeft => s.presence
+        .Muted | .Unmuted | .Deafened | .Undeafened | .CameraOn | .CameraOff => s.controls
+        .OtherMuted | .OtherUnmuted => s.others
+        .LiveOn | .LiveOff => s.lives
+        .ViewerCame | .ViewerWent => s.viewers
+        .KeyDown | .KeyUp => s.keys
+        .Message => true
+    }
+}
+
+/// Whether somebody who hears nothing hears it anyway: what they do themselves.
+fn is_own(cue: model.Voice.Cue) -> bool {
+    match cue {
+        .Muted | .Unmuted | .Deafened | .Undeafened | .CameraOn | .CameraOff | .LiveOn | .LiveOff | .KeyDown | .KeyUp | .Message => true
+        _ => false
+    }
+}
+
+/// Plays a sound of the program, unless the person does not want it. It cuts the one before.
+pub fn Core.ring(mut c: Core, cue: model.Voice.Cue) { if c.calls.sounds.has(cue) && (!c.calls.deafened || is_own(cue)) { c.ring_anyway(cue) } }
+
+/// The same for whoever pressed "play" in the settings.
+pub fn Core.ring_anyway(mut c: Core, cue: model.Voice.Cue) {
+    let percent = c.calls.sounds.percent * std.num.min(c.calls.setup.settings.voices, 100) / 100
+    if percent > 0 { c.fx.push(.Call(.Chime { cue, percent })) }
+}
+
+/// What the person's own microphone does.
+@derive(Eq, Show)
+pub enum OwnMic {
+    Open
+    /// It opens while a key is held.
+    Key
+    Off
+    /// They may speak now, and nobody has asked them yet whether they want to.
+    Held
+    /// They are testing it, so nobody hears them.
+    Tested
+    /// They must not speak here.
+    Locked { why: model.Refusal }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Reach { Opening, In, Broken }
+
+/// The call this device is in.
+pub struct Here {
+    seat: model.Seat
+    rights: model.Call.Rights
+    reach: Reach = .Opening
+    /// Our number among the seats of the call, 0 until we are in.
+    number: u16 = 0
+    /// Everybody else, with what they show.
+    people: Vec<media.wire.Person> = []
+    /// Our own microphone hears somebody speak.
+    loud: bool = false
+    /// Why there is no microphone, or no sound at all.
+    fault: Option<CallFault> = .None
+    deaf: Option<CallFault> = .None
+    /// The microphone is open and gives nothing.
+    unheard: bool = false
+    /// The browser waits for somebody to press something before it lets a sound out.
+    blocked: bool = false
+    cleaning: CallCleaning = CallCleaning {}
+    coded: CallCoded = CallCoded {}
+}
+
+pub fn Calls.at(c: Calls, room: model.Id<model.Room>) -> Option<model.Call> {
+    for x in c.running { if x.room == room { return .Some(x.clone()) } }
+    .None
+}
+
+/// The room of our call, from the press on "Beitreten" on.
+pub fn Calls.place(c: Calls) -> Option<model.Id<model.Room>> {
+    if c.going is .Some(r) { return .Some(r) }
+    if c.here is .Some(h) { .Some(h.seat.room) } else { .None }
+}
+
+/// Whether nobody hears us because we want it so.
+pub fn Calls.silent(c: Calls) -> bool { c.muted || c.deafened }
+
+pub fn Core.own_mic(c: Core) -> OwnMic {
+    let by_key = c.calls.setup.settings.by_key
+    if c.calls.here is .Some(h) {
+        if !h.rights.speak {
+            let judged: Result<(), model.Refusal> = match (try c.access(h.seat.room)) { .Ok(a) => try a.check_speaks(c.now_ms), .Err(why) => .Err(why) }
+            return .Locked { why: judged.err() ?? .Forbidden }
+        }
+        if !h.rights.open_mic { by_key = true }
+    }
+    if c.calls.tested { return .Tested }
+    if c.calls.silent() { return .Off }
+    if c.calls.held { return .Held }
+    if by_key { .Key } else { .Open }
+}
+
+/// Whether nobody hears us, for whatever reason. A key that is up does not count.
+pub fn Core.is_quiet(c: Core) -> bool { !(c.own_mic() is .Open | .Key) }
+
+/// Where a person sits, on whatever device.
+pub fn Calls.sitting(c: Calls, user: model.Id<model.User>) -> Vec<model.Call.Sitter> {
+    let out: Vec<model.Call.Sitter> = []
+    for x in c.running { for s in x.sitters { if s.seat.user == user { out.push(s.clone()) } } }
+    out
+}
+
+fn Calls.apply(mut c: Calls, e: model.Call.Event) {
+    match e {
+        .Now(call) => c.put(call)
+        .Sits(s) => {
+            let .Some(call) = c.at(s.seat.room) else { return }
+            call.sitters = [x.clone() for x in call.sitters if x.seat.id != s.seat.id]
+            call.sitters.push(s.clone())
+            c.put(call)
+        }
+        .Rose { seat, .. } => {
+            let .Some(call) = c.at(seat.room) else { return }
+            call.sitters = [x.clone() for x in call.sitters if x.seat.id != seat.id]
+            c.put(call)
+        }
+        // `pkg app.calls` follows with this device.
+        .Go { .. } => {}
+    }
+}
+
+fn Calls.put(mut c: Calls, call: model.Call) {
+    c.running.retain { x => x.room != call.room }
+    if !call.sitters.is_empty() { c.running.push(call.clone()) }
+}
+
+/// Takes the news of the call engine about the people.
+fn Calls.hear(mut c: Calls, t: CallTold) {
+    if t is .Devices { devices } { c.devices = devices.clone() }
+    if t is .Gauge { gauge } && c.trial.is_some() { c.trial = .Some(gauge) }
+    c.pictures.hear(t)
+    let .Some(h) = std.mem.replace(mut c.here, .None) else { return }
+    match t {
+        .Joined { seat } => {
+            h.reach = .In
+            h.number = seat
+        }
+        .Changed { person } => {
+            h.people.retain { p => p.seat != person.seat }
+            h.people.push(person.clone())
+        }
+        .Gone { seat } => h.people.retain { p => p.seat != seat }
+        .Speaks { seat, on } => {
+            if seat == h.number { h.loud = on }
+            for p in mut h.people { if p.seat == seat { p.speaks = on } }
+        }
+        .Rights { rights } => {
+            if rights.speak && !h.rights.speak { c.held = true }
+            h.rights = rights
+        }
+        .Cleaning { cleaning } => h.cleaning = cleaning
+        .Broken => {
+            h.reach = .Broken
+            h.loud = false
+            for p in mut h.people { p.speaks = false }
+        }
+        .Trouble { what, how, .. } => {
+            if what is .Microphone { h.fault = .Some(how) }
+            if what is .Sound { h.deaf = .Some(how) }
+        }
+        .Works { what } => {
+            if what is .Microphone { h.fault = .None }
+            if what is .Sound { h.deaf = .None }
+        }
+        .Unheard { on } => h.unheard = on
+        .Blocked { on } => h.blocked = on
+        .Coded { coded } => h.coded = coded
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Live { .. } | .Cameras { .. } | .Seen { .. } => {}
+    }
+    c.here = .Some(move h)
+}
+
+/// One person in a call, whatever number of devices they sit there with.
+@derive(Eq, Show)
+pub struct Present {
+    user: model.Id<model.User>
+    /// Muted and deafened only when every device is, camera and Live when one is.
+    state: model.Call.State
+    /// Only our own call tells who speaks.
+    speaks: bool = false
+}
+
+/// The people of a call by name, for lists. We are there from the press on "Beitreten" on.
+pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
+    let sitters: Vec<model.Call.Sitter> = if c.calls.at(room) is .Some(call) { call.sitters.clone() } else { [] }
+    if c.calls.place() == .Some(room) {
+        let mine = model.Seat { id: model.Id<model.Seat> { n: 0 }, room, user: c.me }
+        if c.calls.here is .Some(h) && h.seat.room == room { mine = h.seat.clone() }
+        let state = model.Call.State {}
+        for s in sitters { if s.seat.id == mine.id { state = s.state } }
+        sitters.retain { s => s.seat.id != mine.id }
+        state.muted = c.is_quiet()
+        state.deafened = c.calls.deafened
+        sitters.push(model.Call.Sitter { seat: mine, state })
+    } else if c.calls.here is .Some(h) {
+        // On the way to another room this seat is given up already.
+        sitters.retain { s => s.seat.id != h.seat.id }
+    }
+    let out: Vec<Present> = []
+    for s in sitters {
+        let known = false
+        for p in mut out {
+            if p.user != s.seat.user { continue }
+            known = true
+            p.state = model.Call.State {
+                muted: p.state.muted && s.state.muted, deafened: p.state.deafened && s.state.deafened
+                camera: p.state.camera || s.state.camera, live: p.state.live || s.state.live
+            }
+        }
+        if !known { out.push(Present { user: s.seat.user, state: s.state }) }
+    }
+    if c.calls.here is .Some(h) && h.seat.room == room {
+        for p in mut out { p.speaks = p.user == c.me && h.loud || h.people.any { x => x.user == p.user && x.speaks } }
+    }
+    let names: Vec<(str, Present)> = [(std.text.lower(c.person(p.user)), p.clone()) for p in out]
+    names.sort_by { a, b => a.0.cmp(b.0).then(a.1.user.n.cmp(b.1.user.n)) }
+    [p.1.clone() for p in names]
+}
+
+/// Whether a person sits in a call of a room.
+pub fn Core.is_in(c: Core, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool { c.present(room).any { p => p.user == user } }

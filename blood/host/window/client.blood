@@ -56,6 +56,10 @@ pub struct Client {
     pub orders: Vec<host.net.Order> = []
     pub line: Vec<host.net.LineOrder> = []
     pub tasks: Vec<Task> = []
+    /// For the thread that holds the call.
+    pub call: Vec<host.call.Order> = []
+    /// Counts the calls. News of an older one is dropped.
+    called: u64 = 0
     /// Loaded files lie here, and only this person can read them.
     loaded: str
     /// Counts the live connections. News of an older one is dropped.
@@ -143,6 +147,9 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
     }
 }
 
+/// News from the thread of the call.
+pub fn Client.hear_call(mut c: Client, move n: host.call.News, now: i64) { if n.turn == c.called { c.app.input(now, .Call(n.what.clone())) } }
+
 /// Carries out what the client asked for, until it asks for nothing more.
 pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) needs { host.desk.TextHost } {
     while true {
@@ -207,6 +214,11 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
             c.tasks.push(.Keep)
         }
         .Title { text } => c.title = move text
+        .Call(o) => {
+            // Everything else belongs to the call that runs, and its news has to go on arriving.
+            if o is .Join { .. } | .Leave { c.called += 1 }
+            c.call.push(host.call.Order.Do { turn: c.called, what: move o })
+        }
         // A newer program is on the server's page.
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))

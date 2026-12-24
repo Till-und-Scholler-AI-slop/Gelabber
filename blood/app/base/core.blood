@@ -31,6 +31,8 @@ pub enum News {
     Http { tag: str, status: i64, body: str }
     Timer { tag: str }
     Progress { tag: str, sent: i64 }
+    /// Applied to `Core.calls` already.
+    Call(CallTold)
     /// The window came to the front or left it; `Core.front` has it already.
     Front
     Desk(DeskNews)
@@ -131,6 +133,7 @@ pub struct Core {
     /// The newest message of each conversation, where it is known.
     last: Map<model.Id<model.Room>, model.Message> = Map.new()
     later: Later = Later {}
+    calls: Calls = Calls {}
     /// While a manager looks at a server as the holder of a role.
     viewed_as: Option<ViewedAs> = .None
     /// How many messages wait for the moderators of a server, where this person is one.
@@ -163,6 +166,7 @@ pub struct Core {
     /// As in `Begin`, and whether this is a browser.
     system: str = "linux"
     browser: bool = false
+    screens: bool = true
     dropper: bool = false
     toasts: Vec<Toast> = []
     stored: Vec<str> = []
@@ -173,7 +177,7 @@ pub struct Core {
 }
 
 pub fn Core.new(b: Begin) -> Core {
-    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper }
+    let c = Core { link: Link.new(b.seed.to_u64()), now_ms: b.now_ms, zone_min: b.zone_min, system_dark: b.dark, system_strong: b.strong, system_still: b.still, width: b.width, coarse: b.coarse, saved: b.saved.clone(), system: b.system.clone(), browser: b.browser, dropper: b.dropper, screens: b.screens }
     c.shape = shape_of(b.width)
     let at = Address.of(b.path)
     c.place = at.place.clone()
@@ -342,6 +346,10 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         }
         .Network { up } => c.link.network(now, up, mut c.fx)
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
+        .Call(t) => {
+            c.calls.hear(t)
+            c.news.push(.Call(move t))
+        }
         .Newest { newest } => {
             c.newest = newest
             c.news.push(.Newest)
@@ -411,6 +419,7 @@ pub fn Core.forget(mut c: Core) {
     c.rooms = []
     c.realms = Map.new()
     c.histories = Map.new()
+    c.calls = Calls {}
     c.viewed_as = .None
     c.flags = Map.new()
     c.unread = Map.new()
@@ -447,6 +456,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.servers = s.servers.servers.clone()
     c.rooms = s.servers.rooms.clone()
     for t in c.talks { c.rooms.push(t.room.clone()) }
+    c.calls.running = s.calls.calls.clone()
     c.unread = Map.new()
     for u in s.notify.unread { c.note_unread(u) }
     c.notice = notice.Settings { choices: s.notify.choices.clone(), usual: s.notify.usual.clone(), prefs: s.notify.prefs }
@@ -496,6 +506,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Room(r)) => c.put_room(r)
         .Server(.RoomGone(id)) => {
             c.rooms.retain { r => r.id != id }
+            c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
             if c.room == .Some(id) {
                 c.room = .None
@@ -526,6 +537,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 c.histories.insert(room, move h)
             }
         }
+        .Call(x) => c.calls.apply(x)
         .Report(_) | .Notify(_) | .Look(_) => {}
         .Contact(x) => match x {
             .Notice(n) => c.contact.notice = n.clone()
