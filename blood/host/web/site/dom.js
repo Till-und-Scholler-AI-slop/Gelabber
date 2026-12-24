@@ -4,6 +4,7 @@
 import { hands } from './hands.js'
 
 import { calls } from './call.js'
+import { notices } from './notices.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -21,7 +22,7 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20
+  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, STAY = 21
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384
 
@@ -378,6 +379,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     // First where the conversation stands: a window that comes back scrolled up has read nothing.
     for (const [key, input] of [['newest', 'Newest'], ['front', 'Front']]) if (now[key] !== seen[key]) {
       seen[key] = now[key]
+      if (key === 'front') theNotices.front(now.front)
       queueMicrotask(() => tell({ [input]: { [key]: now[key] } }))
     }
   }
@@ -453,6 +455,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const wishes = () => Object.fromEntries(Object.entries(asks).map(([name, m]) => [name, m.matches]))
   const hang = () => { if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null } }
   const theCall = calls(tell)
+  const theNotices = notices(tell, percent => theCall.order({ 0: { Chime: { cue: 'Message', percent } } }))
   const effects = {
     Open() {
       hang()
@@ -545,6 +548,7 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { location.reload() },
     Call: theCall.order,
+    ...theNotices.orders,
     ...carry,
   }
 
@@ -584,6 +588,20 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
     if (e.target.type === 'file') { give(e.target, e.target.files); e.target.value = '' } else if (e.target._on >> SETTLE & 1) act(e.target, SETTLE, e.target.value)
   })
   root.addEventListener('dblclick', e => use(e.target, TWICE))
+  // Something that goes away by itself stays while the pointer or the focus is on it.
+  let stays = null
+  const stay = target => {
+    const on = target && wants(target, STAY)
+    if (on === stays) return
+    const was = stays
+    stays = on
+    if (was?.isConnected) act(was, STAY, '0')
+    if (on) act(on, STAY, '1')
+  }
+  root.addEventListener('pointerover', e => { if (e.pointerType !== 'touch') stay(e.target) })
+  root.addEventListener('pointerleave', () => stay(null))
+  root.addEventListener('focusin', e => stay(e.target))
+  root.addEventListener('focusout', e => { if (!e.relatedTarget) stay(null) })
   root.addEventListener('paste', e => { if (e.clipboardData.files.length && give(taker(), e.clipboardData.files)) e.preventDefault() })
   root.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); taker()?.setAttribute('data-drop', '') } })
   root.addEventListener('dragleave', e => { if (!e.relatedTarget) taker()?.removeAttribute('data-drop') })
@@ -739,13 +757,14 @@ export async function start(root, wasm, { carry = {}, begin = {} } = {}) {
   const [p, n] = put(JSON.stringify({
     // As far as a number goes in JSON.
     seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
-    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, ...begin,
+    now_ms: Date.now(), zone_min: -new Date().getTimezoneOffset(), width: wide(), ...wishes(), language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language, saved, path: here(), system, browser: true, dropper: 'EyeDropper' in window, screens: !!navigator.mediaDevices?.getDisplayMedia, may: theNotices.may(), ...begin,
   }))
   hands({ root, act, wants, context: (target, at) => context(target, at), opened: () => !!root.querySelector(LAYERS) })
   const handle = x.app_begin(p, n)
   if (!handle) throw Error('the client did not start')
   turn(() => 2)
   if (!navigator.onLine) tell({ Network: { up: false } })
+  theNotices.front(!document.hidden && document.hasFocus())
   return {
     tell, act, nodes, memory: x.memory,
     /** For modules with more exports than the client: read a text, or write one and paint. */
