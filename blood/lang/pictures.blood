@@ -16,6 +16,10 @@ pub const LIVE_END: lang.Text = lang.Text { de: "Live beenden", en: "End Live" }
 pub const END: lang.Text = lang.Text { de: "Beenden", en: "End" }
 pub const WATCHED: lang.Text = lang.Text { de: "Lives, denen du zuschaust", en: "Lives you are watching" }
 pub const LIVE_SWITCH: lang.Text = lang.Text { de: "Etwas anderes zeigen", en: "Show something else" }
+pub const CHOOSE: lang.Text = lang.Text { de: "Was möchtest du zeigen?", en: "What do you want to show?" }
+pub const SCREENS: lang.Text = lang.Text { de: "Bildschirme", en: "Screens" }
+pub const WINDOWS: lang.Text = lang.Text { de: "Fenster", en: "Windows" }
+pub const NOTHING: lang.Text = lang.Text { de: "Gerade gibt es nichts zu zeigen.", en: "There is nothing to show right now." }
 pub const LIVE_SOUND: lang.Text = lang.Text { de: "Ton mitsenden", en: "Send the sound" }
 pub const LIVE_SHARP: lang.Text = lang.Text { de: "Text scharf halten", en: "Keep text sharp" }
 pub const LIVE_MENU: lang.Text = lang.Text { de: "Dein Live", en: "Your Live" }
@@ -36,6 +40,7 @@ pub const FRONT: lang.Text = lang.Text { de: "Groß zeigen", en: "Show large" }
 pub const HIDE_CAMERA: lang.Text = lang.Text { de: "Kamera ausblenden", en: "Hide camera" }
 pub const SHOW_CAMERA: lang.Text = lang.Text { de: "Kamera einblenden", en: "Show camera" }
 pub const CAMERA_HIDDEN: lang.Text = lang.Text { de: "Kamera ausgeblendet", en: "camera hidden" }
+pub const CAMERA_IS_ON: lang.Text = lang.Text { de: "Kamera an", en: "camera on" }
 pub const HIDE_OWN: lang.Text = lang.Text { de: "Eigenes Bild ausblenden", en: "Hide own picture" }
 pub const STILL_SENDS: lang.Text = lang.Text { de: "Deine Kamera ist an", en: "Your camera is on" }
 pub const ONLY_PICTURES: lang.Text = lang.Text { de: "Nur Personen mit Bild", en: "Only people with a picture" }
@@ -51,6 +56,8 @@ pub const RELOAD: lang.Text = lang.Text { de: "Neu laden", en: "Load again" }
 pub fn live_of(l: model.Language, name: str) -> str { match l { .German => "Live von $name", .English => "Live of $name" } }
 pub fn camera_of(l: model.Language, name: str) -> str { match l { .German => "Kamera von $name", .English => "Camera of $name" } }
 pub fn more_of(l: model.Language, name: str) -> str { match l { .German => "Mehr: $name", .English => "More: $name" } }
+
+pub fn screen(l: model.Language, n: u64) -> str { match l { .German => "Bildschirm $n", .English => "Screen $n" } }
 
 /// How many people without a picture the stage leaves out.
 pub fn left_out(l: model.Language, n: u64) -> str {

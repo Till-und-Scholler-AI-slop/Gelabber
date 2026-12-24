@@ -52,7 +52,7 @@ fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.ra
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
-    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Feed | .Slider | .Progress | .Grip || s.scroll || s.shadow > 0 || !(s.pin is .No)
+    button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Feed | .Slider | .Progress | .Grip || s.scroll || s.shadow > 0 || !(s.pin is .No)
         || n.kind.is_layer() || n.id == d.seen || d.hides(n)
 }
 
@@ -299,6 +299,7 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     let g = place_at(mut v, n.id.to_u64(), up.x + r.x, up.y + r.y, if lifted { v.style(ui.Style { overlay: true, blocks_input: false }) } else { v.style(ui.Style {}) })
     if n.kind is .Icon { d.icon(n, c, r, mut v) }
     else if n.kind is .Image { d.image(n, s, r, mut v) }
+    else if n.kind is .Stream { d.stream(n, s, r, mut v) }
     else if button_like(n) { d.button(n, s, c, r, mut v) }
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }
