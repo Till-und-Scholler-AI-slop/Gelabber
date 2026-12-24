@@ -176,6 +176,42 @@ pub fn Sample.miss(mut s: Sample) {
     for r in [s.plans, garden] { s.fake.read(r, model.Id<model.Message> { n: 1 }) }
 }
 
+/// Four servers: Sofa, Chor, Garten, Werkstatt.
+fn Sample.street(mut s: Sample) {
+    for x in mut s.fake.servers { if x.id != s.sofa { x.name = "Chor" } }
+    for name in ["Garten", "Werkstatt"] { let _ = s.fake.add_server(name, [s.mira, s.rafi]) }
+}
+
+/// Two of the four stand in an open folder, the other two in a closed one with something new.
+fn Sample.sort(mut s: Sample) {
+    s.street()
+    let ids = [x.id for x in s.fake.servers]
+    s.fake.rail = model.Rail {}.fitted(ids).grouped("Vereine", [ids[1], ids[2]]).relabelled(1, "Vereine", 4)
+}
+
+/// Events: one that runs, one later with several people.
+fn Sample.plan(mut s: Sample) {
+    let _ = s.fake.add_plan(s.till, s.kitchen, model.Plan.Text { title: "Gemeinsam kochen", about: "Linsensuppe. Alle kochen mit, jede und jeder in der eigenen Küche.", start_ms: NOW - 20 * MINUTE })
+    let id = s.fake.add_plan(s.mira, s.lounge, model.Plan.Text { title: "Lesekreis", about: "Wir sprechen über Kapitel 3 und 4.", start_ms: NOW + 1540 * MINUTE, end_ms: .Some(NOW + 1660 * MINUTE) })
+    for who in [s.till, s.rafi] { s.fake.goes(id, who, true) }
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    s.fake.sit(s.till, s.kitchen, model.Call.State {})
+}
+
+/// A template link of the first server, with the code `temp23456789`.
+fn Sample.share_layout(mut s: Sample) {
+    let layout = model.Layout {
+        base: model.Flags.usual(), roles: [model.Layout.Role { name: "Trainer", colour: 4 }, model.Layout.Role { name: "Mitglied" }]
+        rooms: [
+            model.Layout.Room { kind: .Text, name: "ankündigungen" }
+            model.Layout.Room { kind: .Category, name: "Training" }
+            model.Layout.Room { kind: .Text, name: "termine", parent: .Some(1) }
+            model.Layout.Room { kind: .Voice, name: "Halle", parent: .Some(1), seen_by: .Some([0]) }
+        ]
+    }
+    s.fake.templates.push((model.Template { code: "temp23456789", server: s.sofa, made_ms: NOW, synced_ms: NOW }, model.Template.Card { code: "temp23456789", name: "Turnverein", about: "Kanäle für einen Verein mit Training und Terminen.", layout }))
+}
+
 /// Gives Rafi friends, a request of each kind, conversations and a group.
 pub fn Sample.befriend(mut s: Sample) {
     let f = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))

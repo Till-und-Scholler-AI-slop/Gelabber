@@ -1,0 +1,78 @@
+/// Events that people plan in a voice channel.
+namespace model
+
+pub const PLAN_TITLE_MOST: u64 = 100
+pub const PLAN_TEXT_MOST: u64 = 1000
+/// How far ahead one may begin, and how long it may last.
+pub const PLAN_AHEAD_MS: i64 = 366 * 86_400_000
+pub const PLAN_LONG_MS: i64 = 14 * 86_400_000
+/// How long one without an end lasts.
+pub const PLAN_USUAL_MS: i64 = 2 * 3_600_000
+/// Those that are not over, on one server.
+pub const PLANS_MOST: i64 = 100
+/// How far ahead the overview looks for somebody who neither made them nor may change them.
+pub const PLANS_SHOWN_MS: i64 = 30 * 86_400_000
+
+/// What a person writes about an event.
+@derive(Eq, Show, std.Json)
+pub struct Plan.Text { title: str, about: str = "", start_ms: i64, end_ms: Option<i64> = .None }
+
+@derive(Eq, Show, std.Json)
+pub struct Plan {
+    id: Id<Plan>
+    server: Id<Server>
+    room: Id<Room>
+    /// None once their account is gone.
+    maker: Option<Id<User>>
+    text: Plan.Text
+    /// In the order in which they said so.
+    going: Vec<Id<User>> = []
+}
+
+pub fn Plan.Text.over_ms(t: Plan.Text) -> i64 { t.end_ms ?? t.start_ms + PLAN_USUAL_MS }
+pub fn Plan.is_over(p: Plan, now_ms: i64) -> bool { p.text.over_ms() <= now_ms }
+pub fn Plan.is_running(p: Plan, now_ms: i64) -> bool { p.text.start_ms <= now_ms && !p.is_over(now_ms) }
+
+/// The text with clean words. `old_ms` is when it began to be planned for: an event that is running keeps
+/// its start.
+pub fn Plan.Text.clean(t: Plan.Text, now_ms: i64, old_ms: Option<i64>) -> Plan.Text fails { Refusal } {
+    check_line(.Name, t.title, PLAN_TITLE_MOST)?
+    let about = clean_text(t.about, PLAN_TEXT_MOST)?
+    if old_ms != .Some(t.start_ms) {
+        if t.start_ms <= now_ms { fail .Bad { field: .Hours, why: .Wrong } }
+        if t.start_ms > now_ms + PLAN_AHEAD_MS { fail .Bad { field: .Hours, why: .Long } }
+    }
+    if t.end_ms is .Some(end) {
+        if end <= t.start_ms || end <= now_ms { fail .Bad { field: .End, why: .Wrong } }
+        if end - t.start_ms > PLAN_LONG_MS { fail .Bad { field: .End, why: .Long } }
+    }
+    Plan.Text { title: t.title.trim().clone(), about, start_ms: t.start_ms, end_ms: t.end_ms }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Plan.Command {
+    Make { key: str, room: Id<Room>, text: Plan.Text }
+    Change { id: Id<Plan>, text: Plan.Text }
+    Cancel { id: Id<Plan> }
+    Go { id: Id<Plan>, on: bool }
+    /// Those of a server that are not over, the next one first.
+    List { server: Id<Server> }
+}
+
+@derive(Eq, Show, std.Json)
+pub enum Plan.Reply { Made(Id<Plan>), List(Vec<Plan>) }
+
+/// Why somebody who is going hears of it.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Plan.News { Begins, Moved, Cancelled }
+
+@derive(Eq, Show, std.Json)
+pub enum Plan.Event {
+    /// New or changed, for everybody who sees the channel.
+    Put(Plan)
+    Going { id: Id<Plan>, user: Id<User>, on: bool }
+    /// Cancelled.
+    Gone(Id<Plan>)
+    /// For one person who is going. `at_ms` is when it happened.
+    Told { plan: Plan, news: Plan.News, at_ms: i64 }
+}

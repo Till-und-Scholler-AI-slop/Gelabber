@@ -14,7 +14,7 @@ def owner(path):
     while path and path not in names: path = os.path.dirname(path)
     return names.get(path)
 run = subprocess.run(["blood", "map", "--deps", "--json", "--limit", "1000000"], stdout=subprocess.PIPE, text=True)
-if run.returncode: sys.exit(run.returncode)
+if run.returncode: sys.exit("blood map fails, and `blood check` says why: " + run.stdout[-3000:])
 graph, bad = {}, []
 for edge in json.loads(run.stdout)["deps"]:
     a, b = owner(edge["from"]), owner(edge["to"])

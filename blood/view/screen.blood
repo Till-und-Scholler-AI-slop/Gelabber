@@ -309,7 +309,7 @@ pub fn Screen.does<Msg: std.Storable + std.Clone + Typed>(s: Screen<Msg>, id: u3
     if id.to_u64() >= s.on.len() { return out }
     for o in s.on[id.to_u64()] {
         if o.event != event { continue }
-        out.push(match o.act { .Tell(m) => .Tell(m.clone().with_text(text)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key }, .Copy { text } => .Copy { text: text.clone() } })
+        out.push(match o.act { .Tell(m) => .Tell(m.clone().with_text(text)), .Open { key, keep, from } => .Open { key, keep, from }, .Shut { keep } => .Shut { keep }, .Filter { key } => .Filter { key }, .Flip { key } => .Flip { key }, .Copy { text } => .Copy { text: text.clone() }, .Share { href } => .Share { href: href.clone() } })
     }
     out
 }

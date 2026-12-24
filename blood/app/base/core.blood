@@ -74,12 +74,16 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// Somebody wants a link that invites people to this server.
+    Invite(model.Id<model.Server>)
     /// Somebody wants to go to another server with the desktop program.
     OtherServer
     /// The bar "Ungespeicherte Änderungen": store what is changed, or forget it. Every subject with a
     /// draft does it for its own.
     Store
     Discard
+    /// Somebody wants to write to the person of this name.
+    WriteTo { name: str }
     /// Somebody wants to see what this person wrote on the server.
     MessagesOf { server: model.Id<model.Server>, user: model.Id<model.User> }
     /// Somebody wants to report this to the operator, or with `flag` show it to the moderators.
@@ -118,8 +122,6 @@ pub enum Aim {
     After { room: model.Id<model.Room>, id: model.Id<model.Message> }
 }
 
-/// The setting of this device under which moving pictures wait for a press.
-pub const STILL: str = "files.still"
 pub struct Windows { open: Vec<model.Id<model.Room>> = [], announces: bool = false }
 
 pub struct Core {
@@ -171,6 +173,8 @@ pub struct Core {
     /// Only for somebody who runs this instance.
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
+    /// The same servers as they stand on the rail, with their folders.
+    rail: model.Rail = model.Rail {}
     rooms: Vec<model.Room> = []
     /// The installation has a search for moving pictures.
     gifs: bool = false
@@ -217,6 +221,8 @@ pub struct Core {
     /// Where the open conversation has to be shown. `app.messages` takes it when it has the rows.
     aim: Option<Aim> = .None
     taste: model.Message.Taste = model.Message.Taste {}
+    /// Messages of blocked people that the person opened. Leaving the conversation folds them again.
+    unfolded: Set<model.Id<model.Message>> = Set.new()
     /// The new messages of the open room began behind this one, when it was opened.
     line: Option<model.Id<model.Message>> = .None
 
@@ -389,6 +395,17 @@ pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model
     if c.social.nicks.get_view(id) is .Some(own) { return own.to_owned() }
     if server is .Some(s) && c.member(s, id) is .Some(m) && m.name is .Some(name) { return name.clone() }
     match c.people.get_view(id) { .Some(u) => u.name.clone(), .None => c.t(lang.SOMEBODY) }
+}
+
+/// Whether a message is hidden behind a line that counts the messages of blocked people. The two of a
+/// direct conversation cannot write to each other then, and what is there stays readable.
+pub fn Core.folds(c: Core, room: model.Id<model.Room>, author: model.Id<model.User>, id: model.Id<model.Message>) -> bool {
+    c.social.blocks(author) && !c.unfolded.contains(id) && !(c.room_at(room) is .Some(r) && r.kind is .Direct)
+}
+
+pub fn Core.unfold(mut c: Core, all: Vec<model.Id<model.Message>>) {
+    for id in all { let _ = c.unfolded.insert(id) }
+    c.rev += 1
 }
 
 /// Who wrote a message. A webhook can give itself a name for every one.
@@ -587,6 +604,7 @@ pub fn Core.forget(mut c: Core) {
     c.last = Map.new()
     c.later = Later {}
     c.servers = []
+    c.rail = model.Rail {}
     c.rooms = []
     c.realms = Map.new()
     c.blocked = Map.new()
@@ -632,6 +650,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.later = Later { saved: s.later.saved.clone(), scheduled: s.later.scheduled.clone() }
     for m in s.talks.last { c.last.insert(m.room, m.clone()) }
     c.servers = s.servers.servers.clone()
+    c.put_rail(s.servers.rail)
     c.rooms = s.servers.rooms.clone()
     c.confirmed = s.servers.confirmed.clone()
     for t in c.talks { c.rooms.push(t.room.clone()) }
@@ -693,6 +712,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
             c.quits = .None
             c.servers.retain { s => s.id != id }
+            c.put_rail(c.rail.clone())
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
             let _ = c.blocked.remove(id)
@@ -704,8 +724,10 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if c.place is .Server(id) && r.server == .Some(id) && !(c.shape is .Phone) { c.stand() }
         }
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
+        // `app.servers` knows whether a change of our own is still on its way.
+        .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
-            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
             c.rooms.retain { r => r.id != id }
             c.calls.running.retain { x => x.room != id }
             let _ = c.histories.remove(id)
@@ -751,7 +773,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Join(x) => c.apply_join(x)
         .Call(x) => c.calls.apply(x)
-        .Report(_) | .Notify(_) | .Look(_) => {}
+        .Report(_) | .Notify(_) | .Look(_) | .Plan(_) => {}
         .Contact(x) => match x {
             .Notice(n) => c.contact.notice = n.clone()
             .Reach(r) => c.contact.reach = r.clone()
@@ -862,6 +884,16 @@ fn Core.put_server(mut c: Core, server: model.Server) {
         }
     }
     c.servers.push(server.clone())
+    c.put_rail(c.rail.clone())
+}
+
+/// Arranges the servers of the person. Those that `rail` does not name come last.
+pub fn Core.put_rail(mut c: Core, rail: model.Rail) {
+    c.rail = rail.fitted([s.id for s in c.servers])
+    let row: Vec<model.Server> = []
+    for id in c.rail.order() { if c.server_at(id) is .Some(s) { row.push(move s) } }
+    c.servers = move row
+    c.rev += 1
 }
 
 fn Core.put_room(mut c: Core, room: model.Room) {

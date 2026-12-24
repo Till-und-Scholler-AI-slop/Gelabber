@@ -1,4 +1,4 @@
-# The server with its web client. The context is the whole repository: the fonts are outside of blood/.
+# The server with its web client. The context is the whole repository: fonts, icons and licences are outside of blood/.
 #   docker build -f blood/deploy/Dockerfile .
 # The first stage alone is our Linux test machine:
 #   docker build -t blood-linux:0.0.21 --target toolchain - < deploy/Dockerfile
@@ -16,7 +16,7 @@ WORKDIR /w
 
 FROM toolchain AS build
 COPY blood/ blood/
-COPY web/src/fonts/ web/src/fonts/
+COPY web/ web/
 WORKDIR /w/blood
 ENV BLOOD_WASM_LD=/usr/bin/wasm-ld
 RUN blood pkg fetch && tools/native.sh && tools/build.sh gelabber.main && tools/web.sh demo && strip .out/gelabber

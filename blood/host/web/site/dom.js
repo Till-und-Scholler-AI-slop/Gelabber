@@ -42,8 +42,8 @@ export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'tr
 const text = new TextDecoder(), bytes = new TextEncoder()
 
 /** The emoji of a list, set apart by spaces, that the fonts here have no picture for. None that is known without
- * a canvas or a font for emoji. The browser remembers the answer, because measuring takes a while. */
-async function undrawn(list) {
+ * a canvas or a font for emoji. The browser remembers the answer if it `keeps` anything, because measuring takes a while. */
+async function undrawn(list, keeps) {
   const key = `${list.length} ${navigator.userAgent}`
   try { const [k, v] = JSON.parse(localStorage.getItem('undrawn')); if (k === key) return v } catch {}
   const size = 24, c = Object.assign(document.createElement('canvas'), { width: size * 2, height: size }).getContext('2d', { willReadFrequently: true })
@@ -64,7 +64,7 @@ async function undrawn(list) {
     if (!draws(s)) none.push(s)
     if (performance.now() - since > 8) { await new Promise(r => setTimeout(r)); since = performance.now() }
   }
-  try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
+  if (keeps) try { localStorage.setItem('undrawn', JSON.stringify([key, none.join(' ')])) } catch {}
   return none.join(' ')
 }
 
@@ -99,6 +99,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const nodes = [null, root]
   root._id = 1
   let opener = null // what was used last, so that a menu knows where to stand
+  let stood = null // where that was then
   let point = null // where the pointer asked for a menu
   let pressed = false // whether the opener is a button that also closes its menu
 
@@ -150,6 +151,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     el._flags = f
     if ('disabled' in target) disable(el, target)
     attr(el, 'aria-hidden', f & QUIET || el._kind === ICON)
+    // A second way to the same place: the pointer can take it, and the keyboard has the first.
+    if (el._kind === LINK && f & QUIET) el.tabIndex = -1
     attr(el, 'aria-busy', f & BUSY)
     switch (el._kind) {
       case BUTTON:
@@ -418,26 +421,30 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   // ---- layers ------------------------------------------------------------------------------
   function show(el) {
     // A menu that closes over what its button opens stands no more; then its own button counts.
+    const used = opener
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     el._button = pressed ? opener : null
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
-    if (el._kind === MENU) for (const b of el.querySelectorAll('button')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
+    if (el._kind === MENU) for (const b of el.querySelectorAll('button,a')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
     const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
     // A dialog takes the focus when it opens, but whoever reads suggestions goes on typing.
     if (aside && writing) writing.focus({ preventScroll: true })
-    if (!sheet) stand(el, by, aside)
+    if (!sheet) stand(el, aside || by === used ? by : null, aside)
     point = null
     if (!aside) wanted = el.querySelector('input,textarea') ?? el.querySelector('[aria-checked=true]') ?? el.querySelector(FOCUSABLE) ?? el
   }
   // Below its button, or at the pointer, and inside the window. A field's suggestions stand above it.
+  // What opens from a menu that closes stands where its row was.
+  function openedBy(el) { opener = el; stood = el.getBoundingClientRect() }
+
   function stand(el, by, above) {
-    const box = el.getBoundingClientRect(), at = by?.isConnected ? by.getBoundingClientRect() : { left: 8, right: 8, top: 8, bottom: 8 }
+    const box = el.getBoundingClientRect(), at = by?.isConnected ? by.getBoundingClientRect() : stood ?? { left: 8, right: 8, top: 8, bottom: 8 }
     let left = point ? point[0] : at.left, top = point ? point[1] : above ? at.top - 4 - box.height : at.bottom + 4
     if (!point && left + box.width > innerWidth - 8) left = at.right - box.width
     if (top + box.height > innerHeight - 8) top = point || at.top - 4 - box.height < 8 ? innerHeight - 8 - box.height : at.top - 4 - box.height
@@ -695,6 +702,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
         await navigator.share(navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(path, location.href).href })
       } catch {}
     },
+    ShareLink({ href }) { navigator.share?.({ url: href }).catch(() => {}) },
     async TakeShare({ tag, owner }) {
       let body = '', status = new URLSearchParams(asked).has('failed') ? 507 : 404
       try {
@@ -716,7 +724,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {})
       else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {})
     },
-    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
+    async Undrawn({ tag, emoji }) { const none = await undrawn(emoji, !begin.saved); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f.scrollTop = f.scrollHeight; away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
     Choose({ node }) { nodes[node]?._input?.click() },
@@ -774,11 +782,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   const wants = (target, event) => { for (let el = target; el && el !== root.parentNode; el = el.parentNode) if (el._on >> event & 1) return el; return null }
   const use = (target, event, s) => { const el = wants(target, event); if (el) act(el, event, s); return !!el }
 
+  let shifted = false
+  for (const type of ['keydown', 'keyup']) addEventListener(type, e => { shifted = e.shiftKey }, true)
   root.addEventListener('click', e => {
     const link = e.target.closest('a')
     if (link && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) {
       const href = link.getAttribute('href') ?? ''
-      if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); opener = link; tell({ Follow: { href } }) }
+      if (link._flags & FOREIGN || ours(href)) { e.preventDefault(); openedBy(link); tell({ Follow: { href } }) }
+      // A link in a menu closes it as well.
+      if (link._on >> PRESS & 1) act(link, PRESS)
       return
     }
     const el = wants(e.target, PRESS)
@@ -790,8 +802,9 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     // A button that sends its form speaks through `submit`.
     // Letting go of the edge of a pane is no press, and what a pointer does on a canvas is told there. Enter is a press.
     if (!el || off(el) || el.type === 'submit' || (el._kind === GRIP || el.dataset.spot) && e.detail) return
-    if (e.shiftKey && el._on >> AGAIN & 1) { act(el, AGAIN); return }
-    opener = el; pressed = true
+    // Firefox leaves Shift out of the click that a key makes.
+    if ((e.shiftKey || !e.detail && shifted) && el._on >> AGAIN & 1) { act(el, AGAIN); return }
+    openedBy(el); pressed = true
     act(el, PRESS)
   })
   root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
@@ -847,12 +860,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (!inside && !give(taker(), e.dataTransfer.files)) tell('Stray')
   })
 
-  // Menus of a message. The browser's own menu stays for selected text, links and fields.
+  // Menus of a message. The browser's own menu stays for selected text, fields and links without a menu of ours.
   let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
-    opener = el; point = at; pressed = false
+    openedBy(el); point = at; pressed = false
     act(el, CONTEXT)
     return true
   }
@@ -924,7 +937,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
-    if (e.target.closest('a,input,textarea') || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
+    const own = e.target.closest('a,input,textarea')
+    if (own && !(own._on >> CONTEXT & 1) || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
     e.preventDefault()
     if (e.pointerType === 'touch') { clearTimeout(press?.timer); press = null }
     const keyboard = e.button !== 2 && e.pointerType !== 'touch', at = keyboard || e.pointerType === 'touch' ? null : [e.clientX, e.clientY]
@@ -1024,6 +1038,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
       el.value = Math.max(least, Math.min(most, Number(el.value) + by * (leap || step)))
       fill(el)
       act(el, INPUT, el.value)
+      // A key is let go at once, so what is kept is kept now.
+      if (el._on >> SETTLE & 1) act(el, SETTLE, el.value)
       return true
     }
     if (el._kind === GRIP) {
@@ -1049,7 +1065,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, machine } = {}
     if (e.key === 'Escape' && near) { if (el === near) effects.Write(); else near.focus(); return true }
     const erases = e.key === 'Delete' || e.key === 'Backspace'
     if (el === near && (e.key.length === 1 && e.key !== ' ' || erases) && near._on >> KEY & 1) {
-      opener = near
+      openedBy(near)
       act(near, KEY, erases ? e.shiftKey ? 'Shift+Delete' : 'Delete' : e.key)
       if (told || erases) return true
     }

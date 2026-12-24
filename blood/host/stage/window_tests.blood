@@ -316,6 +316,22 @@ test "a window that gets narrower keeps its text in it" {
     }
 }
 
+test "SRV-219 the bots stand right below the members" {
+    let t = win("bots-talk", 1280.0, 800.0)
+    let last = t.find("button", "TillOffline") ?? ui.Rect.zero()
+    let bots = t.find("text", "Bots") ?? ui.Rect.zero()
+    assert last.h > 0.0 && bots.y >= last.y + last.h && bots.y - last.y - last.h < 24.0
+}
+
+test "SRV-239 the word Webhook stays whole beside a long name on a phone" {
+    let t = win("talk", 390.0, 800.0)
+    let hook = t.s.play.fake.add_hook(t.s.play.app.s.core.room ?? model.Id<model.Room> { n: 0 }, t.s.play.app.s.core.me, "Baustelle")
+    let _ = t.s.play.fake.write_as(hook, t.s.play.app.s.core.room ?? model.Id<model.Room> { n: 0 }, "Kran 3 am Nordufer, Abschnitt 12", "Fertig um 14 Uhr.")
+    t.tell(.Bell)
+    let label = t.find("text", "Webhook") ?? ui.Rect.zero()
+    assert label.w > 0.0 && label.h < 30.0
+}
+
 /// The last inline node of the kind that has a name.
 fn last_named(n: view.Node, kind: view.Kind) -> Option<view.Node> {
     let out: Option<view.Node> = if n.kind == kind && !n.label.is_empty() { .Some(n.clone()) } else { .None }

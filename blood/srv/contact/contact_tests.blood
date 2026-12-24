@@ -1,6 +1,6 @@
 namespace srv.contact
 
-test "a person reads official messages without learning who wrote them, operators see that" {
+test "OPS-017 OPS-018 OPS-039 OPS-040 a person gets official messages without learning who wrote them, operators see that, and only the newest hundred stay in sight" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         assert start(s.world, s.rafi)?.official is .None
@@ -26,6 +26,10 @@ test "a person reads official messages without learning who wrote them, operator
         let _ = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .OfficialSeen)? }?
         assert start(s.world, s.rafi)?.unread == 0 && s.heard(s.rafi.clone())? == [model.Event.Contact(.OfficialSeen)]
         assert written(s.world, to)?[0].seen_ms is .Some(_)
+        s.world.act<()>(.None) { mut w => for i in 0..model.OFFICIAL_PAGE { write(mut w, to, "No. $i", .None)? } }?
+        let .Yes(.Contact(.Official(last))) = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .Official)? }? else { assert false }
+        assert last.len() == 100 && last[0].text == "No. 0" && last[99].text == "No. 99" && written(s.world, to)?.len() == 100
+        assert start(s.world, s.rafi)?.unread == 100
     }
 }
 
@@ -33,11 +37,12 @@ test "OPS-041 the server's name in official messages is its host" {
     assert srv.live.Settings { public: "https://chat.example.org" }.instance() == "chat.example.org"
 }
 
-test "a notice is gone when its end has passed" {
+test "APP-026 a notice is there for everybody who signs in, and gone when its end has passed" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         s.world.act<()>(.None) { mut w => let _ = put_notice(mut w, model.Notice { id: model.Id<model.Notice> { n: 0 }, kind: .Outage, german: "a", english: "b", ends_ms: .Some(1000) })? }?
         let _ = s.heard(s.eva.clone())?
+        for who in [s.till.clone(), s.eva.clone()] { assert start(s.world, who)?.notice is .Some(n) && n.german == "a" && n.english == "b" && n.ends_ms == .Some(1000) }
         std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
         assert start(s.world, s.eva)?.notice is .None
         s.world.act<()>(.None) { mut w => tick(mut w)? }?

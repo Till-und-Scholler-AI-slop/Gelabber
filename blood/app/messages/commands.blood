@@ -1,14 +1,15 @@
-/// Commands that somebody types instead of a message: `/shrug`, `s/old/new` and `+👍`.
+/// Commands that somebody types instead of a message: `/shrug`, `/gif`, `s/old/new` and `+👍`.
 namespace app.messages
 
 @derive(Copy, Eq, Show)
-pub enum Command { Spoiler, Me, Shrug }
+pub enum Command { Spoiler, Me, Shrug, Gif, Msg }
 
-const COMMANDS: [Command; 3] = [.Spoiler, .Me, .Shrug]
+/// `gifs`: the installation has a search for moving pictures.
+fn commands(gifs: bool) -> Vec<Command> { if gifs { [.Spoiler, .Me, .Shrug, .Gif, .Msg] } else { [.Spoiler, .Me, .Shrug, .Msg] } }
 
-pub fn Command.name(x: Command) -> str { match x { .Spoiler => "spoiler", .Me => "me", .Shrug => "shrug" } }
+pub fn Command.name(x: Command) -> str { match x { .Spoiler => "spoiler", .Me => "me", .Shrug => "shrug", .Gif => "gif", .Msg => "msg" } }
 
-fn Command.about(x: Command) -> lang.Text { match x { .Spoiler => lang.messages.SPOILER_ABOUT, .Me => lang.messages.ME_ABOUT, .Shrug => lang.messages.SHRUG_ABOUT } }
+fn Command.about(x: Command) -> lang.Text { match x { .Spoiler => lang.messages.SPOILER_ABOUT, .Me => lang.messages.ME_ABOUT, .Shrug => lang.messages.SHRUG_ABOUT, .Gif => lang.messages.GIF_ABOUT, .Msg => lang.messages.MSG_ABOUT } }
 
 /// `¯\_(ツ)_/¯`, written so that no mark in it counts.
 const SHRUG: str = "¯\\\\\\_(ツ)\\_/¯"
@@ -23,6 +24,10 @@ enum Plan {
     Bare
     Replace { old: str, new: str }
     React(str)
+    /// Looks for a moving picture, with these words.
+    FindGif(str)
+    /// Looks for the person of this name to write to.
+    WriteTo(str)
 }
 
 /// The word behind a `/` at the start, if it can be the name of a command: letters up to a space.
@@ -39,21 +44,23 @@ fn command_word(text: str) -> Option<str> {
     .Some(word)
 }
 
-fn command_of_word(word: str) -> Option<Command> {
-    for x in COMMANDS { if x.name() == std.text.lower(word) { return .Some(x) } }
+fn command_of_word(word: str, gifs: bool) -> Option<Command> {
+    for x in commands(gifs) { if x.name() == std.text.lower(word) { return .Some(x) } }
     .None
 }
 
 /// `src` is the draft as it goes out. With files it is always a text, but for the `/` commands.
-fn plan(src: str, files: bool) -> Plan {
+fn plan(src: str, files: bool, gifs: bool) -> Plan {
     if src.starts_with("//") { return .Say(src[1..src.len()].clone()) }
     if command_word(src) is .Some(word) {
-        let .Some(x) = command_of_word(word) else { return .Unknown }
+        let .Some(x) = command_of_word(word, gifs) else { return .Unknown }
         let rest = src[1 + word.len()..src.len()].trim().clone()
         return match x {
             .Shrug => .Say(if rest.is_empty() { SHRUG.clone() } else { "$rest $SHRUG" })
             .Spoiler => if rest.is_empty() { .Bare } else { .Say("||$rest||") }
             .Me => if rest.is_empty() { .Bare } else { .Say(if rest.starts_with("*") || rest.ends_with("*") { "_${rest}_" } else { "*$rest*" }) }
+            .Gif => .FindGif(rest)
+            .Msg => .WriteTo(if rest.starts_with("@") { rest[1..rest.len()].clone() } else { rest })
         }
     }
     if files { return .Say(src.clone()) }
@@ -76,6 +83,14 @@ fn run(mut s: State, what: Plan, mut c: app.base.Core) -> bool {
         .Unknown | .Bare => return true
         .Replace { old, new } => replace_last(mut s, old, new, mut c)
         .React(emoji) => react_last(mut s, emoji, mut c)
+        .FindGif(words) => {
+            app.files.update(mut s.files, .Gifs(.Find { text: words.clone() }), mut c)
+            clear_draft(mut s, mut c)
+        }
+        .WriteTo(name) => {
+            c.news.push(.WriteTo { name: name.clone() })
+            clear_draft(mut s, mut c)
+        }
     }
     true
 }
@@ -108,11 +123,11 @@ fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
 
 /// What the field says about a command that cannot go out like this.
 fn command_note(s: State, c: app.base.Core, d: Draft) -> Option<str> {
-    match plan(d.text.source(), app.files.waits_in(s.files, c.room)) {
+    match plan(d.text.source(), app.files.waits_in(s.files, c.room), c.gifs) {
         .Unknown => {
             // Whoever is still typing the name gets suggestions instead.
             let word = std.text.lower(command_word(d.text.text) ?? "")
-            for x in COMMANDS { if x.name().starts_with(word) && d.text.from <= 1 + word.len() { return .None } }
+            for x in commands(c.gifs) { if x.name().starts_with(word) && d.text.from <= 1 + word.len() { return .None } }
             .Some(c.t(lang.messages.NO_COMMAND))
         }
         .Bare => .Some(c.t(lang.messages.NEEDS_TEXT))

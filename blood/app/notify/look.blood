@@ -14,6 +14,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "card-words", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "card-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "card-title", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    // The title of a card that has nothing below it is all it says.
+    kit.Look { name: "card-alone", is: kit.Style { w: .Fill, text: .Label, strong: true, ink: .Text } }
     kit.Look { name: "card-count", is: kit.Style { pad: kit.sides(6, 0), radius: .Full, bg: .Danger, ink: .OnMedia, text: .Small } }
     kit.Look { name: "card-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "card-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }

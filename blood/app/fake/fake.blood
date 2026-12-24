@@ -21,10 +21,14 @@ pub struct Fake {
     rooms: Vec<model.Room> = []
     invites: Vec<model.Invite> = []
     joins: Vec<model.Join> = []
+    templates: Vec<(model.Template, model.Template.Card)> = []
+    plans: Vec<model.Plan> = []
     delisted: Option<model.Delisted> = .None
     directory: bool = false
     /// By the person who is signed in.
     confirmed: Vec<model.Confirmed> = []
+    /// How that person arranged their servers.
+    rail: model.Rail = model.Rail {}
     messages: Vec<model.Message> = []
     files: Vec<model.File> = []
     has_gifs: bool = true
@@ -554,7 +558,7 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         directory: f.directory
         joins: f.start_joins(me)
         accounts: model.Account.Start { me, people: move people }
-        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), blocked: f.shut.clone() }
+        servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members, confirmed: f.confirmed.clone(), rail: f.rail.clone(), blocked: f.shut.clone() }
         social: f.social.clone()
         talks: f.talks_start()
         later: f.later.clone()
@@ -591,9 +595,17 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Profile(c) => f.profile_act(me, c)?
         .Account(.Look) => if f.security is .Some(x) { .Account(.Security(x.clone())) } else { fail .Broken }
         .Account(.CodesAfresh { .. }) => .Account(.Codes(["Q7ZM-4KPX-2RTC-9DHV", "M3XW-8JNB-6QLF-5SGA", "T9RK-2VCH-7PMD-3XWQ", "H4LJ-6ZTN-8BKS-2RFM", "W8PC-3GQX-5VHD-7JTL", "B2FN-9MSR-4XLK-6CZP", "D6VT-7HWG-3NQJ-8KBX", "X5SM-2LRP-9CFT-4GHN", "J7KQ-5BDZ-6WMV-3TPS", "R3HG-8XNC-2JLT-9QFW"]))
+        .Account(.Delete { .. }) | .Account(.Rest { .. }) => {
+            let owned: Vec<model.Id<model.Server>> = []
+            for s in f.servers { if s.owner == me { owned.push(s.id) } }
+            if owned.is_empty() { fail .Broken }
+            fail .Account(.Owner { servers: owned })
+        }
         .Account(_) => fail .Broken
         .Server(x) => f.server_act(me, x)?
         .Join(x) => f.join_act(me, x)?
+        .Template(x) => f.template_act(me, x)?
+        .Plan(x) => f.plan_act(me, x)?
         .Find(x) => f.find_act(me, x)?
         .Call(c) => f.call_act(me, c)?
         .Invite(x) => f.invite(me, x)?

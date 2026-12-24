@@ -1,0 +1,35 @@
+namespace srv.servers
+
+/// What the log says since the start, the oldest first.
+priv fn log(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { fail .Broken }
+    let out: Vec<model.Audit> = []
+    for i in 0..entries.len() { out.push(entries[entries.len() - 1 - i].clone()) }
+    out
+}
+
+test "the log says who changed the server, its channels and its links, with the old and the new value but without long texts" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let (till, server) = (s.till.clone(), s.server)
+        let .Yes(.Server(.Added(group))) = ask(mut s, till, .Server(.AddRoom { key: "a", server, kind: .Category, name: "Games", parent: .None }))? else { assert false }
+        let .Yes(.Server(.Added(chess))) = ask(mut s, till, .Server(.AddRoom { key: "b", server, kind: .Text, name: "chess", parent: .None }))? else { assert false }
+        let _ = ask(mut s, till, .Server(.ChangeRoom { room: chess, changes: [.Name("go"), .Topic("Only on Sundays")] }))?
+        // The same once more is no change.
+        let _ = ask(mut s, till, .Server(.ChangeRoom { room: chess, changes: [.Name("go")] }))?
+        let _ = ask(mut s, till, .Server(.MoveRoom { room: chess, parent: .Some(group), before: .None }))?
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room: chess }))?
+        let _ = ask(mut s, till, .Server(.Change { server, changes: [.Name("House")] }))?
+        let code = link(mut s, till, model.Invite.Terms {})?
+        let _ = ask(mut s, till, revoke_it(code))?
+        let all = log(s)?
+        assert [e.action for e in all] == [model.Audit.Action.CategoryAdded, .RoomAdded, .RoomChanged, .RoomMoved, .RoomDeleted, .ServerChanged, .InviteAdded, .InviteRevoked]
+        assert all[2].name == "go" && all[2].changes == [
+            model.Audit.Change { what: .Name, old: .Text("chess"), new: .Text("go") }
+            model.Audit.Change { what: .Topic, old: .None, new: .Long }
+        ]
+        assert all[3].changes == [model.Audit.Change { what: .Category, old: .None, new: .Text("Games") }]
+        assert all[5].changes == [model.Audit.Change { what: .Name, old: .Text("Home"), new: .Text("House") }]
+        assert all[7].name == code
+    }
+}

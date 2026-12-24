@@ -134,6 +134,8 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "sitters-crowd", is: kit.Style { row: true, w: .Fill, h: .Px(28), pad: kit.Pad { t: 0, r: 8, b: 0, l: 32 }, gap: 2, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "sitters-rest", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "sitter-live", is: kit.Style { text: .Small, strong: true, ink: .LiveText } }
+    kit.Look { name: "sitters-faces", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 } } }
+    kit.Look { name: "sitter-face", is: kit.Style { row: true, radius: .Full, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "sitters", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 4, l: 32 } } }
     kit.Look { name: "sitter", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .Muted, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "sitter-loud", is: kit.Style { row: true, w: .Fill, h: .Px(28), gap: 8, align: .Center, radius: .Md, ink: .SuccessText, hover: kit.OVER, pressed: kit.DOWN } }

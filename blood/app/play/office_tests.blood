@@ -54,7 +54,7 @@ test "OPS-010 the accounts stand with name, address, state, servers, devices and
     assert p.says("Uwe") && p.says("1–1 von 1")
 }
 
-test "OPS-011 an operator disables an account with a reason and an end, and enables it again" {
+test "OPS-011 OPS-012 an operator disables an account with a reason and an end, and enables it again" {
     let (p, o) = at_work("/operator/accounts")
     p.press("Lena Vogt (@lena), lena@example.test, Nicht bestätigt")
     p.press("Konto sperren")
@@ -203,6 +203,21 @@ test "OPS-026 an operator blocks a server with a reason and lifts the block" {
     assert p.says("Gesperrt: Betrug Ohne Ende") && p.fake.reported[0].done is .Some(d) && d.acted
     p.press("Sperre aufheben")
     assert !p.says("Gesperrt: Betrug") && p.fake.installed.any({ x => x.server == o.chess && x.blocked.is_none() })
+}
+
+test "OPS-029 an operator writes to the owner of a server under their own name or officially, and hears why when the owner takes no messages" {
+    let (p, o) = at_work("/operator/servers")
+    p.press("Schachclub, Gehört Lena Vogt")
+    p.press("Offiziell schreiben")
+    p.type_into("Nachricht", "Bitte prüft eure Regeln.")
+    p.press("Nachricht senden")
+    assert p.fake.letters.any({ l => l.to == o.lena && l.written.message.text == "Bitte prüft eure Regeln." })
+    p.press("Persönlich schreiben")
+    assert p.app.s.core.place is .Talk(room) && p.app.s.core.partner(room) == .Some(o.lena)
+    let (q, _) = at_work("/operator/servers-${o.chess.n}")
+    q.fake.refuse = .Some(.Denied(.NotTaken))
+    q.press("Persönlich schreiben")
+    assert !(q.app.s.core.place is .Talk(_)) && q.says(lang.refusal(.German, .Denied(.NotTaken)))
 }
 
 test "OPS-028 an operator hands a server to another member, who is searched for when there are many" {

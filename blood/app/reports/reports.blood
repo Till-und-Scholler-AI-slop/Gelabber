@@ -86,7 +86,7 @@ fn load(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
 /// Whether the person looks at what members flagged on this server.
 pub fn moderates(c: app.base.Core, server: model.Id<model.Server>) -> bool {
     let .Some(m) = c.mine(server) else { return false }
-    c.viewed_as.is_none() && (m.held.has(.ModerateMembers) || m.held.has(.ManageMessages))
+    c.viewed_as.is_none() && m.reads_flags()
 }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {

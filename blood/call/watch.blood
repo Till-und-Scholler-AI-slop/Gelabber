@@ -5,6 +5,12 @@ namespace call
 priv const GAP_LASTS: i64 = 500 * MS
 /// Pictures are held back at most this long for the sound.
 priv const HOLD_MOST: i64 = 600 * MS
+/// A picture that the decoder refused is asked for again after this long, and after twice as long each further time.
+priv const AGAIN_AFTER: i64 = 250 * MS
+/// So many refusals in a row and the source is given up.
+priv const REFUSALS_MOST: u32 = 5
+/// A decoder that worked this long since its last refusal starts to count anew.
+priv const FORGIVEN_AFTER: i64 = 10_000 * MS
 
 /// One size of a picture source, whose streams may overtake each other.
 struct Track {
@@ -38,7 +44,14 @@ struct Tile {
     fastest: i64
     asked_at: i64
     ails: Ails
+    refusals: u32 = 0
+    refused_at: i64 = 0
+    /// The size to ask for again, and when. Until then nothing is decoded.
+    again: Option<Lack> = .None
 }
+
+/// Whether this device cannot show the source at all.
+fn Tile.is_given_up(t: Tile) -> bool { t.refusals >= REFUSALS_MOST }
 
 fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile {
     Tile {
@@ -51,6 +64,13 @@ fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile
 fn Tile.restart(mut t: Tile) {
     t.small = Track {}
     t.large = Track {}
+    t.hope()
+}
+
+/// Gives a source that was refused another chance.
+fn Tile.hope(mut t: Tile) {
+    t.refusals = 0
+    t.again = .None
 }
 
 /// From the sender's clock to the moment a picture can be shown.
@@ -95,6 +115,7 @@ priv fn Track.put(mut t: Track, h: media.wire.Header, move object: std.bytes.Byt
 /// One picture from the network. `sound` is the way of the voice that belongs to it, from the
 /// sender's clock to the loudspeaker.
 fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sound: Option<i64>, now_us: i64, mut out: Vec<Do>) {
+    if t.is_given_up() || t.again.is_some() { return }
     let small = h.track.slot.is_small()
     let ready = if small { t.small.put(h, move object, now_us) } else { t.large.put(h, move object, now_us) }
     for r in move ready {
@@ -128,6 +149,15 @@ fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sou
 
 /// Asks for a key frame when a picture is missing for too long.
 fn Tile.look(mut t: Tile, now_us: i64) -> Option<media.wire.Header> {
+    if t.is_given_up() { return .None }
+    if t.again is .Some(a) {
+        if now_us < a.since { return .None }
+        t.again = .None
+        t.asked_at = now_us
+        // Whatever came meanwhile was thrown away. If the key frame gets lost, it is missed like any other.
+        t.lacks = .Some(Lack { slot: a.slot, since: now_us })
+        return .Some(t.ask(a.slot))
+    }
     if now_us < t.asked_at + GAP_LASTS { return .None }
     for small in [true, false] {
         let stuck = if small { t.small.stuck_at } else { t.large.stuck_at }
@@ -147,11 +177,15 @@ priv fn Tile.ask(t: Tile, slot: media.wire.Slot) -> media.wire.Header {
     media.wire.Header { kind: .KeyWanted, track: media.wire.Track { seat: t.seat, slot } }
 }
 
-/// The decoder refused what it was given.
-fn Tile.broke(mut t: Tile, now_us: i64) -> Option<media.wire.Header> {
-    let .Some(slot) = t.shown else { return .None }
+/// The decoder refused what it was given. The others go on: only this source waits, and at last is given up.
+fn Tile.broke(mut t: Tile, now_us: i64) {
+    let .Some(slot) = t.shown else { return }
     t.shown = .None
-    if slot.is_small() { t.small.next = .None } else { t.large.next = .None }
-    t.asked_at = now_us
-    .Some(t.ask(slot))
+    t.small = Track {}
+    t.large = Track {}
+    t.refusals = if now_us > t.refused_at + FORGIVEN_AFTER { 1 } else { t.refusals + 1 }
+    t.refused_at = now_us
+    let wait = AGAIN_AFTER
+    for _ in 1..t.refusals { wait *= 2 }
+    t.again = if t.is_given_up() { .None } else { .Some(Lack { slot, since: now_us + wait }) }
 }

@@ -365,6 +365,7 @@ pub fn Engine.show(mut e: Engine, seat: u16, source: media.wire.Source, size: me
     } else if at is .Some(i) {
         if e.tiles[i].size == size { return }
         e.tiles[i].size = size
+        e.tiles[i].hope()
     } else {
         e.tiles.push(Tile.new(seat, source, size))
     }
@@ -553,8 +554,11 @@ pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.byt
 fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.Native } {
     match m {
         .Welcome { seat, rights, people } => {
+            // They may have changed while the connection was gone.
+            let news = rights != e.rights
             e.follow(rights)
             e.welcome(seat, rights, people, now_us)
+            if news { e.todo.push(.Tell(.Rights(rights))) }
         }
         .Person(p) => e.meets(p)
         .Gone { seat } => e.misses(seat)

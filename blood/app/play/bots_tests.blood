@@ -222,12 +222,12 @@ test "SRV-235 SRV-236 a manager renames a webhook and lets it mention everybody"
     let (rafi, general) = (s.rafi, s.general)
     let hook = s.fake.add_hook(general, rafi, "Baustelle")
     let p = at_hooks(move s, 1280)
-    assert !p.says("Erwähnungen erlauben")
+    assert !p.says("Darf alle und Rollen erwähnen")
     p.press("Baustelle bearbeiten")
     p.type_into("Name", "Bauhof")
     p.press("Erwähnungen erlauben")
     p.press("Speichern")
-    assert p.fake.hooks[0].hook.calls && p.fake.user(hook).name == "Bauhof" && p.says("Bauhof") && p.says("Erwähnungen erlauben")
+    assert p.fake.hooks[0].hook.calls && p.fake.user(hook).name == "Bauhof" && p.says("Bauhof") && p.says("Darf alle und Rollen erwähnen")
 }
 
 test "SRV-236 SRV-237 whoever may not mention everybody neither turns it on nor gets such an address" {
