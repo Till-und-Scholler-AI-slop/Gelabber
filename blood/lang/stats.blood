@@ -1,0 +1,33 @@
+/// The statistics of a server.
+namespace lang.stats
+
+pub const TITLE: lang.Text = lang.Text { de: "Statistik", en: "Statistics" }
+pub const TEXT: lang.Text = lang.Text { de: "Zahlen je Woche, Montag bis Sonntag (UTC). Gelabber zählt nur, wie viele es sind, und zeigt keine Namen.", en: "Numbers per week, Monday to Sunday (UTC). Gelabber only counts how many there are and shows no names." }
+pub const FEW_TEXT: lang.Text = lang.Text { de: "Die letzte Woche läuft noch. „<3“ heißt weniger als 3: So kleine Zahlen könnten auf einzelne Personen hinweisen.", en: "The last week is still running. “<3” means fewer than 3: numbers that small could point to individual people." }
+pub const ACTIVE: lang.Text = lang.Text { de: "Aktive Mitglieder", en: "Active members" }
+pub const ACTIVE_HINT: lang.Text = lang.Text { de: "Haben in der Woche geschrieben oder waren in einem Sprachkanal.", en: "Wrote or were in a voice channel that week." }
+pub const JOINED: lang.Text = lang.Text { de: "Neue Mitglieder", en: "New members" }
+pub const LEFT: lang.Text = lang.Text { de: "Austritte", en: "Members who left" }
+pub const LEFT_HINT: lang.Text = lang.Text { de: "Auch entfernte und gesperrte Mitglieder.", en: "Removed and banned members too." }
+pub const ASKED: lang.Text = lang.Text { de: "Beitrittsanfragen", en: "Join requests" }
+pub const TABLE: lang.Text = lang.Text { de: "Wochenzahlen als Tabelle", en: "Weekly numbers as a table" }
+pub const WEEK: lang.Text = lang.Text { de: "Woche ab", en: "Week from" }
+pub const THIS_WEEK: lang.Text = lang.Text { de: "diese Woche", en: "this week" }
+pub const FEW: lang.Text = lang.Text { de: "weniger als 3", en: "fewer than 3" }
+pub const COLUMN_ACTIVE: lang.Text = lang.Text { de: "Aktiv", en: "Active" }
+pub const COLUMN_JOINED: lang.Text = lang.Text { de: "Neu", en: "New" }
+pub const COLUMN_LEFT: lang.Text = lang.Text { de: "Austritte", en: "Left" }
+pub const COLUMN_ASKED: lang.Text = lang.Text { de: "Anfragen", en: "Requests" }
+pub const TEXTS: lang.Text = lang.Text { de: "Aktivste Textkanäle der letzten 4 Wochen", en: "Busiest text channels of the last 4 weeks" }
+pub const VOICES: lang.Text = lang.Text { de: "Aktivste Sprachkanäle der letzten 4 Wochen", en: "Busiest voice channels of the last 4 weeks" }
+pub const NO_TEXTS: lang.Text = lang.Text { de: "Noch keine Nachrichten.", en: "No messages yet." }
+pub const NO_VOICES: lang.Text = lang.Text { de: "Noch keine Gespräche.", en: "No calls yet." }
+pub const LOADING: lang.Text = lang.Text { de: "Lade die Statistik …", en: "Loading the statistics …" }
+pub const FAILED: lang.Text = lang.Text { de: "Die Statistik konnte nicht geladen werden.", en: "The statistics couldn’t be loaded." }
+
+pub fn since(l: model.Language, date: str) -> str { match l { .German => "Gezählt wird seit dem $date.", .English => "Counted since $date." } }
+pub fn number(l: model.Language, n: Option<i64>) -> str { if n is .Some(x) { lang.number(l, x) } else { FEW.to(l) } }
+/// For a place with little room.
+pub fn short(n: Option<i64>) -> str { if n is .Some(x) { if x < 1000 { "$x" } else { "${x / 1000}k" } } else { "<3" } }
+pub fn messages(l: model.Language, n: Option<i64>) -> str { match l { .German => "${number(l, n)} Nachrichten", .English => "${number(l, n)} messages" } }
+pub fn minutes(l: model.Language, n: Option<i64>) -> str { match l { .German => "${number(l, n)} Minuten", .English => "${number(l, n)} minutes" } }

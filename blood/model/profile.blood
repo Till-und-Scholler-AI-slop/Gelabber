@@ -96,6 +96,8 @@ pub enum Profile.Command {
     Forget(Id<File>)
     /// The profile on one server. An empty text stands for the one of the account.
     Here { server: Id<Server>, name: str, pronouns: str, about: str }
+    /// Wears the tag of this server behind the name, or none.
+    Tag(Option<Id<Server>>)
     /// Opens the card of a person, as members of `server` see it.
     Card { user: Id<User>, server: Option<Id<Server>> = .None }
     /// What the person themselves edits.
@@ -111,6 +113,9 @@ pub struct Profile.Mine {
     /// The pictures they used, the newest first.
     faces: Vec<File> = []
     here: Option<Profile.Here> = .None
+    /// Those of their servers that can be worn, and the server whose they chose. It may be none of `tags` for a while.
+    tags: Vec<User.Tag> = []
+    tag: Option<Id<Server>> = .None
 }
 
 @derive(Eq, Show, std.Json)
@@ -120,6 +125,8 @@ pub struct Profile.Card {
     profile: Option<Profile>
     here: Option<Profile.Here> = .None
     operator: bool = false
+    /// Whether the one who looks may ask them to be a friend.
+    asks: bool = false
     servers: Vec<Id<Server>> = []
     /// How many more there are than the ones named.
     servers_more: i64 = 0

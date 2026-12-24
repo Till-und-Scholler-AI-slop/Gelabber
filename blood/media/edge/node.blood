@@ -43,7 +43,7 @@ priv linear struct QuicLink {
 
 /// A picture on its way to one receiver.
 @derive(Copy)
-priv struct OutPicture { stream: quic.StreamId, track: media.wire.Track, since: u64 }
+priv struct OutPicture { stream: quic.StreamId, track: media.wire.Track, spare: bool, since: u64 }
 
 @derive(Copy, Eq, Hash)
 priv struct InKey { link: u64, stream: u64 }
@@ -51,6 +51,8 @@ priv struct InKey { link: u64, stream: u64 }
 /// An object that is arriving on a stream.
 priv struct InObject {
     header: Option<media.wire.Header> = .None
+    /// Bytes that came so far.
+    size: u64 = 0
     /// Bytes before the header is complete; everything of an object that is not passed on at once.
     held: std.bytes.Bytes = std.bytes.Bytes.new()
     to_quic: Vec<OutRef> = []
@@ -60,7 +62,7 @@ priv struct InObject {
 @derive(Copy)
 priv struct OutRef { link: u64, stream: quic.StreamId }
 
-priv struct WsPeer { link: WsLink, from: str, ends: Option<u64> }
+priv struct WsPeer { link: WsLink, from: str, ends: Option<u64>, sent: u64 = 0 }
 
 @derive(Copy, Eq, Show)
 pub struct Stats {
@@ -324,6 +326,7 @@ priv fn Node.on_stream(mut n: Node, slot: u64, stream: u64, data: [u8], fin: boo
     let key = InKey { link: line.id, stream }
     let .Some(o) = n.objects.remove(key) else { return }
     let is_picture = o.header is .Some(k) && k.kind == .Picture
+    o.size += data.len()
     if !is_picture || !o.to_ws.is_empty() {
         let most = if is_picture { media.wire.OBJECT_MOST } else { media.wire.CONTROL_MOST + data.len() }
         if o.held.len() + data.len() > most || n.links[slot].held + data.len() > media.line.HELD_MOST {
@@ -350,7 +353,7 @@ priv fn Node.on_stream(mut n: Node, slot: u64, stream: u64, data: [u8], fin: boo
     let .Some(h) = o.header else { return }
     if h.kind == .Picture {
         for id in o.to_ws { n.send_ws_picture(id, h, o.held.view_of(), now_ns) }
-        n.rooms.arrived(line, h, mut n.todo)
+        n.rooms.arrived(line, h, o.size, now_ns, mut n.todo)
         n.carry_out(now_ns)
     } else {
         n.on_small(line, o.held.view_of(), now_ns)
@@ -366,15 +369,15 @@ priv fn Node.abandon(mut n: Node, slot: u64, o: InObject) needs { quic.Native } 
             n.links[s].conn.reset_webtransport(to.stream, 1)
             n.links[s].dirty = true
         }
-        n.rooms.lost(sfu.Line { id: to.link }, h.track, h.seq)
+        n.rooms.lost(sfu.Line { id: to.link }, h)
     }
-    for id in o.to_ws { n.rooms.lost(sfu.Line { id }, h.track, h.seq) }
+    for id in o.to_ws { n.rooms.lost(sfu.Line { id }, h) }
 }
 
 priv fn Node.send_ws_picture(mut n: Node, id: u64, h: media.wire.Header, object: [u8], now_ns: u64) {
     let taken = false
-    let _ = n.ws.modify(id) { mut w => taken = w.link.send_picture(h.track, object, now_ns) }
-    if !taken { n.rooms.lost(sfu.Line { id }, h.track, h.seq) }
+    let _ = n.ws.modify(id) { mut w => taken = w.link.send_picture(h, object, now_ns) }
+    if !taken { n.rooms.lost(sfu.Line { id }, h) }
     n.stats.pictures_out += 1
 }
 
@@ -394,11 +397,11 @@ priv fn Node.start_picture(mut n: Node, from: sfu.Line, h: media.wire.Header, mu
         let .Some(slot) = n.slot_of.get_cloned(line.id) else { continue }
         let .Some(session) = n.links[slot].session else { continue }
         if (try n.links[slot].conn.open_webtransport_uni(session)) is .Ok(stream) {
-            n.links[slot].pictures.push(OutPicture { stream, track: h.track, since: now_ns })
+            n.links[slot].pictures.push(OutPicture { stream, track: h.track, spare: h.has(media.wire.FLAG_SPARE), since: now_ns })
             o.to_quic.push(OutRef { link: line.id, stream })
             n.stats.pictures_out += 1
         } else {
-            n.rooms.lost(line, h.track, h.seq)
+            n.rooms.lost(line, h)
         }
     }
     n.to = move to
@@ -421,16 +424,16 @@ priv fn Node.carry_out(mut n: Node, now_ns: u64) needs { quic.Native } {
             .Close { line } => if line.id >= WS_FIRST {
                 let _ = n.ws.modify(line.id) { mut w => w.ends = .Some(now_ns + LAST_WORDS) }
             } else if n.slot_of.get_cloned(line.id) is .Some(slot) { n.links[slot].ends = .Some(now_ns + LAST_WORDS) }
-            .DropUnfinished { line, track } => if line.id >= WS_FIRST {
-                let _ = n.ws.modify(line.id) { mut w => w.link.forget(track) }
+            .DropUnfinished { line, track, spares } => if line.id >= WS_FIRST {
+                let _ = n.ws.modify(line.id) { mut w => w.link.forget(track, spares) }
             } else if n.slot_of.get_cloned(line.id) is .Some(slot) {
                 for p in n.links[slot].pictures.clone() {
-                    if p.track != track || n.links[slot].conn.send_progress(p.stream) is .Done { continue }
+                    if p.track != track || spares && !p.spare || n.links[slot].conn.send_progress(p.stream) is .Done { continue }
                     n.links[slot].conn.reset_webtransport(p.stream, 1)
                     n.stats.pictures_reset += 1
                 }
                 let left = std.mem.take(mut n.links[slot].pictures)
-                left.retain() { p => p.track != track }
+                left.retain() { p => p.track != track || spares && !p.spare }
                 n.links[slot].pictures = left
                 n.links[slot].dirty = true
             }
@@ -491,9 +494,9 @@ priv fn Node.drop_link(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native 
                 n.links[s].conn.reset_webtransport(to.stream, 1)
                 n.links[s].dirty = true
             }
-            n.rooms.lost(sfu.Line { id: to.link }, h.track, h.seq)
+            n.rooms.lost(sfu.Line { id: to.link }, h)
         }
-        for w in o.to_ws { n.rooms.lost(sfu.Line { id: w }, h.track, h.seq) }
+        for w in o.to_ws { n.rooms.lost(sfu.Line { id: w }, h) }
     }
 }
 
@@ -538,7 +541,7 @@ priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } 
     n.links[slot].lost = t.pkt_lost
     n.links[slot].queues_since = if t.smoothed_rtt_ns > QUEUE_MOST && t.smoothed_rtt_ns - QUEUE_MOST > t.min_rtt_ns { .Some(n.links[slot].queues_since ?? now_ns) } else { .None }
     if n.links[slot].queues_since is .Some(q) { oldest = .Some(std.num.min(oldest ?? q, q)) }
-    n.rooms.waits(sfu.Line { id: n.links[slot].id }, oldest)
+    n.rooms.waits(sfu.Line { id: n.links[slot].id }, oldest, t.bytes_sent - std.num.min(t.bytes_sent, t.bytes_lost + t.bytes_in_flight))
 }
 
 // ---- WebSocket ----
@@ -593,7 +596,7 @@ pub fn Node.ws_received(mut n: Node, id: u64, data: [u8], now_ns: u64) needs { q
         n.start_picture(line, h, mut o, now_ns)
         for to in o.to_quic { n.write(to, b, true) }
         for w2 in o.to_ws { n.send_ws_picture(w2, h, b, now_ns) }
-        n.rooms.arrived(line, h, mut n.todo)
+        n.rooms.arrived(line, h, b.len(), now_ns, mut n.todo)
         n.carry_out(now_ns)
     }
 }
@@ -611,6 +614,7 @@ pub fn Node.ws_waiting(n: Node, id: u64) -> u64 { if n.ws.get_view(id) is .Some(
 pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) {
     let since: Option<u64> = .None
     let sent: u64 = 0
+    let delivered: u64 = 0
     let _ = n.ws.modify(id) { mut w =>
         while w.link.backlog() > 0 {
             let took = send(w.link.outbox, w.link.sent)
@@ -619,9 +623,11 @@ pub fn Node.ws_flush(mut n: Node, id: u64, send: |std.bytes.Bytes, u64| -> u64) 
             sent += took
         }
         since = w.link.waits_since()
+        w.sent += sent
+        delivered = w.sent
     }
     n.stats.bytes_out += sent
-    n.rooms.waits(sfu.Line { id }, since)
+    n.rooms.waits(sfu.Line { id }, since, delivered)
 }
 
 pub fn Node.ws_is_done(n: Node, id: u64) -> bool { if n.ws.get_view(id) is .Some(w) { w.link.is_closed() && w.link.backlog() == 0 } else { true } }

@@ -225,3 +225,24 @@ pub fn kind(k: model.Notify.Kind) -> lang.Text {
         .Voice => lang.Text { de: "Anrufe und Live", en: "Calls and Live" }
     }
 }
+
+/// When a browser counts somebody as away.
+pub const AWAY: lang.Text = lang.Text { de: "Abwesend", en: "Away" }
+pub const AWAY_ALL: lang.Text = lang.Text { de: "Eingaben am ganzen Computer zählen", en: "Count input anywhere on the computer" }
+/// `all` and `page` are the spans without input on the whole computer and in Gelabber alone, in words.
+pub fn away_all_hint(all: str, page: str) -> lang.Text {
+    lang.Text {
+        de: "Dann giltst du nach $all ohne Eingabe am Computer als abwesend. Sonst sieht der Browser nur Eingaben in Gelabber und wartet $page. Er fragt dich einmal um Erlaubnis."
+        en: "You then count as away after $all without input on the computer. Otherwise the browser only sees input in Gelabber and waits $page. It asks for your permission once."
+    }
+}
+pub fn away_page(page: str) -> lang.Text {
+    lang.Text {
+        de: "Dieser Browser sieht nur Eingaben in Gelabber. Du giltst nach $page ohne Eingabe als abwesend, in einem Sprachkanal aber nicht."
+        en: "This browser only sees input in Gelabber. You count as away after $page without input, but not in a voice channel."
+    }
+}
+pub const AWAY_REFUSED: lang.Text = lang.Text {
+    de: "Der Browser erlaubt es nicht. Erlaube es in den Einstellungen des Browsers für diese Seite und schalte es dann noch einmal ein."
+    en: "The browser does not allow it. Allow it in the browser’s settings for this page and then turn it on again."
+}

@@ -15,6 +15,8 @@ pub struct Pusher {
 @derive(Eq, Show)
 pub enum PushNews {
     Said(model.Message)
+    /// An edit calls these people for the first time.
+    Named { to: Vec<model.Id<model.User>>, message: model.Message }
     Gone { room: model.Id<model.Room>, message: model.Id<model.Message> }
     Read { user: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message> }
     Reacted { to: model.Id<model.User>, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64 }
@@ -76,11 +78,24 @@ priv fn note_push(mut w: World, t: Told) {
     }
 }
 
+/// Notes that an edit calls these people for the first time.
+pub fn World.push_named(mut w: World, move to: Vec<model.Id<model.User>>, m: model.Message) {
+    to.retain { x => w.pushes.users.contains(x) }
+    if !to.is_empty() { w.pushes.news.push(.Named { to: move to, message: m.clone() }) }
+}
+
 /// Whether one more message of this class may go out now.
 pub fn World.has_push_room(w: World, class: PushClass) -> bool {
     let about: Set<i64> = Set.new()
     for p in w.pushes.out { if p.class == class { let _ = about.insert(p.about) } }
     about.len() < PUSHES_MOST
+}
+
+/// The same before one goes out: a push that finds no room is dropped, and the operator can see how many were.
+pub fn World.takes_push(mut w: World, class: PushClass) -> bool {
+    if w.has_push_room(class) { return true }
+    w.meters.count("gelabber_rate_limited_total{bucket=\"push_dropped\"}")
+    false
 }
 
 /// Whether the browser of this sign-in gets the person's pushes.

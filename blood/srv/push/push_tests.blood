@@ -260,7 +260,7 @@ test "MSG-211 a mention goes out at once, an ordinary message twice a minute and
     }
 }
 
-test "MSG-211 in a crowd only a name pages, and an ordinary message those who chose it; one message waits at most 16 times in its class" {
+test "MSG-211 OPS-077 in a crowd only a name pages, and an ordinary message those who chose it; of one class at most 16 messages wait, and the operator sees how many were dropped" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -277,15 +277,11 @@ test "MSG-211 in a crowd only a name pages, and an ordinary message those who ch
         s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), level: .Some(.All) }))? }?
         pass(30)
         assert post(mut s, till, "ordinary", .None)?.1.len() == 1
-        let kept: Vec<srv.live.Pushed> = []
-        for _ in 0..20 {
-            kept.append_cloned(post(mut s, till, "you", for_rafi(s))?.1)
-            s.world.pushes.out = kept.clone()
-            kept = kept.clone()
-            if s.world.pushes.out.len() == srv.live.PUSHES_MOST { break }
-        }
-        s.world.pushes.out = kept
+        for _ in 0..srv.live.PUSHES_MOST { s.world.pushes.out = post(mut s, till, "you", for_rafi(s))?.1 }
         assert !s.world.has_push_room(.Called) && s.world.has_push_room(.Direct)
+        assert !s.world.meters.text([]).contains("push_dropped")
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == srv.live.PUSHES_MOST
+        assert s.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"push_dropped\"} 1\n")
     }
 }
 
@@ -444,5 +440,102 @@ test "MSG-186 a reply in a post pages whoever follows it, as a mention does, and
         assert post(mut s, till, "two", .None)?.1.len() == 1 && post(mut s, till, "three", .None)?.1.len() == 1
         s.world.act<()>(.None) { _ => let _ = srv.live.follow(rafi.user, post_room, false, true)? }?
         assert post(mut s, till, "four", .None)?.1.is_empty()
+    }
+}
+
+test "ACC-173 others see do not disturb, nothing is pushed then, and what is unread goes on counting" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let _ = s.heard(till)?
+        s.world.act<()>(.None) { mut w =>
+            w.put_manners(rafi.user, srv.live.Manners { mode: .Busy })?
+            w.note_presence(rafi.user)
+        }?
+        assert s.heard(till)?.contains(.People(.Shown(model.Shown { user: rafi.user, presence: .Busy })))
+        let calls = for_rafi(s)
+        let (id, got) = post(mut s, till, "Hey", calls)?
+        assert got.is_empty()
+        s.world.act<()>(.None) { mut w => srv.notify.hear(mut w, .Message(.New { message: model.Message { id, room, author: till.user, text: "Hey", made_ms: srv.live.now_ms(), calls: calls.clone() }, key: "" }))? }?
+        assert srv.notify.start(s.world, rafi)?.unread.any({ u => u.room == room && u.count == 1 && u.calls == 1 })
+    }
+}
+
+test "MSG-200 whoever hides contents reads in a push only who it is from, on all devices and only by choice" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, room, voice) = (s.till.clone(), s.rafi.clone(), s.text, s.voice)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let by = model.User { id: till.user, name: "till", username: "till" }
+        let plan = model.Plan { id: model.Id<model.Plan> { n: 5 }, server: s.server, room: voice, maker: .None, text: model.Plan.Text { title: "Chess", start_ms: 1 } }
+        let others: [model.Event] = [
+            .Notify(.Reacted { room, message: model.Id<model.Message> { n: 5 }, emoji: "👍", by, others: 0 })
+            .Plan(.Told { plan, news: .Begins, at_ms: 1 })
+        ]
+        for hides in [false, true] {
+            if hides {
+                let _ = s.heard(rafi)?
+                chooses(mut s, rafi, .Prefs(model.Notify.Prefs { hide: true }))?
+                assert s.heard(rafi)?.contains(.Notify(.Prefs(model.Notify.Prefs { hide: true })))
+            }
+            let calls = for_rafi(s)
+            let (_, all) = post(mut s, till, "The key is under the mat", calls)?
+            tells(mut s, .User(rafi.user), others)?
+            all.append_cloned(out(mut s)?)
+            let seat = sit(mut s, till, voice)?
+            shows(mut s, seat, true)?
+            all.append_cloned(out(mut s)?)
+            assert all.len() == 4
+            for p in all {
+                let told = ["under the mat", "general", "Living room", "Home", "👍", "Chess"].any { x => p.parcel.payload.contains(x) }
+                assert told == !hides
+            }
+            assert says(all[0])? is .Show { title, .. } && title == (if hides { "New message from till" } else { "till mentioned you · #general · Home" })
+            rise(mut s, seat)?
+            pass(1800)
+        }
+    }
+}
+
+test "MSG-217 without a key nobody signs up for pushes, with one only at the services the operator allows, and a device that its service gave up is forgotten" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let on = std.mem.replace(mut s.world.settings.push, .None)
+        assert key(s.world).is_empty() && refuses(mut s, rafi, device("push.example.org/1"))
+        s.world.settings.push = move on
+        assert !key(s.world).is_empty() && refuses(mut s, rafi, device("push.elsewhere.example/1"))
+        for at in ["push.example.org/1", "push.example.org/2"] { follows(mut s, rafi, device(at))? }
+        let calls = for_rafi(s)
+        let (_, got) = post(mut s, till, "one", calls)?
+        assert got.len() == 2
+        s.world.act<()>(.None) { mut w => {
+            went(mut w, got[0], 410)?
+            went(mut w, got[1], 201)?
+        } }?
+        let (_, left) = post(mut s, till, "two", calls)?
+        assert left.len() == 1 && left[0].device == got[1].device
+        assert sql"SELECT count(*) FROM push_devices".scalar<i64>()? == 1
+    }
+}
+
+test "MSG-026 a push goes to whom an edit calls for the first time, to nobody else, and not to whoever ignores such calls" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, room) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
+        follows(mut s, rafi, device("push.example.org/1"))?
+        follows(mut s, eva, device("push.example.org/2"))?
+        // It named Eva from the beginning.
+        let both: Option<model.Message.Calls> = .Some(model.Message.Calls { people: [eva.user, rafi.user] })
+        let (id, _) = post(mut s, till, "Tonight, <@${eva.user.n}>?", .None)?
+        let m = model.Message { id, room, author: till.user, text: "Tonight at eight, <@${eva.user.n}> and <@${rafi.user.n}>?", made_ms: srv.live.now_ms(), calls: both }
+        s.world.push_named([rafi.user], m)
+        let got = out(mut s)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, message, .. } && title == "till mentioned you · #general · Home" && message == id.n
+        // Without a call that counts for the person it is no news to them either.
+        s.world.push_named([rafi.user], model.Message { calls: .None, ..m.clone() })
+        assert out(mut s)?.is_empty()
     }
 }

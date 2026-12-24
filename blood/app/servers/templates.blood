@@ -116,7 +116,7 @@ fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Bu
             return
         }
         b.words(.Para, "join-text", model.Template.link(c.public, t.code))
-        b.words(.Para, "field-hint", "${lang.templates.last(c.language, t.synced_ms, c.zone_min)}. ${c.t(lang.templates.SYNC_TEXT)}")
+        b.words(.Para, "field-hint", "${lang.templates.last(c.language, t.synced_ms, c.zone())}. ${c.t(lang.templates.SYNC_TEXT)}")
         b.el(.Row, "set-row") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.templates.COPY), icon: "copy", tone: .Main }, Msg.Template(.Copy))
             kit.button(mut b, kit.Button { label: c.t(lang.templates.SYNC), flags: busy }, Msg.Template(.Keep))

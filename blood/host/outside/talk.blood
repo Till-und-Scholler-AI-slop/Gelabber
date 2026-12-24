@@ -14,6 +14,8 @@ pub enum Ask {
     AutoStart { on: bool, reason: str }
     /// Whether the desktop has a service for notices.
     Notices
+    /// Whether somebody touched the computer in the last `ms`. Only GNOME answers this.
+    Hands { ms: i64 }
     Show { banner: app.base.Banner, face: Option<host.system.Icon> }
     Hide { tag: str }
     /// The call for the media controls.
@@ -36,6 +38,9 @@ enum Awaited {
     Start
     Light
     Service
+    Rests { ms: i64 }
+    /// A setting of the desktop. An older portal is asked once more in its own way.
+    Setting { space: str, key: str, old: bool }
     Notice { tag: str, path: str }
 }
 
@@ -59,13 +64,19 @@ struct Talk {
     held: Vec<str> = []
     count: i64 = 0
     urgent: bool = false
+    /// Which of the settings for less motion ask for it.
+    stills: [bool; 3] = [false, false, false]
     stands: Vec<Stands> = []
     card: Option<app.base.CallCard> = .None
     /// The screen has to stay on: by a request to the portal, or by the number the desktop gave.
     lit: bool = false
     light: str = ""
     lamp: Option<u32> = .None
+    /// Nobody here tells how long the computer rests.
+    blind: bool = false
 }
+
+const MONITOR: str = "org.gnome.Mutter.IdleMonitor"
 
 const NOTICES: str = "org.freedesktop.Notifications"
 const NOTICES_AT: str = "/org/freedesktop/Notifications"
@@ -103,8 +114,10 @@ fn Talk.begin(name: str, flatpak: bool) -> Talk {
     t.follow("type='signal',interface='$REQUEST'")
     t.follow("type='signal',interface='$SHORTCUTS'")
     t.follow("type='signal',interface='$NOTICES'")
+    t.follow("type='signal',interface='$SETTINGS',member='SettingChanged'")
     // Has to be the first word to the portal. Older ones do not know it, and in a sandbox it is known already.
     if !flatpak { let _ = t.say(host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.host.portal.Registry", "Register", [text(app_id(false)), host.dbus.options([])])) }
+    for (space, key) in LOOKED_AT { t.read(space, key, false) }
     t
 }
 
@@ -145,6 +158,7 @@ fn Talk.ask(mut t: Talk, move a: Ask) {
                 t.light = request_at(t.name, "gelabber${t.asked}")
             } else { t.await(host.dbus.call(SAVER, SAVER_AT, SAVER, "Inhibit", [text("Gelabber"), text(reason)]), .Light) }
         }
+        .Hands { ms } => if !t.blind { t.await(host.dbus.call(MONITOR, "/org/gnome/Mutter/IdleMonitor/Core", MONITOR, "GetIdletime", []), .Rests { ms }) }
         .Notices => t.await(host.dbus.call(NOTICES, NOTICES_AT, NOTICES, "GetServerInformation", []), .Service)
         .Show { banner: b, face } => {
             let old: u32 = 0
@@ -212,11 +226,11 @@ fn Talk.let_go(mut t: Talk) {
 
 fn Talk.no_keys(mut t: Talk, why: app.base.Unbound) {
     let all: Vec<app.base.Bound> = []
-    for k in t.keys { all.push(app.base.Bound { act: k.act.clone(), shown: k.keys.clone(), wrong: .Some(why) }) }
+    for k in t.keys { all.push(app.base.Bound { act: k.act.clone(), wrong: .Some(why) }) }
     t.signs.push(.Bound { keys: move all })
 }
 
-/// What the desktop calls the keys. One that it does not name has none.
+/// What the desktop calls the keys. One without a name has none: the person has to give it one there.
 fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
     let all: Vec<app.base.Bound> = []
     for k in t.keys {
@@ -225,7 +239,7 @@ fn Talk.bound(t: Talk, list: Vec<host.dbus.Value>) -> host.system.Sign {
             let of = l.items()
             if of.len() == 2 && of[0].str() == .Some(k.act.clone()) && of[1].at("trigger_description") is .Some(d) { shown = (d.str() ?? "").trim() }
         }
-        all.push(app.base.Bound { act: k.act.clone(), shown, wrong: if shown.is_empty() { .Some(.Taken) } else { .None } })
+        all.push(app.base.Bound { act: k.act.clone(), shown, wrong: if shown.is_empty() { .Some(.Unassigned) } else { .None } })
     }
     .Bound { keys: move all }
 }
@@ -268,11 +282,16 @@ fn Talk.answered(mut t: Talk, what: Awaited, m: host.dbus.Message) {
             // It may have been let go meanwhile.
             if t.lit { t.lamp = .Some(n.to_u32()) } else { let _ = t.say(host.dbus.call(SAVER, SAVER_AT, SAVER, "UnInhibit", [.U32(n.to_u32())])) }
         }
+        .Rests { ms } => {
+            let rests: Option<i64> = if ok && m.body.len() == 1 { m.body[0].number() } else { .None }
+            if rests is .Some(n) { t.signs.push(.Hands { on: n < ms }) } else { t.blind = true }
+        }
         .Service => t.signs.push(.Notices { may: if ok { .Yes } else { .No } })
         .Notice { tag, path } => if ok && m.body.len() == 1 && m.body[0].number() is .Some(id) {
             t.stands.retain { s => s.tag != tag }
             t.stands.push(Stands { tag: tag.clone(), id: id.to_u32(), path: path.clone() })
         }
+        .Setting { space, key, old } => if ok && m.body.len() == 1 { t.wants(space, key, m.body[0]) } else if !ok && !old { t.read(space, key, true) }
         .Folder { path } => if !ok { t.opens.push(std.path.parent(path) ?? "/") }
         // The answer itself comes with a signal; an error means that none will come.
         .Session | .Keys | .Start => if !ok && t.forget(what) {
@@ -292,7 +311,7 @@ fn Talk.signal(mut t: Talk, m: host.dbus.Message) {
     if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(WATCHER.clone()) {
         // The panel started, or it is gone.
         if m.body[2].str() == .Some("") { t.signs.push(.TrayGone) } else if !t.panel.items.is_empty() { t.enter() }
-    } else if m.interface == NOTICES && m.body.len() == 2 {
+    } else if m.interface == SETTINGS && m.member == "SettingChanged" && m.body.len() == 3 { t.wants(m.body[0].str() ?? "", m.body[1].str() ?? "", m.body[2]) } else if m.interface == NOTICES && m.body.len() == 2 {
         let id = m.body[0].number() ?? 0
         for s in t.stands { if s.id.to_i64() == id && m.member == "ActionInvoked" { t.signs.push(.Notice { path: s.path.clone() }) } }
         if m.member == "NotificationClosed" { t.stands.retain { s => s.id.to_i64() != id } }
@@ -336,7 +355,7 @@ fn Talk.response(mut t: Talk, what: Awaited, code: i64, results: host.dbus.Value
             let list: Vec<host.dbus.Value> = []
             for k in t.keys {
                 let about: Vec<(str, host.dbus.Value)> = [("description", text(k.label))]
-                if host.system.Key.read(k.keys) is .Some(key) { about.push(("preferred_trigger", text(key.portal()))) }
+                if host.system.Key.read(k.keys) is .Some(key) && key.portal(k.sign) is .Some(wish) { about.push(("preferred_trigger", text(wish))) }
                 list.push(.Struct([text(k.act), host.dbus.options(move about)]))
             }
             // No window is named, so the desktop's question stands on its own.

@@ -80,12 +80,18 @@ pub fn effects(at: u64, mut out: [u8]) -> u32 {
     n
 }
 
-/// Somebody else writes into the room "allgemein".
+/// Somebody else writes into the open room. In a forum it goes to the post that was quiet for the longest time and is not pinned.
 @export("app_other")
 pub fn other(at: u64, text: [u8]) -> u32 {
     let .Some(d) = std.hot.try_box_take<Demo>(at) else { return 0 }
     let mira = d.play.fake.people[1].user.id
     let room = d.play.app.s.core.room ?? d.play.fake.rooms[0].id
+    let quiet = std.i64.MAX
+    for p in d.play.fake.posts.clone() {
+        if p.forum != (d.play.app.s.core.room ?? room) || p.pinned_ms.is_some() || p.active_ms >= quiet { continue }
+        quiet = p.active_ms
+        room = p.room
+    }
     let _ = d.play.fake.write(mira, room, std.text.from_utf8_lossy(text))
     d.play.settle()
     let n = d.done()

@@ -6,6 +6,9 @@
 ///  u8   | u8    | u16     | u32        | u64                  | 4 bytes      |
 /// ```
 ///
+/// The four bytes of a picture are its codec, how many numbers before it the picture lies that it builds on, and
+/// how long it took to code in tenths of a millisecond.
+///
 /// All numbers are big endian. The server gives out the number of a seat and checks it on every
 /// object, so the same header serves every receiver and forwarding changes no byte.
 namespace media.wire
@@ -38,6 +41,8 @@ pub enum Kind {
 /// A key frame, for pictures. A voice loud enough to count as speaking, for sound.
 pub const FLAG_KEY: u8 = 1
 pub const FLAG_LOUD: u8 = 1
+/// Pictures only: no other picture builds on it, so a viewer with a narrow line can do without it.
+pub const FLAG_SPARE: u8 = 2
 /// Sound only: `u16` length and the packet before this one come first.
 pub const FLAG_REPEAT: u8 = 2
 /// Sound only: the voice ended at `time_us`. There is no packet of its own.
@@ -131,12 +136,13 @@ pub enum Codec { H264, Vp8, Vp9, Av1, Hevc }
 
 priv const CODECS: [Codec; 5] = [.H264, .Vp8, .Vp9, .Av1, .Hevc]
 
-/// Writes one picture. `encode_us` is how long it took to code, for people who look for delay.
-pub fn write_picture(h: Header, codec: Codec, encode_us: u64, data: [u8]) -> std.bytes.Bytes {
+/// Writes one picture that builds on the one `back` numbers before it. `encode_us` is how long it took to code, for
+/// people who look for delay.
+pub fn write_picture(h: Header, codec: Codec, back: u8, encode_us: u64, data: [u8]) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.with_capacity(PICTURE_HEADER_LEN + data.len())
     h.write(mut b)
     b.push_byte(match codec { .H264 => 0, .Vp8 => 1, .Vp9 => 2, .Av1 => 3, .Hevc => 4 })
-    b.push_byte(0)
+    b.push_byte(back)
     b.push_u16_be(std.num.min(encode_us / 100, 65535).to_u16())
     b.push_bytes(data)
     b
@@ -146,6 +152,14 @@ pub fn write_picture(h: Header, codec: Codec, encode_us: u64, data: [u8]) -> std
 pub fn picture_codec(object: [u8]) -> Option<Codec> {
     if object.len() <= PICTURE_HEADER_LEN || object[16].to_u64() >= CODECS.len() { return .None }
     .Some(CODECS[object[16]])
+}
+
+/// The number of the picture on which picture `seq` in `object` builds, or `.None` when it says nonsense. A key
+/// frame builds on nothing, whatever this answers.
+pub fn picture_base(object: [u8], seq: u32) -> Option<u32> {
+    if object.len() <= PICTURE_HEADER_LEN { return .None }
+    let back = std.num.max(object[17], 1).to_u32()
+    if back > seq { .None } else { .Some(seq - back) }
 }
 
 /// The parts of a sound object.

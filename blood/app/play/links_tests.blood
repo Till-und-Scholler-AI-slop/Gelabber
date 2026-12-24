@@ -1,0 +1,39 @@
+/// Links that bring somebody here from outside.
+namespace app.play
+
+fn signs_in(mut p: Play) {
+    p.type_into("E-Mail-Adresse", "rafi@example.test")
+    p.type_into("Passwort", "correct horse")
+    p.press("Anmelden")
+}
+
+test "APP-011 links of invitations, templates and friends open their own page, also past the door" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let layout = model.Layout { base: model.Flags.usual(), rooms: [model.Layout.Room { kind: .Text, name: "werkzeug" }] }
+    s.fake.templates.push((model.Template { code: "temp23456789", server: s.sofa, made_ms: NOW, synced_ms: NOW }, model.Template.Card { code: "temp23456789", name: "Verein", layout }))
+    // The invitation stays known from one page of the door to the other, and is open after it.
+    s.fake.me = .None
+    let p = at(move s.fake, "/invite/$code")
+    assert p.says("Sofa") && p.has("Anmelden")
+    let goes_on = lang.accounts.invited_to(.German, "Sofa")
+    p.press("Konto erstellen")
+    assert p.address().starts_with("/register") && p.says(goes_on)
+    p.went("/login")
+    assert p.has("Passwort") && p.says(goes_on)
+    signs_in(mut p)
+    assert p.address() == "/invite/$code" && p.says("Mira Lang lädt dich ein.")
+    // A template needs somebody who is signed in, and shows what it holds.
+    let fake = std.mem.replace(mut p.fake, app.fake.Fake.new(NOW))
+    fake.me = .None
+    let q = at(move fake, "/template/temp23456789")
+    assert q.has("Passwort") && !q.says("werkzeug")
+    signs_in(mut q)
+    assert q.address() == "/template/temp23456789" && q.says("Vorlage von „Verein“") && q.says("werkzeug")
+    // A friend's code stands in the field of the page that asks for friends.
+    q.went("/friend/K7QXM2PD")
+    assert q.address() == "/d/friends" && q.typed("Benutzername oder Freundescode") == "K7QX-M2PD"
+    // What cannot be a code leads nowhere.
+    for path in ["/invite/${"a".repeat(65)}", "/invite/a.b", "/invite", "/template/a%20b", "/friend/"] { assert app.base.Address.of(path).place is .Lost { .. } }
+    assert app.base.Address.of("/invite/${"a".repeat(64)}").place is .Invite { .. }
+}

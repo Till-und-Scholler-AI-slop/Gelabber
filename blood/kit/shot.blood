@@ -1,0 +1,40 @@
+/// How a theme looks, as a small window in its colours.
+namespace kit
+
+fn theme_bar<Msg: std.Storable>(fill: u32, w: u32, mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "theme-word", w, h: 6, more: [.Tint { fill: .Some(fill) }] }) }
+
+fn theme_run(t: model.Theme, of: model.Theme.Area, from: u32) -> view.More {
+    for r in t.runs { if r.of == of { return .Tint { fill: .Some(from), to: .Some(r.to), angle: r.angle } } }
+    .Tint { fill: .Some(from) }
+}
+
+/// A small window in the colours of a theme.
+pub fn theme_shot<Msg: std.Storable>(t: model.Theme, mut b: view.Build<Msg>) {
+    let c = t.colors
+    let beside = t.side ?? model.Theme.Side { text: c.text, muted: c.muted }
+    b.enter(view.Node { kind: .Row, look: "theme-shot", flags: view.QUIET, more: [theme_run(t, .Background, c.background)] })
+    b.enter(view.Node { kind: .Col, look: "theme-rail", more: [.Tint { fill: .Some(c.rail) }] })
+    for x in [c.accent, beside.muted, beside.muted] { b.leaf(view.Node { kind: .Col, look: "theme-dot", w: 8, h: 8, more: [.Tint { fill: .Some(x) }] }) }
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "theme-side", more: [theme_run(t, .Side, c.panel)] })
+    theme_bar(beside.text, 28, mut b)
+    theme_bar(beside.muted, 20, mut b)
+    theme_bar(beside.muted, 24, mut b)
+    b.leave()
+    b.enter(view.Node { kind: .Col, look: "theme-page" })
+    theme_bar(c.text, 44, mut b)
+    theme_bar(c.muted, 56, mut b)
+    theme_bar(c.muted, 36, mut b)
+    b.leaf(view.Node { kind: .Col, look: "theme-word", w: 28, h: 10, more: [theme_run(t, .Accent, c.accent)] })
+    b.leave()
+    b.leave()
+}
+
+fn shot_looks() -> Vec<Look> { [
+    Look { name: "theme-shot", is: Style { row: true, w: .Fill, h: .Px(84), radius: .Md } }
+    Look { name: "theme-rail", is: Style { w: .Px(16), h: .Fill, pad: sides(4, 8), gap: 6 } }
+    Look { name: "theme-side", is: Style { w: .Px(44), h: .Fill, pad: all(8), gap: 6 } }
+    Look { name: "theme-page", is: Style { w: .Fill, h: .Fill, pad: all(8), gap: 6 } }
+    Look { name: "theme-word", is: Style { radius: .Sm } }
+    Look { name: "theme-dot", is: Style { radius: .Full } }
+] }

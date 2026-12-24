@@ -12,11 +12,26 @@ priv const REFUSALS_MOST: u32 = 5
 /// A decoder that worked this long since its last refusal starts to count anew.
 priv const FORGIVEN_AFTER: i64 = 10_000 * MS
 
+/// A picture that is here before its turn.
+priv struct Early {
+    object: std.bytes.Bytes
+    header: media.wire.Header
+    /// The picture on which it builds.
+    base: Option<u32>
+    /// Since when it could be decoded.
+    able: Option<i64> = .None
+}
+
 /// One size of a picture source, whose streams may overtake each other.
 struct Track {
+    /// The lowest number that is still of use, once there was a key frame.
     next: Option<u32> = .None
-    waiting: Map<u32, std.bytes.Bytes> = Map.new()
+    /// The last picture that had its turn and on which others build.
+    base: u32 = 0
+    waiting: Map<u32, Early> = Map.new()
     stuck_at: Option<i64> = .None
+    /// Until when the next picture waits for one before it that it does not need.
+    holds: Option<i64> = .None
 }
 
 @derive(Copy)
@@ -91,33 +106,82 @@ priv fn Tile.learn(mut t: Tile, late: i64, now_us: i64) {
     t.fastest = std.num.min(t.fastest, late)
 }
 
-/// A picture whose turn it is.
-priv struct Ready { header: media.wire.Header, object: std.bytes.Bytes }
+/// A picture whose turn it is, and since when it was.
+priv struct Ready { header: media.wire.Header, object: std.bytes.Bytes, able: i64 }
 
-priv fn Track.put(mut t: Track, h: media.wire.Header, move object: std.bytes.Bytes, now_us: i64) -> Vec<Ready> {
-    let ready: Vec<Ready> = []
-    if t.next is .Some(n) && h.seq < n { return ready }
+/// What decoding takes before a picture can be shown.
+priv const DECODES: i64 = 20 * MS
+
+priv fn Track.put(mut t: Track, h: media.wire.Header, move object: std.bytes.Bytes) {
+    if t.next is .Some(n) && h.seq < n { return }
     if h.has(media.wire.FLAG_KEY) {
         t.next = .Some(h.seq)
         t.waiting.retain() { seq, _ => seq > h.seq }
     }
     // Far more than a second of pictures: the sender is broken, or something is lost for good.
     if t.waiting.len() > 256 { t.waiting.clear() }
-    t.waiting.insert(h.seq, move object)
-    while t.next is .Some(n) && t.waiting.remove(n) is .Some(b) {
-        t.next = .Some(n + 1)
-        if media.wire.Header.read(b.view_of()) is .Some(own) { ready.push(Ready { header: own, object: move b }) }
+    let base = media.wire.picture_base(object.view_of(), h.seq)
+    t.waiting.insert(h.seq, Early { object: move object, header: h, base })
+}
+
+/// Takes the pictures whose turn it is. Between two that build on each other others may be missing that the
+/// server left out for this viewer, or that are only late. Those are waited for as long as it costs nothing:
+/// until the next one has to be decoded to be shown in time, which is `way` after it was taken.
+priv fn Track.take(mut t: Track, way: Option<i64>, now_us: i64) -> Vec<Ready> {
+    let ready: Vec<Ready> = []
+    t.holds = .None
+    while t.next is .Some(next) && !t.waiting.is_empty() {
+        let first = std.u32.MAX
+        for seq in t.waiting.keys_view() { first = std.num.min(first, seq) }
+        let .Some(e) = t.waiting.remove(first) else { break }
+        let key = e.header.has(media.wire.FLAG_KEY)
+        if !key && e.base != .Some(t.base) {
+            t.waiting.insert(first, move e)
+            break
+        }
+        let able = e.able ?? now_us
+        let until = e.header.time_us.to_i64() + (way ?? 0) - DECODES
+        if first > next && now_us < until {
+            e.able = .Some(able)
+            t.waiting.insert(first, move e)
+            t.holds = .Some(until)
+            break
+        }
+        t.next = .Some(first + 1)
+        if !e.header.has(media.wire.FLAG_SPARE) || key { t.base = first }
+        let Early { object, header, .. } = move e
+        ready.push(Ready { header, object: move object, able })
     }
-    if t.waiting.is_empty() { t.stuck_at = .None } else if t.stuck_at is .None || !ready.is_empty() { t.stuck_at = .Some(now_us) }
+    if t.waiting.is_empty() || t.holds.is_some() { t.stuck_at = .None } else if t.stuck_at is .None || !ready.is_empty() { t.stuck_at = .Some(now_us) }
     ready
 }
+
+/// When a picture stops to wait for one that it does not need.
+fn Tile.next_deadline(t: Tile) -> i64 { std.num.min(t.small.holds ?? std.i64.MAX, t.large.holds ?? std.i64.MAX) }
 
 /// One picture from the network. `sound` is the way of the voice that belongs to it, from the
 /// sender's clock to the loudspeaker.
 fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sound: Option<i64>, now_us: i64, mut out: Vec<Do>) {
     if t.is_given_up() || t.again.is_some() { return }
     let small = h.track.slot.is_small()
-    let ready = if small { t.small.put(h, move object, now_us) } else { t.large.put(h, move object, now_us) }
+    if small { t.small.put(h, move object) } else { t.large.put(h, move object) }
+    t.show(small, sound, now_us, mut out)
+}
+
+/// Goes on where a picture waited long enough.
+fn Tile.release(mut t: Tile, sound: Option<i64>, now_us: i64, mut out: Vec<Do>) {
+    if t.small.holds is .Some(at) && now_us >= at { t.show(true, sound, now_us, mut out) }
+    if t.large.holds is .Some(at) && now_us >= at { t.show(false, sound, now_us, mut out) }
+}
+
+/// From the sender's clock to the screen, for this picture and the sound that belongs to it.
+priv fn Tile.way(t: Tile, sound: Option<i64>) -> Option<i64> {
+    if t.delay() is .Some(d) { .Some(std.num.max(d, sound ?? std.i64.MIN)) } else { sound }
+}
+
+priv fn Tile.show(mut t: Tile, small: bool, sound: Option<i64>, now_us: i64, mut out: Vec<Do>) {
+    let way = t.way(sound)
+    let ready = if small { t.small.take(way, now_us) } else { t.large.take(way, now_us) }
     for r in move ready {
         let slot = r.header.track.slot
         let key = r.header.has(media.wire.FLAG_KEY)
@@ -139,9 +203,8 @@ fn Tile.put(mut t: Tile, h: media.wire.Header, move object: std.bytes.Bytes, sou
         if time > t.newest {
             t.newest = time
             let taken = time.to_i64()
-            t.learn(now_us - taken, now_us)
-            let way = std.num.max(t.delay() ?? 0, sound ?? std.i64.MIN)
-            show_at = .Some(std.num.clamp(taken + way, now_us, now_us + HOLD_MOST))
+            t.learn(r.able - taken, now_us)
+            show_at = .Some(std.num.clamp(taken + (t.way(sound) ?? 0), now_us, now_us + HOLD_MOST))
         }
         out.push(.Decode { seat: t.seat, source: t.source, slot, fresh: fresh || (other && key), codec, key, time_us: time, show_at, object: r.object })
     }

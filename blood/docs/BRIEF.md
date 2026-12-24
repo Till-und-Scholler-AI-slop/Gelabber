@@ -29,7 +29,7 @@ projects run here too.
 2. One Blood command at a time per agent. Test the files you changed and not whole packages:
    `blood test app/play/bots_tests.blood`, not `blood test app/play`. The landing runs everything.
 3. Server tests of more than one package: `python3 tools/as-one.py srv test --timeout 120 FILES...`.
-4. Pictures and tests in browsers: `export GELABBER_QUICK=1` before `tools/web.sh demo` and `tools/build.sh tools.shot.main`.
+4. Pictures: `export GELABBER_QUICK=1` before `tools/web.sh demo` and `tools/build.sh tools.shot.main`. All browser tests at once (`tools/web-test.sh`): `tools/web.sh demo` without it, or they run out of memory.
 5. `tools/trim.sh .blood/store-main` when it is above 5 GB. Below 9 GB free on the disk wait ten minutes and look again.
 6. Never `blood cache prune`, and never prune Docker: other projects need both.
 7. Never `pkill` or `killall`: twice such a pattern matched every process of this user. Stop only a PID that you started and

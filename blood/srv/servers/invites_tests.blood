@@ -131,7 +131,7 @@ priv fn page(mut s: srv.live.Stage, who: Option<srv.live.Actor>, code: str) -> m
     std.json.decode<model.Invite.Card>(body)?
 }
 
-test "the page of a link names the server without an account, and who invites only with one" {
+test "MSG-047 the page of a link names the server without an account, and who invites only with one" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let rafi = s.rafi.clone()

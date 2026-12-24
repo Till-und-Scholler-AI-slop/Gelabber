@@ -10,6 +10,8 @@ pub struct State {
     from: i64 = 0
     /// How many of `ops` are on their way to the server.
     flown: u64 = 0
+    /// The language before one that the server has not taken yet.
+    spoke: Option<model.Language> = .None
     /// Another device changed the themes too, and the person has to decide.
     asks: bool = false
     /// A theme that the whole app wears until somebody keeps it or goes back.
@@ -46,6 +48,7 @@ pub enum Msg {
     /// 0 the system decides, 1 dark, 2 light.
     Scheme(u64)
     Language(model.Language)
+    Clock(u64)
     /// Each with its place in the list that the page shows.
     Size(u64)
     Dense(u64)
@@ -72,6 +75,8 @@ pub enum Msg {
     Export(str)
     /// A file that somebody picked, as the host tells it.
     Import { files: str }
+    /// Sends a theme into a conversation.
+    Hand(str)
     CloseEdit
     Name { text: str }
     Dark(bool)
@@ -107,6 +112,8 @@ impl view.Typed for Msg {
 pub const SCHEME: str = "scheme"
 const ACCENTS: str = "accents"
 pub const LANGUAGE: str = "language"
+const CLOCK: str = "clock"
+const CLOCKS: [model.Message.Clock; 3] = [.Usual, .Whole, .Half]
 /// The names under which this device keeps its choices.
 pub const SIZE: str = "size"
 pub const DENSE: str = "dense"
@@ -141,11 +148,12 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.done(app.base.COPIES)
         }
         .Language(l) => {
-            c.language = l
-            c.save(LANGUAGE, match l { .German => "de", .English => "en" })
-            c.look()
-            c.done(LANGUAGE)
+            if l == c.language { return }
+            if s.spoke is .None { s.spoke = .Some(c.language) }
+            c.speak(l)
+            c.ask(.Account(.Speak { language: l }))
         }
+        .Clock(i) => c.ask(.Message(.Like(model.Message.Taste { clock: CLOCKS[std.num.min(i, CLOCKS.len() - 1)], ..c.taste })))
         .Size(i) => s.keep(SIZE, "${SIZES[std.num.min(i, SIZES.len() - 1)]}", mut c)
         .Dense(i) => s.keep(DENSE, match i { 0 => "-4", 2 => "4", _ => "" }, mut c)
         .Bright(i) => s.keep(BRIGHT, "${BRIGHTS[std.num.min(i, BRIGHTS.len() - 1)]}", mut c)
@@ -168,7 +176,14 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Wear => {
             let .Some(t) = std.mem.replace(mut s.trying, .None) else { return }
             c.save(ALONE, "")
-            s.change(.Apply(t.id.clone()), mut c)
+            // One out of a message is not among the own ones yet.
+            if s.theme(t.id) is .None {
+                if !s.has_room(mut c) {
+                    s.put_on(mut c)
+                    return
+                }
+                s.change(.Keep(t.clone()), mut c)
+            } else { s.change(.Apply(t.id.clone()), mut c) }
             c.say(c.t(lang.themes.WORN).replace("{name}", theme_name(c, t)))
         }
         .Back => {
@@ -226,8 +241,31 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
             s.put_on(mut c)
         }
+        .Yes { command: .Account(.Speak { .. }), .. } => {
+            s.spoke = .None
+            c.done(LANGUAGE)
+        }
+        .No { command: .Account(.Speak { .. }), refusal } => {
+            if std.mem.replace(mut s.spoke, .None) is .Some(l) { c.speak(l) }
+            c.fault(lang.refusal(c.language, refusal))
+        }
+        .Yes { command: .Message(.Like(_)), .. } => c.done(CLOCK)
         .Yes { command: .Look(.Put { .. }), reply: .Look(.Put(doc)) } => s.stored(doc, mut c)
         .No { command: .Look(.Put { .. }), refusal } => s.refused_by(refusal, mut c)
+        .Theme { theme, keep } => {
+            let t = model.Theme { id: s.fresh_id(c), ..theme.clone() }
+            if !keep {
+                s.trying = .Some(move t)
+                s.put_on(mut c)
+                return
+            }
+            if !s.has_room(mut c) { return }
+            // Keeping one wears it, and nobody asked for that here.
+            let worn = s.doc().active.clone()
+            s.change(.Keep(t.clone()), mut c)
+            s.change(.Apply(worn), mut c)
+            c.say(lang.themes.kept(c.language, theme_name(c, t)))
+        }
         .Dress => {
             // Whoever says "not now" is asked again once the system stopped asking and starts anew.
             if !c.system_strong { c.choose(NO_HINT, false) }
@@ -263,7 +301,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     let out: Vec<app.base.Section> = [
         app.base.Section { key: "appearance", title: lang.settings.APPEARANCE, icon: "light", group: lang.settings.GROUP_APP, rank: 200, holds: [lang.settings.SCHEME, lang.settings.SIZE, lang.settings.DENSE, lang.settings.BRIGHT, lang.settings.MOTION, lang.settings.ICON] }
         app.base.Section { key: "themes", title: lang.themes.TITLE, icon: "palette", group: lang.settings.GROUP_APP, rank: 220, holds: [lang.themes.GALLERY, lang.themes.PAIR, lang.themes.ACCENTS, lang.themes.OWN, lang.themes.ALONE] }
-        app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 205, holds: [lang.settings.TONGUE] }
+        app.base.Section { key: "language", title: lang.settings.LANGUAGE, icon: "language", group: lang.settings.GROUP_APP, rank: 205, holds: [lang.settings.TONGUE, lang.settings.CLOCK] }
         app.base.Section { key: "advanced", title: lang.settings.ADVANCED, icon: "settings", group: lang.settings.GROUP_APP, rank: 280, holds: [lang.settings.ID] }
         app.base.Section { key: "about", title: lang.about.TITLE, icon: "info", group: lang.settings.GROUP_APP, rank: 299, holds: [lang.about.VERSION, lang.about.NEWS, lang.about.INSTANCE, lang.about.LICENCES] }
     ]

@@ -2,14 +2,18 @@
 namespace srv.app
 
 fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    let got = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
+    let .Yes(reply) = answer(mut s, who, cmd, .None)? else { fail .Broken }
+    reply
+}
+
+/// `done` is what a job brought that the command asked for before.
+fn answer(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command, done: Option<jobs.Done>) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    s.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, cmd.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
         | sql.Error.Usage | sql.Error.Internal => fail model.Refusal.Broken
         no => fail no
     }
-    let .Yes(reply) = got else { fail .Broken }
-    reply
 }
 
 fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
@@ -70,6 +74,40 @@ test "SRV-084 whoever may not send messages reads and reacts, but writes and edi
     }
 }
 
+test "MSG-003 a refused message says why, a timeout and a waiting time until when, and nobody gets it" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, room) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let board = c.board.clone()
+        let letter = model.Command.Message(.Send { key: "k", room, text: "Hello" })
+        assert (try ask(mut s, eva, letter)) == .Err(.Missing)
+        // An operator blocked the server.
+        let bar = model.Bar { why: "Spam", until_ms: .None }
+        s.world.act<()>(.None) { mut w => w.block(server, .Some(bar.clone()))? }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Blocked(bar))
+        s.world.act<()>(.None) { mut w =>
+            w.block(server, .None)?
+            w.put_board(model.Board { safety: model.Safety { has_rules: true }, ..board.clone() })?
+        }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Denied(.Rules))
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { safety: model.Safety { wait_ms: 1_000_000_000_000 }, ..board.clone() })? }?
+        assert (try ask(mut s, rafi, letter)) is .Err(.Denied(.Waiting { until_ms })) && until_ms > srv.live.now_ms()
+        let until = srv.live.now_ms() + 60_000
+        s.world.act<()>(.None) { mut w =>
+            w.put_board(board.clone())?
+            w.put_timeout(server, rafi.user, until)?
+        }?
+        assert (try ask(mut s, rafi, letter)) == .Err(.Denied(.TimedOut { until_ms: until }))
+        assert texts(mut s, till, .Newest)?.is_empty()
+        // The key was not used up, so the same message goes out as soon as it may.
+        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        assert ask(mut s, rafi, letter)? is .Message(.Sent { .. }) && texts(mut s, till, .Newest)? == ["Hello"]
+        s.world.set(.MessagesPerMinute, "1")?
+        assert (try ask(mut s, rafi, .Message(.Send { key: "k2", room, text: "Again" }))) is .Err(.TooOften { wait_ms }) && wait_ms > 0
+    }
+}
+
 test "SRV-085 whoever may not send files sends text, and a file stays with them" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -121,18 +159,19 @@ test "SRV-088 MSG-129 without the right to the history a room starts when somebo
         let s = stage()?
         let (till, eva, server, room) = (s.till.clone(), s.eva.clone(), s.server, s.text)
         let old = write(mut s, till, "k1", "Before", [])?
-        let _ = ask(mut s, till, .Message(.Pin { id: old.id }))?
         std.sys.Clock.sleep(std.time.seconds(1))
+        let _ = ask(mut s, till, .Message(.Pin { id: old.id }))?
         s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
         std.sys.Clock.sleep(std.time.seconds(1))
         let _ = ask(mut s, till, .Message(.Send { key: "k2", room, text: "After", answers: .Some(model.Message.Answer { id: old.id }) }))?
         assert texts(mut s, eva, .Newest)? == ["Before", "After"]
+        assert ask(mut s, eva, .Message(.Read { room, part: .Newest }))? is .Message(.Page { new_pin: sees, .. }) && sees
         all_may(mut s, .ReadHistory, false)?
         assert texts(mut s, eva, .Newest)? == ["After"]
         assert (try ask(mut s, eva, .Message(.Read { room, part: .Around(old.id) }))) == .Err(.Missing)
         assert (try ask(mut s, eva, .Message(.React { id: old.id, emoji: "👍" }))) == .Err(.Missing)
-        let .Message(.Page { messages, .. }) = ask(mut s, eva, .Message(.Read { room, part: .Newest }))? else { assert false }
-        assert messages[0].answers is .Some(a) && a.what == .Hidden && a.text == "" && a.author is .None
+        let .Message(.Page { messages, new_pin, .. }) = ask(mut s, eva, .Message(.Read { room, part: .Newest }))? else { assert false }
+        assert messages[0].answers is .Some(a) && a.what == .Hidden && a.text == "" && a.author is .None && !new_pin
         assert ask(mut s, eva, .Message(.Pins { room }))? is .Message(.Pins { messages: pins, .. }) && pins.is_empty()
         let _ = give(mut s, eva, [.ReadHistory])?
         assert texts(mut s, eva, .Newest)? == ["Before", "After"]

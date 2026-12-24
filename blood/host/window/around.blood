@@ -32,10 +32,16 @@ pub struct Around {
     shown: Option<app.base.Tray> = .None
     pub ends: Option<End> = .None
     front: bool = true
+    /// The system tells the keys of the window.
+    listens: bool = false
     /// `GELABBER_MEDIA_LOG=1`: the verbose log tells of calls, too.
     media: bool = false
     /// Where new versions are asked for.
     updates: str = ""
+    /// The system says that somebody is at the computer, until it says otherwise.
+    hands: bool = false
+    /// When the system is asked for that again, by the clock that never goes back.
+    looks: i64 = 0
     /// A start in the background waits this long for a tray, by the clock that never goes back.
     waits: i64 = 0
     /// The system was asked to keep the screen on, and refused until this time.
@@ -47,6 +53,9 @@ pub struct Around {
 const TRAY_MS: i64 = 5000
 /// A system that does not keep the screen on is asked again after this long.
 const LIGHT_MS: i64 = 60_000
+
+/// How often the system is asked whether somebody is at the computer.
+const HANDS_MS: i64 = 30_000
 
 fn Around.logs_call(a: Around) -> bool { a.media && a.desk.log_verbose }
 
@@ -104,17 +113,39 @@ pub fn Around.tend(mut a: Around, mut c: Client, now: i64, clock: i64, front: bo
         // Nobody could find the window without a tray, and nobody can sign in without a window.
         if c.app.s.core.session is .Out || (!a.desk.tray && clock >= a.waits) { a.show() }
     }
+    if clock >= a.looks {
+        a.looks = clock + HANDS_MS
+        c.alarm("host.hands", HANDS_MS)
+        if host.system.Outside.touched(HANDS_MS) || a.hands {
+            c.app.input(now, .Used)
+            heard = true
+        }
+    }
     let front = front && !a.hidden
     if front != a.front {
         a.front = front
         c.app.input(now, .Front { front })
+        // Another program hears it come up.
+        if !front { c.let_go(now) }
         heard = true
     }
+    a.listen(mut c, now)
     a.light(mut c, now)
     if a.told == .Some(a.desk.clone()) { return heard }
     a.told = .Some(a.desk.clone())
     c.app.input(now, .Desk(.Is(a.desk.clone())))
     true
+}
+
+fn Around.listen(mut a: Around, mut c: Client, now: i64) needs { host.system.Outside } {
+    let records = c.app.s.core.calls.records.is_some()
+    if records != c.hand.records {
+        c.let_go(now)
+        c.hand.records = records
+    }
+    if c.hand.listens() == a.listens { return }
+    a.listens = c.hand.listens()
+    host.system.Outside.listen(a.listens)
 }
 
 /// Nobody watches in a window that is in the tray.
@@ -159,6 +190,11 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
         .Link { href } => .Some(.Link { href: move href })
         .Hotkey { act, down } => .Some(.Hotkey { act: move act, down })
         .Bound { keys } => .Some(.Bound(move keys))
+        .Press { key, down } => {
+            let what = c.hand.hears(key, down, c.desk.writes())
+            c.handed(move what, now)
+            .None
+        }
         .Chosen { paths } => {
             if a.wishes.is_empty() { return .None }
             a.chosen(mut c, move paths)
@@ -185,6 +221,23 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
         }
         .Notices { may } => {
             c.app.input(now, .Notices { may })
+            .None
+        }
+        .Hands { on } => {
+            a.hands = on
+            if on { a.looks = 0 }
+            .None
+        }
+        .Wants { dark, strong, still } => {
+            c.desk.wants(mut c.app, now, dark, strong, still)
+            .None
+        }
+        .Accent { rgb } => {
+            c.app.input(now, .Own { theme: c.app.s.core.system_theme.clone(), accent: rgb })
+            .None
+        }
+        .Colours { theme } => {
+            c.app.input(now, .Own { theme: move theme, accent: c.app.s.core.system_accent })
             .None
         }
         .Notice { path } => {

@@ -1,0 +1,202 @@
+/// The emoji of the open server in its settings. Members see them, managers change them. Everything is stored at
+/// once: a picture as soon as it is chosen, a name when somebody leaves its field.
+namespace app.servers
+
+pub struct Emojis {
+    /// Pictures on their way, by the name that the host gives them.
+    coming: Vec<Arriving> = []
+    /// Names that are typed and not stored, by the id of their emoji, and why the server did not take them.
+    typed: Map<i64, str> = Map.new()
+    wrong: Map<i64, str> = Map.new()
+}
+
+@derive(Eq, Show)
+pub struct Arriving { file: str, server: model.Id<model.Server>, name: str, key: str }
+
+@derive(Eq, Show)
+pub enum EmojiMsg {
+    Files { json: str }
+    Name { id: model.Id<model.File>, text: str }
+    /// Stores the name that is typed.
+    Keep(model.Id<model.File>)
+    Drop(model.Id<model.File>)
+}
+
+fn EmojiMsg.with_text(move m: EmojiMsg, text: str) -> EmojiMsg {
+    match move m {
+        .Files { .. } => .Files { json: text.clone() }
+        .Name { id, .. } => .Name { id, text: text.clone() }
+        other => other
+    }
+}
+
+const EMOJI: str = "servers.emoji:"
+
+fn on_emoji(mut s: State, move m: EmojiMsg, mut c: app.base.Core) {
+    let .Some(h) = open_server(c) else { return }
+    match move m {
+        .Files { json } => bring(mut s, h, json, mut c)
+        .Name { id, text } => {
+            s.emojis.typed.insert(id.n, text.clone())
+            let _ = s.emojis.wrong.remove(id.n)
+        }
+        .Keep(id) => {
+            let .Some(name) = s.emojis.typed.lookup(id.n) else { return }
+            let .Some(e) = h.emoji.find(id.n) else { return }
+            if name.trim() == e.name {
+                let _ = s.emojis.typed.remove(id.n)
+                return
+            }
+            match try model.Emoji.clean_name(name) {
+                .Ok(clean) => c.ask(.Server(.RenameEmoji { server: h.id, emoji: id, name: clean }))
+                .Err(no) => s.emojis.wrong.insert(id.n, why_not(c, no))
+            }
+        }
+        .Drop(id) => c.ask(.Server(.DropEmoji { server: h.id, emoji: id }))
+    }
+}
+
+/// Uploads each picture that somebody picked, as long as there is room for it.
+fn bring(mut s: State, h: model.Server, json: str, mut c: app.base.Core) {
+    let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
+    for p in picked {
+        let wrong: Option<str> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(c.t(lang.profile.NO_PICTURE)) }
+            else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refusal(c.language, .File(.TooLarge { most: model.RAW_PICTURE_MOST }))) }
+            else if h.emoji.all.len() + s.emojis.coming.len() >= model.EMOJI_MOST { .Some(c.t(lang.emoji.FULL)) } else { .None }
+        if wrong is .Some(why) {
+            c.fx.push(.Forget { file: p.file.clone() })
+            c.fault(why)
+            continue
+        }
+        s.emojis.coming.push(Arriving { file: p.file.clone(), server: h.id, name: free_word(h, s.emojis.coming, model.Emoji.name_from(p.name)), key: c.key() })
+        c.fx.push(.Upload { tag: "$EMOJI${p.file}", file: p.file.clone(), path: "/api/files?name=emoji.${p.mime[6..].clone()}" })
+    }
+}
+
+/// The name of the file, or with a number when another emoji has it.
+fn free_word(h: model.Server, coming: Vec<Arriving>, wanted: str) -> str {
+    let word = if wanted.len() < model.EMOJI_NAME_LEAST { "emoji" } else { wanted.clone() }
+    let is_taken: Vec<str> = [std.text.lower(e.name) for e in h.emoji.all]
+    for x in coming { is_taken.push(std.text.lower(x.name)) }
+    let name = word.clone()
+    let n: u64 = 2
+    while is_taken.contains(std.text.lower(name)) {
+        let end = "_$n"
+        name = "${word[0..std.num.min(word.len(), model.EMOJI_NAME_MOST - end.len())]}$end"
+        n += 1
+    }
+    name
+}
+
+/// What the emoji make of a piece of news. True when it was only theirs.
+fn hear_emoji(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
+    match news {
+        .Http { tag, status, body } if tag.starts_with(EMOJI) => {
+            let file = tag[EMOJI.len()..].clone()
+            c.fx.push(.Forget { file: file.clone() })
+            let found: Option<Arriving> = .None
+            for x in s.emojis.coming { if x.file == file { found = .Some(x.clone()) } }
+            let .Some(x) = found else { return true }
+            let made: Option<model.File> = if status == 201 { (try std.json.decode<model.File>(body)).ok() } else { .None }
+            if made is .Some(f) {
+                c.ask(.Server(.AddEmoji { key: x.key.clone(), server: x.server, name: x.name.clone(), file: f.id }))
+                return true
+            }
+            s.emojis.coming.retain { a => a.file != file }
+            c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
+            true
+        }
+        .Progress { tag, .. } if tag.starts_with(EMOJI) => true
+        .Yes { command: .Server(.AddEmoji { key, name, .. }), .. } => {
+            s.emojis.coming.retain { x => x.key != key }
+            c.say(lang.emoji.added(c.language, name))
+            true
+        }
+        .No { command: .Server(.AddEmoji { key, .. }), refusal } => {
+            s.emojis.coming.retain { x => x.key != key }
+            c.fault(why_not(c, refusal))
+            true
+        }
+        .Yes { command: .Server(.RenameEmoji { emoji, .. }), .. } => {
+            let _ = s.emojis.typed.remove(emoji.n)
+            c.done("emoji.${emoji.n}")
+            true
+        }
+        .No { command: .Server(.RenameEmoji { emoji, .. }), refusal } => {
+            s.emojis.wrong.insert(emoji.n, why_not(c, refusal))
+            true
+        }
+        .Yes { command: .Server(.DropEmoji { .. }), .. } => true
+        .No { command: .Server(.DropEmoji { .. }), refusal } => {
+            c.fault(c.why(refusal))
+            true
+        }
+        .Went => {
+            s.emojis.typed = Map.new()
+            s.emojis.wrong = Map.new()
+            false
+        }
+        _ => false
+    }
+}
+
+fn why_not(c: app.base.Core, no: model.Refusal) -> str {
+    match no {
+        .Bad { field: .Name, why: .Taken } => c.t(lang.emoji.TAKEN)
+        .Bad { field: .Name, .. } => c.t(lang.emoji.LETTERS)
+        .File(.Moves) => c.t(lang.emoji.MOVES)
+        .Denied(.TooMany) => c.t(lang.emoji.FULL)
+        _ => c.why(no)
+    }
+}
+
+fn draw_emojis(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let rules = c.can(h.id, .Manage)
+    let all = h.emoji.all.clone()
+    kit.group(mut b, kit.Group { title: c.t(lang.emoji.TITLE), text: c.t(lang.emoji.ABOUT) }) { mut b =>
+        if rules {
+            b.el(.Row, "emoji-top") { mut b =>
+                if all.len() < model.EMOJI_MOST {
+                    let on = b.on(.Files, Msg.Emoji(.Files { json: "" }))
+                    b.enter(view.Node { kind: .FilePick, look: "pick-button", label: c.t(lang.emoji.ADD), on: [on] })
+                    kit.icon(mut b, "plus", 20)
+                    b.words(.Para, "pick-words", c.t(lang.emoji.ADD))
+                    b.leave()
+                } else { b.words(.Para, "field-hint", c.t(lang.emoji.FULL)) }
+                b.words(.Para, "emoji-count", "${all.len()} / ${model.EMOJI_MOST}")
+            }
+            b.words(.Para, "field-hint", c.t(lang.emoji.HOW))
+            if !s.emojis.coming.is_empty() { b.words(.Status, "field-hint", lang.emoji.coming(c.language, s.emojis.coming.len())) }
+        }
+        if all.is_empty() {
+            kit.message(mut b, "react", c.t(lang.emoji.NONE), c.t(if rules { lang.emoji.NONE_ABOUT } else { lang.emoji.NONE_YET }))
+            return
+        }
+        b.el(.List, "emoji-all") { mut b =>
+            for e in all { card(s, c, h, e, rules, mut b) }
+        }
+    }
+}
+
+fn card(s: State, c: app.base.Core, h: model.Server, e: model.Emoji, rules: bool, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: if c.shape is .Phone { "emoji-wide" } else { "emoji-card" }, key: e.id.n.to_u64() })
+    b.el(.Col, "emoji-box") { mut b => b.leaf(view.Node { kind: .Image, look: "emoji-picture", href: c.emoji_path(e), flags: view.QUIET }) }
+    b.el(.Col, "emoji-words") { mut b =>
+        let wrong = s.emojis.wrong.lookup(e.id.n)
+        let typed = s.emojis.typed.lookup(e.id.n) ?? e.name.clone()
+        let hint = wrong.clone() ?? ""
+        if rules {
+            let on: Vec<view.On> = [b.on(.Input, Msg.Emoji(.Name { id: e.id, text: "" })), b.on(.Settle, Msg.Emoji(.Keep(e.id)))]
+            b.leaf(view.Node { kind: .Field, look: "field-box", label: lang.emoji.name_of(c.language, e.name), text: typed, hint, flags: if wrong.is_some() { view.INVALID } else { 0 }, on })
+        } else { b.words(.Para, "emoji-name", ":${e.name}:") }
+        if wrong is .Some(why) { b.words(.Alert, "field-error", why) } else if c.is_done("emoji.${e.id.n}") { kit.saved(mut b) }
+        else if e.by is .Some(who) { b.words(.Para, "emoji-by", lang.emoji.by(c.language, c.person_in(.Some(h.id), who))) }
+    }
+    if rules {
+        let key = view.mix(view.key_of("emoji.drop"), e.id.n.to_u64()) | 1
+        let open = b.opens(.Press, key)
+        kit.button_on(mut b, kit.Button { label: lang.emoji.drop(c.language, e.name), tone: .Bare, icon: "delete", words: false, small: true }, [open])
+        kit.ask(mut b, key, kit.Ask { title: lang.emoji.drop_it(c.language, e.name), text: c.t(lang.emoji.DROP_ABOUT), yes: c.t(lang.DELETE) }, Msg.Emoji(.Drop(e.id)))
+    }
+    b.leave()
+}

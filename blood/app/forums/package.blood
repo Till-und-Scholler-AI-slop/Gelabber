@@ -1,0 +1,17 @@
+/// Forums and media channels: their lists of posts, writing one, what stands around the conversation of a
+/// post, and a forum's tags. The conversation itself is that of `app.messages`, because a post is a room.
+Package {
+    name: "app.forums"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "rights", caps: [.Clock] }
+        Dep { name: "notice", caps: [.Clock] }
+        Dep { name: "view" }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.text", caps: [.Clock] }
+        Dep { name: "app.files", caps: [.Clock] }
+    ]
+}

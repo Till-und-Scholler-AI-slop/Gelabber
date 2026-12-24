@@ -321,3 +321,83 @@ test "VOX-121 the screen stays on while the client watches in a window that is t
         assert host.system.Stage.seen().lights == [true, false, true, true, false]
     }
 }
+
+test "the window hears its keys by their place only while one is watched or recorded" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        assert !host.system.Stage.seen().listens
+        c.perform(.Watch { keys: ["F9"] }, app.play.NOW)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().listens
+        host.system.Stage.feed(.Press { key: app.base.Key { key: "F9", code: "F9" }, down: true })
+        go(mut a, mut c)
+        // Whoever leaves the window lets go of what they held: its end is told to another program.
+        go(mut a, mut c, 1000, false)
+        assert c.hand.let_go() is .Nothing
+        c.perform(.Watch { keys: [] }, app.play.NOW)
+        go(mut a, mut c)
+        assert !host.system.Stage.seen().listens
+        c.app.s.core.calls.records = .Some(.Talk)
+        go(mut a, mut c)
+        assert host.system.Stage.seen().listens
+    }
+}
+
+test "ACC-170 work in another program keeps the person online, asked for twice a minute" {
+    provide { host.system.Outside.Pretend, Files } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        let at = c.app.s.people.rest.used_ms
+        let later = app.play.NOW + 600_000
+        // Nobody is there, and then somebody is.
+        let _ = a.tend(mut c, later, 40_000, false)
+        assert c.app.s.people.rest.used_ms == at
+        host.system.Stage.work(true)
+        assert !a.tend(mut c, later, 50_000, false)
+        assert a.tend(mut c, later, 70_000, false) && c.app.s.people.rest.used_ms == later
+        assert c.alarms.any({ x => x.tag == "host.hands" && x.ms == 30_000 })
+        host.system.Stage.work(false)
+        // A compositor tells by itself, once when it begins and once when it ends.
+        host.system.Stage.feed(.Hands { on: true })
+        assert a.tend(mut c, later + 1000, 71_000, false) && c.app.s.people.rest.used_ms == later + 1000
+        assert a.tend(mut c, later + 2000, 101_000, false) && c.app.s.people.rest.used_ms == later + 2000
+        host.system.Stage.feed(.Hands { on: false })
+        let _ = a.tend(mut c, later + 3000, 132_000, false)
+        assert c.app.s.people.rest.used_ms == later + 2000
+    }
+}
+
+test "ACC-170 where the system says nothing the window's own input counts" {
+    let c = start(wants([]))
+    let was = c.app.s.people.rest.used_ms
+    c.step(.Bell, 60_000)
+    c.step(.Sized { w: 900.0, h: 700.0 }, 60_000)
+    assert c.app.s.people.rest.used_ms == was
+    c.step(.Letter { id: 1, key: "a" }, 60_000)
+    assert c.app.s.people.rest.used_ms == app.play.NOW + 60_000
+}
+
+test "APP-163 the colours of a Linux desktop reach the client whenever they change" {
+    provide { host.system.Outside.Pretend, Files, std.sys.MemFs } {
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        go(mut a, mut c)
+        let closet = host.system.Closet.of("/home/mira", "", "Hyprland")
+        let _ = try std.sys.Fs.make_dir_all("/home/mira/.local/state/omarchy/current/theme")
+        let _ = try std.sys.write_text("/home/mira/.local/state/omarchy/current/theme/colors.toml", "background = \"#101010\"\nforeground = \"#f0f0f0\"\naccent = \"#33cc99\"")
+        let _ = try std.sys.write_text("/home/mira/.local/state/omarchy/current/theme.name", "night-owl")
+        host.system.Stage.feed(.Colours { theme: closet.look() })
+        host.system.Stage.feed(.Accent { rgb: .Some(0x123456) })
+        host.system.Stage.feed(.Wants { dark: .Some(false), still: .Some(true) })
+        go(mut a, mut c)
+        let core: view app.base.Core = c.app.s.core
+        assert core.system_theme is .Some(t) && t.name == "Night Owl" && core.system_accent == .Some(0x123456) && !core.system_dark && core.system_still
+        host.system.Stage.feed(.Wants { dark: .Some(true) })
+        host.system.Stage.feed(.Colours { theme: .None })
+        go(mut a, mut c)
+        assert c.app.s.core.system_theme is .None && c.app.s.core.system_dark && c.app.s.core.system_still
+    }
+}

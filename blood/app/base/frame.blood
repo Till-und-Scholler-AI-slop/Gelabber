@@ -90,6 +90,7 @@ pub fn Core.up(mut c: Core) {
             if section.is_empty() || !(c.shape is .Phone) { c.leave_settings() } else { c.back_to(.Settings { of, section: if entry > 0 { name } else { "" } }) }
         }
         .Room { server, room } => c.back_to(match c.post(room) { .Some(p) => .Room { server, room: p.forum }, .None => .Server(server) })
+        .NewPost { server, room } => c.back_to(.Room { server, room })
         .Overview(server) | .Board(server) => c.back_to(.Server(server))
         .Talk(_) | .Friends | .Requests | .Official => c.back_to(.Home)
         _ => c.back_to(.Start)
@@ -185,6 +186,10 @@ fn Core.stand(mut c: Core) {
             // It may be a post, and the server names only those that somebody asks for.
             if c.room is .None && c.server_at(server).is_some() && !c.posts.missed.contains(room) { c.seek([room]) }
         }
+        .NewPost { server, room } => {
+            c.server = .Some(server)
+            c.show(if c.is_there(c.place) { .Some(room) } else { .None })
+        }
         .Talk(room) => {
             c.server = .None
             c.show(if c.room_at(room).is_some() { .Some(room) } else { .None })
@@ -232,6 +237,7 @@ fn Core.find_start(mut c: Core) {
 pub fn Core.is_there(c: Core, p: Place) -> bool {
     match p {
         .Room { server, room } => c.room_at(room) is .Some(r) && r.server == .Some(server)
+        .NewPost { server, room } => c.room_at(room) is .Some(r) && r.server == .Some(server) && r.kind is .Forum
         .Talk(room) => c.room_at(room).is_some()
         _ => match p.server() { .Some(id) => c.server_at(id).is_some(), .None => true }
     }
@@ -256,6 +262,9 @@ fn Core.show(mut c: Core, room: Option<model.Id<model.Room>>) {
         if c.unread.get_view(id) is .Some(u) {
             c.line = .Some(u.upto)
             if c.aim.is_none() { c.aim = .Some(.After { room: id, id: u.upto }) }
+        } else if c.aim.is_none() && !c.is_followed(id) && c.post(id) is .Some(p) && p.first is .Some(first) {
+            // Nobody has read here before, so it opens where it begins.
+            c.aim = .Some(.After { room: id, id: model.Id<model.Message> { n: first.n - 1 } })
         }
         c.copy_opened(id)
         c.news.push(.Opened(id))
@@ -306,7 +315,7 @@ pub fn Core.is_voice(c: Core, room: model.Id<model.Room>) -> bool { c.room_at(ro
 /// Whether the messages of the open room are on the screen.
 pub fn Core.shows_talk(c: Core) -> bool {
     let .Some(room) = c.room else { return false }
-    if c.place.is_settings() { return false }
+    if c.place.is_settings() || c.is_forum(room) { return false }
     if c.is_voice(room) { c.side == .Some(.Chat) } else { !(c.shape is .Phone) || c.level() is .Page }
 }
 
@@ -351,7 +360,7 @@ fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
 
 fn Core.keep_side(mut c: Core, name: str) {
     let kind = c.side_kind(c.place)
-    if !(c.shape is .Wide) || kind.is_empty() { return }
+    if !(c.shape is .Wide) || kind.is_empty() || name.starts_with("server-") { return }
     let who = name == "members" || name.starts_with("profile")
     if kind == "talk" && who { c.save("side.$kind", WHO) } else if !name.starts_with("profile") { c.save("side.$kind", name) }
 }

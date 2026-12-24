@@ -68,7 +68,7 @@ enum Do {
 const PATIENCE_MS: u64 = 10_000
 
 /// More than one page of a conversation, and with the others fewer than a person may write in a minute.
-const TALK: u64 = 54
+const TALK: u64 = 52
 
 fn hello(i: u64) -> str { "Nummer $i" }
 
@@ -88,6 +88,9 @@ fn first_life() -> Vec<Do> {
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
         .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
         .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
+        .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Press { name: "Forum" }, .Type { into: "Name des Kanals", text: "Fragen" }, .Press { name: "Erstellen" }, .Press { name: "Neuer Beitrag" }
+        .Type { into: "Titel", text: "Wer bringt den Grill?" }, .Type { into: "Text", text: "Meiner ist kaputt." }, .Press { name: "Veröffentlichen" }, .Says { text: "Meiner ist kaputt." }
+        .Type { into: "Nachricht an Wer bringt den Grill?", text: "Ich." }, .Press { name: "Senden" }, .Says { text: "Ich." }, .Shot { name: "post" }, .Press { name: "Zurück zu fragen" }, .Says { text: "1 Antwort" }, .Shot { name: "forum" }
         // The voice is one out of numbers, which goes through the call engine and the server.
         .Press { name: "Kanal in „Sprachkanäle“ erstellen" }, .Press { name: "Sprache" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
@@ -102,8 +105,8 @@ fn first_life() -> Vec<Do> {
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
         .Press { name: "Nachricht: Rafi" }, .Press { name: "Anrufen" }, .Says { text: "Rafi: Klingelt" }, .Press { name: "Mikrofon einschalten" }, .Lists { name: "Rafi, spricht" }, .Silent { text: "Klingelt" }, .Shot { name: "talk" }
-        // The other one hangs up at this, and not before we heard them.
-        .Press { name: "Mikrofon ausschalten" }
+        // Nobody leaves before the other one has heard them too.
+        .Type { into: "Nachricht an Rafi", text: "Ich höre dich, Rafi" }, .Press { name: "Senden" }, .Says { text: "Ich höre dich, Till" }
         .Silent { text: "spricht" }, .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }, .Server { what: "friend-gone" }
         .Press { name: "Sofa" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
@@ -130,7 +133,8 @@ fn friend_life() -> Vec<Do> {
         .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "rafi@example.org" }, .Type { into: "Anzeigename", text: "Rafi" }
         .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Freunde" }, .Press { name: "Hinzufügen" }, .Type { into: "Benutzername oder Freundescode", text: "till" }, .Press { name: "Anfrage senden" }
-        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }, .Lists { name: "Till, stumm" }
+        .Says { text: "Till ruft an" }, .Shot { name: "rung" }, .Press { name: "Annehmen" }, .Lists { name: "Till, spricht" }, .Silent { text: "Till ruft an" }
+        .Type { into: "Nachricht an Till", text: "Ich höre dich, Till" }, .Press { name: "Senden" }, .Says { text: "Ich höre dich, Rafi" }
         .Press { name: "Verlassen" }, .Says { text: "weniger als eine Minute" }
     ]
 }

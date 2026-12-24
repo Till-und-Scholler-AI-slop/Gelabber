@@ -22,7 +22,11 @@ pub struct State {
     push: Push = .Rests
     /// The person did not want the offer now. It comes back at a later start.
     put_off: bool = false
+    watch: Watch = .No
 }
+
+/// Whether the person has just asked the browser to watch for input in other programs.
+enum Watch { No, Asks, Refused }
 
 /// Under these names a stored setting says so.
 const LEVEL: str = "notify.level"
@@ -33,6 +37,7 @@ const HIDE: str = "notify.hide"
 const REACTIONS: str = "notify.reactions"
 const DOTS: str = "notify.dots"
 const USUAL: str = "notify.usual"
+const WATCH: str = "notify.watch"
 
 @derive(Eq, Show)
 pub enum Msg {
@@ -73,6 +78,8 @@ pub enum Msg {
     Stay { on: str }
     TurnOn
     Push
+    /// Input in other programs counts, or no longer.
+    Watch
     NotNow
     ShutOffer
 }
@@ -143,6 +150,15 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if !c.chose(app.base.BANNERS, false) { take_all(mut s.telling, mut c) }
         }
         .Push => flip_push(mut s, mut c)
+        .Watch => {
+            s.watch = if c.watching { .No } else { .Asks }
+            c.fx.push(.Sense { on: !c.watching })
+            if !c.watching { return }
+            c.watching = false
+            c.choose(WATCH, false)
+            c.done(WATCH)
+            c.news.push(.Watching)
+        }
         .Listen => c.ring_anyway(.Message)
         .Open(key) => {
             let path: str = ""
@@ -175,6 +191,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     hear_telling(mut s, news, mut c)
     match news {
         .Started | .Opened(_) => {
+            if news is .Started && !c.watching && c.chose(WATCH, false) { c.fx.push(.Sense { on: true }) }
             s.told = .None
             s.left = false
             read_on(mut s, mut c)
@@ -190,6 +207,15 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.left = false
             c.ask(.Notify(.Restore { marks: std.mem.replace(mut s.marks, []) }))
         }
+        .Watching => {
+            if s.watch is .Asks {
+                s.watch = if c.watching { .No } else { .Refused }
+                if c.watching { c.done(WATCH) }
+            }
+            c.choose(WATCH, c.watching)
+        }
+        // Another page of this browser turned it on or off.
+        .Kept { key } => if key == WATCH { c.fx.push(.Sense { on: c.chose(WATCH, false) }) }
         .Went => {
             s.open = .None
             read_on(mut s, mut c)
@@ -277,6 +303,13 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Tell(t) => tell(mut s.telling, t, mut c)
         .Event(.Message(.New { message, .. })) => if of_message(c, message) is .Some(t) {
             if t.direct { offer(mut s, mut c) }
+            tell(mut s.telling, t, mut c)
+        }
+        // The message may be old. That it calls this person is new.
+        .Event(.Message(.Named(message))) => if c.is_called(message) && of_message(c, message) is .Some(t) {
+            t.made_ms = message.edited_ms ?? message.made_ms
+            // Where nothing is unread, reading would take the card away at once.
+            if !c.unread.contains(message.room) { t.tag = "$NAMED${message.id.n}" }
             tell(mut s.telling, t, mut c)
         }
         .Event(.Contact(.Official(o))) => {

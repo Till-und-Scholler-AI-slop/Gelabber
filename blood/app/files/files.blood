@@ -79,6 +79,8 @@ pub struct State {
     texts: Map<u64, str> = Map.new()
     loading: Set<u64> = Set.new()
     unfolded: Set<u64> = Set.new()
+    /// Files of themes that were asked for once.
+    themes: Set<u64> = Set.new()
     reader: Option<Reader> = .None
     /// Changes with everything here that a row of the conversation shows.
     rev: u64 = 0
@@ -90,6 +92,8 @@ pub enum Msg {
     /// From the gallery or the camera of a phone.
     Photos { json: str }
     Choose
+    /// Asks something instead of sending a file.
+    Poll
     Remove { file: str }
     Again { file: str }
     Edit { file: str }
@@ -134,6 +138,7 @@ pub enum Msg {
     /// More or less of a text file in its message.
     Unfold(model.File)
     Read(model.File)
+    Wear { theme: model.Theme, keep: bool }
     CloseText
     Wrap
     Formatted
@@ -240,6 +245,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
         .Picked { json } => picked(mut s, json, false, mut c)
         .Photos { json } => picked(mut s, json, c.kept(app.base.SMALLER) == .Some("yes"), mut c)
+        .Poll => c.news.push(.StartPoll { question: "" })
         .Choose => c.wants.push(.Choose { mark: PICK.clone() })
         .Allowance => c.ask(.File(.Allowance))
         .Reload { path } => {
@@ -319,6 +325,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             load(mut s, f, mut c)
             s.rev += 1
         }
+        .Wear { theme, keep } => c.news.push(.Theme { theme: move theme, keep })
         .CloseText => s.reader = .None
         .Wrap => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { wraps: !r.wraps, ..r }) } }
         .Formatted => { if move std.mem.take(mut s.reader) is .Some(r) { s.reader = .Some(Reader { formatted: !r.formatted, ..r }) } }
@@ -359,8 +366,9 @@ pub fn shown(s: State) -> Option<model.File> { match s.viewer { .Some(v) => .Som
 /// A message of the open room.
 fn find(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
     let .Some(r) = c.room else { return .None }
-    let .Some(h) = c.histories.get_view(r) else { return .None }
-    match h.find(id) { .Some(at) => .Some(h.rows[at].message.clone()), .None => .None }
+    if c.histories.get_view(r) is .Some(h) && h.find(id) is .Some(at) { return .Some(h.rows[at].message.clone()) }
+    // The first message of a post stands above it, also while the conversation shows a later part.
+    if c.post(r) is .Some(p) && p.first == .Some(id) { c.opening(p) } else { .None }
 }
 
 /// The room in whose composer a file waits.
@@ -408,7 +416,7 @@ fn named(c: app.base.Core, p: app.base.Picked) -> str {
     if !p.name.is_empty() { return p.name.clone() }
     let ending = p.mime.split("/")
     let end = if ending.len() == 2 { ending[1].replace("jpeg", "jpg").replace("svg+xml", "svg") } else { "bin" }
-    "${c.t(lang.files.PICTURE)} ${lang.Moment.at(c.now_ms, c.zone_min).stamp()}.$end"
+    "${c.t(lang.files.PICTURE)} ${c.moment(c.now_ms).stamp()}.$end"
 }
 
 fn attach(mut s: State, room: model.Id<model.Room>, picked: Vec<app.base.Picked>, mut c: app.base.Core) {

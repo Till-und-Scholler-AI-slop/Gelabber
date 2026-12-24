@@ -16,7 +16,10 @@ fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if held(e, c) is .Some(end) { kit.notice(mut b, kit.Notice { icon: "clock", inside: true, text: lang.profile.held(c.language, c.when(end)) }) { _ => } }
     pictures(e, c, mut b)
     words(e, c, mut b)
-    if e.server is .None { colours(e, c, mut b) }
+    if e.server is .None {
+        colours(e, c, mut b)
+        draw_tag(e, c, mut b)
+    }
     preview(s, c, mut b)
     if e.server is .None { all_badges(c, mut b) }
 }
@@ -50,6 +53,7 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
                 } }
             }
         }
+        from_address(e, c, mut b)
         if e.server is .None && !e.faces.is_empty() {
             b.words(.Para, "field-label", c.t(lang.profile.USED))
             b.enter(view.Node { kind: .List, look: "faces", label: c.t(lang.profile.USED) })
@@ -76,6 +80,16 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
         } }
         b.part({ move x => Msg.Edit(.Cut { part: .Face, what: move x }) }) { mut b => app.cut.draw_progress(e.fresh, c, mut b) }
     }
+}
+
+/// The picture may lie on another site instead.
+fn from_address(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
+    let loading = e.fresh is .Some(f) && f.from.is_empty() && f.file is .None
+    let send = b.on(.Submit, Msg.Edit(.Load))
+    b.enter(view.Node { kind: .Form, look: "address-form", label: c.t(lang.profile.FROM_ADDRESS), on: [send] })
+    kit.field(mut b, kit.Field { label: c.t(lang.profile.FROM_ADDRESS), value: e.address.clone(), hint: c.t(lang.profile.FROM_ADDRESS_HINT), error: e.address_wrong.clone(), limit: model.ADDRESS_MOST, kind: "url", key: 7 }, Msg.Edit(.Address { text: "" }))
+    if !e.address.trim().is_empty() || loading { b.el(.Row, "friends-buttons") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.profile.LOAD), flags: view.SENDS | if loading { view.BUSY } else { 0 } }, Msg.Edit(.Load)) } }
+    b.leave()
 }
 
 fn pick(c: app.base.Core, part: model.Profile.Part, mut b: view.Build<Msg>) {

@@ -1,0 +1,36 @@
+namespace app.later
+
+const ROW: kit.Style = kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 8, b: 12, l: 8 }, gap: 4 }
+const MARK: kit.Style = kit.Style { row: true, gap: 4, align: .Center, text: .Small, ink: .Muted }
+
+pub fn looks() -> Vec<kit.Look> { [
+    kit.Look { name: "later-button", is: kit.Style { row: true } }
+    kit.Look { name: "later-count", is: kit.Style { row: true, pin: .TopEnd } }
+    kit.Look { name: "later-mark", is: MARK }
+    kit.Look { name: "later-mark-due", is: kit.Style { ink: .Accent, strong: true, ..MARK } }
+    kit.Look { name: "later-waiting", is: kit.Style { row: true, w: .Fill } }
+    kit.Look { name: "later-tabs", is: kit.Style { w: .Fill, pad: kit.sides(16, 0) } }
+    kit.Look { name: "later-list", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }
+    kit.Look { name: "later-row", is: ROW }
+    kit.Look { name: "later-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
+    kit.Look { name: "later-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "later-name", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    kit.Look { name: "later-time", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "later-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "later-buttons", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, wrap: true } }
+    kit.Look { name: "when-fields", is: kit.Style { row: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "poll", is: kit.Style { w: .Fill, max_w: 480, pad: kit.all(16), gap: 8, bg: .Panel, line: .Line, radius: .Lg } }
+    kit.Look { name: "poll-question", is: kit.Style { w: .Fill, text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "poll-note", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "poll-count", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
+    kit.Look { name: "poll-options", is: kit.Style { w: .Fill, gap: 8 } }
+    kit.Look { name: "poll-option", is: kit.Style { w: .Fill, gap: 4 } }
+    kit.Look { name: "poll-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    kit.Look { name: "poll-pick", is: kit.Style { row: true, w: .Fill, min_h: 32, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
+    kit.Look { name: "poll-answer", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
+    kit.Look { name: "poll-won", is: kit.Style { text: .Small, strong: true, ink: .Accent } }
+    kit.Look { name: "poll-foot", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, justify: .Between, wrap: true } }
+    kit.Look { name: "poll-write", is: kit.Style { row: true, w: .Fill, gap: 8, align: .End } }
+    kit.Look { name: "voters", is: kit.Style { w: .Fill, max_h: 360, scroll: true, gap: 4 } }
+    kit.Look { name: "voter", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
+] }

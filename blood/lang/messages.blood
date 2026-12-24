@@ -45,6 +45,7 @@ pub const NO_OLDER: lang.Text = lang.Text { de: "Ältere siehst du nur mit der B
 
 pub const REPLY: lang.Text = lang.Text { de: "Antworten", en: "Reply" }
 pub const REPLY_QUIET: lang.Text = lang.Text { de: "Antworten, ohne zu benachrichtigen", en: "Reply without notifying" }
+pub const MORE_WAYS: lang.Text = lang.Text { de: "Mehr zur Nachricht", en: "More for this message" }
 pub const STOP_REPLY: lang.Text = lang.Text { de: "Nicht antworten", en: "Cancel the reply" }
 pub const COMMANDS: lang.Text = lang.Text { de: "Befehle", en: "Commands" }
 pub const PEOPLE_AND_ROLES: lang.Text = lang.Text { de: "Leute und Rollen", en: "People and roles" }
@@ -65,6 +66,7 @@ pub const SPOILER_ABOUT: lang.Text = lang.Text { de: "Den Text verdecken", en: "
 pub const ME_ABOUT: lang.Text = lang.Text { de: "Den Text kursiv senden", en: "Send the text in italics" }
 pub const SHRUG_ABOUT: lang.Text = lang.Text { de: "¯\\_(ツ)_/¯ anhängen", en: "Add ¯\\_(ツ)_/¯" }
 pub const GIF_ABOUT: lang.Text = lang.Text { de: "Ein GIF suchen", en: "Search for a GIF" }
+pub const POLL_ABOUT: lang.Text = lang.Text { de: "Eine Umfrage starten", en: "Start a poll" }
 pub const MSG_ABOUT: lang.Text = lang.Text { de: "Jemandem eine Direktnachricht schreiben", en: "Write somebody a direct message" }
 pub const NO_COMMAND: lang.Text = lang.Text { de: "Diesen Befehl gibt es nicht. Mit // am Anfang wird der Text gesendet.", en: "There is no such command. Start with // to send the text." }
 pub const NEEDS_TEXT: lang.Text = lang.Text { de: "Dieser Befehl braucht einen Text.", en: "This command needs a text." }

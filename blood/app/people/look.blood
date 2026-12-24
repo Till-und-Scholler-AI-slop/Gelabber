@@ -8,6 +8,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "friend-open", is: kit.Style { row: true, w: .Fill, min_h: 40, gap: 12, align: .Center, radius: .Md } }
     kit.Look { name: "friend-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, strong: true, cut: true } }
     kit.Look { name: "friend-under", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "friend-sits", is: kit.Style { row: true, max_w: 180, gap: 4, align: .Center, ink: .Muted } }
     kit.Look { name: "friends-add", is: kit.Style { w: .Fill, max_w: 440, gap: 12, pad: kit.sides(8, 8) } }
     kit.Look { name: "friends-buttons", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
     kit.Look { name: "friends-code", is: kit.Style { w: .Fill, max_w: 440, gap: 8, pad: kit.sides(8, 16) } }
@@ -29,11 +30,14 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "card-open", is: kit.Style { row: true, w: .Fill, min_h: 32, pad: kit.sides(8, 4), gap: 8, align: .Center, radius: .Md, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "card-large", is: kit.Style { radius: .Lg } }
     kit.Look { name: "badges", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
+    kit.Look { name: "badge-item", is: kit.Style { row: true } }
     kit.Look { name: "badge-one", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text } }
+    kit.Look { name: "badge-press", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "profile-row", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
     kit.Look { name: "profile-words", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "profile-banner", is: kit.Style { w: .Px(288), h: .Px(96), radius: .Md } }
     kit.Look { name: "profile-card", is: kit.Style { w: .Fill, max_w: 320, bg: .Raised, radius: .Lg, line: .Line, pad: kit.all(8) } }
+    kit.Look { name: "address-form", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "faces", is: kit.Style { row: true, wrap: true, gap: 8 } }
     kit.Look { name: "faces-one", is: kit.Style { align: .Center, gap: 4 } }
 ] }

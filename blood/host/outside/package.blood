@@ -6,6 +6,7 @@ Package {
         Dep { name: "host.dbus", caps: [.Clock, .Net] }
         Dep { name: "host.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "host.system", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "model", caps: [.Clock] }
         // The native half posts events to its window.
         Dep { name: "ui", allow_ffi: true }
     ]

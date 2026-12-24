@@ -34,7 +34,27 @@ priv fn page(mut s: srv.live.Stage, who: srv.live.Actor, part: model.Message.Par
     Page { texts, older, newer }
 }
 
-test "a message reaches everybody in the room with its files, and nobody else" {
+test "MSG-001 a message has 1 to 2,000 characters without control characters, and an account sends sixty in a minute" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        s.world.set(.MessagesPerMinute, "60")?
+        let (till, rafi, voice, text) = (s.till.clone(), s.rafi.clone(), s.voice, s.text)
+        assert post(mut s, till, "long", " ${"ä".repeat(2000)} ")?.text == "ä".repeat(2000)
+        assert (try post(mut s, till, "longer", "a".repeat(2001))) == .Err(.Bad { field: .Text, why: .Long })
+        assert (try post(mut s, till, "bell", "a\u{7}b")) is .Err(.Bad { field: .Text, .. })
+        assert post(mut s, till, "tab", "a\tb")?.text == "a\tb"
+        // The chat of a voice channel is written to like any other, and counts too.
+        for n in 0..60 {
+            let room = if n % 2 == 0 { voice } else { text }
+            assert ask(mut s, rafi, .Send { key: "k$n", room, text: "m$n" })? is .Yes(_)
+        }
+        assert (try post(mut s, rafi, "k60", "m60")) is .Err(.TooOften { wait_ms }) && wait_ms > 0 && wait_ms <= 60_000
+        // It is the account that waits, and nobody else.
+        assert post(mut s, till, "other", "Hi")?.text == "Hi"
+    }
+}
+
+test "MSG-001 a message reaches everybody in the room with its files, and nobody else" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -150,7 +170,7 @@ test "a message without text and file, or with somebody else's file, is refused 
     }
 }
 
-test "MSG-128 a room is read in pages in both directions and around a message" {
+test "MSG-128 MSG-136 a room is read in pages in both directions and around a message" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let rafi = s.rafi.clone()

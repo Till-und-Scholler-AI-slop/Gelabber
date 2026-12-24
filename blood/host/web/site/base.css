@@ -73,7 +73,11 @@ article[data-far]::after { background: var(--lr-accent-text) }
 [style*=aspect-ratio] { max-width: 100% }
 iframe { display: block; border: 0 }
 [role=feed] img { max-width: 100%; max-height: 100%; background: var(--lr-field) }
-[class^=files] img, [class^=gifs] img, img[class^=banner], img[class^=face] { object-fit: cover }
+/* A server's own emoji stands in a line like a letter, in its own proportions. */
+[role=feed] img.own-emoji, img.own-emoji { display: inline-block; width: auto; height: 1.35em; max-width: 6em; max-height: none; vertical-align: -.3em; object-fit: contain; background: none }
+.emoji-cell img.own-emoji { height: 26px; max-width: 28px; vertical-align: middle }
+img.emoji-picture { object-fit: contain; background: none }
+[class^=files] img, [class^=gifs] img, img[class^=banner], img[class^=face], .post-image { object-fit: cover }
 article button { max-width: 100% }
 /* Large text on a phone breaks into lines instead of leaving the window. */
 [data-edge]:not([data-out]) { display: none }
@@ -181,6 +185,8 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 /* With large text the buttons of a header give way before one of them leaves the window. */
 :is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
 .bar { container-type: inline-size }
+/* A long name ends before what stands beside it. */
+.bar-heading > .bar-name { max-width: min(30rem, 100%) }
 @container (width < 15rem) { .bar > .tile-small { display: none } }
 
 /* A picker is a label over the browser's own field for files. */
@@ -199,7 +205,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   :is(button, a.menu-item, label, textarea, input:not([type=file], [type=range]), #_) { min-height: 44px }
   /* The box around a field without a line of its own. */
   :is(:has(> .field-bare), #_) { min-height: 46px }
-  :is(.chip-x, .chip-choice, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
+  :is(.chip-x, .chip-choice, .server-tag, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
   :is(.spoiler, .mention, #_) { min-height: 0 }
   :is(.tabs, #_) { height: 44px }
   :is(.tab-words, #_) { height: 42px }

@@ -9,7 +9,7 @@ impl mark.Names for Known {
     fn role(n: Known, id: model.Id<model.Role>) -> str { "@${n.names.get_cloned(id.n) ?? ""}" }
     fn room(n: Known, id: model.Id<model.Room>) -> str { "#${n.names.get_cloned(id.n) ?? ""}" }
     fn time(n: Known, at_s: i64, _style: mark.TimeStyle) -> str { n.clocks.get_cloned(at_s) ?? "" }
-    fn emoji(_n: Known, _id: i64, name: str) -> str { ":$name:" }
+    fn emoji(n: Known, id: i64, name: str) -> str { ":${n.names.get_cloned(id) ?? name.clone()}:" }
 }
 
 /// A text of a message without its marks. `server` is where it was written.
@@ -21,6 +21,7 @@ pub fn Core.plain(c: Core, text: str, server: Option<model.Id<model.Server>>) ->
                 .Person(n) => k.names.insert(n, c.person_in(server, model.Id<model.User> { n }))
                 .Role(n) => { if server is .Some(s) && c.realms.get_view(s) is .Some(r) { for role in r.board.roles { if role.id.n == n { k.names.insert(n, role.name.clone()) } } } }
                 .Room(n) => { if c.room_at(model.Id<model.Room> { n }) is .Some(r) { k.names.insert(n, c.room_name(r)) } }
+                .Emoji { id, .. } => { if c.emoji_of(server).find(id) is .Some(e) { k.names.insert(id, e.name) } }
                 .Time { at_s, .. } => k.clocks.insert(at_s, c.soon(at_s * 1000))
                 _ => {}
             }
@@ -45,5 +46,6 @@ pub fn Core.line_of(c: Core, m: model.Message) -> str {
 /// A channel with its server, for a list over all of them: "#pläne · Sofa".
 pub fn Core.place_of(c: Core, room: model.Id<model.Room>) -> str {
     let name = c.place_name(.Room(room))
+    if c.post(room) is .Some(p) && c.room_at(p.forum) is .Some(f) { name = "$name · #${c.room_name(f)}" }
     if c.room_at(room) is .Some(r) && r.server is .Some(s) && c.server_at(s) is .Some(x) { "$name · ${x.name}" } else { name }
 }

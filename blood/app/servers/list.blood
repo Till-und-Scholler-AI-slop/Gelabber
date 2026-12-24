@@ -184,7 +184,6 @@ pub fn draw_name(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     let key = view.mix(r.id.n.to_u64(), 76) | 1
     let name = c.room_name(r)
     let on = b.opens(.Press, key)
-    // The button has a name of its own, which would be that of the heading, too.
     b.enter(view.Node { kind: .Heading, look: "bar-heading", label: name.clone() })
     b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, name), flags: if b.is_open(key) { view.EXPANDED } else { view.SHUT }, on: [on] })
     b.run(name)
@@ -231,7 +230,6 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     b.enter(view.Node { kind: .Col, look: "rooms-frame" })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
-    if here.banner.is_some() { b.el(.Col, "over-rooms") { mut b => draw_banner(here.banner, "banner-rooms", mut b) } }
     let pins: Vec<model.Room> = []
     for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
     let folds = marked(c, FOLDS, id)
@@ -366,7 +364,7 @@ fn draw_steps(c: app.base.Core, of: Spot, mut b: view.Build<Msg>) {
 /// One channel. Everything that a row shows about it stands here.
 fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: view.Build<Msg>) {
     let voice = r.kind is .Voice
-    let here = c.room == .Some(r.id)
+    let here = c.room == .Some(r.id) || c.room is .Some(id) && c.post(id) is .Some(p) && p.forum == r.id
     let name = c.room_name(r)
     let pinned = of is .Pin(_)
     let moves = manage || pinned
@@ -420,7 +418,7 @@ fn room_menu(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     if !manage { return }
     kit.menu_line(mut b)
     kit.menu_item(mut b, "edit", c.t(lang.rooms.EDIT), false, Msg.List(.Settings(r.id)))
-    kit.menu_item(mut b, "copy", c.t(lang.rooms.DUPLICATE), false, Msg.New(.NewRoom { kind: r.kind, parent: r.parent, from: .Some(r.id) }))
+    kit.menu_item(mut b, "copy", c.t(lang.rooms.DUPLICATE), false, Msg.New(.NewRoom { kind: r.kind, parent: r.parent, from: .Some(r.id), gallery: r.gallery }))
     if !(of is .Pin(_)) { draw_steps(c, of, mut b) }
     let server = r.server ?? model.Id<model.Server> { n: 0 }
     let categories = c.categories(server)

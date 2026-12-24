@@ -56,7 +56,7 @@ priv fn texts(mut s: srv.live.Stage, text: str) -> Vec<str> needs { sql.Db, std.
     found(mut s, rafi, model.Search { place: .Server(server), text: text.clone() })?.texts
 }
 
-test "words in any form, phrases, alternatives and exclusions, the newest hit first" {
+test "MSG-158 words in any form, phrases, alternatives and exclusions, the newest hit first" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let till = s.till.clone()
@@ -74,13 +74,15 @@ test "words in any form, phrases, alternatives and exclusions, the newest hit fi
         assert texts(mut s, "-see")?.len() == 2
         assert texts(mut s, "geheim")? == ["**Fett** und ||geheim||"]
         assert texts(mut s, "?!")?.is_empty()
+        let _ = says(mut s, till, "The Snacks were running out")?
+        assert texts(mut s, "snack run")?.len() == 1 && texts(mut s, "SNACKS")?.len() == 1 && texts(mut s, "\"snack run\"")?.is_empty()
         let server = s.server
         assert refusal(mut s, till, model.Search { place: .Server(server), text: "  " })? == .Some(.Bad { field: .Text, why: .Empty })
         assert refusal(mut s, till, model.Search { place: .Server(server), text: "x".repeat(201) })? == .Some(.Bad { field: .Text, why: .Long })
     }
 }
 
-test "filters for author, mentioned person, content and time all have to hold" {
+test "MSG-159 filters for author, mentioned person, content and time all have to hold" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi, room) = (s.till.clone(), s.rafi.clone(), s.text)
@@ -96,17 +98,25 @@ test "filters for author, mentioned person, content and time all have to hold" {
         assert found(mut s, rafi, model.Search { has: [.Link, .Image], ..all.clone() })?.texts.is_empty()
         assert found(mut s, rafi, model.Search { since_ms: .Some(middle + 1), ..all.clone() })?.texts.len() == 2
         assert found(mut s, rafi, model.Search { until_ms: .Some(middle + 1), ..all.clone() })?.texts.len() == 1
+        for (n, mime) in [(900i64, "image/png"), (901, "video/mp4"), (902, "application/pdf")] {
+            store.add_file(model.File { id: model.Id<model.File> { n }, name: "f$n", mime: mime.clone(), size: 5 }, till.user, 0)?
+            let _ = ask(mut s, till, .Message(.Send { key: "f$n", room, text: "with $mime", files: [model.Id<model.File> { n }] }))?
+        }
+        assert found(mut s, rafi, model.Search { has: [.File], ..all.clone() })?.texts.len() == 3
+        assert found(mut s, rafi, model.Search { has: [.Image], ..all.clone() })?.texts == ["with image/png"]
+        assert found(mut s, rafi, model.Search { has: [.Video, .File], ..all.clone() })?.texts == ["with video/mp4"]
+        assert found(mut s, rafi, model.Search { has: [.Image], from: .Some(rafi.user), ..all.clone() })?.texts.is_empty()
     }
 }
 
-test "pages of 25 in either order, and the count stops at 1001" {
+test "MSG-160 pages of 25 in either order, a count that stops at 1001, and who wrote each hit, where and when" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (rafi, room) = (s.rafi.clone(), s.text)
         s.world.act<()>(.None) { mut w =>
             for i in 1..=1100 {
                 let id: model.Id<model.Message> = w.new_id()
-                let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${rafi.user}, ${"wort $i"}, 0, ${id.n})".exec()?
+                let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${rafi.user}, ${"wort $i"}, $i, ${id.n})".exec()?
                 put(model.Message { id, room, author: rafi.user, text: "wort $i", made_ms: 0 })?
             }
         }?
@@ -117,7 +127,8 @@ test "pages of 25 in either order, and the count stops at 1001" {
         for i in 0..25 { assert old[i] == "wort ${i + 1}" }
         let q = model.Search { text: "wort 10", ..q }
         // 10, 100 to 109, 1000 to 1099, and 1100 is none.
-        let .Search(.Found { hits, count, more, .. }) = ask(mut s, rafi, .Search(.Find(q.clone())))? else { assert false }
+        let .Search(.Found { hits, people, count, more, .. }) = ask(mut s, rafi, .Search(.Find(q.clone())))? else { assert false }
+        assert hits[0].text == "wort 1099" && hits[0].author == rafi.user && hits[0].room == room && hits[0].made_ms == 1099 && people.map({ u => u.id }) == [rafi.user]
         assert count == .Some(111) && more && hits.len() == 25
         let seen = 25u64
         let last = hits[24].id
@@ -191,5 +202,50 @@ test "MSG-161 up to 25 posts are found by their title, the newest first, and a f
         let .Search(.Found { posts: of_rafi, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { place: .Server(server), text: "zelt", from: .Some(rafi.user) })))? else { assert false }
         assert of_rafi.is_empty()
         assert refusal(mut s, eva, model.Search { place: .Server(server), text: "zelt" })? == .Some(.Missing)
+    }
+}
+
+/// A message that is there already.
+priv fn there(mut s: srv.live.Stage, room: model.Id<model.Room>, author: srv.live.Actor, text: str) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+    let id: model.Id<model.Message> = s.world.new_id()
+    s.world.act<()>(.None) { mut _w =>
+        let now = srv.live.now_ms()
+        let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${author.user}, $text, $now, ${id.n})".exec()?
+        put(model.Message { id, room, author: author.user, text: text.clone(), made_ms: now })?
+    }?
+}
+
+test "MSG-157 one room, a server with its voice chats and posts, or all direct messages are searched, and only what the person may read" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, text, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text, s.voice)
+        let made = s.world.act<Vec<model.Id<model.Room>>>(.None) { mut w =>
+            let out: Vec<model.Id<model.Room>> = []
+            for _ in 0..5 { out.push(w.new_id()) }
+            w.put_room(model.Room { id: out[0], kind: .Forum, name: "fragen", server: .Some(server) })?
+            w.put_room(model.Room { id: out[1], kind: .Post, name: "Zelt", server: .Some(server), parent: .Some(out[0]) })?
+            w.put_room(model.Room { id: out[2], kind: .Text, name: "mods", server: .Some(server), seen_by: .Some(model.Admits { people: [till.user] }) })?
+            for (room, other) in [(out[3], rafi.user), (out[4], till.user)] {
+                w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+                for user in [eva.user, other] { w.put_chair(srv.live.Chair { room, user, added_ms: 1 })? }
+            }
+            out
+        }?
+        let (post, mods, to_rafi, to_till) = (made[1], made[2], made[3], made[4])
+        for (room, words) in [(text, "wort im Kanal"), (voice, "wort beim Anruf"), (post, "wort im Beitrag"), (mods, "wort der Mods"), (to_rafi, "wort an Rafi"), (to_till, "wort an Till")] {
+            there(mut s, room, eva, words)?
+        }
+        let q = model.Search { place: .Room(text), text: "wort" }
+        assert found(mut s, rafi, q)?.texts == ["wort im Kanal"]
+        assert found(mut s, rafi, model.Search { place: .Room(post), ..q.clone() })?.texts == ["wort im Beitrag"]
+        assert found(mut s, rafi, model.Search { place: .Server(server), ..q.clone() })? == Got { texts: ["wort im Beitrag", "wort beim Anruf", "wort im Kanal"], count: .Some(3), more: false }
+        assert found(mut s, till, model.Search { place: .Server(server), ..q.clone() })?.texts.len() == 4
+        assert found(mut s, rafi, model.Search { place: .Directs, ..q.clone() })?.texts == ["wort an Rafi"]
+        assert found(mut s, till, model.Search { place: .Directs, ..q.clone() })?.texts == ["wort an Till"]
+        for room in [mods, to_till] { assert refusal(mut s, rafi, model.Search { place: .Room(room), ..q.clone() })? == .Some(.Missing) }
+        assert refusal(mut s, eva, model.Search { place: .Server(server), ..q.clone() })? == .Some(.Missing)
+        assert found(mut s, rafi, model.Search { text: "x".repeat(200), ..q.clone() })?.texts.is_empty()
+        assert refusal(mut s, rafi, model.Search { text: "x".repeat(201), ..q.clone() })? == .Some(.Bad { field: .Text, why: .Long })
     }
 }

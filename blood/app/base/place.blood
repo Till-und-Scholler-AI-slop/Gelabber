@@ -62,6 +62,8 @@ pub enum Place {
     /// What a server has to say about itself.
     Overview(model.Id<model.Server>)
     Room { server: model.Id<model.Server>, room: model.Id<model.Room> }
+    /// The page for a new post in a forum.
+    NewPost { server: model.Id<model.Server>, room: model.Id<model.Room> }
     Board(model.Id<model.Server>)
     /// `section` is empty for the first one, and for the list of sections on a phone.
     Settings { of: Area, section: str }
@@ -88,8 +90,12 @@ pub enum Side {
     Search
     Inbox
     Profile(model.Id<model.User>)
+    /// A server as strangers find it.
+    Listing(model.Id<model.Server>)
     /// The conversation of a voice channel.
     Chat
+    /// What is saved and what is scheduled.
+    Later
 }
 
 /// A whole address. `mark` is what stood behind `#`, `find` what a list there is searched for. `message` is the
@@ -119,7 +125,31 @@ pub fn Address.of(path: str) -> Address {
     }
     // The directory keeps its words itself, together with its filters.
     if place_of(way) is .Discover { .. } { return Address { place: .Discover { find, tongue, theme }, side, mark, message } }
-    Address { place: place_of(way), side, mark, find, message, answer }
+    let place = place_of(way)
+    if place is .Settings { of: .You, section } {
+        let (now, part) = settled(section, mark)
+        return Address { place: .Settings { of: .You, section: now }, side, mark: part, find, message, answer }
+    }
+    Address { place, side, mark, find, message, answer }
+}
+
+/// Sections of the settings that had another name. Mails and messages link to them.
+const RENAMED: [(str, str); 6] = [("profil", "profile"), ("profilkarte", "profile"), ("konto", "security"), ("blockiert", "blocked"), ("darstellung", "appearance"), ("benachrichtigungen", "notifications")]
+/// Parts of a section that stand elsewhere now: section and part, and where they are.
+const MOVED: [(str, str, str, str); 6] = [
+    ("appearance", "language", "language", "")
+    ("appearance", "color-scheme", "appearance", "scheme")
+    ("appearance", "view", "appearance", "size")
+    ("appearance", "messages", "chat", "")
+    ("audio", "diagnostics", "call-numbers", "")
+    ("privacy", "trusted-domains", "chat", "trusted")
+]
+
+priv fn settled(section: str, mark: str) -> (str, str) {
+    let here = section.clone()
+    for (old, now) in RENAMED { if old == section { here = now.clone() } }
+    for (at, part, now, there) in MOVED { if at == here && part == mark { return (now.clone(), there.clone()) } }
+    (here, mark.clone())
 }
 
 /// What stands before the first `at` in `s`, and after it.
@@ -169,6 +199,7 @@ priv fn place_of(path: str) -> Place {
                     if number(nth(parts, 3)) <= 0 { return lost }
                     let room = model.Id<model.Room> { n: number(nth(parts, 3)) }
                     if n == 4 { return .Room { server, room } }
+                    if n == 5 && parts[4] == "new" { return .NewPost { server, room } }
                     if parts[4] != "settings" { return lost }
                     settings(.Room { server, room }, nth(parts, 5), n - 5, lost)
                 }
@@ -215,6 +246,7 @@ pub fn Place.path(p: Place) -> str {
         .Server(id) => "/s/${id.n}"
         .Overview(id) => "/s/${id.n}/overview"
         .Room { server, room } => "/s/${server.n}/c/${room.n}"
+        .NewPost { server, room } => "/s/${server.n}/c/${room.n}/new"
         .Board(id) => "/s/${id.n}/whiteboard"
         .Settings { of, section } => if section.is_empty() { of.path() } else { "${of.path()}/$section" }
         .Discover { find, tongue, theme } => {
@@ -245,7 +277,9 @@ pub fn Side.name(s: Side) -> str {
         .Search => "search"
         .Inbox => "inbox"
         .Profile(id) => "profile-${id.n}"
+        .Listing(id) => "server-${id.n}"
         .Chat => "chat"
+        .Later => "later"
     }
 }
 
@@ -257,7 +291,12 @@ pub fn Side.of(name: str) -> Option<Side> {
         "search" => .Some(.Search)
         "inbox" => .Some(.Inbox)
         "chat" => .Some(.Chat)
-        _ => if name.starts_with("profile-") && number(name["profile-".len()..name.len()]) > 0 { .Some(.Profile(model.Id<model.User> { n: number(name["profile-".len()..name.len()]) })) } else { .None }
+        "later" => .Some(.Later)
+        _ => {
+            let (what, n) = cut(name, "-")
+            if number(n) <= 0 { return .None }
+            match what { "profile" => .Some(.Profile(model.Id<model.User> { n: number(n) })), "server" => .Some(.Listing(model.Id<model.Server> { n: number(n) })), _ => .None }
+        }
     }
 }
 
@@ -276,7 +315,7 @@ pub fn Address.path(a: Address) -> str {
 pub fn Place.server(p: Place) -> Option<model.Id<model.Server>> {
     match p {
         .Server(id) | .Overview(id) | .Board(id) => .Some(id)
-        .Room { server, .. } => .Some(server)
+        .Room { server, .. } | .NewPost { server, .. } => .Some(server)
         .Settings { of: .Server { server }, .. } => .Some(server)
         .Settings { of: .Room { server, .. }, .. } => .Some(server)
         _ => .None
@@ -286,7 +325,7 @@ pub fn Place.server(p: Place) -> Option<model.Id<model.Server>> {
 /// The channel or conversation that this place belongs to.
 pub fn Place.room(p: Place) -> Option<model.Id<model.Room>> {
     match p {
-        .Room { room, .. } | .Talk(room) => .Some(room)
+        .Room { room, .. } | .NewPost { room, .. } | .Talk(room) => .Some(room)
         .Settings { of: .Room { room, .. }, .. } => .Some(room)
         _ => .None
     }

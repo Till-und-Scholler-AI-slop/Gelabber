@@ -57,10 +57,15 @@ const MENU: u64 = 31
 /// The name of the open server, which opens its menu.
 fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
     let on = b.opens(.Press, MENU)
-    b.enter(view.Node { kind: .Button, look: "server-head", flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
+    if here.banner.is_some() {
+        b.enter(view.Node { kind: .Col, look: "server-top" })
+        draw_banner(here.banner, "banner-top", mut b)
+    }
+    b.enter(view.Node { kind: .Button, look: if here.banner.is_some() { "server-head-over" } else { "server-head" }, flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
     b.words(.Para, "head-title", here.name)
     kit.icon(mut b, "chevron", 16)
     b.leave()
+    if here.banner.is_some() { b.leave() }
     b.layer(MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.servers.SERVER_MENU) }) { mut b => server_menu(c, here, mut b) }
 }
 
@@ -153,7 +158,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, flags: if s.busy { view.BUSY } else { 0 } }, Msg.Leave)
             }
         }
-        .NewRoom { kind, parent, from } => draw_new_room(s, c, phone, kind, parent, from, mut b)
+        .NewRoom { kind, parent, from, gallery } => draw_new_room(s, c, phone, kind, gallery, parent, from, mut b)
         .NewCategory => {
             kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b =>
                 draw_limit(s, c, mut b)
@@ -168,13 +173,13 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
 }
 
-fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>>, mut b: view.Build<Msg>) {
+fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, gallery: bool, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>>, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     kit.dialog(mut b, phone, c.t(if from.is_some() { lang.rooms.DUPLICATE } else { lang.servers.NEW_ROOM }), Msg.Shut) { mut b =>
         // The kind of a copy is that of its original.
         if from.is_none() {
-            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.servers.TEXT_ROOM), hint: c.t(lang.rooms.TEXT_HINT), icon: "text-room" }, kit.Choice { label: c.t(lang.servers.VOICE_ROOM), hint: c.t(lang.rooms.VOICE_HINT), icon: "voice-room" }]
-            kit.radios(mut b, kit.Radios { label: c.t(lang.servers.KIND), of: move of, at: .Some(if kind is .Voice { 1 } else { 0 }) }) { i => Msg.Kind(if i == 1 { .Voice } else { .Text }) }
+            let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.servers.TEXT_ROOM), hint: c.t(lang.rooms.TEXT_HINT), icon: "text-room" }, kit.Choice { label: c.t(lang.servers.VOICE_ROOM), hint: c.t(lang.rooms.VOICE_HINT), icon: "voice-room" }, kit.Choice { label: c.t(lang.servers.FORUM_ROOM), hint: c.t(lang.rooms.FORUM_HINT), icon: "forum" }, kit.Choice { label: c.t(lang.servers.MEDIA_ROOM), hint: c.t(lang.rooms.MEDIA_HINT), icon: "gallery" }]
+            kit.radios(mut b, kit.Radios { label: c.t(lang.servers.KIND), of: move of, at: .Some(match kind { .Voice => 1, .Forum => if gallery { 3 } else { 2 }, _ => 0 }) }) { i => Msg.Kind(match i { 0 => model.RoomKind.Text, 1 => .Voice, _ => .Forum }, i == 3) }
         }
         let categories = c.categories(server)
         if !categories.is_empty() {

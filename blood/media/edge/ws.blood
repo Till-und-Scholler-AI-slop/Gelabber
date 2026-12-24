@@ -15,7 +15,7 @@ priv const PICTURES_BACKLOG: u64 = 16_777_216
 @derive(Copy, Eq, Show)
 priv enum WsPhase { Upgrade, Open, Closed }
 
-priv struct WaitingPicture { track: media.wire.Track, since: u64, object: std.bytes.Bytes }
+priv struct WaitingPicture { track: media.wire.Track, spare: bool, since: u64, object: std.bytes.Bytes }
 
 struct WsLink {
     phase: WsPhase = .Upgrade
@@ -146,19 +146,19 @@ priv fn WsLink.push_sure(mut w: WsLink, opcode: u8, body: [u8]) {
 }
 
 /// Queues a picture. `false` when the client does not read any more.
-fn WsLink.send_picture(mut w: WsLink, track: media.wire.Track, object: [u8], now_ns: u64) -> bool {
+fn WsLink.send_picture(mut w: WsLink, h: media.wire.Header, object: [u8], now_ns: u64) -> bool {
     if !(w.phase is .Open) || w.waiting + object.len() > PICTURES_BACKLOG { return false }
     let copy = std.bytes.Bytes.with_capacity(object.len())
     copy.push_bytes(object)
     w.waiting += object.len()
-    w.pictures.push(WaitingPicture { track, since: now_ns, object: move copy })
+    w.pictures.push(WaitingPicture { track: h.track, spare: h.has(media.wire.FLAG_SPARE), since: now_ns, object: move copy })
     w.refill()
     true
 }
 
-/// Gives up the pictures of `track` that have not begun to leave.
-fn WsLink.forget(mut w: WsLink, track: media.wire.Track) {
-    w.pictures.retain() { p => p.track != track }
+/// Gives up the pictures of `track` that have not begun to leave, or only those on which nothing builds.
+fn WsLink.forget(mut w: WsLink, track: media.wire.Track, spares: bool) {
+    w.pictures.retain() { p => p.track != track || spares && !p.spare }
     w.waiting = 0
     for p in w.pictures { w.waiting += p.object.len() }
 }

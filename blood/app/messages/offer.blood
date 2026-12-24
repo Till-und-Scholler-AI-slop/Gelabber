@@ -70,10 +70,10 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
     let .Some(room) = c.room else { return .None }
     let .Some(r) = c.room_at(room) else { return .None }
     let to = w.from
-    if s.at is .Draft && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
+    if s.at is .Draft && !(r.kind is .Forum) && w.text.starts_with("/") && !w.text[0..to].contains(" ") && !w.text[0..to].contains("\n") && to > 0 {
         let typed = std.text.lower(w.text[1..to].clone())
         let rows: Vec<Offered> = []
-        for x in commands(c.gifs) { if x.name().starts_with(typed) { rows.push(.Command(x)) } }
+        for x in commands(ways(c)) { if x.name().starts_with(typed) { rows.push(.Command(x)) } }
         return if rows.is_empty() { .None } else { .Some(Offer { from: 0, to, label: c.t(lang.messages.COMMANDS), rows: move rows }) }
     }
     if word_after(w, '@', 32) is .Some(from) {
@@ -97,7 +97,15 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
         let find = std.text.lower(w.text[from + 1..to].clone())
         if !starts_with_letter(find) { return .None }
         let rows: Vec<Offered> = []
-        for i in table.suggest(find, s.used.top(c.now_ms, 50), OFFERS_MOST) {
+        if model.length(find) >= 2 {
+            let later: Vec<Offered> = []
+            for e in c.emoji_of(r.server).all {
+                let name = std.text.lower(e.name)
+                if name.starts_with(find) { rows.push(.Emoji { emoji: e.token(), name: e.name.clone() }) } else if name.contains(find) { later.push(.Emoji { emoji: e.token(), name: e.name.clone() }) }
+            }
+            rows = cut(move rows, later)
+        }
+        for i in table.suggest(find, s.used.top(c.now_ms, 50), OFFERS_MOST - rows.len()) {
             let g = table.rows[i]
             rows.push(.Emoji { emoji: g.in_tone(app.text.tone(c)), name: g.words(c.language).name.clone() })
         }
@@ -177,7 +185,7 @@ fn take(mut s: State, n: u64, mut c: app.base.Core) {
         .Role(id) => (mark.Names.role(c, id), "<@&${id.n}>")
         .Crowd { here } => (if here { "@here" } else { "@everyone" }, "")
         .Room(id) => (mark.Names.room(c, id), "<#${id.n}>")
-        .Emoji { emoji, .. } => (emoji.clone(), "")
+        .Emoji { emoji, name } => if model.Emoji.id_in(emoji) is .Some(_) { (":$name:", emoji.clone()) } else { (emoji.clone(), "") }
         .Command(x) => ("/${x.name()}", "")
         .Time => ("", "")
     }
@@ -241,8 +249,8 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" })
             }
             .Emoji { emoji, name } => {
-                app.text.emoji(mut b, emoji)
-                b.words(.Para, "suggestion-name", ":${mark.short_name(name)}:")
+                app.text.emoji(mut b, c, server_here(c), emoji)
+                b.words(.Para, "suggestion-name", if model.Emoji.id_in(emoji) is .Some(_) { ":$name:" } else { ":${mark.short_name(name)}:" })
             }
             .Command(x) => {
                 b.words(.Para, "suggestion-name", "/${x.name()}")

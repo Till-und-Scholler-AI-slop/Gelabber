@@ -99,3 +99,40 @@ test "SRV-198 the log names every change to the server itself, down to its owner
         assert entries[0].action == .Transferred && entries[0].by == till.user && entries[0].user == .Some(rafi.user)
     }
 }
+
+/// Hands in a picture for a command, which the worker makes fit first.
+priv fn with_picture(mut s: srv.live.Stage, who: srv.live.Actor, n: i64, cmd: model.Command) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    store.add_file(model.File { id: model.Id<model.File> { n }, name: "ours.jpg", mime: "image/jpeg", size: 9, width: 960, height: 640 }, who.user, 0)?
+    std.sys.Clock.sleep(std.time.seconds(1))
+    let id = match answer(mut s, who, cmd, .None)? {
+        .Later(.Cut { id, .. }) => id
+        .Later(.Shrink { id, .. }) => id
+        _ => fail .Broken
+    }
+    let kept = jobs.Kept { look: upload.Look { mime: "image/webp", width: 128, height: 128 }, size: 7 }
+    assert answer(mut s, who, cmd, .Some(.Cut { id, kept }))? == .Yes(.Done)
+}
+
+test "SRV-198 the log names every new picture, banner and emoji of a server, and when they go" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = whole()?
+        let (till, server) = (s.till.clone(), s.server)
+        let cut = model.Cut { x: 0, y: 0, w: 600 }
+        with_picture(mut s, till, 900, .Server(.Picture { server, part: .Face, file: model.Id<model.File> { n: 900 }, cut }))?
+        let _ = entry_of(mut s, .PictureSet)?
+        with_picture(mut s, till, 901, .Server(.Picture { server, part: .Banner, file: model.Id<model.File> { n: 901 }, cut }))?
+        let _ = entry_of(mut s, .BannerSet)?
+        let _ = done_by(mut s, till, .Server(.NoPicture { server, part: .Face }))?
+        let _ = entry_of(mut s, .PictureRemoved)?
+        let _ = done_by(mut s, till, .Server(.NoPicture { server, part: .Banner }))?
+        let _ = entry_of(mut s, .BannerRemoved)?
+        with_picture(mut s, till, 902, .Server(.AddEmoji { key: "e", server, name: "party", file: model.Id<model.File> { n: 902 } }))?
+        assert entry_of(mut s, .EmojiAdded)?.name == "party"
+        let .Some(c) = s.world.servers.get_view(server) else { assert false }
+        let emoji = c.server.emoji.all[0].id
+        let _ = done_by(mut s, till, .Server(.RenameEmoji { server, emoji, name: "confetti" }))?
+        assert entry_of(mut s, .EmojiRenamed)?.changes == [model.Audit.Change { what: .Name, old: .Text("party"), new: .Text("confetti") }]
+        let _ = done_by(mut s, till, .Server(.DropEmoji { server, emoji }))?
+        assert entry_of(mut s, .EmojiDeleted)?.name == "confetti"
+    }
+}

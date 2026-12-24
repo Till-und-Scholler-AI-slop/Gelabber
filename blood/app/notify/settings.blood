@@ -6,7 +6,7 @@ const SECTION: str = "notifications"
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if of is .Server { server } && c.can(server, .Manage) { return [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_SERVER, rank: 30, holds: [lang.notify.USUAL] }] }
     if !(of is .You) { return [] }
-    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 260, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.PREVIEW, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
+    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 260, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.PREVIEW, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.AWAY_ALL, lang.notify.PLACES] }]
 }
 
 /// What a server can choose for its members.
@@ -56,6 +56,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     kit.group(mut b, kit.Group { title: c.t(lang.notify.VOICE), mark: "live" }) { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.notify.LIVES), hint: c.t(lang.notify.LIVES_USUAL), on: c.notice.prefs.lives, saved: c.is_done(LIVES) }, Msg.Lives)
     }
+    if c.browser { draw_watch(s, c, mut b) }
     kit.group(mut b, kit.Group { title: c.t(lang.notify.PLACES), mark: "servers" }) { mut b =>
         let any = false
         for x in c.notice.choices {
@@ -65,6 +66,16 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
             }
         }
         if !any { b.words(.Para, "field-hint", c.t(lang.notify.PLACES_NONE)) }
+    }
+}
+
+/// When this browser says that nobody is there.
+fn draw_watch(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let (all, page) = (lang.people.span(c.language, c.social.away_ms / 60_000), lang.people.span(c.language, c.social.page_away_ms() / 60_000))
+    kit.group(mut b, kit.Group { title: c.t(lang.notify.AWAY), text: if c.watches { "" } else { c.t(lang.notify.away_page(page)) } }) { mut b =>
+        if !c.watches { return }
+        kit.switch(mut b, kit.Switch { label: c.t(lang.notify.AWAY_ALL), hint: c.t(lang.notify.away_all_hint(all, page)), on: c.watching, saved: c.is_done(WATCH) }, Msg.Watch)
+        if s.watch is .Refused { b.words(.Alert, "field-error", c.t(lang.notify.AWAY_REFUSED)) }
     }
 }
 

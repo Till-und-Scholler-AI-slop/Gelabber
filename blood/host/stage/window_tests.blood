@@ -486,3 +486,112 @@ test "MSG-092 the arrows go through the list of emoji by rows and columns, and S
 
 /// The emoji in the open list that has the focus.
 fn Win.cell(t: Win) -> str { match t.s.play.app.screen.root.at(t.s.desk.focus) { .Some(n) => if n.look == "emoji-cell" { n.words() } else { "" }, .None => "" } }
+
+test "what just happened stands above the field for messages, not over it" {
+    let t = win("planned", 1280.0, 800.0)
+    let .Some(told) = t.find("text", "Wird gesendet: 15:20") else { assert false }
+    let .Some(field) = t.find("field", BOX) else { assert false }
+    assert told.y + told.h < field.y && told.y > field.y - 100.0
+}
+
+/// Where the widest thing with this name stands.
+fn Win.widest(t: Win, name: str) -> ui.Rect {
+    let out = ui.Rect.zero()
+    for n in t.seen() { if n.label == name && n.at.w > out.w { out = n.at } }
+    out
+}
+
+/// How far down the button with this name stands.
+fn Win.level(t: Win, name: str) -> f32 { (t.find("button", name) ?? ui.Rect.zero()).y }
+
+fn Win.push(mut t: Win, up: bool) { t.feed(.Key { key: if up { .Up } else { .Down }, mods: ui.Mods { shift: true, ctrl: true } }) }
+
+test "APP-110 Ctrl+Shift with an arrow moves the focused server, channel or category, and channels only for those who manage them" {
+    let t = win("talk", 1280.0, 800.0)
+    // The open channel: another one would take the focus to its field.
+    t.click("button", "allgemein")
+    assert t.focused() == "allgemein" && t.level("allgemein") < t.level("pläne")
+    t.push(false)
+    assert t.level("pläne") < t.level("allgemein") && t.focused() == "allgemein"
+    t.push(true)
+    assert t.level("allgemein") < t.level("pläne")
+    t.click("button", "Sofa")
+    let (sofa, north) = (t.level("Sofa"), t.level("Klettergruppe Nord"))
+    t.push(sofa > north)
+    assert (t.level("Sofa") > t.level("Klettergruppe Nord")) == (sofa < north)
+}
+
+test "APP-123 in a list the arrows, Home and End move, right and left unfold and fold, and Shift+F10 opens the menu" {
+    let t = win("rooms", 1280.0, 800.0)
+    t.click("button", "allgemein")
+    t.key(.Down)
+    let second = t.focused()
+    assert second == "pläne"
+    t.key(.Up)
+    assert t.focused() == "allgemein"
+    t.key(.End)
+    let last = t.focused()
+    t.key(.Down)
+    assert t.focused() == last && last != second
+    t.key(.Home)
+    assert t.focused() == "Übersicht"
+    // From a channel to the button of its menu, and back.
+    t.click("button", "allgemein")
+    let row = t.focused()
+    t.key(.Right)
+    assert t.focused() != row && t.focused().contains("Menü von")
+    t.key(.Left)
+    assert t.focused() == row
+    // A category folds under the keyboard and keeps it.
+    t.click("button", "Projekte")
+    if t.find("button", "garten") is .None { t.click("button", "Projekte") }
+    t.key(.Left)
+    assert t.find("button", "garten") is .None && t.focused() == "Projekte"
+    t.key(.Right)
+    assert t.find("button", "garten").is_some() && t.focused() == "Projekte"
+    t.key(.Down)
+    assert t.focused() == "garten"
+    t.field_menu()
+    assert t.find("button", "Link zum Kanal kopieren").is_some()
+}
+
+test "APP-034 rail, channels, page and members stand beside each other with the own row at the bottom left, and a narrow window lays the members over the page" {
+    let t = win("talk", 1280.0, 800.0)
+    let zero = ui.Rect.zero()
+    let (tile, room, me, box, person) = (t.find("button", "Sofa") ?? zero, t.find("button", "pläne") ?? zero, t.find("button", "Dein Konto") ?? zero, t.find("field", BOX) ?? zero, t.widest("Mitglieder"))
+    assert tile.w > 0.0 && tile.x + tile.w <= 64.0
+    assert room.x >= 64.0 && room.x + room.w <= 304.0
+    assert me.x < 304.0 && me.y >= 744.0
+    assert person.w > 0.0 && person.x >= 1000.0
+    assert box.x >= 304.0 && box.x + box.w <= 1000.0
+    // Below 1120 the page has the room, and the members come as a drawer over it.
+    let n = win("talk", 1100.0, 800.0)
+    let page = n.find("field", BOX) ?? zero
+    assert n.widest("Mitglieder").w == 0.0
+    n.click("button", "Mitglieder anzeigen")
+    let over = n.widest("Mitglieder")
+    assert over.w > 0.0 && page.x + page.w > over.x
+}
+
+/// How far below the top of the list of posts the row of this one begins.
+fn Win.post_at(t: Win, title: str) -> f32 {
+    let list = t.find("group", "Beiträge") ?? ui.Rect.zero()
+    for n in t.seen() { if n.role == "button" && n.label.starts_with(title) { return n.at.y - list.y } }
+    -9999.0
+}
+
+test "a list of posts keeps its place when the guidelines open above it, and shows at its top what is new" {
+    let t = win("forum", 1280.0, 420.0)
+    t.wheel(600.0, 300.0, 160.0)
+    let was = t.post_at("Hat jemand")
+    t.click("button", "Richtlinien")
+    assert std.f32.abs(t.post_at("Hat jemand") - was) < 1.0
+    t.click("button", "Richtlinien")
+    t.wheel(600.0, 300.0, -900.0)
+    let s = t.s.play.fake.posts.clone()
+    let mira = t.s.play.fake.people[1].user.id
+    for p in s { if p.title.starts_with("Brauchen") { let _ = t.s.play.fake.write(mira, p.room, "Doch, seit gestern.") } }
+    t.tell(.Out { id: t.s.list() })
+    t.tell(.Pages { id: t.s.list(), n: 0 })
+    assert t.post_at("Was wir mitnehmen") >= 0.0 && t.post_at("Brauchen wir") > t.post_at("Was wir mitnehmen") && t.post_at("Brauchen wir") < t.post_at("Hat jemand")
+}

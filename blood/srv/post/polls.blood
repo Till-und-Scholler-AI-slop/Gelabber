@@ -35,7 +35,7 @@ pub fn start_poll(mut w: srv.live.World, author: model.Id<model.User>, room: mod
     let alone = w.writes_alone(room, author)
     insert(m, .None, alone)?
     let _ = sql"INSERT INTO polls(message, room, question, options, many, ends_ms, ended, counts, voters) VALUES(${m.id}, $room, ${poll.question}, ${std.json.encode(poll.options)}, ${poll.many}, ${poll.ends_ms}, 0, ${std.json.encode(poll.counts)}, 0)".exec()?
-    w.note_written(room, author, alone)?
+    note_message(mut w, author, room, alone)?
     tell_new(mut w, m, key, .None, alone)?
     m
 }

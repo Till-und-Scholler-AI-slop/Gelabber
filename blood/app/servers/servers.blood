@@ -9,7 +9,7 @@ pub enum Form {
     /// Asks before the person leaves the open server.
     Leave
     /// `from` is the channel that it copies.
-    NewRoom { kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>> }
+    NewRoom { kind: model.RoomKind, parent: Option<model.Id<model.Room>>, from: Option<model.Id<model.Room>>, gallery: bool = false }
     NewCategory
     /// Asks to join a server.
     Ask
@@ -33,6 +33,7 @@ pub struct State {
     outline: model.Outline = .Empty
     edit: Edit = Edit {}
     face: Faces = Faces {}
+    emojis: Emojis = Emojis {}
     asking: Asking = Asking {}
     desk: Desk = Desk {}
     finding: Finding = Finding {}
@@ -42,6 +43,7 @@ pub struct State {
     into: Coming = Coming {}
     templates: Templates = Templates {}
     plans: Plans = Plans {}
+    numbers: Numbers = Numbers {}
     /// Picked for a new folder.
     ticked: Vec<model.Id<model.Server>> = []
     /// Who sees what is made in a new category. None: everybody.
@@ -64,7 +66,8 @@ pub enum Msg {
     People
     Go(app.base.Place)
     New(Form)
-    Kind(model.RoomKind)
+    /// A forum with `gallery` is a media channel.
+    Kind(model.RoomKind, bool)
     Parent(Option<model.Id<model.Room>>)
     Outline(model.Outline)
     Limit(bool)
@@ -87,6 +90,7 @@ pub enum Msg {
     List(ListMsg)
     Edit(EditMsg)
     Face(FaceMsg)
+    Emoji(EmojiMsg)
     Ask(AskMsg)
     Find(FindMsg)
     Home(HomeMsg)
@@ -94,6 +98,7 @@ pub enum Msg {
     Give(GiveMsg)
     Template(TemplateMsg)
     Plan(PlanMsg)
+    Numbers(NumbersMsg)
     Rail(RailMsg)
     /// Begins a conversation with somebody who asks to join.
     Write(model.Id<model.User>)
@@ -108,7 +113,7 @@ pub enum Msg {
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Give(x) => .Give(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), .List(x) => .List(x.with_text(text)), .Template(x) => .Template(x.with_text(text)), .Plan(x) => .Plan(x.with_text(text)), .Rail(x) => .Rail(x.with_text(text)), .Edit(x) => .Edit(x.with_text(text)), .Face(x) => .Face(x.with_text(text)), .Emoji(x) => .Emoji(x.with_text(text)), .Ask(x) => .Ask(x.with_text(text)), .Find(x) => .Find(x.with_text(text)), .Home(x) => .Home(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -132,8 +137,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             if s.form is .RenameFolder(id) && c.rail.folder(id) is .Some(f) { s.name = f.name.clone() }
             if s.form is .NewRoom { from: .Some(id), .. } && c.room_at(id) is .Some(r) { s.name = free_name(c, r) }
         }
-        .Kind(kind) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from } } }
-        .Parent(parent) => { if s.form is .NewRoom { kind, from, .. } { s.form = .NewRoom { kind, parent, from } } }
+        .Kind(kind, gallery) => { if s.form is .NewRoom { parent, from, .. } { s.form = .NewRoom { kind, parent, from, gallery } } }
+        .Parent(parent) => { if s.form is .NewRoom { kind, from, gallery, .. } { s.form = .NewRoom { kind, parent, from, gallery } } }
         .Outline(o) => s.outline = o
         .Limit(on) => s.only = if on { .Some([]) } else { .None }
         .LimitTo(role) => {
@@ -162,9 +167,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .List(x) => on_list(mut s, move x, mut c)
         .Template(x) => on_template(mut s, move x, mut c)
         .Plan(x) => on_plan(mut s, move x, mut c)
+        .Numbers(x) => on_numbers(mut s, x, mut c)
         .Rail(x) => on_rail(mut s, move x, mut c)
         .Edit(x) => on_edit(mut s, move x, mut c)
         .Face(x) => on_face(mut s, move x, mut c)
+        .Emoji(x) => on_emoji(mut s, move x, mut c)
         .Ask(x) => on_ask(mut s, move x, mut c)
         .Find(x) => on_find(mut s, move x, mut c)
         .Home(x) => on_home(mut s, move x, mut c)
@@ -204,10 +211,10 @@ fn create(mut s: State, mut c: app.base.Core) {
 fn command(s: State, c: app.base.Core) -> model.Server.Command fails { model.Refusal } {
     let server = c.server ?? model.Id<model.Server> { n: 0 }
     match s.form {
-        .NewRoom { kind, parent, from } => {
+        .NewRoom { kind, parent, from, gallery } => {
             let changes: Vec<model.Room.Change> = []
             if from is .Some(id) && c.room_at(id) is .Some(r) { changes = [.Topic(r.topic.clone()), .Warning(r.warning), .SeenBy(r.seen_by.clone()), .UsedBy(r.used_by.clone())] }
-            .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes }
+            .AddRoom { key: s.key.clone(), server, kind, name: model.Room.clean_name(kind, s.name)?, parent, changes, gallery }
         }
         .NewCategory => .AddRoom { key: s.key.clone(), server, kind: .Category, name: model.Room.clean_name(.Category, s.name)?, parent: .None, changes: match s.only { .Some(roles) => [.SeenBy(.Some(model.Admits { roles: roles.clone() }))], .None => [] } }
         _ => {
@@ -228,7 +235,7 @@ fn free_name(c: app.base.Core, r: model.Room) -> str {
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
-    if hear_face(mut s, news, mut c) { return }
+    if hear_face(mut s, news, mut c) || hear_emoji(mut s, news, mut c) { return }
     match news {
         .Yes { command: .Server(cmd), reply } => {
             match reply {
@@ -238,8 +245,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 }
                 .Server(.Added(id)) => {
                     done(mut s)
-                    if c.room_at(id) is .Some(r) { if r.kind is .Text { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
+                    if c.room_at(id) is .Some(r) { if r.kind is .Text | .Forum { c.open_room(id) } else { c.sight(spot_name(if r.kind is .Category { .Category(id) } else { .Room(id) })) } }
                 }
+                .Server(.Stats(x)) => if cmd is .Stats { server } && s.numbers.of == .Some(server) { s.numbers.got = .Some(x.clone()) }
                 _ if cmd is .Arrange { .. } => arranged(mut s)
                 _ => { if cmd is .Leave { .. } | .AcceptRules { .. } { done(mut s) } else { kept(mut s, cmd, mut c) } }
             }
@@ -272,12 +280,24 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Yes { command: .Talk(.Open { user }), reply: .Talk(.Opened(room)) } => hear_opened(mut s, user, .Ok(room), mut c)
         .No { command: .Talk(.Open { user }), refusal } => hear_opened(mut s, user, .Err(refusal.clone()), mut c)
-        .Event(.Message(.New { message, .. })) => { if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) } }
+        .Yes { command: .File(.Newest { server }), reply: .File(.Newest { files, people }) } => {
+            for u in people { c.meet(u) }
+            if s.home.files_of == .Some(server) { s.home.files = files.clone() }
+        }
+        .Event(.File(.Changed { file, .. })) => for x in mut s.home.files { if x.of.file.id == file.id { x.of.file = file.clone() } }
+        .Event(.Message(.New { message, .. })) => {
+            file_came(mut s, message, c)
+            if c.place is .Overview(_) && message.author != c.me { s.home.news.push(message.clone()) }
+        }
         .Event(.Message(.Edited(m))) => for x in mut s.home.news { if x.id == m.id { x = m.clone() } }
-        .Event(.Message(.Deleted { id, .. })) => s.home.news.retain { x => x.id != id }
+        .Event(.Message(.Deleted { id, .. })) => {
+            s.home.news.retain { x => x.id != id }
+            s.home.files.retain { x => x.of.message != id }
+        }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
         }
+        .No { command: .Server(.Stats { server }), .. } => if s.numbers.of == .Some(server) { s.numbers.failed = true }
         .No { command: .Server(cmd), refusal } => {
             s.busy = false
             match cmd {

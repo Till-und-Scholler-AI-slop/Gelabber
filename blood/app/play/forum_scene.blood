@@ -1,0 +1,71 @@
+/// A forum and a media channel with their posts, for tests and pictures.
+namespace app.play
+
+pub struct Hall {
+    forum: model.Id<model.Room>
+    media: model.Id<model.Room>
+    /// Posts of the forum, from the one that was active last.
+    tent: model.Id<model.Room>
+    route: model.Id<model.Room>
+    rules: model.Id<model.Room>
+    /// It is closed.
+    parking: model.Id<model.Room>
+    /// Posts of the media channel.
+    lake: model.Id<model.Room>
+    film: model.Id<model.Room>
+}
+
+fn Sample.alter_room(mut s: Sample, id: model.Id<model.Room>, change: (mut model.Room) -> ()) {
+    for r in mut s.fake.rooms { if r.id == id { change(mut r) } }
+}
+
+/// Fills both and closes one post. Nobody at the client follows any.
+pub fn Sample.open_forums(mut s: Sample) -> Hall {
+    let forum = s.fake.add_room(s.sofa, .Forum, "fragen")
+    let media = s.fake.add_room(s.sofa, .Forum, "bilder-vom-see")
+    s.alter_room(forum) { mut r =>
+        r.topic = "**Eine Frage je Beitrag.** Schau vorher, ob es sie schon gibt.\n\n- Gib dem Beitrag einen Titel, der die Frage nennt.\n- Schließ ihn, wenn alles geklärt ist."
+        r.tags = model.Tags { all: [model.Tag { n: 1, name: "Anfahrt", emoji: "🚗" }, model.Tag { n: 2, name: "Ausrüstung", emoji: "⛺" }, model.Tag { n: 3, name: "Erledigt" }], last: 3 }
+    }
+    s.alter_room(media) { mut r => r.gallery = true }
+    s.fake.now_ms = NOW - 3 * DAY
+    let rules = s.fake.add_post(s.rafi, forum, "Was wir mitnehmen und was nicht", "Bitte zuerst lesen: Wir teilen uns zwei Autos, deshalb passt nur **eine Tasche** pro Person hinein.", [], [2])
+    s.fake.now_ms = NOW - 2 * DAY
+    let old = s.fake.add_post(s.till, forum, "Brauchen wir einen Parkschein?", "Letztes Jahr stand am Wald ein Automat.", [], [1, 3])
+    let _ = s.fake.write(s.mira, old, "Nein, seit dem Frühjahr nicht mehr.")
+    s.fake.now_ms = NOW - 5 * 60 * MINUTE
+    let route = s.fake.add_post(s.mira, forum, "Welcher Weg führt am schnellsten zum See, wenn die Brücke an der Mühle gesperrt ist?", "Die Umleitung über das Dorf dauert ewig. Kennt jemand den Feldweg?", [a_picture(9310, 1600, 1000), a_picture(9311, 1600, 1000)], [1])
+    s.fake.now_ms = NOW - 50 * MINUTE
+    let tent = s.fake.add_post(s.till, forum, "Hat jemand ein Zelt übrig?", "Meins hat ein Loch. Zwei Plätze reichen.", [], [2])
+    s.fake.now_ms = NOW - 20 * MINUTE
+    let _ = s.fake.write(s.mira, tent, "Ich habe eins für drei, das kannst du haben.")
+    let _ = s.fake.write(s.till, tent, "Super, danke!")
+    s.fake.now_ms = NOW - 26 * 60 * MINUTE
+    let film = s.fake.add_post(s.mira, media, "", "", [model.File { id: model.Id<model.File> { n: 9325 }, name: "sprung.mp4", mime: "video/mp4", size: 12_400_000, width: 1920, height: 1080, small: 1 }], [])
+    let names = ["Steg am Morgen", "", "Nebel über dem Wasser, fotografiert vom anderen Ufer aus", "Unser Lager"]
+    for i in 0u64..4 {
+        s.fake.now_ms = NOW - (20 - 2 * i.to_i64()) * 60 * MINUTE
+        let _ = s.fake.add_post(if i % 2 == 0 { s.till } else { s.mira }, media, names[i], "", [a_picture(9330 + i.to_i64(), if i == 2 { 900 } else { 1600 }, 1200)], [])
+    }
+    s.fake.now_ms = NOW - 40 * MINUTE
+    let lake = s.fake.add_post(s.mira, media, "Drei vom Samstag", "Welches soll in den Kalender?", [a_picture(9340, 1600, 1000), a_picture(9341, 1000, 1400), model.File { spoiler: true, ..a_picture(9342, 1600, 1000) }], [])
+    let _ = s.fake.write(s.till, lake, "Das zweite!")
+    s.fake.now_ms = NOW
+    s.fake.pin_post(rules, true)
+    s.fake.close_post(old, true)
+    Hall { forum, media, tent, route, rules, parking: old, lake, film }
+}
+
+/// The address at which a scene of these starts.
+fn Hall.path(h: Hall, name: str, home: str) -> str {
+    match name {
+        "forum-room" => home.clone()
+        "forum-new" | "forum-wrong" => "$home/c/${h.forum.n}/new"
+        "forum-tags" | "forum-tag" => "$home/c/${h.forum.n}/settings/tags"
+        "post" | "post-menu" | "post-tags" => "$home/c/${h.route.n}"
+        "post-closed" => "$home/c/${h.parking.n}"
+        "media" => "$home/c/${h.media.n}"
+        "media-post" => "$home/c/${h.lake.n}"
+        _ => "$home/c/${h.forum.n}"
+    }
+}

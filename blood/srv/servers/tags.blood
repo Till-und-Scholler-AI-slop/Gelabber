@@ -1,0 +1,65 @@
+/// The tags of servers in the directory, which their members can wear after their name.
+namespace srv.servers
+
+@derive(sql.Row)
+priv struct WornRow { user: model.Id<model.User>, server: model.Id<model.Server> }
+
+/// None while strangers do not find the server, so that nobody learns of it by its tag.
+priv fn tag_of(w: srv.live.World, out: Map<model.Id<model.Server>, model.Delisted>, server: model.Id<model.Server>) -> Option<model.User.Tag> {
+    let .Some(c) = w.servers.get_view(server) else { return .None }
+    if !w.is_on(.Directory) || !is_listed(c) || out.contains(server) { return .None }
+    let .Some(l) = c.server.listing.clone() else { return .None }
+    if l.tag.is_empty() { return .None }
+    .Some(model.User.Tag { server: server.n, text: l.tag.clone(), icon: l.tag_icon.clone() })
+}
+
+/// The tags that this person can choose from.
+pub fn tags_for(w: srv.live.World, user: model.Id<model.User>) -> Vec<model.User.Tag> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let out = delisted()?
+    let all: Vec<model.User.Tag> = []
+    for s in w.servers_of(user) { if tag_of(w, out, s.id) is .Some(t) { all.push(t.clone()) } }
+    all
+}
+
+/// The server whose tag this person chose. It may not show right now.
+pub fn worn_by(user: model.Id<model.User>) -> Option<model.Id<model.Server>> needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT server FROM worn WHERE user = $user".scalar_opt<i64>()? { .Some(n) => .Some(model.Id<model.Server> { n }), .None => .None }
+}
+
+pub fn wear(mut w: srv.live.World, user: model.Id<model.User>, server: Option<model.Id<model.Server>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Some(s) = server else {
+        let _ = sql"DELETE FROM worn WHERE user = $user".exec()?
+        return show_tag(mut w, user, .None)?
+    }
+    let tag = tag_of(w, delisted()?, s)
+    if tag is .None || !srv.live.is_member(w, user, s) { fail .Missing }
+    let _ = sql"INSERT INTO worn(user, server) VALUES($user, $s) ON CONFLICT(user) DO UPDATE SET server = excluded.server".exec()?
+    show_tag(mut w, user, tag)?
+}
+
+/// Once a second. A tag comes and goes for many reasons: its server leaves the directory, is taken out for a
+/// while, is blocked or closed, gets another tag, or the person leaves it.
+pub fn beat_tags(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let rows = sql"SELECT user, server FROM worn".query_as<WornRow>()?
+    if rows.is_empty() { return }
+    let out = delisted()?
+    for r in rows {
+        if srv.live.is_member(w, r.user, r.server) { show_tag(mut w, r.user, tag_of(w, out, r.server))? } else {
+            let _ = sql"DELETE FROM worn WHERE user = ${r.user}".exec()?
+            show_tag(mut w, r.user, .None)?
+        }
+    }
+}
+
+/// Everybody who sees the person hears of it.
+priv fn show_tag(mut w: srv.live.World, user: model.Id<model.User>, tag: Option<model.User.Tag>) needs { sql.Db } fails { sql.Error } {
+    let .Some(old) = w.people.get_cloned(user) else { return }
+    if old.tag == tag { return }
+    let new = model.User { tag: tag.clone(), ..old }
+    w.put_person(new)?
+    w.tell(.Near(user), .Account(.Changed(new)))
+}
+
+pub fn share_tag(user: model.Id<model.User>) -> Vec<srv.live.Share> {
+    [.Rows { path: "server_tag.json", of: sql"SELECT user AS id, NULL AS room, json_object('server', server) AS text FROM worn WHERE user = $user", by: sql"user" }]
+}

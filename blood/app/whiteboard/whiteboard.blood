@@ -403,9 +403,10 @@ fn down(mut s: State, x: i32, y: i32, pan: bool, on: Option<model.Id<model.Drawi
                 s.hand = .Pan
                 return
             }
-            if s.pressed is .Some((id, ms)) && id == d.id && c.now_ms - ms <= TWICE_MS {
+            let twice = s.pressed is .Some((id, ms)) && id == d.id && c.now_ms - ms <= TWICE_MS
+            if twice {
                 s.pressed = .None
-                write(mut s, id, c)
+                write(mut s, d.id, c)
                 return
             }
             s.pressed = .Some((d.id, c.now_ms))

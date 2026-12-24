@@ -109,7 +109,8 @@ test "MSG-142 SRV-032 the missed ones stand there as they read: without marks, a
     s.fake.social.blocks.push(model.Blocked { user: till, since_ms: NOW })
     let p = Play.start(move s.fake, begin_wide())
     p.press("Übersicht")
-    assert p.says("Bis Samstag") && p.says(lang.talks.joined(.German, "Mira Lang")) && !p.says("Datei")
+    assert p.says("Bis Samstag") && p.says(lang.talks.joined(.German, "Mira Lang"))
+    assert part_of(p.app.screen.root, "missed") is .Some(x) && x.words().contains("Bis Samstag") && !x.words().contains("Datei")
     assert p.says("1 blockierte Nachricht") && !p.says("Die Tomaten sind reif.")
 }
 
@@ -174,4 +175,58 @@ test "SRV-165 the rules stand on the overview, with their marks" {
     assert p.says("Hallo du.")
     p.press("Regeln")
     assert p.says("Seid nett.") && !p.has("Zustimmen")
+}
+
+test "SRV-031 APP-078 the overview shows who is live in the order they began, with viewers, and a press watches that one only" {
+    let s = sample()
+    let (mira, till, voice) = (s.mira, s.till, s.lounge)
+    s.fake.sit(till, voice, model.Call.State { live: true })
+    s.fake.now_ms += 1000
+    s.fake.sit(mira, voice, model.Call.State { live: true })
+    s.fake.watch(mira, till, true)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    let (first, second) = (p.app.screen.root.find(.Item, "Till, Wohnzimmer, 1 schaut zu"), p.app.screen.root.find(.Item, "Mira Lang, Wohnzimmer, Niemand schaut zu"))
+    assert first != 0 && first < second
+    p.press("Zuschauen: Till")
+    assert p.fake.seat is .Some(x) && x.room == voice
+    assert p.app.s.core.calls.pictures.watched.len() == 1 && p.app.s.core.calls.muted
+    // From the overview of our own server the picture is there already, and the other Live is one press away.
+    p.press("Übersicht")
+    p.press("Zuschauen: Mira Lang")
+    assert p.app.s.core.calls.pictures.watched.len() == 2 && p.app.s.core.room == .Some(voice)
+}
+
+test "a Live in a full channel stands there with the reason, and goes when it ends" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    s.fake.sit(mira, lounge, model.Call.State { live: true })
+    for r in mut s.fake.rooms { if r.id == lounge { r.most = 1 } }
+    s.fake.me = .Some(s.till)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Sofa")
+    p.press("Übersicht")
+    p.press_disabled("Zuschauen: Mira Lang")
+    p.fake.stand_up(mira, lounge)
+    p.settle()
+    assert !p.has("Zuschauen: Mira Lang")
+}
+
+test "SRV-033 APP-080 MSG-084 the overview shows four new files that do not stand under what was missed, and leads to their messages" {
+    let s = sample()
+    s.miss()
+    let (mira, general, plans) = (s.mira, s.general, s.plans)
+    for i in 0i64..6 { s.message(mira, "", [a_picture(9200 + i, 800, 600)], []) }
+    let missed = s.fake.write(mira, plans, "")
+    for m in mut s.fake.messages { if m.id == missed { m.files = [a_picture(9300, 10, 10)] } }
+    s.fake.read(general, missed)
+    s.fake.read(plans, model.Id<model.Message> { n: 1 })
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Übersicht")
+    assert p.says("Neueste Dateien") && p.has("IMG_9205.jpg von Mira Lang, zur Nachricht") && p.has("IMG_9202.jpg von Mira Lang, zur Nachricht")
+    assert !p.has("IMG_9201.jpg von Mira Lang, zur Nachricht") && !p.has("IMG_9300.jpg von Mira Lang, zur Nachricht")
+    // All of them come from one channel, so nobody has to say which.
+    assert !p.says("Heute · #allgemein")
+    p.press("IMG_9203.jpg von Mira Lang, zur Nachricht")
+    assert p.app.s.core.room == .Some(general) && p.app.s.core.aim is .None
 }

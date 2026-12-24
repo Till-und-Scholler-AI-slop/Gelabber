@@ -203,7 +203,9 @@ pub fn World.act<T>(mut w: World, done: Option<jobs.Done>, work: (mut World) -> 
     defer { if !kept { forget(mut w) } }
     let out = store.whole<T>() { =>
         let got = work(mut w)?
-        if w.touched { w.review_seats(now_ms()) }
+        if w.touched {
+            w.review_seats(now_ms())
+        }
         if w.last_id != w.kept_id { store.keep_last_id(w.last_id)? }
         got
     }?

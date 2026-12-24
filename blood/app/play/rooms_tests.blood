@@ -353,3 +353,120 @@ test "SRV-046 the topic of a channel stands over its messages in one line, and i
         assert !p.has("Thema") && !p.says("Alles Wichtige")
     }
 }
+
+/// The button of a channel in the list. Its label says more than the name once there is something to say.
+fn room_row(p: Play, name: str) -> view.Node {
+    let out = view.Node { kind: .Col }
+    find_room_row(p.app.screen.root, name, mut out)
+    out
+}
+
+fn find_room_row(n: view.Node, name: str, mut out: view.Node) {
+    if n.kind is .Button && n.kids.any({ k => k.look == "room-name" && k.words() == name }) { out = n.clone() }
+    for k in n.kids { find_room_row(k, name, mut out) }
+}
+
+/// What a screen reader says for the row of a channel.
+fn row_words(p: Play, name: str) -> str { room_row(p, name).label.clone() }
+
+test "APP-064 SRV-072 the list shows channels and categories in their order, and what is new, muted, limited, half written or full in each" {
+    let y = yard()
+    y.s.fake.me = .Some(y.s.mira)
+    let (sofa, plans, lounge) = (y.s.sofa, y.s.plans, y.s.lounge)
+    for r in mut y.s.fake.rooms {
+        if r.id == lounge { r.most = 4 }
+        if r.id == y.garden { r.seen_by = .Some(model.Admits { people: [y.s.mira] }) }
+    }
+    for x in mut y.s.fake.servers { if x.id == sofa { x.banner = .Some(model.Id<model.File> { n: 77 }) } }
+    y.s.fake.notice.choices = [model.Notify.Choice { place: .Room(y.s.kitchen), muted_ms: .Some(model.FOR_EVER) }]
+    y.s.fake.sit(y.s.till, lounge, model.Call.State { muted: true })
+    y.s.fake.up = false
+    // Without the server there is nothing to show yet, and a way to ask again.
+    let p = Play.start(std.mem.replace(mut y.s.fake, app.fake.Fake.new(NOW)), begin_wide())
+    assert p.says("Der Server antwortet nicht.") && !p.has("Übersicht")
+    p.fake.up = true
+    p.press("Erneut verbinden")
+    p.press("Sofa")
+    assert list(p) == with(["[Projekte]", "garten", "Werkstatt", "[Archiv]"])
+    assert pictures_of(p.app.screen.root).contains("/api/files/77")
+    // Limited access, seats, and who is in it.
+    assert has_icon(p, "garten", "lock") && row_words(p, "Wohnzimmer") == "Wohnzimmer, 1/4" && p.says("1/4") && p.app.screen.root.find(.Item, "Till, stumm") != 0
+    // Something new, and a mention.
+    says(mut p, plans, y.s.till, "Neues", .None)
+    assert row_words(p, "pläne") == "pläne, ungelesen"
+    says(mut p, plans, y.s.till, "Mira?", .Some(model.Message.Calls { people: [y.s.mira] }))
+    assert row_words(p, "pläne") == "pläne, 1 ungelesene Benachrichtigung" && list(p).contains("pläne")
+    // A draft and a muted channel.
+    p.press("allgemein")
+    p.type_into("Nachricht an #allgemein", "Halb ferti")
+    p.press(row_words(p, "pläne"))
+    assert row_words(p, "allgemein").contains("Entwurf") && has_icon(p, "allgemein", "edit")
+    assert has_icon(p, "Küche", "bell-off")
+}
+
+/// Whether the row of this channel has this icon.
+fn has_icon(p: Play, name: str, icon: str) -> bool { icons_of(room_row(p, name)).contains(icon) }
+
+fn icons_of(n: view.Node) -> Vec<str> {
+    let out: Vec<str> = []
+    if n.kind is .Icon { out.push(n.text.clone()) }
+    for k in n.kids { for x in icons_of(k) { out.push(x.clone()) } }
+    out
+}
+
+fn pictures_of(n: view.Node) -> Vec<str> {
+    let out: Vec<str> = []
+    if n.kind is .Image { out.push(n.href.clone()) }
+    for k in n.kids { for x in pictures_of(k) { out.push(x.clone()) } }
+    out
+}
+
+/// The looks of everything on the screen that says a state by its shape.
+fn shapes(n: view.Node, mut out: Vec<str>) {
+    if n.look.starts_with("dot-") || n.look == "live" { out.push(n.look.clone()) }
+    for k in n.kids { shapes(k, mut out) }
+}
+
+test "APP-318 who speaks, is live, muted or away and what is unread also has a shape or words, not only a colour" {
+    let s = sample()
+    let (mira, till, rafi, plans, lounge) = (s.mira, s.till, s.rafi, s.plans, s.lounge)
+    s.fake.notice.choices = [model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(model.FOR_EVER) }]
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    p.press("Beitreten")
+    p.fake.sit(mira, lounge, model.Call.State {})
+    p.fake.sit(till, lounge, model.Call.State { live: true, muted: true })
+    p.fake.speaks(mira, true)
+    p.settle()
+    let root: view view.Node = p.app.screen.root
+    assert root.find(.Item, "Mira Lang, spricht") != 0 && root.find(.Item, "Till, Live, stumm") != 0
+    let seen: Vec<str> = []
+    shapes(p.app.screen.root, mut seen)
+    assert seen.contains("live")
+    says(mut p, plans, till, "Neues", .None)
+    assert row_words(p, "pläne") == "pläne, ungelesen" && has_icon(p, "fotos-vom-letzten-ausflug-ans-meer", "bell-off")
+    p.press("allgemein")
+    // Four presences, four shapes, each with its word.
+    for (x, word, look) in [(model.Presence.Online, "Online", "dot-online"), (.Away, "Abwesend", "dot-away"), (.Busy, "Nicht stören", "dot-busy"), (.Offline, "Offline", "dot-offline")] {
+        p.fake.show(mira, x, .None)
+        p.settle()
+        let at = people_row(p, "Mira Lang")
+        assert at.label.contains(", $word")
+        let of: Vec<str> = []
+        shapes(at, mut of)
+        assert of.len() == 1 && of[0] == look
+    }
+    let _ = rafi
+}
+
+/// The row of somebody in the member list.
+fn people_row(p: Play, name: str) -> view.Node {
+    let out = view.Node { kind: .Col }
+    find_row(p.app.screen.root, name, mut out)
+    out
+}
+
+fn find_row(n: view.Node, name: str, mut out: view.Node) {
+    if n.look == "members-one" && n.label.starts_with(name) { out = n.clone() }
+    for k in n.kids { find_row(k, name, mut out) }
+}

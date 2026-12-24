@@ -28,6 +28,8 @@ pub const UNLOADED: lang.Text = lang.Text { de: "Der Teil für Anrufe ließ sich
 pub const UNSURE: lang.Text = lang.Text { de: "Der Server hat dir deinen Platz im Anruf mehrmals wieder genommen. Tritt noch einmal bei, und sag dem Betreiber Bescheid, wenn das wieder passiert.", en: "The server took your seat in the call away several times. Join again, and tell the operator if it happens again." }
 pub const RETURNED: lang.Text = lang.Text { de: "Der Anruf war unterbrochen. Du bist wieder dabei.", en: "The call was interrupted. You are back in it." }
 
+pub fn sits_in(l: model.Language, room: str) -> str { "In $room" }
+pub fn live_in(l: model.Language, room: str) -> str { "Live in $room" }
 pub const ELSEWHERE_TITLE: lang.Text = lang.Text { de: "Du bist schon in einem Anruf", en: "You are already in a call" }
 pub const ELSEWHERE_HERE: lang.Text = lang.Text { de: "Hierher holen", en: "Move here" }
 pub const ELSEWHERE_BOTH: lang.Text = lang.Text { de: "Zusätzlich beitreten", en: "Join here as well" }

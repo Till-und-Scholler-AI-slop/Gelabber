@@ -1,0 +1,55 @@
+/// The emoji of a server's own. Members hear of them as a part of the server.
+namespace srv.servers
+
+/// Makes an upload of this person small first. The same `key` sent twice adds one.
+fn add_emoji(mut w: srv.live.World, who: srv.live.Actor, key: str, server: model.Id<model.Server>, name: str, file: model.Id<model.File>) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    if store.made_before(who.user, key)? is .Some(_) { return .Yes(.Done) }
+    let name = free_emoji(w, server, name, .None)?
+    if emoji_of(w, server).all.len() >= model.EMOJI_MOST { fail .Denied(.TooMany) }
+    match srv.live.shrink_upload(mut w, who.user, file)? {
+        .First(job) => .Later(job)
+        .Ready(id) => {
+            let moves = store.find_file(id)? is .Some(h) && h.file.moves
+            let e = model.Emoji { id, name, by: .Some(who.user), moves }
+            put_emoji(mut w, server, emoji_of(w, server).with(e))?
+            store.remember(who.user, key, id.n, srv.live.now_ms())?
+            w.audit(who, server, .EmojiAdded, srv.live.Entry { name: e.name.clone() })?
+            .Yes(.Done)
+        }
+    }
+}
+
+fn rename_emoji(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, id: model.Id<model.File>, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    let old = emoji_of(w, server).find(id.n) ?? fail .Missing
+    let name = free_emoji(w, server, name, .Some(id))?
+    if name == old.name { return }
+    put_emoji(mut w, server, emoji_of(w, server).with(model.Emoji { name: name.clone(), ..old.clone() }))?
+    w.audit(who, server, .EmojiRenamed, srv.live.Entry { name: name.clone(), changes: srv.live.changed([(.Name, .Text(old.name.clone()), .Text(name))]) })?
+}
+
+/// Reactions with it go as well. Messages keep its token, which reads as `:name:` from now on.
+fn drop_emoji(mut w: srv.live.World, who: srv.live.Actor, server: model.Id<model.Server>, id: model.Id<model.File>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let _ = srv.live.need_server(w, who, server, .Manage)?
+    let old = emoji_of(w, server).find(id.n) ?? fail .Missing
+    put_emoji(mut w, server, emoji_of(w, server).without(id))?
+    srv.post.drop_emoji(id.n)?
+    store.drop_file(id)?
+    w.audit(who, server, .EmojiDeleted, srv.live.Entry { name: old.name.clone() })?
+}
+
+priv fn emoji_of(w: srv.live.World, server: model.Id<model.Server>) -> model.Emoji.Shelf { match w.servers.get_view(server) { .Some(c) => c.server.emoji.clone(), .None => model.Emoji.Shelf {} } }
+
+priv fn put_emoji(mut w: srv.live.World, server: model.Id<model.Server>, emoji: model.Emoji.Shelf) needs { sql.Db } fails { sql.Error, model.Refusal } {
+    let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+    let s = c.server.clone()
+    w.put_server(model.Server { emoji: emoji.clone(), ..s })?
+}
+
+/// A name that no other emoji of the server has.
+priv fn free_emoji(w: srv.live.World, server: model.Id<model.Server>, name: str, but: Option<model.Id<model.File>>) -> str fails { model.Refusal } {
+    let clean = model.Emoji.clean_name(name)?
+    if emoji_of(w, server).named(clean) is .Some(e) { if but != .Some(e.id) { fail .Bad { field: .Name, why: .Taken } } }
+    clean
+}

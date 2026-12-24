@@ -5,7 +5,7 @@ priv fn server_name(w: srv.live.World, server: model.Id<model.Server>) -> str { 
 
 /// To somebody who is going to an event. The channel of a cancelled one may be gone by now.
 priv fn planned(mut w: srv.live.World, to: model.Id<model.User>, p: model.Plan, news: model.Plan.News) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    if w.windows(to).any({ x => x.front }) || !w.has_push_room(.Other) { return }
+    if w.windows(to).any({ x => x.front }) || !w.takes_push(.Other) { return }
     let room = w.rooms.get_cloned(p.room)
     if room is .Some(r) && !srv.notify.rule_of(to, r)?.announces(true) { return }
     let hides = srv.notify.prefs(to)?.hide

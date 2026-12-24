@@ -30,6 +30,8 @@ const LEFT_MS: i64 = 2000
 const CARDS: str = "notify.cards"
 const DUE: str = "notify.due"
 const ROOM: str = "room."
+/// A message in a conversation without anything unread that calls the person only since an edit.
+const NAMED: str = "named."
 /// The server pushes messages of the operators under the same name.
 const OFFICIAL: str = "official"
 
@@ -65,7 +67,9 @@ fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
 /// server wrote only counts as unread.
 fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     let .Some(room) = c.room_at(m.room) else { return .None }
-    let called = c.is_called(m)
+    // In a post somebody who follows it is called by every reply, and nobody else but by name.
+    let called = if room.kind is .Post { c.is_followed(m.room) || m.calls is .Some(x) && x.people.contains(c.me) } else { c.is_called(m) }
+    if room.kind is .Post && !called { return .None }
     // Of a request only its beginning is told, without a word of what a stranger wrote.
     if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
     if m.author == c.me || m.line.is_some() || !c.rule(room).announces(called) { return .None }
@@ -91,7 +95,7 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
 /// The page that it leads to is open.
 fn stands_at(c: app.base.Core, t: app.base.Tell) -> bool { c.place == app.base.Address.of(t.path).place }
 
-fn shows(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && (c.shows_talk() || !t.tag.starts_with(ROOM)) }
+fn shows(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && (c.shows_talk() || !(t.tag.starts_with(ROOM) || t.tag.starts_with(NAMED))) }
 
 /// It comes from the closed chat of the voice channel whose page is open.
 fn is_preview(c: app.base.Core, t: app.base.Tell) -> bool { stands_at(c, t) && !shows(c, t) }

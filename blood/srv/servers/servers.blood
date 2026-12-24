@@ -19,6 +19,15 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             no_picture(mut w, who, server, part)?
             .Yes(.Done)
         }
+        .AddEmoji { key, server, name, file } => add_emoji(mut w, who, key, server, name, file)?
+        .RenameEmoji { server, emoji, name } => {
+            rename_emoji(mut w, who, server, emoji, name)?
+            .Yes(.Done)
+        }
+        .DropEmoji { server, emoji } => {
+            drop_emoji(mut w, who, server, emoji)?
+            .Yes(.Done)
+        }
         .Transfer { server, to } => {
             transfer(mut w, who, server, to)?
             .Yes(.Done)
@@ -68,6 +77,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             arrange(mut w, who, rail)?
             .Yes(.Done)
         }
+        .Stats { server } => .Yes(.Server(.Stats(srv.live.read_stats(w, who, server)?)))
     }
 }
 

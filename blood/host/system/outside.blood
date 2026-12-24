@@ -17,6 +17,8 @@ pub enum Sign {
     /// The person wants to see the window.
     Reopen
     Hotkey { act: str, down: bool }
+    /// A key of our window by its place on the keyboard, while `listen` is on.
+    Press { key: app.base.Key, down: bool }
     /// What became of the keys that `hotkeys` had no answer for yet.
     Bound { keys: Vec<app.base.Bound> }
     /// The files after `choose`, or none when the person changed their mind. `.None`: there is nothing
@@ -28,8 +30,16 @@ pub enum Sign {
     AutoStart { on: Option<bool> }
     /// Whether the system shows notices of the program.
     Notices { may: app.base.May }
+    /// From now on somebody is at the computer, or nobody.
+    Hands { on: bool }
     /// The person pressed the notice that leads there.
     Notice { path: str }
+    /// What the desktop asks of every program; what is missing it did not say now.
+    Wants { dark: Option<bool> = .None, strong: Option<bool> = .None, still: Option<bool> = .None }
+    /// The colour with which the desktop marks things, if it has one.
+    Accent { rgb: Option<u32> }
+    /// The colours of the desktop itself.
+    Colours { theme: Option<model.Theme> }
 }
 
 /// What a password store says.
@@ -57,6 +67,8 @@ pub service Outside {
     /// emoji itself.
     fn emoji(text: str, px: u32) -> Option<Vec<u8>>;
     fn flash();
+    /// Whether somebody touched the computer in the last `ms`. False also when the system does not say, or when a sign tells.
+    fn touched(ms: i64) -> bool;
     /// Brings the window to the front, also out of the tray.
     fn raise();
     /// Whether the window fills the screen. `.None` where nobody can tell.
@@ -74,6 +86,8 @@ pub service Outside {
     fn draw_alone() -> bool;
     /// Exactly these keys work from now on while another program is in front. `.None` when a sign tells later.
     fn hotkeys(keys: Vec<app.base.Hotkey>) -> Option<Vec<app.base.Bound>>;
+    /// Tells every key of our window with `Sign.Press`, and the fourth and fifth button of the mouse.
+    fn listen(on: bool);
     /// A notice of the system, with the picture of whoever it is about. One with the same tag takes the place of
     /// the one before.
     fn show(b: app.base.Banner, face: Option<Icon>);

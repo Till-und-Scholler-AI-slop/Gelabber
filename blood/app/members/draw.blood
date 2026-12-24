@@ -111,7 +111,7 @@ fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model
     let card = b.opens(.Press, app.base.person_card(user))
     b.enter(view.Node { kind: .Button, look: "members-one", label, on: [card] })
     // A program is not there or away.
-    kit.face(mut b, kit.Face { presence: if u.bot { .None } else { .Some(app.people.dot(presence)) }, ..c.face(user, 32) })
+    kit.face(mut b, kit.Face { presence: if u.bot { .None } else { .Some(app.people.dot(c, user)) }, ..c.face(user, 32) })
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "members-name") { mut b =>
             kit.tinted(mut b, c.person(user), c.tint(user))
@@ -127,6 +127,7 @@ fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model
         if p.live { kit.live(mut b) }
     }
     b.leave()
+    app.text.server_tag(mut b, c, user)
     b.leave()
 }
 

@@ -80,6 +80,8 @@ pub enum Msg {
     Join(model.Id<model.Room>)
     /// The same from another page, which the page of the call takes the place of.
     Enter(model.Id<model.Room>)
+    /// Only opens the page of a channel.
+    Visit(model.Id<model.Room>)
     /// The answer to the question about the other devices.
     Go { alone: bool }
     /// Yes to any other question before a join.
@@ -147,6 +149,7 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Join(room) => join(mut s, room, mut c)
+        .Visit(room) => c.open_room(room)
         .Enter(room) => {
             c.open_room(room)
             join(mut s, room, mut c)
@@ -348,8 +351,9 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             .Leave => update(mut s, .Leave, mut c)
             .Open | .Quit => {}
         }
+        .Used => awake(mut s, mut c)
         .Desk(.Hotkey { act, down }) => { for x in app.base.CALL_ACTS { if x.sign() == act { pressed(mut s, x, down, mut c) } } }
-        .Desk(.Bound(keys)) => s.keys.bound = keys.clone()
+        .Desk(.Bound(keys)) => on_bound(mut s, keys)
         .Held { key, down } => held(mut s, key, down, mut c)
         .Started => {
             if c.calls.here.is_none() { remember(mut c) }
@@ -495,7 +499,7 @@ fn tell_bars(mut s: State, mut c: app.base.Core) {
 }
 
 /// The person did something at this device. A server that moves people who are away wants to know.
-pub fn awake(mut s: State, mut c: app.base.Core) {
+fn awake(mut s: State, mut c: app.base.Core) {
     let .Some(h) = c.calls.here else { return }
     if c.now_ms < s.awake_ms + AWAKE_EVERY_MS { return }
     let .Some(r) = c.room_at(h.seat.room) else { return }

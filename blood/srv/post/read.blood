@@ -230,5 +230,5 @@ pub fn read(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.R
     let older = !past.is_empty() && past[0].made_ms >= from
     let newer = last < std.i64.MAX && !since(who, room, last + 1, 1)?.is_empty()
     let messages = dress(w, who, room, rows)?
-    .Page { people: people_in(w, messages), messages, older, newer, new_pin: has_new_pin(who, room)? }
+    .Page { people: people_in(w, messages), messages, older, newer, new_pin: has_new_pin(who, room, from)? }
 }

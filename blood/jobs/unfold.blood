@@ -15,8 +15,9 @@ priv const PICTURE_SIDE_MOST: i64 = 4096
 priv const NAME: str = "Mozilla/5.0 (compatible; GelabberBot/1.0; like Twitterbot)"
 
 /// `closed` are the hosts that the operator excluded. Pictures go into the folder `files` under the names `ids`.
+/// `bare` when only a picture itself is wanted and no page.
 @derive(Eq, Show)
-pub struct Link { url: str, closed: Vec<str>, files: str, ids: Vec<i64> }
+pub struct Link { url: str, closed: Vec<str>, files: str, ids: Vec<i64>, bare: bool = false }
 
 /// `pictures` holds the name of each one that was stored. `dead` is the site that gave no answer at all.
 @derive(Eq, Show)
@@ -66,17 +67,18 @@ priv fn unfold(l: Link) -> Unfolded needs { std.sys.Fs, Outside } {
 
 priv fn look_at(mut t: Trip, l: Link) -> Option<Found> needs { std.sys.Fs, Outside } {
     let .Some(first) = cards.allowed(l.url, l.closed) else { return .None }
-    if cards.youtube_video(first) is .Some(video) {
+    if !l.bare && cards.youtube_video(first) is .Some(video) {
         let page = youtube(mut t, video)
         let pictures = pictures_of(mut t, l, page)
         // Without a title the picture alone still says what it is.
         if page.title.is_empty() && pictures.is_empty() { return .None }
         return .Some(Found { kind: .Page, page, video, pictures })
     }
-    let any: Vec<Want> = [Want { kind: "text/html", most: PAGE_MOST, cut: true }, Want { kind: "application/xhtml+xml", most: PAGE_MOST, cut: true }, Want { kind: "image/", most: PICTURE_MOST }]
+    let any: Vec<Want> = if l.bare { [Want { kind: "image/", most: PICTURE_MOST }] } else { [Want { kind: "text/html", most: PAGE_MOST, cut: true }, Want { kind: "application/xhtml+xml", most: PAGE_MOST, cut: true }, Want { kind: "image/", most: PICTURE_MOST }] }
     let .Some((u, a)) = t.load(l.url, any) else { return .None }
     let parts = std.text.ascii_lower_str(a.kind).split(";")
     let kind = parts[0].trim().clone()
+    if l.bare && !kind.starts_with("image/") { return .None }
     match kind {
         "video/mp4" | "video/webm" => .Some(Found { kind: .Film, page: cards.Page { title: cards.file_name(first) } })
         "audio/mpeg" | "audio/ogg" | "audio/mp4" | "audio/x-m4a" => .Some(Found { kind: .Sound, page: cards.Page { title: cards.file_name(first) } })

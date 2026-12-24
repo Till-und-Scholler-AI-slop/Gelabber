@@ -54,6 +54,9 @@ pub struct Town {
 pub const FIREFOX: str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 pub const DESKTOP: str = "Gelabber-Desktop/0.4.0 (linux)"
 
+/// What is in every file that somebody sends.
+pub const UPLOADED: str = "Um acht am See"
+
 pub fn settings() -> srv.live.Settings { srv.live.Settings { public: HOME, mail: .Some(.Folder { path: "/mail" }) } }
 
 pub fn Town.open(move s: srv.live.Settings) -> Town needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { sql.Error, store.Mismatch, std.sys.IoError } {
@@ -179,6 +182,13 @@ fn Town.perform(mut t: Town, d: u64, x: app.base.Fx) needs { sql.Db, jobs.Jobs, 
             t.next += 1
             t.asked.insert(t.next, Asked { by: d, tag: tag.clone() })
             t.server.receive(t.next, t.request(d, method, path, body))
+        }
+        .Upload { tag, path, .. } => {
+            let id: model.Id<model.File> = t.server.world.new_id()
+            assert (try std.sys.write_text(t.server.world.settings.part_path(id), UPLOADED)).is_ok()
+            t.next += 1
+            t.asked.insert(t.next, Asked { by: d, tag: tag.clone() })
+            t.server.receive(t.next, srv.live.Request { stored: .Some(id), kind: "text/plain", length: UPLOADED.len(), ..t.request(d, "POST", path, "") })
         }
         .After { tag, ms } => {
             t.on[d].wind(tag)

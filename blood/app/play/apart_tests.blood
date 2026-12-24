@@ -83,3 +83,39 @@ test "VOX-117 a person who closes the window has the picture on the stage again"
     p.press("Eigenes Fenster")
     assert apart(p) == [HER_WINDOW]
 }
+
+/// The moving pictures in the list of Lives on the overview.
+fn moving(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = p.app.screen.root.find(.List, lang.watching.LIVES.de)
+    if at != 0 && p.app.screen.root.at(at) is .Some(n) { streams_in(n, mut out) }
+    out
+}
+
+fn streams_in(n: view.Node, mut out: Vec<str>) {
+    if n.kind is .Stream { out.push(n.label.clone()) }
+    for k in n.kids { streams_in(k, mut out) }
+}
+
+test "APP-078 the overview shows a moving picture only where our call receives it and it stands nowhere else" {
+    let s = sample()
+    for user in [s.till, s.mira] {
+        s.fake.sit(user, s.lounge, model.Call.State { live: true })
+        s.fake.now_ms += 1_000
+    }
+    let p = joined(move s, pages())
+    p.press("Übersicht")
+    assert p.has("Zuschauen: Till") && moving(p).is_empty()
+    p.press("Zuschauen: Till")
+    p.press("Übersicht")
+    p.press("Zuschauen: Mira Lang")
+    p.press("Übersicht")
+    // One of the two is in the small view.
+    let both = moving(p)
+    assert both.len() == 1
+    p.press("Zuschauen: ${both[0]}")
+    p.press("Mehr: Live von ${both[0]}")
+    p.press("Eigenes Fenster")
+    p.press("Übersicht")
+    assert !moving(p).contains(both[0])
+}

@@ -7,7 +7,8 @@ test "APP-041 the bar of a channel has its icon, name, topic and buttons, and ma
     for r in mut s.fake.rooms { if r.id == plans { r.topic = "Wohin am **Samstag**?" } }
     let id = s.fake.write(mira, plans, "Um acht am Bahnhof")
     let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${plans.n}", ..begin_wide() })
-    assert p.says("Wohin am Samstag?")
+    // The heading is the name alone; the button in it says that it opens something.
+    assert p.says("Wohin am Samstag?") && p.app.screen.root.find(.Heading, "pläne") != 0
     assert p.has("Nachrichten suchen") && p.has("Angeheftete Nachrichten") && p.has("Benachrichtigungen für hier")
     p.press("pläne, Details")
     assert p.says("Textkanal in Sofa") && p.has("Kanal bearbeiten")
@@ -29,6 +30,7 @@ test "APP-041 in a direct conversation the name leads to the profile of the othe
     let (p, s) = friendly("/d", 1280)
     let i = p.fake.talks.find_index({ t => t.room.kind is .Direct && t.people.contains(s.mira) }) ?? 0
     p.tell(.Went { path: "/d/${p.fake.talks[i].room.id.n}" })
+    assert p.app.screen.root.find(.Heading, "Mira Lang") != 0
     p.press("Mira Lang, Details")
     assert p.app.s.core.side == .Some(.Profile(s.mira))
 }

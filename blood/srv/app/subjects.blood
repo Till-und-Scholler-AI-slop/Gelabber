@@ -13,6 +13,7 @@ fn tables() -> Vec<store.Tables> {
     all.push(srv.live.ring_tables())
     all.push(srv.live.program_tables())
     all.push(srv.live.forum_tables())
+    all.push(srv.live.stats_tables())
     all.push(srv.accounts.tables())
     all.push(srv.post.tables())
     all.push(srv.people.tables())
@@ -41,6 +42,7 @@ fn tables() -> Vec<store.Tables> {
 
 /// Once, before the first client.
 priv fn prepare(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    srv.live.begin_stats()?
     srv.files.sweep(w)?
     srv.push.load(mut w)?
     srv.calls.load(mut w)
@@ -100,7 +102,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
         .Post(.Read { .. } | .Know { .. }) => true
-        .File(.Shared { .. } | .Links { .. } | .Allowance) => true
+        .File(.Shared { .. } | .Links { .. } | .Newest { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
         .Profile(.Card { .. } | .Mine { .. }) => true
@@ -109,6 +111,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
         .Operator(_) => true
         .Later(.Read) => true
         .Plan(.List { .. }) => true
+        .Server(.Stats { .. }) => true
         .Poll(.Voters { .. }) => true
         .Bot(.List { .. }) | .Hook(.List { .. }) => true
         .Call(.Reach { .. }) => true
@@ -123,7 +126,7 @@ priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs {
         directory: w.is_on(.Directory)
         status: w.line(.StatusLink)
         joins: srv.servers.start_joins(w, who)?
-        accounts: srv.accounts.start(w, who)
+        accounts: srv.accounts.start(w, who)?
         servers: srv.servers.start(w, who)?
         social: srv.people.start(w, who)?
         talks: srv.talks.start(w, who, newest(w, who)?)
@@ -200,6 +203,7 @@ priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } 
     srv.links.tick(mut w)?
     srv.gifs.tick(mut w)?
     srv.live.tick()?
+    srv.live.tick_stats()?
     srv.post.wipe(mut w)?
     srv.search.tick(w)?
     srv.whiteboard.tick()?
@@ -226,6 +230,7 @@ priv fn every_second(mut w: srv.live.World, now_ms: i64) needs { sql.Db, std.sys
     srv.accounts.beat(mut w, now_ms)?
     srv.bots.beat(mut w, now_ms)?
     srv.servers.begin_plans(mut w, now_ms)?
+    srv.servers.beat_tags(mut w)?
 }
 
 /// What the archive of a person holds. A subject that keeps something of a person adds a line, and
@@ -238,6 +243,7 @@ priv fn shares(w: srv.live.World, user: model.Id<model.User>, p: model.Account.P
         all.append_cloned(srv.servers.share_invites(user))
         all.append_cloned(srv.servers.share_joins(user))
         all.append_cloned(srv.servers.share_plans(user))
+        all.append_cloned(srv.servers.share_tag(user))
         all.append_cloned(srv.people.share(user))
         all.append_cloned(srv.profile.share(user)?)
         all.append_cloned(srv.gifs.share(user))

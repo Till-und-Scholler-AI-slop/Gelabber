@@ -49,19 +49,33 @@ pub enum News {
     Width
     /// The window came to the front or left it; `Core.front` has it already.
     Front
+    /// Somebody touched the computer.
+    Used
+    /// `Core.watching` is what the browser answered.
+    Watching
     Desk(DeskNews)
+    /// Puts the name of this person into the message that is being written.
+    Mention(model.Id<model.User>)
+    /// The form of a new poll for the open room is wanted.
+    StartPoll { question: str }
     /// The page that asks somebody to be a friend is wanted.
     AddFriend
     /// Somebody pressed a link that leads out of the app.
     Follow { href: str }
     /// Show this message in its place. `from` is the room that was open before.
     Jump { room: model.Id<model.Room>, message: model.Id<model.Message>, from: Option<model.Id<model.Room>> }
+    /// The text and files that stand in the composer of a forum are wanted for a new post.
+    Compose { room: model.Id<model.Room> }
+    /// Here they are, all of them with the server. They stay in the composer until the post is open.
+    Composed { room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>> }
     /// The person took the call of this room outside of the page, on a notice of the system.
     Answer(model.Id<model.Room>)
     /// Another room is on the screen.
     Opened(model.Id<model.Room>)
     /// `Core.newest` changed.
     Newest
+    /// What stood in the field for messages of this room goes out later.
+    Planned(model.Id<model.Room>)
     /// Something happened that the person may want to hear of.
     Tell(Tell)
     /// `Core.may` changed, because the person answered or changed it in the browser.
@@ -82,6 +96,10 @@ pub enum News {
     Chosen { tag: str }
     /// Somebody asked for the quick switcher.
     Find
+    /// A file that the app made, and words for it, look for a conversation to go to.
+    Hand { name: str, mime: str, text: str, words: str }
+    /// A theme out of a message: put it on for a look, or keep it among the own ones.
+    Theme { theme: model.Theme, keep: bool }
     /// Somebody wants a link that invites people to this server.
     Invite(model.Id<model.Server>)
     /// Somebody wants to go to another server with the desktop program.
@@ -155,6 +173,8 @@ pub struct Core {
     /// What the system asks for.
     system_dark: bool = true
     system_strong: bool = false
+    system_theme: Option<model.Theme> = .None
+    system_accent: Option<u32> = .None
     system_still: bool = false
     /// Of the window, in the points of the system.
     width: i64 = 1280
@@ -273,6 +293,9 @@ pub struct Core {
     passkeys: bool = false
     shares: bool = false
     scans: bool = false
+    watches: bool = false
+    /// The browser tells of input in other programs, too.
+    watching: bool = false
     screens: bool = true
     /// The host can fill the screen.
     fills: bool = true
@@ -313,6 +336,7 @@ pub fn Core.new(b: Begin) -> Core {
         passkeys: b.passkeys
         shares: b.shares
         scans: b.scans
+        watches: b.watches
         home: b.home.clone()
         dropper: b.dropper
         bright: b.bright
@@ -331,7 +355,7 @@ pub fn Core.new(b: Begin) -> Core {
     c.point(at.mark, .None)
     if at.message is .Some(id) && at.place.room() is .Some(room) { c.aim = .Some(.At { room, id }) }
     if at.answer && at.place.room() is .Some(room) { c.news.push(.Answer(room)) }
-    c.language = if b.language.starts_with("de") { .German } else { .English }
+    c.language = lang.spoken_by(b.language)
     if c.kept("language") is .Some(l) { c.language = if l == "de" { .German } else { .English } }
     c
 }
@@ -362,12 +386,23 @@ pub fn Core.status_page(c: Core) -> str {
 
 pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
+/// The person's clock, which every time on the screen goes through.
+pub fn Core.zone(c: Core) -> lang.Zone { lang.Zone { min: c.zone_min, half: c.taste.clock is .Half } }
+pub fn Core.moment(c: Core, ms: i64) -> lang.Moment { c.zone().at(ms) }
+
+/// Shows the app in this language, also the next time it starts.
+pub fn Core.speak(mut c: Core, l: model.Language) {
+    c.language = l
+    c.save("language", l.code())
+    c.look()
+}
+
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
 
 /// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
 pub fn Core.when(c: Core, ms: i64) -> str {
-    let at = lang.Moment.at(ms, c.zone_min)
-    if at.day_number == lang.Moment.at(c.now_ms, c.zone_min).day_number { at.clock() } else { at.full(c.language) }
+    let at = c.moment(ms)
+    if at.day_number == c.moment(c.now_ms).day_number { at.clock() } else { at.full(c.language) }
 }
 
 /// Sends a command. The answer comes as `News.Yes` or `News.No`; without a connection it waits.
@@ -554,6 +589,12 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Timer { tag } => {
             if tag == TIMER { c.link.timer(now, mut c.fx) } else if tag == SHOWN { c.link.shown(mut c.fx) } else if tag == COPY_TIMER { c.write_copies() } else if !c.rang(tag) { c.news.push(.Timer { tag: move tag }) }
         }
+        .Own { theme, accent } => {
+            if theme == c.system_theme && accent == c.system_accent { return }
+            c.system_theme = move theme
+            c.system_accent = accent
+            c.news.push(.Dress)
+        }
         .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape
             // How large everything may be depends on the width too.
@@ -607,6 +648,11 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.front = front
             c.news.push(.Front)
         }
+        .Used => c.news.push(.Used)
+        .Watching { on } => {
+            c.watching = on
+            c.news.push(.Watching)
+        }
         .Held { key, down } => c.news.push(.Held { key: move key, down })
         .Copied { ok } => c.copied(ok)
         .Failed { why, detail } => c.lost = .Some((why, move detail))
@@ -639,7 +685,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
 
 /// Sets the time. A new day changes what the rows of a conversation say.
 pub fn Core.clock(mut c: Core, now: i64) {
-    if lang.Moment.at(now, c.zone_min).day_number != lang.Moment.at(c.now_ms, c.zone_min).day_number { c.rev += 1 }
+    if c.moment(now).day_number != c.moment(c.now_ms).day_number { c.rev += 1 }
     c.now_ms = now
 }
 
@@ -716,6 +762,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.me = s.accounts.me
     c.looks = s.look.clone()
     c.taste = s.taste
+    if s.accounts.language is .Some(l) { c.speak(l) }
     c.contact = s.contact.clone()
     c.operator = s.operator.clone()
     c.public = s.public.clone()
@@ -771,6 +818,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.meet(u)
             if u.state is .Gone { c.social.forget(u.id) }
         }
+        .Account(.Speaks(l)) => c.speak(l)
         .Account(.Security) => {}
         .Server(.Joined { server, board, members, rooms, people }) => {
             c.put_server(server)
@@ -926,7 +974,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
 fn Core.apply_message(mut c: Core, e: model.Message.Event) {
     match e { .New { message, .. } => c.note_last(message, true), .Edited(message) => c.note_last(message, false), _ => {} }
     let room = match e {
-        .New { message, .. } | .Edited(message) => message.room
+        .New { message, .. } | .Edited(message) | .Named(message) => message.room
         .Deleted { room, .. } | .Cards { room, .. } | .Reacted { room, .. } | .ReactionCleared { room, .. } | .Pinned { room, .. } | .Unpinned { room, .. } | .Typing { room, .. } => room
         .PinsSeen(room) => room
         .Likes(t) => {
@@ -976,7 +1024,7 @@ fn Core.apply_message(mut c: Core, e: model.Message.Event) {
             }
         }
         .PinsSeen(_) => h.new_pin = false
-        .Typing { .. } | .Likes(_) => {}
+        .Typing { .. } | .Likes(_) | .Named(_) => {}
     }
     c.histories.insert(room, move h)
     if !(e is .Typing { .. }) { c.copy_soon(room) }

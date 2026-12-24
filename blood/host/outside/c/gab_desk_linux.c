@@ -9,17 +9,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if __has_include(<xcb/xcb.h>) && __has_include(<xcb/randr.h>)
 #define HAS_X11 1
 #include <xcb/randr.h>
 #include <xcb/xcb.h>
+#include <xcb/xcbext.h>
 #endif
 #include "gab_desk.h"
 
 extern char **environ;
 extern void blood_linux_app_id(const char *id);
+extern void blood_linux_hand(void (*f)(uint32_t code, uint32_t down, uint32_t mods, uint32_t sign));
 extern uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale);
 
 static uint64_t g_host;
@@ -51,6 +54,7 @@ uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
     return 0;
 }
 void gab_desk_give_way(void) {}
+uint32_t gab_desk_german(void) { return 0; }
 
 // Runs a program without a shell and says how it ended, or -1 when it did not start.
 static int spawn(char *const argv[]) {
@@ -169,17 +173,40 @@ void gab_desk_unnotice(const uint8_t *name, size_t len) { (void)name; (void)len;
 void gab_desk_ask_notices(void) {}
 // `media.blood` does this over the bus.
 void gab_desk_call(const uint8_t *lines, size_t len) { (void)lines; (void)len; }
+// Presses that nobody has taken yet. The window tells and takes them on one thread.
+#define PRESSES 64u
+static char g_presses[PRESSES][48];
+static uint32_t g_told, g_taken;
+static int32_t g_bell = -1;
+
+static void press(uint32_t code, uint32_t down, uint32_t mods, uint32_t sign) {
+    if (g_told - g_taken == PRESSES) return;
+    char s[5] = {0};
+    if (sign >= 'A' && sign <= 'Z') sign += 32;
+    if (sign > 32 && sign < 127) s[0] = (char)sign;
+    else if (sign >= 0xA0 && sign < 0x800) { s[0] = (char)(0xC0 | sign >> 6); s[1] = (char)(0x80 | (sign & 63)); }
+    else if (sign >= 0x800 && sign < 0xE000) { s[0] = (char)(0xE0 | sign >> 12); s[1] = (char)(0x80 | (sign >> 6 & 63)); s[2] = (char)(0x80 | (sign & 63)); }
+    snprintf(g_presses[g_told++ % PRESSES], sizeof g_presses[0], "%u\t%u\t%u\t%s", down, mods, code, s);
+    if (g_bell >= 0) (void)send(g_bell, "!", 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+void gab_desk_listen(uint32_t on) { blood_linux_hand(on ? press : NULL); }
+
 void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
-    (void)bell;
+    g_bell = bell;
     char *name = text_of(id, id_len);
     blood_linux_app_id(name);
     free(name);
 }
 void gab_desk_attach(uint64_t host) { g_host = host; }
 uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len) {
-    (void)out; (void)cap;
     *len = 0;
-    return GAB_NEWS_NONE;
+    if (g_told == g_taken) return GAB_NEWS_NONE;
+    const char *p = g_presses[g_taken++ % PRESSES];
+    size_t n = strlen(p);
+    if (n > cap) return GAB_NEWS_NONE;
+    memcpy(out, p, n);
+    *len = n;
+    return GAB_NEWS_PRESS;
 }
 uint32_t gab_desk_tray(const uint8_t *rgba, size_t rgba_len, uint32_t size, const uint8_t *tip, size_t tip_len, const uint8_t *items, size_t items_len) {
     (void)rgba; (void)rgba_len; (void)size; (void)tip; (void)tip_len; (void)items; (void)items_len;
@@ -268,6 +295,25 @@ uint32_t gab_desk_full(void) {
     return 1;
 }
 
+// The one question of MIT-SCREEN-SAVER that we have, so that no library is needed for it.
+uint32_t gab_desk_rests(uint64_t *ms) {
+    static xcb_extension_t saver = {"MIT-SCREEN-SAVER", 0};
+    X x;
+    if (!window(&x)) return 0;
+    const xcb_query_extension_reply_t *has = xcb_get_extension_data(x.c, &saver);
+    if (!has || !has->present) return 0;
+    struct { uint8_t major, minor; uint16_t length; uint32_t drawable; } q = {.drawable = x.root};
+    // XCB writes into the two before the first.
+    struct iovec parts[4] = {{0}};
+    parts[2] = (struct iovec){&q, sizeof q};
+    xcb_protocol_request_t info = {.count = 1, .ext = &saver, .opcode = 1, .isvoid = 0};
+    struct { uint8_t type, state; uint16_t sequence; uint32_t length, window, until, since, events; uint8_t kind, pad[7]; } *r = xcb_wait_for_reply(x.c, xcb_send_request(x.c, 0, parts + 2, &info), NULL);
+    if (r) *ms = r->since;
+    uint32_t ok = r != NULL;
+    free(r);
+    return ok;
+}
+
 uint32_t gab_desk_place(float *out, size_t n) {
     X x;
     if (n < 5 || !window(&x)) return 0;
@@ -344,6 +390,10 @@ uint32_t gab_desk_screens(float *out, size_t n) {
 }
 #else
 void gab_desk_flash(void) {}
+uint32_t gab_desk_rests(uint64_t *ms) {
+    (void)ms;
+    return 0;
+}
 void gab_desk_raise(void) {}
 uint32_t gab_desk_full(void) { return 0; }
 uint32_t gab_desk_place(float *out, size_t n) {

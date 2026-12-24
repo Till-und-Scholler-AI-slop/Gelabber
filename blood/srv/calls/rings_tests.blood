@@ -196,6 +196,29 @@ test "VOX-213 a missed call brings a closed conversation back, and who had somet
     }
 }
 
+test "VOX-208 friends and groups call each other with everything on, and nobody calls into a request or somebody who is gone" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let both: Vec<Vec<srv.live.Actor>> = [[till.clone(), rafi.clone()], [till.clone(), rafi.clone(), eva.clone()]]
+        for people in both {
+            let room = talk(mut s, people)?
+            for p in people {
+                let .Yes(.Call(.Seat { seat, rights, .. })) = ask(mut s, p, .Join { room, leaving: .None, alone: false })? else { assert false }
+                assert rights == model.Call.Rights {}
+                let _ = ask(mut s, p, .Leave { seat: seat.id })?
+            }
+        }
+        // Neither the one who asked nor the one who has not answered yet.
+        let asked = talk(mut s, [till.clone(), eva.clone()])?
+        s.world.act<()>(.None) { mut w => w.put_knock(srv.live.Knock { room: asked, asker: till.user, sent: 1 })? }?
+        for who in [till, eva.clone()] { assert (try seat(mut s, who, asked, .None, false)) == .Err(.Denied(.Unanswered)) }
+        let two = talk(mut s, [rafi.clone(), eva.clone()])?
+        s.world.act<()>(.None) { mut w => w.put_person(model.User { id: eva.user, name: "", username: "~${eva.user.n}", state: .Gone })? }?
+        assert (try seat(mut s, rafi, two, .None, false)) == .Err(.Denied(.PersonGone))
+    }
+}
+
 test "VOX-214 a block ends the call of two people, and in a group only the ringing between them" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

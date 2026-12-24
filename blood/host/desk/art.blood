@@ -98,6 +98,14 @@ pub struct Need { href: str, w: f32, h: f32, cover: bool }
 pub fn Desk.needs(d: Desk, root: view.Node) -> Vec<Need> {
     let out: Vec<Need> = []
     d.gather_needs(root, mut out)
+    for id in d.flow.texts.keys_view() {
+        let .Some(p) = d.flow.texts.get_view(id) else { continue }
+        for run in p.out.runs {
+            let .Some(href) = p.picture(run) else { continue }
+            let w = ui.engine.points(run.width)
+            if !d.pictures.contains(picture_key(href, w, w)) { out.push(Need { href, w, h: w, cover: false }) }
+        }
+    }
     out
 }
 
@@ -137,7 +145,7 @@ pub fn Desk.faces(d: Desk) -> Vec<Face> {
     for id in d.flow.texts.keys_view() {
         let .Some(p) = d.flow.texts.get_view(id) else { continue }
         for run in p.out.runs {
-            if p.tag(run) & T_EMOJI == 0 { continue }
+            if p.tag(run) & T_EMOJI == 0 || p.picture(run).is_some() { continue }
             let f = Face { text: p.run(run).to_owned(), px: emoji_px(run) }
             if f.px > 0 && !d.emoji.contains(emoji_key(f.text, f.px)) && !out.contains(f) { out.push(move f) }
         }

@@ -30,6 +30,17 @@ fn forget_share(mut s: State, mut c: app.base.Core) {
     c.fx.push(.DropShare { at_ms: x.what.at_ms })
 }
 
+/// Something of the app itself takes the same way.
+fn hand_on(mut s: State, name: str, mime: str, text: str, words: str, mut c: app.base.Core) {
+    forget_share(mut s, mut c)
+    let file = "hand.${c.key()}"
+    c.fx.push(.Note { file: file.clone(), name: name.clone(), text: text.clone() })
+    let files: Vec<app.base.Picked> = [app.base.Picked { file: move file, name: name.clone(), size: text.len().to_i64(), mime: mime.clone() }]
+    c.fx.push(.After { tag: SHARE_ENDS.clone(), ms: SHARE_MS })
+    s.share = .Some(Sharing { what: Handed { at_ms: c.now_ms, text: words.clone(), files: move files } })
+    c.go(.Share)
+}
+
 /// The answer of the host: 200 with a `Handed`, 507 when the browser could not keep it, or nothing is there.
 fn handed(mut s: State, status: i64, body: str, mut c: app.base.Core) {
     if !(c.place is .Share) { return }

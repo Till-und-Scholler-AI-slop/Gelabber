@@ -14,12 +14,14 @@ pub struct Reading {
     big: bool = true
     /// The menu of what the text stands in, or 0. A link then has one of its own, which leads there.
     menu: u64 = 0
+    /// Whose emoji show as pictures.
+    server: Option<model.Id<model.Server>> = .None
 }
 
 /// Adds the text as blocks.
 pub fn draw<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, src: str, r: Reading) {
     let d = mark.parse(src)
-    if r.big && mark.is_only_emoji(d, src, []) {
+    if r.big && mark.is_only_emoji(d, src, if src.contains("<:") { c.emoji_of(r.server).ids() } else { [] }) {
         b.enter(view.Node { kind: .Para, look: "text-big" })
         inside(mut b, c, d, src, r, 0, d.nodes.len())
         b.leave()
@@ -188,11 +190,11 @@ fn inline<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, d: mark.D
             if c.room_at(room) is .Some(_) { named(mut b, c.room_path(room, .None), name) } else { b.run(name) }
         }
         .Time { at_s, style } => {
-            b.enter(view.Node { kind: .Time, look: "time-tag", label: lang.Moment.at(at_s * 1000, c.zone_min).full(c.language) })
+            b.enter(view.Node { kind: .Time, look: "time-tag", label: c.moment(at_s * 1000).full(c.language) })
             b.run(mark.Names.time(c, at_s, style))
             b.leave()
         }
-        .Emoji { id, name } => own_emoji(mut b, src[name.from..name.to])
+        .Emoji { id, name } => own_emoji(mut b, c, r.server, id, src[name.from..name.to])
         .Everyone | .Here => {
             let who = if n.kind is .Here { "@here" } else { "@everyone" }
             if if n.kind is .Here { r.here } else { r.everyone } {
@@ -249,7 +251,12 @@ fn role<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, id: model.I
 }
 
 /// An emoji that the reader does not have reads as its name.
-fn own_emoji<Msg: std.Storable>(mut b: view.Build<Msg>, name: str) { b.run(":$name:") }
+fn own_emoji<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, server: Option<model.Id<model.Server>>, id: i64, name: str) {
+    let .Some(e) = c.emoji_of(server).find(id) else { return b.run(":$name:") }
+    b.enter(view.Node { kind: .Span, look: "emoji", label: ":${e.name}:" })
+    b.leaf(view.Node { kind: .Emoji, look: "own-emoji", href: c.emoji_path(e), label: ":${e.name}:" })
+    b.leave()
+}
 
 /// Text without marks. Each emoji says its name on hovering.
 fn plain<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, text: str) {

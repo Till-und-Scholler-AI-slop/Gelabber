@@ -96,6 +96,7 @@ priv fn plain(field: str) -> str {
         "hours" => "24", "page" => "1", "for_ms" => "3600000", "wait_ms" => "60000", "idle_ms" => "2592000000", "account_age_ms" => "3600000"
         "at_ms" | "until_ms" | "ends_ms" | "start_ms" => "$SOON"
         "wipe_ms" | "skip" | "bits" | "option" | "picks" | "after" | "parent" | "second" | "since_ms" | "mentions_most" => "0"
+        "tags" | "Tags" | "DropTag" => "1"
         "w" | "h" | "x" | "y" | "to_x" | "to_y" | "points" => "20"
         _ => "5"
     }
@@ -105,7 +106,7 @@ priv const SOON: i64 = 7_200_000
 
 priv fn word(field: str) -> str {
     match field {
-        "emoji" | "icon" | "tag_icon" => "👍", "email" => "new@example.org", "tongue" => "de", "tag" => "TAG", "username" => "newname"
+        "emoji" | "icon" | "tag_icon" => "👍", "email" => "new@example.org", "address" => "https://example.org/x.png", "tongue" => "de", "tag" => "TAG", "username" => "newname"
         "endpoint" => "https://push.example.org/x", "password" => "right horse", "new" => "right horse 2", "bars" => "", "options" => "one", _ => "word"
     }
 }
@@ -249,8 +250,16 @@ priv struct Town { a: App, till: srv.live.Actor, olga: srv.live.Actor, rafi: srv
 
 priv fn numbers(q: sql.Query) -> Vec<i64> needs { sql.Db } fails { sql.Error } { [ x.n for x in store.ids<model.User>(q)? ] }
 
+/// A post of Till's with a tag and an answer: its room, and the two messages.
+priv fn a_post(mut a: App, till: srv.live.Actor, guest: srv.live.Actor, server: model.Id<model.Server>, forum: model.Id<model.Room>, word: str) -> (i64, Vec<i64>) needs { sql.Db, std.sys.Clock, std.sys.Random, std.test.Asserts } fails { sql.Error, model.Refusal } {
+    let _ = yes(mut a, till, .Server(.ChangeRoom { room: forum, changes: [.Tag(model.Tag { n: 0, name: "$word" })] }))?
+    let .Post(.Opened { post, .. }) = yes(mut a, till, .Post(.Open { key: "q${forum.n}", forum, title: "$word title", text: "$word begins", tags: [1] }))? else { fail .Broken }
+    let .Message(.Sent { message, .. }) = yes(mut a, guest, .Message(.Send { key: "a${forum.n}", room: post.room, text: "$word answer" }))? else { fail .Broken }
+    (post.room.n, [(post.first ?? message.id).n, message.id.n])
+}
+
 /// Till runs the installation and two servers. Rafi is a plain member of the first, Eva of none, and Olga of the
-/// second, where there is something of every kind. Till's first server has a channel that Rafi does not see.
+/// second, where there is something of every kind. Till's first server has a channel and a forum that Rafi does not see.
 priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Fs, std.sys.Random, std.test.Asserts } fails { sql.Error, store.Mismatch, std.sys.IoError, model.Refusal } {
     std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
     let a = App.open(srv.live.Settings { files: "/data/files", gif_key: "key", operators: ["till@example.org"], accounts: srv.live.Rules {} })?
@@ -289,11 +298,23 @@ priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clo
             rooms[0].push(closed.n)
             let .Message(.Sent { message, .. }) = yes(mut a, till, .Message(.Send { key: "hush", room: closed, text: SECRET }))? else { fail .Broken }
             notes[0].push(message.id.n)
+            let .Server(.Added(board)) = yes(mut a, till, .Server(.AddRoom { key: "board", server, kind: .Forum, name: "$SECRET board", parent: .None, changes: [.SeenBy(.Some(model.Admits {}))] }))? else { fail .Broken }
+            let (post, said) = a_post(mut a, till, till, server, board, SECRET)?
+            rooms[0].push(board.n)
+            rooms[0].push(post)
+            notes[0].append_cloned(said)
         }
+        let (post, said) = a_post(mut a, till, guest, server, model.Id<model.Room> { n: its[2] }, word)?
+        its.push(post)
         let f = model.File { id: a.world.new_id(), name: "$word.png", mime: "image/png", size: 5, width: 2, height: 1 }
         let free = model.File { id: a.world.new_id(), ..f.clone() }
         store.add_file(f, till.user, srv.live.now_ms())?
         store.add_file(free, till.user, srv.live.now_ms())?
+        a.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { fail .Missing }
+            let s = c.server.clone()
+            w.put_server(model.Server { emoji: (model.Emoji.Shelf {}).with(model.Emoji { id: free.id, name: word.clone() }), ..s })?
+        }?
         let .Message(.Sent { message, .. }) = yes(mut a, till, .Message(.Send { key: "m$at", room, text: "$word words https://example.org/$word", files: [f.id] }))? else { fail .Broken }
         let .Message(.Sent { message: poll, .. }) = yes(mut a, till, .Poll(.Start { key: "p$at", room, question: "$word?", options: ["$word a", "$word b"], many: false, hours: 24 }))? else { fail .Broken }
         let _ = yes(mut a, till, .Message(.React { id: message.id, emoji: "👍" }))?
@@ -316,7 +337,9 @@ priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clo
         let _ = yes(mut a, till, .Safety(.SetWords { server, words: ["$word"] }))?
         homes.push(server)
         rooms.push(its)
-        notes.push([message.id.n, poll.id.n])
+        let its_notes: Vec<i64> = [message.id.n, poll.id.n]
+        its_notes.append_cloned(said)
+        notes.push(its_notes)
         files.push([f.id.n, free.id.n])
     }
     // Till and Olga write to each other, alone and with Mara.
@@ -407,11 +430,11 @@ priv fn changes(now: Vec<str>, before: Vec<str>) -> str {
 }
 
 /// Everybody with an account, whatever server they name: their own things, and what is public.
-priv const EVERYBODY: str = "Account.Speak Account.Look Account.ChangePassword Account.ChangeEmail Account.SignOutOthers Account.PasskeyProof Account.PasskeyStart Account.Connect Account.Rest Account.Delete Account.Archive Profile.Save Profile.Username Profile.NoPicture Profile.Mine Server.Create Server.Arrange Join.Decline Find.Find Message.Like People.Block People.Code People.LetIn People.Mode People.Status People.Idle Later.Unsave Later.Remind Later.Read Call.Leave Call.Awake Call.Decline Report.Send Report.Mine Notify.ReadAll Notify.Restore Notify.Prefs Notify.Window Notify.Peek Notify.Mentions Notify.Unfollow Search.Find Contact.Official Contact.OfficialSeen Contact.Feedback File.Allowance Gif.Trending Gif.Search Gif.Pick Gif.Kept Gif.Keep Gif.Unkeep Drawing.Close Post.Know"
-/// What a plain member may do besides, where the server leaves all rights as they are.
-priv const MEMBERS: str = "Profile.Here Profile.Card Server.Leave Invite.Make Invite.List Plan.Go Plan.List Find.Join Message.Send Message.Read Message.Forward Message.React Message.Unreact Message.Reactors Message.Pins Message.Typing Message.Crowd People.Ask Talk.Open Poll.Start Poll.Vote Poll.Voters Later.Save Later.Schedule Role.Chosen Member.Name Report.Flag Notify.Seen Notify.Unread Notify.Count Notify.Choose File.Shared File.Links Drawing.Open Drawing.Draw Drawing.Erase Drawing.Point Post.Read Post.Open"
+priv const EVERYBODY: str = "Account.Speak Account.Look Account.ChangePassword Account.ChangeEmail Account.SignOutOthers Account.PasskeyProof Account.PasskeyStart Account.Connect Account.Rest Account.Delete Account.Archive Profile.Save Profile.Username Profile.NoPicture Profile.Mine Server.Create Server.Arrange Join.Decline Find.Find Message.Like People.Block People.Code People.LetIn People.Mode People.Status People.Idle Later.Unsave Later.Remind Later.Read Call.Leave Call.Awake Call.Decline Report.Send Report.Mine Notify.ReadAll Notify.Restore Notify.Prefs Notify.Window Notify.Peek Notify.Mentions Notify.Unfollow Search.Find Contact.Official Contact.OfficialSeen Contact.Feedback File.Allowance File.Load Gif.Trending Gif.Search Gif.Pick Gif.Kept Gif.Keep Gif.Unkeep Drawing.Close Post.Know Profile.Tag"
+/// What a plain member may do besides, where the server leaves all rights as they are. One message there is their own.
+priv const MEMBERS: str = "Profile.Here Profile.Card Server.Leave Invite.Make Invite.List Plan.Go Plan.List Find.Join Message.Send Message.Read Message.Forward Message.React Message.Unreact Message.Reactors Message.Pins Message.Typing Message.Crowd People.Ask Talk.Open Poll.Start Poll.Vote Poll.Voters Later.Save Later.Schedule Role.Chosen Member.Name Report.Flag Notify.Seen Notify.Unread Notify.Count Notify.Choose File.Shared File.Links Drawing.Open Drawing.Draw Drawing.Erase Drawing.Point Post.Read Post.Open Post.Follow Message.Edit Message.Delete Message.DropCards Poll.End File.Newest"
 /// What a time-out takes away again.
-priv const HELD_BACK: str = "-Profile.Here -Message.Send -Message.Forward -Message.React -Message.Typing -Message.Crowd -Post.Open -Poll.Start -Poll.Vote -Later.Schedule -Member.Name -Drawing.Draw -Drawing.Erase"
+priv const HELD_BACK: str = "-Profile.Here -Message.Send -Message.Edit -Message.Forward -Message.React -Message.Typing -Message.Crowd -Post.Open -Poll.Start -Poll.Vote -Later.Schedule -Member.Name -Drawing.Draw -Drawing.Erase"
 
 test "what a stranger, a plain member and one with a time-out can do at all" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {

@@ -16,6 +16,7 @@ enum {
     GAB_NEWS_NOTICES = 8, // whether notices can be shown: "0" there is no service, "1" yes, "2" the person is not asked yet, "3" they said no
     GAB_NEWS_NOTICE = 9,  // the address of the notice that was pressed
     GAB_NEWS_MEDIA = 10,  // a key of the media controls: "mute" or "leave"
+    GAB_NEWS_PRESS = 11,  // a key of our window, see gab_desk_listen: "DOWN\tMODS\tCODE\tSIGN"
 };
 
 // Everything that the program writes to stderr goes to the end of this file from now on, a crash too.
@@ -23,6 +24,9 @@ uint32_t gab_desk_log(const uint8_t *path, size_t len);
 
 // The number of the user, where the system has one.
 uint32_t gab_desk_user(void);
+
+// 1 when the locale of the person on Windows is a German one, of any country. The other systems answer 0.
+uint32_t gab_desk_german(void);
 
 // This start of the program lets the copy that runs already come to the front.
 void gab_desk_give_way(void);
@@ -57,6 +61,8 @@ void gab_desk_badge(const uint8_t *text, size_t len);
 // The icon of the running program on the dock, the taskbar and the window, as for the tray.
 void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size);
 void gab_desk_flash(void);
+// How many milliseconds nobody has touched the computer. 0 when the system does not say.
+uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);
@@ -75,9 +81,12 @@ int32_t gab_desk_secret_get(const uint8_t *name, size_t name_len, uint8_t *out, 
 int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t *secret, size_t secret_len);
 
 // Keys that work while another program is in front: a line per key, "ACT\tMODS\tCODE" with MODS of 1 (Ctrl),
-// 2 (Shift), 4 (Alt) and 8 (Meta), and CODE as the system numbers its keys (`keys.blood`). Answers a digit
+// 2 (Shift), 4 (Alt), 8 (Meta) and 16 (whatever else is held), and CODE as the system numbers its keys (`keys.blood`). Answers a digit
 // per line in `out`: 1 works, 2 taken, 3 not possible.
 uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap);
+// While `on`, every key of our window is news: DOWN is 1 or 0, MODS as above with 16 for Alt Gr, CODE as above,
+// and SIGN is what stands on the key. A key that repeats is told once.
+void gab_desk_listen(uint32_t on);
 
 // Shows a notice of the system. Five lines: its name, the address behind it, "1" when it shall make no sound,
 // its title and its text. One with the same name takes the place of the one before. `rgba` is the picture

@@ -1,0 +1,14 @@
+/// The tags of servers behind the names of people.
+namespace lang.tags
+
+pub const TITLE: lang.Text = lang.Text { de: "Server-Kürzel", en: "Server tag" }
+pub const LABEL: lang.Text = lang.Text { de: "Hinter deinem Namen", en: "Behind your name" }
+pub const HINT: lang.Text = lang.Text { de: "Alle sehen es in Nachrichten, in Mitgliederlisten und in deinem Profil. Ein Klick darauf zeigt den Server.", en: "Everybody sees it in messages, in member lists and in your profile. A click on it shows the server." }
+pub const NONE: lang.Text = lang.Text { de: "Kein Kürzel", en: "No tag" }
+pub const HIDDEN: lang.Text = lang.Text { de: "Zurzeit nicht zu sehen", en: "Not visible at the moment" }
+pub const HIDDEN_HINT: lang.Text = lang.Text { de: "Der Server steht zurzeit nicht im Verzeichnis oder hat kein Kürzel. Bis dahin sieht niemand deins.", en: "The server is not in the directory at the moment, or has no tag. Until then nobody sees yours." }
+pub const SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
+pub const GONE: lang.Text = lang.Text { de: "Dieser Server ist nicht verfügbar", en: "This server is not available" }
+pub const GONE_TEXT: lang.Text = lang.Text { de: "Er steht nicht mehr im Verzeichnis.", en: "It is no longer in the directory." }
+
+pub fn opens(l: model.Language, tag: str) -> str { match l { .German => "Server-Kürzel $tag, Server ansehen", .English => "Server tag $tag, view the server" } }

@@ -32,7 +32,7 @@ priv fn news(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Later.Even
     out
 }
 
-test "a saved message is there for its owner only, newest first, until it is unsaved or cannot be read" {
+test "MSG-121 MSG-122 a saved message is there for its owner only, newest first, until it is unsaved or cannot be read" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -57,7 +57,7 @@ test "a saved message is there for its owner only, newest first, until it is uns
     }
 }
 
-test "a reminder saves the message, comes at its time and stays due until it is finished" {
+test "MSG-123 MSG-124 a reminder saves the message, comes at its time and stays due until it is finished" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -85,7 +85,7 @@ test "a reminder saves the message, comes at its time and stays due until it is 
     }
 }
 
-test "a scheduled message goes out at its time with its files, as an answer, and only once" {
+test "MSG-125 a scheduled message goes out at its time with its files, as an answer, and only once" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -114,7 +114,7 @@ test "a scheduled message goes out at its time with its files, as an answer, and
     }
 }
 
-test "a scheduled message is changed, sent now and deleted, twenty-five wait at most" {
+test "MSG-126 a scheduled message is changed, sent now and deleted, twenty-five wait at most" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -134,7 +134,7 @@ test "a scheduled message is changed, sent now and deleted, twenty-five wait at 
     }
 }
 
-test "what cannot go out stays with its reason, a full minute is tried again, and a day late is too late" {
+test "MSG-127 what cannot go out stays with its reason, a full minute is tried again, and a day late is too late" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())

@@ -86,6 +86,36 @@ test "VOX-175 a camera goes on in software for the rest of the call when the gra
     }
 }
 
+@timeout(secs: 120)
+test "VOX-179 a viewer on a narrow line sees a sharp Live in full size with fewer pictures, without a freeze, and the others all of it" {
+    provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
+        let w = World.new(4)?
+        defer w.close()
+        for i in 0u64..3 {
+            // Too little for all of it, enough for the half on which it builds.
+            let _ = w.joins(model.Call.Rights {}, HOME, if i == 1 { Pipe { delay_ms: 20, jitter_ms: 4, bps: 4_800_000 } } else { HOME })?
+        }
+        w.people[0].client.engine.look(model.Picture.Settings { sharp: true })
+        w.run(START + SECOND)?
+        w.people[0].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1920, height: 1080, fps: 30 })?
+        w.run(START + SECOND + 200 * MS)?
+        for i in 1u64..3 { w.people[i].client.engine.show(w.seat_of(0), .Live, .Large) }
+        // The sender finds out what its own line carries, and the line of the viewer falls behind.
+        w.run(START + 12 * SECOND)?
+        for i in 1u64..3 { w.people[i].measure.restart(w.now_ns) }
+        w.run(START + 24 * SECOND)?
+        let seat = w.seat_of(0)
+        let good = w.people[2].measure.seen(seat, .Live) ?? Watched { seat, source: .Live }
+        let narrow = w.people[1].measure.seen(seat, .Live) ?? Watched { seat, source: .Live }
+        assert w.fps(2, 0, .Live, 12) >= 28 && good.freezes == 0
+        assert w.fps(1, 0, .Live, 12) >= 14 && w.fps(1, 0, .Live, 12) < 24
+        assert narrow.freezes == 0 && narrow.backwards == 0 && narrow.longest_us < 250_000
+        // A decoder that gets a picture without the one it builds on refuses it, and then nothing comes for 250 ms.
+        let .Some(frame) = w.people[1].client.picture(seat, .Live) else { assert false }
+        assert media.host.Devices.frame_size(frame)? == (1920, 1080)
+    }
+}
+
 test "VOX-147 a good line shows four bars, and one that loses packets fewer, with its ping and loss" {
     provide { quic.Native, opus.Native, media.host.Fake, std.sys.Random.Fixed } {
         let w = World.new(5)?

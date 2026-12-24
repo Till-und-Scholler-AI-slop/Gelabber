@@ -14,6 +14,7 @@
 
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 extern void *blood_mac_nswindow(uint64_t host);
+extern void (*blood_mac_sees)(NSEvent *e);
 
 #define EV_DOWN 4u
 #define EV_UP 5u
@@ -71,6 +72,7 @@ uint32_t gab_desk_start_with(const uint8_t *line, size_t len) {
     return 0;
 }
 void gab_desk_give_way(void) {}
+uint32_t gab_desk_german(void) { return 0; }
 
 uint32_t gab_desk_open(const uint8_t *path, size_t len) { return [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text_of(path, len)]]; }
 
@@ -90,6 +92,12 @@ void gab_desk_alert(const uint8_t *title, size_t title_len, const uint8_t *text,
 }
 
 uint32_t gab_desk_can_hide(void) { return 1; }
+
+uint32_t gab_desk_rests(uint64_t *ms) {
+    *ms = (uint64_t)(CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) * 1000.0);
+    return 1;
+}
+
 // Metal has no device without a graphics card, and there is no Mac without one.
 uint32_t gab_desk_can_draw_alone(void) { return 0; }
 void gab_desk_draw_alone(void) {}
@@ -400,17 +408,98 @@ int32_t gab_desk_secret_set(const uint8_t *name, size_t name_len, const uint8_t 
 }
 
 // ---- keys -----------------------------------------------------------------------------------------
-static EventHotKeyRef g_keys[KEYS_MOST];
-static NSString *g_acts[KEYS_MOST];
+// Hotkeys of Carbon need no permission, and neither does looking at the buttons of the mouse.
+#define BUTTONS 0x401
+#define WHATEVER 16u
+typedef struct {
+    EventHotKeyRef ref;
+    NSString *act;
+    uint32_t mods;
+    int code;
+    bool down;
+} Key;
+static Key g_keys[KEYS_MOST];
 static uint32_t g_key_count;
+static bool g_listens;
+
+static void say_key(Key *k, bool down) {
+    if (k->down == down) return;
+    k->down = down;
+    put(GAB_NEWS_KEY, [NSString stringWithFormat:@"%d\t%@", down, k->act]);
+}
 
 static OSStatus on_key(EventHandlerCallRef next, EventRef e, void *ctx) {
     (void)next; (void)ctx;
     EventHotKeyID id;
     if (GetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof id, NULL, &id) != noErr) return eventNotHandledErr;
     if (id.signature != KEY_SIGNATURE || id.id >= g_key_count) return eventNotHandledErr;
-    put(GAB_NEWS_KEY, [NSString stringWithFormat:@"%d\t%@", GetEventKind(e) == kEventHotKeyPressed ? 1 : 0, g_acts[id.id]]);
+    say_key(&g_keys[id.id], GetEventKind(e) == kEventHotKeyPressed);
     return noErr;
+}
+
+static uint32_t mods_of(NSEventModifierFlags f) {
+    return ((f & NSEventModifierFlagControl) ? 1u : 0u) | ((f & NSEventModifierFlagShift) ? 2u : 0u) | ((f & NSEventModifierFlagOption) ? 4u : 0u) | ((f & NSEventModifierFlagCommand) ? 8u : 0u);
+}
+
+static void on_button(NSEvent *e) {
+    int code = BUTTONS - 3 + (int)e.buttonNumber;
+    bool down = e.type == NSEventTypeOtherMouseDown;
+    for (uint32_t i = 0; i < g_key_count; i++) {
+        Key *k = &g_keys[i];
+        if (k->code == code && (!down || (k->mods & WHATEVER) || k->mods == mods_of(e.modifierFlags))) say_key(k, down);
+    }
+}
+
+// Which side of the keyboard is held, as the system marks it beside the general flags.
+static NSUInteger side_of(unsigned short code) {
+    switch (code) {
+    case kVK_Control: return 0x1;
+    case kVK_Shift: return 0x2;
+    case kVK_RightShift: return 0x4;
+    case kVK_Command: return 0x8;
+    case kVK_RightCommand: return 0x10;
+    case kVK_Option: return 0x20;
+    case kVK_RightOption: return 0x40;
+    case kVK_RightControl: return 0x2000;
+    default: return 0;
+    }
+}
+
+static void say_press(NSEvent *e, bool down, int code, NSString *sign) {
+    put(GAB_NEWS_PRESS, [NSString stringWithFormat:@"%d\t%u\t%d\t%@", down, mods_of(e.modifierFlags), code, sign]);
+}
+
+static void sees(NSEvent *e) {
+    NSEventType t = e.type;
+    if (t == NSEventTypeOtherMouseDown || t == NSEventTypeOtherMouseUp) {
+        on_button(e);
+        if (g_listens) say_press(e, t == NSEventTypeOtherMouseDown, BUTTONS - 3 + (int)e.buttonNumber, @"");
+    }
+    if (!g_listens) return;
+    if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) {
+        if (t == NSEventTypeKeyDown && e.isARepeat) return;
+        NSString *s = [e charactersByApplyingModifiers:0].lowercaseString ?: @"";
+        unichar c = s.length ? [s characterAtIndex:0] : 0;
+        say_press(e, t == NSEventTypeKeyDown, e.keyCode, c > 32 && c != 127 && (c < 0xF700 || c > 0xF8FF) ? s : @"");
+    } else if (t == NSEventTypeFlagsChanged && side_of(e.keyCode)) say_press(e, (e.modifierFlags & side_of(e.keyCode)) != 0, e.keyCode, @"");
+}
+
+// The shell shows us what goes to our own windows, and AppKit what goes to other programs.
+static void follow(void) {
+    static id others;
+    bool buttons = false;
+    for (uint32_t i = 0; i < g_key_count; i++) buttons |= g_keys[i].code >= BUTTONS;
+    blood_mac_sees = buttons || g_listens ? sees : NULL;
+    if (buttons && !others) others = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp handler:^(NSEvent *e) { on_button(e); }];
+    if (!buttons && others) {
+        [NSEvent removeMonitor:others];
+        others = nil;
+    }
+}
+
+void gab_desk_listen(uint32_t on) {
+    g_listens = on;
+    follow();
 }
 
 uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t cap) {
@@ -419,25 +508,27 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
         EventTypeSpec what[2] = {{kEventClassKeyboard, kEventHotKeyPressed}, {kEventClassKeyboard, kEventHotKeyReleased}};
         InstallApplicationEventHandler(NewEventHandlerUPP(on_key), 2, what, NULL, &handler);
     }
-    for (uint32_t i = 0; i < g_key_count; i++) if (g_keys[i]) UnregisterEventHotKey(g_keys[i]);
+    for (uint32_t i = 0; i < g_key_count; i++) {
+        // A key that is held while the list changes would stay down forever.
+        say_key(&g_keys[i], false);
+        if (g_keys[i].ref) UnregisterEventHotKey(g_keys[i].ref);
+    }
     g_key_count = 0;
     for (NSString *line in [text_of(lines, len) componentsSeparatedByString:@"\n"]) {
         NSArray<NSString *> *p = [line componentsSeparatedByString:@"\t"];
         if (p.count != 3 || g_key_count >= KEYS_MOST || g_key_count >= cap) continue;
-        int m = p[1].intValue, code = p[2].intValue;
+        uint32_t m = (uint32_t)p[1].intValue;
+        int code = p[2].intValue;
         UInt32 mods = ((m & 1) ? controlKey : 0u) | ((m & 2) ? shiftKey : 0u) | ((m & 4) ? optionKey : 0u) | ((m & 8) ? cmdKey : 0u);
-        g_keys[g_key_count] = NULL;
-        g_acts[g_key_count] = p[0];
+        Key *k = &g_keys[g_key_count];
+        *k = (Key){.act = p[0], .mods = m, .code = code};
         uint8_t how = 3;
-        if (code >= 0) how = RegisterEventHotKey((UInt32)code, mods, (EventHotKeyID){KEY_SIGNATURE, g_key_count}, GetApplicationEventTarget(), 0, &g_keys[g_key_count]) == noErr ? 1 : 2;
+        if (code >= BUTTONS) how = 1;
+        else if (code >= 0) how = RegisterEventHotKey((UInt32)code, mods, (EventHotKeyID){KEY_SIGNATURE, g_key_count}, GetApplicationEventTarget(), 0, &k->ref) == noErr ? 1 : 2;
         out[g_key_count++] = (uint8_t)('0' + how);
     }
+    follow();
     return g_key_count;
-}
-
-uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
-    (void)text; (void)len; (void)size; (void)out; (void)cap;
-    return 0;
 }
 
 // ---- media controls -------------------------------------------------------------------------------

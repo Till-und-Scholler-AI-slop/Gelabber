@@ -154,7 +154,10 @@ fn Roll.rows(mut r: Roll, d: Desk, f: view.Feed, n: view.Node) -> Option<(u64, u
     r.first = f.first
     r.top = tops[f.first] - offset
     if !enough { return .Some((first, end)) }
-    if most - offset < 1.0 && n.has(view.STICKY) { r.spot = .End } else {
+    if most - offset < 1.0 && n.has(view.STICKY) { r.spot = .End } else if offset < 1.0 && !n.has(view.STICKY) {
+        // What is new above comes into sight.
+        r.spot = .Row { key: 0, ix: 0, y: 0.0 }
+    } else {
         // Older rows can arrive above. The first row stays the first then, and the row after it can
         // lose its day line, so the place is held by a row further down.
         let top = std.num.max(first, std.num.min<u64>(1, count - 1))

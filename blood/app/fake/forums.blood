@@ -49,7 +49,11 @@ fn Fake.note_post(mut f: Fake, m: model.Message) {
     }
     if !there { return }
     if opens { f.tell_post(m.room) }
-    if f.me == .Some(m.author) && !f.follows.contains(m.room) && !f.unfollowed.contains(m.room) { f.follow_post(m.room, true) }
+    if f.me == .Some(m.author) && !f.follows.contains(m.room) && !f.unfollowed.contains(m.room) {
+        f.follows.push(m.room)
+        // As from the server, without the message that comes behind it.
+        if f.head(m.room) is .Some(p) { f.tell(.Post(.Follows { post: model.Post { replies: std.num.max<i64>(p.replies - 1, 0), ..p.clone() }, on: true })) }
+    }
 }
 
 /// The person at the client follows a post, or no longer.

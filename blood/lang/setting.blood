@@ -157,6 +157,10 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "GIF-Bilder pro Konto und Minute", en: "GIF pictures per account and minute" }
             about: Text { de: "Die Bilder der Suche lädt der Server selbst. 0 schaltet die Grenze aus.", en: "The server loads the pictures of the search itself. 0 turns the limit off." }
         }
+        .AwayMinutes => SettingText {
+            name: Text { de: "Abwesend nach Minuten ohne Eingabe", en: "Away after minutes without input" }
+            about: Text { de: "So lange rührt niemand den Computer an, bis die Person als abwesend gilt. Browser sehen nur Eingaben in Gelabber und warten dreimal so lange. Gilt ab der nächsten Verbindung.", en: "How long nobody touches the computer until the person counts as away. Browsers only see input in Gelabber and wait three times as long. Applies from the next connection." }
+        }
         .TypingSeconds => SettingText {
             name: Text { de: "Tipphinweis in Sekunden", en: "Typing notice in seconds" }
             about: Text { de: "So lange steht da, dass jemand schreibt, nachdem die letzte Taste gedrückt wurde.", en: "How long it says that somebody is typing after their last key." }

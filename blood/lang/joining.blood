@@ -76,12 +76,12 @@ pub fn tongue(code: str) -> str {
     match code { "de" => "Deutsch", "en" => "English", "es" => "Español", "fr" => "Français", "it" => "Italiano", "nl" => "Nederlands", "pl" => "Polski", "pt" => "Português", "tr" => "Türkçe", "uk" => "Українська", _ => code.clone() }
 }
 
-pub fn again(l: model.Language, ms: i64, zone_min: i64) -> str {
-    let at = lang.Moment.at(ms, zone_min).full(l)
+pub fn again(l: model.Language, ms: i64, zone: lang.Zone) -> str {
+    let at = zone.at(ms).full(l)
     match l { .German => "Du kannst ab $at erneut fragen.", .English => "You can ask again from $at." }
 }
-pub fn asked(l: model.Language, ms: i64, zone_min: i64) -> str {
-    let at = lang.Moment.at(ms, zone_min).full(l)
+pub fn asked(l: model.Language, ms: i64, zone: lang.Zone) -> str {
+    let at = zone.at(ms).full(l)
     match l { .German => "Angefragt am $at", .English => "Asked on $at" }
 }
 pub fn invited_by(l: model.Language, name: str) -> str { match l { .German => "Mit einem Link von $name", .English => "With a link from $name" } }
@@ -89,17 +89,17 @@ pub fn accepted_by(l: model.Language, name: str) -> str { match l { .German => "
 pub fn declined_by(l: model.Language, name: str) -> str { match l { .German => "Abgelehnt von $name", .English => "Declined by $name" } }
 pub fn all_title(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Anfrage ablehnen?" } else { "$n Anfragen ablehnen?" }, .English => if n == 1 { "Decline 1 request?" } else { "Decline $n requests?" } } }
 pub fn count(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Server" } else { "$n Server" }, .English => if n == 1 { "1 server" } else { "$n servers" } } }
-pub fn made_by(l: model.Language, name: str, ms: i64, zone_min: i64) -> str {
-    let at = lang.Moment.at(ms, zone_min).full(l)
+pub fn made_by(l: model.Language, name: str, ms: i64, zone: lang.Zone) -> str {
+    let at = zone.at(ms).full(l)
     match l { .German => "Von $name, $at", .English => "By $name, $at" }
 }
 pub fn revoked(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 Link widerrufen." } else { "$n Links widerrufen." }, .English => if n == 1 { "Revoked 1 link." } else { "Revoked $n links." } } }
 pub fn listed(l: model.Language, open: bool) -> str {
     match l { .German => if open { "Steht unter „Entdecken“, alle können beitreten." } else { "Steht unter „Entdecken“, Beitritt auf Anfrage." }, .English => if open { "Listed in Discover, open to join." } else { "Listed in Discover, by request." } }
 }
-pub fn delisted(l: model.Language, d: model.Delisted, zone_min: i64) -> str {
+pub fn delisted(l: model.Language, d: model.Delisted, zone: lang.Zone) -> str {
     let end = if d.until_ms == model.FOR_EVER { "" } else {
-        let at = lang.Moment.at(d.until_ms, zone_min).full(l)
+        let at = zone.at(d.until_ms).full(l)
         match l { .German => " Bis $at.", .English => " Until $at." }
     }
     match l { .German => "Der Betreiber hat den Server aus dem Verzeichnis genommen: ${d.reason}$end", .English => "The operator took the server out of the directory: ${d.reason}$end" }

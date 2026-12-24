@@ -138,7 +138,7 @@ pub const REACTION_NAMES: i64 = 3
 /// Notes a reaction that came or went. False if that changed nothing.
 pub fn Message.react(mut m: Message, emoji: str, user: Id<User>, me: Id<User>, on: bool) {
     for i in 0..m.reactions.len() {
-        if m.reactions[i].emoji != emoji { continue }
+        if !Emoji.same(m.reactions[i].emoji, emoji) { continue }
         if on {
             m.reactions[i].count += 1
             if m.reactions[i].first.len().to_i64() < REACTION_NAMES { m.reactions[i].first.push(user) }
@@ -149,7 +149,7 @@ pub fn Message.react(mut m: Message, emoji: str, user: Id<User>, me: Id<User>, o
             m.reactions[i].first = move first
         }
         if user == me { m.reactions[i].mine = on }
-        if m.reactions[i].count <= 0 { m.reactions.retain { r => r.emoji != emoji } }
+        if m.reactions[i].count <= 0 { m.reactions.retain { r => r.count > 0 } }
         return
     }
     if on { m.reactions.push(Message.Reaction { emoji: emoji.clone(), count: 1, mine: user == me, first: [user] }) }
@@ -226,6 +226,8 @@ pub enum Message.Event {
     /// `key` lets the device that sent it replace its waiting copy.
     New { message: Message, key: str }
     Edited(Message)
+    /// An edit calls this person, whom the message did not call before. Only they hear it, after `Edited`.
+    Named(Message)
     Deleted { room: Id<Room>, id: Id<Message> }
     /// The cards came later than their message, or went.
     Cards { room: Id<Room>, id: Id<Message>, cards: Vec<Card> }
@@ -252,7 +254,13 @@ pub struct Message.Taste {
     cards: bool = true
     /// How others see that this person writes.
     dots: Message.Dots = .Moving
+    /// Every time in the app, not only in conversations.
+    clock: Message.Clock = .Usual
 }
+
+/// `Usual` is what the language has. For both of ours that is `Whole`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Message.Clock { Usual, Half, Whole }
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum Message.Dots { Moving, Pulsing, Still }

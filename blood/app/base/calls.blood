@@ -352,7 +352,7 @@ pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
     if c.calls.here is .Some(h) && h.seat.room == room {
         for p in mut out { p.speaks = p.user == c.me && h.loud || h.people.any { x => x.user == p.user && x.speaks } }
     }
-    let names: Vec<(str, Present)> = [(std.text.lower(c.person(p.user)), p.clone()) for p in out]
+    let names: Vec<(str, Present)> = [(folded(c.person(p.user)), p.clone()) for p in out]
     names.sort_by { a, b => a.0.cmp(b.0).then(a.1.user.n.cmp(b.1.user.n)) }
     [p.1.clone() for p in names]
 }

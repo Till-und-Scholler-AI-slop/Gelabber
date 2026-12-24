@@ -28,6 +28,9 @@ pub fn folded(s: str) -> str {
     out
 }
 
+/// The order of names in a list. In both languages "Änne" stands between "Anna" and "Anton".
+pub fn by_name(a: str, b: str) -> Ordering { folded(a).cmp(folded(b)).then(a.cmp(b)) }
+
 /// 0 when the name starts with `typed`, 1 when a word of it does, 2 when it is inside, 3 when only its
 /// letters come in that order. None if they do not. Both are `folded`.
 pub fn fits(name: str, typed: str) -> Option<u64> {

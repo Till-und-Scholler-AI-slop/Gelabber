@@ -1,13 +1,16 @@
 """Two desktop programs call each other through the real server, over sound cards that PulseAudio only pretends:
-tools/linux/desk.sh tools/linux/call.py. Each speaks once, and the other one has to hear it."""
+tools/linux/desk.sh tools/linux/call.py. Each speaks once, and the other one has to hear it. Then one is muted by a key that only
+the desktop saw."""
 import array
 import glob
+import json
 import math
 import os
 import sqlite3
 import subprocess
 import time
 
+import dbus
 from desktop import Desk, answers, click, front, keys, picture, run, shines, until, write
 
 PORT = 27465
@@ -74,6 +77,10 @@ desk = Desk()
 started = []
 try:
     until("the server answers", lambda: answers(f"http://127.0.0.1:{PORT}"))
+    os.makedirs("/tmp/desk/a/private", mode=0o700)
+    with open("/tmp/desk/a/private/state.json", "w") as f:
+        binds = [{"act": "Mute", "key": {"key": "F8", "code": "F8"}}, {"act": "Leave", "key": {"key": "Mouse5", "code": "Mouse5"}}]
+        json.dump({"saved": [{"key": "call-keys", "value": json.dumps(binds)}]}, f)
     p, a, _ = program("a", "127.0.0.1")
     started.append(p)
     register(a, "Till", "till@example.org")
@@ -107,9 +114,11 @@ try:
     until("both use their sound cards", lambda: len(run("pactl", "list", "short", "source-outputs").split("\n")) == 2 == len(run("pactl", "list", "short", "sink-inputs").split("\n")))
     with open("/tmp/desk/speech.raw", "wb") as f:
         f.write(speech(8))
-    for speaker, listener in (("a", "b"), ("b", "a")):
+
+    def says(speaker):
+        """How loud each of them gets what one of them says."""
         ears = [subprocess.Popen(["parec", f"--device={x}_out.monitor", *MONO], stdout=open(f"/tmp/desk/{speaker}-{x}.raw", "wb")) for x in "ab"]
-        # The sounds of joining are over.
+        # The sounds of joining and muting are over.
         time.sleep(3)
         for x in "ab":
             os.truncate(f"/tmp/desk/{speaker}-{x}.raw", 0)
@@ -118,9 +127,23 @@ try:
         for e in ears:
             e.terminate()
             e.wait()
-        heard, own = loud(f"/tmp/desk/{speaker}-{listener}.raw"), loud(f"/tmp/desk/{speaker}-{speaker}.raw")
-        assert heard > 300 and own < 30, (speaker, heard, own)
-        print(f"ok: {listener} hears {speaker} ({heard:.0f}), and {speaker} hears nothing ({own:.0f})", flush=True)
+        return {x: loud(f"/tmp/desk/{speaker}-{x}.raw") for x in "ab"}
+
+    for speaker, listener in (("a", "b"), ("b", "a")):
+        got = says(speaker)
+        assert got[listener] > 300 and got[speaker] < 30, (speaker, got)
+        print(f"ok: {listener} hears {speaker} ({got[listener]:.0f}), and {speaker} hears nothing ({got[speaker]:.0f})", flush=True)
+
+    # The portal knows no buttons of a mouse, so it is not asked for that one.
+    until("the desktop holds the key", lambda: list(desk.portal.keys) == ["mute"])
+    assert desk.portal.keys["mute"]["preferred_trigger"] == "F8", desk.portal.keys
+    run("wmctrl", "-ia", b)
+    for muted in (True, False):
+        desk.portal.Activated(desk.portal.session, "mute", dbus.UInt64(0), dbus.Dictionary({}, signature="sv"))
+        desk.portal.Deactivated(desk.portal.session, "mute", dbus.UInt64(0), dbus.Dictionary({}, signature="sv"))
+        got = says("a")
+        assert (got["b"] < 30) == muted, (muted, got)
+        print(f"ok: the key works while another window is in front: b hears {got['b']:.0f}", flush=True)
 finally:
     for p in [*started, server, keyring]:
         p.terminate()

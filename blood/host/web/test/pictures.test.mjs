@@ -67,7 +67,8 @@ everywhere(it => {
     const held = await view.boundingBox()
     assert.ok(held.x < pane.x + 100, String(held.x))
     await page.mouse.up()
-    await page.waitForFunction(() => !document.querySelector('[data-corner]').getAnimations().length)
+    // Right after the pointer went up the view still stands where the hand left it, and nothing moves yet.
+    await page.waitForFunction(end => { const el = document.querySelector('[data-corner]'); return !el.style.translate && el.getBoundingClientRect().x < end && !el.getAnimations().length }, pane.x + 40)
     const now = await view.boundingBox()
     assert.ok(now.x < pane.x + 40 && now.y > pane.y + pane.height / 2 && now.y + now.height <= field.y, JSON.stringify([now, field]))
     // It was dragged and not pressed, so the page is still this one.
@@ -115,6 +116,40 @@ everywhere(it => {
     await page.getByRole('textbox').last().click()
     await page.keyboard.type('km + 0')
     assert.equal(await page.getByRole('textbox').last().inputValue(), 'km + 0')
+  })
+
+  it('VOX-144 a held key talks over the pictures and does nothing else, and by voice it is free for them', { width: 1440 }, async page => {
+    await scene(page, 'call-watch')
+    const press = name => control(page, name).click()
+    const by = async way => {
+      await press('Mikrofon einstellen')
+      await page.getByRole('radio', { name: way, exact: true }).click()
+      await page.keyboard.press('Escape')
+    }
+    await by('Push-to-Talk')
+    await press('Dein Konto')
+    await press('Einstellungen')
+    await press('Tastenkürzel')
+    await press('Belegen: Push-to-Talk')
+    await page.waitForFunction(() => document.activeElement.textContent.startsWith('Drücke die Tasten'))
+    await page.keyboard.press('k')
+    await press('Zurück')
+    const cinema = page.locator('main[class^=cover]'), talks = control(page, 'Du sprichst').or(page.getByText('Du sprichst', { exact: true }))
+    await live(page).waitFor()
+    await page.keyboard.down('k')
+    await talks.first().waitFor()
+    assert.equal(await cinema.count(), 0)
+    await page.keyboard.up('k')
+    await talks.first().waitFor({ state: 'detached' })
+    await press('Vollbild: Live von Mira Lang')
+    await cinema.waitFor()
+    await page.keyboard.down('k')
+    await page.keyboard.up('k')
+    await press('Vollbild beenden')
+    await by('Sprachaktivierung')
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press('k')
+    await cinema.waitFor()
   })
 
   it('VOX-121 a phone keeps its screen on for the whole call, also after the page was away', { width: 390, touch: true }, async page => {

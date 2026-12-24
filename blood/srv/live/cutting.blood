@@ -10,6 +10,27 @@ pub enum Cutting { First(jobs.Job), Ready(model.Id<model.File>) }
 pub fn cut_upload(mut w: World, who: model.Id<model.User>, owner: model.Id<model.User>, part: model.Profile.Part, file: model.Id<model.File>, wanted: Option<model.Cut>, open: bool = false) -> Cutting needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let raw = raw_of(who, file)?
     if wanted is .None && part is .Banner { fail .File(.Moves) }
+    if made_of(mut w, raw, owner)? is .Some(id) {
+        if open || part is .Face { let _ = store.publish(id, owner)? } else { store.publish_banner(id, owner)? }
+        return .Ready(id)
+    }
+    let id: model.Id<model.File> = w.new_id()
+    .First(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
+}
+
+/// Makes an upload of `who` an emoji, small and in its own proportions, for everybody who is signed in.
+pub fn shrink_upload(mut w: World, who: model.Id<model.User>, file: model.Id<model.File>) -> Cutting needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let raw = raw_of(who, file)?
+    if made_of(mut w, raw, who)? is .Some(id) {
+        let _ = store.publish(id, who)?
+        return .Ready(id)
+    }
+    let id: model.Id<model.File> = w.new_id()
+    .First(.Shrink { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id) })
+}
+
+/// The picture that the job made of `raw`, in its place. None before the job.
+priv fn made_of(mut w: World, raw: store.Held, owner: model.Id<model.User>) -> Option<model.Id<model.File>> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match w.job_done() {
         .Some(.Refused(no)) => fail no
         .Some(.Cut { id: n, kept }) => {
@@ -17,14 +38,10 @@ pub fn cut_upload(mut w: World, who: model.Id<model.User>, owner: model.Id<model
             let look = kept.look.clone()
             let made = model.File { id, name: raw.file.name.clone(), mime: look.mime.clone(), size: kept.size, width: look.width, height: look.height, moves: look.moves, small: kept.small, colour: look.colour }
             store.add_file(made, owner, now_ms(), kept.small_mime)?
-            store.drop_file(file)?
-            if open || part is .Face { let _ = store.publish(id, owner)? } else { store.publish_banner(id, owner)? }
-            .Ready(id)
+            store.drop_file(raw.file.id)?
+            .Some(id)
         }
-        _ => {
-            let id: model.Id<model.File> = w.new_id()
-            .First(.Cut { id: id.n, from: w.settings.file_path(raw.body), to: w.settings.file_path(id), part, cut: wanted })
-        }
+        _ => .None
     }
 }
 

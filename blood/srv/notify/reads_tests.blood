@@ -69,7 +69,7 @@ test "MSG-195 with @everyone ignored on a server only a name and a role still co
     }
 }
 
-test "marking a server as read answers where the person stood, and that can be restored" {
+test "MSG-154 marking as read answers where the person stood, and that can be restored for up to 500 places they still see" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
@@ -86,12 +86,20 @@ test "marking a server as read answers where the person stood, and that can be r
         assert ask(mut s, rafi, .Notify(.Restore { marks: [gone, back.clone()] }))? == .Done
         assert unread(s, rafi)? == before
         let many: Vec<model.Notify.Mark> = []
-        for _ in 0..501 { many.push(back.clone()) }
+        for _ in 0..500 { many.push(back.clone()) }
+        assert ask(mut s, rafi, .Notify(.Restore { marks: many.clone() }))? == .Done
+        many.push(back.clone())
         assert (try ask(mut s, rafi, .Notify(.Restore { marks: many }))) == .Err(.Bad { field: .Room, why: .Long })
+        // Whoever left the server in between gets nothing back of it, and no error.
+        let _ = ask(mut s, rafi, .Notify(.ReadAll(.All)))?
+        let stood = sql"SELECT upto FROM reads WHERE user = ${rafi.user}".scalar<i64>()?
+        s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
+        assert stood > back.upto.n && ask(mut s, rafi, .Notify(.Restore { marks: [back] }))? == .Done
+        assert sql"SELECT upto FROM reads WHERE user = ${rafi.user}".scalar<i64>()? == stood
     }
 }
 
-test "from a message on everything is new again, also after it was deleted" {
+test "MSG-155 from a message on everything is new again on all devices, also after it was deleted" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -99,7 +107,9 @@ test "from a message on everything is new again, also after it was deleted" {
         let first = post(mut s, till, "one", .Some(model.Message.Calls { people: [rafi.user] }))?
         let last = post(mut s, till, "two", .None)?
         let _ = ask(mut s, rafi, .Notify(.Seen { room, upto: last }))?
+        let _ = (s.heard(rafi)?, s.heard(till)?)
         assert ask(mut s, rafi, .Notify(.Unread { id: first }))? == .Done
+        assert s.heard(rafi)?.any({ e => e is .Notify(.Unread(u)) && u.room == room && u.count == 2 }) && s.heard(till)?.is_empty()
         assert counts(s, rafi)? == (2, 1)
         assert (try ask(mut s, eva, .Notify(.Unread { id: first }))) == .Err(.Missing)
         // A deleted message takes its mention with it.
@@ -115,7 +125,7 @@ priv fn reacted_to(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<(str, i64)
     out
 }
 
-test "somebody hears of a reaction where they want to, once in ten minutes, and then of all others" {
+test "MSG-104 somebody hears of a reaction where they want to, once in ten minutes, and then of all others" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
@@ -155,5 +165,91 @@ test "messages that only their author sees are new to nobody, and what comes beh
         let _ = sql"UPDATE messages SET alone = 1 WHERE room = ${s.text} AND id > $id".exec()?
         assert counts(s, rafi)? == (1, 0)
         assert ask(mut s, rafi, .Notify(.Peek { rooms: [s.text] }))? is .Notify(.Peeked { messages, .. }) && messages.len() == 1 && messages[0].id == id
+    }
+}
+
+/// A direct conversation of Till and Rafi.
+priv fn talk(mut s: srv.live.Stage) -> model.Id<model.Room> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let (till, rafi) = (s.till.user, s.rafi.user)
+    s.world.act<model.Id<model.Room>>(.None) { mut w =>
+        let room: model.Id<model.Room> = w.new_id()
+        w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+        for user in [till, rafi] { w.put_chair(srv.live.Chair { room, user, added_ms: srv.live.now_ms() })? }
+        room
+    }?
+}
+
+test "MSG-104 a reaction in a direct message is told without any setting, but not when that is off, the place is muted, or it comes from somebody blocked" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, channel, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.text, s.server)
+        let direct = talk(mut s)?
+        s.text = direct
+        let id = post(mut s, till, "one", .None)?
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "👍" }))?
+        assert reacted_to(mut s, till)? == [("rafi", 0)]
+        let id = post(mut s, till, "two", .None)?
+        let _ = ask(mut s, till, .Notify(.Prefs(model.Notify.Prefs { reactions: .Off })))?
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "👍" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+        let _ = ask(mut s, till, .Notify(.Prefs(model.Notify.Prefs { reactions: .Everywhere })))?
+        let _ = ask(mut s, till, .Notify(.Choose(model.Notify.Choice { place: .Room(direct), muted_ms: .Some(model.FOREVER_MS) })))?
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "🎉" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+        // A blocked one is not told, does not use up the notice, and is not counted among the others.
+        s.text = channel
+        s.world.act<()>(.None) { mut w =>
+            w.put_member(server, eva.user, srv.live.now_ms())?
+            w.put_block(till.user, rafi.user, srv.live.now_ms())?
+        }?
+        let id = post(mut s, till, "three", .None)?
+        let _ = ask(mut s, rafi, .Message(.React { id, emoji: "👍" }))?
+        assert reacted_to(mut s, till)?.is_empty()
+        let _ = ask(mut s, eva, .Message(.React { id, emoji: "👍" }))?
+        assert reacted_to(mut s, till)? == [("eva", 0)]
+    }
+}
+
+/// Whether this person hears of an ordinary message there, and of one that calls them.
+priv fn told_of(s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> (bool, bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(r) = s.world.rooms.get_cloned(room) else { return (false, false) }
+    let rule = rule_of(who.user, r)?
+    (rule.announces(false), rule.announces(true))
+}
+
+test "MSG-193 a channel follows its category, that its server, that what the server chose, and all devices of the person hear a choice" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva, server, room) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let direct = talk(mut s)?
+        let category = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Category, name: "Plans", server: .Some(server) })?
+            w.put_room(model.Room { id: room, kind: .Text, name: "general", server: .Some(server), parent: .Some(id) })?
+            id
+        }?
+        assert told_of(s, rafi, room)? == (true, true)
+        let _ = ask(mut s, till, .Notify(.Usual(model.Notify.Usual { server, level: .Mentions })))?
+        assert told_of(s, rafi, room)? == (false, true)
+        let _ = (s.heard(rafi)?, s.heard(till)?)
+        // Each place wins over the one around it, and gives way again when it says nothing.
+        let steps: Vec<(model.Notify.Place, Option<model.Notify.Level>, (bool, bool))> = [
+            (.Server(server), .Some(.All), (true, true))
+            (.Room(category), .Some(.Nothing), (false, false))
+            (.Room(room), .Some(.Mentions), (false, true))
+            (.Room(room), .None, (false, false))
+            (.Room(category), .None, (true, true))
+            (.Server(server), .None, (false, true))
+        ]
+        for (place, level, want) in steps {
+            let choice = model.Notify.Choice { place: place.clone(), level }
+            assert ask(mut s, rafi, .Notify(.Choose(choice.clone())))? == .Done
+            assert told_of(s, rafi, room)? == want && told_of(s, till, room)? == (false, true)
+            assert s.heard(rafi)? == [.Notify(.Chosen(choice))] && s.heard(till)?.is_empty()
+        }
+        // A direct message notifies by itself, also where only mentions are wanted.
+        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Room(direct), level: .Some(.Mentions) })))?
+        assert told_of(s, rafi, direct)? == (true, true)
+        assert (try ask(mut s, eva, .Notify(.Choose(model.Notify.Choice { place: .Server(server), level: .Some(.All) })))) == .Err(.Missing)
     }
 }

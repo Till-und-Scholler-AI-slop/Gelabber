@@ -12,6 +12,7 @@ import { apart, windows } from './apart.js'
 import { calls } from './call.js'
 import { media } from './media.js'
 import { notices } from './notices.js'
+import { touches, watches } from './touch.js'
 
 // By `Kind.code`.
 const TAGS = [
@@ -189,6 +190,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const kind = el._typing
     el.type = el._secret ? 'password' : kind === 'date' || kind === 'time' ? kind : 'text'
     if (kind === 'number' || kind === 'code') el.inputMode = 'numeric'
+    if (kind === 'url') el.inputMode = 'url'
     if (kind === 'code') el.autocomplete = 'one-time-code'
     if (kind === 'search') { el.role = 'searchbox'; el.enterKeyHint = 'search'; hinted(el) }
   }
@@ -622,21 +624,27 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   }
   // The rows in sight, so that at least one of them can hold its place after the patch. The
   // first one is the last choice: it may be the row at the start of the list, or lose its day line,
-  // when older rows arrive.
+  // when older rows arrive. A list that starts at its top stays there, and what is new above comes into sight.
   function anchor(el) {
-    if (el._stay) return null
+    if (el._stay || !sticky(el) && el.scrollTop < 1) return null
     const top = el.getBoundingClientRect().top, rows = el.children, held = []
     let lo = 0, hi = rows.length
     while (lo < hi) { const mid = lo + hi >> 1; if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1; else hi = mid }
     if (!lo && rows.length > 1) lo = 1
     for (let i = lo; i < rows.length && held.length < 12; i++) held.push([rows[i], rows[i].getBoundingClientRect().top])
     if (held[1]?.[1] < el.getBoundingClientRect().bottom) held.push(held.shift())
+    held.top = top
     return held
   }
   function hold(el, held) {
     for (const row of el.children) if (!row._seen) { row._seen = true; rows.observe(row) }
     if (el._stay) follows(el)
-    else for (const [row, top] of held ?? []) if (row.isConnected) { el.scrollTop += row.getBoundingClientRect().top - top; break }
+    else if (held && !sticky(el)) {
+      // One of the rows may have gone to another place itself, so the middle one of all moves counts.
+      const by = el.getBoundingClientRect().top - held.top
+      const moves = held.filter(([row]) => row.isConnected).map(([row, top]) => row.getBoundingClientRect().top - top - by).sort((a, b) => a - b)
+      if (moves.length) el.scrollTop += moves[moves.length >> 1]
+    } else for (const [row, top] of held ?? []) if (row.isConnected) { el.scrollTop += row.getBoundingClientRect().top - top; break }
   }
 
   // ---- turns -------------------------------------------------------------------------------
@@ -878,6 +886,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     },
     Call: theCall.order,
     ...theNotices.orders,
+    ...touches(tell),
     ...media(tell).orders,
     ...carry,
   }
@@ -1264,7 +1273,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       zone_min: -new Date().getTimezoneOffset(),
       width: wide(),
       ...wishes(),
-      language: navigator.languages.find(l => /^(de|en)/i.test(l)) ?? navigator.language,
+      language: navigator.languages.find(l => /^(de|en)(-|$)/i.test(l)) ?? 'en',
       saved: saved(),
       path: here(),
       home: location.origin,
@@ -1273,6 +1282,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       passkeys: !!globalThis.PublicKeyCredential,
       shares: !!navigator.share,
       scans: scans(),
+      watches: watches(),
       dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
       screens: !!navigator.mediaDevices?.getDisplayMedia,
       fills: !!document.fullscreenEnabled,

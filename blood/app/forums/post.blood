@@ -1,0 +1,105 @@
+/// What stands around the conversation of a post: its header and menu, its files in a media channel, and the
+/// word that it is closed.
+namespace app.forums
+
+/// The way back, the title, and whether the reader follows it.
+pub fn draw_bar(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    if !phone && c.room_at(p.forum) is .Some(f) {
+        let name = c.room_name(f)
+        kit.button(mut b, kit.Button { label: lang.forums.back(c.language, name), word: name, tone: .Bare, icon: app.base.room_icon(f) }, Msg.Back)
+        kit.icon(mut b, "next", 16)
+    }
+    b.words(.Heading, "bar-title", c.post_title(p))
+    if p.closed { kit.icon(mut b, "lock", 16) }
+    if !phone {
+        let on = c.is_followed(p.room)
+        let label = c.t(if on { lang.forums.UNFOLLOW } else { lang.forums.FOLLOW })
+        // Beside an open pane the title needs the room.
+        if c.page_width() < 800 { kit.button(mut b, kit.Button { label, why: c.t(lang.forums.FOLLOW_TEXT), tone: .Bare, icon: "bell", words: false, flags: if on { view.SELECTED } else { 0 } }, Msg.Follow(p.room, !on)) } else { kit.button(mut b, kit.Button { label, word: c.t(if on { lang.forums.FOLLOWING } else { lang.forums.FOLLOW }), why: c.t(lang.forums.FOLLOW_TEXT), small: true, icon: if on { "check" } else { "bell" } }, Msg.Follow(p.room, !on)) }
+    }
+    kit.menu_button(mut b, kit.Button { label: c.t(lang.forums.ACTIONS), tone: .Bare, icon: "more", words: false }, menu_key(p.room)) { mut b => rows(c, p, mut b) }
+}
+
+fn menu_layer(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) { b.layer(menu_key(p.room), view.Node { kind: .Menu, look: "menu", label: c.t(lang.forums.ACTIONS) }) { mut b => rows(c, p, mut b) } }
+
+fn rows(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    let id = p.room
+    let mine = p.author == c.me
+    let on = c.is_followed(id)
+    if c.unread.contains(id) { kit.menu_item(mut b, "check", c.t(lang.notify.MARK_READ), false, Msg.MarkRead(id)) }
+    kit.menu_item(mut b, if on { "bell-off" } else { "bell" }, c.t(if on { lang.forums.UNFOLLOW } else { lang.forums.FOLLOW }), false, Msg.Follow(id, !on))
+    kit.menu_item(mut b, "link", c.t(lang.forums.COPY_LINK), false, Msg.Link(id))
+    // The header of a phone has no room for these two.
+    if c.shape is .Phone && c.room == .Some(id) {
+        kit.menu_item(mut b, "pin", c.t(lang.messages.PINS), false, Msg.Side(.Pins))
+        kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Side(.Files))
+    }
+    let tags = c.room_at(p.forum) is .Some(f) && !f.tags.all.is_empty() && c.may(id, .TagPost { yours: mine })
+    let names = c.may(id, .RenamePost { yours: mine })
+    let pins = c.may(id, .Pin)
+    let closes = c.may(id, .ClosePost)
+    if names || tags || pins || closes { kit.menu_line(mut b) }
+    if names { kit.menu_item(mut b, "edit", c.t(lang.forums.RENAME), false, Msg.Rename(id)) }
+    if tags { kit.menu_item(mut b, "list", c.t(lang.forums.RETAG), false, Msg.Retag(id)) }
+    if pins { kit.menu_item(mut b, "pin", c.t(if p.pinned_ms.is_some() { lang.forums.UNPIN } else { lang.forums.PIN }), false, Msg.Pin(id, p.pinned_ms.is_none())) }
+    if closes { kit.menu_item(mut b, "lock", c.t(if p.closed { lang.forums.REOPEN } else { lang.forums.CLOSE }), false, Msg.Close(id, !p.closed)) }
+    if c.may(id, .DeletePost) {
+        kit.menu_line(mut b)
+        kit.menu_ask(mut b, "delete", c.t(lang.forums.DELETE), view.mix(menu_key(id), 9) | 1, kit.Ask { title: c.t(lang.forums.DELETE_TITLE), text: lang.forums.delete_text(c.language, c.post_title(p)), yes: c.t(lang.DELETE) }, Msg.Delete(id))
+    }
+}
+
+/// Stands in place of the field for a reply.
+pub fn draw_closed(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    b.el(.Col, "composer-pane") { mut b =>
+        b.enter(view.Node { kind: .Row, look: "composer-held", key: 12 })
+        kit.icon(mut b, "lock", 16)
+        b.words(.Status, "composer-why", c.t(lang.forums.IS_CLOSED))
+        if c.may(p.room, .ClosePost) { kit.button(mut b, kit.Button { label: c.t(lang.forums.REOPEN), word: c.t(lang.forums.REOPEN_SHORT), small: true }, Msg.Close(p.room, false)) }
+        b.leave()
+    }
+}
+
+/// Which file of a post in a media channel stands large.
+pub fn large(s: State, c: app.base.Core, p: model.Post) -> Option<u64> { if p.files.is_empty() || !is_gallery(c, p.forum) { .None } else { .Some(std.num.min(s.at, p.files.len() - 1)) } }
+
+/// The way to the other files of the post, under the large one.
+pub fn draw_turns(s: State, c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
+    let n = p.files.len()
+    if n < 2 { return }
+    b.enter(view.Node { kind: .Group, look: "post-turns", label: c.t(lang.forums.FILES) })
+    kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_BEFORE), tone: .Bare, icon: "previous", words: false }, Msg.Turn(-1))
+    b.words(.Status, "post-small", "${std.num.min(s.at, n - 1) + 1} / $n")
+    kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_NEXT), tone: .Bare, icon: "next", words: false }, Msg.Turn(1))
+    b.leave()
+}
+
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let phone = c.shape is .Phone
+    if s.tagging is .Some(t) { tag_dialog(s, c, t, phone, mut b) }
+    let .Some(x) = s.change else { return }
+    let .Some(p) = c.post(x.post) else { return }
+    let error: Option<str> = if x.wrong is .Some(r) { .Some(why(c, r)) } else { .None }
+    kit.dialog(mut b, phone, c.t(if x.title.is_some() { lang.forums.RENAME } else { lang.forums.RETAG }), Msg.Shut) { mut b =>
+        let on = b.on(.Submit, Msg.Store)
+        b.enter(view.Node { kind: .Form, look: "form", on: [on] })
+        if x.title is .Some(t) { kit.field(mut b, kit.Field { label: c.t(if is_gallery(c, p.forum) { lang.forums.TITLE_FREE } else { lang.forums.TITLE }), value: t.clone(), limit: model.POST_TITLE_MOST, flags: view.AUTOFOCUS, error: error.clone() }, Msg.NewTitle { text: "" }) } else {
+            if c.room_at(p.forum) is .Some(f) { b.el(.Col, "forum-chips-in") { mut b => chips(c, f, x.tags, lang.forums.TAGS, mut b) { n => Msg.NewTag(n) } } }
+            if error is .Some(e) { b.words(.Alert, "field-error", e) }
+        }
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: view.SENDS | (if x.busy { view.BUSY } else { 0 }) }, Msg.Store)
+        b.leave()
+    }
+}
+
+/// Why something about a post was refused, in the words of its form.
+fn why(c: app.base.Core, r: model.Refusal) -> str {
+    match r {
+        .Bad { field: .Title, why: .Empty } => c.t(lang.forums.NEEDS_TITLE)
+        .Bad { field: .Tags, .. } => c.t(lang.forums.NEEDS_TAG)
+        .Bad { field: .Files, .. } => c.t(lang.forums.NEEDS_FILE)
+        .Bad { field: .Text, why: .Empty } => c.t(lang.forums.NEEDS_TEXT)
+        _ => c.why(r)
+    }
+}

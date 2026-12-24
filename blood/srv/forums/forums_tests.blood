@@ -164,7 +164,7 @@ test "MSG-186 whoever opens a post or replies follows it, until they stop, and o
         let _ = s.heard(rafi)?
         let _ = reply(mut s, till, room, "d")?
         let got = s.heard(rafi)?.filter({ e => e is .Post(_) | .Message(_) })
-        assert got.len() == 2 && got[0] is .Post(.Follows { on: true, .. }) && got[1] is .Message(_)
+        assert got.len() == 2 && got[0] is .Post(.Follows { on: true, post }) && post.replies == 3 && got[1] is .Message(_)
         assert start(s.world, rafi)?.follows.len() == 1
     }
 }

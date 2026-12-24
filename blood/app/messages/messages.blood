@@ -41,7 +41,9 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .OpenEmoji => c.wants.push(.Layer { key: emoji_layer(if s.edits.is_empty() { .Draft } else { s.at }) })
         .AddEmoji { at, emoji } => {
             use_emoji(mut s, mut c, emoji)
-            change_text(mut s, mut c, at) { mut w => w.add(emoji, "") }
+            let own = model.Emoji.id_in(emoji).is_some()
+            let name = if own { emoji_name(c, emoji) } else { emoji.clone() }
+            change_text(mut s, mut c, at) { mut w => w.add(name, if own { emoji.clone() } else { "" }) }
             write_on(at, mut c)
         }
         .TimeDate { text } => { if s.time is .Some(t) { s.time = .Some(TimeAsk { date: text.clone(), ..t.clone() }) } }
@@ -58,6 +60,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             app.files.update(mut s.files, move x, mut c)
             mark_drafts(s, mut c)
         }
+        // `app.shell` hands these to `app.later`.
+        .Later(_) => {}
         .Older => more(mut s, .Older, mut c)
         .Newer => more(mut s, .Newer, mut c)
         .More(side) => {
@@ -176,8 +180,8 @@ const NEWEST_KEY: app.base.Key = app.base.Key { key: "PageDown", shift: true }
 /// The keys for formats while somebody writes, and the way to the newest message.
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out: Vec<app.base.Short<Msg>> = []
-    if c.room.is_some() && !c.place.is_settings() { out.push(app.base.Short<Msg> { key: NEWEST_KEY, what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
-    let writes = c.room is .Some(r) && !c.place.is_settings() && may_write(c, r)
+    if c.room is .Some(r) && !c.place.is_settings() && !c.is_forum(r) { out.push(app.base.Short<Msg> { key: NEWEST_KEY, what: c.t(lang.messages.TO_NEWEST), msg: .ToNewest }) }
+    let writes = c.room is .Some(r) && !c.place.is_settings() && may_write(c, r) && (c.place is .NewPost { .. } || !c.is_forum(r))
     if writes { out.push(app.base.Short<Msg> { key: app.base.Key { alt: true, ..c.combo("o", false) }, what: c.t(lang.messages.OPEN_EMOJI), msg: .OpenEmoji }) }
     let written = written(s, c, s.at) ?? app.text.Written {}
     if written.is_empty() {
@@ -199,13 +203,16 @@ fn key_on(mut s: State, id: model.Id<model.Message>, key: str, mut c: app.base.C
         "c" => update(mut s, .CopyText(id), mut c)
         "+" => { if may(c, m).react { c.wants.push(.Layer { key: layer_of(id, PICKER) }) } }
         "Delete" => { if may(c, m).delete { c.wants.push(.Layer { key: layer_of(id, DELETION) }) } }
-        "Alt+Enter" => { if m.author != c.me { c.keep_unread(id) } }
+        "Alt+Enter" => { if m.author != c.me && c.keeps_unread(m.room) { c.keep_unread(id) } }
         "Shift+Delete" => { if may(c, m).delete { update(mut s, .Delete(id), mut c) } }
         _ => {}
     }
 }
 
-pub fn may_write(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.may(room, .Write(rights.Letter {})) }
+pub fn may_write(c: app.base.Core, room: model.Id<model.Room>) -> bool { c.may(room, writing(c, room, rights.Letter {})) }
+
+/// What a composer does there: in a forum it holds the beginning of a new post.
+fn writing(c: app.base.Core, room: model.Id<model.Room>, l: rights.Letter) -> rights.Action { if c.is_forum(room) { .StartPost(l) } else { .Write(l) } }
 
 /// A message of the open room, also one that only the list of pins holds.
 fn message(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
@@ -227,7 +234,7 @@ fn last_own(c: app.base.Core, fits: (model.Message) -> bool) -> Option<model.Mes
 }
 
 fn react(mut s: State, id: model.Id<model.Message>, emoji: str, mut c: app.base.Core) {
-    let mine = match message(c, id) { .Some(m) => m.reactions.any({ r => r.emoji == emoji && r.mine }), .None => false }
+    let mine = match message(c, id) { .Some(m) => m.reactions.any({ r => model.Emoji.same(r.emoji, emoji) && r.mine }), .None => false }
     if mine {
         c.ask(.Message(.Unreact { id, emoji: emoji.clone(), user: .None }))
         return
@@ -257,7 +264,7 @@ fn save(mut s: State, id: model.Id<model.Message>, mut c: app.base.Core) {
     for e in mut s.edits {
         if e.id != id || e.busy { continue }
         if old is .Some(m) { for f in m.files { if !e.without.contains(f.id) { files.push(f.id) } } }
-        let text = converted(c, e.text.source())
+        let text = converted(c, server_here(c), e.text.source())
         let done = try model.Message.clean(text, files.len())
         match done {
             // Nothing would be left. The view asks whether the message should go.
@@ -301,7 +308,7 @@ fn change_forward(mut s: State, change: (mut Forwarding) -> ()) {
 fn forward(mut s: State, mut c: app.base.Core) {
     let .Some(f) = std.mem.replace(mut s.forward, .None) else { return }
     let new = Forwarding { id: f.id, find: f.find.clone(), to: f.to.clone(), note: f.note.clone(), state: [], keys: f.keys.clone() }
-    let note = converted(c, new.note).trim().clone()
+    let note = converted(c, .None, new.note).trim().clone()
     for i in 0..new.to.len() {
         if new.keys.len() <= i { new.keys.push((c.key(), c.key())) }
         let was = if i < f.state.len() { f.state[i].clone() } else { Passing.Going }
@@ -324,7 +331,7 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
         for i in 0..std.num.min(f.keys.len(), f.state.len()) {
             if f.keys[i].0 == key {
                 f.state[i] = if refusal is .Some(r) { .Failed(r.clone()) } else if f.note.trim().is_empty() { .Done } else { .Going }
-                if refusal is .None && !f.note.trim().is_empty() { ask = .Some((f.keys[i].1.clone(), f.to[i], converted(c, f.note).trim().clone())) }
+                if refusal is .None && !f.note.trim().is_empty() { ask = .Some((f.keys[i].1.clone(), f.to[i], converted(c, .None, f.note).trim().clone())) }
             }
             if f.keys[i].1 == key { f.state[i] = if refusal is .Some(r) { .NoteFailed(r.clone()) } else { .Done } }
         }
@@ -348,6 +355,20 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
     app.files.hear(mut s.files, news, mut c)
     if app.files.take_alone(mut s.files) is .Some(room) { send(mut s, room, true, mut c) }
     match news {
+        .Mention(user) => {
+            let shown = "@${c.person(user)}"
+            change_text(mut s, mut c, .Draft) { mut w =>
+                if w.from > 0 && !(w.text.byte(w.from - 1) is ' ' | '\n') { w.space() }
+                w.add(shown, "<@${user.n}>")
+                w.space()
+            }
+            write_on(.Draft, mut c)
+        }
+        .Planned(room) => {
+            let _ = s.drafts.remove(room)
+            let _ = app.files.take(mut s.files, room, mut c)
+            keep(s, mut c)
+        }
         .Opened(room) => {
             c.unfolded.clear()
             s.failed = .None
@@ -363,6 +384,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
             // On a phone the cursor would bring up the keyboard over the messages.
             if !c.coarse && c.shows_talk() { c.fx.push(.Write) }
         }
+        .Hand { name, mime, text, words } => hand_on(mut s, name, mime, text, words, mut c)
         .Went => {
             follow_pins(mut s, mut c)
             follow_share(mut s, mut c)
@@ -383,6 +405,13 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
+        .Compose { room } => send(mut s, room, false, mut c)
+        .Yes { command: .Post(.Open { forum, .. }), reply: .Post(.Opened { .. }) } => {
+            let _ = s.drafts.remove(forum)
+            let _ = app.files.take(mut s.files, forum, mut c)
+            keep(s, mut c)
+            mark_drafts(s, mut c)
+        }
         .No { command: .Message(cmd), refusal } => refused(mut s, cmd, refusal, mut c)
         .Event(.Message(e)) => happened(mut s, e, mut c)
         .Http { tag, status, body } => {
@@ -425,6 +454,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         _ => {}
     }
+    if news is .Opened(_) || news is .Event(.Message(_)) || news is .Yes { command: .Message(_), .. } { app.files.fetch_themes(mut s.files, mut c) }
 }
 
 const EMOJI: str = "messages.emoji"
@@ -448,7 +478,7 @@ fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
         .Reacted { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
         .ReactionCleared { id, emoji, .. } => follow_reactors(s, id, emoji, mut c)
         .Pinned { room, .. } => { if s.pins is .Some(p) && p.room == room { c.ask(.Message(.Pins { room })) } }
-        .Likes(_) => {}
+        .Likes(_) | .Named(_) => {}
         .Typing { room, user, for_ms, dots } => {
             if user == c.me { return }
             s.writers.retain { w => w.room != room || w.user != user }
@@ -498,7 +528,7 @@ const BEAT_MS: i64 = 400
 /// Tells the others that this person writes, not more often than they need to hear it.
 fn say_typing(mut s: State, mut c: app.base.Core) {
     let .Some(room) = c.room else { return }
-    if draft_of(s, c).text.is_empty() || c.now_ms - s.said_ms < model.TYPING_EVERY_MS || !(c.link.phase is .Live) { return }
+    if c.is_forum(room) || draft_of(s, c).text.is_empty() || c.now_ms - s.said_ms < model.TYPING_EVERY_MS || !(c.link.phase is .Live) { return }
     s.said_ms = c.now_ms
     c.ask(.Message(.Typing { room }))
 }

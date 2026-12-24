@@ -1,0 +1,11 @@
+/// People who wear the tags of their servers.
+namespace app.play
+
+/// "Sofa" and one more server have a tag. Mira wears that of "Sofa", Till the other one.
+pub fn Sample.wear_tags(mut s: Sample) {
+    s.publish()
+    let games = s.fake.add_server("Brettspiele am Donnerstag", [s.till, s.mira])
+    s.fake.list(games, "Jeden Donnerstag neue Spiele, auch für Leute, die noch nie gespielt haben.", model.Listing { tongue: "de", theme: .Gaming, open: true, tag: "ZUG", tag_icon: "🎲" })
+    s.fake.wear_tag(s.mira, .Some(s.sofa))
+    s.fake.wear_tag(s.till, .Some(games))
+}

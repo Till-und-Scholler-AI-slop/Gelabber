@@ -16,7 +16,25 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
             f.files.push(new.clone())
             .File(new)
         }
+        .Load { address } => {
+            let url = model.File.clean_address(address)?
+            // The fake web has pictures of the lake and nothing else.
+            if !url.contains("see") { fail .File(.NotWhatItSays) }
+            let new = model.File { id: model.Id<model.File> { n: f.id() }, name: "see.jpg", mime: "image/jpeg", size: 48_200, width: 960, height: 600 }
+            f.files.push(new.clone())
+            .File(new)
+        }
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
+        .Newest { server } => {
+            let out: Vec<model.File.Placed> = []
+            for i in 0..f.messages.len() {
+                let m = f.messages[f.messages.len() - 1 - i].clone()
+                if !f.rooms.any({ r => r.id == m.room && r.server == .Some(server) && r.kind is .Text | .Voice }) { continue }
+                for n in 0..m.files.len() { out.push(model.File.Placed { room: m.room, of: model.File.Shared { file: m.files[n].clone(), message: m.id, author: m.author, made_ms: m.made_ms, at: m.id.n * 16 + 15 - n.to_i64() } }) }
+            }
+            out.truncate(model.NEWEST_FILES.to_u64())
+            .Newest { files: out, people: [] }
+        }
         .Links { room, before } => f.links(room, before ?? std.i64.MAX)
         .Allowance => {
             if f.refuse_allowance { fail .Broken }

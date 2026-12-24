@@ -23,13 +23,13 @@ fn calling(c: app.base.Core, n: Crowd, mut b: view.Build<Msg>) {
 fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
     let m = message(c, r.id)
     kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.WHO_REACTED), Msg.CloseReactors) { mut b =>
-        let list: Vec<model.Message.Reaction> = match m { .Some(x) => x.reactions.clone(), .None => [] }
+        let list: Vec<model.Message.Reaction> = match m { .Some(x) => shown(c, x), .None => [] }
         b.enter(view.Node { kind: .Tabs, look: "reactions", label: c.t(lang.messages.REACTIONS) })
         for x in list {
             let on = b.on(.Press, Msg.Reactors { id: r.id, emoji: x.emoji.clone() })
             let here = x.emoji == r.emoji
             b.enter(view.Node { kind: .Tab, look: if here { "reaction-mine" } else { "reaction" }, key: view.key_of(x.emoji), flags: if here { view.CHECKED } else { 0 }, label: lang.messages.reaction(c.language, emoji_name(c, x.emoji), x.count), on: [on] })
-            app.text.emoji(mut b, x.emoji)
+            app.text.emoji(mut b, c, match m { .Some(of) => server_of(c, of.room), .None => .None }, x.emoji)
             b.words(.Para, "reaction-count", "${x.count}")
             b.leave()
         }
@@ -156,9 +156,9 @@ fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.el(.Row, "message-head") { mut b =>
         b.words(.Para, "message-name", c.writer(m.author, m.hook))
         if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
-        let at = lang.Moment.at(m.made_ms, c.zone_min)
+        let at = c.moment(m.made_ms)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })
-        b.run(at.day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min)))
+        b.run(at.day_name(c.language, c.moment(c.now_ms)))
         b.leave()
     }
     if !m.text.is_empty() { b.words(.Para, "pinned-text", mark.short_lines(m.text, c)) }

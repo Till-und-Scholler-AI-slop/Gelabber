@@ -31,6 +31,8 @@ pub struct Keys {
     watched: Vec<str> = []
     asked: Vec<app.base.Hotkey> = []
     bound: Vec<app.base.Bound> = []
+    /// What became of each combination when the desktop was asked last. That happens only during a call.
+    tried: Vec<(str, app.base.Bound)> = []
 }
 
 /// What browsers keep for themselves. `Mod` is ⌘ on a Mac and Ctrl elsewhere.
@@ -136,20 +138,52 @@ fn held(mut s: State, combo: str, down: bool, mut c: app.base.Core) {
 fn pressed(mut s: State, act: app.base.CallAct, down: bool, mut c: app.base.Core) { if act is .Talk { talk(down, mut c) } else if down { does(mut s, act, mut c) } }
 
 /// The desktop holds this key for us, also while the window is in front.
-fn is_everywhere(s: State, act: app.base.CallAct) -> Option<str> {
-    for b in s.keys.bound { if b.act == act.sign() && b.wrong.is_none() && s.keys.asked.any({ a => a.act == b.act }) { return .Some(b.shown.clone()) } }
-    .None
+fn is_everywhere(s: State, act: app.base.CallAct) -> bool { s.keys.bound.any { b => b.act == act.sign() && b.wrong.is_none() && s.keys.asked.any({ a => a.act == b.act }) } }
+
+fn on_bound(mut s: State, all: Vec<app.base.Bound>) {
+    s.keys.bound = all.clone()
+    for b in all {
+        for a in s.keys.asked {
+            if a.act != b.act { continue }
+            s.keys.tried.retain { t => t.1.act != b.act }
+            s.keys.tried.push((a.keys.clone(), b.clone()))
+        }
+    }
+}
+
+/// Where a key works in the program, and why not everywhere.
+fn reach(s: State, c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> str {
+    if !c.has_bound(act) { return c.t(lang.callkeys.USUAL) }
+    let combo = k.combo()
+    for t in s.keys.tried {
+        if t.0 != combo || t.1.act != act.sign() { continue }
+        return match t.1.wrong {
+            .None => lang.callkeys.everywhere(c.language, if t.1.shown.is_empty() { c.key_name(k) } else { t.1.shown })
+            .Some(why) => c.t(match why { .Taken => lang.callkeys.TAKEN, .Unsupported => lang.callkeys.UNSUPPORTED, .Refused => lang.callkeys.REFUSED, .Unassigned => lang.callkeys.UNASSIGNED, .Guarded => lang.callkeys.GUARDED, .Unknown => lang.callkeys.UNKNOWN })
+        }
+    }
+    c.t(lang.callkeys.UNTRIED)
 }
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out = view_keys(s, c)
+    // The key to talk stays the key to talk, whatever lies over the page.
+    if by_key(c) && c.bind(.Talk) is .Some(k) { out.retain { x => !x.key.hit(k) } }
     if c.calls.place() is .None { return out }
     for act in app.base.CALL_ACTS {
-        if act is .Talk || is_everywhere(s, act).is_some() { continue }
+        // The window of the program tells what somebody assigned with `Held`: by its place, which a letter does not have.
+        if act is .Talk || c.desk.is_some() && c.has_bound(act) { continue }
         if c.bind(act) is .Some(k) && !k.code.starts_with("Mouse") { out.push(app.base.Short<Msg> { key: k.clone(), what: c.t(act.text()), msg: .Key(.Does(act)) }) }
     }
     out
 }
+
+/// Whether the key to talk counts, also while we are muted. Some channels allow nothing else.
+fn by_key(c: app.base.Core) -> bool { c.calls.setup.settings.by_key || c.calls.here is .Some(h) && !h.rights.open_mic }
+
+/// Whether a picture may have this key now, because it is the one to talk and we talk by voice. Whoever watches a
+/// key takes it from the page.
+fn is_free(s: State, c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> bool { act is .Talk && !by_key(c) && view_keys(s, c).any({ x => x.key.hit(k) }) }
 
 /// Tells the host which keys it has to watch while a call runs.
 fn watch_keys(mut s: State, mut c: app.base.Core) {
@@ -157,14 +191,14 @@ fn watch_keys(mut s: State, mut c: app.base.Core) {
     if c.desk.is_some() {
         let want: Vec<app.base.Hotkey> = []
         // The usual combinations stay in the window: other programs have them too.
-        if on { for act in app.base.CALL_ACTS { if c.has_bound(act) && c.bind(act) is .Some(k) { want.push(app.base.Hotkey { act: act.sign(), keys: k.combo(), label: c.t(act.text()) }) } } }
-        if want == s.keys.asked { return }
-        s.keys.asked = want.clone()
-        c.fx.push(.Desk(.Hotkeys(move want)))
-        return
+        if on { for act in app.base.CALL_ACTS { if c.has_bound(act) && c.bind(act) is .Some(k) { want.push(app.base.Hotkey { act: act.sign(), keys: k.combo(), label: c.t(act.text()), sign: k.key.clone() }) } } }
+        if want != s.keys.asked {
+            s.keys.asked = want.clone()
+            c.fx.push(.Desk(.Hotkeys(move want)))
+        }
     }
     let want: Vec<str> = []
-    if on { for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && (act is .Talk || k.code.starts_with("Mouse")) { want.push(k.combo()) } } }
+    if on { for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && (act is .Talk || k.code.starts_with("Mouse") || c.desk.is_some() && c.has_bound(act)) && !is_everywhere(s, act) && !is_free(s, c, act, k) { want.push(k.combo()) } } }
     if want == s.keys.watched { return }
     s.keys.watched = want.clone()
     c.fx.push(.Watch { keys: move want })
@@ -180,7 +214,8 @@ pub fn draw_keys(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, mut b: view.Build<Msg>) {
     let key = c.bind(act)
     let records = c.calls.records == .Some(act)
-    b.enter(view.Node { kind: .Row, look: "call-bind", key: act_key(act) })
+    b.enter(view.Node { kind: .Col, look: "call-bind-all", key: act_key(act) })
+    b.enter(view.Node { kind: .Row, look: "call-bind" })
     b.words(.Para, "grow", c.t(act.text()))
     if records {
         let ears: Vec<view.On> = [b.on(.Key, Msg.Key(.Pressed { key: "" })), b.on(.Press, Msg.Key(.Stop)), b.on(.Cancel, Msg.Key(.Stop))]
@@ -192,10 +227,8 @@ fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, mut b: view.Build<
     }
     b.leave()
     if s.keys.refused is .Some((what, why)) && what == act { b.words(.Alert, "field-error", why) }
-    if is_everywhere(s, act) is .Some(shown) && !shown.is_empty() { b.words(.Para, "dialog-text", lang.callkeys.everywhere(c.language, shown)) }
-    for x in s.keys.bound {
-        if x.act == act.sign() && x.wrong is .Some(why) { b.words(.Status, "dialog-text", c.t(match why { .Taken => lang.callkeys.TAKEN, .Unsupported => lang.callkeys.UNSUPPORTED, .Refused => lang.callkeys.REFUSED })) }
-    }
+    if c.desk.is_some() && !records && key is .Some(k) { b.words(.Status, "dialog-text", reach(s, c, act, k)) }
+    b.leave()
 }
 
 fn act_key(act: app.base.CallAct) -> u64 { view.key_of(act.sign()) }

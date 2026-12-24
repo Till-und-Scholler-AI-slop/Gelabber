@@ -34,7 +34,7 @@ test "SRV-009 a manager chooses the part of a picture, and it stands in the rail
     assert kept_of(p, sofa).picture == .None && !p.has("Serverbild entfernen")
 }
 
-test "SRV-010 a banner is three times as wide as high and stands above the channels and on the overview" {
+test "SRV-010 a banner is three times as wide as high and stands behind the name of the server and on the overview" {
     let s = sample()
     let sofa = s.sofa
     let p = settings_of(move s)
@@ -44,7 +44,7 @@ test "SRV-010 a banner is three times as wide as high and stands above the chann
     let .Some(id) = kept_of(p, sofa).banner else { assert false }
     p.press("Sofa")
     p.press("Übersicht")
-    assert hangs(p.app.screen.root, "banner-rooms", id) == 1 && hangs(p.app.screen.root, "banner-page", id) == 1
+    assert hangs(p.app.screen.root, "banner-top", id) == 1 && hangs(p.app.screen.root, "banner-page", id) == 1
 }
 
 test "SRV-011 the accent of a server replaces that of the theme there, and everybody can turn that off for themselves" {
@@ -70,6 +70,17 @@ test "SRV-011 the accent of a server replaces that of the theme there, and every
     p.press("Akzentfarbe des Servers übernehmen")
     p.press("Sofa")
     assert p.app.s.core.dress.colors[at] == own
+}
+
+test "SRV-011 a colour that is typed wrong is forgotten when somebody leaves the settings" {
+    let p = settings_of(sample())
+    let usual = p.hint("Akzentfarbe: Eigene Farbe")
+    p.type_into("Akzentfarbe: Eigene Farbe", "kein Blau")
+    assert p.hint("Akzentfarbe: Eigene Farbe") != usual
+    let here = p.app.s.core.place.path()
+    p.tell(.Visit { path: "/settings/themes" })
+    p.tell(.Visit { path: here })
+    assert p.hint("Akzentfarbe: Eigene Farbe") == usual && p.typed("Akzentfarbe: Eigene Farbe") == ""
 }
 
 test "SRV-003 a new server gets the picture that was chosen for it, and stays when the picture fails" {
