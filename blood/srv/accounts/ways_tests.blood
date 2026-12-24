@@ -176,7 +176,7 @@ test "half ACC-057 ACC-058 somebody new comes through a provider, picks names an
         let s = srv.live.Stage.open([tables()])?
         std.sys.Clock.Test.advance(after(1_000_000_000))
         with_provider(mut s)
-        s.world.settings.accounts.least_age = 16
+        s.world.set(.LeastAge, "16")?
         assert ask_door(mut s, "", .Look).reply()? is .Sight(x) && x.providers == [model.Door.Provider { id: "test", name: "Test" }].to_vec()
         let got = through(mut s, "", anna_there())?.reply()?
         let step = if got is .Newcomer { step, name, email } && name == "Anna K." && email == "anna@example.org" { step.clone() } else { "" }

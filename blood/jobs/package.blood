@@ -4,6 +4,7 @@ Package {
     deps: [
         Dep { name: "model", caps: [.Clock] }
         Dep { name: "upload", caps: [.Clock] }
+        Dep { name: "push", caps: [.Fs] }
     ]
     test_deps: [Dep { name: "image", source: .Blood }, Dep { name: "zip", source: .Blood }]
 }

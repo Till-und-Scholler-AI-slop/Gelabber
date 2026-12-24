@@ -4,8 +4,8 @@ const LIST: str = "id\tsurface\tfunction\trules\tsource\nACC-001\tserver\tSomeon
 
 test "a test title names the functions it covers" {
     let seen: Set<str> = Set.new()
-    tested("test \"ACC-001 ACC-002 someone registers\" {\n    // ACC-004 is only mentioned\n}\ntest('MSG-010 sends', async () => {\n", "./srv/accounts/a_tests.blood", mut seen)
-    assert seen.len() == 6
+    tested("test \"ACC-001 ACC-002 someone registers\" {\n    // ACC-004 is only mentioned\n}\ntest('MSG-010 sends', async () => {\nawait step('VOX-159 asks', async () => {\n", "./srv/accounts/a_tests.blood", mut seen)
+    assert seen.len() == 8 && seen.contains("VOX-159")
     assert seen.contains("ACC-001") && seen.contains("ACC-002") && seen.contains("MSG-010")
 }
 

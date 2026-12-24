@@ -87,6 +87,8 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     let me = who(t, i)
     t.devices[i].calm(srv.live.now_ms())
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
+    // What a host keeps for one page alone, such as the call that it sits in.
+    b.saved.retain { x => !x.key.starts_with("tab.") }
     let at = t.devices.len()
     add_device(mut t, Device.new(t.devices[i].owner, PORT, t.devices[i].token, b))
     let from = t.devices[i].path()

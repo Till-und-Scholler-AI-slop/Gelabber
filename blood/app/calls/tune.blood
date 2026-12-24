@@ -23,7 +23,7 @@ const NAMES: str = "call-names"
 /// What a slider changes.
 @derive(Eq, Show)
 pub enum Knob {
-    Microphone, Voices, Lives, Release, Gate, Cues
+    Microphone, Voices, Lives, Release, Gate, Cues, Upload
     /// How loud one person is, for us alone, and how loud their Live.
     Person(model.Id<model.User>)
     Live(model.Id<model.User>)
@@ -48,6 +48,8 @@ pub enum Change {
     Filter(model.Voice.Filter)
     Gate(u64)
     Duck(u64)
+    /// Whether all pictures together have a limit.
+    Upload(bool)
     Device { kind: app.base.CallKind, key: str }
     /// The browser names the devices only once it was allowed the microphone.
     Names
@@ -77,7 +79,7 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
         }
         .Rest(knob) => {
             store(mut c)
-            c.done(match knob { .Microphone | .Release | .Gate => INPUT, .Voices | .Lives => OUTPUT, .Cues => CUES, .Person(_) | .Live(_) => "" })
+            c.done(match knob { .Microphone | .Release | .Gate => INPUT, .Voices | .Lives => OUTPUT, .Cues => CUES, .Upload => UPLOAD, .Person(_) | .Live(_) => "" })
         }
         .Turn(t) => turn(t, mut c)
         .ByKey(on) => {
@@ -102,6 +104,12 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
             store(mut c)
             push(false, mut c)
             c.done(OUTPUT)
+        }
+        .Upload(on) => {
+            c.calls.setup.settings.upload = if on { .Some(UPLOAD_FIRST) } else { .None }
+            store(mut c)
+            push(false, mut c)
+            c.done(UPLOAD)
         }
         .Device { kind, key } => {
             if kind is .Speaker { c.calls.setup.speaker = key.clone() } else { c.calls.setup.microphone = key.clone() }
@@ -139,7 +147,7 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
         }
         .Defaults => {
             let old = c.calls.setup.settings
-            c.calls.setup.settings = model.Voice.Settings { by_key: old.by_key, release_ms: old.release_ms }
+            c.calls.setup.settings = model.Voice.Settings { by_key: old.by_key, release_ms: old.release_ms, upload: old.upload }
             c.calls.setup.lives_off = false
             c.calls.sounds = app.base.CallSounds {}
             store(mut c)
@@ -198,6 +206,7 @@ fn slide(knob: Knob, at: i32, mut c: app.base.Core) {
         .Lives => c.calls.setup.settings.lives = percent_at(at)
         .Release => c.calls.setup.settings.release_ms = up
         .Gate => c.calls.setup.settings.gate = .Above(at)
+        .Upload => c.calls.setup.settings.upload = .Some(up.to_u64() * HALF_MEGABIT)
         .Cues => c.calls.sounds.percent = std.num.min(up, 100)
         .Person(user) => {
             // Who moves the slider wants to hear them.
@@ -291,7 +300,7 @@ fn remember(mut c: app.base.Core) {
 fn shows_devices(s: State, c: app.base.Core) -> bool {
     if !(c.session is .In) { return false }
     if s.testing || c.calls.here.is_some() { return true }
-    if c.place is .Settings { section, .. } { return section == AUDIO }
+    if c.place is .Settings { section, .. } { return section == AUDIO || section == VIDEO }
     c.room is .Some(id) && c.room_at(id) is .Some(r) && r.kind is .Voice
 }
 

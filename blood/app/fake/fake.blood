@@ -44,9 +44,19 @@ pub struct Fake {
     officials: Vec<model.Official> = []
     feedback: Vec<model.Feedback> = []
     setup: Map<model.Setting, str> = Map.new()
+    /// What operators see of accounts, servers and invitations, the newest first.
+    accounts: Vec<model.Operator.Account> = []
+    /// What operators wrote to single people.
+    letters: Vec<Letter> = []
+    installed: Vec<model.Operator.Server> = []
+    invitations: Vec<model.Invitation> = []
+    /// What was reported to the operators, from old to new.
+    reported: Vec<model.Operator.Report> = []
     /// Up to where the client's person has read. Rooms without an entry are read.
     reads: Vec<model.Notify.Mark> = []
     notice: notice.Settings = notice.Settings {}
+    /// The key for pushes, as `Notify.Start.push`.
+    push: str = ""
     /// The client was there once.
     priv met: bool = false
     priv called: Option<model.Message.Calls> = .None
@@ -83,6 +93,8 @@ pub struct Fake {
     door_says: Vec<model.Door.Reply> = []
     /// They are refused with this.
     door_no: Option<model.Refusal> = .None
+    /// The next command, or request around signing in, breaks the server. It writes these digits to its log.
+    breaks: Option<str> = .None
     /// The page "Sicherheit" of whoever looks.
     security: Option<model.Account.Security> = .None
     /// The version this server says it has.
@@ -368,7 +380,13 @@ fn no(status: i64, r: model.Refusal) -> (i64, str) { (status, std.json.encode(r)
 
 fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if !f.up { return (0, "") }
+    if path.starts_with("/api/") && std.mem.replace(mut f.breaks, .None) is .Some(reference) { return (500, std.json.encode(model.Failure { reference })) }
     if path == "/emoji.txt" { return (200, mark.EMOJI_DATA.clone()) }
+    if path.starts_with("/api/files?name=") {
+        let made = model.File { id: model.Id<model.File> { n: f.id() }, name: path.replace("/api/files?name=", ""), mime: "application/json", size: body.len().to_i64() }
+        f.files.push(made.clone())
+        return (200, std.json.encode(made))
+    }
     let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
     if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
     if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }
@@ -421,6 +439,10 @@ fn Fake.hear(mut f: Fake, text: str) {
         .Beat => if !f.mute { f.push(.Beat) }
         .Ask { id, command } => {
             f.asked.push(command.clone())
+            if std.mem.replace(mut f.breaks, .None) is .Some(reference) {
+                f.push(.No { id, refusal: .Broken, reference })
+                return
+            }
             let r = try f.obey(command)
             if f.lose_answers {
                 f.lose_answers = false

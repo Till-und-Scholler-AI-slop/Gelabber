@@ -83,6 +83,8 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
         }
         .Peek { rooms } => .Yes(.Notify(peek(w, who.user, rooms)?))
         .Mentions { before } => .Yes(.Notify(mentions(w, who.user, before)?))
+        // `srv.push` has them.
+        .Follow(_) | .Unfollow { .. } => fail .Missing
     }
 }
 
@@ -188,4 +190,11 @@ pub fn rule_of(user: model.Id<model.User>, room: model.Room) -> notice.Rule need
         }
     }
     notice.Settings { choices: choices(user)?, usual }.rule(room, srv.live.now_ms())
+}
+
+/// Whether this person themselves asked for every message there.
+pub fn chose_all(user: model.Id<model.User>, room: model.Room) -> bool needs { sql.Db } fails { sql.Error } {
+    let s = notice.Settings { choices: choices(user)? }
+    if s.of(.Room(room.id)).level is .Some(level) { return level is .All }
+    if room.server is .Some(id) { s.of(.Server(id)).level == .Some(.All) } else { false }
 }

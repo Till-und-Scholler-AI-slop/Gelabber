@@ -370,6 +370,7 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.settings.edit = .None
     d.app.s.settings.shown = 0
     if d.app.s.accounts.adding { app.accounts.update(mut d.app.s.accounts, .NoAdd, mut d.app.s.core) }
+    d.app.s.accounts.safe.shown = false
     d.app.s.calls.writes = .None
     d.app.s.calls.over = .None
     d.app.s.roles.undo = .None

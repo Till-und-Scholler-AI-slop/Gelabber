@@ -19,8 +19,8 @@ priv struct SignedIn { id: model.Id<model.Account.SignIn>, user: model.Id<model.
 
 priv fn SignedIn.over(s: SignedIn, w: srv.live.World, now: i64) -> Option<model.Account.End> {
     if !s.ended.is_empty() { return .Some((try std.json.decode<model.Account.End>("\"${s.ended}\"")).ok() ?? .SignedOut) }
-    let fixed = w.settings.accounts.fixed_ms
-    if now - s.seen_ms > w.settings.idle_ms || (fixed > 0 && now - s.made_ms > fixed) { return .Some(.Unused) }
+    let fixed = w.fixed_ms()
+    if now - s.seen_ms > w.idle_ms() || (fixed > 0 && now - s.made_ms > fixed) { return .Some(.Unused) }
     .None
 }
 
@@ -79,14 +79,14 @@ priv fn end_all(mut w: srv.live.World, user: model.Id<model.User>, but: Option<m
 
 /// An open connection is use. Everything unused for too long goes.
 priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    let fixed = w.settings.accounts.fixed_ms
+    let fixed = w.fixed_ms()
     for id in w.connected() {
         let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
         if now - s.seen_ms > SEEN_EVERY_MS { note_use(id, s.user, now)? }
         if fixed > 0 && now - s.made_ms > fixed { end(mut w, id, .Unused)? }
     }
     // Two questions, because the database would read the whole table for both at once.
-    let old = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.settings.idle_ms - REASON_KEPT_MS}")?
+    let old = store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE seen_ms < ${now - w.idle_ms() - REASON_KEPT_MS}")?
     old.append_cloned(store.ids<model.Account.SignIn>(sql"SELECT id FROM sign_ins WHERE ended_ms < ${now - REASON_KEPT_MS}")?)
     for id in old {
         let _ = sql"DELETE FROM sign_ins WHERE id = $id".exec()?
@@ -154,9 +154,9 @@ priv fn devices(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Account.Dev
     let now = srv.live.now_ms()
     let out: Vec<model.Account.Device> = []
     let found = sql"SELECT s.id, s.program, s.system, s.version, s.made_ms, s.seen_ms, k.first_ms FROM sign_ins s LEFT JOIN kinds k ON k.user = s.user AND k.program = s.program AND k.system = s.system WHERE s.user = ${who.user} AND s.ended_ms IS NULL ORDER BY s.seen_ms DESC, s.id DESC".query_as<Device>()?
-    let oldest = if w.settings.accounts.fixed_ms > 0 { now - w.settings.accounts.fixed_ms } else { 0 }
+    let oldest = if w.fixed_ms() > 0 { now - w.fixed_ms() } else { 0 }
     for d in found {
-        if now - d.seen_ms > w.settings.idle_ms || d.made_ms < oldest { continue }
+        if now - d.seen_ms > w.idle_ms() || d.made_ms < oldest { continue }
         out.push(model.Account.Device {
             id: d.id, program: read_word<model.Program>(d.program) ?? .Other, system: read_word<model.System>(d.system) ?? .Other, version: d.version.clone()
             made_ms: d.made_ms, seen_ms: d.seen_ms, here: d.id == who.sign_in, fresh: d.first_ms is .Some(first) && now - first < srv.live.DAY_MS

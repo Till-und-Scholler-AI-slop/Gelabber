@@ -1,0 +1,62 @@
+/// Operators and what people reported to them.
+namespace srv.operator
+
+/// After a mail about new reports the next ones wait this long and then go out as one number.
+priv const REPORTS_REST_MS: i64 = 900_000
+
+priv fn reports(w: srv.live.World, done: bool, about: Option<model.Id<model.Server>>, skip: i64) -> model.Operator.Reply needs { sql.Db } fails { sql.Error } {
+    let from = std.num.max(skip, 0)
+    let ids = srv.reports.some_reports(done, about, from, model.OPERATOR_PAGE + 1)?
+    let more = ids.len().to_i64() > model.OPERATOR_PAGE
+    let rows: Vec<model.Operator.Report> = []
+    for i in 0..std.num.min(ids.len(), model.OPERATOR_PAGE.to_u64()) { if srv.reports.report_at(w, ids[i])? is .Some(r) { rows.push(r) } }
+    let seen = from + rows.len().to_i64()
+    let open = if about is .Some(s) { srv.reports.open_about(s)?.len().to_i64() } else { srv.reports.count_reports()? }
+    .Reports { rows, all: if done { seen } else { open }, more }
+}
+
+priv fn close(mut w: srv.live.World, me: Operator, id: model.Id<model.Report>, acted: bool, note: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let why = model.Operator.reason(note, false)?
+    srv.reports.close(mut w, id, me.user, acted, why)?
+    record(mut w, me, "reports.resolve", id.n, "${if acted { "actioned" } else { "dismissed" }}: $why")?
+}
+
+/// Something was done about a server, so all that was reported about it is dealt with.
+priv fn close_about(mut w: srv.live.World, me: Operator, server: model.Id<model.Server>, why: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let ids = srv.reports.open_about(server)?
+    for id in ids { close(mut w, me, id, true, why)? }
+    if !ids.is_empty() { tell_waiting(mut w)? }
+}
+
+/// Every operator sees how many reports wait.
+priv fn tell_waiting(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    let n = srv.reports.count_reports()?
+    for id in srv.accounts.operators(w)? { w.tell(.User(id), .Operator(.Reports(n))) }
+}
+
+pub fn report_came(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    tell_waiting(mut w)?
+    mail_reports(mut w)?
+}
+
+@derive(sql.Row)
+priv struct LastMail { upto: i64, at_ms: i64 }
+
+/// Mails the operators who want it how many reports came since their last mail.
+priv fn mail_reports(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    if !w.sends_mail() { return }
+    let newest = srv.reports.newest()?
+    if newest == 0 { return }
+    let now = srv.live.now_ms()
+    for id in srv.accounts.operators(w)? {
+        let last = sql"SELECT upto, at_ms FROM report_mails WHERE user = $id".query_opt<LastMail>()? ?? LastMail { upto: model.first_id<model.Report>(now - REPORTS_REST_MS).n, at_ms: 0 }
+        if last.upto >= newest || last.at_ms + REPORTS_REST_MS > now || !choices(id)?.report_mail { continue }
+        let came = srv.reports.came_after(last.upto)?
+        w.mail(.Person(id), lang.mail.reports_wait(w.settings.public, w.settings.instance(), came))?
+        skip_mails(id, newest, now)?
+    }
+}
+
+priv fn skip_mails(id: model.Id<model.User>, upto: i64, at_ms: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO report_mails(user, upto, at_ms) VALUES($id, $upto, $at_ms) ON CONFLICT(user) DO UPDATE SET upto = excluded.upto, at_ms = excluded.at_ms".exec()?
+}

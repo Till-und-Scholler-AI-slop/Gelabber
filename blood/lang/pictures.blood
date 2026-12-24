@@ -80,3 +80,85 @@ pub const NO_EFFECT: lang.Text = lang.Text { de: "Ohne Effekt einschalten", en: 
 pub const LIVE_BLOCKED: lang.Text = lang.Text { de: "Der Bildschirm darf nicht gezeigt werden. Erlaube es in den Einstellungen deines Systems.", en: "The screen may not be shown. Allow it in the settings of your system." }
 pub const LIVE_NEXT: lang.Text = lang.Text { de: "Gilt ab dem nächsten Live.", en: "Applies from the next Live on." }
 pub const LIVE_FAILED: lang.Text = lang.Text { de: "Das Live lässt sich nicht starten.", en: "The Live cannot be started." }
+
+pub const VIDEO: lang.Text = lang.Text { de: "Video", en: "Video" }
+pub const DEVICE: lang.Text = lang.Text { de: "Gerät", en: "Device" }
+pub const TRY: lang.Text = lang.Text { de: "Vorschau zeigen", en: "Show preview" }
+pub const TRY_END: lang.Text = lang.Text { de: "Vorschau beenden", en: "End preview" }
+pub const ONLY_YOU: lang.Text = lang.Text { de: "Nur du siehst dieses Bild.", en: "Only you see this picture." }
+pub const ON_AIR: lang.Text = lang.Text { de: "Alle im Anruf sehen dieses Bild.", en: "Everyone in the call sees this picture." }
+pub const LINES: lang.Text = lang.Text { de: "Auflösung", en: "Resolution" }
+pub const LINES_AUTO: lang.Text = lang.Text { de: "Automatisch (bis 1080p)", en: "Automatic (up to 1080p)" }
+pub const RATE: lang.Text = lang.Text { de: "Bildrate", en: "Frame rate" }
+pub const RATE_AUTO: lang.Text = lang.Text { de: "Automatisch (bis 30 FPS)", en: "Automatic (up to 30 FPS)" }
+pub const BACKGROUND: lang.Text = lang.Text { de: "Hintergrund", en: "Background" }
+pub const BACKGROUND_HINT: lang.Text = lang.Text { de: "Der Effekt entsteht auf deinem Gerät. Bis er bereit ist, sieht niemand ein Bild.", en: "The effect is made on your device. Until it is ready, nobody sees a picture." }
+pub const BG_OFF: lang.Text = lang.Text { de: "Aus", en: "Off" }
+pub const BG_BLUR: lang.Text = lang.Text { de: "Weichzeichnen", en: "Blur" }
+pub const BG_DUSK: lang.Text = lang.Text { de: "Dämmerung", en: "Dusk" }
+pub const BG_SEA: lang.Text = lang.Text { de: "Meer", en: "Sea" }
+pub const BG_FOREST: lang.Text = lang.Text { de: "Wald", en: "Forest" }
+pub const BG_SAND: lang.Text = lang.Text { de: "Sand", en: "Sand" }
+pub const LIVE_TITLE: lang.Text = lang.Text { de: "Live", en: "Live" }
+pub const QUALITY_HINT: lang.Text = lang.Text { de: "Höhere Werte brauchen mehr Rechenleistung und Upload.", en: "Higher values need more computing power and upload." }
+pub const SHARP_ON: lang.Text = lang.Text { de: "Bei schwacher Verbindung sinkt zuerst die Bildrate. Gut für Text.", en: "On a weak connection the frame rate drops first. Good for text." }
+pub const SHARP_OFF: lang.Text = lang.Text { de: "Bei schwacher Verbindung sinkt zuerst die Auflösung. Gut für Spiele und Videos.", en: "On a weak connection the resolution drops first. Good for games and videos." }
+pub const SOUND_HINT: lang.Text = lang.Text { de: "Der Ton geht in Stereo und ohne Filter hinaus.", en: "The sound goes out in stereo and without filters." }
+pub const WATCHING: lang.Text = lang.Text { de: "Im Anruf", en: "In the call" }
+pub const WATCH_NEW: lang.Text = lang.Text { de: "Neue Lives automatisch ansehen", en: "Watch new Lives automatically" }
+pub const WATCH_NEW_HINT: lang.Text = lang.Text { de: "Höchstens vier zugleich. Lives, die schon laufen, startest du selbst.", en: "At most four at once. You start Lives that are already running yourself." }
+pub const UPLOAD: lang.Text = lang.Text { de: "Upload", en: "Upload" }
+pub const LIMIT: lang.Text = lang.Text { de: "Limit für Video", en: "Limit for video" }
+pub const NO_LIMIT: lang.Text = lang.Text { de: "Ohne Limit", en: "No limit" }
+pub const OWN_LIMIT: lang.Text = lang.Text { de: "Eigenes Limit", en: "Own limit" }
+pub const LIMIT_HINT: lang.Text = lang.Text { de: "Kamera und Live teilen es sich.", en: "Camera and Live share it." }
+pub const LIMIT_ALL: lang.Text = lang.Text { de: "Kamera und Live zusammen", en: "Camera and Live together" }
+pub const ECONOMY_TOO: lang.Text = lang.Text { de: "Der Sparmodus ist an und begrenzt Video zusätzlich.", en: "Economy mode is on and limits video as well." }
+pub const TROUBLE: lang.Text = lang.Text { de: "Fehlerbehebung", en: "Troubleshooting" }
+pub const SOFTWARE: lang.Text = lang.Text { de: "Video nur in Software kodieren", en: "Encode video in software only" }
+pub const SOFTWARE_HINT: lang.Text = lang.Text { de: "Hilft, wenn andere dein Bild gestört sehen. Braucht mehr Rechenleistung.", en: "Helps when others see your picture broken. Needs more computing power." }
+pub const CODEC: lang.Text = lang.Text { de: "Bevorzugter Codec", en: "Preferred codec" }
+pub const CODEC_AUTO: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
+pub const RESET: lang.Text = lang.Text { de: "Video zurücksetzen", en: "Reset video" }
+pub const RESET_ASK: lang.Text = lang.Text { de: "Video zurücksetzen?", en: "Reset video?" }
+pub const RESET_TEXT: lang.Text = lang.Text { de: "Kamera, Hintergrund und Tastenkürzel bleiben, wie sie sind.", en: "Camera, background and shortcuts stay as they are." }
+
+pub const RESET_DONE: lang.Text = lang.Text { de: "Video zurückgesetzt.", en: "Video reset." }
+
+pub fn per_second(_l: model.Language, n: u32) -> str { "$n FPS" }
+
+pub fn nameless(l: model.Language, n: u64) -> str { match l { .German => "Kamera $n", .English => "Camera $n" } }
+
+/// "7,5 Mbit/s"
+pub fn megabits(l: model.Language, bits: u64) -> str {
+    let (whole, half) = (bits / 1_000_000, bits % 1_000_000 >= 500_000)
+    if !half { return "$whole Mbit/s" }
+    match l { .German => "$whole,5 Mbit/s", .English => "$whole.5 Mbit/s" }
+}
+
+/// Why the chosen codec is not used in this call.
+pub fn declined(l: model.Language, codec: str, here: bool) -> str {
+    match l {
+        .German => if here { "Dieses Gerät kann $codec nicht senden. Gelabber wählt den Codec automatisch." } else { "Nicht alle im Anruf können $codec empfangen. Gelabber wählt den Codec automatisch." }
+        .English => if here { "This device cannot send $codec. Gelabber chooses the codec automatically." } else { "Not everyone in the call can receive $codec. Gelabber chooses the codec automatically." }
+    }
+}
+
+/// The hint in a header that somebody is live.
+pub const AIRING: lang.Text = lang.Text { de: "Live auf diesem Server", en: "Live on this server" }
+pub const TO_OWN: lang.Text = lang.Text { de: "Zum Live", en: "Go to Live" }
+pub const TO_ROOM: lang.Text = lang.Text { de: "Zum Kanal", en: "Go to channel" }
+
+/// "Mira und Till sind live in Küche". An empty name is the person who reads it.
+pub fn is_live(l: model.Language, names: Vec<str>, room: str) -> str {
+    let out = ""
+    let mine = !names.is_empty() && names[0].is_empty()
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { match l { .German => " und ", .English => " and " } } else { ", " }) }
+        out.push(if names[i].is_empty() { match l { .German => "Du", .English => "You" } } else { names[i].clone() })
+    }
+    match l {
+        .German => "$out ${if mine && names.len() == 1 { "bist" } else if mine { "seid" } else if names.len() == 1 { "ist" } else { "sind" }} live in $room"
+        .English => "$out ${if names.len() == 1 && !mine { "is" } else { "are" }} live in $room"
+    }
+}

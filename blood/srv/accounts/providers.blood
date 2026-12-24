@@ -230,7 +230,7 @@ priv fn join(mut w: srv.live.World, r: srv.live.Request, half: str, p: Waiting, 
     knock(mut w, r)?
     model.Account.check_name(p.name)?
     model.Account.check_username(p.username)?
-    if w.settings.accounts.least_age > 0 && p.adult_ms is .None { fail .Account(.TooYoung) }
+    if w.number(.LeastAge) > 0 && p.adult_ms is .None { fail .Account(.TooYoung) }
     let ask = take_ask("names", half)?
     let c = std.json.decode<Claims>(ask.data) catch { std.json.Bad { .. } => fail .Broken }
     // Meanwhile somebody may have come with the same address or the same account at the provider.

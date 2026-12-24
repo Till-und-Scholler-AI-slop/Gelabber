@@ -1,23 +1,7 @@
 namespace gelabber
 
-test "an operator decides who gets an account and how long sign-ins last" {
-    let usual = from([])?.live
-    assert !usual.accounts.invited_only && usual.accounts.least_age == 0 && usual.accounts.grace_days == 14 && usual.idle_ms == 336 * srv.live.HOUR_MS && usual.accounts.fixed_ms == 0
-    assert usual.accounts.wrong_here == 10 && usual.accounts.wrong_everywhere == 100
-    let set = from([
-        "GELABBER_REGISTRATION=invitation", "GELABBER_LEAST_AGE=16", "GELABBER_DELETE_DAYS=0", "GELABBER_SIGN_IN_ENDS_HOURS=48"
-        "GELABBER_WRONG_PASSWORDS=3", "GELABBER_WRONG_PASSWORDS_ALL=30"
-    ])?.live
-    assert set.accounts.invited_only && set.accounts.least_age == 16 && set.accounts.grace_days == 0
-    assert set.accounts.wrong_here == 3 && set.accounts.wrong_everywhere == 30
-    // The usual two weeks shrink to the fixed end.
-    assert set.accounts.fixed_ms == 48 * srv.live.HOUR_MS && set.idle_ms == set.accounts.fixed_ms
-    for bad in [
-        "GELABBER_REGISTRATION=closed", "GELABBER_LEAST_AGE=0", "GELABBER_LEAST_AGE=100", "GELABBER_DELETE_DAYS=366", "GELABBER_SIGN_IN_HOURS=0", "GELABBER_SIGN_IN_HOURS=x"
-        "GELABBER_WRONG_PASSWORDS=0", "GELABBER_WRONG_PASSWORDS_ALL=-1", "GELABBER_SECRET=short", "GELABBER_PLAIN_HTTP=maybe"
-    ] { assert blamed(bad) == bad[..bad.find("=")?] }
-    let late = try from(["GELABBER_SIGN_IN_HOURS=49", "GELABBER_SIGN_IN_ENDS_HOURS=48"])
-    assert late is .Err(w) && w.name == "GELABBER_SIGN_IN_HOURS"
+test "a key that is too short, and an unclear word about plain http, stop the start" {
+    for bad in ["GELABBER_SECRET=short", "GELABBER_PLAIN_HTTP=maybe"] { assert blamed(bad) == bad[..bad.find("=")?] }
 }
 
 test "plain http to other computers takes an operator who says so" {
@@ -48,6 +32,6 @@ test "the operator's page shows that a secret is set, and not which" {
     for f in from(["GELABBER_SECRET=$long", "GELABBER_GOOGLE_CLIENT=id", "GELABBER_GOOGLE_SECRET=s-e-c"])?.live.fixed {
         assert !f.value.contains(long) && !f.value.contains("s-e-c")
         if f.name.ends_with("SECRET") { assert f.hidden && f.given }
-        if f.name == "GELABBER_SIGN_IN_HOURS" { assert f.value == "336" && !f.given }
+        if f.name == "GELABBER_PLAIN_HTTP" { assert f.value == "no" && !f.given }
     }
 }

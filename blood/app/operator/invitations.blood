@@ -1,0 +1,123 @@
+/// Invitations to make an account here.
+namespace app.operator
+
+/// The form for a new one.
+pub struct Inviting {
+    email: str = ""
+    note: str = ""
+    /// By its place in `DAYS`.
+    days: u64 = 1
+    mail: bool = false
+    /// The same key as long as the same invitation is meant, so that it is not made twice.
+    key: str = ""
+    wrong: Option<model.Refusal> = .None
+    busy: bool = false
+}
+
+/// How long one works; 0 is without an end.
+const DAYS: [i64; 4] = [1, 7, 30, 0]
+
+@derive(Eq, Show)
+pub enum Invite { Email { text: str }, Note { text: str }, Days(u64), Mail, Make, Copy(str) }
+
+fn Invite.with_text(move x: Invite, text: str) -> Invite {
+    match move x {
+        .Email { .. } => .Email { text: text.clone() }
+        .Note { .. } => .Note { text: text.clone() }
+        other => other
+    }
+}
+
+fn invite(mut s: State, x: Invite, mut c: app.base.Core) {
+    match x {
+        .Copy(code) => {
+            c.fx.push(.Copy { text: model.Invitation.link(c.public, code) })
+            c.say(c.t(lang.operator.COPIED))
+            return
+        }
+        .Make => {
+            if s.inviting.busy { return }
+            if s.inviting.key.is_empty() { s.inviting.key = c.key() }
+            s.inviting.busy = true
+            s.inviting.wrong = .None
+            let days = DAYS[s.inviting.days]
+            ask(mut c, .Invite { key: s.inviting.key.clone(), email: s.inviting.email.trim(), note: s.inviting.note.clone(), days: if days == 0 { .None } else { .Some(days) }, mail: s.inviting.mail })
+            return
+        }
+        .Email { text } => s.inviting.email = text.clone()
+        .Note { text } => s.inviting.note = text.clone()
+        .Days(i) => s.inviting.days = i
+        .Mail => s.inviting.mail = !s.inviting.mail
+    }
+    s.inviting.key = ""
+    s.inviting.wrong = .None
+}
+
+fn draw_invitations(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(o) = c.operator else { return }
+    let f: view Inviting = s.inviting
+    b.words(.Para, "dialog-text", c.t(if o.invited_only { lang.operator.BY_INVITATION } else { lang.operator.OPEN_TO_ALL }))
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.INVITE_NEW), text: c.t(lang.operator.INVITE_TEXT), key: 1 }) { mut b =>
+        let submit = b.on(.Submit, Msg.Invite(.Make))
+        b.enter(view.Node { kind: .Form, look: "op-form", label: c.t(lang.operator.INVITE_NEW), on: [submit] })
+        let (email, note, other): (Option<str>, Option<str>, Option<str>) = match f.wrong {
+            .Some(no) => match no {
+                .Bad { field: .Email, .. } => (.Some(lang.refusal(c.language, no)), .None, .None)
+                .Bad { field: .Note, .. } => (.None, .Some(lang.refusal(c.language, no)), .None)
+                _ => (.None, .None, .Some(lang.refusal(c.language, no)))
+            }
+            .None => (.None, .None, .None)
+        }
+        kit.field(mut b, kit.Field { label: c.t(lang.operator.INVITE_EMAIL), value: f.email.clone(), hint: c.t(lang.operator.INVITE_ANY), error: email, kind: "email", key: 1 }, Msg.Invite(.Email { text: "" }))
+        kit.switch(mut b, kit.Switch { label: c.t(lang.operator.INVITE_MAIL), on: f.mail, flags: if o.mail { 0 } else { view.DISABLED }, why: if o.mail { "" } else { c.t(lang.operator.INVITE_NO_MAIL) }, key: 2 }, Msg.Invite(.Mail))
+        kit.field(mut b, kit.Field { label: c.t(lang.operator.NOTE), value: f.note.clone(), hint: c.t(lang.operator.INVITE_NOTE), error: note, limit: model.NOTE_MOST, key: 3 }, Msg.Invite(.Note { text: "" }))
+        let of: Vec<kit.Choice> = []
+        for n in DAYS { of.push(kit.Choice { label: if n == 0 { c.t(lang.operator.ENDLESS) } else { lang.operator.days(c.language, n) } }) }
+        kit.select(mut b, kit.Select { label: c.t(lang.operator.INVITE_DAYS), of, at: .Some(f.days), key: 4 }) { i => Msg.Invite(.Days(i)) }
+        if other is .Some(text) { b.words(.Alert, "field-error", text) }
+        b.el(.Row, "op-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.operator.INVITE_MAKE), tone: .Main, flags: view.SENDS | (if f.busy { view.BUSY } else { 0 }) }, Msg.Invite(.Make)) }
+        b.leave()
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.INVITATIONS), key: 2 }) { mut b => draw_invited(s, failed, c, mut b) }
+}
+
+fn draw_invited(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let l: view List<model.Invitation> = s.invitations
+    let of: Vec<lang.Text> = []
+    for w in model.OPERATOR_INVITATIONS { of.push(lang.operator.which_invitations(w)) }
+    filters(l.which, of, c, mut b)
+    let .Some(rows) = l.rows else {
+        if !failed { kit.skeleton(mut b, 4, false) }
+        return
+    }
+    if rows.is_empty() {
+        nothing("link", lang.operator.NO_INVITATION, lang.operator.NO_INVITATION_TEXT, c, mut b)
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    for i in rows {
+        let state = i.state(c.now_ms)
+        let whom = if i.email.is_empty() { c.t(lang.operator.FOR_ANYBODY) } else { i.email.clone() }
+        b.enter(view.Node { kind: .Item, look: "op-letter", label: "$whom, ${c.t(lang.operator.invitation_state(state))}", key: i.id.n.to_u64() })
+        b.el(.Row, "op-fact") { mut b =>
+            b.words(.Para, "op-title", whom)
+            kit.chip(mut b, c.t(lang.operator.invitation_state(state)))
+        }
+        if !i.note.is_empty() { b.words(.Para, "op-text", i.note) }
+        b.words(.Para, "op-under", lang.operator.made_by(c.language, i.by, day(i.made_ms, c)))
+        if i.used is .Some(u) { b.words(.Para, "op-under", lang.operator.used_by(c.language, if u.by is .Some(p) { "${p.name} (@${p.username})" } else { c.t(lang.operator.ACCOUNT_GONE) }, day(u.at_ms, c))) } else { b.words(.Para, "op-under", ends(i.until_ms, c)) }
+        if state is .Open {
+            b.words(.Para, "op-code", model.Invitation.link(c.public, i.code))
+            b.el(.Row, "op-row") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.operator.INVITE_COPY), icon: "copy", small: true }, Msg.Invite(.Copy(i.code.clone())))
+                let key = view.mix(view.key_of("revoke"), i.id.n.to_u64())
+                let open = b.opens(.Press, key)
+                kit.button_on(mut b, kit.Button { label: c.t(lang.operator.INVITE_REVOKE), small: true }, [open])
+                kit.ask(mut b, key, kit.Ask { title: c.t(lang.operator.REVOKE_ASK), text: c.t(lang.operator.REVOKE_TEXT), yes: c.t(lang.operator.INVITE_REVOKE) }, Msg.Do(.Revoke { id: i.id }))
+            }
+        }
+        b.leave()
+    }
+    b.leave()
+    pages(l.skip, rows.len(), l.all, l.more, c, mut b)
+}

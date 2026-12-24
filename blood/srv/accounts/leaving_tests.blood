@@ -69,7 +69,7 @@ test "a server without another member ends with its owner, and the number of a p
 test "ACC-122 operators and shut accounts are never deleted as unused, and at most fifty go in an hour" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        s.world.settings.accounts.unused_days = 365
+        s.world.set(.UnusedDays, "365")?
         s.world.settings.operators = ["till@example.org"].to_vec()
         has_account(s.till, "till")?
         has_account(s.rafi, "rafi")?

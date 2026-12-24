@@ -151,6 +151,7 @@ pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// The pinned messages of the open room, the newest pin first.
 pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(p) = s.pins else { return }
+    if c.room != .Some(p.room) { return }
     if p.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))

@@ -1,0 +1,187 @@
+/// The daily work of the operators: accounts, servers and invitations. All of it goes through
+/// `Operator.Command`, so everybody else gets `Missing`.
+namespace model
+
+pub const NOTE_MOST: u64 = 200
+/// How many members the choice of a new owner shows at once.
+pub const PICK_MOST: u64 = 50
+
+/// Which accounts a list shows. `Pending` are registrations whose address nobody has confirmed yet.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Operator.Which { All, Disabled, Resting, Pending, Unconfirmed, Leaving }
+
+pub const OPERATOR_WHICH: [Operator.Which; 6] = [
+    .All
+    .Disabled
+    .Resting
+    .Pending
+    .Unconfirmed
+    .Leaving
+]
+
+@derive(Eq, Show, std.Json)
+pub enum Operator.Standing {
+    Fine
+    /// `until_ms` is absent when there is no end.
+    Disabled { why: str, until_ms: Option<i64> }
+    /// Its person has deactivated it.
+    Resting
+    /// Its person has deleted it, and it goes for good then.
+    Leaving { at_ms: i64 }
+    /// No account yet: the link in the mail has not been opened. The id is that of the registration.
+    Pending
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Operator.Account {
+    user: User
+    email: str
+    standing: Operator.Standing
+    confirmed: bool
+    made_ms: i64
+    /// The servers that this person is on.
+    servers: i64 = 0
+    sign_ins: i64 = 0
+    /// A second factor is switched on.
+    codes: bool = false
+    operator: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Operator.AccountCard {
+    account: Operator.Account
+    /// The servers that belong to this person. Each needs a new owner before the account can go.
+    owns: Vec<Operator.Server>
+    /// The newest official messages, from old to new.
+    written: Vec<Operator.Written>
+}
+
+/// What an operator put on a server, or on its place in the directory.
+@derive(Eq, Show, std.Json)
+pub struct Bar { why: str, until_ms: Option<i64> = .None }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Operator.WhichServers { All, Listed, Reported, Blocked }
+
+pub const OPERATOR_SERVERS: [Operator.WhichServers; 4] = [
+    .All
+    .Listed
+    .Reported
+    .Blocked
+]
+
+@derive(Eq, Show, std.Json)
+pub struct Operator.Server {
+    server: Id<model.Server>
+    name: str
+    picture: Option<Id<File>>
+    owner: User
+    owner_email: str
+    members: i64
+    /// What was attached to messages there.
+    bytes: i64
+    /// It stands in the directory.
+    listed: bool = false
+    delisted: Option<Bar> = .None
+    blocked: Option<Bar> = .None
+    /// Reports nobody has closed yet.
+    reports: i64 = 0
+}
+
+/// A report as an operator sees it.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Report {
+    id: Id<model.Report>
+    by: User
+    by_email: str
+    about: model.Report.About
+    reason: model.Report.Reason
+    details: str
+    /// How it was at that time.
+    seen: model.Report.Seen
+    at_ms: i64
+    /// What it is about is still there to go to.
+    there: bool
+    done: Option<Operator.Closed>
+}
+
+/// How a report ended. `by` is the address of the operator, empty when nobody knows it any more.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Closed { at_ms: i64, by: str, acted: bool, note: str }
+
+/// What happens to a server when the account of its owner is deleted. Without `to` the server goes too.
+@derive(Eq, Show, std.Json)
+pub struct Operator.Fate { server: Id<model.Server>, to: Option<Id<User>> }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Operator.WhichInvitations { All, Open, Used }
+
+pub const OPERATOR_INVITATIONS: [Operator.WhichInvitations; 3] = [
+    .All
+    .Open
+    .Used
+]
+
+/// An invitation to make one account here. A link into a server is an `Invite`.
+@derive(Eq, Show, std.Json)
+pub struct Invitation {
+    id: Id<Invitation>
+    code: str
+    /// Only this address may use it; empty for anybody.
+    email: str
+    note: str
+    /// The address of the operator who made it.
+    by: str
+    made_ms: i64
+    until_ms: Option<i64>
+    revoked: bool
+    used: Option<Invitation.Used>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Invitation.Used { at_ms: i64, by: Option<User> }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Invitation.State { Open, Used, Revoked, Expired }
+
+pub fn Invitation.state(i: Invitation, now_ms: i64) -> Invitation.State {
+    if i.used is .Some(_) { return .Used }
+    if i.revoked { return .Revoked }
+    if i.until_ms is .Some(end) && end <= now_ms { .Expired } else { .Open }
+}
+
+/// The page for a new account, with the code filled in.
+pub fn Invitation.link(public: str, code: str) -> str { "$public/register#$code" }
+
+/// Why something an operator wanted cannot be done.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Operator.No {
+    /// It would hit an operator, or the one who asks.
+    AnOperator
+    NoMail
+    /// The address is confirmed already.
+    Confirmed
+    /// The registration still waits for its mail.
+    Waits
+    AccountDisabled
+    /// Nobody has decided about one of the servers of the account.
+    Undecided
+    /// The new owner is no member, or cannot sign in.
+    NoOwner
+    InvitationUsed
+    /// Somebody closed the report before.
+    Closed
+}
+
+/// A reason or a note as it is stored. It may be empty only where `needed` says so.
+pub fn Operator.reason(text: str, needed: bool) -> str fails { Refusal } {
+    let out = clean_text(text, REASON_MOST) catch { _ => fail .Bad { field: .Reason, why: .Long } }
+    if needed && out.is_empty() { fail .Bad { field: .Reason, why: .Empty } }
+    out
+}
+
+/// An end that is given lies ahead.
+pub fn Bar.clean(b: Bar, now_ms: i64) -> Bar fails { Refusal } {
+    if b.until_ms is .Some(end) && end <= now_ms { fail .Bad { field: .End, why: .Wrong } }
+    Bar { why: Operator.reason(b.why, true)?, until_ms: b.until_ms }
+}

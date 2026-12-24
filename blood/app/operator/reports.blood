@@ -1,0 +1,130 @@
+/// What people reported, as an operator works through it.
+namespace app.operator
+
+/// Which kind of thing a report is about, and its name at that time.
+fn reported(r: model.Operator.Report) -> (model.Report.Kind, str) {
+    match r.seen {
+        .Server { server, .. } => (.Server, server.name.clone())
+        .Message { author, .. } => (.Message, author.name.clone())
+        .Person { user, .. } => (.Person, user.name.clone())
+    }
+}
+
+/// The server whose reports alone are shown; it stands in the address.
+fn about(c: app.base.Core) -> Option<model.Id<model.Server>> {
+    let n = std.num.parse_i64(c.find) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    if n > 0 { .Some(model.Id<model.Server> { n }) } else { .None }
+}
+
+fn draw_reports(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    let l: view List<model.Operator.Report> = s.reports
+    let waiting: u64 = match c.operator { .Some(o) => o.waiting.reports.to_u64(), .None => 0 }
+    kit.tabs(mut b, c.t(lang.operator.STATE), [kit.Tab { label: c.t(lang.contact.OPEN), count: waiting }, kit.Tab { label: c.t(lang.operator.CLOSED) }], l.which) { i => Msg.Which(i) }
+    if about(c).is_some() { b.el(.Row, "op-row") { mut b => kit.chip_off(mut b, c.t(lang.operator.ONLY_ABOUT), c.t(lang.operator.DROP_FILTER), Msg.Typed { text: "" }) } }
+    let .Some(rows) = l.rows else {
+        if !failed { kit.skeleton(mut b, 4, false) }
+        return
+    }
+    if rows.is_empty() {
+        nothing("flag", if l.which == 0 { lang.operator.NO_REPORTS } else { lang.operator.NO_CLOSED }, lang.operator.NO_REPORTS_TEXT, c, mut b)
+        return
+    }
+    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    for r in rows {
+        let (kind, name) = reported(r)
+        let title = lang.operator.report_title(c.language, kind, name)
+        b.enter(view.Node { kind: .Item, look: "op-item", key: r.id.n.to_u64() })
+        let on = b.on(.Press, Msg.Entry(r.id.n))
+        b.enter(view.Node { kind: .Button, look: "op-entry", label: "$title, ${c.t(lang.reports.reason(r.reason))}", on: [on] })
+        b.el(.Row, "contact-head") { mut b =>
+            b.words(.Para, "contact-title", title)
+            b.words(.Para, "op-who", c.t(lang.reports.reason(r.reason)))
+            b.words(.Para, "contact-when", when(r.at_ms, c))
+        }
+        if !r.details.is_empty() { b.words(.Para, "op-short", r.details) }
+        b.leave()
+        b.leave()
+    }
+    b.leave()
+    pages(l.skip, rows.len(), l.all, l.more, c, mut b)
+}
+
+fn draw_report(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
+    back(lang.operator.ALL_REPORTS, c, mut b)
+    let .Some(r) = s.report else {
+        if !failed { kit.skeleton(mut b, 4, false) }
+        return
+    }
+    let (kind, name) = reported(r)
+    kit.group(mut b, kit.Group { title: lang.operator.report_title(c.language, kind, name), key: 1 }) { mut b =>
+        b.el(.Row, "op-row") { mut b => kit.chip(mut b, c.t(if r.done.is_some() { lang.operator.CLOSED } else { lang.contact.OPEN })) }
+        b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.operator.REPORT_WHY), c.t(lang.reports.reason(r.reason)), mut b)
+            fact(c.t(lang.operator.REPORTED_BY), "${r.by.name} (@${r.by.username})${if r.by_email.is_empty() { "" } else { " · ${r.by_email}" }}", mut b)
+            fact(c.t(lang.operator.REPORTED_AT), when(r.at_ms, c), mut b)
+        }
+        if !r.details.is_empty() { b.words(.Para, "op-text", r.details) }
+    }
+    kit.group(mut b, kit.Group { title: c.t(lang.operator.REPORT_SEEN), key: 2 }) { mut b =>
+        draw_seen(r.seen, c, mut b)
+        if !r.there { b.words(.Para, "field-hint", c.t(lang.operator.REPORT_GONE)) }
+        b.el(.Row, "op-row") { mut b => ways(r, c, mut b) }
+    }
+    if r.done is .Some(d) {
+        kit.group(mut b, kit.Group { title: c.t(lang.operator.CLOSED), key: 3 }) { mut b =>
+            b.el(.List, "contact-about") { mut b =>
+                fact(c.t(lang.operator.OUTCOME), c.t(if d.acted { lang.operator.WAS_ACTED } else { lang.operator.DISMISSED }), mut b)
+                fact(c.t(lang.operator.CLOSED_BY), "${if d.by.is_empty() { c.t(lang.operator.ACCOUNT_GONE) } else { d.by.clone() }} · ${when(d.at_ms, c)}", mut b)
+                if !d.note.is_empty() { fact(c.t(lang.operator.NOTE), d.note, mut b) }
+            }
+        }
+        return
+    }
+    b.enter(view.Node { kind: .Row, look: "op-row", key: 4 })
+    begins(lang.operator.DISMISS, .Close { id: r.id, acted: false }, c, mut b)
+    begins(lang.operator.ACTED, .Close { id: r.id, acted: true }, c, mut b)
+    b.leave()
+}
+
+fn draw_seen(x: model.Report.Seen, c: app.base.Core, mut b: view.Build<Msg>) {
+    match x {
+        .Server { server, members } => b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.operator.SERVER), server.name, mut b)
+            fact(c.t(lang.operator.MEMBERS), lang.number(c.language, members.to_i64()), mut b)
+        }
+        .Message { message, author, room, server } => {
+            b.enter(view.Node { kind: .Article, look: "op-letter", label: author.name.clone() })
+            b.words(.Para, "op-title", "${author.name} (@${author.username})")
+            b.words(.Para, "op-under", "${if server.is_empty() { "" } else { "$server · #$room · " }}${when(message.made_ms, c)}")
+            if !message.text.is_empty() { b.words(.Para, "op-text", message.text) }
+            for f in message.files {
+                b.enter(view.Node { kind: .Link, look: "quiet-sm", href: "/api/files/${f.id.n}", key: f.id.n.to_u64() })
+                kit.icon(mut b, "file", 16)
+                b.run(f.name)
+                b.leave()
+            }
+            b.leave()
+        }
+        .Person { user, member } => b.el(.List, "contact-about") { mut b =>
+            fact(c.t(lang.accounts.NAME), user.name, mut b)
+            fact(c.t(lang.accounts.USERNAME), "@${user.username}", mut b)
+            if member is .Some(m) && m.name is .Some(nick) { fact(c.t(lang.operator.SERVER_NAME), nick, mut b) }
+        }
+    }
+}
+
+/// Where to go on from a report: to the server, the conversation or the account.
+fn ways(r: model.Operator.Report, c: app.base.Core, mut b: view.Build<Msg>) {
+    match r.about {
+        .Server(id) => if r.there { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_SERVER) }, Msg.Visit { section: "servers", id: id.n }) }
+        .Message(id) => {
+            let .Message { message, author, .. } = r.seen else { return }
+            kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: author.id.n })
+            if r.there && c.room_at(message.room).is_some() { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_TALK) }, Msg.Talk { room: message.room, message: id }) }
+        }
+        .Person { user, on } => {
+            if r.there { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: user.n }) }
+            if on is .Some(server) { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_SERVER) }, Msg.Visit { section: "servers", id: server.n }) }
+        }
+    }
+}

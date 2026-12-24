@@ -66,17 +66,21 @@ fn missing_side(f: Function, tested: Set<str>) -> Option<str> {
     .None
 }
 
+/// What a test begins with, and a step of a test against the real server.
+const BEGINS: [str; 3] = ["test \"", "test('", "await step('"]
+
 /// The ids at the start of every test title in a Blood or JavaScript source, each alone and with the sides
 /// that the file can show.
 pub fn tested(source: str, path: str, mut into: Set<str>) {
     for line in source.lines() {
         let text = line.trim()
-        if !text.starts_with("test \"") && !text.starts_with("test('") { continue }
-        let title = text[6..text.len()].clone()
-        for word in title.split(" ") {
-            if !is_id(word) { break }
-            into.insert(word.clone())
-            for side in sides(path) { into.insert("$word $side") }
+        for b in BEGINS {
+            if !text.starts_with(b) { continue }
+            for word in text[b.len()..text.len()].clone().split(" ") {
+                if !is_id(word) { break }
+                into.insert(word.clone())
+                for side in sides(path) { into.insert("$word $side") }
+            }
         }
     }
 }

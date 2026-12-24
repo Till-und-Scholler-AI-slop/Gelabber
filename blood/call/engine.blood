@@ -48,6 +48,8 @@ pub enum Event {
     Unheard { on: bool }
     /// The own pictures are coded in another way than before.
     Coded(Coded)
+    /// Every `model.CALL_MEASURED_EVERY_MS` while the connection is there.
+    Health(model.Call.Health)
     /// The connection broke, and the engine tries to get it back. `Joined` says that it is there.
     Broken
     /// The seat is gone, because the server started anew or the network was away for too long. The
@@ -151,6 +153,7 @@ pub linear struct Engine {
     priv failed: Vec<Coder>
     priv coded: Coded
     priv uplink: Uplink
+    priv meter: Meter
     priv next_tick: i64
     /// What arrives before this may have waited here and not on the way.
     priv stood_until: i64
@@ -166,7 +169,7 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
         ticket: ticket.clone(), main: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, away_since: .None, asked: false, ask_at: 0, renewed: false, paused_until: 0, interrupted: false, people: [], mic: move mic
         live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, tape: Tape {}, mixer: dsp.Mixer.new()
-        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
+        out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), meter: Meter {}, next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
 }
@@ -179,7 +182,10 @@ pub fn Engine.close(move e: Engine) needs { opus.Native } {
 }
 
 /// What there is to do since the last call.
-pub fn Engine.take(mut e: Engine) -> Vec<Do> { std.mem.take(mut e.todo) }
+pub fn Engine.take(mut e: Engine) -> Vec<Do> {
+    for d in e.todo { if d is .Send { object, .. } { e.meter.sent(object.view_of()) } }
+    std.mem.take(mut e.todo)
+}
 
 // ---- what the interface shows ----
 
@@ -505,6 +511,8 @@ pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.byt
         e.sound.heard = now_us
         e.sound.proof_by = .None
     }
+    e.meter.down += object.len()
+    e.meter.count(h, object.len(), true)
     match h.kind {
         .Sound => e.hears(h, object.view_of(), now_us)?
         .Picture => {
@@ -528,7 +536,7 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
     match m {
         .Welcome { seat, rights, people } => {
             e.follow(rights)
-            e.welcome(seat, rights, people)
+            e.welcome(seat, rights, people, now_us)
         }
         .Person(p) => e.meets(p)
         .Gone { seat } => e.misses(seat)
@@ -556,6 +564,7 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
             e.mic.narrow = on
         }
         .Here => ()
+        .Pong { n, lost, passed } => e.meter.pong(n, lost, passed, now_us)
         .Bye { why } => if (e.seat != 0 || e.away_since.is_some()) && why is .Ticket | .Lost | .Closing { e.loses_seat(now_us) } else { e.finish(why) }
     }
 }
@@ -577,7 +586,7 @@ fn Engine.ask_ticket(mut e: Engine, now_us: i64) {
     e.todo.push(.Tell(.NeedsTicket))
 }
 
-fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: Vec<media.wire.Person>) needs { opus.Native } {
+fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: Vec<media.wire.Person>, now_us: i64) needs { opus.Native } {
     let old = [p.seat for p in e.people]
     // Under a new seat the numbers of the others are new, too.
     for s in old { if e.renewed || !(people.any { p => p.seat == s }) { e.misses(s) } }
@@ -590,6 +599,7 @@ fn Engine.welcome(mut e: Engine, seat: u16, rights: model.Call.Rights, people: V
     if e.camera is .Some(s) { e.camera = .Some(Sharing { small: false, large: false, ..s }) }
     if e.live is .Some(s) { e.live = .Some(Sharing { small: false, large: false, ..s }) }
     e.uplink.again()
+    e.meter.again(now_us)
     e.arrange()
     e.say(.Shows { codecs: e.gear.shows.clone() })
     e.say(.Set { muted: e.muted, deafened: e.deafened })
@@ -675,6 +685,7 @@ pub fn Engine.on_time(mut e: Engine, now_us: i64) {
     for i in 0..e.tiles.len() {
         if e.tiles[i].look(now_us) is .Some(h) { e.todo.push(.Send { lane: .Main, sure: true, object: h.alone() }) }
     }
+    e.measure(now_us)
     e.keep_together(now_us)
     for slot in e.uplink.hopeless(now_us) {
         e.uplink.forget(slot)

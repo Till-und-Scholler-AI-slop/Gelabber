@@ -52,6 +52,8 @@ enum Do {
     Pictures
     /// Until so many pictures of the call are in the window.
     Streams { count: u64 }
+    /// Until our camera shows its background: the sea is bright at the top left, where the camera itself is dark.
+    Dressed
     Shot { name: str }
     Server { what: str }
 }
@@ -80,6 +82,8 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Sprachkanal erstellen" }, .Type { into: "Name des Kanals", text: "Küche" }, .Press { name: "Erstellen" }, .Press { name: "Küche" }
         .Press { name: "Beitreten" }, .Lists { name: "Till, spricht" }, .Shot { name: "call" }, .Press { name: "Mikrofon ausschalten" }, .Lists { name: "Till, stumm" }
         .Press { name: "Kamera einschalten" }, .Streams { count: 1 }, .Shot { name: "camera" }, .Press { name: "Kamera einschalten" }, .Silent { text: "Noch sieht dich niemand" }
+        // The settings put a background behind the person, whom this camera does not have.
+        .Press { name: "Dein Konto" }, .Press { name: "Einstellungen" }, .Press { name: "Video" }, .Press { name: "Meer" }, .Dressed, .Shot { name: "sea" }, .Press { name: "Aus" }, .Press { name: "Zurück" }
         .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }, .Server { what: "guest" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }, .Press { name: "neue-fotos" }, .Has { name: BOX.clone() }
     ]
@@ -103,7 +107,7 @@ fn second_life() -> Vec<Do> {
     [
         .Press { name: "neue-fotos" }, .Says { text: "Von unterwegs" }, .Says { text: hello(TALK) }
         .Climb { until: "Mit Bild" }, .Pictures, .Shot { name: "back" }
-        .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
+        .Press { name: "Dein Konto" }, .Press { name: "Abmelden" }, .Says { text: "Abmelden?" }, .Press { name: "Abmelden" }, .Has { name: "Anmelden" }
     ]
 }
 
@@ -118,6 +122,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
         .Has { name } => return app.play.control(root, name) != 0
         .Lists { name } => return root.find(.Item, name) != 0
         .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
+        .Dressed => return c.pixels.len() > 3 && c.pixels[1] > 100 && c.pixels[1] < 255
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
         .Server { what } => {
             let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)

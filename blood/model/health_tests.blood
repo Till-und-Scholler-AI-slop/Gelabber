@@ -1,0 +1,13 @@
+namespace model
+
+fn at(ping_ms: Option<i64>, up: Option<i64>, down: Option<i64>) -> Option<u64> { Call.Health { ping_ms, lost_up: up, lost_down: down }.bars() }
+
+test "VOX-147 ping and loss make four to one bars, and the worse of the two decides" {
+    assert at(.None, .None, .None) == .None
+    for (ping, up, down, want) in [
+        (149i64, 19i64, 19i64, 4u64), (150, 0, 0, 3), (0, 20, 0, 3), (0, 0, 20, 3), (299, 49, 49, 3), (300, 0, 0, 2), (0, 0, 50, 2)
+        (499, 99, 0, 2), (500, 0, 0, 1), (10, 100, 0, 1), (10, 0, 1_000, 1)
+    ] { assert at(.Some(ping), .Some(up), .Some(down)) == .Some(want) }
+    // Nobody spoke, so that nothing could get lost.
+    assert at(.Some(40), .None, .None) == .Some(4)
+}

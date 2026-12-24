@@ -172,7 +172,7 @@ fn check_calls(mut t: Town, mut e: edge.Edge) needs { Works } fails { std.sys.Io
                 t.report.bad.push("${who(t, i)} does not see ${who(t, j)} in the call")
                 continue
             }
-            let silent = t.devices[j].app.s.core.calls.silent()
+            let silent = t.devices[j].app.s.core.is_quiet()
             if p.user != b.seat.user || p.muted != silent { t.report.bad.push("${who(t, i)} sees ${who(t, j)} otherwise than they are: $p") }
             let should = !silent && b.rights.speak && b.rights.open_mic && a.rights.hear && !t.devices[i].app.s.core.calls.deafened
             let does = (t.devices[i].phones[0].loudest.lookup(b.number) ?? 0.0) > 0.01
