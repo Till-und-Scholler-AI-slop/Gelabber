@@ -19,6 +19,8 @@ pub struct Bonds {
     blocks: Map<(model.Id<model.User>, model.Id<model.User>), i64>
     /// Who has asked whom, and waits for the answer.
     asks: Map<(model.Id<model.User>, model.Id<model.User>), i64>
+    /// The servers that somebody waits to be let in to.
+    applicants: Map<model.Id<model.User>, Vec<model.Id<model.Server>>>
     /// Who is missing here chose nothing.
     manners: Map<model.Id<model.User>, Manners>
     /// What was last told about somebody.
@@ -28,7 +30,7 @@ pub struct Bonds {
 }
 
 pub fn Bonds.new() -> Bonds {
-    Bonds { friends: Map.new(), blocks: Map.new(), asks: Map.new(), manners: Map.new(), told: Map.new(), next_end_ms: std.i64.MAX }
+    Bonds { friends: Map.new(), blocks: Map.new(), asks: Map.new(), applicants: Map.new(), manners: Map.new(), told: Map.new(), next_end_ms: std.i64.MAX }
 }
 
 pub fn bond_tables() -> store.Tables {
@@ -53,12 +55,22 @@ pub fn bond_tables() -> store.Tables {
             CREATE INDEX friend_asks_asked ON friend_asks(asked);
             CREATE TABLE manners(user INTEGER PRIMARY KEY REFERENCES people(id) ON DELETE CASCADE, choice TEXT NOT NULL);
             """
+            """
+            CREATE TABLE applicants(
+                user INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, server INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+                PRIMARY KEY(user, server)
+            ) WITHOUT ROWID;
+            CREATE INDEX applicants_server ON applicants(server);
+            """
         ]
     }
 }
 
 @derive(sql.Row)
 priv struct PairRow { a: model.Id<model.User>, b: model.Id<model.User>, at_ms: i64 }
+
+@derive(sql.Row)
+priv struct ApplicantRow { user: model.Id<model.User>, server: model.Id<model.Server> }
 
 @derive(sql.Row)
 priv struct MannersRow { user: model.Id<model.User>, choice: str }
@@ -68,6 +80,7 @@ priv fn load_bonds(mut w: World) needs { sql.Db } fails { sql.Error } {
     for r in sql"SELECT user AS a, friend AS b, since_ms AS at_ms FROM friends".query_as<PairRow>()? { b.friends.insert((r.a, r.b), r.at_ms) }
     for r in sql"SELECT user AS a, blocked AS b, since_ms AS at_ms FROM blocks".query_as<PairRow>()? { b.blocks.insert((r.a, r.b), r.at_ms) }
     for r in sql"SELECT asker AS a, asked AS b, at_ms FROM friend_asks".query_as<PairRow>()? { b.asks.insert((r.a, r.b), r.at_ms) }
+    for r in sql"SELECT user, server FROM applicants".query_as<ApplicantRow>()? { b.note_applicant(r.user, r.server) }
     for r in sql"SELECT user, choice FROM manners".query_as<MannersRow>()? {
         let m = std.json.decode<Manners>(r.choice) catch { std.json.Bad { .. } => fail .Decode }
         b.note_end(m)
@@ -75,6 +88,12 @@ priv fn load_bonds(mut w: World) needs { sql.Db } fails { sql.Error } {
     }
     b.told = std.mem.replace(mut w.bonds.told, Map.new())
     w.bonds = move b
+}
+
+fn Bonds.note_applicant(mut b: Bonds, user: model.Id<model.User>, server: model.Id<model.Server>) {
+    let all = b.applicants.remove(user) ?? []
+    if !all.contains(server) { all.push(server) }
+    b.applicants.insert(user, move all)
 }
 
 fn Bonds.note_end(mut b: Bonds, m: Manners) {
@@ -127,6 +146,31 @@ pub fn World.drop_ask(mut w: World, asker: model.Id<model.User>, asked: model.Id
     let _ = w.bonds.asks.remove((asker, asked))
 }
 
+/// Somebody asked to join. Until that is settled, those who answer it see their card and may write to them.
+pub fn World.put_applicant(mut w: World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO applicants(user, server) VALUES($user, $server) ON CONFLICT DO NOTHING".exec()?
+    w.touched = true
+    w.bonds.note_applicant(user, server)
+}
+
+pub fn World.drop_applicant(mut w: World, user: model.Id<model.User>, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM applicants WHERE user = $user AND server = $server".exec()?
+    w.touched = true
+    let left = w.bonds.applicants.remove(user) ?? []
+    left.retain { x => x != server }
+    if !left.is_empty() { w.bonds.applicants.insert(user, move left) }
+}
+
+/// The servers on which `who` decides whether `whom` gets in.
+priv fn World.answers(w: World, who: model.Id<model.User>, whom: model.Id<model.User>) -> Vec<model.Id<model.Server>> {
+    let all = w.bonds.applicants.get_cloned(whom) ?? []
+    all.retain { x =>
+        let seat = try seat_of(w, who, x)
+        seat is .Ok(m) && m.held.has(.ModerateMembers)
+    }
+    all
+}
+
 pub fn World.put_manners(mut w: World, user: model.Id<model.User>, move m: Manners) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO manners(user, choice) VALUES($user, ${std.json.encode(m)}) ON CONFLICT(user) DO UPDATE SET choice = excluded.choice".exec()?
     w.touched = true
@@ -158,12 +202,17 @@ pub fn World.doors(w: World, user: model.Id<model.User>) -> rights.Doors {
     }
 }
 
-/// `Paused` when not one of their common servers lets strangers write to each other.
+/// `Paused` when not one of their common servers lets strangers write to each other. Whoever asks to join one
+/// counts as there for those who answer.
 priv fn World.shared(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> rights.Shared {
     let out = rights.Shared.None
     for c in w.servers.values_view() {
         if !c.members.contains(a) || !c.members.contains(b) { continue }
         if !c.board.safety.talks_paused { return .Open }
+        out = .Paused
+    }
+    for id in w.answers(a, b) {
+        if w.servers.get_view(id) is .Some(c) && !c.board.safety.talks_paused { return .Open }
         out = .Paused
     }
     out
@@ -173,7 +222,7 @@ pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.U
     w.servers.values_view().any({ c => c.members.contains(a) && c.members.contains(b) })
 }
 
-/// Whether the two can know of each other at all.
+/// Whether `a` can know of `b` at all.
 pub fn World.are_near(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
-    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.direct(a, b) is .Some(_) || w.share_server(a, b)
+    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.direct(a, b) is .Some(_) || w.share_server(a, b) || !w.answers(a, b).is_empty()
 }
