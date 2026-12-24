@@ -147,6 +147,9 @@ pub struct Fake {
     shared: Option<str> = .None
     /// Only new texts are refused, with this.
     refuse_texts: Option<model.Refusal> = .None
+    /// Whoever writes hears nothing until `give_texts`.
+    hold_texts: bool = false
+    priv late: Vec<model.FromServer> = []
     /// Pages of messages do not come.
     refuse_reads: bool = false
     /// How much was uploaded today, and how much may be.
@@ -400,6 +403,12 @@ pub fn Fake.wait(mut f: Fake, ms: i64) -> Vec<app.base.Input> {
     std.mem.replace(mut f.out, [])
 }
 
+/// The answers to texts that were held back arrive.
+pub fn Fake.give_texts(mut f: Fake) {
+    f.hold_texts = false
+    for x in move std.mem.replace(mut f.late, []) { f.push(x) }
+}
+
 pub fn Fake.finish_uploads(mut f: Fake) -> Vec<app.base.Input> {
     f.hold_uploads = false
     std.mem.replace(mut f.held, [])
@@ -490,6 +499,10 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
         f.files.push(made.clone())
         return (200, std.json.encode(made))
     }
+    if path.starts_with("/api/invites/") {
+        let got = try f.card(model.Id<model.User> { n: 0 }, path.replace("/api/invites/", ""))
+        return match got { .Ok(card) => (200, std.json.encode(model.Invite.Card { maker: .None, inside: false, ..card })), .Err(r) => no(404, r) }
+    }
     let look = path.starts_with("/api/door") && (try std.json.decode<model.Door.Ask>(body)) is .Ok(.Look)
     if !look && path != "/api/sign-out" && f.door_says.try_remove(0) is .Some(r) { return (200, std.json.encode(r)) }
     if !look && path != "/api/sign-out" && f.door_no is .Some(r) { return no(403, r) }
@@ -552,10 +565,8 @@ fn Fake.hear(mut f: Fake, text: str) {
                 f.cut(true)
                 return
             }
-            match r {
-                .Ok(reply) => f.push(.Yes { id, reply: reply.clone() })
-                .Err(refusal) => f.push(.No { id, refusal: refusal.clone() })
-            }
+            let answer: model.FromServer = match r { .Ok(reply) => .Yes { id, reply: reply.clone() }, .Err(refusal) => .No { id, refusal: refusal.clone() } }
+            if f.hold_texts && command is .Message(.Send { .. }) { f.late.push(move answer) } else { f.push(answer) }
         }
     }
 }
@@ -833,7 +844,7 @@ fn Fake.card(f: Fake, me: model.Id<model.User>, code: str) -> model.Invite.Card 
         if i.code != code { continue }
         for at in 0..f.servers.len() {
             if f.servers[at].id != i.server { continue }
-            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }), asks: f.servers[at].asks, question: f.servers[at].question.clone(), must_answer: f.servers[at].must_answer, about: f.servers[at].about.clone() }
+            return model.Invite.Card { code: code.clone(), server: i.server, name: f.servers[at].name.clone(), members: f.members[at].members.len().to_i64(), ends_ms: i.ends_ms, maker: .Some(i.maker.clone()), inside: f.members[at].members.any({ m => m.user == me }), asks: f.servers[at].asks, question: f.servers[at].question.clone(), must_answer: f.servers[at].must_answer, about: f.servers[at].about.clone(), picture: f.servers[at].picture, banner: f.servers[at].banner, accent: f.servers[at].accent }
         }
     }
     fail .Missing

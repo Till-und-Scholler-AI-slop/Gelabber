@@ -94,7 +94,7 @@ test "the address of an invite asks over the start page, for a new person right 
     let code = w.fake.add_invite(sofa, mira, model.Invite.Terms {}).code
     w.fake.me = .None
     let p = Play.start(move w.fake, app.base.Begin { path: "/invite/$code", ..begin_wide() })
-    assert p.says("Noch kein Konto?")
+    assert p.says("Sofa") && p.says("5 Mitglieder") && p.has("Anmelden")
     p.press("Konto erstellen")
     p.type_into("E-Mail-Adresse", "neu@example.test")
     p.type_into("Anzeigename", "Neu Hier")

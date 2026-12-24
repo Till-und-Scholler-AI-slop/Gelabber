@@ -53,6 +53,10 @@ pub fn setting(s: model.Setting) -> SettingText {
             name: Text { de: "Größe eines Datenexports, in MB", en: "Size of a data export, in MB" }
             about: Text { de: "Was größer wird, muss die Person in Teilen anfordern.", en: "People have to ask for anything larger in parts." }
         }
+        .Directory => SettingText {
+            name: Text { de: "Serververzeichnis", en: "Server directory" }
+            about: Text { de: "Wer einen Server besitzt, kann ihn dort eintragen. Alle mit einem Konto finden ihn dann unter „Entdecken“.", en: "Owners can list their servers in it. Everybody with an account then finds them under “Discover”." }
+        }
         .PublicPages => SettingText {
             name: Text { de: "Öffentliche Seiten", en: "Public pages" }
             about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }
@@ -168,6 +172,7 @@ pub fn setting_group(g: model.Setting.Group) -> Text {
     match g {
         .People => Text { de: "Kontakt", en: "Contact" }
         .Accounts => Text { de: "Konten", en: "Accounts" }
+        .Servers => Text { de: "Server", en: "Servers" }
         .Pages => Text { de: "Öffentliche Seiten", en: "Public pages" }
         .Limits => Text { de: "Grenzen", en: "Limits" }
         .Uploads => Text { de: "Uploads", en: "Uploads" }

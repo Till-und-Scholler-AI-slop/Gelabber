@@ -1,0 +1,22 @@
+/// Links into servers, in a dialog with everything in it and under messages.
+namespace app.play
+
+fn Sample.around(mut s: Sample) {
+    let _ = s.roles()
+    s.befriend()
+    for (name, username) in [("Bjarne", "bjarne"), ("Fenja Harms", "fenja"), ("Ida", "ida.w"), ("Karim", "karim"), ("Lotte", "lotte"), ("Oskar", "oskar")] {
+        s.fake.befriend(s.fake.add_person(name, username), false)
+    }
+}
+
+/// One link of each kind: a server to join, one that asks first, one's own, and one that is over.
+fn Sample.hand_out(mut s: Sample) {
+    let choir = s.fake.add_server("Chor am Hafen", [s.mira, s.till])
+    let books = s.fake.add_server("Lesekreis mit einem ziemlich langen Namen, der nicht passt", [s.mira])
+    for x in mut s.fake.servers { if x.id == books { x.asks = true } }
+    let open: Vec<str> = []
+    for id in [choir, books, s.sofa] { open.push("https://chat.example/invite/${s.fake.add_invite(id, s.mira, model.Invite.Terms {}).code}") }
+    let _ = s.fake.write(s.mira, s.general, "Wir proben jetzt am Dienstag: ${open[0]}")
+    let _ = s.fake.write(s.till, s.general, "Und zum Lesen: ${open[1]} oder gleich hier: ${open[2]}")
+    let _ = s.fake.write(s.till, s.general, "Der alte Link: https://chat.example/invite/aaaaaaaaaaaa")
+}

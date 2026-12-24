@@ -13,8 +13,16 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     }
 }
 
+const REVOKE_KEY: u64 = 0x7265766b
+
 fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.words(.Para, "mod-hint", c.t(lang.moderation.BANS_HINT))
+    // Whoever was banned may still have a link of somebody else.
+    if c.server is .Some(server) && c.can(server, .Manage) {
+        let open = b.opens(.Press, REVOKE_KEY)
+        b.el(.Row, "mod-tools") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.invites.REVOKE_ALL), icon: "link", small: true }, [open]) }
+        kit.ask(mut b, REVOKE_KEY, kit.Ask { title: "${c.t(lang.invites.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, .RevokeInvites)
+    }
     if failed(s, c, .Bans, mut b) { return }
     let .Some(bans) = s.bans else { return kit.skeleton(mut b, 4, true) }
     if bans.is_empty() {

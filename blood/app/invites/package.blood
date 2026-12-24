@@ -1,0 +1,13 @@
+/// The invites in messages: a card under the text, from which somebody joins a server or opens it.
+Package {
+    name: "app.invites"
+    deps: [
+        Dep { name: "model", caps: [.Clock] }
+        Dep { name: "mark", caps: [.Clock] }
+        Dep { name: "view", caps: [.Clock] }
+        Dep { name: "kit", caps: [.Clock] }
+        Dep { name: "lang", caps: [.Clock] }
+        Dep { name: "app.base", caps: [.Clock] }
+        Dep { name: "app.people", caps: [.Clock] }
+    ]
+}
