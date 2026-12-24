@@ -52,10 +52,15 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
             if !c.board.safety.has_rules { fail .Bad { field: .Text, why: .Empty } }
             w.put_all_accepted(server, false)?
             w.put_accepted(server, who.user, true)?
+            w.audit(who, server, .RulesAskedAgain, srv.live.Entry {})?
             .Yes(.Done)
         }
         .Confirm { server, room, warning } => {
             confirm(mut w, who, model.Confirmed { server, room, warning })?
+            .Yes(.Done)
+        }
+        .Arrange { rail } => {
+            arrange(mut w, who, rail)?
             .Yes(.Done)
         }
     }
@@ -74,7 +79,7 @@ pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Server.Start needs
         members.push(w.members_seen(who.user, s.id))
         if w.blocked(s.id) is .Some(bar) { blocked.push(model.Server.Blocked { server: s.id, bar }) }
     }
-    model.Server.Start { servers, rooms, boards, members, confirmed: srv.live.confirmed(who.user)?, blocked }
+    model.Server.Start { servers, rooms, boards, members, confirmed: srv.live.confirmed(who.user)?, blocked, rail: rail_of(w, who.user)? }
 }
 
 priv fn create(mut w: srv.live.World, who: srv.live.Actor, key: str, name: str, layout: Option<model.Layout>) -> model.Id<model.Server> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -153,7 +158,10 @@ priv fn change_server(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<m
     // What strangers read in the directory is never empty, and never about a server for adults.
     if s.adult { s.listing = .None }
     if s.listing is .Some(_) && s.about.is_empty() { fail .Bad { field: .Text, why: .Empty } }
-    if s != old { w.put_server(s)? }
+    if s != old {
+        w.put_server(s)?
+        log_server(mut w, who, old, s)?
+    }
     if board != old_board {
         // Whoever was there before the rules is not held up by them.
         if board.safety.has_rules { w.put_all_accepted(id, true)? }
@@ -174,4 +182,5 @@ priv fn transfer(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.
     // Whoever owned the server is not held up by its rules now.
     w.put_accepted(id, who.user, true)?
     w.put_server(model.Server { owner: to, ..s })?
+    w.audit(who, id, .Transferred, srv.live.Entry { user: .Some(to) })?
 }

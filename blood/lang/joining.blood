@@ -105,3 +105,10 @@ pub fn delisted(l: model.Language, d: model.Delisted, zone_min: i64) -> str {
 }
 pub fn taken_in(l: model.Language, name: str) -> str { match l { .German => "$name hat dich aufgenommen.", .English => "$name let you in." } }
 pub fn turned_down(l: model.Language, name: str) -> str { match l { .German => "$name hat deine Anfrage abgelehnt.", .English => "$name declined your request." } }
+
+pub const HIDDEN: lang.Text = lang.Text { de: "Neue Beitrittsanfrage", en: "New request to join" }
+
+pub fn wants(l: model.Language, name: str) -> str { match l { .German => "$name möchte beitreten", .English => "$name would like to join" } }
+
+/// Requests that came since the last word about them.
+pub fn more_want(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 neue Beitrittsanfrage" } else { "$n neue Beitrittsanfragen" }, .English => if n == 1 { "1 new request to join" } else { "$n new requests to join" } } }

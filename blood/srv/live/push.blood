@@ -19,6 +19,8 @@ pub enum PushNews {
     Read { user: model.Id<model.User>, room: model.Id<model.Room>, upto: model.Id<model.Message> }
     Reacted { to: model.Id<model.User>, room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, by: model.User, others: i64 }
     Official { to: model.Id<model.User>, text: str, id: model.Id<model.Official> }
+    Planned { to: model.Id<model.User>, plan: model.Plan, news: model.Plan.News }
+    Wanted { server: model.Id<model.Server>, by: model.User }
 }
 
 /// Each class has its own room in the queue, so that a lively channel holds up nobody's direct messages.
@@ -33,6 +35,10 @@ pub struct Pushed { device: model.Id<PushDevice>, class: PushClass, about: i64, 
 /// So many messages of one class are on their way at once. More are dropped: the app shows them anyway.
 pub const PUSHES_MOST: u64 = 16
 
+/// Requests to join one server: when one was told, and how many came since.
+@derive(Copy, Eq, Show)
+pub struct AskedPushes { told_ms: i64, waiting: i64 = 0 }
+
 /// The part of `World` that belongs to pushes.
 pub struct Pushes {
     /// Who has a device. Everybody else costs nothing.
@@ -42,6 +48,7 @@ pub struct Pushes {
     /// A push service last took something then.
     ok_ms: i64 = 0
     checked_ms: i64 = 0
+    asked: Map<model.Id<model.Server>, AskedPushes> = Map.new()
 }
 
 /// Notes what somebody may have to hear of while their app is closed.
@@ -55,6 +62,8 @@ priv fn note_push(mut w: World, t: Told) {
             w.pushes.news.push(.Reacted { to, room, message, emoji: emoji.clone(), by: by.clone(), others })
         }
         .Contact(.Official(o)) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Official { to, text: o.text.clone(), id: o.id }) }
+        .Plan(.Told { plan, news, .. }) => if t.audience is .User(to) && w.pushes.users.contains(to) { w.pushes.news.push(.Planned { to, plan: plan.clone(), news }) }
+        .Join(.New(j)) => w.pushes.news.push(.Wanted { server: j.server, by: j.person.clone() })
         _ => {}
     }
 }

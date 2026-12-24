@@ -106,6 +106,10 @@ fn enter(mut s: State, mut c: app.base.Core) {
         .Settings { of: .Server { server }, section } => {
             s.desk = Desk {}
             if section == "invites" { c.ask(.Invite(.List { server })) }
+            if section == "template" {
+                s.templates.own = .None
+                c.ask(.Template(.Get { server }))
+            }
             if section == "directory" && c.directory { c.ask(.Find(.Standing { server })) }
         }
         .Invite { code } => {
@@ -113,10 +117,12 @@ fn enter(mut s: State, mut c: app.base.Core) {
             // Nobody answers a question from before signing in, and `busy` would then keep the next one back.
             if s.into.card is .None && !(c.session is .Out) { check_pasted(mut s, mut c) }
         }
+        .Template { code } => open_template(mut s, code, mut c)
         .Discover { .. } => look_around(mut s, mut c)
         .Overview(id) => {
             s.home = Overview {}
             load_news(mut s, id, mut c)
+            load_plans(mut s, id, mut c)
         }
         _ => {}
     }

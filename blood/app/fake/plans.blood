@@ -1,0 +1,55 @@
+/// The fake server's side of events.
+namespace app.fake
+
+/// Somebody plans an event.
+pub fn Fake.add_plan(mut f: Fake, maker: model.Id<model.User>, room: model.Id<model.Room>, text: model.Plan.Text) -> model.Id<model.Plan> {
+    let server = model.Id<model.Server> { n: 0 }
+    for r in f.rooms { if r.id == room && r.server is .Some(s) { server = s } }
+    let p = model.Plan { id: model.Id<model.Plan> { n: f.id() }, server, room, maker: .Some(maker), text: text.clone(), going: [maker] }
+    f.plans.push(p.clone())
+    f.tell(.Plan(.Put(p.clone())))
+    p.id
+}
+
+/// Somebody else is going, or no longer.
+pub fn Fake.goes(mut f: Fake, id: model.Id<model.Plan>, user: model.Id<model.User>, on: bool) {
+    for p in mut f.plans {
+        if p.id != id { continue }
+        p.going.retain { x => x != user }
+        if on { p.going.push(user) }
+    }
+    f.tell(.Plan(.Going { id, user, on }))
+}
+
+pub fn Fake.plan(f: Fake, id: model.Id<model.Plan>) -> Option<model.Plan> {
+    for p in f.plans { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+fn Fake.plan_act(mut f: Fake, me: model.Id<model.User>, c: model.Plan.Command) -> model.Reply fails { model.Refusal } {
+    match c {
+        .Make { room, text, .. } => {
+            let clean = text.clean(f.now_ms, .None)?
+            .Plan(.Made(f.add_plan(me, room, clean)))
+        }
+        .Change { id, text } => {
+            let .Some(old) = f.plan(id) else { fail .Missing }
+            let next = model.Plan { text: text.clean(f.now_ms, .Some(old.text.start_ms))?, ..old }
+            for p in mut f.plans { if p.id == id { p = next.clone() } }
+            f.tell(.Plan(.Put(next)))
+            .Done
+        }
+        .Cancel { id } => {
+            if f.plan(id) is .None { fail .Missing }
+            f.plans.retain { p => p.id != id }
+            f.tell(.Plan(.Gone(id)))
+            .Done
+        }
+        .Go { id, on } => {
+            if f.plan(id) is .None { fail .Missing }
+            f.goes(id, me, on)
+            .Done
+        }
+        .List { server } => .Plan(.List(f.plans.filter({ p => p.server == server && !p.is_over(f.now_ms) })))
+    }
+}

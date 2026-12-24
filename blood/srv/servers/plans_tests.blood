@@ -1,0 +1,123 @@
+namespace srv.servers
+
+
+priv fn plans_of(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Plan> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let server = s.server
+    let .Yes(.Plan(.List(all))) = ask(mut s, who, .Plan(.List { server }))? else { fail .Broken }
+    all
+}
+
+priv fn plan(mut s: srv.live.Stage, who: srv.live.Actor, key: str, text: model.Plan.Text) -> model.Id<model.Plan> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let room = s.voice
+    let .Yes(.Plan(.Made(id))) = ask(mut s, who, .Plan(.Make { key: key.clone(), room, text: text.clone() }))? else { fail .Broken }
+    id
+}
+
+test "SRV-199 an event needs the right to manage channels, a title and a start that is ahead but not too far" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let now = srv.live.now_ms()
+        let good = model.Plan.Text { title: " Spieleabend ", about: "Bringt Chips mit.", start_ms: now + HOUR }
+        assert (try plan(mut s, rafi, "a", good)) == .Err(.Denied(.Lacks(.ManageChannels)))
+        for bad in [
+            model.Plan.Text { title: " ", ..good.clone() }, model.Plan.Text { start_ms: now, ..good.clone() }, model.Plan.Text { start_ms: now + model.PLAN_AHEAD_MS + 1, ..good.clone() }
+            model.Plan.Text { end_ms: .Some(now + HOUR), ..good.clone() }, model.Plan.Text { end_ms: .Some(now + HOUR + model.PLAN_LONG_MS + 1), ..good.clone() }
+        ] { assert (try plan(mut s, till, "bad", bad)) is .Err(.Bad { .. }) }
+        let text = s.text
+        assert (try ask(mut s, till, .Plan(.Make { key: "text", room: text, text: good.clone() }))) == .Err(.Bad { field: .Room, why: .Wrong })
+        let id = plan(mut s, till, "a", good)?
+        assert plan(mut s, till, "a", good)? == id
+        let all = plans_of(mut s, rafi)?
+        assert all.len() == 1 && all[0].text.title == "Spieleabend" && all[0].maker == .Some(till.user) && all[0].going == [till.user]
+        for i in 1..model.PLANS_MOST { let _ = plan(mut s, till, "n$i", good)? }
+        assert (try plan(mut s, till, "last", good)) == .Err(.Denied(.TooMany))
+    }
+}
+
+test "SRV-200 SRV-201 members see the events of the next 30 days, say that they are going and take it back" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let eva = s.eva.clone()
+        let now = srv.live.now_ms()
+        let late = plan(mut s, till, "late", model.Plan.Text { title: "Spät", start_ms: now + 40 * 24 * HOUR })?
+        let soon = plan(mut s, till, "soon", model.Plan.Text { title: "Bald", start_ms: now + 2 * HOUR })?
+        let first = plan(mut s, till, "first", model.Plan.Text { title: "Gleich", start_ms: now + HOUR })?
+        assert [p.id for p in plans_of(mut s, rafi)?] == [first, soon]
+        assert [p.id for p in plans_of(mut s, till)?] == [first, soon, late]
+        // Eva is no member.
+        assert (try plans_of(mut s, eva)) == .Err(.Missing) && (try ask(mut s, eva, .Plan(.Go { id: soon, on: true }))) == .Err(.Missing)
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Plan(.Go { id: soon, on: true }))?
+        let _ = ask(mut s, rafi, .Plan(.Go { id: soon, on: true }))?
+        assert s.heard(till)? == [.Plan(.Going { id: soon, user: rafi.user, on: true })]
+        assert plans_of(mut s, rafi)?[1].going == [till.user, rafi.user]
+        let _ = ask(mut s, rafi, .Plan(.Go { id: soon, on: false }))?
+        assert plans_of(mut s, rafi)?[1].going == [till.user]
+        // Without sight of the channel there is no event.
+        let room = s.voice
+        let _ = ask(mut s, till, .Server(.ChangeRoom { room, changes: [.SeenBy(.Some(model.Admits { people: [till.user] }))] }))?
+        assert plans_of(mut s, rafi)?.is_empty() && (try ask(mut s, rafi, .Plan(.Go { id: soon, on: true }))) == .Err(.Missing)
+    }
+}
+
+test "SRV-202 SRV-203 whoever may changes or cancels an event, and those who are going hear of a new start and of the end" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let now = srv.live.now_ms()
+        let text = model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR }
+        let id = plan(mut s, till, "a", text)?
+        let _ = ask(mut s, rafi, .Plan(.Go { id, on: true }))?
+        assert (try ask(mut s, rafi, .Plan(.Change { id, text: text.clone() }))) == .Err(.Denied(.Lacks(.ManageChannels))) && (try ask(mut s, rafi, .Plan(.Cancel { id }))) is .Err(.Denied(_))
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Plan(.Change { id, text: model.Plan.Text { about: "Mit Chips", ..text.clone() } }))?
+        let heard = s.heard(rafi)?
+        assert heard.len() == 1 && heard[0] is .Plan(.Put(p)) && p.text.about == "Mit Chips" && p.going == [till.user, rafi.user]
+        let _ = ask(mut s, till, .Plan(.Change { id, text: model.Plan.Text { start_ms: now + 2 * HOUR, ..text.clone() } }))?
+        let heard = s.heard(rafi)?
+        assert heard.len() == 2 && heard[1] is .Plan(.Told { news, .. }) && news == .Moved
+        let _ = s.heard(till)?
+        let _ = ask(mut s, till, .Plan(.Cancel { id }))?
+        let heard = s.heard(rafi)?
+        assert heard[0] == .Plan(.Gone(id)) && heard[1] is .Plan(.Told { news, .. }) && news == .Cancelled
+        // Whoever did it knows.
+        assert s.heard(till)? == [.Plan(.Gone(id))]
+        let again = plan(mut s, till, "b", text)?
+        let _ = ask(mut s, rafi, .Plan(.Go { id: again, on: true }))?
+        let _ = s.heard(rafi)?
+        let room = s.voice
+        let _ = ask(mut s, till, .Server(.DeleteRoom { room }))?
+        assert s.heard(rafi)?.any({ e => e is .Plan(.Told { news, .. }) && news == .Cancelled })
+    }
+}
+
+test "SRV-205 whoever is going hears once that an event begins, and past ones disappear and are deleted after 30 days" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = open()?
+        let till = s.till.clone()
+        let rafi = s.rafi.clone()
+        let now = srv.live.now_ms()
+        let id = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR })?
+        let _ = s.heard(till)?
+        let _ = s.heard(rafi)?
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR - 1)? }?
+        assert s.heard(till)?.is_empty()
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR)? }?
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR + 1000)? }?
+        let heard = s.heard(till)?
+        assert heard.len() == 1 && heard[0] is .Plan(.Told { news, at_ms, .. }) && news == .Begins && at_ms == now + HOUR
+        assert s.heard(rafi)?.is_empty()
+        std.sys.Clock.Test.advance(std.time.nanos((3 * HOUR * 1_000_000).to_u64()))
+        assert plans_of(mut s, till)?.is_empty()
+        tick_plans()?
+        assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 1
+        std.sys.Clock.Test.advance(std.time.nanos((31 * 24 * HOUR * 1_000_000).to_u64()))
+        tick_plans()?
+        assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 0 && sql"SELECT count(*) FROM going".scalar<i64>()? == 0
+    }
+}

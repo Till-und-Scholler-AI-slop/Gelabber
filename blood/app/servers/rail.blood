@@ -1,0 +1,306 @@
+/// The narrow column with the servers of the person: their order, the folders that group them, and what is
+/// done with a server there.
+namespace app.servers
+
+@derive(Eq, Show)
+pub enum RailMsg {
+    Drop { on: model.Rail.Spot, text: str }
+    /// One place up or down by the keyboard, as the text says: `-1` or `1`.
+    Nudge { of: model.Rail.Spot, text: str }
+    /// The same from a menu.
+    Step { of: model.Rail.Spot, up: bool }
+    /// Opens or closes a folder.
+    Fold(i64)
+    Into { server: model.Id<model.Server>, folder: i64 }
+    Out(model.Id<model.Server>)
+    Tick(model.Id<model.Server>)
+    Colour { folder: i64, colour: u32 }
+    Ungroup(i64)
+    Leave(model.Id<model.Server>)
+}
+
+/// Mini tiles in a closed folder.
+const FACES: u64 = 4
+
+fn RailMsg.with_text(move m: RailMsg, text: str) -> RailMsg {
+    match move m {
+        .Drop { on, .. } => .Drop { on, text: text.clone() }
+        .Nudge { of, .. } => .Nudge { of, text: text.clone() }
+        other => other
+    }
+}
+
+/// The folders that the person closed on this device.
+fn closed(c: app.base.Core) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for w in (c.kept("closed.${c.me.n}") ?? "").split(",") {
+        let n = std.num.parse_i64(w) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        if n > 0 { out.push(n) }
+    }
+    out
+}
+
+fn close(mut c: app.base.Core, folder: i64, on: bool) {
+    let words: Vec<str> = []
+    for n in closed(c) { if n != folder && c.rail.folder(n).is_some() { words.push("$n") } }
+    if on { words.push("$folder") }
+    c.save("closed.${c.me.n}", std.text.join(words, ","))
+}
+
+fn on_rail(mut s: State, move m: RailMsg, mut c: app.base.Core) {
+    let now = c.rail.clone()
+    match move m {
+        .Drop { on, text } => {
+            let .Some(d) = view.Dropped.of(text) else { return }
+            let what: model.Rail.Spot = if d.name.starts_with("folder:") { .Folder(d.number()) } else { .Server(model.Id<model.Server> { n: d.number() }) }
+            if what == on { return }
+            let into: Option<i64> = if on is .Server(id) && now.folder_of(id) is .Some(f) { .Some(f.id) } else { .None }
+            match (d.at, what, on) {
+                (.Into, .Server(id), .Folder(f)) => arrange(mut s, mut c, now.moved(what, .Some(f), .None))
+                (.Into, .Server(id), .Server(other)) if into is .None => {
+                    arrange(mut s, mut c, now.grouped("", [other, id]))
+                    if c.rail.folder_of(other) is .Some(f) { close(mut c, f.id, false) }
+                }
+                (.Before, _, _) => arrange(mut s, mut c, now.moved(what, into, .Some(on)))
+                _ => {
+                    // The first place in an open folder is right below its tile.
+                    if on is .Folder(f) && what is .Server(_) && !closed(c).contains(f) && now.folder(f) is .Some(x) { return arrange(mut s, mut c, now.moved(what, .Some(f), .Some(.Server(x.servers[0])))) }
+                    let next: Option<model.Rail.Spot> = .None
+                    let row = now.beside(on)
+                    for i in 0..row.len() { if row[i] == on && i + 1 < row.len() { next = .Some(row[i + 1]) } }
+                    arrange(mut s, mut c, now.moved(what, into, next))
+                }
+            }
+        }
+        .Nudge { of, text } => step(mut s, of, text == UP, mut c)
+        .Step { of, up } => step(mut s, of, up, mut c)
+        .Fold(id) => close(mut c, id, !closed(c).contains(id))
+        .Into { server, folder } => {
+            arrange(mut s, mut c, now.moved(.Server(server), .Some(folder), .None))
+            c.focus(tile_name(.Server(server)))
+        }
+        .Out(server) => {
+            arrange(mut s, mut c, now.taken_out(server))
+            c.focus(tile_name(.Server(server)))
+        }
+        .Tick(server) => { if s.ticked.contains(server) { s.ticked.retain { x => x != server } } else { s.ticked.push(server) } }
+        .Colour { folder, colour } => { if now.folder(folder) is .Some(f) { arrange(mut s, mut c, now.relabelled(folder, f.name, colour)) } }
+        .Ungroup(folder) => arrange(mut s, mut c, now.ungrouped(folder))
+        .Leave(server) => {
+            c.open_server(server)
+            s.form = .Leave
+        }
+    }
+}
+
+fn step(mut s: State, of: model.Rail.Spot, up: bool, mut c: app.base.Core) {
+    let next = c.rail.stepped(of, up)
+    if next == c.rail { return }
+    arrange(mut s, mut c, next)
+    c.focus(tile_name(of))
+    let row = c.rail.beside(of)
+    for i in 0..row.len() { if row[i] == of { c.announce(lang.rooms.place(c.language, spot_label(c, of), i + 1, row.len())) } }
+}
+
+/// The new order shows at once. The old one comes back if it cannot be saved.
+fn arrange(mut s: State, mut c: app.base.Core, next: model.Rail) {
+    if next == c.rail { return }
+    if s.rail_was is .None { s.rail_was = .Some(c.rail.clone()) }
+    c.put_rail(next)
+    s.rail_sent += 1
+    c.ask(.Server(.Arrange { rail: next.clone() }))
+}
+
+fn arranged(mut s: State) {
+    if s.rail_sent > 0 { s.rail_sent -= 1 }
+    if s.rail_sent == 0 { s.rail_was = .None }
+}
+
+fn not_arranged(mut s: State, mut c: app.base.Core) {
+    if std.mem.replace(mut s.rail_was, .None) is .Some(old) { c.put_rail(old) }
+    s.rail_sent = 0
+    c.fault(c.t(lang.rail.NOT_SAVED))
+}
+
+/// Makes the folder of the form, or renames one.
+fn save_folder(mut s: State, mut c: app.base.Core) {
+    let name = s.name.trim().clone()
+    let fits = try model.check_line(.Name, name, model.FOLDER_NAME_MOST)
+    if !name.is_empty() && fits is .Err(r) {
+        s.wrong = .Some(r)
+        return
+    }
+    match s.form {
+        .NewFolder(first) => {
+            let servers: Vec<model.Id<model.Server>> = [first]
+            for id in c.rail.order() { if id != first && s.ticked.contains(id) { servers.push(id) } }
+            if servers.len() < 2 { return }
+            arrange(mut s, mut c, c.rail.grouped(name, servers))
+            if c.rail.folder_of(first) is .Some(f) { close(mut c, f.id, false) }
+        }
+        .RenameFolder(id) => { if c.rail.folder(id) is .Some(f) { arrange(mut s, mut c, c.rail.relabelled(id, name, f.colour)) } }
+        _ => return
+    }
+    done(mut s)
+}
+
+fn tile_name(of: model.Rail.Spot) -> str { match of { .Server(id) => "server:${id.n}", .Folder(id) => "folder:$id" } }
+
+fn folder_label(c: app.base.Core, f: model.Rail.Folder) -> str {
+    if !f.name.is_empty() { return f.name.clone() }
+    let names: Vec<str> = []
+    for id in f.servers { if c.server_at(id) is .Some(x) { names.push(x.name) } }
+    lang.rail.unnamed(c.language, names)
+}
+
+fn spot_label(c: app.base.Core, of: model.Rail.Spot) -> str {
+    match of {
+        .Server(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }
+        .Folder(id) => match c.rail.folder(id) { .Some(f) => folder_label(c, f), .None => "" }
+    }
+}
+
+pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Nav, look: "rail", label: c.t(lang.servers.SERVERS) })
+    b.el(.Col, "rail-list") { mut b =>
+        let shut = closed(c)
+        for i in c.rail.items {
+            match i {
+                .Server(id) => { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } }
+                .Folder(f) => {
+                    let open = !shut.contains(f.id)
+                    draw_folder(c, f, open, mut b)
+                    if open { for id in f.servers { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } } }
+                }
+            }
+        }
+    }
+    draw_rail_end(c, mut b)
+    b.leave()
+}
+
+/// What drags, takes drops and moves by the keyboard.
+fn enter_row(of: model.Rail.Spot, key: u64, menu: u64, mut b: view.Build<Msg>) {
+    let on: Vec<view.On> = [b.opens(.Context, menu), b.on(.Drop, Msg.Rail(.Drop { on: of.clone(), text: "" })), b.on(.Nudge, Msg.Rail(.Nudge { of: of.clone(), text: "" }))]
+    b.enter(view.Node { kind: .Row, look: "rail-row", key, more: [.Takes { kinds: "server folder", into: true }], on })
+}
+
+fn grip(of: model.Rail.Spot) -> Vec<view.More> { [.Drag { name: tile_name(of) }, .Mark { name: tile_name(of) }] }
+
+fn draw_mark(here: bool, new: bool, mut b: view.Build<Msg>) {
+    b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else if new { "rail-mark-new" } else { "rail-mark" }, flags: view.QUIET })
+}
+
+fn draw_count(badge: notice.Badge, mut b: view.Build<Msg>) {
+    if badge.count == 0 { return }
+    b.enter(view.Node { kind: .Col, look: "rail-badge", flags: view.QUIET })
+    kit.badge(mut b, badge.count.to_u64(), "")
+    b.leave()
+}
+
+fn draw_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+    let of = model.Rail.Spot.Server(x.id)
+    let here = c.server == .Some(x.id)
+    let badge = c.server_badge(.Some(x.id))
+    let key = view.mix(x.id.n.to_u64(), 21) | 1
+    enter_row(of, view.mix(x.id.n.to_u64(), 1) | 1, key, mut b)
+    draw_mark(here, !badge.is_empty(), mut b)
+    let on = b.on(.Press, Msg.Open(x.id))
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), more: grip(of), on: [on] })
+    b.run(letters(x.name))
+    draw_count(badge, mut b)
+    b.leave()
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: x.name.clone() }) { mut b => tile_menu(c, x, mut b) }
+    b.leave()
+}
+
+fn tile_menu(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+    notify_rows(c, .Server(x.id), mut b)
+    if c.can(x.id, .Invite) { kit.menu_item(mut b, "people", c.t(lang.invites.INVITE), false, Msg.Invite(.Give(x.id))) }
+    draw_moves(c, .Server(x.id), mut b)
+    let inside = c.rail.folder_of(x.id)
+    if c.servers.len() > 1 {
+        kit.menu_more(mut b, "folder", c.t(lang.rail.ADD_TO), view.mix(x.id.n.to_u64(), 22) | 1) { mut b =>
+            for i in c.rail.items { if i is .Folder(f) { kit.menu_row(mut b, kit.Item { label: folder_label(c, f), on: .Some(inside is .Some(g) && g.id == f.id), one_of: true, key: f.id.to_u64() }, Msg.Rail(.Into { server: x.id, folder: f.id })) } }
+            kit.menu_item(mut b, "plus", c.t(lang.rail.NEW), false, Msg.New(.NewFolder(x.id)))
+        }
+    }
+    if inside.is_some() { kit.menu_item(mut b, "close", c.t(lang.rail.OUT), false, Msg.Rail(.Out(x.id))) }
+    if c.can(x.id, .Leave) {
+        kit.menu_line(mut b)
+        kit.menu_item(mut b, "sign-out", c.t(lang.invites.LEAVE), true, Msg.Rail(.Leave(x.id)))
+    }
+}
+
+fn draw_moves(c: app.base.Core, of: model.Rail.Spot, mut b: view.Build<Msg>) {
+    let row = c.rail.beside(of)
+    if row.len() < 2 { return }
+    if row[0] != of { kit.menu_item(mut b, "up", c.t(lang.rooms.UP), false, Msg.Rail(.Step { of: of.clone(), up: true })) }
+    if row[row.len() - 1] != of { kit.menu_item(mut b, "down", c.t(lang.rooms.DOWN), false, Msg.Rail(.Step { of: of.clone(), up: false })) }
+}
+
+/// A closed folder says together what is new in its servers.
+fn draw_folder(c: app.base.Core, f: model.Rail.Folder, open: bool, mut b: view.Build<Msg>) {
+    let of = model.Rail.Spot.Folder(f.id)
+    let badge = notice.Badge {}
+    let here = false
+    if !open {
+        for id in f.servers {
+            let x = c.server_badge(.Some(id))
+            badge.count += x.count
+            if x.dot { badge.dot = true }
+            if c.server == .Some(id) { here = true }
+        }
+    }
+    let key = view.mix(f.id.to_u64(), 23) | 1
+    enter_row(of, view.mix(f.id.to_u64(), 24) | 1, key, mut b)
+    draw_mark(here, !badge.is_empty(), mut b)
+    let on = b.on(.Press, Msg.Rail(.Fold(f.id)))
+    let name = lang.rail.folder(c.language, folder_label(c, f))
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-tile" }, flags: if open { view.EXPANDED } else { 0 }, label: named(c, name, badge), more: grip(of), on: [on] })
+    if open {
+        b.enter(view.Node { kind: .Row, look: if f.colour == 0 { "rail-folder" } else { "tint-${f.colour}" }, flags: view.QUIET })
+        kit.icon(mut b, "folder", 24)
+        b.leave()
+    } else {
+        b.enter(view.Node { kind: .Row, look: "rail-faces", flags: view.QUIET })
+        for i in 0..std.num.min<u64>(f.servers.len(), FACES) {
+            if c.server_at(f.servers[i]) is .Some(x) {
+                b.enter(view.Node { kind: .Col, look: "rail-face", key: i + 1 })
+                b.enter(view.Node { kind: .Para, look: if f.colour == 0 { "rail-face-text" } else { "tint-${f.colour}" } })
+                b.run(kit.initial(x.name))
+                b.leave()
+                b.leave()
+            }
+        }
+        b.leave()
+    }
+    draw_count(badge, mut b)
+    b.leave()
+    b.layer(key, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>
+        kit.menu_item(mut b, "edit", c.t(lang.rail.RENAME), false, Msg.New(.RenameFolder(f.id)))
+        kit.menu_more(mut b, "eyedropper", c.t(lang.rail.COLOUR), view.mix(f.id.to_u64(), 25) | 1) { mut b =>
+            for n in 0..=model.ROLE_COLOURS { kit.menu_row(mut b, kit.Item { label: c.t(lang.roles.colour(n)), on: .Some(n == f.colour), one_of: true, key: n.to_u64() + 1 }, Msg.Rail(.Colour { folder: f.id, colour: n })) }
+        }
+        draw_moves(c, of, mut b)
+        kit.menu_line(mut b)
+        kit.menu_item(mut b, "close", c.t(lang.rail.UNGROUP), false, Msg.Rail(.Ungroup(f.id)))
+    }
+    b.leave()
+}
+
+/// The dialogs of a new folder and of its name.
+fn draw_folder_form(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
+    let making = s.form is .NewFolder(_)
+    let title = c.t(if making { lang.rail.NEW_TITLE } else { lang.rail.RENAME_TITLE })
+    kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
+        if s.form is .NewFolder(first) && c.server_at(first) is .Some(x) {
+            b.words(.Para, "field-label", lang.rail.together(c.language, x.name))
+            for id in c.rail.order() {
+                if id == first { continue }
+                if c.server_at(id) is .Some(o) { kit.check(mut b, kit.Check { label: o.name.clone(), on: s.ticked.contains(id), key: id.n.to_u64() }, Msg.Rail(.Tick(id))) }
+            }
+        }
+        form(s, c, phone, c.t(lang.rail.NAME), c.t(lang.rail.NAME_HINT), c.t(if making { lang.rail.CREATE } else { lang.SAVE }), mut b)
+    }
+}

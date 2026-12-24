@@ -192,6 +192,12 @@ pub fn rule_of(user: model.Id<model.User>, room: model.Room) -> notice.Rule need
     notice.Settings { choices: choices(user)?, usual }.rule(room, srv.live.now_ms())
 }
 
+/// Whether this person muted the whole server.
+pub fn is_muted(user: model.Id<model.User>, server: model.Id<model.Server>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    choices(user)?.any({ c => c.place == .Server(server) && c.muted_ms is .Some(until) && until > now })
+}
+
 /// Whether this person themselves asked for every message there.
 pub fn chose_all(user: model.Id<model.User>, room: model.Room) -> bool needs { sql.Db } fails { sql.Error } {
     let s = notice.Settings { choices: choices(user)? }

@@ -144,6 +144,8 @@ pub struct Core {
     /// Only for somebody who runs this instance.
     operator: Option<model.Operator.Start> = .None
     servers: Vec<model.Server> = []
+    /// The same servers as they stand on the rail, with their folders.
+    rail: model.Rail = model.Rail {}
     rooms: Vec<model.Room> = []
     /// Servers that the operators blocked. They have no channels here.
     blocked: Map<model.Id<model.Server>, model.Bar> = Map.new()
@@ -502,6 +504,7 @@ pub fn Core.forget(mut c: Core) {
     c.session = .Out
     c.people = Map.new()
     c.servers = []
+    c.rail = model.Rail {}
     c.rooms = []
     c.realms = Map.new()
     c.blocked = Map.new()
@@ -539,6 +542,7 @@ fn Core.begin(mut c: Core, move s: model.Start) {
     c.people = Map.new()
     for u in s.accounts.people { c.people.insert(u.id, u.clone()) }
     c.servers = s.servers.servers.clone()
+    c.put_rail(s.servers.rail)
     c.rooms = s.servers.rooms.clone()
     c.confirmed = s.servers.confirmed.clone()
     c.calls.running = s.calls.calls.clone()
@@ -596,6 +600,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
             c.quits = .None
             c.servers.retain { s => s.id != id }
+            c.put_rail(c.rail.clone())
             c.rooms.retain { r => r.server != .Some(id) }
             let _ = c.realms.remove(id)
             let _ = c.blocked.remove(id)
@@ -603,6 +608,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Server(.Room(r)) => c.put_room(r)
         .Server(.Confirmed(x)) => c.keep_confirmed(x)
+        // `app.servers` knows whether a change of our own is still on its way.
+        .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
             if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, r.name)) }
             c.rooms.retain { r => r.id != id }
@@ -641,7 +648,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
         }
         .Join(x) => c.apply_join(x)
         .Call(x) => c.calls.apply(x)
-        .Report(_) | .Notify(_) | .Look(_) => {}
+        .Report(_) | .Notify(_) | .Look(_) | .Plan(_) => {}
         .Contact(x) => match x {
             .Notice(n) => c.contact.notice = n.clone()
             .Reach(r) => c.contact.reach = r.clone()
@@ -742,6 +749,16 @@ fn Core.put_server(mut c: Core, server: model.Server) {
         }
     }
     c.servers.push(server.clone())
+    c.put_rail(c.rail.clone())
+}
+
+/// Arranges the servers of the person. Those that `rail` does not name come last.
+pub fn Core.put_rail(mut c: Core, rail: model.Rail) {
+    c.rail = rail.fitted([s.id for s in c.servers])
+    let row: Vec<model.Server> = []
+    for id in c.rail.order() { if c.server_at(id) is .Some(s) { row.push(move s) } }
+    c.servers = move row
+    c.rev += 1
 }
 
 fn Core.put_room(mut c: Core, room: model.Room) {

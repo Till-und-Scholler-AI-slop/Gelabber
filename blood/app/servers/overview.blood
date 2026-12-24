@@ -122,6 +122,7 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(h) = server_here(c) else { return }
     b.el(.Col, "overview") { mut b =>
         b.el(.Col, "overview-head") { mut b =>
+            b.words(.Para, "overview-greeting", lang.overview.greeting(c.language, lang.Moment.at(c.now_ms, c.zone_min).hour, c.person(c.me)))
             b.words(.Heading, "overview-name", h.name)
             if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
@@ -133,6 +134,8 @@ pub fn draw_overview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         draw_welcome(s, c, h, mut b)
         draw_steps_list(c, h, mut b)
+        draw_voices(c, h, mut b)
+        draw_plans(s, c, h, mut b)
         draw_missed(s, c, h, mut b)
     }
 }
@@ -188,6 +191,59 @@ fn draw_steps_list(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
         if x.done { b.words(.Para, "overview-note", c.t(lang.overview.DONE)) } else { kit.button(mut b, kit.Button { label: c.t(x.label), icon: "next", words: false, tone: .Bare, small: true }, x.go.clone()) }
         b.leave()
     }
+    b.leave()
+    b.leave()
+}
+
+/// People of one call that the page shows.
+const TALKING_MOST: u64 = 6
+
+/// Voice channels with people: our own call, then the fullest.
+fn talking(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for r in c.rooms { if r.server == .Some(server) && r.kind is .Voice && c.shows(r) && !c.present(r.id).is_empty() { out.push(r.clone()) } }
+    let own = c.calls.place()
+    out.sort_by { a, b => (own == .Some(b.id)).cmp(own == .Some(a.id)).then(c.present(b.id).len().cmp(c.present(a.id).len())).then(a.place.cmp(b.place)) }
+    out
+}
+
+fn draw_voices(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    if !c.rooms.any({ r => r.server == .Some(h.id) && r.kind is .Voice && c.shows(r) }) { return }
+    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.VOICES) })
+    b.words(.Heading, "overview-title", c.t(lang.overview.VOICES))
+    let rooms = talking(c, h.id)
+    if rooms.is_empty() { b.words(.Para, "field-hint", c.t(lang.overview.NOBODY)) }
+    for r in rooms { draw_voice(c, r, mut b) }
+    b.leave()
+}
+
+fn draw_voice(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    let people = c.present(r.id)
+    // Those who are live stand in front, so that nobody misses them behind the number.
+    let first = people.filter({ p => p.state.live })
+    for p in people { if !p.state.live { first.push(p.clone()) } }
+    b.enter(view.Node { kind: .Article, look: "missed", key: view.mix(r.id.n.to_u64(), 96) | 1, label: "${c.room_name(r)}, ${lang.calls.people(c.language, people.len())}" })
+    b.el(.Row, "overview-line") { mut b =>
+        kit.icon(mut b, app.base.room_icon(r), 16)
+        b.words(.Heading, "found-name", c.room_name(r))
+        b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
+        if c.calls.place() == .Some(r.id) {
+            kit.button(mut b, kit.Button { label: c.t(lang.overview.OPEN_ROOM), small: true }, Msg.Room(r.id))
+        } else {
+            let no = app.calls.gate(c, r)
+            kit.button(mut b, kit.Button { label: c.t(lang.calls.JOIN), icon: "voice-room", small: true, flags: if no.is_some() { view.DISABLED } else { 0 }, why: if no is .Some(why) { lang.refusal(c.language, why) } else { "" } }, Msg.Call(.Join(r.id)))
+        }
+    }
+    b.enter(view.Node { kind: .List, look: "overview-people", label: c.t(lang.calls.PEOPLE) })
+    for p in first.slice(0, std.num.min(TALKING_MOST, first.len())) {
+        let name = c.person(p.user)
+        b.enter(view.Node { kind: .Item, look: "overview-person", key: p.user.n.to_u64(), label: if p.state.live { "$name, Live" } else { name.clone() } })
+        kit.avatar(mut b, name, p.user.n, 24)
+        b.words(.Para, "missed-who", name)
+        if p.state.live { b.words(.Para, "sitter-live", "Live") }
+        b.leave()
+    }
+    if first.len() > TALKING_MOST { b.words(.Para, "field-hint", "+${first.len() - TALKING_MOST}") }
     b.leave()
     b.leave()
 }

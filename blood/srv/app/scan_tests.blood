@@ -155,6 +155,7 @@ test "no command reads a whole table" {
             .Join(.Decided { server, before: .Some(model.Id<model.Join> { n: 400 }) })
             .Server(.Change { server, changes: [.Rules("Be kind")] })
             .Server(.AskRulesAgain { server })
+            .Server(.Arrange { rail: model.Rail {} })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Send { key: "m", room, text: "x" })
             .Message(.Edit { id, text: "y" })

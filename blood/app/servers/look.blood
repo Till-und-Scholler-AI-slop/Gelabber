@@ -15,6 +15,10 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "rail-badge", is: kit.Style { pin: .BottomEnd } }
     kit.Look { name: "rail-tile", is: TILE }
     kit.Look { name: "rail-here", is: kit.Style { bg: .Selected, hover: kit.Paint {}, ..TILE } }
+    kit.Look { name: "rail-folder", is: kit.Style { ink: .Muted } }
+    kit.Look { name: "rail-faces", is: kit.Style { row: true, wrap: true, w: .Px(36), gap: 4, justify: .Center } }
+    kit.Look { name: "rail-face", is: kit.Style { w: .Px(16), h: .Px(16), radius: .Sm, bg: .Pressed, align: .Center, justify: .Center } }
+    kit.Look { name: "rail-face-text", is: kit.Style { text: .Small, ink: .Text } }
     kit.Look { name: "rail-add", is: kit.Style { bg: .None, line: .Outline, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, ..TILE } }
     kit.Look { name: "head", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "head-title", is: kit.Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
@@ -54,6 +58,18 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "overview-step", is: kit.Style { row: true, w: .Fill, h: .Px(40), gap: 12, align: .Center, text: .Body, ink: .Text } }
     kit.Look { name: "overview-done", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
     kit.Look { name: "overview-note", is: kit.Style { text: .Small, ink: .Muted } }
+    kit.Look { name: "overview-greeting", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
+    kit.Look { name: "overview-people", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 16, align: .Center } }
+    kit.Look { name: "overview-person", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "plan-time", is: kit.Style { w: .Fill, text: .Label, ink: .Text } }
+    kit.Look { name: "plan-faces", is: kit.Style { row: true, gap: 4 } }
+    kit.Look { name: "plan-go", is: kit.Style { row: true } }
+    kit.Look { name: "plan-times", is: kit.Style { row: true, w: .Fill, gap: 12 } }
+    kit.Look { name: "plan-half", is: kit.Style { w: .Fill } }
+    kit.Look { name: "template-rooms", is: kit.Style { w: .Fill, gap: 2 } }
+    kit.Look { name: "template-group", is: kit.Style { row: true, w: .Fill, h: .Px(32), gap: 8, align: .Center, text: .Label, strong: true, ink: .Muted } }
+    kit.Look { name: "template-room", is: kit.Style { row: true, w: .Fill, h: .Px(32), gap: 8, align: .Center, text: .Body, ink: .Text } }
+    kit.Look { name: "template-roles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "missed", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 8, radius: .Lg, line: .Line } }
     kit.Look { name: "missed-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "missed-who", is: kit.Style { text: .Body, strong: true, ink: .Text } }

@@ -1,0 +1,134 @@
+/// The person's servers at the edge of the window: their order, their folders and the menu of each.
+namespace app.play
+
+/// The tiles from top to bottom, a folder with its state in front.
+priv fn tiles(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    tiles_in(p.app.screen.root, false, mut out)
+    out
+}
+
+priv fn tiles_in(n: view.Node, inside: bool, mut out: Vec<str>) {
+    if inside && n.kind == .Button {
+        out.push(n.label.clone())
+        return
+    }
+    if n.kind != .Menu { for k in n.kids { tiles_in(k, inside || n.look == "rail-list", mut out) } }
+}
+
+priv fn four() -> Play {
+    let s = sample()
+    s.street()
+    Play.start(move s.fake, begin_wide())
+}
+priv fn server(p: Play, name: str) -> i64 {
+    for x in p.app.s.core.servers { if x.name == name { return x.id.n } }
+    0
+}
+
+test "SRV-035 APP-060 servers are put in order by dragging, with the keyboard and from the menu, also on other devices" {
+    let p = four()
+    assert tiles(p) == ["Sofa", "Chor", "Garten", "Werkstatt"]
+    p.at(p.control("Sofa"), .Drop, "server:${server(p, "Werkstatt")} before")
+    assert tiles(p) == ["Werkstatt", "Sofa", "Chor", "Garten"]
+    p.at(p.control("Garten"), .Drop, "server:${server(p, "Werkstatt")} after")
+    assert tiles(p) == ["Sofa", "Chor", "Garten", "Werkstatt"]
+    p.at(p.control("Garten"), .Nudge, "-1")
+    assert tiles(p) == ["Sofa", "Garten", "Chor", "Werkstatt"]
+    p.menu_on("Garten")
+    p.press("Nach unten")
+    assert tiles(p) == ["Sofa", "Chor", "Garten", "Werkstatt"]
+    // The first has nothing above it.
+    p.menu_on("Sofa")
+    assert !p.has("Nach oben") && p.has("Nach unten")
+    p.press("Nach unten")
+    assert p.fake.rail.order() == [x.id for x in p.app.s.core.servers] && tiles(p)[0] == "Chor"
+    // On another device.
+    let turned = p.fake.rail.stepped(.Server(model.Id<model.Server> { n: server(p, "Werkstatt") }), true)
+    p.fake.tell(.Server(.Arranged(turned)))
+    p.settle()
+    assert tiles(p) == ["Chor", "Sofa", "Werkstatt", "Garten"]
+}
+
+test "SRV-035 an order that cannot be saved goes back to the one before and says so" {
+    let p = four()
+    p.fake.refuse = .Some(.Broken)
+    p.at(p.control("Sofa"), .Drop, "server:${server(p, "Werkstatt")} before")
+    assert tiles(p) == ["Sofa", "Chor", "Garten", "Werkstatt"]
+    assert p.says("Die Reihenfolge wurde nicht gespeichert.")
+}
+
+test "SRV-036 APP-061 one server dropped onto another makes a folder, which takes more, gets a name and a colour, and is ungrouped" {
+    let p = four()
+    p.at(p.control("Chor"), .Drop, "server:${server(p, "Garten")} into")
+    assert tiles(p) == ["Sofa", "Ordner Chor und Garten", "Chor", "Garten", "Werkstatt"]
+    p.menu_on("Werkstatt")
+    p.press("Zu Ordner hinzufügen")
+    p.press("Chor und Garten")
+    assert tiles(p) == ["Sofa", "Ordner Chor, Garten und Werkstatt", "Chor", "Garten", "Werkstatt"]
+    p.menu_on("Ordner Chor, Garten und Werkstatt")
+    p.press("Umbenennen …")
+    p.type_into("Name (optional)", "Verein")
+    p.press("Speichern")
+    p.menu_on("Ordner Verein")
+    p.press("Farbe")
+    p.press("Grün")
+    assert p.fake.rail.items[1] is .Folder(f) && f.name == "Verein" && f.colour != 0 && f.servers.len() == 3
+    p.menu_on("Chor")
+    p.press("Aus Ordner entfernen")
+    assert tiles(p) == ["Sofa", "Ordner Verein", "Garten", "Werkstatt", "Chor"]
+    p.menu_on("Ordner Verein")
+    p.press("Ordner auflösen")
+    assert tiles(p) == ["Sofa", "Garten", "Werkstatt", "Chor"]
+}
+
+test "SRV-036 the menu of a server makes a folder with others that are picked there" {
+    let p = four()
+    p.menu_on("Sofa")
+    p.press("Zu Ordner hinzufügen")
+    p.press("Neuer Ordner …")
+    assert p.says("Zusammen mit Sofa")
+    let long = ""
+    for _ in 0..40 { long.push("x") }
+    p.type_into("Name (optional)", long)
+    p.press("Garten")
+    p.press("Ordner erstellen")
+    assert p.fake.rail.items.is_empty()
+    p.type_into("Name (optional)", "")
+    p.press("Ordner erstellen")
+    assert tiles(p) == ["Ordner Sofa und Garten", "Sofa", "Garten", "Chor", "Werkstatt"]
+}
+
+test "SRV-037 APP-062 a closed folder shows its servers small and what is new in all of them, and stays closed on this device" {
+    let s = sample()
+    s.street()
+    let mira = s.mira
+    let general = s.general
+    let rafi = s.rafi
+    let p = Play.start(move s.fake, begin_wide())
+    p.at(p.control("Sofa"), .Drop, "server:${server(p, "Garten")} into")
+    p.at(p.control("Chor"), .Press, "")
+    p.press("Ordner Sofa und Garten")
+    assert tiles(p) == ["Ordner Sofa und Garten", "Chor", "Werkstatt"]
+    let _ = p.fake.write_to(mira, general, "Hallo", mentions(rafi))
+    p.settle()
+    let now = tiles(p)[0].clone()
+    assert now == "Ordner Sofa und Garten, 1 ungelesene Benachrichtigung"
+    assert p.app.s.core.kept("closed.${rafi.n}") == .Some("1")
+    p.press(now)
+    assert tiles(p).len() == 5
+}
+
+test "APP-059 the menu of a server on the rail reads, mutes, invites, moves and leaves" {
+    let p = four()
+    p.menu_on("Chor")
+    for x in ["Als gelesen markieren", "Leute einladen", "Nach oben", "Nach unten", "Zu Ordner hinzufügen", "Server verlassen"] { assert p.has(x) }
+    p.press("Server verlassen")
+    // It asks first, over the server that it is about.
+    assert p.app.s.core.server == .Some(model.Id<model.Server> { n: server(p, "Chor") })
+    p.press("Server verlassen")
+    assert !tiles(p).contains("Chor")
+    // The owner stays.
+    p.menu_on("Sofa")
+    assert !p.has("Server verlassen")
+}

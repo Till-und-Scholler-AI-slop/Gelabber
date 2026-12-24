@@ -48,6 +48,12 @@ pub fn Moment.day_name(m: Moment, l: model.Language, today: Moment) -> str {
     }
 }
 
+/// A day that lies ahead.
+pub fn Moment.coming(m: Moment, l: model.Language, today: Moment) -> str {
+    if m.day_number == today.day_number + 1 { return match l { .German => "Morgen", .English => "Tomorrow" } }
+    m.day_name(l, today)
+}
+
 /// The day with its year, for a sentence that is read on another day.
 pub fn Moment.date(m: Moment, l: model.Language) -> str {
     let mo = (m.month - 1).to_u64()

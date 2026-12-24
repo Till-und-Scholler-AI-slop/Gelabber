@@ -1,0 +1,59 @@
+namespace srv.push
+
+priv fn tells(mut s: srv.live.Stage, to: srv.live.Actor, p: model.Plan, news: model.Plan.News) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    s.world.act<()>(.None) { mut w => w.tell(.User(to.user), .Plan(.Told { plan: p.clone(), news, at_ms: srv.live.now_ms() })) }?
+    out(mut s)?
+}
+
+priv fn wish(s: srv.live.Stage, n: i64) -> model.Event { .Join(.New(model.Join { id: model.Id<model.Join> { n }, server: s.server, person: model.User { id: model.Id<model.User> { n: 900 + n }, name: "Kim$n", username: "kim$n" }, text: "", made_ms: 0 })) }
+
+priv fn wants(mut s: srv.live.Stage, n: i64) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let e = wish(s, n)
+    let server = s.server
+    s.world.act<()>(.None) { mut w => w.tell(.Holders { server, any: model.Flags.of([.ModerateMembers]) }, e.clone()) }?
+    out(mut s)?
+}
+
+test "SRV-204 whoever is going gets a push when the event begins, with the way into the channel and without the title when contents are hidden" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let p = model.Plan { id: model.Id<model.Plan> { n: 5 }, server: s.server, room: s.voice, maker: .None, text: model.Plan.Text { title: "Chess", start_ms: srv.live.now_ms() } }
+        let got = tells(mut s, rafi, p, .Begins)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, path, tag, .. } && title == "“Chess” starts now" && path == "/s/${s.server.n}/c/${s.voice.n}" && tag == "plan.5"
+        assert says(tells(mut s, rafi, p, .Moved)?[0])? is .Show { path, .. } && path == "/s/${s.server.n}/overview"
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
+        assert says(tells(mut s, rafi, p, .Begins)?[0])? is .Show { title, body, .. } && !title.contains("Chess") && body.is_empty()
+        let place = model.Notify.Place.Server(s.server)
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), muted_ms: .Some(srv.live.now_ms() + 60_000) }))? }?
+        assert tells(mut s, rafi, p, .Begins)?.is_empty()
+        pass(60)
+        assert tells(mut s, rafi, p, .Begins)?.len() == 1
+        looks(mut s, rafi, true, .None)
+        assert tells(mut s, rafi, p, .Begins)?.is_empty()
+    }
+}
+
+test "SRV-164 a request to join is pushed to those who may answer it, later ones together after five minutes" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, till, device("push.example.org/1"))?
+        follows(mut s, rafi, device("push.example.org/2"))?
+        // Till owns the server, Rafi may not answer.
+        let got = wants(mut s, 1)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, body, path, .. } && title == "Kim1 would like to join" && body == "Home" && path == "/s/${s.server.n}/settings/requests"
+        pass(60)
+        assert wants(mut s, 2)?.is_empty() && wants(mut s, 3)?.is_empty()
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.is_empty()
+        pass(240)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        let later = out(mut s)?
+        assert later.len() == 1 && says(later[0])? is .Show { title, .. } && title == "2 new requests to join"
+        pass(300)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.is_empty() && wants(mut s, 4)?.len() == 1
+    }
+}
