@@ -1,7 +1,7 @@
 namespace app.play
 
 /// Rafi looks at the channel "pläne" on a wide screen.
-fn at_plans() -> (Play, Sample) {
+fn in_plans() -> (Play, Sample) {
     let s = sample()
     let fake = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))
     let p = Play.start(move fake, begin_wide())
@@ -31,7 +31,7 @@ fn write_poll(mut p: Play, question: str, options: Vec<str>) {
 }
 
 test "MSG-113 a poll needs a question and two different answers, and starts from the field for messages" {
-    let (p, s) = at_plans()
+    let (p, s) = in_plans()
     way(mut p, "Umfrage starten")
     p.press("Starten")
     assert p.hint("Frage") == "Stell eine Frage."
@@ -57,7 +57,7 @@ test "MSG-113 a poll needs a question and two different answers, and starts from
 }
 
 test "MSG-114 MSG-115 a vote counts at once, can be changed and taken back, and the winner is marked at the end" {
-    let (p, s) = at_plans()
+    let (p, s) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
     p.press("Starten")
     let id = p.fake.messages[p.fake.messages.len() - 1].id
@@ -79,7 +79,7 @@ test "MSG-114 MSG-115 a vote counts at once, can be changed and taken back, and 
 }
 
 test "MSG-114 a vote that the server refuses is taken back and says why" {
-    let (p, _) = at_plans()
+    let (p, _) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
     p.press("Starten")
     p.fake.refuse = .Some(.Denied(.PollEnded))
@@ -89,7 +89,7 @@ test "MSG-114 a vote that the server refuses is taken back and says why" {
 }
 
 test "MSG-115 the time a poll has left goes on without anything else happening" {
-    let (p, _) = at_plans()
+    let (p, _) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
     p.press("Dauer: 1 Tag")
     p.press("1 Stunde")
@@ -100,7 +100,7 @@ test "MSG-115 the time a poll has left goes on without anything else happening" 
 }
 
 test "MSG-116 the votes of an answer open the list of those who gave them" {
-    let (p, s) = at_plans()
+    let (p, s) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
     p.press("Starten")
     let id = p.fake.messages[p.fake.messages.len() - 1].id
@@ -113,7 +113,7 @@ test "MSG-116 the votes of an answer open the list of those who gave them" {
 }
 
 test "MSG-117 whoever started a poll ends it, after a question" {
-    let (p, _) = at_plans()
+    let (p, _) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
     p.press("Starten")
     p.press("Umfrage beenden")
@@ -192,7 +192,7 @@ test "MSG-124 a due reminder says so on every screen and stays counted until it 
 }
 
 test "MSG-125 a message with its answer is planned, leaves the field, and the server sends it" {
-    let (p, s) = at_plans()
+    let (p, s) = in_plans()
     p.press("Mehr zur Nachricht")
     p.press_disabled("Senden planen …")
     p.press_away()
@@ -209,7 +209,7 @@ test "MSG-125 a message with its answer is planned, leaves the field, and the se
 }
 
 test "MSG-126 the list of planned messages changes, sends and deletes them" {
-    let (p, _) = at_plans()
+    let (p, _) = in_plans()
     for text in ["Eins", "Zwei", "Drei"] {
         p.type_into("Nachricht an #pläne", text.clone())
         way(mut p, "Senden planen …")
@@ -235,7 +235,7 @@ test "MSG-126 the list of planned messages changes, sends and deletes them" {
 }
 
 test "MSG-127 a planned message that did not go out stays in the list and says why" {
-    let (p, _) = at_plans()
+    let (p, _) = in_plans()
     p.type_into("Nachricht an #pläne", "Eins")
     way(mut p, "Senden planen …")
     p.press("Planen")

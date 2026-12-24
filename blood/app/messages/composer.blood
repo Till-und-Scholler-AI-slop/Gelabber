@@ -65,7 +65,7 @@ fn more_button(s: State, c: app.base.Core, room: model.Room, d: Draft, mut b: vi
 fn to_plan(s: State, c: app.base.Core, room: model.Room, d: Draft) -> Option<app.later.Plan> {
     let pile = app.files.pile(s.files, room.id)
     if !ready(s, room.id) || app.files.busy(pile) { return .None }
-    let .Say(words) = plan(converted(c, d.text.source()), !pile.is_empty()) else { return .None }
+    let .Say(words) = plan(converted(c, d.text.source()), !pile.is_empty(), c.gifs) else { return .None }
     let .Ok(text) = try model.Message.clean(words, pile.len()) else { return .None }
     let files: Vec<model.Id<model.File>> = []
     for f in pile { if f.made is .Some(x) { files.push(x.id) } }
