@@ -196,11 +196,11 @@ pub fn draw_bar(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<
     face(c, t, 24, .Bg, mut b)
     if who(c) is .None { return b.words(.Heading, "bar-title", title) }
     let on = b.on(.Press, Msg.Who)
-    b.el(.Heading, "bar-heading") { mut b =>
-        b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, title), on: [on] })
-        b.run(title)
-        b.leave()
-    }
+    b.enter(view.Node { kind: .Heading, look: "bar-heading", label: title.clone() })
+    b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, title), on: [on] })
+    b.run(title)
+    b.leave()
+    b.leave()
 }
 
 /// The buttons of an open conversation: who is in it, and the menu of a group.

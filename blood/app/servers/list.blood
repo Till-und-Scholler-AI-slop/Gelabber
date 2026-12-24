@@ -184,11 +184,11 @@ pub fn draw_name(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     let key = view.mix(r.id.n.to_u64(), 76) | 1
     let name = c.room_name(r)
     let on = b.opens(.Press, key)
-    b.el(.Heading, "bar-heading") { mut b =>
-        b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, name), flags: if b.is_open(key) { view.EXPANDED } else { view.SHUT }, on: [on] })
-        b.run(name)
-        b.leave()
-    }
+    b.enter(view.Node { kind: .Heading, look: "bar-heading", label: name.clone() })
+    b.enter(view.Node { kind: .Button, look: "bar-name", label: lang.rooms.details(c.language, name), flags: if b.is_open(key) { view.EXPANDED } else { view.SHUT }, on: [on] })
+    b.run(name)
+    b.leave()
+    b.leave()
     b.layer(key, view.Node { kind: .Popover, look: "popover", label: lang.rooms.details(c.language, name) }) { mut b =>
         b.el(.Col, "topic-all") { mut b =>
             b.words(.Heading, "overview-title", name)

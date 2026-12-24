@@ -10,7 +10,7 @@ const inside = (page, name, frame) => page.evaluate(([name, frame]) => {
 }, [name, frame])
 
 everywhere(it => {
-  it('APP-058 a button at the end of the bar leads to the mention that is out of sight there', async page => {
+  it('APP-058 a button at the end of the bar leads to the mention that is out of sight there', {}, async page => {
     await scene(page, 'bar')
     const down = bar(page).locator('.edge-down'), up = bar(page).locator('.edge-up'), far = 'Verein 13, 1 ungelesene Benachrichtigung'
     await down.waitFor()
@@ -26,7 +26,7 @@ everywhere(it => {
     assert.match(await focused(page), /^Garten/)
   })
 
-  it('APP-068 a bar at the end of the channels says mentions first and then messages, and leads to them', async page => {
+  it('APP-068 a bar at the end of the channels says mentions first and then messages, and leads to them', {}, async page => {
     await scene(page, 'bar')
     const calls = page.locator('.rooms-frame .edge-down', { hasText: 'Erwähnungen' }), news = page.locator('.rooms-frame .edge-down', { hasText: 'Neue Nachrichten' })
     await calls.waitFor()
@@ -40,7 +40,7 @@ everywhere(it => {
     await calls.waitFor()
   })
 
-  it('APP-056 the words beside a tile come after 200 milliseconds, and beside the next one at once', async page => {
+  it('APP-056 the words beside a tile come after 200 milliseconds, and beside the next one at once', {}, async page => {
     await scene(page, 'bar')
     const tip = page.locator('#tip')
     await page.clock.install()
