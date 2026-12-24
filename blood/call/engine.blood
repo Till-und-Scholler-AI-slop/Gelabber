@@ -50,6 +50,8 @@ pub enum Event {
     Coded(Coded)
     /// Every `model.CALL_MEASURED_EVERY_MS` while the connection is there.
     Health(model.Call.Health)
+    /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or want to read the numbers of pictures.
+    Pictures(Vec<model.Call.Flow>)
     /// The connection broke, and the engine tries to get it back. `Joined` says that it is there.
     Broken
     /// The seat is gone, because the server started anew or the network was away for too long. The
@@ -688,6 +690,7 @@ pub fn Engine.on_time(mut e: Engine, now_us: i64) {
         if e.tiles[i].look(now_us) is .Some(h) { e.todo.push(.Send { lane: .Main, sure: true, object: h.alone() }) }
     }
     e.measure(now_us)
+    e.look_closely(now_us)
     e.keep_together(now_us)
     for slot in e.uplink.hopeless(now_us) {
         e.uplink.forget(slot)

@@ -151,6 +151,8 @@ pub enum CallTold {
     Blocked { on: bool }
     /// Every `model.CALL_MEASURED_EVERY_MS` while we are in.
     Health { health: model.Call.Health }
+    /// Every `model.CALL_PICTURES_EVERY_MS` while we are live or `numbers` is on. Our own have the seat 0.
+    Pictures { flows: Vec<model.Call.Flow> }
     Devices { devices: CallDevices }
     /// What of `CallSystem` was asked for, and the device that was opened does not do.
     Refused { bare: bool, all_echo: bool }
