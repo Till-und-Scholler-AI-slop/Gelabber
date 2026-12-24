@@ -81,6 +81,8 @@ const DO = {
   },
   Key({ slot }) { const c = coders.get(slot); if (c) c.key = true; },
   Stop({ slot }) { coders.get(slot)?.shut(); coders.delete(slot); },
+  Gauge: (fields) => tell("Gauge", fields),
+  Quiet: () => tell("Quiet"),
   Unknown: ({ wish }) => tell("Trouble", { what: "wish", why: wish }),
   Load: ({ model }) => void load(model),
   Decode: (a, data) => tile(a.seat, a.source).decode(a, data),
@@ -154,12 +156,12 @@ function pictures(source, frame) {
 const HEAR = {
   async Start({ module, join: j, host, ws, detour, synthetic: how }) {
     join = j;
-    url = `https://${host}:${join.udp}/media`;
+    url = join && `https://${host}:${join.udp}/media`;
     wsUrl = ws;
     blocked = forced = Boolean(detour);
     engine = await Engine.load(module);
     if (how) synthetic = (await import("./synthetic.js")).pretend(how, { engine, obey, pictures, tell });
-    obey(engine.open(join.ticket));
+    obey(join ? engine.open(join.ticket) : engine.alone());
     timer = setInterval(turn, TURN);
     const can = await gear();
     // A test takes a codec of its choice.
@@ -214,7 +216,7 @@ const HEAR = {
   Frame({ source, frame }) { pictures(source, frame); },
   State() { if (engine) tell("State", { ...engine.state(), links: { Main: links.Main?.link?.kind, Sound: links.Sound?.link?.kind }, seen: synthetic?.seen() }); },
   // The page wants it over at once, also when the server does not answer.
-  Close() { over = true; if (engine) obey(engine.wish({ Leave: {} })); setTimeout(finish, 1000); },
+  Close() { over = true; if (!join) return finish(); if (engine) obey(engine.wish({ Leave: {} })); setTimeout(finish, 1000); },
 };
 
 // What the page sends while the engine still loads waits for it, in order.

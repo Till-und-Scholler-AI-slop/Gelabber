@@ -129,7 +129,7 @@ export function pictures(tell, synthetic) {
       dark()
       camera = { stream, key, shows: shot(stream, { sound: 'Off', echoes: false }), air: false }
       track(stream).onended = () => { if (camera?.stream !== stream) return; call?.stopSharing('Camera'); dark(); mirror(); told('Gone') }
-      devices.enumerateDevices().then(all => tell({ Cameras: { cameras: all.filter(d => d.kind === 'videoinput').map(d => ({ id: d.deviceId, name: d.label })) } }), () => {})
+      devices.enumerateDevices().then(all => tell({ Cameras: { cameras: all.filter(d => d.kind === 'videoinput').map(d => ({ kind: 'Camera', key: d.deviceId, name: d.label, preferred: false })) } }), () => {})
     }
     if (air && !camera.air && call) {
       veil?.terminate()

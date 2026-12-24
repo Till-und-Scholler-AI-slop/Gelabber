@@ -132,7 +132,7 @@ test "a link to a file of our server is downloaded with the session, any other o
 test "news of the running call goes on arriving after the client has asked its host for something else" {
     let c = start(Kept {})
     let join = model.Call.Join { ticket: "", udp: 1, hashes: [], certificates: "" }
-    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false }))
+    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false, setup: app.base.CallSetup {} }))
     let turn = c.called
     c.perform(.Call(.Renew { join: join.clone() }))
     c.perform(.Call(.Watch { seats: [2] }))

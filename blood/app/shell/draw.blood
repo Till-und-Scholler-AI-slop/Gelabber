@@ -59,7 +59,7 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     }
 }
 
-fn call_bar(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_bar(s.core, mut b) } }
+fn call_bar(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_bar(s.calls, s.core, mut b) } }
 
 /// The line between two panes. A mouse can pull it, and the arrow keys move it.
 fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {

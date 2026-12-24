@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 15 ] || { echo "only $free GB free on this disk, tools/all.sh needs 15: tell the lead"; exit 3; }
 calls="sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
-edge="store jobs edge edge/client host/gelabber model rights mark"
+edge="store jobs edge edge/client host/gelabber model rights mark notice"
 client="lang view kit app host/net host/dbus host/outside host/system host/window host/stage tools/progress tools/shot tools/site tools/ride tools/demo tools/testkit"
 mkdir -p .out/all; rm -f .out/all/*
 python3 tools/deps.py; tools/native.sh

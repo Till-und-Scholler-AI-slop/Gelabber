@@ -1,9 +1,16 @@
 namespace app.play
 
-/// The orders for the call engine since the start, without the settings it always gets.
+/// The orders for the call engine since the start, without sounds and looks at what is plugged in.
 fn orders(p: Play) -> Vec<app.base.CallOrder> {
     let out: Vec<app.base.CallOrder> = []
-    for x in p.fake.done { if x is .Call(o) && !(o is .Look { .. }) { out.push(o.clone()) } }
+    for x in p.fake.done { if x is .Call(o) && !(o is .Chime { .. } | .Devices { .. } | .Look { .. }) { out.push(o.clone()) } }
+    out
+}
+
+/// The sounds of the program since the start.
+fn rung(p: Play) -> Vec<model.Voice.Cue> {
+    let out: Vec<model.Voice.Cue> = []
+    for x in p.fake.done { if x is .Call(.Chime { cue, .. }) { out.push(cue) } }
     out
 }
 

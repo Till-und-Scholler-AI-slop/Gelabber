@@ -6,7 +6,8 @@
 //   call.show(seat, "Camera", "Large", canvas);
 //   await call.leave();
 //
-// `join` is `model.Call.Join`. `onEvent(name, fields)` gets what media/web/bridge.blood calls
+// `join` is `model.Call.Join`. Without one there is no call, only the devices and the engine: for a test
+// of the microphone, or a sound of the program. `onEvent(name, fields)` gets what media/web/bridge.blood calls
 // `Act.Tell`, and Way, Detour, Trouble, Blank, Dark, State and Closed from the worker.
 import { Engine } from "./engine.js";
 import { Sound } from "./sound.js";
@@ -77,7 +78,10 @@ export class Call {
     const sound = (this.sound = new Sound((name, port) => this.send(name, { port }, [port]), (why) => this.lost(why)));
     try {
       const { heard } = await sound.open({ constraints, speaker });
-      if (heard) this.onEvent("Trouble", { what: "microphone", why: heard });
+      if (heard) this.onEvent("Trouble", { what: "microphone", ...heard });
+      else if (microphone) this.onEvent("Works", { what: "microphone" });
+      this.onEvent("Works", { what: "sound" });
+      sound.onBlocked = (blocked) => this.onEvent("Blocked", { blocked });
       if (this.shared.Live && this.sound === sound) sound.live(this.shared.Live);
       this.delays = setInterval(() => this.wish({ SpeakerDelay: { us: sound.delay() } }), 1000);
     } catch (e) {
@@ -256,6 +260,13 @@ export class Call {
   talk(down) { this.wish({ Talk: { down } }); }
   place(places) { this.wish({ Place: { places } }); }
   retryFilter() { this.wish("RetryFilter"); }
+  chime(cue, percent) { this.wish({ Chime: { cue, percent } }); }
+  gauge(on) { this.wish({ Gauge: { on } }); }
+  record(on) { this.wish({ Record: { on } }); }
+  replay(clean) { this.wish({ Replay: { clean } }); }
+  forgetTape() { this.wish("ForgetTape"); }
+  // Browsers start no sound before somebody pressed something on the page.
+  startSound() { return this.sound?.start(); }
 
   async leave() {
     await this.closeSound();

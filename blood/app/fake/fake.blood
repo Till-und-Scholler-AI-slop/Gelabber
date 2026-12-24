@@ -48,6 +48,8 @@ pub struct Fake {
     /// The client was there once.
     priv met: bool = false
     priv called: Option<model.Message.Calls> = .None
+    /// The devices of the machine.
+    plugged: app.base.CallDevices = app.base.CallDevices {}
     /// Who put which emoji under which message, in the order in which they did.
     reactions: Vec<(model.Id<model.Message>, str, model.Id<model.User>)> = []
     /// How many people `@everyone` would call.
@@ -434,8 +436,8 @@ fn Fake.greet(mut f: Fake, after: Option<model.Seen>) {
         for r in f.rooms { if r.server == .Some(f.servers[i].id) { rooms.push(r.clone()) } }
         for m in f.members[i].members { if m.user != me { people.push(f.user(m.user)) } }
     }
-    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone()
-        calls: model.Call.Start { calls: f.calls.clone() }
+    f.push(.Welcome { session: SESSION.clone(), seq: f.seq, release: f.release.clone(), start: model.Start { look: f.look.clone(),
+        calls: model.Call.Start { calls: f.calls.clone() },
         public: PUBLIC.clone()
         accounts: model.Account.Start { me, people: move people }, servers: model.Server.Start { servers: move mine, rooms: move rooms, boards: move boards, members: move members }, notify: f.notify_start(me)
         contact: f.contact.clone(), operator: f.operator.clone()

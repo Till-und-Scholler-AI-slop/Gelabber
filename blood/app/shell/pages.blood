@@ -48,11 +48,11 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
     notices(s, mut b)
     if room.kind is .Voice {
         b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_page(s.calls, c, room, mut b) }
-        return
-    }
-    b.el(.Col, "talk-frame") { mut b =>
-        b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
-        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
+    } else {
+        b.el(.Col, "talk-frame") { mut b =>
+            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, c, mut b) }
+            b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(c, mut b) }
+        }
     }
 }
 
@@ -72,8 +72,8 @@ fn official(s: State, mut b: view.Build<Msg>) {
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
-    if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) }
+    if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
 }
 

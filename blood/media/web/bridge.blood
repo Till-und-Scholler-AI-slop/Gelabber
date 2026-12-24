@@ -16,6 +16,10 @@ pub enum Act {
     Load { model: call.Model }
     Blank { seat: u16, source: media.wire.Source }
     Tell { event: call.Event }
+    /// The levels in dB, and what the test does right now.
+    Gauge { gauge: call.Gauge, records: bool, taped_ms: u64, plays: bool }
+    /// The last sound of the program is over.
+    Quiet
     /// The last wish says nothing we know.
     Unknown { wish: str }
 }
@@ -26,6 +30,8 @@ pub enum Wish {
     Set { muted: bool, deafened: bool }
     Volume { user: i64, gain: f32 }
     LiveVolume { user: i64, gain: f32 }
+    /// Everybody whose voice or Live is not as loud as it comes, in place of all before.
+    Volumes { voices: Vec<Volume>, lives: Vec<Volume> }
     Tune { settings: model.Voice.Settings }
     /// The picture settings.
     Look { settings: model.Picture.Settings }
@@ -40,10 +46,23 @@ pub enum Wish {
     Show { seat: u16, source: media.wire.Source, size: media.wire.Size }
     SpeakerDelay { us: i64 }
     RetryFilter
+    /// A sound of the program, this loud in percent.
+    Chime { cue: model.Voice.Cue, percent: u32 }
+    /// Tells the levels of the microphone while it is on.
+    Gauge { on: bool }
+    /// The recording of a test of the microphone.
+    Record { on: bool }
+    Replay { clean: bool }
+    ForgetTape
     /// A new ticket, after `NeedsTicket`.
     Renew { ticket: str }
     Leave
 }
+
+@derive(std.Json)
+pub struct Volume { pub user: model.Id<model.User>, pub percent: u32 }
+
+priv fn gains(all: Vec<Volume>) -> Vec<(i64, f32)> { [(v.user.n, v.percent.to_f32() / 100.0) for v in all] }
 
 /// Where somebody is on the screen, from -1 at the left to 1.
 @derive(std.Json)
@@ -66,13 +85,19 @@ pub struct State {
     pub hearing: Vec<Hearing>
 }
 
-pub linear struct Bridge { priv engine: call.Engine, priv out: std.bytes.Bytes }
+pub linear struct Bridge { priv engine: call.Engine, priv out: std.bytes.Bytes, priv gauges: bool = false, priv gauged: i64 = 0, priv busy: bool = false }
+
+/// So often the levels are told.
+priv const GAUGE_US: i64 = 80_000
 
 pub fn Bridge.open(ticket: str, now_us: i64) -> Bridge needs { opus.Native } fails { opus.Error } {
     let b = Bridge { engine: call.Engine.open(ticket, now_us)?, out: std.bytes.Bytes.new() }
     b.collect()
     b
 }
+
+/// For a page without a call: a test of the microphone, or a sound of the program.
+pub fn Bridge.alone(now_us: i64) -> Bridge needs { opus.Native } fails { opus.Error } { Bridge { engine: call.Engine.alone(now_us)?, out: std.bytes.Bytes.new() } }
 
 pub fn Bridge.close(move b: Bridge) needs { opus.Native } {
     let Bridge { engine, .. } = move b
@@ -166,6 +191,12 @@ pub fn Bridge.broke(mut b: Bridge, seat: u16, source: media.wire.Source, now_us:
 }
 
 pub fn Bridge.on_time(mut b: Bridge, now_us: i64) {
+    if b.busy && !b.engine.chimes() { b.put(.Quiet, []) }
+    b.busy = b.engine.chimes()
+    if b.gauges && now_us >= b.gauged + GAUGE_US {
+        b.gauged = now_us
+        b.put(.Gauge { gauge: b.engine.gauge(), records: b.engine.records(), taped_ms: b.engine.recorded_ms(), plays: b.busy }, [])
+    }
     if now_us < b.engine.next_deadline() { return }
     b.engine.on_time(now_us)
     b.collect()
@@ -187,6 +218,7 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         .Set { muted, deafened } => b.engine.set(muted, deafened)
         .Volume { user, gain } => b.engine.volume(model.Id<model.User> { n: user }, gain)
         .LiveVolume { user, gain } => b.engine.live_volume(model.Id<model.User> { n: user }, gain)
+        .Volumes { voices, lives } => b.engine.volumes(gains(voices), gains(lives))
         .Tune { settings } => b.engine.tune(settings)
         .Look { settings } => b.engine.look(settings)
         .Gear { gear } => b.engine.gear(move gear)
@@ -202,6 +234,11 @@ pub fn Bridge.wish(mut b: Bridge, json: str, now_us: i64) needs { opus.Native } 
         .SpeakerDelay { us } => b.engine.speaker_delay(us)
         .Renew { ticket } => b.engine.renew(ticket, now_us)
         .RetryFilter => b.engine.retry_filter()
+        .Chime { cue, percent } => b.engine.chime(call.cue_at(cue, percent))
+        .Gauge { on } => b.gauges = on
+        .Record { on } => b.engine.record(on)
+        .Replay { clean } => b.engine.replay(clean)
+        .ForgetTape => b.engine.forget_tape()
         .Leave => b.engine.leave()
     }
     b.collect()

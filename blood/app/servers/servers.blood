@@ -42,12 +42,14 @@ pub enum Msg {
     Report(model.Id<model.Server>)
     Leave
     Invite(InviteMsg)
+    /// Something with the call of a channel in the list. `app.shell` hands it on.
+    Call(app.calls.Msg)
     /// What tells the person of new things in a place.
     Notify(model.Notify.Place, app.notify.Act)
 }
 
 impl view.Typed for Msg {
-    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), other => other } }
+    fn with_text(move m: Msg, text: str) -> Msg { match move m { .Name { .. } => .Name { text: text.clone() }, .Invite(x) => .Invite(x.with_text(text)), .Call(x) => .Call(x.with_text(text)), other => other } }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -87,6 +89,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.ask(.Server(.Leave { server }))
         } }
         .Invite(x) => on_invite(mut s, move x, mut c)
+        .Call(_) => {}
         .Notify(place, a) => {
             app.notify.act(a, place, mut c)
         }

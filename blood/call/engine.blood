@@ -44,6 +44,8 @@ pub enum Event {
     Rights(model.Call.Rights)
     /// Another noise filter runs than before, or the one that was chosen cannot.
     Cleaning(Cleaning)
+    /// The microphone is open and gives no sound at all, so that nobody hears this person.
+    Unheard { on: bool }
     /// The own pictures are coded in another way than before.
     Coded(Coded)
     /// The connection broke, and the engine tries to get it back. `Joined` says that it is there.
@@ -136,6 +138,7 @@ pub linear struct Engine {
     /// Sounds of the program itself that wait to be played.
     priv chime: Vec<f32>
     priv chimed: u64
+    priv tape: Tape
     priv mixer: dsp.Mixer
     priv out_delay: i64
     priv tiles: Vec<Tile>
@@ -162,7 +165,7 @@ pub fn Engine.open(ticket: str, now_us: i64) -> Engine needs { opus.Native } fai
     Engine {
         ticket: ticket.clone(), main: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }, sound: Path { link: .Opening(now_us), ordered: media.wire.InOrder.new() }
         seat: 0, rights: model.Call.Rights { hear: false, speak: false, camera: false, live: false }, ended: false, away_since: .None, asked: false, ask_at: 0, renewed: false, paused_until: 0, interrupted: false, people: [], mic: move mic
-        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, mixer: dsp.Mixer.new()
+        live_sound: move live_sound, cleaning: Cleaning {}, muted: false, deafened: false, repeats: false, ears: Vec.new_linear<Ear>(), gains: Map.new(), live_gains: Map.new(), settings: model.Voice.Settings {}, ducker: dsp.Ducker.new(), places: Map.new(), chime: [], chimed: 0, tape: Tape {}, mixer: dsp.Mixer.new()
         out_delay: 0, tiles: [], camera: .None, live: .None, layers: layers(), look: model.Picture.Settings {}, gear: Gear {}, failed: [], coded: Coded {}, uplink: Uplink.new(), next_tick: now_us + TICK, stood_until: 0
         todo: [.Connect { lane: .Main }, .Connect { lane: .Sound }]
     }
@@ -245,8 +248,12 @@ pub fn Engine.coded(e: Engine) -> Coded { e.coded }
 /// The key of push-to-talk went down or up. It counts only while `Settings.by_key` is on.
 pub fn Engine.talk(mut e: Engine, down: bool, now_us: i64) { e.mic.talk(down, now_us) }
 
-/// Most bits per second that the channel allows a microphone.
-pub fn Engine.voice_most(mut e: Engine, bits: u32) { e.mic.most = std.num.clamp(bits, 16_000, 510_000).to_i32() }
+/// What the channel allows a microphone, and whether it may be open without a key.
+fn Engine.follow(mut e: Engine, r: model.Call.Rights) {
+    e.mic.most = std.num.clamp(r.voice_most, 16_000, 510_000).to_i32()
+    e.mic.key_only = !r.open_mic
+    e.mic.tune(e.settings)
+}
 
 /// The host fetched a model it was asked for with `Do.Load`, or could not.
 pub fn Engine.loaded(mut e: Engine, model: Model, move bytes: Option<Vec<u8>>, now_us: i64) {
@@ -281,6 +288,14 @@ pub fn Engine.volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.g
 /// The same for the sound of a person's Lives.
 pub fn Engine.live_volume(mut e: Engine, user: model.Id<model.User>, gain: f32) { e.live_gains.insert(user.n, std.num.clamp(gain, 0.0, 4.0)) }
 
+/// Everything that was set for single people, in place of what was set before.
+pub fn Engine.volumes(mut e: Engine, voices: Vec<(i64, f32)>, lives: Vec<(i64, f32)>) {
+    e.gains.clear()
+    e.live_gains.clear()
+    for v in voices { e.volume(model.Id<model.User> { n: v.0 }, v.1) }
+    for v in lives { e.live_volume(model.Id<model.User> { n: v.0 }, v.1) }
+}
+
 /// Where the people are on the screen, from -1 at the left to 1. Whoever is missing is in the middle.
 pub fn Engine.place(mut e: Engine, places: Vec<(u16, f32)>) {
     e.places.clear()
@@ -293,6 +308,12 @@ pub fn Engine.chime(mut e: Engine, move pcm: Vec<f32>) {
     e.chime = move pcm
     e.chimed = 0
 }
+
+/// Whether `play` still has to be called for a sound of the program.
+pub fn Engine.chimes(e: Engine) -> bool { e.chimed < e.chime.len() }
+
+/// What the microphone gave in the last 10 ms, before and after everything that works on it.
+pub fn Engine.gauge(e: Engine) -> Gauge { e.mic.gauge }
 
 /// How long the system takes from `play` until it sounds.
 pub fn Engine.speaker_delay(mut e: Engine, us: i64) { e.out_delay = std.num.clamp(us, 0, 500 * MS) }
@@ -505,7 +526,10 @@ pub fn Engine.receive(mut e: Engine, lane: media.wire.Lane, move object: std.byt
 
 fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.Native } {
     match m {
-        .Welcome { seat, rights, people } => e.welcome(seat, rights, people)
+        .Welcome { seat, rights, people } => {
+            e.follow(rights)
+            e.welcome(seat, rights, people)
+        }
         .Person(p) => e.meets(p)
         .Gone { seat } => e.misses(seat)
         .Speaks { seat, on } => {
@@ -514,6 +538,7 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
         }
         .Rights(r) => {
             e.rights = r
+            e.follow(r)
             // The server has ended what is not allowed any more.
             if !r.camera { e.camera = .None }
             if !r.live { e.live = .None }
@@ -526,7 +551,10 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
             } else if e.live is .Some(s) { e.live = .Some(Sharing { small, large, ..s }) }
             e.arrange()
         }
-        .Repeat { on } => e.repeats = on
+        .Repeat { on } => {
+            e.repeats = on
+            e.mic.narrow = on
+        }
         .Here => ()
         .Bye { why } => if (e.seat != 0 || e.away_since.is_some()) && why is .Ticket | .Lost | .Closing { e.loses_seat(now_us) } else { e.finish(why) }
     }

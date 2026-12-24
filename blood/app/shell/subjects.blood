@@ -87,6 +87,7 @@ impl view.Typed for Msg {
             .Parts(x) => .Parts(view.Typed.with_text(move x, text))
             .Desktop(x) => .Desktop(view.Typed.with_text(move x, text))
             .Settings(x) => .Settings(view.Typed.with_text(move x, text))
+            .Calls(x) => .Calls(view.Typed.with_text(move x, text))
             .Contact(x) => .Contact(view.Typed.with_text(move x, text))
             .Operator(x) => .Operator(view.Typed.with_text(move x, text))
             .Find { .. } => .Find { text: text.clone() }
@@ -103,6 +104,7 @@ pub fn update(mut s: State, move m: Msg) {
     s.core.guard = !(draft(s) is .None)
     match move m {
         .Accounts(x) => app.accounts.update(mut s.accounts, move x, mut s.core)
+        .Servers(.Call(x)) => app.calls.update(mut s.calls, x.clone(), mut s.core)
         .Servers(x) => app.servers.update(mut s.servers, move x, mut s.core)
         .Messages(x) => app.messages.update(mut s.messages, move x, mut s.core)
         .Calls(x) => app.calls.update(mut s.calls, move x, mut s.core)
@@ -198,6 +200,7 @@ struct Found { of: By, it: app.base.Section }
 @derive(Copy, Eq, Show)
 enum By {
     Settings
+    Calls
     Notify
     Roles
     Moderation
@@ -211,6 +214,7 @@ enum By {
 fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     let out: Vec<Found> = []
     for x in app.settings.sections(s.core, of) { out.push(Found { of: .Settings, it: x.clone() }) }
+    for x in app.calls.sections(s.core, of) { out.push(Found { of: .Calls, it: x.clone() }) }
     for x in app.notify.sections(s.core, of) { out.push(Found { of: .Notify, it: x.clone() }) }
     for x in app.roles.sections(s.core, of) { out.push(Found { of: .Roles, it: x.clone() }) }
     for x in app.moderation.sections(s.core, of) { out.push(Found { of: .Moderation, it: x.clone() }) }
@@ -225,6 +229,7 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .Settings => b.part({ move x => Msg.Settings(move x) }) { mut b => app.settings.draw_section(s.settings, s.core, key, mut b) }
+        .Calls => b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_section(s.calls, s.core, mut b) }
         .Notify => b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_section(s.notify, s.core, key, mut b) }
         .Roles => b.part({ move x => Msg.Roles(move x) }) { mut b => app.roles.draw_section(s.roles, s.core, key, mut b) }
         .Moderation => b.part({ move x => Msg.Moderation(move x) }) { mut b => app.moderation.draw_section(s.moderation, s.core, key, mut b) }

@@ -2,10 +2,10 @@
 /// people without one.
 namespace app.calls
 
-fn stage(s: State, c: app.base.Core, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
+fn stage(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
     let all = shots(s.stage, c)
     if all.is_empty() {
-        if c.shape is .Phone { rows(c, people, mut b) } else { tiles(c, people, mut b) }
+        if c.shape is .Phone { rows(c, room, people, mut b) } else { tiles(c, room, people, 0, mut b) }
         hints(c, 0, mut b)
         return
     }
@@ -19,7 +19,7 @@ fn stage(s: State, c: app.base.Core, people: Vec<app.base.Present>, mut b: view.
         if all.len() > 1 || !rest.is_empty() {
             b.enter(view.Node { kind: .List, look: "stage-strip", key: 24, label: c.t(lang.calls.PEOPLE) })
             for x in all { if x != front { shot(s, c, x, true, mut b) } }
-            for p in rest { card(c, p, mut b) }
+            for p in rest { card(c, room, p, mut b) }
             b.leave()
         }
     } else {
@@ -35,9 +35,9 @@ fn stage(s: State, c: app.base.Core, people: Vec<app.base.Present>, mut b: view.
             for x in all { if !large.contains(x) { shot(s, c, x, false, mut b) } }
             b.leave()
         }
-        if phone { rows(c, rest, mut b) } else if !rest.is_empty() {
+        if phone { rows(c, room, rest, mut b) } else if !rest.is_empty() {
             b.enter(view.Node { kind: .List, look: "stage-row", key: 24, label: c.t(lang.calls.PEOPLE) })
-            for p in rest { card(c, p, mut b) }
+            for p in rest { card(c, room, p, mut b) }
             b.leave()
         }
     }
@@ -107,7 +107,7 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
     }
     b.el(.Row, "call-label") { mut b =>
         if s.stage.pinned == .Some(x) { kit.icon(mut b, "pin", 16) }
-        if x.source is .Camera { for p in c.present(c.calls.place() ?? model.Id<model.Room> { n: 0 }) { if p.user == user && !mark(p).is_empty() { kit.icon(mut b, mark(p), 16) } } }
+        if x.source is .Camera { for p in c.present(c.calls.place() ?? model.Id<model.Room> { n: 0 }) { if p.user == user { marks(c, p, 16, mut b) } } }
         b.words(.Para, "call-label-name", name)
     }
     if x.source is .Live { b.el(.Row, "shot-chip") { mut b => kit.live(mut b) } }
@@ -151,12 +151,15 @@ fn late_words(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Ms
 }
 
 /// Somebody without a picture, beside the pictures.
-fn card(c: app.base.Core, p: app.base.Present, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Item, look: if p.speaks { "stage-card-loud" } else { "stage-card" }, key: view.mix(p.user.n.to_u64(), 1) | 1, label: described(c, p) })
+fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: "stage-item", key: key_of(p), label: described(c, p) })
+    enter_person(c, p, ON_STAGE, if p.speaks { "stage-card-loud" } else { "stage-card" }, mut b)
     let name = c.person(p.user)
     kit.avatar(mut b, name, p.user.n, 40)
     b.words(.Para, "stage-card-name", name)
-    if !mark(p).is_empty() { kit.icon(mut b, mark(p), 16) }
+    marks(c, p, 16, mut b)
+    b.leave()
+    pane(c, room, p, ON_STAGE, mut b)
     if c.hides(p.user) && p.state.camera { kit.button(mut b, kit.Button { label: "${c.t(lang.pictures.SHOW_CAMERA)}: $name", icon: "eye", words: false, small: true, tone: .Bare }, Msg.Scene(.Hide { user: p.user, hide: false })) }
     b.leave()
 }

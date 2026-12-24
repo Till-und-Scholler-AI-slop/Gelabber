@@ -13,6 +13,8 @@ pub fn Engine.mic(mut e: Engine, pcm: [f32], now_us: i64) needs { opus.Native } 
     let open = !e.muted && !e.deafened && e.rights.speak && lane.is_some()
     let spoke = e.mic.loud
     let made = e.mic.take(pcm, open, media.wire.Track { seat: e.seat, slot: .Voice }, e.repeats, now_us)?
+    e.keep(pcm)
+    if e.mic.unheard(open, now_us) is .Some(on) { e.todo.push(.Tell(.Unheard { on })) }
     if e.mic.loud != spoke { e.todo.push(.Tell(.Speaks { seat: e.seat, on: e.mic.loud })) }
     if made is .Some(object) && lane is .Some(l) { e.todo.push(.Send { lane: l, sure: false, object: object.clone() }) }
 }
