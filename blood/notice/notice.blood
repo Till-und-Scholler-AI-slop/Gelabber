@@ -34,11 +34,15 @@ pub fn Settings.of(s: Settings, place: model.Notify.Place) -> model.Notify.Choic
     model.Notify.Choice { place: place.clone() }
 }
 
-/// Keeps the setting of a place, or drops one that says nothing.
+/// Keeps the setting of a place, or drops one that says nothing. They stay in the order in which the
+/// server gives them, so that every device lists them alike.
 pub fn Settings.put(mut s: Settings, choice: model.Notify.Choice) {
     s.choices.retain { c => c.place != choice.place }
     if !choice.is_empty() { s.choices.push(choice.clone()) }
+    s.choices.sort_by { a, b => number(a.place).cmp(number(b.place)) }
 }
+
+fn number(p: model.Notify.Place) -> i64 { match p { .Server(id) => id.n, .Room(id) => id.n } }
 
 pub fn Settings.usual_of(s: Settings, server: model.Id<model.Server>) -> model.Notify.Level {
     for u in s.usual { if u.server == server { return u.level } }
