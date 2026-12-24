@@ -110,6 +110,9 @@ pub struct Core {
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
+    /// The browser around the client. In a program of its own there is none.
+    web: Option<Web> = .None
+
     session: Session = .Unknown
     me: model.Id<model.User> = model.Id<model.User> { n: 0 }
     people: Map<model.Id<model.User>, model.User> = Map.new()
@@ -337,6 +340,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
             c.front = front
             c.news.push(.Front)
         }
+        .Web(w) => c.web = .Some(move w)
         .Desk(n) => {
             if n is .Is(d) {
                 // Rows that stand already show a file differently inside the program.

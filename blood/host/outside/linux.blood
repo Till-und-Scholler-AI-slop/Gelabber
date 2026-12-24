@@ -77,6 +77,7 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
         tell(asks, wake, .Tray { icon: icon.clone(), tip: tip.clone(), items: items.clone() })
         .None
     }
+    fn icon(icon: host.system.Icon) {}
     fn badge(text: str) { tell(asks, wake, .Launcher { count: std.text.parse_i64(text.replace("+", "")) ?? 0, urgent: false }) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }

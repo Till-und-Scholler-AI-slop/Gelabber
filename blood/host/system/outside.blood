@@ -41,6 +41,8 @@ pub service Outside {
     fn tray(icon: Icon, tip: str, items: Vec<app.base.TrayItem>) -> Option<bool>;
     /// A few characters on the taskbar or the dock.
     fn badge(text: str);
+    /// The icon of the running program on the dock, the taskbar and the window. Linux takes none.
+    fn icon(icon: Icon);
     fn flash();
     /// Brings the window to the front, also out of the tray.
     fn raise();

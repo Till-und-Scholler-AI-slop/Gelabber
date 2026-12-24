@@ -14,8 +14,8 @@ fn offers(c: app.base.Core) -> bool { c.browser && (c.system == "windows" || c.s
 fn system_name(system: str) -> str { if system == "windows" { "Windows" } else { "Linux" } }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
-    if !(of is .You) || c.desk is .None && !offers(c) { return [] }
-    let holds: Vec<lang.Text> = if c.desk is .None { [lang.desktop.PROGRAM] } else {
+    if !(of is .You) || c.desk is .None && c.web is .None && !offers(c) { return [] }
+    let holds: Vec<lang.Text> = if c.desk is .None { if offers(c) { [lang.desktop.PROGRAM, lang.install.TITLE] } else { [lang.install.TITLE] } } else {
         [lang.desktop.UPDATES, lang.desktop.AUTO_CHECK, lang.desktop.TO_TRAY, lang.desktop.FLASH, lang.desktop.WITH_SYSTEM, lang.desktop.HIDDEN, lang.desktop.SOFTWARE, lang.desktop.LOG, lang.desktop.VERBOSE]
     }
     [app.base.Section { key: SECTION.clone(), title: lang.desktop.APP, icon: "download", group: lang.settings.GROUP_APP, rank: 290, holds: move holds }]
@@ -23,7 +23,8 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
 
 pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(d) = c.desk else {
-        program(c, mut b)
+        if offers(c) { program(c, mut b) }
+        if c.web is .Some(w) { to_system(c, w, mut b) }
         return
     }
     versions(s, c, d, mut b)

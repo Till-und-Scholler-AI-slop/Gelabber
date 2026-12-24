@@ -178,6 +178,7 @@ pub fn hear(mut s: State) {
             app.operator.hear(mut s.operator, n, mut s.core)
         }
     }
+    app.desktop.show(mut s.desktop, mut s.core)
 }
 
 /// What the frame itself does with a piece of news.
@@ -288,6 +289,7 @@ pub fn looks() -> Vec<kit.Look> {
     for l in app.servers.looks() { out.push(l.clone()) }
     for l in app.messages.looks() { out.push(l.clone()) }
     for l in app.calls.looks() { out.push(l.clone()) }
+    for l in app.desktop.looks() { out.push(l.clone()) }
     for l in app.roles.looks() { out.push(l.clone()) }
     for l in app.moderation.looks() { out.push(l.clone()) }
     for l in app.reports.looks() { out.push(l.clone()) }

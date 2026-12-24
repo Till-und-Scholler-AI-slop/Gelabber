@@ -29,6 +29,8 @@ pub struct State {
     unfit_later: str = ""
     /// What the tray shows now.
     shown: Option<app.base.Tray> = .None
+    /// The dialog on how to install the page as an app is open.
+    tells: bool = false
 }
 
 @derive(Eq, Show)
@@ -49,6 +51,10 @@ pub enum Msg {
     Verbose
     /// In a browser: takes the server's address or a command to the clipboard.
     Copy { text: str }
+    /// Opens the browser's question whether to install the page as an app.
+    ToSystem
+    /// Opens and closes the dialog about that.
+    Tell(bool)
 }
 
 impl view.Typed for Msg { fn with_text(move m: Msg, text: str) -> Msg { m } }
@@ -102,6 +108,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .WithSystem => if c.desk is .Some(d) { c.fx.push(.Desk(.AutoStart { on: !(d.auto_start is .On) })) }
         .OpenLogs => c.fx.push(.Desk(.OpenLogs))
         .Verbose => if c.desk is .Some(d) { c.fx.push(.Desk(.VerboseLog { on: !d.log_verbose })) }
+        .ToSystem => c.fx.push(.ToSystem)
+        .Tell(on) => s.tells = on
         .Copy { text } => {
             c.fx.push(.Copy { text: move text })
             c.say(c.t(lang.COPIED))
@@ -148,7 +156,6 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         _ => {}
     }
     c.newer = match waiting(s, c) { .Some(n) => n.version.clone(), .None => "" }
-    show(mut s, mut c)
 }
 
 fn name_of(path: str) -> str {
@@ -261,10 +268,11 @@ fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
     match c.room_at(room) { .Some(r) => r.kind is .Direct | .Group, .None => false }
 }
 
-/// Tells the program what tray and taskbar show, if that changed.
-fn show(mut s: State, mut c: app.base.Core) {
+/// Tells the program what tray and taskbar show, if that changed. The shell calls it after every turn,
+/// because the language and the mark's colouring change without news.
+pub fn show(mut s: State, mut c: app.base.Core) {
     if c.desk is .None { return }
-    let t = tray(c.language, .None, .None)
+    let t = tray(c.language, c.dress.icon, .None, .None)
     if s.shown is .Some(old) && old == t { return }
     c.fx.push(.Desk(.Tray(t.clone())))
     s.shown = .Some(move t)

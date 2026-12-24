@@ -47,8 +47,9 @@ fn starting(c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "state-text", lang.next_try(c.language, seconds(c, at)))
             now_button(c, mut b)
         } else {
-            b.words(.Heading, "enter-title", lang.APP)
-            b.words(.Status, "state-text", c.t(lang.CONNECTING))
+            kit.icon(mut b, "logo-${c.dress.icon}", 64)
+            b.words(.Heading, "start-name", lang.APP)
+            b.words(.Status, "start-word", c.t(lang.CONNECTING))
         }
     }
     b.leave()

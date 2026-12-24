@@ -159,14 +159,18 @@ pub fn Around.called(mut a: Around, mut c: Client, move call: host.system.Call, 
 
 /// Icons are drawn once, large enough for a screen with small pixels.
 const ICON: u32 = 64
+/// The dock shows it this large.
+const LARGE: u32 = 256
 
 pub fn Around.order(mut a: Around, mut c: Client, move o: app.base.DeskOrder, now: i64) needs { host.system.Outside, System } {
     match move o {
         .Raise => a.show()
         .Quit => a.ends = .Some(.Quit)
         .Tray(t) => {
-            if host.system.Outside.tray(host.system.icon(t.call, t.mark, ICON), t.tip, t.items) is .Some(here) { a.desk.tray = here }
+            if host.system.Outside.tray(host.system.icon(t.icon, t.call, t.mark, ICON), t.tip, t.items) is .Some(here) { a.desk.tray = here }
             host.system.Outside.badge(app.desktop.badge(t.mark))
+            let was = match a.shown { .Some(old) => old.icon.clone(), .None => "" }
+            if was != t.icon { host.system.Outside.icon(host.system.icon(t.icon, .None, .None, LARGE)) }
             a.shown = .Some(move t)
         }
         .Flash => if !a.front { host.system.Outside.flash() }

@@ -223,7 +223,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx) {
         .Reload => c.tasks.push(.Browse { href: c.at.address() })
         .Desk(o) => c.tasks.push(.Order(move o))
         // The window follows the system in this; `Desk` does the others.
-        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } => {}
+        .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Announce { .. } | .Go { .. } | .Leave | .Dropper { .. } | .ToSystem => {}
     }
 }
 

@@ -6,6 +6,10 @@ const ROW: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(40), pad: kit.sid
 
 pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "app", is: kit.Style { row: true, w: .Fill, h: .Fill, bg: .Bg, ink: .Text, text: .Body } }
+    kit.Look { name: "start-name", is: kit.Style { text: .Display, ink: .Text, center: true } }
+    // The browser lets it appear after a moment (host/web/site/base.css).
+    kit.Look { name: "start-word", is: kit.Style { max_w: 360, text: .Body, ink: .Muted, center: true } }
+    kit.Look { name: "out-end", is: kit.Style { row: true, w: .Fill, justify: .Center } }
     kit.Look { name: "app-out", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "frame", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "frame-page", is: kit.Style { row: true, w: .Fill, h: .Fill } }

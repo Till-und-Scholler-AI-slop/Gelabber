@@ -17,6 +17,8 @@ pub fn scenes() -> Vec<str> {
     [
         "sign-in"
         "sign-in-wrong"
+        "sign-in-app"
+        "sign-in-install"
         "register"
         "account"
         "no-server"
@@ -65,6 +67,7 @@ pub fn scenes() -> Vec<str> {
         "no-answer"
         "too-old"
         "restored"
+        "install"
         "parts"
         "parts-menu"
         "parts-select"
@@ -128,6 +131,7 @@ priv fn address(name: str, entry: i64) -> str {
         "settings-list" => "/settings"
         "settings-notify" => "/settings/notifications"
         "app" | "app-update" | "app-offer" => "/settings/app"
+        "install" => "/settings/app"
         "feedback" | "feedback-thread" => "/settings/feedback"
         "official" => "/d/operator"
         "operator" => "/operator/overview"
@@ -258,6 +262,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "report-flag" => [.Menu { on: "Zug ab Hauptbahnhof" }, .Press { name: "An Moderation melden …" }, .Press { name: "Sonstiges" }, .Press { name: "Melden" }]
         "server-menu" => [.Press { name: "Servermenü" }]
         "account" => [.Press { name: "Dein Konto" }]
+        "sign-in-install" => [.Press { name: "Gelabber als App installieren" }]
         _ => []
     }
     let on_lists: Vec<str> = [
@@ -315,6 +320,9 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "app" || name == "app-update" {
         p.tell(.Desk(.Is(app.base.Desk { system: .Linux, setup: .Archive, version: "0.34.0", address: "https://chat.example.org", tray: name == "app-update", can_hide: true, auto_start: .On })))
         if name == "app-update" { p.tell(.Desk(.Update(.Newest { version: "0.35.0", page: "https://example.org", installs: false }))) }
+    }
+    if name == "sign-in-app" || name == "sign-in-install" || name == "install" {
+        p.tell(.Web(app.base.Web { engine: if phone { .Safari } else { .Chromium }, ios: phone, secure: true, can_ask: !phone }))
     }
     if name == "no-answer" {
         let t = sample()
@@ -380,6 +388,6 @@ fn strange_icons(n: view.Node) -> Vec<str> {
 }
 
 fn gather_strange(n: view.Node, mut out: Vec<str>) {
-    if n.kind is .Icon && kit.icon_path(n.text).is_none() { out.push(n.text.clone()) }
+    if n.kind is .Icon && !kit.has_icon(n.text) { out.push(n.text.clone()) }
     for k in n.kids { gather_strange(k, mut out) }
 }
