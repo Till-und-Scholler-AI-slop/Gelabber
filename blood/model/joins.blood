@@ -64,6 +64,8 @@ pub enum Join.Event {
     /// For the person who asked.
     Mine(Asked)
     Withdrawn(Id<Join>)
+    /// The operator turned the directory on or off.
+    Directory(bool)
 }
 
 /// `open` are the requests on all servers that this person moderates, the oldest first.

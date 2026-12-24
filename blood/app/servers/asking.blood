@@ -290,6 +290,6 @@ fn hear_joins(e: model.Join.Event, mut c: app.base.Core) {
             let (title, to) = if a.state is .Accepted { (c.t(lang.notify.JOIN_YES), app.base.Place.Overview(a.server)) } else { (c.t(lang.notify.JOIN_NO), app.base.Place.JoinRequests) }
             c.tell(app.base.Tell { kind: .Request, tag: "joined.${a.server.n}", title: title.clone(), place: a.name.clone(), hidden: title, path: to.path(), made_ms: c.now_ms, direct: true })
         }
-        .New(_) | .Settled { .. } | .Withdrawn(_) => {}
+        .New(_) | .Settled { .. } | .Withdrawn(_) | .Directory(_) => {}
     }
 }

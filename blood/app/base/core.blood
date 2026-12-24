@@ -842,6 +842,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
             if a.state != .Accepted { c.joins.asked.push(a.clone()) }
         }
         .Withdrawn(id) => c.joins.asked.retain { x => x.id != id }
+        .Directory(on) => c.directory = on
         .Waiting { .. } => {}
     }
 }

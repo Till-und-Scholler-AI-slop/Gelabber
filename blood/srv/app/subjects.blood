@@ -117,7 +117,7 @@ priv fn only_reads(cmd: model.Command) -> bool {
 priv fn start(mut w: srv.live.World, who: srv.live.Actor) -> model.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     model.Start {
         public: w.settings.public.clone()
-        directory: w.settings.directory
+        directory: w.is_on(.Directory)
         joins: srv.servers.start_joins(w, who)?
         accounts: srv.accounts.start(w, who)
         servers: srv.servers.start(w, who)?
