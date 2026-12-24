@@ -5,13 +5,14 @@ const SECTION: str = "notifications"
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     if !(of is .You) { return [] }
-    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.BANNERS, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
+    [app.base.Section { key: SECTION.clone(), title: lang.notify.TITLE, icon: "bell", group: lang.settings.GROUP_APP, rank: 210, holds: [lang.notify.MESSAGES, lang.notify.POPUPS, lang.notify.BANNERS, lang.notify.PUSH, lang.notify.SOUND, lang.notify.SOUND_OPEN, lang.notify.COUNTS, lang.notify.DOT, lang.notify.SCREEN, lang.notify.HIDE, lang.notify.REACTIONS, lang.notify.LIVES, lang.notify.PLACES] }]
 }
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.notify.MESSAGES), here: true }) { mut b =>
         turn(POPUPS, true, lang.notify.POPUPS, "", c, mut b)
         banners(c, mut b)
+        draw_push(s, c, mut b)
         turn(SOUND, true, lang.notify.SOUND, c.t(if c.coarse { lang.notify.SOUND_PHONE } else { lang.notify.SOUND_HINT }), c, mut b)
         if c.hushed { b.words(.Status, "field-hint", c.t(lang.notify.HUSHED)) }
         b.enter(view.Node { kind: .Row, look: "choices" })
@@ -19,7 +20,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         b.leave()
         turn(SOUND_OPEN, false, lang.notify.SOUND_OPEN, c.t(lang.notify.SOUND_OPEN_HINT), c, mut b)
     }
-    if banners_on(c) {
+    if banners_on(c) || push_on(c) {
         kit.group(mut b, kit.Group { title: c.t(lang.notify.KINDS) }) { mut b =>
             for k in model.NOTIFY_KINDS { turn(kind_key(k), true, lang.notify.kind(k), "", c, mut b) }
         }

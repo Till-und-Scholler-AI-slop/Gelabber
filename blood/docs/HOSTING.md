@@ -68,6 +68,19 @@ docker compose exec -T server sh -c 'cat > /data/legal/privacy.de.html' < privac
 
 A page appears with its file and goes with it.
 
+## Notices while the app is closed
+
+Browsers and phones can show notices while Gelabber is closed. That needs a key, made once:
+
+```sh
+docker compose run --rm server gelabber push-key
+```
+
+Write the line it prints into `.env`, and in `GELABBER_PUSH_CONTACT` an address where the push services reach you, such as
+`mailto:you@example.org`. Each person then switches it on in their settings. Another key ends all subscriptions; the devices
+sign up again when the app is next opened. The server contacts only the services of Chrome, Firefox, Edge and Safari;
+`GELABBER_PUSH_HOSTS` names others. They see when a device gets something, not what it says.
+
 ## Backups
 
 The server copies its data once a day while it runs, into the volume `backups`, and keeps the last 14

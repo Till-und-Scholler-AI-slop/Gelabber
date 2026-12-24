@@ -1,0 +1,271 @@
+namespace srv.push
+
+priv const KEY: str = "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"
+/// The browser of RFC 8291.
+priv const BROWSER: str = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+priv const AUTH: str = "BTBZMqHH6r4Tts7J_aSIgg"
+
+/// Till, Rafi and Eva are signed in, and the server sends pushes.
+priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
+    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.notify.tables(), tables()])?
+    let .Some(v) = push.Vapid.read(KEY, "mailto:admin@example.org") else { assert false }
+    s.world.settings.push = .Some(srv.live.Pusher { private: KEY.clone(), public: v.public.clone(), contact: "mailto:admin@example.org", hosts: ["push.example.org", "push.apple.com"] })
+    for a in [s.till.clone(), s.rafi.clone(), s.eva.clone()] { sign_in(a)? }
+    load(mut s.world)?
+    s
+}
+
+priv fn sign_in(a: srv.live.Actor) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = srv.live.now_ms()
+    let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms, ended) VALUES(${a.sign_in}, ${a.user}, ${"t${a.sign_in.n}"}, $now, $now, '')".exec()?
+}
+
+priv fn device(at: str) -> model.Notify.Device { model.Notify.Device { endpoint: "https://$at", p256dh: BROWSER.clone(), auth: AUTH.clone(), language: .English } }
+
+priv fn follows(mut s: srv.live.Stage, who: srv.live.Actor, d: model.Notify.Device) needs { sql.Db, std.sys.Clock } fails { model.Refusal, sql.Error } { s.world.act<()>(.None) { mut w => follow(mut w, who, d)? }? }
+
+priv fn refuses(mut s: srv.live.Stage, who: srv.live.Actor, d: model.Notify.Device) -> bool needs { sql.Db, std.sys.Clock } {
+    let got: Option<()> = try follows(mut s, who, d)
+    got is .None
+}
+
+priv fn pass(seconds: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos(seconds.to_u64() * 1_000_000_000)) }
+
+/// Writes a message as `srv.post` does, and gives what goes out for it.
+priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>) -> (model.Id<model.Message>, Vec<srv.live.Pushed>) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    pass(1)
+    let room = s.text
+    let id: model.Id<model.Message> = s.world.new_id()
+    s.world.act<()>(.None) { mut w =>
+        let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${who.user}, $text, ${srv.live.now_ms()}, ${id.n})".exec()?
+        w.tell(.Room(room), .Message(.New { message: model.Message { id, room, author: who.user, text: text.clone(), made_ms: srv.live.now_ms(), calls: calls.clone() }, key: "" }))
+    }?
+    (id, out(mut s)?)
+}
+
+/// What goes out for all that was told.
+priv fn out(mut s: srv.live.Stage) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    while !s.world.pushes.news.is_empty() { let _ = s.world.act<bool>(.None) { mut w => next(mut w)? }? }
+    std.mem.replace(mut s.world.pushes.out, [])
+}
+
+priv fn says(p: srv.live.Pushed) -> model.Notify.Push fails { std.json.Bad } { std.json.decode<model.Notify.Push>(p.parcel.payload)? }
+
+priv fn for_rafi(s: srv.live.Stage) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [s.rafi.user] }) }
+
+priv fn looks(mut s: srv.live.Stage, who: srv.live.Actor, front: bool, room: Option<model.Id<model.Room>>) {
+    s.world.asked_on(who.user.n.to_u64())
+    s.world.put_window(model.Notify.Window { front, room })
+}
+
+test "MSG-212 a push names the sender, the place and 180 characters of the text, and nothing of it when contents are hidden" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let (id, got) = post(mut s, till, "**Hey** <@${rafi.user.n}>, the end is ||secret||", for_rafi(s))?
+        assert got.len() == 1 && got[0].parcel.urgent && got[0].parcel.keep_s == 3600
+        let .Show { tag, title, body, path, message, many, read, .. } = says(got[0])? else { assert false }
+        assert title == "till mentioned you · #general · Home" && body.starts_with("Hey @rafi, the end is ") && !body.contains("secret")
+        assert tag == "room.${s.text.n}" && path == "/s/${s.server.n}/c/${s.text.n}?m=${id.n}" && message == id.n
+        assert many == "{count} new messages" && read == "Mark as read"
+        let (_, long) = post(mut s, till, "ä".repeat(300), for_rafi(s))?
+        assert says(long[0])? is .Show { body, .. } && body.len() <= 180 && body.ends_with("ä…")
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Prefs(model.Notify.Prefs { hide: true }))? }?
+        let (_, hidden) = post(mut s, till, "secret", for_rafi(s))?
+        assert says(hidden[0])? is .Show { title, body, .. } && title == "New message from till" && body.is_empty()
+    }
+}
+
+test "MSG-211 a mention goes out at once, an ordinary message twice a minute and not to somebody who uses the app" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        assert post(mut s, till, "one", .None)?.1.len() == 1
+        assert post(mut s, till, "two", .None)?.1.is_empty()
+        assert post(mut s, till, "three", for_rafi(s))?.1.len() == 1
+        pass(30)
+        assert post(mut s, till, "four", .None)?.1.len() == 1
+        // The app is in front with something else.
+        looks(mut s, rafi, true, .Some(s.voice))
+        pass(30)
+        assert post(mut s, till, "five", .None)?.1.is_empty()
+        assert post(mut s, till, "six", for_rafi(s))?.1.len() == 1
+        // Five times in ten minutes the whole server is paged.
+        let all = model.Message.Calls { everyone: true }
+        for i in 0..7 { assert post(mut s, till, "all $i", .Some(all.clone()))?.1.len() == (if i < 5 { 1u64 } else { 0 }) }
+        assert post(mut s, till, "named", .Some(model.Message.Calls { people: [rafi.user], everyone: true }))?.1.len() == 1
+        pass(600)
+        assert post(mut s, till, "all again", .Some(all))?.1.len() == 1
+        // Nobody hears of their own words, and nobody of a room that they do not see.
+        let eva = s.eva.clone()
+        follows(mut s, eva, device("push.example.org/2"))?
+        pass(30)
+        assert post(mut s, rafi, "mine", .None)?.1.is_empty()
+    }
+}
+
+test "MSG-211 in a crowd only a name pages, and an ordinary message those who chose it; one message waits at most 16 times in its class" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        if s.world.servers.get_cloned(s.server) is .Some(c) {
+            let one = c.members.get_cloned(till.user)
+            for i in 0..CROWD.to_i64() { if one is .Some(seat) { c.members.insert(model.Id<model.User> { n: 10 + i }, seat.clone()) } }
+            s.world.servers.insert(s.server, c)
+        }
+        assert post(mut s, till, "all", .Some(model.Message.Calls { everyone: true }))?.1.is_empty()
+        assert post(mut s, till, "you", .Some(model.Message.Calls { people: [rafi.user], everyone: true }))?.1.len() == 1
+        assert post(mut s, till, "ordinary", .None)?.1.is_empty()
+        let place = model.Notify.Place.Server(s.server)
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), level: .Some(.All) }))? }?
+        pass(30)
+        assert post(mut s, till, "ordinary", .None)?.1.len() == 1
+        let kept: Vec<srv.live.Pushed> = []
+        for _ in 0..20 {
+            kept.append_cloned(post(mut s, till, "you", for_rafi(s))?.1)
+            s.world.pushes.out = kept.clone()
+            kept = kept.clone()
+            if s.world.pushes.out.len() == srv.live.PUSHES_MOST { break }
+        }
+        s.world.pushes.out = kept
+        assert !s.world.has_push_room(.Called) && s.world.has_push_room(.Direct)
+    }
+}
+
+test "MSG-210 a device hears what it chose while its sign-in holds, not of the room in front, and an account has 20 of them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        for i in 0..21 {
+            pass(1)
+            follows(mut s, rafi, device("push.example.org/$i"))?
+        }
+        let (_, got) = post(mut s, till, "you", for_rafi(s))?
+        assert got.len() == 20 && !got.any({ p => p.parcel.endpoint == "https://push.example.org/0" })
+        for i in 2..21 { s.world.act<()>(.None) { mut _w => unfollow(rafi, "https://push.example.org/$i")? }? }
+        // Signing up again without a choice changes none.
+        follows(mut s, rafi, model.Notify.Device { kinds: .Some([.Direct]), ..device("push.example.org/1") })?
+        follows(mut s, rafi, device("push.example.org/1"))?
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+        follows(mut s, rafi, model.Notify.Device { kinds: .Some([.Server]), ..device("push.example.org/1") })?
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        looks(mut s, rafi, true, .Some(s.text))
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+        looks(mut s, rafi, false, .Some(s.text))
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        // The browser belongs to whoever has its keys, and to one account.
+        let other = model.Notify.Device { auth: "AAAAAAAAAAAAAAAAAAAAAA", ..device("push.example.org/1") }
+        assert refuses(mut s, eva, other)
+        follows(mut s, eva, device("push.example.org/1"))?
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let _ = sql"UPDATE sign_ins SET ended_ms = 1, ended = 'SignedOut' WHERE id = ${rafi.sign_in}".exec()?
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+    }
+}
+
+test "MSG-214 a read message is taken back on the other devices and a deleted one says so, for a week, and never at Apple" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        follows(mut s, rafi, device("web.push.apple.com/1"))?
+        let room = s.text
+        let (first, got) = post(mut s, till, "one", for_rafi(s))?
+        assert got.len() == 2
+        s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Seen { room, upto: first })? }?
+        let back = out(mut s)?
+        assert back.len() == 1 && back[0].parcel.endpoint == "https://push.example.org/1" && says(back[0])? == .Read { tag: "room.${room.n}", upto: first.n }
+        let (second, _) = post(mut s, till, "two", for_rafi(s))?
+        s.world.act<()>(.None) { mut w => w.tell(.Room(room), .Message(.Deleted { room, id: second })) }?
+        let gone = out(mut s)?
+        assert gone.len() == 1 && says(gone[0])? == .Gone { tag: "room.${room.n}", message: second.n, title: "Message deleted" }
+        // Once is enough.
+        s.world.act<()>(.None) { mut w => w.tell(.Room(room), .Message(.Deleted { room, id: second })) }?
+        assert out(mut s)?.is_empty()
+        let (third, _) = post(mut s, till, "three", for_rafi(s))?
+        pass(604_801)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        s.world.act<()>(.None) { mut w => w.tell(.Room(room), .Message(.Deleted { room, id: third })) }?
+        assert out(mut s)?.is_empty()
+    }
+}
+
+test "ACC-093 a device that nobody used says two days before the end that it will be signed out, once until it is used again" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let rafi = s.rafi.clone()
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let day: i64 = 86_400
+        pass(12 * day - 60)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.is_empty()
+        // The next look is a quarter of an hour later.
+        pass(120)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.is_empty()
+        pass(900)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        let got = out(mut s)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, path, .. } && title == "This device will soon be signed out" && path == "/"
+        pass(900)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.is_empty()
+        // A push that did not arrive is tried again.
+        s.world.act<()>(.None) { mut w => went(mut w, got[0], 503)? }?
+        pass(900)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.len() == 1
+        let _ = sql"UPDATE sign_ins SET seen_ms = ${srv.live.now_ms()} WHERE id = ${rafi.sign_in}".exec()?
+        pass(12 * day + 900)
+        s.world.act<()>(.None) { mut w => tick(mut w)? }?
+        assert out(mut s)?.len() == 1
+    }
+}
+
+test "OPS-149 a device goes when its service says so, or after 30 days of failing while others arrive" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        follows(mut s, rafi, device("push.example.org/2"))?
+        let (_, got) = post(mut s, till, "you", for_rafi(s))?
+        s.world.act<()>(.None) { mut w => went(mut w, got[0], 410)? }?
+        let (_, one) = post(mut s, till, "you", for_rafi(s))?
+        assert one.len() == 1 && one[0].device == got[1].device
+        follows(mut s, till, device("push.example.org/3"))?
+        pass(29 * 86_400)
+        let _ = sql"UPDATE sign_ins SET seen_ms = ${srv.live.now_ms()} WHERE id = ${rafi.sign_in}".exec()?
+        // Our own fault takes nobody's device away.
+        pass(2 * 86_400)
+        s.world.act<()>(.None) { mut w => went(mut w, one[0], 0)? }?
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        let other = srv.live.Pushed { device: model.Id<srv.live.PushDevice> { n: 1 }, ..one[0].clone() }
+        s.world.act<()>(.None) { mut w => {
+            went(mut w, other, 201)?
+            went(mut w, one[0], 500)?
+        } }?
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+    }
+}
+
+test "OPS-234 only the push services that the operator named are asked, and with another key all begin anew" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        for at in ["example.org/1", "evilpush.example.org/1", "push.example.org:8443/1", "me@push.example.org/1", "localhost/1"] { assert refuses(mut s, rafi, device(at)) }
+        assert refuses(mut s, rafi, model.Notify.Device { endpoint: "http://push.example.org/1", ..device("x") })
+        follows(mut s, rafi, device("a.push.example.org/1"))?
+        load(mut s.world)?
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        if s.world.settings.push is .Some(p) { s.world.settings.push = .Some(srv.live.Pusher { public: "another", ..p.clone() }) }
+        load(mut s.world)?
+        assert post(mut s, till, "you", for_rafi(s))?.1.is_empty()
+        s.world.settings.push = .None
+        assert key(s.world).is_empty() && refuses(mut s, rafi, device("a.push.example.org/1"))
+    }
+}

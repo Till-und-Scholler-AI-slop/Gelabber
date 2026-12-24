@@ -34,6 +34,9 @@ pub enum Input {
     Front { front: bool }
     /// Whether the system shows notices of the program. Told when it changes.
     Notices { may: May }
+    /// How the browser is signed up for pushes. Empty when it could not.
+    Following { endpoint: str, p256dh: str, auth: str }
+    Unfollowed { endpoint: str }
     /// The browser holds back sounds until the person clicks somewhere.
     Hushed { on: bool }
     /// The person pressed a notice of the system.
@@ -153,6 +156,10 @@ pub enum Fx {
     Near { node: u32 }
     /// A notice of the system. When several windows of a browser ask for the same, one of them shows it.
     Show(Banner)
+    /// Lets the browser sign up for notices while the app is closed. Answers as `Input.Following`.
+    Follow { key: str }
+    /// Answers as `Input.Unfollowed`, if it was signed up.
+    Unfollow
     /// Takes the notice away, and all of them when `tag` is empty.
     Hide { tag: str }
     /// Lets the browser or the system ask the person. The answer comes as `Input.Notices`.

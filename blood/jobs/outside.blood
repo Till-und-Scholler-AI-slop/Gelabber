@@ -72,3 +72,12 @@ priv fn deliver(by: Office, l: Letter) needs { std.sys.Fs, Outside } fails { Und
         .Smtp(s) => Outside.mail(s, l)?
     }
 }
+
+priv fn deliver_push(p: push.Parcel) -> u16 needs { std.sys.Random, Outside } {
+    let .Some((headers, body)) = p.wrap() else { return 0 }
+    // A push service answers itself; what it says beyond the status is of no use.
+    match Outside.fetch(Fetch { post: true, url: p.endpoint.clone(), headers, body, most: 4096 }) {
+        .Some(got) => got.status
+        .None => 0
+    }
+}
