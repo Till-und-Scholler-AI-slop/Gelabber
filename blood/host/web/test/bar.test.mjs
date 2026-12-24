@@ -43,7 +43,9 @@ everywhere(it => {
   it('APP-056 the words beside a tile come after 200 milliseconds, and beside the next one at once', {}, async page => {
     await scene(page, 'bar')
     const tip = page.locator('#tip')
+    // Stopped, or the time that a busy computer needs would count too.
     await page.clock.install()
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000)
     await control(page, 'Sofa, 1 ungelesene Benachrichtigung').hover()
     await page.clock.runFor(150)
     assert.equal(await tip.isVisible(), false)
