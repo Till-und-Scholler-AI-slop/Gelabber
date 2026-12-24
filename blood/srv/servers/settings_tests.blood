@@ -29,7 +29,7 @@ test "a manager changes the server field by field, and everybody hears it" {
     }
 }
 
-test "the owner hands the server on and stays a member, and only an owner deletes it" {
+test "SRV-024 the owner hands the server on and stays a member, and only an owner deletes it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -40,9 +40,12 @@ test "the owner hands the server on and stays a member, and only an owner delete
         assert (try ask(mut s, rafi, to(server, rafi.user))) == .Err(.Denied(.OwnerOnly))
         assert (try ask(mut s, till, to(server, eva.user))) == .Err(.Missing)
         assert (try ask(mut s, till, to(server, till.user))) == .Err(.Denied(.Oneself))
+        let _ = ask(mut s, till, .Server(.Change { server, changes: [.Rules("Be kind")] }))?
+        s.world.act<()>(.None) { mut w => w.put_accepted(server, till.user, false)? }?
         s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, srv.live.now_ms() + HOUR)? }?
         assert (try ask(mut s, rafi, .Server(.Delete { server }))) == .Err(.Denied(.OwnerOnly))
         assert ask(mut s, till, to(server, rafi.user))? == .Yes(.Done)
+        assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_ok() && (try srv.live.need_room(s.world, till, text, .Write(rights.Letter {}))).is_ok()
         assert srv.live.need_server(s.world, rafi, server, .Manage)?.owner && srv.live.is_member(s.world, till.user, server)
         assert (try ask(mut s, till, .Server(.Delete { server }))) == .Err(.Denied(.OwnerOnly))
         let _ = s.heard(till)?

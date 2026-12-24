@@ -48,7 +48,7 @@ test "who joins gets the whole server, the others get the new member" {
     }
 }
 
-test "a member leaves and hears nothing more, the owner cannot leave" {
+test "SRV-022 a member leaves and hears nothing more, the owner cannot leave" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

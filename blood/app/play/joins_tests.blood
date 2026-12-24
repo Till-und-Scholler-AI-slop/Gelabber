@@ -263,7 +263,7 @@ test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get
     assert p.sofa_kept().listing is .None && p.sofa_kept().about == "Wir und unser Sofa."
 }
 
-test "a server for adults and one that the operator took out cannot be listed" {
+test "SRV-149 a server for adults and one that the operator took out cannot be listed" {
     let s = sample()
     s.fake.directory = true
     for x in mut s.fake.servers { if x.id == s.sofa { x.adult = true; x.about = "Wir." } }
@@ -277,7 +277,7 @@ test "a server for adults and one that the operator took out cannot be listed" {
     for x in mut t.fake.servers { if x.id == t.sofa { x.about = "Wir." } }
     let q = Play.start(move t.fake, begin_wide())
     q.settings("Verzeichnis")
-    assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung")
+    assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung") && q.has("Betreiber kontaktieren")
     q.press_disabled("Im Verzeichnis zeigen")
 }
 

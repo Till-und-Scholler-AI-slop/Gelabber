@@ -19,7 +19,7 @@ priv fn yes(server: model.Id<model.Server>, room: model.Id<model.Room>, warning:
 /// The names of what stands in one row, in its order.
 priv fn row(s: srv.live.Stage, of: model.Room) -> str { std.text.join(names(s.world.rooms_of(s.server).filter({ r => beside(r, of) })), " ") }
 
-test "a new channel begins with the lists of its category, and the creator's own ones win" {
+test "SRV-058 a new channel begins with the lists of its category, and the creator's own ones win" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let rafi = s.rafi.clone()
@@ -32,12 +32,14 @@ test "a new channel begins with the lists of its category, and the creator's own
         assert at(s, open_one).seen_by is .None && at(s, open_one).used_by == list && at(s, open_one).topic == "What *happens*" && at(s, open_one).warning == .Spoiler
         // Later changes of the category stay with the category.
         let till = s.till.clone()
+        assert (try ask(mut s, till, change(category, [.SeenBy(.Some(model.Admits { people: [rafi.user] }))]))) == .Err(.Bad { field: .Roles, why: .Wrong })
+        assert (try ask(mut s, rafi, change(category, [.Name("Mine")]))).is_err()
         let _ = ask(mut s, till, change(category, [.SeenBy(.None), .Name("Everyone")]))?
         assert at(s, plain).seen_by == list && at(s, category).name == "Everyone"
     }
 }
 
-test "a channel is renamed and described by whoever manages channels and sees it" {
+test "SRV-046 a channel is renamed and described by whoever manages channels and sees it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
@@ -148,7 +150,7 @@ test "channels move within a category, between categories and out of them, categ
     }
 }
 
-test "a category is deleted without its channels, a channel with everything in it" {
+test "SRV-055 a category is deleted without its channels, a channel with everything in it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()

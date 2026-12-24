@@ -47,6 +47,8 @@ pub struct State {
     rail_sent: u64 = 0
     /// Just made or joined, and shown as soon as it arrives.
     coming: Option<model.Id<model.Server>> = .None
+    /// The person has just come in there and has not been asked about its rules.
+    newcomer: Option<model.Id<model.Server>> = .None
     /// The one that is coming was just made by this person.
     fresh: bool = false
 }
@@ -263,6 +265,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.coming == .Some(server.id) { arrive(mut s, server.id, mut c) }
             else if c.place is .Start { c.open_server(server.id) }
         }
+        .Event(.Server(.Holds { server, .. })) => meet_rules(mut s, server, c)
         .Event(.Join(e)) => hear_joins(e, mut c)
         .SignedOut => s = State {}
         _ => {}
@@ -290,4 +293,6 @@ fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
         return
     }
     c.open_server(id)
+    s.newcomer = .Some(id)
+    meet_rules(mut s, id, c)
 }

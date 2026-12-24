@@ -376,3 +376,21 @@ test "roles to pick are offered to whoever may take one, not to the owner and no
     q.press("Servermenü")
     assert !q.has("Rollen wählen")
 }
+
+test "SRV-058 a category says who sees its new channels, by roles only, and the ones it has stay as they are" {
+    let s = sample()
+    let r = s.roles()
+    let category = s.fake.add_room(s.sofa, .Category, "Projekte")
+    let garden = s.fake.add_room(s.sofa, .Text, "garten")
+    for x in mut s.fake.rooms { if x.id == garden { x.parent = .Some(category) } }
+    let team = r.moderation
+    let (p, _) = open_with(move s, move r, 1280)
+    p.draws_access(category)
+    p.in_group("Wer sieht neue Kanäle in dieser Kategorie", "Nur bestimmte")
+    p.press("Hinzufügen")
+    assert !p.has("Ada")
+    p.press("Moderation")
+    p.press("Speichern")
+    assert p.app.s.core.room_at(category) is .Some(x) && x.seen_by is .Some(a) && a.roles == [team].to_vec()
+    assert p.app.s.core.room_at(garden) is .Some(y) && y.seen_by is .None
+}
