@@ -203,3 +203,24 @@ test "MSG-053 a message that calls the person stands out, unless they do not wan
     p.settle()
     assert !last_row(p).look.starts_with("message-called")
 }
+
+/// What the emoji of a text say when the pointer rests on them. Those on buttons have the name of the button.
+priv fn emoji_said(n: view.Node) -> Vec<str> {
+    let out: Vec<str> = if n.kind is .Span && n.look == "emoji" && !n.label.is_empty() { [n.label.clone()] } else { [] }
+    for k in n.kids { out.append_cloned(emoji_said(k)) }
+    out
+}
+
+test "MSG-098 each emoji in a message says its name in the reader's language, one of the server's own too" {
+    for (language, name) in [("de-DE", ":daumen_hoch:"), ("en-GB", ":thumbs_up:")] {
+        let cases: Vec<(str, Vec<str>)> = [("Gern 👍 und <:katze:$CAT>, aber nicht `👍`", [name.clone(), ":katze:"]), ("👍", [name.clone()])]
+        for (text, said) in cases {
+            let s = sample()
+            s.draw_emoji()
+            let _ = s.fake.write(s.till, s.general, text)
+            let path = chat_page(s)
+            let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { language: language.clone(), path, ..begin_wide() })
+            assert emoji_said(last_row(p)) == said
+        }
+    }
+}
