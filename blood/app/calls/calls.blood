@@ -42,6 +42,8 @@ pub struct State {
     /// Somebody watches, and the host keeps the screen on. That lasts a moment longer.
     lit: bool = false
     light: bool = false
+    /// The seat whose Live has a still picture for everybody who may join.
+    still: Option<model.Id<model.Seat>> = .None
     /// What a moderator took from us on the server of our call: the voice, the hearing.
     barred: model.Call.State = model.Call.State {}
     /// The dialog that tests the microphone is open.
@@ -383,6 +385,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.note(.Seated)
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
+        .No { command: .Call(.Sit { .. }), refusal } => c.fault(if refusal is .Stale { c.t(lang.watching.PLACE_TAKEN) } else { refused(c, refusal) })
         .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
         .No { command: .Call(.Join { room, when, .. }), refusal } => {
             // The call that the person wanted to come into is over.

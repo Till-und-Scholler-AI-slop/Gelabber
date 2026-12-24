@@ -11,6 +11,8 @@ enum Want {
     Screens { n: u64 }
     /// `known`: how large it is, where the system had its own dialog. `hears`: the program whose sound goes with it, empty for all.
     Screen { n: u64, want: app.base.CallLive, from: app.base.CallFrom, known: Option<app.base.CallScreen>, hears: str }
+    /// Makes a small JPEG of this frame and drops it.
+    Still { frame: u32 }
 }
 
 /// What it answers.
@@ -23,6 +25,7 @@ enum Found {
     /// The person chose this in the dialog of the system.
     Picked { n: u64, screen: app.base.CallScreen }
     Screen { n: u64, got: std.Result<Open, app.base.CallNo> }
+    Still { jpeg: Option<str> }
 }
 
 /// A capture, and what it was opened for. The size is that of its pictures, once one came.
@@ -86,6 +89,8 @@ struct Studio {
     hides: bool = false
     /// The network that finds the person was asked for.
     asked: bool = false
+    /// A still picture of the Live is wanted, as soon as there is a frame.
+    still: bool = false
 }
 
 /// Whether there is something to look after between two orders.
@@ -111,11 +116,13 @@ fn Studio.order(mut s: Studio, o: app.base.CallOrder) needs { media.host.Devices
         }
         .Live { want: .None, .. } => {
             s.live_want = .None
+            s.still = false
             s.lists += 1
             s.stop_picking()
             s.live.end(mut s.out)
         }
         .Live { want: .Some(w), pick } => s.go_live(w, pick)
+        .Still => s.still = s.live.open.is_some()
         .Look { settings } => {
             let hides = !(settings.background is .Off)
             let first = hides && !s.hides
@@ -192,6 +199,7 @@ fn Studio.found(mut s: Studio, f: Found, now: i64) needs { media.host.Devices, W
             Wardrobe.file(bytes.clone())
         }
         .Model { .. } => {}
+        .Still { jpeg } => { if jpeg is .Some(j) && s.live.open.is_some() { s.out.told.push(.Still { jpeg: j.clone() }) } }
         .Camera { n, got, cameras } => {
             if n == s.camera.n && got is .Err(.Blocked) && media.host.Devices.ask_for(.Camera) {
                 s.again = .Some(now + ASK_AGAIN)
@@ -237,6 +245,7 @@ fn Studio.tick(mut s: Studio, now: i64) needs { media.host.Devices, Wall } {
 
 /// The call is over, and its client has closed what it held.
 fn Studio.left(mut s: Studio) needs { media.host.Devices, Wall } {
+    s.still = false
     s.lists += 1
     s.stop_picking()
     s.live_want = .None
@@ -438,6 +447,7 @@ fn fetch(at: host.net.Place, wants: std.sync.Channel<Want>, orders: std.sync.Cha
             // `Errands.ask` sends these to the other thread.
             .Screens { n } => asked(n)
             .Screen { n, want, from, known, hears } => .Screen { n, got: try open_screen(want, from, known, hears) }
+            .Still { frame } => .Still { jpeg: still_of(frame) }
         }
         let _ = orders.try_send(.Found(move found))
         bells.orders.ring()

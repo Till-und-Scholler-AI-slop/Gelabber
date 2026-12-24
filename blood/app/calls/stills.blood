@@ -1,0 +1,95 @@
+/// A still picture of the own Live, once a minute, for members who are not in the call: when the host makes
+/// one, and where the picture of somebody else shows.
+namespace app.calls
+
+const STILL: str = "call-still"
+const SENT: str = "call-still-sent"
+const TAKEN: str = "call-still-taken"
+const EVERY_MS: i64 = 60_000
+/// The server takes no more than one in this time.
+const AGAIN_MS: i64 = 10_000
+
+/// The seat of our Live, while its picture is for everybody who may join.
+fn wants_still(c: app.base.Core) -> Option<model.Id<model.Seat>> {
+    let .Some(h) = c.calls.here else { return .None }
+    if c.calls.pictures.look.still && c.calls.pictures.live.shot.is_some() { .Some(h.seat.id) } else { .None }
+}
+
+fn order_still(mut c: app.base.Core) {
+    c.fx.push(.Call(.Still))
+    c.fx.push(.After { tag: STILL.clone(), ms: EVERY_MS })
+}
+
+fn post_still(tag: str, seat: model.Id<model.Seat>, move jpeg: str, mut c: app.base.Core) { c.fx.push(.Http { tag: tag.clone(), method: "POST", path: "/api/stills/${seat.n}", body: move jpeg }) }
+
+fn tell_still(mut s: State, mut c: app.base.Core) {
+    let now = wants_still(c)
+    if now == s.still { return }
+    let was = std.mem.replace(mut s.still, now)
+    if now.is_some() {
+        order_still(mut c)
+        return
+    }
+    // With the seat or the Live the server drops the picture by itself.
+    if was is .Some(seat) && c.calls.here is .Some(h) && h.seat.id == seat && c.calls.pictures.live.shot.is_some() { post_still(TAKEN, seat, "", mut c) }
+}
+
+fn hear_still(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    match news {
+        // Something else may be on the screen that is shown.
+        .Call(.Live { shows: .Some(_), .. }) => if s.still.is_some() { order_still(mut c) }
+        .Call(.Still { jpeg }) => if s.still is .Some(seat) { post_still(SENT, seat, jpeg.clone(), mut c) }
+        .Timer { tag } => if tag == STILL && s.still.is_some() { order_still(mut c) }
+        .Http { tag, status, .. } => {
+            if tag != SENT { return }
+            // The switch was turned off while the picture was on its way.
+            if s.still is .None && c.calls.here is .Some(h) {
+                post_still(TAKEN, h.seat.id, "", mut c)
+                return
+            }
+            if status == 429 { c.fx.push(.After { tag: STILL.clone(), ms: AGAIN_MS }) }
+        }
+        _ => {}
+    }
+}
+
+/// The address of the picture of somebody's Live, empty where we get none.
+fn still_of(c: app.base.Core, room: model.Room, p: app.base.Present) -> str {
+    if !p.state.live || p.still.is_empty() || !(c.veil(room.id) is .None) || gate(c, room).is_some() { "" } else { p.still.clone() }
+}
+
+/// It only decorates, so a screen reader is not told of it.
+fn draw_still(c: app.base.Core, room: model.Room, p: app.base.Present, look: str, mut b: view.Build<Msg>) {
+    let href = still_of(c, room, p)
+    if !href.is_empty() { b.leaf(view.Node { kind: .Image, look: look.clone(), href, flags: view.QUIET }) }
+}
+
+fn still_switch(c: app.base.Core, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { label: c.t(lang.watching.STILL), hint: c.t(lang.watching.STILL_HINT), on: c.calls.pictures.look.still }, Msg.Scene(.Flip(.Still)))
+}
+
+/// The Lives of the server on its overview.
+pub fn draw_lives(c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
+    let all: Vec<(model.Room, app.base.Present)> = []
+    for r in c.rooms_of(server, .Voice) { for p in c.present(r.id) { if p.state.live { all.push((r.clone(), p.clone())) } } }
+    if all.is_empty() { return }
+    b.enter(view.Node { kind: .Section, look: "lives", label: c.t(lang.watching.LIVES), key: 43 })
+    b.words(.Heading, "lives-title", c.t(lang.watching.LIVES))
+    b.enter(view.Node { kind: .List, look: "lives-list", label: c.t(lang.watching.LIVES) })
+    for (r, p) in all {
+        let name = c.person(p.user)
+        b.enter(view.Node { kind: .Item, look: "live-card", key: view.mix(key_of(p), r.id.n.to_u64()) | 1 })
+        if still_of(c, r, p).is_empty() { b.el(.Col, "live-blank") { mut b => kit.avatar(mut b, name, p.user.n, 48) } } else { draw_still(c, r, p, "live-still", mut b) }
+        b.el(.Col, "live-words") { mut b =>
+            b.words(.Para, "call-name", name)
+            b.el(.Row, "lives-line") { mut b =>
+                kit.live(mut b)
+                b.words(.Para, "lives-room", c.room_name(r))
+            }
+        }
+        if way(c, Airing { room: r.clone(), people: [p.user] }) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(r.id))) }
+        b.leave()
+    }
+    b.leave()
+    b.leave()
+}

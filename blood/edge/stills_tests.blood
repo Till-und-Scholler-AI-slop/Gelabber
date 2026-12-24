@@ -1,0 +1,35 @@
+/// The still picture of a Live, over HTTP.
+namespace edge
+
+/// 16 by 16 points in one colour.
+priv const JPEG: str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYAJVf/9k="
+
+test "VOX-104 VOX-105 the still picture of a Live is a JPEG that nothing on the way may keep" {
+    provide { Sims } {
+        std.sim.Env.seed(1)
+        provide { Host, sql.sqlite.Memory } {
+            let e = open(options())?
+            defer e.close()
+            let token = register(mut e, "till")?
+            let till = edge.client.Person.new(PORT, token)
+            defer till.close()
+            let _ = found(mut e, mut till)?
+            let who = e.app.who(token)?
+            let room = e.app.world.rooms.values().filter({ r => r.kind is .Voice })[0].id
+            let seat = model.Seat { id: model.Id<model.Seat> { n: 5 }, user: who.user, room }
+            let now = srv.live.now_ms()
+            e.app.world.act<()>(.None) { mut w => w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights: model.Call.Rights {}, asked_ms: now, active_ms: now }) }?
+            e.app.hear_calls([.Joined(seat.clone()), .Changed { seat: seat.clone(), now: model.Call.State { live: true } }])
+            settle_down(mut e, mut till)?
+            let w = edge.client.Wire.connect(PORT)?
+            defer w.close()
+            assert ask(mut e, mut w, "POST", "/api/stills/5", token, "", std.bytes.of_str(JPEG))?.status == 200
+            let version = match e.app.world.sitting(seat.id) { .Some(s) => s.still_ms, .None => 0 }
+            let got = ask(mut e, mut w, "GET", "/api/stills/5.$version", token, "", [])?
+            assert got.status == 200 && got.field("Content-Type") == "image/jpeg" && got.field("Cache-Control") == "no-store"
+            assert std.enc.base64_str(got.body, .Standard) == JPEG
+            assert ask(mut e, mut w, "GET", "/api/stills/5.1", token, "", [])?.status == 404
+            assert ask(mut e, mut w, "GET", "/api/stills/5.$version", "", "", [])?.status == 401
+        }
+    }
+}

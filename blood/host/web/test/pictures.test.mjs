@@ -117,6 +117,40 @@ everywhere(it => {
     assert.deepEqual(await lit(), ['screen off', 'screen off'])
   })
 
+  it('VOX-104 the browser makes a still picture of the Live, at most 640 wide and 100 KiB', {}, async page => {
+    await scene(page, 'talk')
+    const still = await page.evaluate(async () => {
+      const { pictures } = await import('/pictures.js')
+      return new Promise(done => {
+        const mine = pictures(t => { if ('Still' in t) done(t.Still.jpeg) }, {})
+        mine.orders.Live({ want: { sound: false, lines: 1080, rate: 30 }, pick: true }).then(() => mine.orders.Still())
+      })
+    })
+    const jpeg = Buffer.from(still, 'base64')
+    assert.ok(jpeg.length > 500 && jpeg.length <= 102_400, String(jpeg.length))
+    const size = await page.evaluate(async text => { const img = new Image(); img.src = `data:image/jpeg;base64,${text}`; await img.decode(); return [img.naturalWidth, img.naturalHeight] }, still)
+    assert.deepEqual(size, [640, 360])
+  })
+
+  it('VOX-135 VOX-136 the seats stand around the table without touching, and whoever moves glides there', {}, async page => {
+    await scene(page, 'call-table')
+    const places = page.locator('[class$=-places]')
+    const boxes = () => places.evaluate(el => [...el.children].map(kid => { const b = kid.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round) }))
+    await page.waitForFunction(() => !document.querySelector('[class$=-places]').getAnimations({ subtree: true }).length)
+    for (const width of [1280, 1500]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const [table, ...seats] = await boxes()
+      assert.equal(seats.length, 12)
+      const all = [table, ...seats]
+      for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], JSON.stringify([a, b]))
+      assert.ok(seats[0][3] <= table[1] && seats[6][1] >= table[3] && seats[3][0] >= table[2] && seats[9][2] <= table[0], JSON.stringify(all))
+    }
+    await control(page, 'Platz 10 nehmen').click()
+    assert.deepEqual(await places.evaluate(el => [...new Set(el.getAnimations({ subtree: true }).map(a => a.effect.getTiming().duration))]), [240])
+    await control(page, 'Platz 7 nehmen').waitFor()
+  })
+
   it('VOX-123 a browser that plays nothing before a press is told of, and the press starts the pictures', {}, async page => {
     await scene(page, 'talk')
     const told = await page.evaluate(async () => {

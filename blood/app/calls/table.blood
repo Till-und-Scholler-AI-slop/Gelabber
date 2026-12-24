@@ -1,0 +1,63 @@
+/// A call without pictures as a table with seats around it, and as a list of them where that does not fit.
+namespace app.calls
+
+/// The people at the seats, by their place in `people`, and -1 for a free one. Empty when somebody has none.
+fn seated_at(people: Vec<app.base.Present>) -> Vec<i64> {
+    let last: i64 = 0
+    for p in people {
+        if p.spot < 1 || p.spot > model.SPOTS { return [] }
+        last = std.num.max(last, p.spot)
+    }
+    if last == 0 { return [] }
+    let row = kit.SEAT_ROW.to_i64()
+    let out: Vec<i64> = [-1 for _ in 0..(if last > row { 2 * row } else { row })]
+    for i in 0..people.len() {
+        let at = (people[i].spot - 1).to_u64()
+        if out[at] >= 0 { return [] }
+        out[at] = i.to_i64()
+    }
+    out
+}
+
+/// Whether the table has room beside the panes.
+fn fits_table(c: app.base.Core) -> bool {
+    if c.shape is .Phone { return false }
+    let beside = (if c.is_folded() { 0 } else { c.rooms_width() }) + (if c.side.is_some() && c.shape is .Wide { c.side_width() } else { 0 })
+    c.points() - app.base.RAIL_W - beside >= 7 * kit.SEAT_LEAST.to_i64() + 6 * kit.SEAT_GAP.to_i64() + 32
+}
+
+fn draw_table(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, at: Vec<i64>, mut b: view.Build<Msg>) {
+    let round = fits_table(c)
+    b.enter(view.Node { kind: .List, look: if round { "table-places" } else { "table-list" }, key: 29, label: c.t(lang.watching.PLACES) })
+    // The host puts the first child in the middle and the others around it.
+    if round { b.leaf(view.Node { kind: .Item, look: "table-top", key: 2, flags: view.QUIET }) }
+    for i in 0..at.len() { if at[i] >= 0 { at_table(c, room, people[at[i].to_u64()], round, mut b) } else { free_place(c, i, round, mut b) } }
+    b.leave()
+}
+
+fn at_table(c: app.base.Core, room: model.Room, p: app.base.Present, round: bool, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Item, look: if round { "table-place" } else { "call-item" }, key: key_of(p), label: described(c, p) })
+    enter_person(c, p, ON_STAGE, if round { "table-person" } else if p.speaks { "table-row-loud" } else { "table-row" }, mut b)
+    let name = c.person(p.user)
+    face(c, p, if round { 56 } else { 36 }, .Bg, mut b)
+    b.el(.Row, if round { "table-name" } else { "table-words" }) { mut b =>
+        b.words(.Para, if round { "table-says" } else { "call-name" }, name)
+        marks(c, p, if round { 12 } else { 20 }, mut b)
+        if p.state.live { kit.live(mut b) }
+    }
+    b.leave()
+    pane(c, room, p, ON_STAGE, mut b)
+    b.leave()
+}
+
+fn free_place(c: app.base.Core, i: u64, round: bool, mut b: view.Build<Msg>) {
+    let n = i.to_i64() + 1
+    let label = lang.watching.take_place(c.language, n)
+    let on = b.on(.Press, Msg.Scene(.Sit(n)))
+    b.enter(view.Node { kind: .Item, look: if round { "table-place" } else { "call-item" }, key: 200 + i * 2 })
+    b.enter(view.Node { kind: .Button, look: if round { "table-free" } else { "table-row" }, label: if round { label.clone() } else { "" }, on: [on] })
+    b.leaf(view.Node { kind: .Col, look: "table-ring", w: if round { 44 } else { 32 }, h: if round { 44 } else { 32 }, flags: view.QUIET })
+    if !round { b.run(label) }
+    b.leave()
+    b.leave()
+}

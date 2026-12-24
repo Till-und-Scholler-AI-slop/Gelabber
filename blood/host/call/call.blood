@@ -273,6 +273,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                 }
                 .Ok(.Do { what: .Camera { want, air }, .. }) => studio.order(.Camera { want: want.clone(), air })
                 .Ok(.Do { what: .Live { want, pick }, .. }) => studio.order(.Live { want, pick })
+                .Ok(.Do { what: .Still, .. }) => studio.order(.Still)
                 .Ok(.Do { what: .Leave, .. }) => {
                     c.leave(round, bells)?
                     left = true
@@ -303,6 +304,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
         for (source, why) in c.client.lost() { if source is .Camera { studio.camera.gone(why, mut studio.out) } else { studio.live.gone(why, mut studio.out) } }
         // What ended is closed already.
         studio.out.hands.clear()
+        c.take_still(mut studio)
         studio.speak(c.turn, errands, news, bells)
         c.pictures(news, bells)
         c.write(round, bells)
@@ -536,6 +538,14 @@ fn Running.ask(mut c: Running) needs { opus.Native } {
     for b in c.asked { if !now.any({ n => n.shot == b.shot }) { c.client.engine.show(b.shot.seat, b.shot.source, .Off) } }
     for b in now { if !c.asked.contains(b) { c.client.engine.show(b.shot.seat, b.shot.source, b.size) } }
     c.asked = move now
+}
+
+/// Gives a copy of the last frame of the Live to the thread that makes a picture of it.
+fn Running.take_still(c: Running, mut studio: Studio) needs { media.host.Devices } {
+    if !studio.still { return }
+    let .Some(frame) = c.client.picture(0, .Live) else { return }
+    studio.still = false
+    if (try media.host.Devices.frame_share(frame)) is .Ok(copy) { studio.out.wants.push(.Still { frame: copy }) }
 }
 
 /// Hangs up what is new for the window, and says whose pictures come through.

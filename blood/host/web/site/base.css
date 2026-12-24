@@ -10,6 +10,7 @@ body { font: 400 .875rem/1.25rem var(--lr-font); background: var(--lr-fill-bg, v
 div, nav, main, aside, section, article, form, ul, li, dialog[open], dialog:popover-open, label { display: flex; flex-direction: column; flex: none; position: relative }
 button, input, textarea, a, svg, img { flex: none }
 img { display: block }
+img[src^="/api/stills/"] { object-fit: cover; background: var(--lr-field) }
 p, h2, time { flex: 0 1 auto; text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
 ul { list-style: none }
 [role=tab] { display: flex; flex-direction: column }
@@ -175,6 +176,8 @@ kbd { font: inherit; font-weight: 400; color: var(--lr-muted); margin-inline-sta
 .skip:not(:focus) { clip-path: inset(50%); pointer-events: none }
 .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
+/* Its text never wraps, so by itself it is as wide as that. */
+:is(.bar-heading > .bar-name, #_) { max-width: min(100%, 30rem) }
 /* With large text the buttons of a header give way before one of them leaves the window. */
 :is(.bar > .icon-button, .bar > .pins-button, .pins-button > .icon-button, #_) { flex-shrink: 1; min-width: 36px }
 .bar { container-type: inline-size }

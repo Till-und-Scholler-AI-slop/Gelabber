@@ -425,11 +425,41 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     }
     el.style.setProperty('--tile', `${Math.floor(best * 100) / 100}px`)
   }
-  const boxes = new ResizeObserver(all => { for (const { target } of all) fit(target) })
+  const boxes = new ResizeObserver(all => { for (const { target } of all) if (isRound(target)) sit(target, false); else fit(target) })
+
+  // The browser's half of `kit.seat_fit`: a table and the seats around it, clockwise from the top.
+  const isRound = el => el.className.endsWith('-places')
+  const INNER = [[3, -1, 2], [4, -1, 2], [5, -1, 2], [6, 0, 3], [5, 1, 2], [4, 1, 2], [3, 1, 2], [2, 1, 2], [1, 1, 2], [0, 0, 3], [1, -1, 2], [2, -1, 2]]
+  const OUTER = [[3.5, -2, 2.5], [4.5, -2, 2.5], [5.5, -2, 2.5], [5.5, 2, 2.5], [4.5, 2, 2.5], [3.5, 2, 2.5], [2.5, 2, 2.5], [1.5, 2, 2.5], [0.5, 2, 2.5], [0.5, -2, 2.5], [1.5, -2, 2.5], [2.5, -2, 2.5]]
+  function sit(el, glides) {
+    const [table, ...seats] = el.children
+    if (!table) return
+    const point = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16, gap = 8 * point
+    const rows = seats.length > INNER.length ? 5 : 3, W = el.clientWidth, H = el.clientHeight
+    const cell = (all, n) => Math.min(148 * point, Math.max(84 * point, (all - (n - 1) * gap) / n))
+    const w = cell(W, 7), h = cell(H, rows), middle = (rows - 1) / 2, bow = h * 0.16
+    const left = Math.max(0, (W - 7 * w - 6 * gap) / 2), top = Math.max(0, (H - rows * h - (rows - 1) * gap) / 2)
+    const put = (kid, x, y, w, h) => {
+      const was = kid._spot
+      kid._spot = [x, y]
+      for (const [name, v] of [['--x', x], ['--y', y], ['--w', w], ['--h', h]]) kid.style.setProperty(name, `${Math.round(v * 100) / 100}px`)
+      if (glides && was && Math.hypot(was[0] - x, was[1] - y) > 1 && !document.documentElement.hasAttribute('data-still')) kid.animate([{ translate: `${was[0] - x}px ${was[1] - y}px` }, { translate: '0px' }], { duration: 240, easing: 'ease-out' })
+    }
+    put(table, left + w * 1.25 + gap, top + middle * (h + gap) + bow, w * 4.5 + 4 * gap, h - 2 * bow)
+    seats.forEach((kid, i) => {
+      const [column, row, reach] = INNER[i] ?? OUTER[i - INNER.length] ?? OUTER[0]
+      put(kid, left + column * (w + gap), top + (middle + row) * (h + gap) - Math.sign(row) * bow * ((column - 3) / reach) ** 2, w, h)
+    })
+  }
   function tiles() {
     for (const el of root.querySelectorAll('[class$="-tiles"]')) {
       if (!el._fits) { el._fits = true; boxes.observe(el) }
       if (el._count !== el.childElementCount) { el._count = el.childElementCount; fit(el) }
+    }
+    for (const el of root.querySelectorAll('[class$="-places"]')) {
+      if (!el._fits) { el._fits = true; boxes.observe(el) }
+      const now = [...el.children]
+      if (now.length !== el._sat?.length || now.some((kid, i) => kid !== el._sat[i])) { el._sat = now; sit(el, true) }
     }
   }
 

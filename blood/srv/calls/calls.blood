@@ -12,6 +12,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Call.C
             if w.sitting(seat) is .Some(s) && s.seat.user == who.user { w.take_seat(seat, .Left) }
         }
         .SetStatus { room, text } => set_status(mut w, who, room, text)?
+        .Sit { room, spot } => take_place(mut w, who, room, spot)?
         .Silence { server, user, muted, deafened } => silence(mut w, who, server, user, muted, deafened)?
         .Remove { server, user } => remove(mut w, who, server, user)?
         .Fetch { user, room } => fetch(mut w, who, user, room)?
@@ -60,14 +61,17 @@ priv fn join(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Ro
     }
     let rights = srv.live.seat_rights(w, who.user, room, now)?
     let others: u64 = 0
+    let spot: i64 = 0
     for s in w.sittings_of(who.user) {
+        // Whoever comes back after a break sits where they sat.
+        if s.seat.room == room { spot = s.spot }
         if leaving == .Some(s.seat.id) { w.take_seat(s.seat.id, .Moved) } else if alone { w.take_seat(s.seat.id, .Elsewhere) } else { others += 1 }
     }
     if others >= model.CALLS_OF_ONE_MOST { fail .Denied(.TooMany) }
     let .Some(door) = w.seats.door else { fail .Broken }
     let seat = model.Seat { id: w.new_id(), room, user: who.user }
     let pass = door.join(seat, rights, std.sys.Clock.now())
-    w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights, asked_ms: now, active_ms: now })
+    w.give_seat(srv.live.Sitting { seat: seat.clone(), sign_in: who.sign_in, rights, asked_ms: now, active_ms: now, spot })
     answered(mut w, room, who.user, true)?
     .Seat { seat, rights, join: pass }
 }
@@ -80,6 +84,15 @@ priv fn set_status(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<mo
     if call.status == line { return }
     w.limit("call_status", "${room.n}", srv.live.Rate { most: 5, per_ms: srv.live.MINUTE_MS })?
     w.set_call_status(room, line)
+}
+
+priv fn take_place(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, spot: i64) needs { std.sys.Clock } fails { model.Refusal } {
+    let there = [s.clone() for s in w.sittings_in(room) if s.joined_ms.is_some()]
+    if !there.any({ s => s.seat.user == who.user }) { fail .Missing }
+    if spot < 1 || spot > model.SPOTS { fail .Bad { field: .Room, why: .Wrong } }
+    for s in there { if s.spot == spot { if s.seat.user == who.user { return } else { fail .Stale } } }
+    w.limit("call_place", "${who.user.n}", srv.live.Rate { most: 10, per_ms: srv.live.MINUTE_MS })?
+    w.move_spot(room, who.user, spot)
 }
 
 /// The other member of a server, whom this one may do something to.

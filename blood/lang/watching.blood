@@ -10,6 +10,11 @@ pub const LEAVE: lang.Text = lang.Text { de: "Kino oder Vollbild verlassen", en:
 pub const MIC_THERE: lang.Text = lang.Text { de: "Mikrofon im Vollbild ein- oder ausschalten", en: "Turn the microphone on or off in full screen" }
 pub const CONTROLS: lang.Text = lang.Text { de: "Steuerung", en: "Controls" }
 
+pub const TABLE: lang.Text = lang.Text { de: "Raum", en: "Room" }
+pub const PLACES: lang.Text = lang.Text { de: "Plätze im Raum", en: "Seats in the room" }
+pub const PLACE_TAKEN: lang.Text = lang.Text { de: "Auf diesem Platz sitzt schon jemand.", en: "Somebody already sits there." }
+pub fn take_place(l: model.Language, n: i64) -> str { if l is .German { "Platz $n nehmen" } else { "Take seat $n" } }
+
 pub const LARGER: lang.Text = lang.Text { de: "Live vergrößern", en: "Zoom into the Live" }
 pub const SMALLER: lang.Text = lang.Text { de: "Live verkleinern", en: "Zoom out of the Live" }
 pub const ENTIRE: lang.Text = lang.Text { de: "Ganze Ansicht", en: "Whole picture" }
@@ -59,3 +64,8 @@ pub fn moved(l: model.Language, corner: str) -> str { match l { .German => "Vers
 pub fn sized(l: model.Language, size: str) -> str { match l { .German => "Größe: $size", .English => "Size: $size" } }
 pub fn nth(l: model.Language, n: u64, all: u64) -> str { match l { .German => "Live $n von $all", .English => "Live $n of $all" } }
 pub fn ended(l: model.Language, name: str) -> str { match l { .German => "Live von $name ist beendet", .English => "The Live of $name has ended" } }
+
+pub const STILL: lang.Text = lang.Text { de: "Vorschaubild zeigen", en: "Show a preview picture" }
+pub const STILL_HINT: lang.Text = lang.Text { de: "Mitglieder des Servers, die dem Kanal beitreten dürfen, sehen ein Bild deines Bildschirms, jede Minute ein neues.", en: "Members of the server who may join the channel see a picture of your screen, a new one every minute." }
+pub const STILL_SHOWN: lang.Text = lang.Text { de: "Vorschau sichtbar für Mitglieder", en: "Members can see a preview" }
+pub const LIVES: lang.Text = lang.Text { de: "Gerade live", en: "Live now" }

@@ -618,6 +618,11 @@ test "APP-042 the header names a Live on this server and leads to it" {
         s.fake.sit(mira, s.lounge, model.Call.State { live: true })
         let p = Play.start(move s.fake, b)
         p.press("allgemein")
+        // Beside the open list of members there is no room for all of it.
+        if b.width > 720 {
+            assert !p.says("Mira Lang ist live in Wohnzimmer") && p.has("Zuschauen")
+            p.press("Mitglieder ausblenden")
+        }
         assert p.says("Mira Lang ist live in Wohnzimmer")
         p.press("Zuschauen")
         assert joins(p) == 1 && watched(p) == [p.fake.person_seat(mira)] && p.has("Mikrofon einschalten")

@@ -94,6 +94,8 @@ await step('add a passkey, and sign in with nothing but it', async () => {
 await step('let a new device in by its code before the camera', async () => {
   const there = await device()
   await there.goto(`${url}/login`)
+  // Until the server has said that there are passkeys, their button is missing above this one.
+  await control(there, 'Mit Passkey anmelden').waitFor()
   await press(there, 'Mit einem anderen Gerät anmelden')
   const code = (await there.getByText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/).textContent()).replace('-', '')
   await here.goto(`${url}/settings/security`)

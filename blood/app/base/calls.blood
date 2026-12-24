@@ -292,7 +292,7 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Limits { limits } => h.limits = limits.clone()
         // The numbers of an old Live are not those of the next.
         .Live { shows, .. } => { if shows is .None { h.flows = .None } }
-        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } | .Standing { .. } | .Refused { .. } | .LiveSilent { .. } => {}
+        .Ended { .. } | .Devices { .. } | .Gauge { .. } | .NeedsTicket | .Returned | .Camera { .. } | .Cameras { .. } | .Screens { .. } | .Seen { .. } | .Standing { .. } | .Refused { .. } | .LiveSilent { .. } | .Still { .. } => {}
     }
     c.here = .Some(move h)
 }
@@ -305,6 +305,10 @@ pub struct Present {
     state: model.Call.State
     /// Only our own call tells who speaks.
     speaks: bool = false
+    /// The address of the still picture of their Live, or empty.
+    still: str = ""
+    /// The place at the table, or 0.
+    spot: i64 = 0
 }
 
 /// The people of a call by name, for lists. We are there from the press on "Beitreten" on.
@@ -314,11 +318,18 @@ pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
         let mine = model.Seat { id: model.Id<model.Seat> { n: 0 }, room, user: c.me }
         if c.calls.here is .Some(h) && h.seat.room == room { mine = h.seat.clone() }
         let state = model.Call.State {}
-        for s in sitters { if s.seat.id == mine.id { state = s.state } }
+        let still: i64 = 0
+        let spot: i64 = 0
+        for s in sitters {
+            if s.seat.id != mine.id { continue }
+            state = s.state
+            still = s.still
+            spot = s.spot
+        }
         sitters.retain { s => s.seat.id != mine.id }
         state.muted = c.is_quiet()
         state.deafened = c.calls.deafened
-        sitters.push(model.Call.Sitter { seat: mine, state })
+        sitters.push(model.Call.Sitter { seat: mine, state, still, spot })
     } else if c.calls.here is .Some(h) {
         // On the way to another room this seat is given up already.
         sitters.retain { s => s.seat.id != h.seat.id }
@@ -329,12 +340,14 @@ pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
         for p in mut out {
             if p.user != s.seat.user { continue }
             known = true
+            if p.spot == 0 { p.spot = s.spot }
+            if s.state.live && s.still > 0 { p.still = still_at(s) }
             p.state = model.Call.State {
                 muted: p.state.muted && s.state.muted, deafened: p.state.deafened && s.state.deafened
                 camera: p.state.camera || s.state.camera, live: p.state.live || s.state.live
             }
         }
-        if !known { out.push(Present { user: s.seat.user, state: s.state }) }
+        if !known { out.push(Present { user: s.seat.user, state: s.state, spot: s.spot, still: if s.state.live && s.still > 0 { still_at(s) } else { "" } }) }
     }
     if c.calls.here is .Some(h) && h.seat.room == room {
         for p in mut out { p.speaks = p.user == c.me && h.loud || h.people.any { x => x.user == p.user && x.speaks } }
@@ -343,6 +356,8 @@ pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
     names.sort_by { a, b => a.0.cmp(b.0).then(a.1.user.n.cmp(b.1.user.n)) }
     [p.1.clone() for p in names]
 }
+
+fn still_at(s: model.Call.Sitter) -> str { "/api/stills/${s.seat.id.n}.${s.still}" }
 
 /// Whether a person sits in a call of a room.
 pub fn Core.is_in(c: Core, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool { c.present(room).any { p => p.user == user } }

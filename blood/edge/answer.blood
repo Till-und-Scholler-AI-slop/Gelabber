@@ -34,10 +34,10 @@ priv fn reply(mut e: Edge, i: u64, r: srv.live.Response) needs { std.sys.Fs, std
             e.peers[i].mode = next_mode(e.peers[i])
         }
         .File { file: f, path } => file(mut e, i, f, path)
-        .Picture { mime, bytes } => {
+        .Picture { mime, bytes, keep_s } => {
             start(mut e, i, 200)
             field(mut e.peers[i].tx, "Content-Type", mime)
-            field(mut e.peers[i].tx, "Cache-Control", "private, max-age=3600")
+            field(mut e.peers[i].tx, "Cache-Control", if keep_s > 0 { "private, max-age=$keep_s" } else { "no-store" })
             finish(mut e, i, bytes.len())
             if !e.peers[i].head_only { e.peers[i].tx.push_bytes(bytes) }
             e.peers[i].mode = next_mode(e.peers[i])

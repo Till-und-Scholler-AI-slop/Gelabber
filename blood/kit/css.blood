@@ -150,6 +150,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     if s.pin is .Bottom && s.inset != (Pad {}) { out.push("margin-inline:auto;") }
     if s.rests { out.push("transition:opacity .18s;") }
     out.push("}\n")
+    if s.round { out.push(".$name{position:relative}\n.$name>*{position:absolute;left:var(--x,0);top:var(--y,0);width:var(--w,84px);height:var(--h,84px)}\n") }
     if s.tiles { out.push(".$name>*{width:var(--tile,240px);aspect-ratio:16/9;flex:none;}\n") }
     if s.reveal { out.push("@media(hover:hover){.$name{opacity:0}:is(article,li):is(:hover,:focus-within) .$name,.$name:has([aria-expanded=true]){opacity:1}}\n") }
     if s.rests { out.push("[data-rests] .$name:not(:hover,:has(:focus-visible,[aria-expanded=true])){opacity:0;pointer-events:none}\n") }

@@ -156,6 +156,7 @@ priv fn hear(mut w: srv.live.World, audience: srv.live.Audience, event: model.Ev
 /// What to do with the body of a request. None when no subject knows better.
 priv fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if srv.files.plan(mut w, who, r)? is .Some(p) { return .Some(p) }
+    if srv.calls.plan(who, r)? is .Some(p) { return .Some(p) }
     .None
 }
 
@@ -165,6 +166,7 @@ priv fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.
     if srv.accounts.request(mut w, who, r, srv.accounts.code_in(r) is .Some(code) && srv.servers.invite_works(w, code)?)? is .Some(a) { return .Some(a) }
     if srv.files.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.gifs.request(mut w, who, r)? is .Some(a) { return .Some(a) }
+    if srv.calls.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if srv.servers.request(mut w, who, r)? is .Some(a) { return .Some(a) }
     if r.path == "/api/push" && r.method is .Post { return .Some(from_worker(mut w, who, r)?) }
     .None

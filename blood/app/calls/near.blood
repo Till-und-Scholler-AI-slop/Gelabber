@@ -34,9 +34,15 @@ pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     if all.is_empty() { return }
     let first = all[0].clone()
     let words = lang.pictures.is_live(c.language, [if u == c.me { "" } else { c.person(u) } for u in first.people], c.room_name(first.room))
-    b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "airing-strip" } else { "airing" }, label: c.t(lang.pictures.AIRING), key: 41 })
+    let phone = c.shape is .Phone
+    b.enter(view.Node { kind: .Section, look: if phone { "airing-strip" } else { "airing" }, label: c.t(lang.pictures.AIRING), key: 41 })
+    // Beside an open pane the name of the channel needs the room. The list of channels has the rest, too.
+    let tight = !phone && c.side.is_some()
+    if !tight { for p in c.present(first.room.id) { if p.user == first.people[0] { draw_still(c, first.room, p, "airing-still", mut b) } } }
     kit.live(mut b)
-    b.words(.Para, "airing-words", words)
+    b.enter(view.Node { kind: .Para, look: if phone { "airing-words-strip" } else { "airing-words" }, label: if tight { words.clone() } else { "" }, more: if tight { [.Tip { text: words.clone() }] } else { [] } })
+    b.run(if tight { std.text.join([c.person(u) for u in first.people], ", ") } else { words })
+    b.leave()
     if all.len() > 1 { b.words(.Para, "airing-more", "+${all.len() - 1}") }
     if way(c, first) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(first.room.id))) }
     b.leave()

@@ -15,7 +15,7 @@ if [ $which != web ]; then
 #!/bin/sh
 GELABBER_ADDRESS=127.0.0.1:$port GELABBER_DATA="$dir/data" GELABBER_WEB="$PWD/.out/web" "$server" > "$dir/server.log" 2>&1 < /dev/null &
 echo \$! > "$dir/pid"
-curl -s -o "$dir/up" --retry 50 --retry-delay 0 --retry-max-time 5 --retry-connrefused http://localhost:$port/ || true
+curl -s -o "$dir/up" --retry 200 --retry-delay 0 --retry-max-time 20 --retry-connrefused http://localhost:$port/ || true
 EOF
     cat > "$dir/stop" <<EOF
 #!/bin/sh
@@ -43,7 +43,7 @@ EOF
     "$dir/start"
     ok=0
     .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
-    if [ -n "${OUT:-}" ]; then for f in picture call camera sea choose live gone back failed guests/watch guests/failed friends/rung friends/failed talk; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
+    if [ -n "${OUT:-}" ]; then for f in picture call camera sea choose live gone back failed guests/still guests/watch guests/failed friends/rung friends/failed talk; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
 if [ $which != desk ]; then

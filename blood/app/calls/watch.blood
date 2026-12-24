@@ -210,6 +210,7 @@ fn follow_view(mut s: State, mut c: app.base.Core) {
     s.stage.shut.retain { x => if x.0 == 0 { live } else { s.stage.lives.any({ k => k.seat == x.0 && k.gone_ms.is_none() }) } }
     tell_whole(mut s, mut c)
     tell_light(mut s, mut c)
+    tell_still(mut s, mut c)
 }
 
 const LIGHT: str = "call-light"
