@@ -5,7 +5,7 @@
 # media/mac and host/calls_mac stay out: they reach the system's sound service (see docs/ARCHITECTURE.md).
 set -eu
 cd "$(dirname "$0")/.."
-. tools/env.sh
+GELABBER_LANDING=1; . tools/env.sh
 free=$(df -Pk . | awk 'NR==2 {print int($4/1048576)}')
 [ "$free" -ge 15 ] || { echo "only $free GB free on this disk, tools/all.sh needs 15: tell the lead"; exit 3; }
 calls="sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood"
