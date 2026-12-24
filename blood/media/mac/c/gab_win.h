@@ -3,6 +3,8 @@
 #define GAB_WIN_H
 #include "gab_common.h"
 #include <objbase.h>
+/* What follows brings the numbers of its interfaces with it. */
+#include <initguid.h>
 #define DROP(p) do { if (p) { IUnknown_Release((IUnknown *)(p)); (p) = NULL; } } while (0)
 /* Cut off after a whole character where it is too long. */
 void gab_utf8(const WCHAR *from, char *to, int cap);

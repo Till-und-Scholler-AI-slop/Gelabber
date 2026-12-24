@@ -20,7 +20,14 @@ pub struct Microphone {
 pub struct Camera { pub device: str = "", pub width: u32 = 1280, pub height: u32 = 720, pub fps: u32 = 30 }
 
 @derive(std.Json)
-pub struct Screen { pub width: u32 = 1920, pub height: u32 = 1080, pub fps: u32 = 30, pub sound: bool = true }
+pub struct Screen {
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: u32 = 30
+    pub sound: bool = true
+    /// Whether the browser can keep the sound of the call, which this page plays, out of it.
+    pub spares: bool = true
+}
 
 /// Text as a JSON string.
 priv fn quoted(s: str) -> str { std.json.encode(s) }
@@ -38,11 +45,12 @@ pub fn Camera.constraints(c: Camera) -> str {
     "{\"audio\":false,\"video\":{${device(c.device)}\"width\":{\"ideal\":${c.width}},\"height\":{\"ideal\":${c.height}},\"frameRate\":{\"ideal\":${c.fps},\"max\":${c.fps}}}}"
 }
 
-/// The argument of `getDisplayMedia`. The sound of a screen is taken as it is, without that of the
-/// call itself.
+/// The argument of `getDisplayMedia`. The sound is taken as it is, without that of the call itself: where
+/// the browser cannot leave that out, it offers the sound of a tab and not that of the whole system.
 pub fn Screen.constraints(s: Screen) -> str {
-    let sound = if s.sound { "{\"echoCancellation\":false,\"noiseSuppression\":false,\"autoGainControl\":false,\"restrictOwnAudio\":true,\"suppressLocalAudioPlayback\":false}" } else { "false" }
-    "{\"video\":{\"width\":{\"max\":${s.width}},\"height\":{\"max\":${s.height}},\"frameRate\":{\"max\":${s.fps}}},\"audio\":$sound}"
+    let sound = if s.sound { "{\"echoCancellation\":false,\"noiseSuppression\":false,\"autoGainControl\":false,${if s.spares { "\"restrictOwnAudio\":true," } else { "" }}\"suppressLocalAudioPlayback\":false}" } else { "false" }
+    let system = if s.sound && !s.spares { ",\"systemAudio\":\"exclude\"" } else { "" }
+    "{\"video\":{\"width\":{\"max\":${s.width}},\"height\":{\"max\":${s.height}},\"frameRate\":{\"max\":${s.fps}}},\"audio\":$sound$system}"
 }
 
 /// The same for a script: `kind` 0 is a microphone, 1 a camera, 2 a screen, and `wish` the JSON of

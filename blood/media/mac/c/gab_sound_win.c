@@ -1,6 +1,5 @@
 /* WASAPI as the driver of gab_sound.c, in the shared mode. One thread serves speaker and microphone. It takes the preferred
  * device and not the one "for communications", and asks Windows to leave the volume of other programs alone. */
-#define INITGUID
 #include "gab_sound.h"
 #include "gab_win.h"
 #include <audioclient.h>
