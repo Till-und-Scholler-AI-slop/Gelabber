@@ -15,6 +15,13 @@ import argparse, os, re, subprocess
 
 HISTORY = os.path.expanduser("~/.local/share/gelabber-blood/gelabber-history.git")
 SWAPPED = {
+    "42010c7f": "build: Compose did not start",
+    "28bc0f68": "build: cargo inside Docker did not trust its server",
+    "887cb0ab": "operation: Caddy in front of MinIO",
+    "25ffcc34": "Postgres: a request waited for a second connection while it held the only one",
+    "d9a467dc": "mediasoup: a call into its worker after the end",
+    "a0178d32": "mediasoup: when its bandwidth probe runs",
+    "ef107d3e": "build: an array was one entry short after a merge and did not compile",
 }
 SCOPE = r"^fix\([^)]*\b(%s)\b[^)]*\)"
 TEST_FILE = re.compile(r"(^|/)(tests?|e2e|test-support|testkit|fixtures|smoke)(/|\.|_|-)|[._-](test|tests|spec|smoke)\.|/scripts/|(^|/)docs/|\.md$|^\.github/|^\.claude/|^\.agents/|^\.githooks/|/test_[^/]*$|_tests?\.rs$")
