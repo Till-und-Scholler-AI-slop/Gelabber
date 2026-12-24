@@ -52,6 +52,14 @@ pub fn leaving(base: str, instance: str, gone_ms: i64) -> lang.Letter {
         "You deleted your Gelabber account on $instance. Until ${at.full(.English)} (UTC) it is deactivated: nobody sees you any more, and everything stays as it was.\n\nWant to keep it? Sign in and choose “Restore account”:\n\n$base/login\n\nAfter that, the account is deleted for good.")
 }
 
+/// Nobody used the account for very long.
+pub fn unused(base: str, instance: str, gone_ms: i64) -> lang.Letter {
+    let at = lang.Moment.at(gone_ms, 0)
+    lang.Letter.named("Dein Gelabber-Konto wird am ${at.date(.German)} gelöscht", "Your Gelabber account will be deleted on ${at.date(.English)}"
+        "du hast dein Gelabber-Konto auf $instance lange nicht benutzt. Am ${at.date(.German)} wird es gelöscht, mit deinen Nachrichten und Dateien.\n\nWillst du es behalten? Dann melde dich einmal an:\n\n$base/login"
+        "You have not used your Gelabber account on $instance for a long time. On ${at.date(.English)} it will be deleted, with your messages and files.\n\nWant to keep it? Then sign in once:\n\n$base/login")
+}
+
 /// `kept`: the messages stay for the others, without the name.
 pub fn gone(instance: str, kept: bool) -> lang.Letter {
     let de = if kept { "Deine Dateien ohne Nachricht und deine Reaktionen sind entfernt. Deine Nachrichten bleiben für die anderen lesbar, ohne deinen Namen." } else { "Deine Nachrichten, Dateien und Reaktionen sind entfernt. In Direktnachrichten behalten die anderen nur ihre eigenen Nachrichten." }

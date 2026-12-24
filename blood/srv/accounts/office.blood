@@ -97,7 +97,7 @@ pub fn language_of(id: model.Id<model.User>) -> model.Language needs { sql.Db } 
     model.Language.read(sql"SELECT language FROM accounts WHERE user = $id".scalar_opt<str>()? ?? "de")
 }
 
-pub fn has_account(email: str) -> bool needs { sql.Db } fails { sql.Error } { account_at(srv.live.plain_email(email))? is .Some(_) }
+pub fn is_taken(email: str) -> bool needs { sql.Db } fails { sql.Error } { account_at(srv.live.plain_email(email))? is .Some(_) }
 
 /// The newest first.
 pub fn invitations_that(which: model.Operator.WhichInvitations) -> Vec<model.Id<Invitation>> needs { sql.Db, std.sys.Clock } fails { sql.Error } {

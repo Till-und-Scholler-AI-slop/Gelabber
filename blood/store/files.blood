@@ -158,9 +158,9 @@ pub fn drop_files_of_room(room: model.Id<model.Room>) needs { sql.Db } fails { s
     for id in ids<model.File>(sql"SELECT id FROM files WHERE room = $room")? { drop_file(id)? }
 }
 
-/// For an account that goes. What it sent stays with its messages until those go.
-pub fn drop_files_of_person(owner: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
-    for id in ids<model.File>(sql"SELECT id FROM files WHERE owner = $owner AND state <> $ATTACHED")? { drop_file(id)? }
+/// For an account that goes. What it sent stays with its messages until those go, and `but` belongs to others now.
+pub fn drop_files_of_person(owner: model.Id<model.User>, but: Vec<model.Id<model.File>>) needs { sql.Db } fails { sql.Error } {
+    for id in ids<model.File>(sql"SELECT id FROM files WHERE owner = $owner AND state <> $ATTACHED")? { if !but.contains(id) { drop_file(id)? } }
 }
 
 @derive(sql.Row)

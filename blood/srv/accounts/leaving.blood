@@ -1,0 +1,139 @@
+/// Accounts that end: the ones whose person deleted them, and the ones nobody uses.
+///
+/// The name, the address, the memberships and everything the tables declare as the person's go at once. What
+/// they wrote can be very much, so it goes in slices, one in each minute, until `forget` in `srv.app` has
+/// nothing left.
+namespace srv.accounts
+
+/// Removed in one minute.
+priv const GONE_AT_ONCE: i64 = 10
+priv const LOOKED_AT: i64 = 400
+/// Unused accounts that get a date or a mail in an hour, and those that go.
+priv const STEPS_RATE: srv.live.Rate = srv.live.Rate { most: 200, per_ms: 3_600_000 }
+priv const UNUSED_RATE: srv.live.Rate = srv.live.Rate { most: 50, per_ms: 3_600_000 }
+priv const NOTICE_MS: i64 = 2_592_000_000
+priv const REMINDER_MS: i64 = 604_800_000
+
+/// An account whose traces still have to go. With `keep` its messages stay.
+@derive(Eq, Show, sql.Row)
+pub struct Leftover { user: model.Id<model.User>, keep: bool }
+
+pub fn leftovers() -> Vec<Leftover> needs { sql.Db } fails { sql.Error } { sql"SELECT user, keep FROM forgetting ORDER BY user LIMIT 1".query_as<Leftover>()? }
+
+/// Nothing is left of the account but its number.
+pub fn forgotten(user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM forgetting WHERE user = $user".exec()?
+}
+
+priv fn tick_leaving(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ended = false
+    for user in store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE gone_ms <= $now LIMIT $GONE_AT_ONCE")? {
+        let .Some(a) = account(user)? else { continue }
+        remove(mut w, a)?
+        ended = true
+    }
+    let days = w.settings.accounts.unused_days
+    if days > 0 && tick_unused(mut w, days * srv.live.DAY_MS, now)? { ended = true }
+    if ended { w.read_again()? }
+}
+
+/// Ends an account for good. Its number stays, so that messages and lists still belong to somebody.
+priv fn remove(mut w: srv.live.World, a: Holder) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let user = a.user
+    w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.gone(w.settings.instance(), a.keep))?
+    hand_over(mut w, user)?
+    // Nobody is near any more when this goes out, and whoever read a message knows the name.
+    w.tell(.Everyone, .Account(.Changed(model.User { id: user, name: "", username: "", state: .Gone })))
+    end_all(mut w, user, .None, .Deleted)?
+    w.end_person(user)?
+    let _ = sql"INSERT INTO forgetting(user, keep) VALUES($user, ${a.keep}) ON CONFLICT(user) DO UPDATE SET keep = excluded.keep".exec()?
+}
+
+/// Gives each server of this person to the member who stands highest there, and of those to the one who is
+/// there longest. A server without another member ends.
+priv fn hand_over(mut w: srv.live.World, user: model.Id<model.User>) needs { sql.Db } fails { sql.Error } {
+    for s in w.servers_of(user) {
+        if s.owner != user { continue }
+        if heir(w, s.id, user)? is .Some(next) {
+            w.put_server(model.Server { owner: next, ..s.clone() })?
+            continue
+        }
+        for r in w.rooms_of(s.id) { store.drop_files_of_room(r.id)? }
+        w.drop_server(s.id)?
+    }
+}
+
+priv fn heir(w: srv.live.World, server: model.Id<model.Server>, owner: model.Id<model.User>) -> Option<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    let .Some(c) = w.servers.get_view(server) else { return .None }
+    let able: Vec<rights.Member> = []
+    for s in c.members.values_view() {
+        let .Some(u) = w.people.get_view(s.is.user) else { continue }
+        if s.is.user != owner && !u.bot && u.state == .Here { able.push(s.is.clone()) }
+    }
+    able.sort_by({ a, b => a.rank.cmp(b.rank).then(a.joined_ms.cmp(b.joined_ms)).then(a.user.cmp(b.user)) })
+    for m in able {
+        if sql"SELECT barred FROM accounts WHERE user = ${m.user}".scalar_opt<i64>()? == .Some(0) { return .Some(m.user) }
+    }
+    .None
+}
+
+// Accounts nobody uses
+
+/// Somebody uses the account. That ends every plan to delete it as unused.
+priv fn note_life(user: model.Id<model.User>, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE accounts SET used_ms = $now, unused_gone_ms = 0, warned = 0 WHERE user = $user".exec()?
+}
+
+/// When an unused account goes, and how many mails its person got about it. 0 is no plan, and -1 stands at one
+/// that is shut: it stays until somebody signs in or an operator opens it.
+@derive(Eq, Show, sql.Row)
+priv struct Plan { user: model.Id<model.User>, used_ms: i64, unused_gone_ms: i64, warned: i64 }
+
+/// The plan this account should have now. Every mail leaves the person the time that it names.
+priv fn planned(p: Plan, period: i64, mails: bool, held: bool, now: i64) -> Plan {
+    let end = p.used_ms + period
+    if held || now < end - NOTICE_MS { return Plan { unused_gone_ms: 0, warned: 0, ..p } }
+    let at = std.num.max(end, if p.unused_gone_ms > 0 { p.unused_gone_ms } else { now + NOTICE_MS })
+    let warned = p.warned
+    if mails && warned == 0 {
+        at = std.num.max(at, now + NOTICE_MS)
+        warned = 1
+    } else if mails && warned == 1 && now >= at - REMINDER_MS {
+        at = std.num.max(at, now + REMINDER_MS)
+        warned = 2
+    }
+    Plan { unused_gone_ms: at, warned, ..p }
+}
+
+/// True if some went.
+priv fn tick_unused(mut w: srv.live.World, period: i64, now: i64) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ended = false
+    let mails = w.sends_mail()
+    let operators = operators(w)?
+    // With a longer period than before, some that have a date are not due any more.
+    let users = store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE unused_gone_ms > 0")?
+    users.append_cloned(store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE unused_gone_ms = 0 AND used_ms <= ${now - period + NOTICE_MS} ORDER BY used_ms LIMIT $LOOKED_AT")?)
+    for user in users {
+        let .Some(a) = account(user)? else { continue }
+        if a.away == "leaving" { continue }
+        let .Some(p) = sql"SELECT user, used_ms, unused_gone_ms, warned FROM accounts WHERE user = $user".query_opt<Plan>()? else { continue }
+        let held = operators.contains(user)
+        if !held && p.unused_gone_ms > 0 && p.unused_gone_ms <= now && p.used_ms + period <= now && (!mails || p.warned == 2) {
+            if !has_room(mut w, "unused accounts", UNUSED_RATE) { continue }
+            w.note(.Info, "an unused account was deleted", [("user", "${user.n}")].to_vec())
+            remove(mut w, Holder { keep: false, ..a })?
+            ended = true
+            continue
+        }
+        let next = planned(p, period, mails, held, now)
+        if next == p || !has_room(mut w, "plans for unused accounts", STEPS_RATE) { continue }
+        let _ = sql"UPDATE accounts SET unused_gone_ms = ${next.unused_gone_ms}, warned = ${next.warned} WHERE user = $user".exec()?
+        if next.warned > p.warned { w.mail(.Person(user), lang.mail.unused(w.settings.public, w.settings.instance(), next.unused_gone_ms))? }
+    }
+    ended
+}
+
+priv fn has_room(mut w: srv.live.World, what: str, rate: srv.live.Rate) -> bool needs { std.sys.Clock } {
+    let taken: Option<()> = try w.limit(what, "", rate)
+    taken is .Some(_)
+}

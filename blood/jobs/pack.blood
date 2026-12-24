@@ -1,0 +1,187 @@
+/// Puts files into one zip archive without holding them in memory. `pkg zip` makes an archive in memory
+/// only, and the archive of a person can be larger than that. The files are stored as they are: most of them
+/// are pictures and videos, which do not get smaller.
+namespace jobs
+
+priv const PIECE: u64 = 1_048_576
+/// From here on sizes and places do not fit into the 32 bits of the old format.
+priv const WIDE: u64 = 0xFFFF_FFFF
+
+/// A text that belongs into the file `name` of a folder. A list grows with each note about it, and its rows
+/// are parted by commas.
+@derive(Eq, Show)
+pub struct Note { name: str, text: str, list: bool = false }
+
+/// A file of an archive: its name there, where its bytes lie, and what follows them.
+@derive(Eq, Show)
+pub struct Piece { name: str, path: str, end: str = "" }
+
+@derive(Eq, Show)
+pub enum Packed { Size(i64), TooLarge, Broken }
+
+/// Writes the notes into the folder, which it makes if needed.
+priv fn note(folder: str, notes: Vec<Note>) -> bool needs { std.sys.Fs } {
+    let done: Option<()> = try {
+        std.sys.Fs.make_dir_all(folder)?
+        for n in notes {
+            let path = "$folder/${n.name}"
+            let more = n.list && std.sys.Fs.exists(path)?
+            let fd = std.sys.Fs.open(path, if n.list { .Append } else { .Truncate })?
+            defer std.sys.Fs.close_quiet(move fd)
+            if n.list { std.sys.Fs.write_all(fd, std.bytes.of_str(if more { ",\n" } else { "[\n" }))? }
+            std.sys.Fs.write_all(fd, std.bytes.of_str(n.text))?
+        }
+    }
+    done is .Some(_)
+}
+
+/// What the end of an archive says about each file in it.
+priv struct Listed { name: str, sum: u32, size: u64, at: u64 }
+
+/// Makes the archive at `to`, which has its name only once it is whole. A piece whose bytes are gone
+/// meanwhile is left out.
+priv fn pack(pieces: Vec<Piece>, to: str, most: u64, at_ms: i64, wide: u64) -> Packed needs { std.sys.Fs } {
+    let part = "$to.part"
+    let got: Option<Packed> = try {
+        let need: u64 = 0
+        for p in pieces { if std.sys.Fs.exists(p.path)? { need += std.sys.Fs.stat(p.path)?.len } }
+        if need > most { return .TooLarge }
+        let out = std.sys.Fs.open(part, .ReadWriteCreateTrunc)?
+        defer std.sys.Fs.close_quiet(move out)
+        let when = dos_time(at_ms)
+        let at: u64 = 0
+        let all: Vec<Listed> = []
+        for p in pieces {
+            if !std.sys.Fs.exists(p.path)? { continue }
+            let from = std.sys.Fs.open(p.path, .Read)?
+            defer std.sys.Fs.close_quiet(move from)
+            let l = Listed { name: p.name.clone(), sum: 0, size: std.sys.Fs.size(from)? + p.end.len(), at }
+            let head = local(l, when, wide)
+            std.sys.Fs.write_all(out, head.view_of())?
+            let read: u64 = 0
+            while true {
+                let buf = std.bytes.Bytes.new()
+                let n = std.sys.Fs.read_at(from, read, PIECE, mut buf)?
+                if n == 0 { break }
+                read += n
+                l.sum = std.hash.crc32_from(l.sum, buf.view_of())
+                std.sys.Fs.write_all(out, buf.view_of())?
+            }
+            let end = std.bytes.of_str(p.end)
+            l.sum = std.hash.crc32_from(l.sum, end)
+            std.sys.Fs.write_all(out, end)?
+            // The sum is known only now.
+            l.size = read + p.end.len()
+            let again = local(l, when, wide)
+            let _ = std.sys.Fs.write_at(out, at, again.view_of())?
+            at += head.len() + l.size
+            all.push(l)
+        }
+        let tail = ending(all, at, when, wide)
+        std.sys.Fs.write_all(out, tail.view_of())?
+        std.sys.Fs.sync(out, .Stable)?
+        std.sys.Fs.rename(part, to)?
+        Packed.Size((at + tail.len()).to_i64())
+    }
+    got ?? .Broken
+}
+
+/// The date and time of a file as MS-DOS wrote it, in steps of two seconds.
+priv fn dos_time(at_ms: i64) -> u32 {
+    let days = at_ms / 86_400_000
+    let s = (at_ms / 1000 % 86_400).to_u64().to_u32()
+    // Civil date from a count of days, with years that begin in March.
+    let z = days + 719_468
+    let era = z / 146_097
+    let of_era = z - era * 146_097
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365
+    let of_year = of_era - (365 * year + year / 4 - year / 100)
+    let month = (5 * of_year + 2) / 153
+    let day = of_year - (153 * month + 2) / 5 + 1
+    let (y, m) = if month < 10 { (year + era * 400, month + 3) } else { (year + era * 400 + 1, month - 9) }
+    let date = (std.num.max(y - 1980, 0) * 512 + m * 32 + day).to_u64().to_u32()
+    date * 65_536 + s / 3600 * 2048 + s / 60 % 60 * 32 + s % 60 / 2
+}
+
+/// The same fields stand before a file and in the list at the end.
+priv fn common(mut b: std.bytes.Bytes, l: Listed, when: u32, wide: bool) {
+    b.push_u16_le(if wide { 45 } else { 20 })
+    // Names are UTF-8.
+    b.push_u16_le(0x0800)
+    b.push_u16_le(0)
+    b.push_u32_le(when)
+    b.push_u32_le(l.sum)
+}
+
+priv fn local(l: Listed, when: u32, wide: u64) -> std.bytes.Bytes {
+    let far = l.size >= wide
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(0x04034B50)
+    common(mut b, l, when, far)
+    let short: u32 = if far { 0xFFFF_FFFF } else { l.size.to_u32() }
+    b.push_u32_le(short)
+    b.push_u32_le(short)
+    b.push_u16_le(l.name.len().to_u16())
+    b.push_u16_le(if far { 20 } else { 0 })
+    b.push_str(l.name)
+    if far {
+        b.push_u16_le(1)
+        b.push_u16_le(16)
+        b.push_u64_le(l.size)
+        b.push_u64_le(l.size)
+    }
+    b
+}
+
+priv fn ending(all: Vec<Listed>, at: u64, when: u32, wide: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    for l in all {
+        let far = l.size >= wide || l.at >= wide
+        b.push_u32_le(0x02014B50)
+        b.push_u16_le(if far { 45 } else { 20 })
+        common(mut b, l, when, far)
+        let short: u32 = if far { 0xFFFF_FFFF } else { l.size.to_u32() }
+        b.push_u32_le(short)
+        b.push_u32_le(short)
+        b.push_u16_le(l.name.len().to_u16())
+        b.push_u16_le(if far { 28 } else { 0 })
+        for _ in 0..3 { b.push_u16_le(0) }
+        b.push_u32_le(0)
+        b.push_u32_le(if far { 0xFFFF_FFFF } else { l.at.to_u32() })
+        b.push_str(l.name)
+        if far {
+            b.push_u16_le(1)
+            b.push_u16_le(24)
+            b.push_u64_le(l.size)
+            b.push_u64_le(l.size)
+            b.push_u64_le(l.at)
+        }
+    }
+    let size = b.len()
+    let far = at >= wide || size >= wide || all.len() >= 0xFFFF
+    if far {
+        b.push_u32_le(0x06064B50)
+        b.push_u64_le(44)
+        b.push_u16_le(45)
+        b.push_u16_le(45)
+        b.push_u32_le(0)
+        b.push_u32_le(0)
+        b.push_u64_le(all.len())
+        b.push_u64_le(all.len())
+        b.push_u64_le(size)
+        b.push_u64_le(at)
+        b.push_u32_le(0x07064B50)
+        b.push_u32_le(0)
+        b.push_u64_le(at + size)
+        b.push_u32_le(1)
+    }
+    b.push_u32_le(0x06054B50)
+    b.push_u32_le(0)
+    let count: u16 = if far { 0xFFFF } else { all.len().to_u16() }
+    b.push_u16_le(count)
+    b.push_u16_le(count)
+    b.push_u32_le(if far { 0xFFFF_FFFF } else { size.to_u32() })
+    b.push_u32_le(if far { 0xFFFF_FFFF } else { at.to_u32() })
+    b.push_u16_le(0)
+    b
+}
