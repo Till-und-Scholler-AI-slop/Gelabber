@@ -49,7 +49,7 @@ uint32_t gab_frame_share(uint32_t id) {
     gab_picture_data *f = gab_frame_use(id); if (!f) return 0;
     atomic_fetch_add(&f->holders, 1); uint32_t copy = gab_frame_wrap(f); gab_frame_done(id); return copy;
 }
-static uint8_t byte(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static uint8_t to_byte(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 int32_t gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *out, size_t n) {
     gab_picture_data *f = gab_frame_use(id); if (!f) return GAB_BAD_HANDLE;
     size_t w = f->width, h = f->height; int32_t rc = n < w * h * 4 ? GAB_BAD_ARGUMENT : GAB_OK;
@@ -60,7 +60,7 @@ int32_t gab_frame_read(uint32_t id, uint32_t mirrored, uint8_t *out, size_t n) {
             uint8_t *p = to + 4 * (mirrored ? w - 1 - x : x); if (f->format == GAB_BGRA) { memcpy(p, in + x * 4, 4); continue; }
             /* BT.709 with the narrow range */
             int c = 298 * (in[x] - 16) + 128, u = uv[x & ~(size_t)1] - 128, v = uv[x | 1] - 128;
-            p[0] = byte((c + 541 * u) >> 8); p[1] = byte((c - 55 * u - 136 * v) >> 8); p[2] = byte((c + 459 * v) >> 8); p[3] = 255;
+            p[0] = to_byte((c + 541 * u) >> 8); p[1] = to_byte((c - 55 * u - 136 * v) >> 8); p[2] = to_byte((c + 459 * v) >> 8); p[3] = 255;
         }
     }
     gab_frame_done(id); return rc;

@@ -176,7 +176,7 @@ export function pictures(tell, synthetic) {
     let stream
     try {
       const { constraints } = await kit()
-      stream = await devices.getDisplayMedia(await constraints('screen', { ...size, sound: want.sound }))
+      stream = await devices.getDisplayMedia(await constraints('screen', { ...size, sound: want.sound, spares: !!devices.getSupportedConstraints().restrictOwnAudio }))
       // Viewers go from one picture to the next and never see an end.
       if (live) await first(stream)
     } catch (e) {
