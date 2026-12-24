@@ -31,14 +31,23 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
     let over = c.side.is_some() && c.shape is .Narrow
     b.el(.Row, "app") { mut b =>
         if c.shape is .Phone {
-            match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
+            b.el(.Col, "frame") { mut b =>
+                match c.level() { .Lists => lists(s, mut b), .Page => page(s, mut b), .Side => side(s, mut b) }
+                // The page of the call has its own controls.
+                if !(c.level() is .Page && c.room == c.calls.place()) { call_bar(s, mut b) }
+            }
         } else {
             lists(s, mut b)
             edge(c, false, mut b)
-            page(s, mut b)
-            if c.side.is_some() && !over {
-                edge(c, true, mut b)
-                side(s, mut b)
+            b.el(.Col, "frame") { mut b =>
+                b.el(.Row, "frame-page") { mut b =>
+                    page(s, mut b)
+                    if c.side.is_some() && !over {
+                        edge(c, true, mut b)
+                        side(s, mut b)
+                    }
+                }
+                call_bar(s, mut b)
             }
         }
     }
@@ -49,6 +58,8 @@ fn draw_in(s: State, mut b: view.Build<Msg>) {
         b.leave()
     }
 }
+
+fn call_bar(s: State, mut b: view.Build<Msg>) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_bar(s.calls, s.core, mut b) } }
 
 /// The line between two panes. A mouse can pull it, and the arrow keys move it.
 fn edge(c: app.base.Core, right: bool, mut b: view.Build<Msg>) {

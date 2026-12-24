@@ -25,6 +25,7 @@ pub enum Input {
     Kept { key: str, value: str }
     /// Caps lock went on or off while a secret was typed.
     Caps { on: bool }
+    Call(CallTold)
     /// Whether the open conversation is scrolled to its newest message. Told when it changes.
     Newest { newest: bool }
     /// The window came to the front, or something else did.
@@ -62,6 +63,8 @@ pub struct Begin {
     passkeys: bool = false
     /// The browser can read QR codes with the camera.
     scans: bool = false
+    /// The browser can show others a screen. Phones cannot.
+    screens: bool = true
     /// The host can take a colour from the screen.
     dropper: bool = false
 }
@@ -129,6 +132,7 @@ pub enum Fx {
     /// Puts the cursor into the first text field of several lines.
     Write
     Reload
+    Call(CallOrder)
     /// Opens an address outside of the app, which stays.
     Visit { href: str }
     /// Scrolls the node into sight as little as it takes, without giving it the focus.

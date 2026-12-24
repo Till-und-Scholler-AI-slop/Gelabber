@@ -115,6 +115,7 @@ pub fn App.say(mut a: App, text: lang.Text) {
 /// A person does something to the node `id`. False if nothing there reacts to it.
 pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool {
     a.s.core.clock(now)
+    app.calls.awake(mut a.s.calls, mut a.s.core)
     if e is .Older | .Newer {
         // Rows that we have come first; only then does the subject ask the server.
         let list: u64 = match a.screen.root.at(id) { .Some(n) => n.key, .None => 0 }

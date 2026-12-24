@@ -129,3 +129,17 @@ test "a link to a file of our server is downloaded with the session, any other o
     c.step(.Open { href: "https://example.org/x" })
     assert c.orders.len() == 1 && c.tasks.contains(.Browse { href: "https://example.org/x" })
 }
+
+test "news of the running call goes on arriving after the client has asked its host for something else" {
+    let c = start(Kept {})
+    let join = model.Call.Join { ticket: "", udp: 1, hashes: [], certificates: "" }
+    c.perform(.Call(.Join { join: join.clone(), muted: false, deafened: false, setup: app.base.CallSetup {} }))
+    let turn = c.called
+    c.perform(.Call(.Renew { join: join.clone() }))
+    c.perform(.Call(.Watch { seats: [2] }))
+    c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Busy) } }, app.play.NOW)
+    assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
+    c.perform(.Call(.Leave))
+    c.hear_call(host.call.News { turn, what: .Camera { shows: .None, why: .Some(.Gone) } }, app.play.NOW)
+    assert c.app.s.core.calls.pictures.camera.why == .Some(.Busy)
+}

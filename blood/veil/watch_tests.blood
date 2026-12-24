@@ -1,0 +1,45 @@
+namespace veil
+
+/// A camera with 60 pictures a second for `ms`, of which each needs `needs` ms. Answers how many went out.
+fn film(mut w: Watch, from: i64, ms: i64, needs: i64) -> i64 {
+    let out: i64 = 0
+    let busy = from
+    let t = from
+    while t < from + ms {
+        if t >= busy && w.takes(t * 1_000) {
+            busy = t + needs
+            if w.done(busy * 1_000) { out += 1 }
+        }
+        t += 16
+    }
+    out
+}
+
+test "an effect that keeps up goes on, with at most 30 pictures a second" {
+    let w = Watch.open(0)
+    let n = film(mut w, 0, 60_000, 30)
+    assert n > 1_700 && n <= 1_900 && w.over(60_000_000) is .None
+}
+
+test "an effect that needs more than 40 ms for a picture is over after five seconds, a hiccup is not" {
+    let w = Watch.open(0)
+    let _ = film(mut w, 0, 4_000, 60)
+    assert w.over(4_000_000) is .None
+    let _ = film(mut w, 4_000, 2_000, 60)
+    assert w.over(6_000_000) == .Some(.Slow) && !w.takes(7_000_000)
+    let x = Watch.open(0)
+    let _ = film(mut x, 0, 4_000, 20)
+    let _ = film(mut x, 4_000, 800, 80)
+    let _ = film(mut x, 4_800, 6_000, 20)
+    assert x.over(11_000_000) is .None
+}
+
+test "without a first picture for 20 seconds, or after a failure, the effect is over and nothing goes out" {
+    let w = Watch.open(0)
+    assert w.takes(1_000) && w.over(19_000_000) is .None
+    assert w.over(20_000_000) == .Some(.Late) && !w.done(20_100_000)
+    let x = Watch.open(0)
+    assert x.takes(1_000)
+    x.fails()
+    assert x.over(2_000) == .Some(.Broken) && !x.done(3_000) && !x.takes(50_000)
+}

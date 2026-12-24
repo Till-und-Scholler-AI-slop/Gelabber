@@ -9,6 +9,9 @@ pub struct Sample {
     sofa: model.Id<model.Server>
     general: model.Id<model.Room>
     plans: model.Id<model.Room>
+    /// Voice channels.
+    lounge: model.Id<model.Room>
+    kitchen: model.Id<model.Room>
     photos: model.Id<model.Room>
     /// In the other server.
     trips: model.Id<model.Room>
@@ -31,14 +34,14 @@ pub fn sample() -> Sample {
     let general = f.add_room(sofa, .Text, "allgemein")
     let plans = f.add_room(sofa, .Text, "pläne")
     let photos = f.add_room(sofa, .Text, "fotos-vom-letzten-ausflug-ans-meer")
-    let _ = f.add_room(sofa, .Voice, "Wohnzimmer")
-    let _ = f.add_room(sofa, .Voice, "Küche")
+    let lounge = f.add_room(sofa, .Voice, "Wohnzimmer")
+    let kitchen = f.add_room(sofa, .Voice, "Küche")
     f.me = .Some(rafi)
     f.door.here = [f.user(rafi), f.user(mira)]
     f.security = .Some(security())
     talk(mut f, general, rafi, mira, till, ada)
     f.now_ms = NOW
-    Sample { fake: move f, rafi, mira, till, sofa, general, plans, photos, trips }
+    Sample { fake: move f, rafi, mira, till, sofa, general, plans, photos, lounge, kitchen, trips }
 }
 
 /// The account of somebody who has set up everything there is.

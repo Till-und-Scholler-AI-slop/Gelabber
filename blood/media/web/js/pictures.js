@@ -1,22 +1,44 @@
 // Codes and shows pictures with WebCodecs.
 import { now } from "./engine.js";
 
-// `isConfigSupported` cannot be trusted: Firefox says yes to H.264 and fails, WebKit to VP8. So the
-// next one is taken whenever one fails, for every encoder of this page.
-const WAYS = [
-  { name: "H264", codec: "avc1.42E02A", avc: { format: "annexb" }, hardwareAcceleration: "prefer-hardware" },
-  { name: "H264", codec: "avc1.42E02A", avc: { format: "annexb" }, hardwareAcceleration: "no-preference" },
-  { name: "Vp8", codec: "vp8", hardwareAcceleration: "no-preference" },
-];
-const DECODES = { H264: "avc1.42E02A", Vp8: "vp8", Vp9: "vp09.00.40.08", Av1: "av01.0.08M.08", Hevc: "hvc1.1.6.L123.B0" };
-let way = 0;
+// The profile and level a size needs, as browsers want to read it.
+const large = ({ width, height, fps }) => width * height * fps > 1920 * 1088 * 60;
+const NAMES = {
+  H264: (c) => (large(c) ? "avc1.42E034" : "avc1.42E02A"),
+  Vp8: () => "vp8",
+  Vp9: (c) => (large(c) ? "vp09.00.52.08" : "vp09.00.41.08"),
+  Av1: (c) => (large(c) ? "av01.0.13M.08" : "av01.0.09M.08"),
+  Hevc: () => "hvc1.1.6.L153.B0",
+};
+const CODES = ["H264", "Vp8", "Vp9", "Av1"];
+const config = ({ codec, hardware }, size) => ({
+  codec: NAMES[codec](size), width: size.width, height: size.height, framerate: size.fps, bitrate: size.bits,
+  latencyMode: "realtime", bitrateMode: "constant", hardwareAcceleration: hardware ? "prefer-hardware" : software[codec] ?? "no-preference",
+  ...(codec === "H264" && { avc: { format: "annexb" } }),
+});
+const software = {};
+
+// What this browser says it can do. It cannot be trusted: Firefox says yes to H.264 and fails,
+// WebKit to VP8. So the engine hears of every failure and takes another way.
+export async function gear() {
+  const size = { width: 1280, height: 720, fps: 30, bits: 1_500_000 };
+  const yes = (ask) => ask.then((a) => a.supported, () => false);
+  const shows = !("VideoDecoder" in globalThis) ? [] : (await Promise.all(Object.keys(NAMES).map(async (codec) => (await yes(VideoDecoder.isConfigSupported({ codec: NAMES[codec](size), optimizeForLatency: true }))) && codec))).filter(Boolean);
+  if (!("VideoEncoder" in globalThis)) return { shows, codes: [] };
+  const can = (coder) => yes(VideoEncoder.isConfigSupported(config(coder, size)));
+  const codes = await Promise.all(CODES.map(async (codec) => {
+    const hardware = await can({ codec, hardware: true });
+    software[codec] = "prefer-software";
+    if (!(await can({ codec, hardware: false }))) software[codec] = "no-preference";
+    return [hardware && { codec, hardware: true }, (await can({ codec, hardware: false })) && { codec, hardware: false }];
+  }));
+  return { shows, codes: codes.flat().filter(Boolean) };
+}
+
 // How often in a row a decoder of a codec failed without a single picture. Making one may block this
 // thread, and with it the voices, so a codec that never works is given up.
 const failures = {};
 const FAILS_MOST = 2;
-
-// Tests begin with a codec of their choice.
-export function beginWith(name) { way = WAYS.findIndex((w) => w.name === name); }
 
 // An encoder without an answer for this long is broken, although it does not say so.
 const ANSWERS_WITHIN = 3_000_000;
@@ -27,52 +49,43 @@ const REPEAT_AFTER = 900_000;
 
 // One size of one source.
 export class Coder {
-  constructor(slot, onPicture, onTrouble) {
-    Object.assign(this, { slot, onPicture, onTrouble, key: true, encoder: null, size: null, base: now(), asked: 0, answered: 0 });
+  // `cannot(coder)` is called when this way to code does not work here.
+  constructor(slot, onPicture, cannot, onTrouble) {
+    Object.assign(this, { slot, onPicture, cannot, onTrouble, key: true, encoder: null, size: null, base: now(), asked: 0, answered: 0 });
   }
 
-  code({ width, height, fps, bits }) {
-    const same = this.size && this.size.width === width && this.size.height === height && this.size.fps === fps;
-    this.size = { width, height, fps, bits };
-    if (same && this.encoder?.state === "configured") this.encoder.configure(this.config());
+  code(size) {
+    const old = this.size;
+    const same = old && ["width", "height", "fps"].every((k) => old[k] === size[k]) && old.coder.codec === size.coder.codec && old.coder.hardware === size.coder.hardware;
+    this.size = size;
+    if (same && this.encoder?.state === "configured") this.encoder.configure(config(size.coder, size));
     else this.start();
-  }
-
-  config() {
-    const { name, ...rest } = WAYS[this.way];
-    const { width, height, fps, bits } = this.size;
-    return { ...rest, width, height, framerate: fps, bitrate: bits, latencyMode: "realtime", bitrateMode: "constant" };
   }
 
   start() {
     this.shut();
     this.key = true;
     this.asked = this.answered = 0;
-    while (way < WAYS.length) {
-      this.way = way;
-      const mine = new VideoEncoder({
-        output: (chunk) => {
-          if (this.encoder !== mine) return;
-          this.answered = now();
-          const data = new Uint8Array(chunk.byteLength);
-          chunk.copyTo(data);
-          this.onPicture(this.slot, WAYS[this.way].name, chunk.type === "key", chunk.timestamp + this.base, data);
-        },
-        error: (e) => { if (this.encoder === mine) this.failed(e); },
-      });
-      this.encoder = mine;
-      try { return mine.configure(this.config()); } catch (e) { this.next(e); }
-    }
-    this.encoder = null;
-    this.onTrouble("no video encoder works");
+    const { coder } = this.size;
+    const mine = (this.encoder = new VideoEncoder({
+      output: (chunk) => {
+        if (this.encoder !== mine) return;
+        this.answered = now();
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        this.onPicture(this.slot, coder.codec, chunk.type === "key", chunk.timestamp + this.base, data);
+      },
+      error: (e) => { if (this.encoder === mine) this.failed(e); },
+    }));
+    try { mine.configure(config(coder, this.size)); } catch (e) { this.failed(e); }
   }
 
-  next(e) {
-    this.onTrouble(`${WAYS[this.way].codec} ${WAYS[this.way].hardwareAcceleration}: ${e.message}`);
-    if (way === this.way) way++;
+  failed(e) {
+    const { coder } = this.size;
+    this.shut();
+    this.onTrouble(`${coder.codec} ${coder.hardware ? "in hardware" : "in software"}: ${e.message}`);
+    this.cannot(coder);
   }
-
-  failed(e) { this.next(e); this.start(); }
 
   push(frame, taken) {
     const e = this.encoder;
@@ -114,9 +127,9 @@ export class Source {
 
 // Where the pictures of somebody are shown.
 export class Tile {
-  constructor(onBroken, onTrouble, onShown) { Object.assign(this, { onBroken, onTrouble, onShown, screen: null, decoder: null, base: 0, due: new Map(), waiting: [] }); }
+  constructor(onBroken, onNever, onTrouble, onFirst, onShown) { Object.assign(this, { onFirst, seen: false, onBroken, onNever, onTrouble, onShown, screen: null, decoder: null, base: 0, due: new Map(), waiting: [] }); }
 
-  set canvas(c) { this.screen = c.getContext("2d", { alpha: false }); }
+  set canvas(c) { this.screen = c.getContext("2d", { alpha: false }); this.seen = false; }
 
   decode({ fresh, codec, key, taken_us, show_us }, data) {
     if (failures[codec] >= FAILS_MOST) return;
@@ -134,7 +147,7 @@ export class Tile {
         error: (e) => { if (this.decoder === mine) this.failed(codec, e); },
       });
       this.decoder = mine;
-      mine.configure({ codec: DECODES[codec], optimizeForLatency: true });
+      mine.configure({ codec: NAMES[codec]({ width: 1280, height: 720, fps: 30 }), optimizeForLatency: true });
     }
     const timestamp = taken_us - this.base;
     if (show_us != null) this.due.set(timestamp, show_us);
@@ -146,6 +159,7 @@ export class Tile {
     failures[codec] = (failures[codec] ?? 0) + 1;
     if (failures[codec] < FAILS_MOST) return this.onBroken();
     this.onTrouble(`${codec} cannot be shown here: ${e.message}`);
+    this.onNever(codec);
   }
 
   // Puts the newest picture on the screen whose moment has come.
@@ -157,6 +171,8 @@ export class Tile {
     if (c) {
       if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) { c.width = frame.displayWidth; c.height = frame.displayHeight; }
       this.screen.drawImage(frame, 0, 0);
+      if (!this.seen) this.onFirst();
+      this.seen = true;
     }
     this.onShown?.(frame, taken, at);
     frame.close();
@@ -165,6 +181,7 @@ export class Tile {
   shut() {
     const d = this.decoder;
     this.decoder = null;
+    this.seen = false;
     if (d && d.state !== "closed") d.close();
     for (const w of this.waiting) w.frame.close();
     this.waiting = [];

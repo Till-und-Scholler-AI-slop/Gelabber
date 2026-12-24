@@ -24,7 +24,6 @@ pub const HIDE_MEMBERS: lang.Text = lang.Text { de: "Mitglieder ausblenden", en:
 pub const NO_SERVER_TITLE: lang.Text = lang.Text { de: "Du bist noch auf keinem Server", en: "You are not on a server yet" }
 pub const NO_SERVER: lang.Text = lang.Text { de: "Erstelle einen Server für deine Gruppe oder lass dich auf einen einladen.", en: "Create a server for your group, or ask someone to invite you to theirs." }
 pub const NO_ROOM: lang.Text = lang.Text { de: "Dieser Server hat noch keinen Kanal.", en: "This server has no channel yet." }
-pub const VOICE_LATER: lang.Text = lang.Text { de: "Anrufe kann diese Version noch nicht.", en: "This version cannot make calls yet." }
 
 pub fn member_count(l: model.Language, n: u64) -> str {
     match l {
