@@ -18,7 +18,10 @@ fn Fake.file_act(mut f: Fake, c: model.File.Command) -> model.File.Reply fails {
         }
         .Shared { room, kind, before } => f.shared(room, kind, before ?? std.i64.MAX)
         .Links { room, before } => f.links(room, before ?? std.i64.MAX)
-        .Allowance => .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: 212_000_000, most: .Some(1_073_741_824), until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })
+        .Allowance => {
+            if f.refuse_allowance { fail .Broken }
+            .Allowance(model.File.Allowance { file_most: 26_214_400, message_most: 104_857_600, used: f.used, most: f.used_most, until_ms: (f.now_ms / 86_400_000 + 1) * 86_400_000 })
+        }
     }
 }
 
