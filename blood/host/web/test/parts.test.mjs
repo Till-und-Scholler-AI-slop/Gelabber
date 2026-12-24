@@ -108,18 +108,16 @@ everywhere(it => {
   it('a finger moves a row aside, and only far enough counts', { width: 390, touch: true }, async page => {
     await scene(page, 'parts', true)
     const swipe = by => page.locator('button', { hasText: 'Bausteine 2' }).evaluate((e, by) => {
-      const b = e.getBoundingClientRect(), x = b.x + 150, y = b.y + 10
-      const say = (type, x) => {
-        const ev = new Event(type, { bubbles: true })
-        ev.touches = type === 'touchend' ? [] : [{ clientX: x, clientY: y }]
-        e.dispatchEvent(ev)
-      }
-      say('touchstart', x); say('touchmove', x + by / 2); say('touchmove', x + by); say('touchend', x + by)
+      const b = e.getBoundingClientRect()
+      const at = x => ({ bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, clientX: b.x + 150 + x, clientY: b.y + 10 })
+      e.dispatchEvent(new PointerEvent('pointerdown', at(0)))
+      for (let i = 1; i <= 5; i++) e.dispatchEvent(new PointerEvent('pointermove', at(by * i / 5)))
+      e.dispatchEvent(new PointerEvent('pointerup', at(by)))
     }, by)
     const count = () => page.locator('p', { hasText: /^\d+ gewischt$/ }).innerText()
     await swipe(-40)
     assert.equal(await count(), '0 gewischt')
-    await swipe(-80)
+    await swipe(-140)
     assert.equal(await count(), '1 gewischt')
   })
 

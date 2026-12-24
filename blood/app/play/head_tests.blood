@@ -1,0 +1,93 @@
+/// The bar over a conversation, the person's own corner, and the page of somebody without a server.
+namespace app.play
+
+test "APP-041 the bar of a channel has its icon, name, topic and buttons, and marks a new pin and a muted channel" {
+    let s = sample()
+    let (mira, sofa, plans, lounge) = (s.mira, s.sofa, s.plans, s.lounge)
+    for r in mut s.fake.rooms { if r.id == plans { r.topic = "Wohin am **Samstag**?" } }
+    let id = s.fake.write(mira, plans, "Um acht am Bahnhof")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${plans.n}", ..begin_wide() })
+    assert p.says("Wohin am Samstag?")
+    assert p.has("Nachrichten suchen") && p.has("Angeheftete Nachrichten") && p.has("Benachrichtigungen für hier")
+    p.press("pläne, Details")
+    assert p.says("Textkanal in Sofa") && p.has("Kanal bearbeiten")
+    p.press_away()
+    p.fake.pin(mira, id)
+    p.settle()
+    assert p.has("Angeheftete Nachrichten, eine neue")
+    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + 3_600_000) })
+    p.settle()
+    p.press("Benachrichtigungen für hier, stumm")
+    assert p.app.screen.root.kids.any({ k => k.kind is .Dialog })
+    p.press_away()
+    // The stage of a voice channel has no messages to search.
+    p.tell(.Went { path: "/s/${sofa.n}/c/${lounge.n}" })
+    assert p.has("Wohnzimmer, Details") && !p.has("Nachrichten suchen")
+}
+
+test "APP-041 in a direct conversation the name leads to the profile of the other one" {
+    let (p, s) = friendly("/d", 1280)
+    let i = p.fake.talks.find_index({ t => t.room.kind is .Direct && t.people.contains(s.mira) }) ?? 0
+    p.tell(.Went { path: "/d/${p.fake.talks[i].room.id.n}" })
+    p.press("Mira Lang, Details")
+    assert p.app.s.core.side == .Some(.Profile(s.mira))
+}
+
+test "APP-084 ACC-175 the own corner shows face, name, presence with its end and status, and marks an answer to feedback and open work" {
+    let s = sample()
+    s.fake.run_it()
+    let me = s.rafi
+    let _ = s.fake.add_feedback(.Praise, "Toll", true, "")
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("Rafi, @rafi")
+    p.press("Rafi, @rafi")
+    p.press("Nicht stören")
+    p.press("1 Stunde")
+    assert p.has("Rafi, Nicht stören bis 15:20")
+    p.press("Dein Konto")
+    assert p.has("Abmelden")
+    p.press_away()
+    let before = p.app.screen.root.words().contains("neu")
+    p.fake.answer_feedback(p.fake.feedback[0].id, "Danke!")
+    p.wait(1)
+    assert p.app.s.core.contact.feedback == .Some(1)
+    p.press("Dein Konto")
+    assert p.says("Feedback (1)")
+    let _ = (me, before)
+}
+
+test "ACC-214 ACC-213 the account menu leads to profile, help and the program, and reloads the installed app, asking when something would be lost" {
+    let s = sample()
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, system: "windows", ..begin_wide() })
+    p.press("Dein Konto")
+    assert p.has("Profil") && p.has("Tastenkürzel") && p.has("Hilfe") && p.has("Desktop-App") && !p.has("Neu laden") && !p.has("Betrieb")
+    p.press("Hilfe")
+    assert p.fake.done.any({ x => x is .Visit { href } && href == "https://chat.example/de/hilfe" })
+    p.press("Dein Konto")
+    p.press("Profil")
+    assert p.where() == "/settings/profile"
+    p.tell(.Web(app.base.Web { installed: true, alone: true, secure: true }))
+    p.press("Dein Konto")
+    p.press("Neu laden")
+    assert p.fake.done.any({ x => x is .Reload })
+}
+
+test "APP-005 somebody without a server is greeted by name, and may create or join one, choose a picture and install the app" {
+    let s = sample()
+    let kim = s.fake.add_person("Kim", "kim")
+    s.fake.me = .Some(kim)
+    let p = Play.start(move s.fake, app.base.Begin { browser: true, ..begin_wide() })
+    assert p.says("Willkommen, Kim!") && !p.has("Gelabber als App installieren")
+    p.press("Mit Einladung beitreten")
+    assert p.has("Einladungslink oder Code")
+    p.press_away()
+    p.press("Server erstellen")
+    assert p.has("Name des Servers")
+    p.press_away()
+    p.tell(.Web(app.base.Web { engine: .Chromium, secure: true, can_ask: true }))
+    p.press("Gelabber als App installieren")
+    assert p.where() == "/settings/app"
+    p.tell(.Went { path: "/" })
+    p.press("Profilbild wählen")
+    assert p.where() == "/settings/profile"
+}

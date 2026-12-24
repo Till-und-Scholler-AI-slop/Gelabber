@@ -23,6 +23,7 @@ const TRACK: Style = Style { row: true, w: .Px(36), h: .Px(20), pad: all(2), ali
 const TICK: Style = Style { row: true, w: .Px(18), h: .Px(18), align: .Center, justify: .Center, radius: .Sm, line: .Outline }
 const DOT: Style = Style { radius: .Full, align: .Center, justify: .Center }
 const CHIP: Style = Style { row: true, h: .Px(24), pad: sides(8, 2), gap: 4, align: .Center, radius: .Sm, bg: .Field, ink: .Text, text: .Label }
+const EDGE: Style = Style { row: true, w: .Fill, h: .Px(28), pad: sides(8, 0), gap: 6, align: .Center, justify: .Center, bg: .Accent, ink: .OnAccent, text: .Label, strong: true }
 const BADGE: Style = Style { h: .Px(18), min_h: 18, pad: sides(6, 1), radius: .Full, bg: .Accent, ink: .OnAccent, text: .Small, strong: true, center: true }
 const TOAST: Style = Style { row: true, pad: sides(16, 12), gap: 12, align: .Center, bg: .Raised, ink: .Text, radius: .Lg, shadow: 1, text: .Body }
 const NOTICE: Style = Style { row: true, w: .Fill, pad: sides(16, 8), gap: 8, align: .Center, text: .Body, ink: .Text, bg: .TintAccent }
@@ -164,7 +165,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "hue-usual", is: Style { row: true, h: .Px(36), pad: sides(12, 0), align: .Center, radius: .Full, line: .Outline, hover: OVER, selected: Paint { bg: .Selected } } }
     Look { name: "face-square", is: Style { radius: .Lg } }
     Look { name: "tile", is: Style { radius: .Lg, bg: .Field, ..AVATAR } }
-    Look { name: "tile-small", is: Style { radius: .Sm, bg: .Field, text: .Small, ..AVATAR } }
+    Look { name: "tile-tiny", is: Style { radius: .Sm, bg: .Field, text: .Small, ..AVATAR } }
     Look { name: "tile-large", is: Style { radius: .Lg, bg: .Field, text: .Display, ..AVATAR } }
     Look { name: "face", is: Style { radius: .Full } }
     Look { name: "seat", is: Style {} }
@@ -174,6 +175,8 @@ fn plain() -> Vec<Look> { [
     Look { name: "dot-busy", is: Style { bg: .Busy, ..DOT } }
     Look { name: "dot-offline", is: Style { bg: .Offline, ..DOT } }
     Look { name: "badge", is: BADGE }
+    Look { name: "edge-up", is: Style { pin: .TopStart, ..EDGE } }
+    Look { name: "edge-down", is: Style { pin: .BottomStart, ..EDGE } }
     Look { name: "dot", is: Style { w: .Px(6), h: .Px(6), ..DOT } }
     Look { name: "dot-on", is: Style { w: .Px(6), h: .Px(6), bg: .Accent, ..DOT } }
     Look { name: "live", is: Style { bg: .Live, ink: .OnLive, ..BADGE } }

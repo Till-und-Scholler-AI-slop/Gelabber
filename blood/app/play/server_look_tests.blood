@@ -8,7 +8,7 @@ priv fn settings_of(move s: Sample) -> Play {
     p
 }
 
-priv fn look_of(p: Play, id: model.Id<model.Server>) -> model.Server {
+priv fn kept_of(p: Play, id: model.Id<model.Server>) -> model.Server {
     for s in p.fake.servers { if s.id == id { return s.clone() } }
     model.Server { id, name: "", owner: model.Id<model.User> { n: 0 } }
 }
@@ -28,10 +28,10 @@ test "SRV-009 a manager chooses the part of a picture, and it stands in the rail
     assert p.app.screen.root.find(.Cutter, "Ausschnitt für das Serverbild") != 0
     p.press("Speichern")
     assert p.fake.asked.any({ x => x is .Server(.Picture { part: .Face, cut, server, .. }) && server == sofa && cut == model.Cut { x: 180, y: 0, w: 600 } })
-    let .Some(id) = look_of(p, sofa).picture else { assert false }
+    let .Some(id) = kept_of(p, sofa).picture else { assert false }
     assert p.says("Das Serverbild ist gespeichert.") && hangs(p.app.screen.root, "face-square", id) == 2
     p.press("Serverbild entfernen")
-    assert look_of(p, sofa).picture == .None && !p.has("Serverbild entfernen")
+    assert kept_of(p, sofa).picture == .None && !p.has("Serverbild entfernen")
 }
 
 test "SRV-010 a banner is three times as wide as high and stands above the channels and on the overview" {
@@ -41,7 +41,7 @@ test "SRV-010 a banner is three times as wide as high and stands above the chann
     p.pick("Serverbanner wählen", "sofa.png")
     p.press("Speichern")
     assert p.fake.asked.any({ x => x is .Server(.Picture { part: .Banner, cut, .. }) && cut == model.Cut { x: 0, y: 140, w: 960 } })
-    let .Some(id) = look_of(p, sofa).banner else { assert false }
+    let .Some(id) = kept_of(p, sofa).banner else { assert false }
     p.press("Sofa")
     p.press("Übersicht")
     assert hangs(p.app.screen.root, "banner-rooms", id) == 1 && hangs(p.app.screen.root, "banner-page", id) == 1
@@ -55,18 +55,19 @@ test "SRV-011 the accent of a server replaces that of the theme there, and every
     for i in 0..kit.COLORS.len() { if kit.COLORS[i].0 is .Accent { at = i } }
     let own = p.app.s.core.dress.colors[at]
     p.press("Akzentfarbe: Blau")
-    assert look_of(p, sofa).accent == .Some(0x3F72C4)
+    assert kept_of(p, sofa).accent == .Some(0x3F72C4)
+    p.type_into("Akzentfarbe: Eigene Farbe", "#12zz99")
+    assert kept_of(p, sofa).accent == .Some(0x3F72C4) && p.hint("Akzentfarbe: Eigene Farbe") == "Schreib die Farbe so: #1a2b3c"
+    p.press("Sofa")
     let theirs = p.app.s.core.dress.colors[at]
     assert theirs != own
-    p.type_into("Akzentfarbe: Eigene Farbe", "#12zz99")
-    assert look_of(p, sofa).accent == .Some(0x3F72C4) && p.hint("Akzentfarbe: Eigene Farbe") == "Schreib die Farbe so: #1a2b3c"
     // Elsewhere the colours are the person's own.
     p.press("Direktnachrichten")
     assert p.app.s.core.dress.colors[at] == own
     p.press("Sofa")
     assert p.app.s.core.dress.colors[at] == theirs
     p.tell(.Visit { path: "/settings/themes" })
-    p.press("Farben der Server übernehmen")
+    p.press("Akzentfarbe des Servers übernehmen")
     p.press("Sofa")
     assert p.app.s.core.dress.colors[at] == own
 }

@@ -1,0 +1,248 @@
+/// Conversations that a browser keeps, so that they can be read without a connection and right after a
+/// start. It holds what the person opened here, and only as long as they may still read it.
+namespace app.base
+
+const COPIED_ROOMS: u64 = 20
+const COPIED_MESSAGES: u64 = 50
+/// A browser gives everything of one site about five million characters.
+const COPIED_BYTES: u64 = 150_000
+const COPIED_MS: i64 = 30 * 86_400_000
+/// The choice of the person on this device.
+pub const COPIES: str = "copies"
+const COPY_LIST: str = "copy.list"
+const COPY_START: str = "copy.start"
+const COPY_TIMER: str = "copy"
+/// Behind every message there is. A page before it is the newest one, for a conversation that is open
+/// somewhere further up.
+const COPY_END: i64 = 9_223_372_036_854_775_807
+
+/// The newest conversation comes first.
+@derive(Eq, Show, std.Json)
+struct Copied { room: model.Id<model.Room>, used_ms: i64, first_ms: i64 = 9_223_372_036_854_775_807, people: Vec<model.Id<model.User>> = [] }
+
+/// What a start needs to know, so that the conversations can be shown with their names.
+@derive(Eq, Show, std.Json)
+struct CopiedStart { saved_ms: i64, start: model.Start }
+
+fn copy_key(room: model.Id<model.Room>) -> str { "copy.${room.n}" }
+
+/// In the window of the installed app until somebody switches it off, in a tab only after somebody
+/// switched it on.
+pub fn Core.keeps_copies(c: Core) -> bool { if c.web is .Some(w) { c.chose(COPIES, w.alone) } else { false } }
+
+pub fn Core.keep_copies(mut c: Core, on: bool) {
+    c.choose(COPIES, on)
+    if !on { c.drop_copies() } else if c.room is .Some(room) { c.copy_opened(room) }
+}
+
+/// Deletes everything that this device keeps of conversations.
+fn Core.drop_copies(mut c: Core) {
+    let keys: Vec<str> = []
+    for s in c.saved { if s.key.starts_with("copy.") { keys.push(s.key.clone()) } }
+    for k in keys { c.save(k, "") }
+    c.to_copy = []
+}
+
+fn Core.copied_rooms(c: Core) -> Vec<Copied> {
+    let .Some(text) = c.kept(COPY_LIST) else { return [] }
+    match try std.json.decode<Vec<Copied>>(text) { .Ok(list) => list, .Err(_) => [] }
+}
+
+/// What a channel with a warning shows never stays on a device.
+fn Core.may_copy(c: Core, room: model.Id<model.Room>) -> bool {
+    let .Some(r) = c.room_at(room) else { return false }
+    let marked = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) ?? r } else { r }
+    if !(marked.warning is .None) { return false }
+    let .Some(id) = r.server else { return true }
+    if c.blocked.contains(id) { return false }
+    c.server_at(id) is .Some(s) && !s.adult && (try c.access(room)) is .Ok(a) && a.sees
+}
+
+/// Somebody opened this conversation.
+fn Core.copy_opened(mut c: Core, room: model.Id<model.Room>) {
+    if !c.keeps_copies() || !c.may_copy(room) { return }
+    let list: Vec<Copied> = [Copied { room, used_ms: c.now_ms }]
+    for x in c.copied_rooms() {
+        if x.room == room {
+            list[0].first_ms = x.first_ms
+            list[0].people = x.people.clone()
+        } else if list.len() < COPIED_ROOMS { list.push(x.clone()) } else { c.save(copy_key(x.room), "") }
+    }
+    c.save(COPY_LIST, std.json.encode(list))
+    c.copy_soon(room)
+}
+
+/// The conversation changed. One write after a pause is enough.
+pub fn Core.copy_soon(mut c: Core, room: model.Id<model.Room>) {
+    if c.to_copy.contains(room) || !c.keeps_copies() { return }
+    if c.to_copy.is_empty() { c.fx.push(.After { tag: COPY_TIMER.clone(), ms: 2000 }) }
+    c.to_copy.push(room)
+}
+
+fn Core.write_copies(mut c: Core) {
+    let rooms = std.mem.replace(mut c.to_copy, [])
+    if !(c.session is .In) || !c.keeps_copies() { return }
+    for room in rooms {
+        let messages: Vec<model.Message> = []
+        if c.histories.get_view(room) is .Some(h) && h.fresh {
+            if h.newer {
+                c.ask(.Message(.Read { room, part: .Before(model.Id { n: COPY_END }) }))
+                continue
+            }
+            for i in (std.num.max(h.rows.len(), COPIED_MESSAGES) - COPIED_MESSAGES)..h.rows.len() { messages.push(h.rows[i].message.clone()) }
+        } else { continue }
+        c.write_copy(room, move messages)
+    }
+    c.write_copied_start()
+}
+
+/// Takes the page that `write_copies` asked for. False if it is an answer for somebody else.
+fn Core.take_copy(mut c: Core, command: model.Command, reply: model.Reply) -> bool {
+    let .Message(.Read { room, part }) = command else { return false }
+    if !(part is .Before(id) && id.n == COPY_END) { return false }
+    if reply is .Message(.Page { messages, people, .. }) {
+        for u in people { c.meet(u) }
+        c.write_copy(room, messages.clone())
+        c.write_copied_start()
+    }
+    true
+}
+
+fn Core.write_copy(mut c: Core, room: model.Id<model.Room>, move messages: Vec<model.Message>) {
+    let list = c.copied_rooms()
+    let at = list.len()
+    for i in 0..list.len() { if list[i].room == room { at = i } }
+    if at == list.len() || !c.keeps_copies() { return }
+    let text = std.json.encode(messages)
+    while text.len() > COPIED_BYTES && messages.len() > 1 {
+        messages = messages.slice(messages.len() / 4 + 1, messages.len())
+        text = std.json.encode(messages)
+    }
+    let people: Vec<model.Id<model.User>> = []
+    for m in messages {
+        if !people.contains(m.author) { people.push(m.author) }
+        if m.answers is .Some(o) && o.author is .Some(by) && !people.contains(by) { people.push(by) }
+    }
+    list[at] = Copied { room, used_ms: c.now_ms, first_ms: if messages.is_empty() { c.now_ms } else { messages[0].made_ms }, people: move people }
+    c.save(copy_key(room), text)
+    c.save(COPY_LIST, std.json.encode(list))
+}
+
+/// Everything beside the messages: only the places and people that they name.
+fn Core.write_copied_start(mut c: Core) {
+    let list = c.copied_rooms()
+    if list.is_empty() {
+        c.save(COPY_START, "")
+        return
+    }
+    let people: Vec<model.Id<model.User>> = [c.me]
+    let rooms: Vec<model.Room> = []
+    let talks: Vec<model.Talk> = []
+    let last: Vec<model.Message> = []
+    for x in list {
+        for id in x.people { if !people.contains(id) { people.push(id) } }
+        if c.talk(x.room) is .Some(t) {
+            for id in t.people { if !people.contains(id) { people.push(id) } }
+            if c.last.get_view(x.room) is .Some(m) { last.push(m.to_owned()) }
+            talks.push(move t)
+            continue
+        }
+        let next: Option<model.Id<model.Room>> = .Some(x.room)
+        while next is .Some(id) {
+            let .Some(r) = c.room_at(id) else { break }
+            next = r.parent
+            if !rooms.any({ o => o.id == r.id }) { rooms.push(move r) }
+        }
+    }
+    let boards: Vec<model.Board> = []
+    let members: Vec<model.Server.Members> = []
+    let blocked: Vec<model.Server.Blocked> = []
+    for s in c.servers {
+        if c.blocked.get_view(s.id) is .Some(bar) { blocked.push(model.Server.Blocked { server: s.id, bar: bar.to_owned() }) }
+        if c.realms.get_view(s.id) is .Some(r) {
+            boards.push(r.board.clone())
+            let there: Vec<model.Member> = []
+            for id in people { if r.members.get_view(id) is .Some(seat) { there.push(seat.member.clone()) } }
+            members.push(model.Server.Members { server: s.id, members: move there })
+        }
+    }
+    let known: Vec<model.User> = []
+    for id in people { if c.people.get_view(id) is .Some(u) { known.push(u.to_owned()) } }
+    // Without them a person would lose the name that only the reader knows, and a blocked one would be back.
+    let social = model.People.Start { blocks: c.social.blocks.clone(), mine: c.social.mine }
+    for f in c.social.friends { if people.contains(f.user) { social.friends.push(f.clone()) } }
+    for id in people { if c.social.nicks.get_view(id) is .Some(name) { social.nicks.push(model.Nick { user: id, name: name.to_owned() }) } }
+    let start = model.Start {
+        public: c.public.clone()
+        directory: c.directory
+        status: c.kept(STATUS) ?? ""
+        accounts: model.Account.Start { me: c.me, people: move known }
+        servers: model.Server.Start { servers: c.servers.clone(), rooms: move rooms, boards: move boards, members: move members, confirmed: c.confirmed.clone(), blocked: move blocked }
+        social: move social
+        talks: model.Talk.Start { talks: move talks, last: move last }
+        notify: model.Notify.Start { choices: c.notice.choices.clone(), usual: c.notice.usual.clone(), prefs: c.notice.prefs }
+        look: c.looks.clone()
+        taste: c.taste
+    }
+    c.save(COPY_START, std.json.encode(CopiedStart { saved_ms: c.now_ms, start: move start }))
+}
+
+/// Shows what this device kept until the server says how everything is now.
+fn Core.show_copies(mut c: Core) {
+    if !(c.session is .Unknown) || !c.keeps_copies() || !c.chose("signed-in", false) { return }
+    let .Some(text) = c.kept(COPY_START) else { return }
+    if text.is_empty() { return }
+    // Another version of the app may have written it.
+    let .Ok(k) = try std.json.decode<CopiedStart>(text) else {
+        c.drop_copies()
+        return
+    }
+    if c.now_ms - k.saved_ms > COPIED_MS {
+        c.drop_copies()
+        return
+    }
+    c.begin(k.start.clone())
+    c.stand()
+}
+
+/// What the device kept of a conversation, for as long as the server has not answered.
+pub fn Core.copy_of(c: Core, room: model.Id<model.Room>) -> History {
+    let h = History {}
+    if !c.keeps_copies() { return h }
+    for m in c.copied_messages(room) { h.rows.push(Entry.of(m.clone())) }
+    h.copy = !(c.kept(copy_key(room)) ?? "").is_empty()
+    h
+}
+
+fn Core.copied_messages(c: Core, room: model.Id<model.Room>) -> Vec<model.Message> {
+    let .Some(text) = c.kept(copy_key(room)) else { return [] }
+    match try std.json.decode<Vec<model.Message>>(text) { .Ok(list) => list, .Err(_) => [] }
+}
+
+/// Somebody changed or deleted a message of a conversation that is not open in this run.
+fn Core.mend_copy(mut c: Core, room: model.Id<model.Room>, e: model.Message.Event) {
+    if !(e is .Edited(_) | .Deleted { .. }) || !c.copied_rooms().any({ x => x.room == room }) { return }
+    let h = History {}
+    for m in c.copied_messages(room) { h.rows.push(Entry.of(m.clone())) }
+    match e {
+        .Edited(m) => h.edit(m)
+        .Deleted { id, .. } => h.drop(id)
+        _ => {}
+    }
+    let left: Vec<model.Message> = []
+    for r in h.rows { left.push(r.message.clone()) }
+    c.save(copy_key(room), std.json.encode(left))
+}
+
+/// Deletes what nobody opened for a long time and what the person may no longer read.
+fn Core.tidy_copies(mut c: Core) {
+    let list = c.copied_rooms()
+    let rest: Vec<Copied> = []
+    for x in list {
+        let from = match try c.access(x.room) { .Ok(a) => a.history_from_ms, .Err(_) => 0 }
+        if c.may_copy(x.room) && c.now_ms - x.used_ms <= COPIED_MS && from <= x.first_ms { rest.push(x.clone()) } else { c.save(copy_key(x.room), "") }
+    }
+    if rest.len() == list.len() { return }
+    c.save(COPY_LIST, if rest.is_empty() { "" } else { std.json.encode(rest) })
+    c.write_copied_start()
+}

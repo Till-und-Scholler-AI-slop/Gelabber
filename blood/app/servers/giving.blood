@@ -69,8 +69,7 @@ fn on_giving(mut s: State, move m: GiveMsg, mut c: app.base.Core) {
         .Copy => {
             if s.giving.invite is .Some(i) {
                 s.giving.loose = false
-                c.fx.push(.Copy { text: model.Invite.link(c.public, i.code) })
-                c.say(c.t(lang.COPIED))
+                c.to_clipboard(model.Invite.link(c.public, i.code))
             }
         }
         .Share => {

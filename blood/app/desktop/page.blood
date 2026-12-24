@@ -8,8 +8,7 @@ const WINDOWS_SETUP: str = "$RELEASES/gelabber-blood-windows-x64-setup.exe"
 const LINUX_ARCHIVE: str = "$RELEASES/gelabber-blood-linux-x64.tar.gz"
 const ARCH_COMMAND: str = "curl -fsSL https://till-und-scholler-ai-slop.github.io/Gelabber/install-blood.sh | sudo sh"
 
-/// A browser on a computer that the program runs on.
-fn offers(c: app.base.Core) -> bool { c.browser && (c.system == "windows" || c.system == "linux") }
+fn offers(c: app.base.Core) -> bool { c.runs_program() }
 
 fn system_name(system: str) -> str { if system == "windows" { "Windows" } else { "Linux" } }
 

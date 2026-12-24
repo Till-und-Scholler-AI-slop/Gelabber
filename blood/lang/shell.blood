@@ -18,6 +18,7 @@ pub const PLACES: lang.Text = lang.Text { de: "Orte", en: "Places" }
 pub const UNREAD_FIRST: lang.Text = lang.Text { de: "Ungelesen und zuletzt geöffnet", en: "Unread and opened last" }
 pub const RECENT: lang.Text = lang.Text { de: "Zuletzt geöffnet", en: "Opened last" }
 pub const OPEN_INVITE: lang.Text = lang.Text { de: "Einladung öffnen", en: "Open the invite" }
+pub const OPEN_TEMPLATE: lang.Text = lang.Text { de: "Vorlage öffnen", en: "Open the template" }
 pub const OPEN_LINK: lang.Text = lang.Text { de: "Link öffnen", en: "Open the link" }
 pub const OPEN_THERE: lang.Text = lang.Text { de: "Einladung einer anderen Instanz dort öffnen", en: "Open the invite of another instance there" }
 pub const FOLD: lang.Text = lang.Text { de: "Kanalliste einklappen", en: "Fold the channel list" }
@@ -76,3 +77,5 @@ pub fn put_out(l: model.Language, name: str, banned: bool) -> str {
         .English => if banned { "You were banned from $name." } else { "You were removed from $name." }
     }
 }
+pub const BROKEN: lang.Text = lang.Text { de: "Diese Seite ist auf einen Fehler gestoßen.", en: "This page ran into an error." }
+pub const BROKEN_TEXT: lang.Text = lang.Text { de: "Der Rest von Gelabber läuft weiter. Lade neu, um die Seite wieder zu sehen.", en: "The rest of Gelabber keeps working. Reload to see the page again." }

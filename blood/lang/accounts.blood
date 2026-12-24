@@ -142,6 +142,9 @@ pub const SIGN_OUT_ALL: lang.Text = lang.Text { de: "Alle Konten abmelden", en: 
 pub const SIGN_OUT_ASK: lang.Text = lang.Text { de: "Abmelden?", en: "Sign out?" }
 pub const SIGN_OUT_ALL_ASK: lang.Text = lang.Text { de: "Alle Konten abmelden?", en: "Sign out all accounts?" }
 pub fn switch_ask(l: model.Language, name: str) -> str { match l { .German => "Zu $name wechseln?", .English => "Switch to $name?" } }
+pub const RELOAD_ASK: lang.Text = lang.Text { de: "Neu laden?", en: "Reload?" }
+pub const HELP: lang.Text = lang.Text { de: "Hilfe", en: "Help" }
+pub const HELP_PATH: lang.Text = lang.Text { de: "/de/hilfe", en: "/en/help" }
 pub const LOSES: lang.Text = lang.Text { de: "Das geht dabei verloren:", en: "This will be lost:" }
 pub const LOSE_CALL: lang.Text = lang.Text { de: "Dein Platz im Anruf", en: "Your place in the call" }
 pub const LOSES_NOTHING: lang.Text = lang.Text { de: "Die Einstellungen dieses Geräts bleiben.", en: "The settings of this device stay." }

@@ -147,7 +147,6 @@ pub const INVITE_MAIL: lang.Text = lang.Text { de: "Link an die Adresse schicken
 pub const INVITE_NO_MAIL: lang.Text = lang.Text { de: "Dafür fehlt ein Mailserver.", en: "This needs a mail server." }
 pub const INVITE_MAKE: lang.Text = lang.Text { de: "Einladung erstellen", en: "Create invitation" }
 pub const INVITE_COPY: lang.Text = lang.Text { de: "Link kopieren", en: "Copy link" }
-pub const COPIED: lang.Text = lang.Text { de: "Kopiert.", en: "Copied." }
 pub const INVITE_REVOKE: lang.Text = lang.Text { de: "Widerrufen", en: "Revoke" }
 pub const REVOKE_ASK: lang.Text = lang.Text { de: "Einladung widerrufen?", en: "Revoke the invitation?" }
 pub const REVOKE_TEXT: lang.Text = lang.Text { de: "Der Link geht dann nicht mehr.", en: "The link then no longer works." }

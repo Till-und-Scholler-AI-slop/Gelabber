@@ -1,0 +1,54 @@
+/// What finds a setting in the quick switcher besides its name: the words that people look for. Both
+/// languages count always.
+namespace lang
+
+/// A section of the person's own settings, or with `mark` a group in it.
+pub struct Spot { section: str, mark: str = "", title: Text, words: str }
+
+/// The address, as in `/settings/security#two-factor`.
+pub fn Spot.path(s: Spot) -> str { "/settings/${s.section}${if s.mark.is_empty() { "" } else { "#${s.mark}" }}" }
+
+pub fn spots() -> Vec<Spot> {
+    [
+        Spot { section: "security", title: lang.security.TITLE, words: "Konto, Anmeldung, Datenexport, Account, Sign-in, Login" }
+        Spot { section: "security", mark: "email", title: lang.accounts.EMAIL, words: "Mail, Mailadresse, Address" }
+        Spot { section: "security", mark: "password", title: lang.accounts.PASSWORD, words: "Kennwort, Passwort ändern, Change password" }
+        Spot { section: "security", mark: "two-factor", title: lang.security.SECOND, words: "Zwei-Faktor, 2FA, Zweistufige Anmeldung, Wiederherstellungscodes, Two-factor, Two-step sign-in, Recovery codes, TOTP" }
+        Spot { section: "security", mark: "passkeys", title: lang.security.PASSKEYS, words: "Fingerabdruck, Sicherheitsschlüssel, Fingerprint, Security key" }
+        Spot { section: "security", mark: "devices", title: lang.security.DEVICES, words: "Sitzungen, Abmelden, Sessions, Sign out, Log out" }
+        Spot { section: "security", mark: "delete-account", title: lang.security.DELETE, words: "Konto löschen, Konto entfernen, Remove account" }
+        Spot { section: "profile", title: lang.people.PROFILE, words: "Avatar, Profilbild, Anzeigename, Nickname, Über mich, Banner, Avatar, Display name, About me" }
+        Spot { section: "blocked", title: lang.people.BLOCKED, words: "Blockieren, Ignorieren, Block, Ignore" }
+        Spot { section: "privacy", title: lang.people.PRIVACY, words: "Datenschutz, Data protection" }
+        Spot { section: "privacy", mark: "requests", title: lang.people.WHO_REACHES, words: "Nachrichtenanfragen, Freundschaftsanfragen, Message requests, Friend requests" }
+        Spot { section: "feedback", title: lang.contact.FEEDBACK, words: "Rückmeldung, Fehler melden, Idee, Report a bug" }
+        Spot { section: "appearance", title: lang.settings.APPEARANCE, words: "Aussehen, Design, Look" }
+        Spot { section: "appearance", mark: "scheme", title: lang.settings.SCHEME, words: "Theme, Hell, Dunkel, Heller Modus, Dunkler Modus, Dunkelmodus, Nachtmodus, Light mode, Dark mode, Night mode" }
+        Spot { section: "appearance", mark: "size", title: lang.settings.SIZE, words: "Textgröße, Schriftgröße, Zoom, Barrierefreiheit, Text size, Font size, Accessibility" }
+        Spot { section: "appearance", mark: "motion", title: lang.settings.MOTION, words: "Animationen, Weniger Bewegung, Animations, Reduced motion" }
+        Spot { section: "appearance", mark: "icon", title: lang.settings.ICON, words: "App-Symbol, Logo, App icon" }
+        Spot { section: "language", title: lang.settings.LANGUAGE, words: "Deutsch, Englisch, Uhrzeit, Zeitformat, German, English, Clock, Time format" }
+        Spot { section: "themes", title: lang.themes.TITLE, words: "Farben, Farbpaletten, Design, Colours, Colors, Palettes" }
+        Spot { section: "chat", title: lang.chat.TITLE, words: "Nachrichten schreiben, Smileys, Emoticons, Spoiler, Kompakt, Link-Vorschau, Writing messages, Compact, Link previews" }
+        Spot { section: "chat", mark: "dots", title: lang.chat.DOTS, words: "Tippanzeige, Typing indicator" }
+        Spot { section: "chat", mark: "trusted", title: lang.chat.TRUSTED, words: "Links, Webseiten, Websites, Trusted domains" }
+        Spot { section: "audio", title: lang.sound.AUDIO, words: "Ton, Lautstärke, Headset, Kopfhörer, Sound, Volume, Headphones" }
+        Spot { section: "audio", mark: "input", title: lang.sound.INPUT, words: "Eingabe, Mikro, Mikrofon, Empfindlichkeit, Sprechtaste, Push-to-Talk, PTT, Sprachaktivierung, Mic, Microphone, Sensitivity, Voice activity" }
+        Spot { section: "audio", mark: "voice-processing", title: lang.sound.FILTER, words: "Rauschfilter, Rauschunterdrückung, Echounterdrückung, Automatische Verstärkung, Noise suppression, Echo cancellation, Automatic gain" }
+        Spot { section: "audio", mark: "output", title: lang.sound.OUTPUT, words: "Lautsprecher, Kopfhörer, Speakers, Headphones" }
+        Spot { section: "call-numbers", title: lang.quality.NUMBERS, words: "Fehlersuche, Diagnose, Ping, Troubleshooting, Diagnostics" }
+        Spot { section: "video", title: lang.pictures.VIDEO, words: "Bildqualität, Bitrate, Upload, Picture quality" }
+        Spot { section: "video", mark: "camera", title: lang.pictures.CAMERA, words: "Webcam, Hintergrund, Unschärfe, Background, Blur" }
+        Spot { section: "video", mark: "live", title: lang.pictures.LIVE_TITLE, words: "Bildschirm teilen, Übertragung, Stream, Screen share, Share screen" }
+        Spot { section: "keys", title: lang.shell.KEYS, words: "Tastenkombinationen, Tastatur, Hotkeys, Keyboard, Shortcuts, Keybinds" }
+        Spot { section: "notifications", title: lang.notify.TITLE, words: "Mitteilungen, Hinweise, Push, Alerts" }
+        Spot { section: "notifications", mark: "messages", title: lang.notify.MESSAGES, words: "Popup, Nachrichtenton, Message sound" }
+        Spot { section: "notifications", mark: "reactions", title: lang.notify.REACTIONS, words: "Emoji" }
+        Spot { section: "notifications", mark: "live", title: lang.notify.VOICE, words: "Live-Hinweise, Stream, Live notices" }
+        Spot { section: "notifications", mark: "servers", title: lang.notify.PLACES, words: "Stummschalten, Erwähnungen, Mute, Mentions" }
+        Spot { section: "notifications", mark: "lock-screen", title: lang.notify.SCREEN, words: "Inhalt verbergen, Vorschau, Sperrbildschirm, Hide content, Preview, Lock screen" }
+        Spot { section: "advanced", title: lang.settings.ADVANCED, words: "Konto-ID, Support, Account ID" }
+        Spot { section: "app", title: lang.desktop.APP, words: "Installieren, Herunterladen, Desktop-App, Web-App, Autostart, Install, Download" }
+        Spot { section: "about", title: lang.about.TITLE, words: "Version, Was ist neu, Versionshinweise, Impressum, Lizenzen, Release notes, Legal, Imprint, Licences" }
+    ]
+}

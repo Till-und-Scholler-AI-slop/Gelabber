@@ -376,6 +376,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if s.pins is .Some(p) { c.ask(.Message(.Pins { room: p.room })) }
             if s.reactors is .Some(r) { follow_reactors(s, r.id, r.emoji, mut c) }
             if c.room is .Some(r) { if c.histories.contains(r) { read(mut s, r, .Newest, mut c) } else { settle_in(mut s, r, mut c) } }
+            if s.pins is .Some(p) { c.ask(.Message(.Pins { room: p.room })) }
             if c.emoji is .None { c.fx.push(.Http { tag: EMOJI.clone(), method: "GET", path: "/emoji.txt", body: "" }) }
             pump(mut s, mut c)
             follow_share(mut s, mut c)
@@ -436,6 +437,7 @@ fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
             if !key.is_empty() { s.outgoing.retain { o => o.key != key } }
             s.writers.retain { w => w.room != m.room || w.user != m.author }
             if m.author == c.me && !key.is_empty() { pump(mut s, mut c) }
+            if m.author != c.me && c.front && c.room == .Some(m.room) && !c.place.is_settings() { c.announce("${c.person_in(match c.room_at(m.room) { .Some(r) => r.server, .None => .None }, m.author)}: ${c.line_of(m)}") }
         }
         .Deleted { id, .. } => {
             s.edits.retain { e => e.id != id }
@@ -511,6 +513,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
+                c.copy_soon(room)
                 if c.aim is .Some(_) && c.room == .Some(room) && !show_aim(room, mut c) && side_of(part) is .Newest {
                     // Behind the place nothing is left.
                     if part is .Around(_) | .At(_) { c.aim = .None }

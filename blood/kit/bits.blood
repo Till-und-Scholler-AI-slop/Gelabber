@@ -49,7 +49,7 @@ fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
         return
     }
     if p.square {
-        b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "tile-large" } else if p.size < 24 { "tile-small" } else { "tile" }, w: p.size, h: p.size, flags: view.QUIET })
+        b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "tile-large" } else if p.size < 24 { "tile-tiny" } else { "tile" }, w: p.size, h: p.size, flags: view.QUIET })
         b.run(if p.size < 24 { initial(p.name) } else { initials(p.name) })
         b.leave()
         return
@@ -110,6 +110,14 @@ pub fn badge<Msg: std.Storable>(mut b: view.Build<Msg>, n: u64, what: str) {
 /// stand below each other.
 pub fn dot<Msg: std.Storable>(mut b: view.Build<Msg>, on: bool) {
     b.leaf(view.Node { kind: .Col, look: if on { "dot-on" } else { "dot" }, flags: view.QUIET })
+}
+
+/// A bar over one end of the box around it, which leads to what calls from beyond that end: `view.More.Edge`.
+pub fn edge<Msg: std.Storable>(mut b: view.Build<Msg>, up: bool, rank: u32, label: str, words: bool) {
+    b.enter(view.Node { kind: .Button, look: if up { "edge-up" } else { "edge-down" }, label: if words { "" } else { label.clone() }, key: rank.to_u64() * 2 + (if up { 1 } else { 0 }), more: [.Edge { up, rank }] })
+    icon(mut b, if up { "up" } else { "down" }, 16)
+    if words { b.words(.Para, "menu-words", label) }
+    b.leave()
 }
 
 pub fn live<Msg: std.Storable>(mut b: view.Build<Msg>) { b.words(.Para, "live", say(b, lang.kit.LIVE)) }

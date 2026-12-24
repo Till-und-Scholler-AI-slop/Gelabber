@@ -335,3 +335,60 @@ test "APP-111 Escape marks the open channel as read when nothing is open, with S
     assert p.key(app.base.Key { shift: true, ..escape.clone() })
     assert p.app.s.core.server_badge(p.app.s.core.server).is_empty() && !p.app.s.core.total_badge().is_empty()
 }
+
+test "the quick switcher finds settings by their names and by everyday words of both languages, and opens them where they are" {
+    let p = wide("/")
+    let unseen: Vec<str> = []
+    for (typed, name, address) in [
+        ("2fa", "Zwei-Faktor-Anmeldung", "/settings/security#two-factor")
+        ("dark mode", "Farbschema", "/settings/appearance#scheme")
+        ("Dunkler Modus", "Farbschema", "/settings/appearance#scheme")
+        ("Mikro", "Eingabe", "/settings/audio#input")
+        ("Lock screen", "Sperrbildschirm", "/settings/notifications#lock-screen")
+        ("Benachrichtigungen", "Benachrichtigungen", "/settings/notifications")
+        ("Impressum", "Über Gelabber", "/settings/about")
+    ] {
+        let _ = p.key(ctrl("k"))
+        p.type_into("Wohin?", typed)
+        assert p.found()[0].contains(name)
+        p.at(p.control("Wohin?"), .Take, "")
+        assert p.address() == address.split("#")[0]
+        if address.contains("#") && !p.fake.done.any({ x => x is .Sight { node, .. } && p.app.screen.root.marked(address.split("#")[1]) == node }) { unseen.push(typed.clone()) }
+    }
+    assert std.text.join(unseen, ", ") == ""
+}
+
+test "every setting that the quick switcher knows is really there" {
+    let missing: Vec<str> = []
+    for x in lang.spots() {
+        // What only the desktop program has stands on its own page there.
+        let s = sample()
+        s.fake.contact.feedback = .Some(0)
+        let p = Play.start(move s.fake, app.base.Begin { path: "/settings/${x.section}", ..begin_wide() })
+        if !p.app.screen.root.words().contains(x.title.de) || !x.mark.is_empty() && p.app.screen.root.marked(x.mark) == 0 { missing.push(x.path()) }
+    }
+    assert std.text.join(missing, " ") == ""
+}
+
+test "APP-102 the key that opens the quick switcher closes it too" {
+    let p = wide("/")
+    assert p.key(ctrl("k")) && p.has("Wohin?")
+    assert p.key(ctrl("k")) && !p.has("Wohin?")
+    // Over another question it does nothing.
+    p.context("Passt mir auch")
+    assert !p.key(ctrl("k")) && !p.has("Wohin?")
+}
+
+test "the quick switcher finds a person by the name they have on another server, and lists up to 50 behind @" {
+    let s = sample()
+    for i in 0..60 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(s.sofa, id)
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.key(ctrl("k"))
+    p.type_into("Wohin?", "gast")
+    assert p.found().len() == 10
+    p.type_into("Wohin?", "@gast")
+    assert p.found().len() == 50
+}

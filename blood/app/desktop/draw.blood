@@ -96,6 +96,6 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(t) = s.asks else { return }
     kit.dialog(mut b, phone, lang.desktop.switch_to(c.language, t.host), Msg.Stay) { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.desktop.LINK_ELSEWHERE))
-        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Stay, kit.Button { label: c.t(lang.desktop.SWITCH), tone: .Main }, Msg.Go)
+        kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Stay, kit.Button { label: c.t(lang.desktop.SWITCH), tone: .Main, flags: view.AUTOFOCUS }, Msg.Go)
     }
 }

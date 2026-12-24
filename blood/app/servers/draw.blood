@@ -21,6 +21,17 @@ fn draw_rail_end(c: app.base.Core, mut b: view.Build<Msg>) {
     }
 }
 
+/// The tile of a server beside a title.
+pub fn small_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
+    if x.picture is .Some(f) {
+        b.leaf(view.Node { kind: .Image, look: "tile-small", href: app.people.picture_at(f, false), w: 28, h: 28, flags: view.QUIET })
+        return
+    }
+    b.enter(view.Node { kind: .Col, look: "tile-small", w: 28, h: 28, flags: view.QUIET })
+    b.run(kit.initials(x.name))
+    b.leave()
+}
+
 fn menu_key(n: i64) -> u64 { view.mix(n.to_u64(), 21) | 1 }
 
 /// The menu of a server or a channel, opened on its entry in the list.
@@ -85,8 +96,13 @@ pub fn draw_empty(c: app.base.Core, mut b: view.Build<Msg>) {
         if c.server.is_some() {
             kit.message(mut b, "text-room", c.t(lang.servers.NO_ROOM), "")
         } else {
-            kit.message(mut b, "chat", c.t(lang.servers.NO_SERVER_TITLE), c.t(lang.servers.NO_SERVER))
-            kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+            kit.message(mut b, "chat", lang.servers.welcome(c.language, c.person(c.me)), "${c.t(lang.servers.NO_SERVER_TITLE)}. ${c.t(lang.servers.NO_SERVER)}")
+            b.el(.Row, "overview-ways") { mut b =>
+                kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+                kit.button(mut b, kit.Button { label: c.t(lang.servers.WITH_INVITE), icon: "link" }, Msg.New(.Join))
+            }
+            if c.picture(c.me).is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.servers.SET_PICTURE), tone: .Bare, icon: "person", small: true }, Msg.Go(.Settings { of: .You, section: "profile" })) }
+            if c.web is .Some(w) && !w.installed && (w.can_ask || w.ios) { kit.button(mut b, kit.Button { label: c.t(lang.servers.INSTALL), tone: .Bare, icon: "download", small: true }, Msg.Go(.Settings { of: .You, section: "app" })) }
         }
     }
 }

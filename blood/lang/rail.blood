@@ -14,6 +14,27 @@ pub const NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt der Ordner n
 pub const CREATE: lang.Text = lang.Text { de: "Ordner erstellen", en: "Create folder" }
 pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Reihenfolge wurde nicht gespeichert.", en: "The order was not saved." }
 
+pub const MUTED: lang.Text = lang.Text { de: "Stumm", en: "Muted" }
+pub const CALLS: lang.Text = lang.Text { de: "Erwähnung oder Live anzeigen", en: "Show mention or Live" }
+
+pub fn and_more(l: model.Language, names: str, more: u64) -> str { match l { .German => "$names und $more weitere", .English => "$names and $more more" } }
+
+pub fn more_calls(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 weiterer Sprachkanal mit Anruf" } else { "$n weitere Sprachkanäle mit Anruf" }
+        .English => if n == 1 { "1 more voice channel in use" } else { "$n more voice channels in use" }
+    }
+}
+
+pub fn joins(l: model.Language, n: u64) -> str {
+    match l {
+        .German => if n == 1 { "1 Beitrittsanfrage" } else { "$n Beitrittsanfragen" }
+        .English => if n == 1 { "1 join request" } else { "$n join requests" }
+    }
+}
+
+pub fn opens(l: model.Language, where: str) -> str { match l { .German => "Öffnet: $where", .English => "Opens: $where" } }
+
 pub fn together(l: model.Language, name: str) -> str { match l { .German => "Zusammen mit $name", .English => "Together with $name" } }
 pub fn folder(l: model.Language, name: str) -> str { match l { .German => "Ordner $name", .English => "Folder $name" } }
 

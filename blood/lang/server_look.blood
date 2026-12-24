@@ -16,5 +16,3 @@ pub const BANNER_KEPT: lang.Text = lang.Text { de: "Das Serverbanner ist gespeic
 /// The server was made, and only its picture is missing.
 pub const NO_PICTURE_YET: lang.Text = lang.Text { de: "Der Server ist da, nur sein Bild nicht. Du kannst es in den Servereinstellungen noch einmal wählen.", en: "The server is there, but its picture is not. You can choose it again in the server settings." }
 pub const ACCENT_HINT: lang.Text = lang.Text { de: "Gilt auf diesem Server für alle, die Serverfarben nicht abgeschaltet haben. Sechs Zeichen wie 3366ff.", en: "Applies on this server to everybody who has not turned server colours off. Six characters such as 3366ff." }
-pub const FOLLOW: lang.Text = lang.Text { de: "Farben der Server übernehmen", en: "Use the colours of servers" }
-pub const FOLLOW_HINT: lang.Text = lang.Text { de: "Auf einem Server gilt dann seine Akzentfarbe statt der deines Themes.", en: "On a server its accent colour then replaces the one of your theme." }

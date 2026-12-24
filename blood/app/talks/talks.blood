@@ -48,6 +48,7 @@ pub enum Msg {
     Hello
     /// Shows or hides the beginning of the last message in the list.
     Preview
+    Read(model.Notify.Area)
 }
 
 impl view.Typed for Msg {
@@ -70,6 +71,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.go(.Home)
         }
         .Go(p) => c.go(p)
+        .Read(area) => c.mark_read(area.clone())
         .Who => { if who(c) is .Some(side) { c.flip_side(side) } }
         .Open(room) => c.go(.Talk(room))
         .Write(user) => c.ask(.Talk(.Open { user }))

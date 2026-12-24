@@ -20,10 +20,13 @@ pub fn begin(json: [u8]) -> u64 {
     std.hot.box_new<Host>(move h)
 }
 
+/// What `app_input` answers for something that is no `Input`: a mistake of the page around it.
+const UNKNOWN: u32 = 0xffff_ffff
+
 /// `json` is one `Input`.
 @export("app_input")
 pub fn input(at: u64, now: f64, json: [u8]) -> u32 {
-    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return 0 }
+    let .Ok(i) = try std.json.decode<app.base.Input>(std.text.from_utf8_lossy(json)) else { return UNKNOWN }
     let .Some(h) = std.hot.try_box_take<Host>(at) else { return 0 }
     h.app.input(now.to_i64(), move i)
     let n = h.done()

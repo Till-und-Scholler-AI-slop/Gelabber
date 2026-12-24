@@ -1,0 +1,151 @@
+/// The keys of a call.
+namespace app.play
+
+const KEYS_PAGE: str = "/settings/keys"
+
+/// Rafi in a call, on the page with the keys.
+fn at_keys(b: app.base.Begin) -> Play {
+    let p = joined(sample(), b)
+    p.tell(.Went { path: KEYS_PAGE.clone() })
+    p
+}
+
+fn combo_key(key: str, code: str) -> app.base.Key { app.base.Key { key: key.clone(), code: code.clone(), ctrl: true, shift: true } }
+
+/// Assigns `k` to the action with this name.
+fn assign(mut p: Play, act: str, k: app.base.Key) {
+    p.press("Belegen: $act")
+    p.at(p.control(lang.callkeys.PRESS.de), .Key, std.json.encode(k))
+}
+
+fn hotkeys_told(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in p.fake.done { if f is .Watch { keys } { out = keys.clone() } }
+    out
+}
+
+test "VOX-034 APP-128 each of the seven call actions has a key, a combination or a mouse button, which the device keeps" {
+    let p = at_keys(begin_wide())
+    for name in ["Push-to-Talk", "Stummschalten", "Taub schalten", "Kamera", "Live gehen oder beenden", "Anruf verlassen", "Sprachübertragung wechseln"] { assert p.has("Belegen: $name") }
+    assert p.says("Strg+Umschalt+M") && p.says("Strg+Umschalt+D") && p.says("Strg+Umschalt+L")
+    for name in ["Push-to-Talk", "Kamera", "Anruf verlassen", "Sprachübertragung wechseln"] { assert !p.has("Leeren: $name") }
+    // The usual ones work at once, and a held key counts once.
+    assert p.key(combo_key("m", "KeyM")) && p.app.s.core.calls.muted
+    assert !p.key(app.base.Key { repeat: true, ..combo_key("m", "KeyM") }) && p.app.s.core.calls.muted
+    assert p.key(combo_key("d", "KeyD")) && p.app.s.core.calls.deafened
+    assert p.key(combo_key("d", "KeyD")) && !p.app.s.core.calls.deafened
+    // Another key takes the place of the usual one.
+    assign(mut p, "Stummschalten", app.base.Key { key: "F8", code: "F8" })
+    assert p.says("F8") && !p.says("Strg+Umschalt+M") && !p.key(combo_key("m", "KeyM"))
+    let was = p.app.s.core.calls.muted
+    assert p.key(app.base.Key { key: "F8", code: "F8" }) && p.app.s.core.calls.muted != was
+    // Where the letter stands counts, and the name is the one that is written on it.
+    assign(mut p, "Kamera", app.base.Key { key: "Z", code: "KeyY", ctrl: true, alt: true, shift: true })
+    assert p.says("Strg+Alt+Umschalt+Z")
+    // The host has to look after a key that is held, and after the mouse.
+    assign(mut p, "Push-to-Talk", app.base.Key { key: "ShiftRight", code: "ShiftRight" })
+    assign(mut p, "Anruf verlassen", app.base.Key { key: "Mouse5", code: "Mouse5" })
+    assert p.says("Umschalt rechts") && p.says("Maustaste 5") && hotkeys_told(p) == ["ShiftRight", "Mouse5"]
+    assign(mut p, "Sprachübertragung wechseln", app.base.Key { key: "F9", code: "F9" })
+    assert p.key(app.base.Key { key: "F9", code: "F9" }) && p.app.s.core.calls.setup.settings.by_key
+    p.tell(.Held { key: "ShiftRight", down: true })
+    assert last(p) is .Talk { down: true }
+    p.tell(.Held { key: "ShiftRight", down: false })
+    assert last(p) is .Talk { down: false }
+    p.press("Leeren: Taub schalten")
+    assert !p.key(combo_key("d", "KeyD")) && !p.has("Leeren: Taub schalten")
+    // Esc leaves everything as it was.
+    p.press("Belegen: Taub schalten")
+    p.at(p.control(lang.callkeys.PRESS.de), .Key, std.json.encode(app.base.Key { key: "Escape", code: "Escape" }))
+    assert p.app.s.core.bind(.Deafen).is_none() && p.has("Belegen: Taub schalten")
+    // The next start on this device.
+    let next = sample()
+    let again = Play.start(move next.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), ..begin_wide() })
+    assert again.app.s.core.bind(.Deafen).is_none() && again.app.s.core.bind(.Mute) is .Some(k) && k.code == "F8" && hotkeys_told(again) == ["ShiftRight", "Mouse5"]
+    p.tell(.Held { key: "Mouse5", down: true })
+    assert p.app.s.core.calls.here.is_none() && hotkeys_told(p).is_empty() && !p.key(app.base.Key { key: "F8", code: "F8" })
+}
+
+test "APP-129 a key of another action moves after a question, and one that cannot work is refused with the reason" {
+    let p = at_keys(begin_wide())
+    assign(mut p, "Kamera", combo_key("m", "KeyM"))
+    assert p.says("Strg+Umschalt+M gehört schon zu „Stummschalten“.")
+    p.press("Abbrechen")
+    assert p.app.s.core.bind(.Camera).is_none() && p.app.s.core.bind(.Mute).is_some()
+    assign(mut p, "Kamera", combo_key("m", "KeyM"))
+    p.press("Verschieben")
+    assert p.app.s.core.bind(.Mute).is_none() && p.app.s.core.bind(.Camera) is .Some(k) && k.code == "KeyM"
+    let ctrl = app.base.Key { key: "", ctrl: true }
+    let not: Vec<(app.base.Key, str)> = [
+        (app.base.Key { key: "Enter", code: "Enter" }, lang.callkeys.FIXED.de)
+        (app.base.Key { key: "Backspace", code: "Backspace", ctrl: true }, lang.callkeys.FIXED.de)
+        (app.base.Key { key: "@", code: "AltGraph" }, lang.callkeys.ALT_GR.de)
+        (app.base.Key { key: "ControlLeft", code: "ControlLeft" }, lang.callkeys.ALONE.de)
+        (app.base.Key { key: "j", code: "KeyJ" }, lang.callkeys.TYPES.de)
+        (app.base.Key { key: "J", code: "KeyJ", shift: true }, lang.callkeys.TYPES.de)
+        (app.base.Key { key: "k", code: "KeyK", ..ctrl.clone() }, "Diese Tasten nutzt Gelabber schon: Schnellsuche.")
+        (app.base.Key { key: "ArrowUp", code: "ArrowUp", alt: true }, "Diese Tasten nutzt Gelabber schon")
+        (app.base.Key { key: "v", code: "KeyV", ..ctrl.clone() }, "Diese Tasten nutzt Gelabber schon: Einfügen.")
+        (app.base.Key { key: "+", code: "BracketRight", ..ctrl.clone() }, "Diese Tasten nutzt Gelabber schon: ")
+        (app.base.Key { key: "F5", code: "F5" }, lang.callkeys.BROWSER.de)
+        (app.base.Key { key: "F11", code: "F11" }, lang.callkeys.BROWSER.de)
+        (app.base.Key { key: "F4", code: "F4", alt: true }, lang.callkeys.BROWSER.de)
+    ]
+    for (key, code) in [("w", "KeyW"), ("t", "KeyT"), ("n", "KeyN"), ("q", "KeyQ"), ("r", "KeyR"), ("Tab", "Tab"), ("PageUp", "PageUp"), ("PageDown", "PageDown")] { not.push((app.base.Key { key: key.clone(), code: code.clone(), ..ctrl.clone() }, lang.callkeys.BROWSER.de.clone())) }
+    let wrong: Vec<str> = []
+    for (k, why) in not {
+        assign(mut p, "Anruf verlassen", k)
+        if !p.says(why) || p.app.s.core.bind(.Leave).is_some() { wrong.push("${k.combo()} ${p.app.s.calls.keys.refused is .Some((_, said)) && !said.is_empty()} $why") }
+    }
+    assert std.text.join(wrong, " | ") == ""
+    // To talk, a key alone will do: it is held, and not in a text.
+    for k in [app.base.Key { key: "ControlLeft", code: "ControlLeft" }, app.base.Key { key: "v", code: "KeyV" }] {
+        assign(mut p, "Push-to-Talk", k)
+        assert p.app.s.core.bind(.Talk) is .Some(got) && got.code == k.code
+    }
+    // On a Mac it is ⌘, and Option writes signs.
+    let mac = at_keys(app.base.Begin { system: "mac", ..begin_wide() })
+    assert mac.says("⇧⌘M")
+    for (k, why) in [(app.base.Key { key: "µ", code: "KeyM", alt: true }, lang.callkeys.ALT_GR.de), (app.base.Key { key: "w", code: "KeyW", meta: true }, lang.callkeys.BROWSER.de)] {
+        assign(mut mac, "Kamera", k)
+        assert mac.says(why) && mac.app.s.core.bind(.Camera).is_none()
+    }
+}
+
+test "while a key is recorded no other shortcut works" {
+    let p = at_keys(begin_wide())
+    p.press("Belegen: Kamera")
+    assert !p.key(app.base.Key { key: "k", ctrl: true }) && !p.has("Wohin?")
+    p.press(lang.callkeys.PRESS.de)
+    assert p.key(app.base.Key { key: "k", ctrl: true }) && p.has("Wohin?")
+}
+
+test "VOX-036 VOX-038 in the program the desktop holds the keys that somebody assigned, during a call, and the page says how it calls them" {
+    let p = at_keys(begin_wide())
+    p.tell(.Desk(.Is(facts())))
+    assign(mut p, "Kamera", app.base.Key { key: "F9", code: "F9" })
+    assign(mut p, "Push-to-Talk", app.base.Key { key: "F8", code: "F8" })
+    assert std.text.join(hotkeys(p), ", ") == "talk F8, camera F9"
+    p.tell(.Desk(.Bound([app.base.Bound { act: "talk", shown: "F8 (KDE)" }, app.base.Bound { act: "camera", wrong: .Some(.Taken) }])))
+    assert p.says("Gilt überall als F8 (KDE).") && p.says(lang.callkeys.TAKEN.de)
+    p.app.s.core.calls.setup.settings.by_key = true
+    p.tell(.Desk(.Hotkey { act: "talk", down: true }))
+    assert last(p) is .Talk { down: true }
+    p.tell(.Desk(.Hotkey { act: "talk", down: false }))
+    assert last(p) is .Talk { down: false }
+    // The usual one is not the desktop's.
+    assert p.key(combo_key("m", "KeyM"))
+    p.press("Verlassen")
+    assert hotkeys(p).is_empty()
+}
+
+fn hotkeys(p: Play) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in p.fake.orders {
+        if o is .Hotkeys(all) {
+            out = []
+            for k in all { out.push("${k.act} ${k.keys}") }
+        }
+    }
+    out
+}
