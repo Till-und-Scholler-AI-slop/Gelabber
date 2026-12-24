@@ -10,8 +10,14 @@ const STATUS: str = "call-status"
 pub const AUDIO: str = "audio"
 
 pub struct State {
-    /// The account sits in a call on another device, and the person has to say what they want.
-    asks: Option<model.Id<model.Room>> = .None
+    /// Where the person wants to go, while something has to be asked first.
+    wish: Option<Wish> = .None
+    /// Channels in which the person has agreed to meet somebody whom they blocked.
+    meets: Set<model.Id<model.Room>> = Set.new()
+    rung: Vec<Rung> = []
+    fetches: Option<Fetching> = .None
+    /// The call that the person took on a notice of the system, before the server was there.
+    answers: Option<model.Id<model.Room>> = .None
     /// Why the last call or the last try ended, and in which room.
     over: Option<Over> = .None
     /// The server was asked for another seat, because ours is gone and the engine wants to go on.
@@ -68,9 +74,19 @@ pub struct Over {
 @derive(Eq, Show)
 pub enum Msg {
     Join(model.Id<model.Room>)
+    /// The same from another page, which the page of the call takes the place of.
+    Enter(model.Id<model.Room>)
     /// The answer to the question about the other devices.
     Go { alone: bool }
+    /// Yes to any other question before a join.
+    GoOn
     Shut
+    /// Puts away why the last call ended.
+    ShutOver
+    /// Takes the call that rings, or does not.
+    Answer(model.Id<model.Room>)
+    Decline(model.Id<model.Room>)
+    Fetching(FetchMsg)
     Leave
     Mute
     Deafen
@@ -115,6 +131,7 @@ impl view.Typed for Msg {
             .Key(.Pressed { .. }) => .Key(.Pressed { key: text.clone() })
             .Set(.Slide { knob, .. }) => .Set(.Slide { knob, at: text.clone() })
             .WriteStatus { .. } => .WriteStatus { text: text.clone() }
+            .Fetching(.Find { .. }) => .Fetching(.Find { text: text.clone() })
             .Scene(.See(.ZoomAt { .. })) => .Scene(.See(.ZoomAt { text: text.clone() }))
             .Scene(.See(.PanBy { .. })) => .Scene(.See(.PanBy { text: text.clone() }))
             .Scene(.See(.Dropped { .. })) => .Scene(.See(.Dropped { text: text.clone() }))
@@ -126,11 +143,23 @@ impl view.Typed for Msg {
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Join(room) => join(mut s, room, mut c)
-        .Go { alone } => {
-            let .Some(room) = std.mem.replace(mut s.asks, .None) else { return }
-            go(mut s, room, alone, mut c)
+        .Enter(room) => {
+            c.open_room(room)
+            join(mut s, room, mut c)
         }
-        .Shut => s.asks = .None
+        .Go { alone } => {
+            if s.wish is .Some(w) { s.wish = .Some(Wish { alone, ..w.clone() }) }
+            agree(mut s, mut c)
+        }
+        .GoOn => agree(mut s, mut c)
+        .Shut => s.wish = .None
+        .ShutOver => s.over = .None
+        .Fetching(x) => on_fetch(mut s, x, mut c)
+        .Answer(room) => answer(mut s, room, mut c)
+        .Decline(room) => {
+            put_down(mut s, room, mut c)
+            c.ask(.Call(.Decline { room }))
+        }
         .Leave => leave(mut s, mut c)
         .Scene(m) => play(mut s, m, mut c)
         .Mute => {
@@ -219,32 +248,23 @@ pub fn locked(c: app.base.Core, why: model.Refusal) -> str {
     }
 }
 
-/// Goes into the call of a room, or asks first what the other devices should do.
-pub fn join(mut s: State, room: model.Id<model.Room>, mut c: app.base.Core) {
-    if c.calls.place() == .Some(room) { return }
-    if elsewhere(c) {
-        s.asks = .Some(room)
-        return
-    }
-    go(mut s, room, false, mut c)
-}
-
 /// Whether another device of ours sits in a call.
 fn elsewhere(c: app.base.Core) -> bool {
     let mine: Option<model.Id<model.Seat>> = if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }
     c.calls.sitting(c.me).any { x => mine != .Some(x.seat.id) }
 }
 
-fn go(mut s: State, room: model.Id<model.Room>, alone: bool, mut c: app.base.Core) {
+fn go(mut s: State, room: model.Id<model.Room>, alone: bool, when: model.Call.When, mut c: app.base.Core) {
     s.over = .None
+    put_down(mut s, room, mut c)
     s.renewing = false
     c.note(.Asked)
-    ask(room, if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }, alone, mut c)
+    ask(room, if c.calls.here is .Some(h) { .Some(h.seat.id) } else { .None }, alone, when, mut c)
 }
 
-fn ask(room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool, mut c: app.base.Core) {
+fn ask(room: model.Id<model.Room>, leaving: Option<model.Id<model.Seat>>, alone: bool, when: model.Call.When, mut c: app.base.Core) {
     c.calls.going = .Some(room)
-    c.ask(.Call(.Join { room, leaving, alone }))
+    c.ask(.Call(.Join { room, leaving, alone, when }))
 }
 
 fn leave(mut s: State, mut c: app.base.Core) {
@@ -291,7 +311,7 @@ fn renew(mut s: State, mut c: app.base.Core) {
         return
     }
     s.renewing = true
-    c.ask(.Call(.Join { room: seat.room, leaving: .Some(seat.id), alone: false }))
+    c.ask(.Call(.Join { room: seat.room, leaving: .Some(seat.id), alone: false, when: .Runs }))
 }
 
 /// The call is over without us having left it.
@@ -308,6 +328,9 @@ fn stop(mut s: State, room: model.Id<model.Room>, move text: str, mut c: app.bas
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
+    hear_rings(mut s, news, mut c)
+    watch_wish(mut s, news, mut c)
+    hear_fetch(mut s, news, mut c)
     hear_calls(mut s, news, mut c)
     hear_pictures(mut s, news, mut c)
     watch_keys(mut s, mut c)
@@ -360,10 +383,12 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
             c.fx.push(.Call(.Join { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
         }
         .No { command: .Call(.SetStatus { .. } | .Silence { .. } | .Remove { .. } | .Fetch { .. }), refusal } => c.fault(refused(c, refusal))
-        .No { command: .Call(.Join { room, .. }), refusal } => {
+        .No { command: .Call(.Join { room, when, .. }), refusal } => {
+            // The call that the person wanted to come into is over.
+            let why = if refusal is .Missing && !(when is .Always) { c.t(lang.calls.PAST) } else { refused(c, refusal) }
             if c.calls.going == .Some(room) {
-                c.note(.Refused { why: refused(c, refusal) })
-                stop(mut s, room, refused(c, refusal), mut c)
+                c.note(.Refused { why: why.clone() })
+                stop(mut s, room, why, mut c)
             } else if s.renewing {
                 s.renewing = false
                 // While the server gets its calls going again, the engine goes on trying.
@@ -371,11 +396,11 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     s.silent = true
                     return
                 }
-                c.note(.Refused { why: refused(c, refusal) })
+                c.note(.Refused { why: why.clone() })
                 put_away(mut s, room, mut c)
                 c.calls.here = .None
                 c.fx.push(.Call(.Leave))
-                stop(mut s, room, refused(c, refusal), mut c)
+                stop(mut s, room, why, mut c)
             }
         }
         .Call(.Joined { .. }) => s.beside = elsewhere(c)
@@ -424,7 +449,7 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
         _ => {}
     }
     // The time in the bar goes on by the second.
-    if !s.ticking && c.calls.place().is_some() {
+    if !s.ticking && (c.calls.place().is_some() || shows_time(c)) {
         s.ticking = true
         c.fx.push(.After { tag: CLOCK.clone(), ms: 1000 - c.now_ms % 1000 })
     }
@@ -447,7 +472,7 @@ fn tell_reach(mut s: State, mut c: app.base.Core) {
 fn sent_on(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
     let name = if c.room_at(room) is .Some(r) { c.room_name(r) } else { "" }
     c.say(lang.calls.sent(c.language, why, name))
-    go(mut s, room, false, mut c)
+    go(mut s, room, false, .Always, mut c)
 }
 
 fn barred(c: app.base.Core) -> model.Call.State {
@@ -481,6 +506,8 @@ fn refused(c: app.base.Core, r: model.Refusal) -> str {
         .Denied(.RoomFull) => c.t(lang.calls.FULL)
         .Denied(.TooMany) => c.t(lang.calls.TOO_MANY)
         .Broken => c.t(lang.calls.NO_CALLS)
+        .Denied(.TimedOut { until_ms }) => lang.calls.timed_out(c.language, c.when(until_ms))
+        .Denied(.Waiting { until_ms }) => lang.calls.waits_until(c.language, c.when(until_ms))
         _ => lang.refusal(c.language, r)
     }
 }

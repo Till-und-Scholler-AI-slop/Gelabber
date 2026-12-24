@@ -14,6 +14,8 @@ pub struct Edit {
     wrong: Vec<(str, model.Refusal)> = []
     /// The tag of the server and its emoji, both not stored yet.
     tag: Option<(str, str)> = .None
+    /// The limit of a voice channel, not stored yet.
+    most: Option<str> = .None
     /// Who shall get the server.
     to: Option<model.Id<model.User>> = .None
 }
@@ -23,6 +25,11 @@ pub enum EditMsg {
     Write { what: Write, text: str }
     Set(model.Server.Change)
     Warn(model.Warning)
+    /// How many people a voice channel takes, as typed.
+    Most { text: str }
+    StoreMost
+    Quality(model.Call.Quality)
+    Away(Option<model.Call.Away>)
     AskAgain
     To(model.Id<model.User>)
     /// The last step of handing over or deleting, once the name is typed.
@@ -32,8 +39,11 @@ pub enum EditMsg {
 
 const ASK_AGAIN: str = "server.again"
 const WARNING: str = "room.warning"
+const MOST: str = "room.most"
+const QUALITY: str = "room.quality"
+const AWAY: str = "server.away"
 
-fn EditMsg.with_text(move m: EditMsg, text: str) -> EditMsg { match move m { .Write { what, .. } => .Write { what, text: text.clone() }, other => other } }
+fn EditMsg.with_text(move m: EditMsg, text: str) -> EditMsg { match move m { .Write { what, .. } => .Write { what, text: text.clone() }, .Most { .. } => .Most { text: text.clone() }, other => other } }
 
 fn Write.key(w: Write) -> str { match w { .Name => "server.name", .About => "server.about", .Welcome => "server.welcome", .Rules => "server.rules", .Question => "server.question", .RoomName => "room.name", .Topic => "room.topic" } }
 
@@ -99,6 +109,25 @@ fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
         .Warn(w) => {
             s.edit.forgive(WARNING)
             if open_room(c) is .Some(r) { c.ask(.Server(.ChangeRoom { room: r.id, changes: [.Warning(w)] })) }
+        }
+        .Most { text } => {
+            s.edit.forgive(MOST)
+            s.edit.most = .Some(move text)
+        }
+        .StoreMost => {
+            let .Some(r) = open_room(c) else { return }
+            let text = (s.edit.most ?? "").trim().clone()
+            let n: Option<i64> = if text.is_empty() { .Some(0) } else { try std.num.parse_i64(text) }
+            s.edit.forgive(MOST)
+            if n is .Some(n) && n >= 0 && n <= model.CALL_LIMIT_MOST { c.ask(.Call(.Arrange { room: r.id, most: n, quality: r.quality })) } else { s.edit.wrong.push((MOST.clone(), .Bad { field: .Limit, why: .Wrong })) }
+        }
+        .Quality(quality) => {
+            s.edit.forgive(QUALITY)
+            if open_room(c) is .Some(r) { c.ask(.Call(.Arrange { room: r.id, most: r.most, quality })) }
+        }
+        .Away(away) => {
+            s.edit.forgive(AWAY)
+            if open_server(c) is .Some(h) { c.ask(.Call(.SetAway { server: h.id, away })) }
         }
         .AskAgain => { if open_server(c) is .Some(h) { c.ask(.Server(.AskRulesAgain { server: h.id })) } }
         .To(id) => s.edit.to = .Some(id)
@@ -183,12 +212,27 @@ fn refused(mut s: State, cmd: model.Server.Command, no: model.Refusal) {
     s.edit.wrong.push((at, no.clone()))
 }
 
+/// What became of a setting for calls.
+fn call_set(mut s: State, cmd: model.Call.Command, no: Option<model.Refusal>, mut c: app.base.Core) {
+    let key = match cmd {
+        .SetAway { .. } => AWAY.clone()
+        .Arrange { most, .. } => if s.edit.most is .Some(t) && (t.trim() == "$most" || t.trim().is_empty() && most == 0) { MOST.clone() } else { QUALITY.clone() }
+        _ => return
+    }
+    if no is .Some(why) {
+        s.edit.wrong.push((key, why.clone()))
+        return
+    }
+    if key == MOST { s.edit.most = .None }
+    c.done(key)
+}
+
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     let out: Vec<app.base.Section> = []
     match of {
         .Server { server } => {
             if c.can(server, .Manage) {
-                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT] })
+                out.push(app.base.Section { key: "general", title: lang.community.GENERAL, icon: "settings", group: lang.community.GROUP_SERVER, rank: 10, holds: [lang.community.NAME, lang.server_look.PICTURE, lang.server_look.BANNER, lang.community.ACCENT, lang.community.ABOUT, lang.community.WELCOME, lang.community.GREET, lang.community.ADULT, lang.community.AWAY] })
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
             }
             if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
@@ -205,7 +249,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
         }
         .Room { room, .. } => {
             if c.may(room, .ManageRoom) {
-                let holds: Vec<lang.Text> = [lang.rooms.NAME, lang.rooms.TOPIC, lang.rooms.WARNING]
+                let holds: Vec<lang.Text> = [lang.rooms.NAME, lang.rooms.TOPIC, lang.rooms.WARNING, lang.rooms.MOST, lang.rooms.QUALITY]
                 out.push(app.base.Section { key: "general", title: lang.rooms.GENERAL, icon: "settings", group: lang.rooms.GENERAL, rank: 10, holds })
                 out.push(app.base.Section { key: "danger", title: lang.community.DANGER, icon: "warning", group: lang.rooms.GENERAL, rank: 900 })
             }
@@ -259,8 +303,29 @@ fn general(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) 
         let at: u64 = 0
         for i in 0..to.len() { if to[i] == h.greet { at = i } }
         kit.select(mut b, kit.Select { label: c.t(lang.community.GREET), of: move of, at: .Some(at), key: view.key_of("server.greet"), hint: if hidden { c.t(lang.community.GREET_HIDDEN) } else { "" }, saved: c.is_done("server.greet"), error: s.edit.why(c, "server.greet") }) { i => Msg.Edit(.Set(.Greet(to[i]))) }
+        away_of(s, c, h, mut b)
         kit.line(mut b)
         kit.switch(mut b, kit.Switch { label: c.t(lang.community.ADULT), hint: c.t(lang.community.ADULT_HINT), on: h.adult, saved: c.is_done("server.adult"), error: s.edit.why(c, "server.adult") }, Msg.Edit(.Set(.Adult(!h.adult))))
+    }
+}
+
+/// The channel for those who do nothing, and after how long they go there.
+fn away_of(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
+    let now: Option<model.Call.Away> = match c.realms.get_view(h.id) { .Some(r) => r.board.away.clone(), .None => .None }
+    let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.community.AWAY_NONE) }]
+    let to: Vec<Option<model.Id<model.Room>>> = [.None]
+    let at: u64 = 0
+    for r in c.rooms_of(h.id, .Voice) {
+        if now is .Some(a) && a.room == r.id { at = to.len() }
+        of.push(kit.Choice { label: c.room_name(r), icon: "voice-room" })
+        to.push(.Some(r.id))
+    }
+    let after: i64 = if now is .Some(a) { a.after_min } else { 15 }
+    kit.select(mut b, kit.Select { label: c.t(lang.community.AWAY), hint: c.t(lang.community.AWAY_HINT), of: move of, at: .Some(at), key: view.key_of(AWAY), saved: c.is_done(AWAY), error: s.edit.why(c, AWAY) }) { i => Msg.Edit(.Away(match to[i] { .Some(room) => .Some(model.Call.Away { room, after_min: after }), .None => .None })) }
+    if now is .Some(a) {
+        let times: Vec<kit.Choice> = [kit.Choice { label: lang.community.minutes(c.language, m) } for m in model.CALL_AWAY_AFTER]
+        let i = model.CALL_AWAY_AFTER.to_vec().find_index({ m => m == a.after_min }) ?? 1
+        kit.select(mut b, kit.Select { label: c.t(lang.community.AWAY_AFTER), of: move times, at: .Some(i), key: view.key_of("server.away-after") }) { i => Msg.Edit(.Away(.Some(model.Call.Away { room: a.room, after_min: model.CALL_AWAY_AFTER[i] }))) }
     }
 }
 
@@ -356,10 +421,27 @@ fn room_general(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg
         if !category { write(s, c, .Topic, kit.Field { label: c.t(if forum { lang.rooms.GUIDELINES } else { lang.rooms.TOPIC }), value: "", hint: c.t(if forum { lang.rooms.GUIDELINES_HINT } else { lang.rooms.TOPIC_HINT }), limit: model.TOPIC_MOST, lines: true }, mut b) }
     }
     if category { return }
+    if r.kind is .Voice { voice_of(s, c, r, mut b) }
     kit.group(mut b, kit.Group { title: c.t(lang.rooms.WARNING), text: c.t(lang.rooms.WARNING_TEXT), saved: c.is_done(WARNING) }) { mut b =>
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.rooms.WARN_NONE) }, kit.Choice { label: c.t(lang.rooms.WARN_SPOILER) }, kit.Choice { label: c.t(lang.rooms.WARN_ADULT) }]
         let at: u64 = match r.warning { .None => 0, .Spoiler => 1, .Adult => 2 }
         kit.radios(mut b, kit.Radios { label: c.t(lang.rooms.WARNING), of: move of, at: .Some(at), shown: false, error: s.edit.why(c, WARNING) }) { i => Msg.Edit(.Warn(match i { 0 => model.Warning.None, 1 => .Spoiler, _ => .Adult })) }
+    }
+}
+
+/// How many people a voice channel takes, and how good their microphones sound at most.
+fn voice_of(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
+    kit.group(mut b, kit.Group { title: c.t(lang.rooms.VOICE) }) { mut b =>
+        let text = match s.edit.most { .Some(t) => t.clone(), .None => if r.most > 0 { "${r.most}" } else { "" } }
+        let why = s.edit.why(c, MOST)
+        let on = b.on(.Submit, Msg.Edit(.StoreMost))
+        b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.rooms.MOST), key: view.key_of(MOST), on: [on] })
+        kit.field(mut b, kit.Field { label: c.t(lang.rooms.MOST), value: text, hint: c.t(lang.rooms.MOST_HINT), error: if why.is_empty() { .None } else { .Some(c.t(lang.rooms.MOST_WRONG)) }, limit: 2, key: 1 }, Msg.Edit(.Most { text: "" }))
+        if s.edit.most.is_some() { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: view.SENDS }, Msg.Edit(.StoreMost)) } } else if c.is_done(MOST) { kit.saved(mut b) }
+        b.leave()
+        kit.line(mut b)
+        let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.rooms.STANDARD), hint: "128 kbit/s" }, kit.Choice { label: c.t(lang.rooms.HIGH), hint: "192 kbit/s" }, kit.Choice { label: c.t(lang.rooms.MUSIC), hint: "256 kbit/s" }]
+        kit.radios(mut b, kit.Radios { label: c.t(lang.rooms.QUALITY), of: move of, at: .Some(match r.quality { .Standard => 0, .High => 1, .Music => 2 }), saved: c.is_done(QUALITY), error: s.edit.why(c, QUALITY) }) { i => Msg.Edit(.Quality(match i { 0 => model.Call.Quality.Standard, 1 => .High, _ => .Music })) }
     }
 }
 

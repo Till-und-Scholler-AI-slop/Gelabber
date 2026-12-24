@@ -9,6 +9,7 @@ import { scan, scans } from './scan.js'
 import { dropShare, takeShare, told as toldBy } from './share.js'
 
 import { calls } from './call.js'
+import { media } from './media.js'
 import { notices } from './notices.js'
 
 // By `Kind.code`.
@@ -843,6 +844,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     },
     Call: theCall.order,
     ...theNotices.orders,
+    ...media(tell).orders,
     ...carry,
   }
 

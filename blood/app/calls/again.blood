@@ -51,13 +51,14 @@ fn return_to_call(mut s: State, mut c: app.base.Core) {
     c.calls.muted = k.muted
     c.calls.deafened = k.deafened
     if (c.calls.sitting(c.me).any { x => k.seat != .Some(x.seat.id) }) {
-        s.asks = .Some(k.room)
+        // The person was in there already, so this is all there is to ask.
+        s.wish = .Some(Wish { room: k.room, when: .Runs, agreed: [.Warning, .Switch, .Blocked] })
         return
     }
     s.over = .None
     c.note(.Asked)
-    ask(k.room, k.seat, false, mut c)
-    c.offer(lang.calls.back_in(c.language, c.room_name(room)), c.t(lang.calls.LEAVE), GET_OUT.clone())
+    ask(k.room, k.seat, false, .Runs, mut c)
+    c.offer(lang.calls.back_in(c.language, names(c, k.room).0), c.t(lang.calls.LEAVE), GET_OUT.clone())
 }
 
 /// What a button of our notices does.

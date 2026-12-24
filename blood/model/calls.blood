@@ -132,8 +132,8 @@ pub const CALLS_OF_ONE_MOST: u64 = 8
 @derive(Eq, Show, std.Json)
 pub enum Call.Command {
     /// Asks for a seat. It replaces `leaving`, a seat this device had before. With `alone` it ends
-    /// the calls on all other devices of the person.
-    Join { room: Id<Room>, leaving: Option<Id<Seat>>, alone: bool }
+    /// the calls on all other devices of the person. It is `Missing` if `when` does not hold.
+    Join { room: Id<Room>, leaving: Option<Id<Seat>>, alone: bool, when: Call.When = .Always }
     Leave { seat: Id<Seat> }
     /// An empty text takes the status away.
     SetStatus { room: Id<Room>, text: str }
@@ -148,10 +148,18 @@ pub enum Call.Command {
     SetAway { server: Id<Server>, away: Option<Call.Away> }
     /// The person did something in the app. A client in a call says it once a minute at most.
     Awake
+    /// They do not come. It stops ringing on all their devices.
+    Decline { room: Id<Room> }
+    /// Whom the person can ring into the voice channel they sit in.
+    Reach { room: Id<Room> }
+    Ring { room: Id<Room>, user: Id<User> }
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Call.Reply { Seat { seat: Seat, rights: Call.Rights, join: Call.Join } }
+pub enum Call.Reply {
+    Seat { seat: Seat, rights: Call.Rights, join: Call.Join }
+    Reach(Vec<Call.Reach>)
+}
 
 @derive(Eq, Show, std.Json)
 pub enum Call.Event {
@@ -163,6 +171,12 @@ pub enum Call.Event {
     Rose { seat: Seat, why: Call.Why }
     /// For the device with this seat: it joins the other channel by itself.
     Go { seat: Id<Seat>, room: Id<Room>, why: Call.Sent }
+    /// It rings for the person who hears this.
+    Rings(Call.Ring)
+    /// Answered on one of their devices, or over.
+    RingOver(Id<Room>)
+    /// For who began the call in a conversation.
+    Calling(Call.Calling)
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -173,4 +187,9 @@ pub enum Call.Sent {
 }
 
 @derive(Eq, Show, std.Json)
-pub struct Call.Start { calls: Vec<Call> = [] }
+pub struct Call.Start {
+    calls: Vec<Call> = []
+    /// What rings for this person, and how the calls go that they began in conversations.
+    rings: Vec<Call.Ring> = []
+    calling: Vec<Call.Calling> = []
+}

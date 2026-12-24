@@ -99,9 +99,13 @@ fn mic(c: app.base.Core, words: bool, mut b: view.Build<Msg>) {
     kit.button(mut b, kit.Button { label, tone: if off || missing { .Off } else { .Quiet }, icon: if off || missing { "mic-off" } else { "mic" }, words, word, flags: if why.is_empty() { 0 } else { view.DISABLED }, why }, Msg.Mute)
 }
 
+/// Why nobody but a moderator turns the sound on again, or nothing.
+fn ears_lock(c: app.base.Core) -> str { if barred(c).deafened { c.t(lang.calls.TOLD_DEAFENED) } else { "" } }
+
 fn ears(c: app.base.Core, words: bool, mut b: view.Build<Msg>) {
-    let off = c.calls.deafened
-    kit.button(mut b, kit.Button { label: c.t(if off { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), tone: if off { .Off } else { .Quiet }, icon: if off { "ears-off" } else { "ears" }, words, word: c.t(lang.calls.SOUND) }, Msg.Deafen)
+    let why = ears_lock(c)
+    let off = c.calls.deafened || !why.is_empty()
+    kit.button(mut b, kit.Button { label: c.t(if off { lang.calls.UNDEAFEN } else { lang.calls.DEAFEN }), tone: if off { .Off } else { .Quiet }, icon: if off { "ears-off" } else { "ears" }, words, word: c.t(lang.calls.SOUND), flags: if why.is_empty() { 0 } else { view.DISABLED }, why }, Msg.Deafen)
 }
 
 /// Whether to offer a button that is held to talk: under a finger there is no key.
@@ -119,7 +123,7 @@ fn is_roomy(c: app.base.Core) -> bool { c.points() >= 1400 }
 fn names(c: app.base.Core, room: model.Id<model.Room>) -> (str, str) {
     let .Some(r) = c.room_at(room) else { return ("", "") }
     let server = if r.server is .Some(id) && c.server_at(id) is .Some(s) { s.name.clone() } else { "" }
-    (c.room_name(r), server)
+    (if r.server.is_none() { c.title(r) } else { c.room_name(r) }, server)
 }
 
 /// How long the call runs, or why it does not.

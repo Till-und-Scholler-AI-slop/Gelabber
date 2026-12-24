@@ -161,6 +161,10 @@ pub fn many(l: model.Language, count: i64) -> str { match l { .German => "${numb
 pub fn is_live(l: model.Language, name: str) -> str { match l { .German => "$name ist live", .English => "$name is live" } }
 pub fn live_in(l: model.Language, room: str) -> str { match l { .German => "Ist live in $room", .English => "Is live in $room" } }
 /// Somebody sat down first in a voice channel.
+/// Somebody calls in a conversation, or wants a person in the voice channel `room`.
+pub fn calls_you(l: model.Language, name: str) -> str { match l { .German => "$name ruft an", .English => "$name is calling" } }
+pub fn wants_you(l: model.Language, name: str) -> str { match l { .German => "$name holt dich in einen Anruf", .English => "$name wants you in a call" } }
+pub fn rung_into(l: model.Language, room: str) -> str { match l { .German => "Im Sprachkanal $room", .English => "In the voice channel $room" } }
 pub fn call_began(l: model.Language, room: str) -> str { match l { .German => "Hat einen Anruf in $room begonnen", .English => "Began a call in $room" } }
 pub fn began_a_call(l: model.Language, name: str) -> str { match l { .German => "$name ist in einem Sprachkanal", .English => "$name is in a voice channel" } }
 pub fn reaction(l: model.Language, emoji: str, others: i64) -> str {
