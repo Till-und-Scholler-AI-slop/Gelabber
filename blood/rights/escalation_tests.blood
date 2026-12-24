@@ -195,7 +195,7 @@ test "managers together never get more than they were given" {
     for from in starts() {
         let spec = verify.spec<Managers, u32, Step>(Managers { from })
         let space = spec.explore(.{ name: "managers", deadlock: false })
-        states += space.states.len()
+        states += space.states_len()
         let real = RealManagers.of(from)
         spec.conform(space, mut real, .{ name: "managers" })
     }

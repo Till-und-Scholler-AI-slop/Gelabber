@@ -2,7 +2,7 @@
 # usage: tools/upgrade.sh VERSION : moves the pin on a branch of its own and shows what broke and what got fixed.
 # It never changes the machine's default toolchain; the other worktrees keep their own pin until they merge.
 set -eu
-ver=${1:?usage: tools/upgrade.sh VERSION, e.g. 0.0.21}
+ver=${1:?usage: tools/upgrade.sh VERSION, e.g. 0.0.22}
 . "$(dirname "$0")/env.sh"
 step() { printf '\n== %s\n' "$*"; }
 step "install $ver next to the others";        blood toolchain install "$ver"

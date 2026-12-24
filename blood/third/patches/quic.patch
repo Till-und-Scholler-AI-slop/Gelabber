@@ -1,8 +1,8 @@
 diff --git a/quic/conn.blood b/quic/conn.blood
-index 090252f..846874c 100644
+index 134ce6a..07fe2ca 100644
 --- a/quic/conn.blood
 +++ b/quic/conn.blood
-@@ -775,7 +775,9 @@ pub fn Connection.recv_datagram(
+@@ -795,7 +795,9 @@ pub fn Connection.recv_datagram(
      mut c: Connection,
      mut out: std.bytes.Bytes,
  ) -> Option<u64> needs { Native } fails { Error } {
@@ -14,7 +14,7 @@ index 090252f..846874c 100644
      out.resize(start + cap, 0u8)
      let len_out = std.ffi.CSize.from_u64(0)
 diff --git a/quic/ffi.blood b/quic/ffi.blood
-index 0e94011..2a6e07d 100644
+index 2762a47..2b486b0 100644
 --- a/quic/ffi.blood
 +++ b/quic/ffi.blood
 @@ -66,6 +66,7 @@ priv struct RawTransportCfg {
@@ -25,7 +25,7 @@ index 0e94011..2a6e07d 100644
  }
  
  @repr(C)
-@@ -311,6 +312,10 @@ pub shareable extern service Native {
+@@ -312,6 +313,10 @@ pub shareable extern service Native {
          mut len_out: std.ffi.CSize,
      ) -> i32 = "blood_quic_dgram_recv"
  
@@ -36,7 +36,7 @@ index 0e94011..2a6e07d 100644
      priv fn write_version_neg(
          dcid: [u8],
          scid: [u8],
-@@ -404,6 +409,7 @@ priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
+@@ -405,6 +410,7 @@ priv fn raw_transport_cfg(cfg: TransportConfig) -> RawTransportCfg {
          handshake_timeout_ns: cfg.handshake_timeout_ms * 1_000_000u64,
          cc_algo,
          grease_quic_bit: if cfg.grease_quic_bit { 1u32 } else { 0u32 },
@@ -207,9 +207,18 @@ index 0000000..77a1915
 +    }
 +}
 diff --git a/quic/package.blood b/quic/package.blood
-index 6e5b4e7..da04d45 100644
+index 8629b8b..2ae1432 100644
 --- a/quic/package.blood
 +++ b/quic/package.blood
+@@ -17,7 +17,7 @@ Package {
+     src: "."
+     caps: [.Net, .Clock, .Fs]
+     test_caps: [.Fs, .Process, .Random, .Scheduler]
+-    deps: [Dep { name: "tls", caps: [.Fs] }]
++    deps: [Dep { name: "tls", source: .Blood, caps: [.Fs] }]
+     ffi: Ffi {
+         symbols: [
+             "blood_quic_tls_client_new",
 @@ -56,12 +56,16 @@ Package {
              "blood_quic_udp_send_batch",
              "blood_quic_udp_recv_batch",
@@ -249,7 +258,7 @@ index 6e5b4e7..da04d45 100644
  }
 \ No newline at end of file
 diff --git a/quic/quic_shim.c b/quic/quic_shim.c
-index 0bf5294..958ee69 100644
+index fb4aa4f..7cbf4b1 100644
 --- a/quic/quic_shim.c
 +++ b/quic/quic_shim.c
 @@ -18,17 +18,22 @@
@@ -360,7 +369,7 @@ index 0bf5294..958ee69 100644
      uint64_t max_win = cfg->initial_max_data * 2u;
      if (max_win < 32u * 1024u * 1024u) max_win = 32u * 1024u * 1024u;
      settings->max_window = max_win;
-@@ -1956,8 +1990,10 @@ static int32_t bq_write_one_pkt(
+@@ -1954,8 +1988,10 @@ static int32_t bq_write_one_pkt(
      ngtcp2_pkt_info pi;
      memset(&pi, 0, sizeof(pi));
  
@@ -373,7 +382,7 @@ index 0bf5294..958ee69 100644
          bq_dgram_node *dn = c->dgram_tx_head;
          int accepted = 0;
          ngtcp2_ssize nwrite = ngtcp2_conn_write_datagram(
-@@ -1967,19 +2003,25 @@ static int32_t bq_write_one_pkt(
+@@ -1965,19 +2001,25 @@ static int32_t bq_write_one_pkt(
              out,
              pkt_cap,
              &accepted,
@@ -402,7 +411,7 @@ index 0bf5294..958ee69 100644
          if (nwrite > 0) {
              *written_out = (size_t)nwrite;
              bq_copy_path_remote(&ps.path, remote_out);
-@@ -1988,10 +2030,9 @@ static int32_t bq_write_one_pkt(
+@@ -1986,10 +2028,9 @@ static int32_t bq_write_one_pkt(
          if (nwrite < 0) {
              return bq_map_ngtcp2_err((int)nwrite);
          }
@@ -414,7 +423,7 @@ index 0bf5294..958ee69 100644
      for (;;) {
          bq_stream *s = c->handshake_completed ? c->writable_head : NULL;
          if (!s) {
-@@ -2710,11 +2751,20 @@ int32_t blood_quic_dgram_send(void *ptr, const uint8_t *data, size_t len) {
+@@ -2708,11 +2749,20 @@ int32_t blood_quic_dgram_send(void *ptr, const uint8_t *data, size_t len) {
      if (!rp || rp->max_datagram_frame_size == 0) {
          return BQ_ERR_INVALID_STATE;
      }
@@ -438,7 +447,7 @@ index 0bf5294..958ee69 100644
      }
      bq_dgram_node *node = (bq_dgram_node *)malloc(sizeof(*node) + len);
      if (!node) return BQ_ERR_NOMEM;
-@@ -2792,6 +2842,24 @@ int32_t blood_quic_write_version_neg(
+@@ -2790,6 +2840,24 @@ int32_t blood_quic_write_version_neg(
      return BQ_OK;
  }
  
@@ -463,7 +472,7 @@ index 0bf5294..958ee69 100644
  int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
      if (fd < 0) return BQ_ERR_INVALID_ARG;
      int sz = (buf_bytes > (uint32_t)INT_MAX) ? INT_MAX : (int)buf_bytes;
-@@ -2805,8 +2873,6 @@ int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
+@@ -2803,8 +2871,6 @@ int32_t blood_quic_tune_udp_fd(int32_t fd, uint32_t buf_bytes) {
      return BQ_OK;
  }
  
@@ -472,7 +481,7 @@ index 0bf5294..958ee69 100644
  #ifdef __APPLE__
  struct bq_msghdr_x {
      void *msg_name;
-@@ -2990,6 +3056,7 @@ int32_t blood_quic_udp_recv_batch(
+@@ -2988,6 +3054,7 @@ int32_t blood_quic_udp_recv_batch(
      return BQ_OK;
  #endif
  }
@@ -480,7 +489,7 @@ index 0bf5294..958ee69 100644
  
  int32_t blood_quic_conn_recv_udp_batch(
      int32_t fd,
-@@ -3066,4 +3133,48 @@ int32_t blood_quic_conn_recv_udp_batch(
+@@ -3064,4 +3131,48 @@ int32_t blood_quic_conn_recv_udp_batch(
          bq_wake_blocked_streams(c);
      }
      return BQ_OK;
@@ -532,7 +541,7 @@ index 0bf5294..958ee69 100644
 +    return c ? c->dgram_tx_dropped : 0u;
 +}
 diff --git a/quic/types.blood b/quic/types.blood
-index ca69506..e30bf4d 100644
+index 5389aa1..ee689ad 100644
 --- a/quic/types.blood
 +++ b/quic/types.blood
 @@ -225,6 +225,9 @@ pub struct TransportConfig {
@@ -545,7 +554,7 @@ index ca69506..e30bf4d 100644
  }
  
  /// Client TLS + QUIC configuration.
-@@ -387,4 +390,8 @@ priv fn validate_server_config(cfg: ServerConfig) fails { Error } {
+@@ -388,4 +391,8 @@ priv fn validate_server_config(cfg: ServerConfig) fails { Error } {
      if cfg.max_connections == 0u64 {
          fail Error.InvalidConfig { detail: "max_connections must be at least 1" }
      }
