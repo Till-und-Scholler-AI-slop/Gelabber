@@ -22,6 +22,23 @@ everywhere(it => {
     assert.equal(await tip.innerText(), 'Du brauchst das Recht dazu.')
   })
 
+  it('a sign beside a name says what it stands for, though it is no control', {}, async page => {
+    await scene(page, 'members')
+    const tip = page.locator('#tip')
+    await page.mouse.move(...await middle(page.locator('.members-mark[aria-description=Inhaber]')))
+    await tip.waitFor()
+    assert.equal(await tip.innerText(), 'Inhaber')
+  })
+
+  it('in a narrow window the members lie at the right edge, from top to bottom', { width: 1000 }, async page => {
+    await scene(page, 'members')
+    const list = page.getByRole('dialog', { name: 'Mitglieder' })
+    await list.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+    const { x, y, width, height } = await list.boundingBox()
+    const { width: w, height: h } = page.viewportSize()
+    assert.deepEqual([x + width, y, height].map(Math.round), [w, 0, h])
+  })
+
   it('a row is dragged to another place, put back by Escape, and moved with the keyboard', {}, async page => {
     await scene(page, 'parts')
     const row = n => page.locator('button', { hasText: `Bausteine ${n}` })

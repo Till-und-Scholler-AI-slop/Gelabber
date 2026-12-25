@@ -16,7 +16,8 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     for (; el && el !== root; el = el.parentElement) {
       const name = el.getAttribute('aria-label'), silent = name && !el.textContent.trim()
       const [text, keys] = el._tip ?? ['', '']
-      if (el.matches('button,a,label,[role=separator]') && (text || keys || silent)) return [el, silent ? name : '', text, keys]
+      // A crown or a bar is no control, and has something to say all the same.
+      if (text || el.matches('button,a,label,[role=separator]') && (keys || silent)) return [el, silent && name !== text ? name : '', text, keys]
       if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.textContent) return [el, '', el.textContent, '']
       if (el.matches('button,a')) return null
     }
