@@ -1,7 +1,7 @@
 /// The list of all emoji, in a popover that somebody opened with `kit.popover_button`.
 namespace app.text
 
-const WIDE: u64 = 9
+const WIDE: u64 = 8
 const OFTEN_MOST: u64 = 16
 
 struct Shelf { title: str, cells: Vec<mark.Glyph> }
@@ -14,7 +14,6 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
     }
     let query = b.filter(key)
     let on: Vec<view.On> = [b.filters(key)]
-    kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
     let tone = tone(c)
     let own: Vec<mark.Glyph> = []
     let wanted = std.text.lower(query.trim())
@@ -31,8 +30,15 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
     } else {
         let hits = move own
         hits.append_cloned(table.find(query, c.language, tone))
-        if hits.is_empty() { b.words(.Status, "state-text", c.t(lang.kit.NOTHING)) } else { shelves.push(Shelf { title: "", cells: move hits }) }
+        if !hits.is_empty() {
+            // Enter takes the first one.
+            on.push(b.shuts(.Take))
+            on.push(b.on(.Take, choose(hits[0].emoji)))
+            shelves.push(Shelf { title: "", cells: move hits })
+        }
     }
+    kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
+    if shelves.is_empty() { b.words(.Status, "state-text", c.t(lang.kit.NOTHING)) }
     // A title, or some cells of a shelf.
     let rows: Vec<(u64, u64)> = []
     for s in 0..shelves.len() {

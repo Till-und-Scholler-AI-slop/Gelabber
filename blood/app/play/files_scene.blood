@@ -19,7 +19,7 @@ fn Sample.show_files(mut s: Sample) {
     for n in 0i64..5 { five.push(a_picture(9100 + n, 1600, 1000)) }
     s.message(s.mira, "Die Bilder vom Wochenende", five, [])
     s.message(s.till, "", [model.File { moves: true, alt: "Ein Hund springt in den See", mime: "image/gif", ..a_picture(9110, 480, 300) }], [])
-    s.message(s.till, "", [model.File { spoiler: true, ..a_picture(9111, 480, 300) }, model.File { id: model.Id<model.File> { n: 9112 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }, model.File { id: model.Id<model.File> { n: 9113 }, name: "notizen", mime: "application/octet-stream", size: 900 }], [])
+    s.message(s.till, "", [model.File { spoiler: true, ..a_picture(9111, 480, 300) }, model.File { id: model.Id<model.File> { n: 9112 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }, model.File { id: model.Id<model.File> { n: 9113 }, name: "notizen", mime: "application/octet-stream", size: 900 }, model.File { id: model.Id<model.File> { n: 9114 }, name: "packliste.txt", mime: "text/plain", size: 58, head: "Zelt\nSchlafsack\nKocher\nKarte" }], [])
 }
 
 /// Two files of text with their first lines.

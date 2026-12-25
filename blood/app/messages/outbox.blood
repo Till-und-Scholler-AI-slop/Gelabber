@@ -41,7 +41,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
     let files = app.files.pile(s.files, room)
     let what = plan(converted(c, server_of(c, room), now.text.source()), !files.is_empty(), ways(c))
     if run(mut s, what, mut c) { return }
-    let words = match what { .Say(x) => x.clone(), _ => "" }
+    let words = match what { .Say(x) => called(c, room, x), _ => "" }
     if !sure {
         s.calling = crowd_of(c, room, words)
         if s.calling.is_some() { return }
@@ -76,7 +76,7 @@ fn send(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Co
 /// Gives the text and the files of a new post to `app.forums`, as soon as every file is there.
 fn compose(mut s: State, room: model.Id<model.Room>, sure: bool, mut c: app.base.Core) {
     if app.files.broken(app.files.pile(s.files, room)) || !may_write(c, room) { return }
-    let words = converted(c, server_of(c, room), (s.drafts.lookup(room) ?? Draft {}).text.source())
+    let words = called(c, room, converted(c, server_of(c, room), (s.drafts.lookup(room) ?? Draft {}).text.source()))
     if !sure {
         s.calling = crowd_of(c, room, words)
         if s.calling.is_some() { return }

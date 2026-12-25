@@ -58,8 +58,9 @@ pub fn draw_recorder(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Row, look: "recorder", key: 76, label: c.t(lang.media.VOICE) })
     if !held { kit.button(mut b, kit.Button { label: c.t(lang.media.DISCARD), tone: .Bare, icon: "delete", words: false }, Msg.Discard) }
     b.enter(view.Node { kind: .Row, look: "recorder-bars", flags: view.QUIET })
-    for i in 0..SHOWN {
-        let at = r.levels.len().to_i64() - SHOWN.to_i64() + i.to_i64()
+    let shown = if c.shape is .Phone { SHOWN / 2 } else { SHOWN }
+    for i in 0..shown {
+        let at = r.levels.len().to_i64() - shown.to_i64() + i.to_i64()
         let level: u32 = if at < 0 { 0 } else { r.levels[at.to_u64()].to_u32() }
         b.leaf(view.Node { kind: .Col, look: "recorder-bar", w: 2, h: 2 + level * 26 / 100 })
     }
@@ -76,5 +77,5 @@ pub fn draw_recorder(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// Under the composer, after a tap on a button that wants to be held.
 pub fn draw_hint(s: State, c: app.base.Core, mut b: view.Build<Msg>) { if s.hint { b.words(.Status, "sound-hint", c.t(lang.media.HOLD)) } }
 
-/// How many of the newest levels the recorder shows.
+/// How many of the newest levels the recorder shows. On a phone it is half of them, for the words beside.
 const SHOWN: u64 = 40

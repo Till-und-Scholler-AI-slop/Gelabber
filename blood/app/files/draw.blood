@@ -62,7 +62,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         let menu = view.mix(key_of(f), 0x3e4) | 1
         let around = b.opens(.Context, menu)
         b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
-        file(s, c, f, .Some(menu), mut b)
+        file(s, c, .Some(m.room), f, .Some(menu), mut b)
         file_menu(c, f, m, menu, mut b)
         b.leave()
     }
@@ -72,7 +72,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
 /// One file of a message as large as this frame allows, for a page that shows them one at a time.
 pub fn draw_large(s: State, c: app.base.Core, m: model.Message, n: u64, most_w: i64, most_h: i64, mut b: view.Build<Msg>) {
     let f = m.files[n].clone()
-    if !is_picture(f) { return file(s, c, f, .None, mut b) }
+    if !is_picture(f) { return file(s, c, .Some(m.room), f, .None, mut b) }
     let (w, h) = fit(f, most_w, most_h)
     picture(s, c, m, n, w, h, 0, mut b)
 }
@@ -80,7 +80,7 @@ pub fn draw_large(s: State, c: app.base.Core, m: model.Message, n: u64, most_w: 
 /// One picture of a message. `more` is how many further ones the last tile stands for.
 fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32, more: u64, mut b: view.Build<Msg>) {
     let f = m.files[n].clone()
-    if f.spoiler && !is_open(s, key_of(f)) {
+    if f.spoiler && !is_open(s, c, .Some(m.room), key_of(f)) {
         cover(c, key_of(f), w, h, mut b)
         return
     }
@@ -137,7 +137,7 @@ fn lost(c: app.base.Core, f: model.File, path: str, w: u32, h: u32, mut b: view.
     if h >= 100 { b.words(.Para, "files-lost-text", c.t(lang.files.LOST)) }
     b.el(.Row, "files-lost-row") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.files.RELOAD), icon: "retry", tone: .Bare, words: w >= 320, small: true }, Msg.Reload { path: path.clone() })
-        b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        b.enter(view.Node { kind: .Link, look: "icon-button", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 20)
         b.leave()
     }
@@ -153,9 +153,9 @@ fn cover(c: app.base.Core, key: u64, w: u32, h: u32, mut b: view.Build<Msg>) {
 }
 
 /// A file that is no picture. `menu` is the key of its menu, where it has one.
-fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: view.Build<Msg>) {
+fn file(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, f: model.File, menu: Option<u64>, mut b: view.Build<Msg>) {
     let size = lang.size(c.language, f.size)
-    if f.spoiler && !is_open(s, key_of(f)) {
+    if f.spoiler && !is_open(s, c, room, key_of(f)) {
         cover(c, key_of(f), 320, 64, mut b)
         return
     }
@@ -180,7 +180,7 @@ fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: vie
         // A browser shows its own menu on a link that has none.
         let on: Vec<view.On> = []
         if menu is .Some(key) { on.push(b.opens(.Context, key)) }
-        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: address(f, 9), on: move on })
+        b.enter(view.Node { kind: .Link, look: "files-card", key: key_of(f), label: "${f.name}, $size", href: save_at(f), on: move on })
         card_words(f, size, mut b)
         kit.icon(mut b, "download", 20)
         b.leave()
@@ -192,7 +192,7 @@ fn file(s: State, c: app.base.Core, f: model.File, menu: Option<u64>, mut b: vie
     b.enter(view.Node { kind: .Button, look: "files-card", label: "${f.name}, $size", on: [on] })
     card_words(f, size, mut b)
     b.leave()
-    b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+    b.enter(view.Node { kind: .Link, look: "icon-button", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
     kit.icon(mut b, "download", 20)
     b.leave()
     b.leave()
@@ -214,7 +214,7 @@ fn card_key(m: model.Message, n: u64) -> u64 { view.mix(m.id.n.to_u64(), 100 + n
 fn card(s: State, c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<Msg>) {
     let x = m.cards[n].clone()
     let key = card_key(m, n)
-    if x.hidden && !is_open(s, key) {
+    if x.hidden && !is_open(s, c, .Some(m.room), key) {
         cover(c, key, 320, 64, mut b)
         return
     }

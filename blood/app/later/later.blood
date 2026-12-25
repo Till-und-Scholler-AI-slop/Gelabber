@@ -321,6 +321,8 @@ fn answered(mut s: State, l: model.Later.Command, reply: model.Reply, mut c: app
             if reply is .Later(.Saved { messages, people }) {
                 for u in people { c.meet(u) }
                 s.rows = .Some(messages.clone())
+                // Their places are to be named, and a post may be one that nobody opened here.
+                c.seek(messages.map({ m => m.room }))
             }
         }
         .Schedule { room, at_ms, .. } => {

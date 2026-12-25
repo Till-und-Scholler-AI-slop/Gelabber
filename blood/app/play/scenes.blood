@@ -699,7 +699,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "profile-crop" => [.Pick { with: "Profilbild wählen", name: "see.png" }]
         "profile-here" => [.Press { name: "Profil für: Überall" }, .Press { name: "Sofa" }]
         "styled-profile" => [.Press { name: "Rahmen um dein Bild: Regenbogen" }, .Press { name: "Schrift deines Namens: Fett" }, .Press { name: "Farbe deines Namens: Violett" }, .Press { name: "Akzentfarbe: Violett" }, .Press { name: "Karte in der Akzentfarbe tönen" }, .Press { name: "Rahmen der Karte: Verlauf" }, .Press { name: "Effekt der Karte: Sterne" }]
-        "card-pane" | "styled-pane" => [.Press { name: "Mira Lang" }, .Press { name: "Profil" }]
+        "card-pane" | "styled-pane" => [.Press { name: "Mira Lang" }, .Press { name: if b.width < 720 { "Mira Lang, Details" } else { "Profil" } }]
         "block" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
         "my-menu" => [.Press { name: "Rafi, 🎬 Im Kino" }]
         "status" => [.Press { name: "Rafi, 🎬 Im Kino" }, .Press { name: "Status setzen" }]
@@ -740,7 +740,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "direct-call" | "styled-call" => [.Press { name: "Wochenende am See" }, .Press { name: "Beitreten" }]
         "direct-ringing" => [.Press { name: "Wochenende am See" }, .Press { name: "Anrufen" }]
         "direct-runs" => [.Press { name: "Wochenende am See" }]
-        "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
+        "group" => if b.width < 720 { [.Press { name: "Wochenende am See" }, .Press { name: "Menü der Unterhaltung" }, .Press { name: "Mitglieder" }] } else { [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }] }
         "new-group" => [.Press { name: "Neue Unterhaltung" }, .Press { name: "Gruppe erstellen" }, .Press { name: "Mira Lang" }]
         "sign-in-wrong" => [.Type { into: "E-Mail-Adresse", text: "mira@example.test" }, .Type { into: "Passwort", text: "falsch" }, .Press { name: "Anmelden" }]
         "register" => [.Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "neu@example.test" }, .Type { into: "Anzeigename", text: "Neu Hier" }, .Type { into: "Benutzername", text: "Neu Hier" }, .Type { into: "Passwort", text: "lang genug" }, .Press { name: "Konto erstellen" }]
@@ -780,7 +780,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "forward" => [.Menu { on: "Ich bin dabei" }, .Press { name: "Weiterleiten" }, .Press { name: "#pläne · Sofa" }]
         "room-start" => if b.width < 720 { [.Press { name: "Zurück" }, .Press { name: "pläne" }] } else { [.Press { name: "pläne" }] }
         "link-menu" => [.Context { on: "https://bahn.example/see" }]
-        "pins" => [.Press { name: "Angeheftete Nachrichten" }]
+        "pins" => pane(b, "Angeheftete Nachrichten")
         "tag-choose" => [.Press { name: "Hinter deinem Namen: Kein Kürzel" }]
         "own-emoji-picker" => [.Press { name: "Reagieren" }]
         "own-emoji-offer" => [.Type { into: "Nachricht an #allgemein", text: "Na :ka" }]
@@ -805,8 +805,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             steps.push(.Press { name: "Party" })
             steps
         }
-        "files-pane" => [.Press { name: "Dateien anzeigen" }]
-        "links-pane" => [.Press { name: "Dateien anzeigen" }, .Press { name: "Links" }]
+        "files-pane" => pane(b, "Dateien anzeigen")
+        "links-pane" => {
+            let out = pane(b, "Dateien anzeigen")
+            out.push(.Press { name: "Links" })
+            out
+        }
         "sounds" => [.Press { name: "Abspielen: Sprachnachricht, 0:42" }]
         "viewer" => [.Press { name: "Bild IMG_9101.jpg" }]
         "viewer-menu" => [.Press { name: "Bild IMG_9101.jpg" }, .Press { name: "Aktionen zum Bild" }]
@@ -1226,6 +1230,9 @@ fn watches(name: str) -> bool { name == "call-watch" || name == "call-cinema" ||
 
 /// Presses a button beside the field for messages. On a phone it stands in the menu there.
 fn tool(b: app.base.Begin, name: str) -> Vec<Step> { if b.width < 720 { [.Press { name: "Mehr zur Nachricht" }, .Press { name: name.clone() }] } else { [.Press { name: name.clone() }] } }
+
+/// Opens a pane of a channel. On a phone the header has one menu for both.
+fn pane(b: app.base.Begin, name: str) -> Vec<Step> { if b.width < 720 { [.Press { name: "Angeheftetes und Dateien" }, .Press { name: name.clone() }] } else { [.Press { name: name.clone() }] } }
 
 fn mentions(who: model.Id<model.User>) -> Option<model.Message.Calls> { .Some(model.Message.Calls { people: [who] }) }
 

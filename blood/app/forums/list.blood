@@ -150,12 +150,13 @@ fn marks(p: model.Post, badge: notice.Badge, mut b: view.Build<Msg>) {
 }
 
 /// The first picture or film of a post that a list can show small.
-fn front(p: model.Post) -> Option<model.File> {
-    for f in p.files { if app.files.is_picture(f) || f.mime.starts_with("video/") && f.small > 0 { return .Some(f.clone()) } }
+fn front(c: app.base.Core, p: model.Post) -> Option<model.File> {
+    // Our own window has no player for films.
+    for f in p.files { if app.files.is_picture(f) || f.mime.starts_with("video/") && c.browser { return .Some(f.clone()) } }
     .None
 }
 
-fn covered(c: app.base.Core, p: model.Post, f: model.File) -> bool { f.spoiler || c.room_at(p.forum) is .Some(r) && r.warning is .Spoiler }
+fn covered(c: app.base.Core, p: model.Post, f: model.File) -> bool { (f.spoiler || c.room_at(p.forum) is .Some(r) && r.warning is .Spoiler) && !c.shows_spoilers(.Some(p.forum)) }
 
 fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
     let badge = c.badge(p.as_room())
@@ -181,7 +182,7 @@ fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
             fact("clock", c.soon(p.active_ms), mut b)
         }
     }
-    if !hidden && front(p) is .Some(f) { small(c, p, f, 84, 84, mut b) }
+    if !hidden && front(c, p) is .Some(f) { small(c, p, f, 84, 84, mut b) }
     b.leave()
     menu_layer(c, p, mut b)
     b.leave()
@@ -196,7 +197,7 @@ fn fact(icon: str, text: str, mut b: view.Build<Msg>) {
 
 fn small(c: app.base.Core, p: model.Post, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "post-picture", w, h })
-    if covered(c, p, f) { kit.icon(mut b, "eye-off", 20) } else { b.leaf(view.Node { kind: .Image, look: "post-image", href: app.files.address(f, if w > 260 { 1 } else { 0 }), w, h, flags: view.QUIET }) }
+    if covered(c, p, f) { kit.icon(mut b, "eye-off", 20) } else { b.leaf(view.Node { kind: if f.mime.starts_with("video/") { .Video } else { .Image }, look: "post-image", href: app.files.address(f, if w > 260 { 1 } else { 0 }), w, h, flags: view.QUIET }) }
     if f.mime.starts_with("video/") { b.el(.Row, "post-plays") { mut b => kit.icon(mut b, "play", 16) } }
     if p.files.len() > 1 { b.words(.Para, "post-more", "+${p.files.len() - 1}") }
     b.leave()
@@ -210,7 +211,7 @@ fn tile(s: State, c: app.base.Core, forum: model.Room, p: model.Post, w: u32, mu
     b.enter(view.Node { kind: .Col, look: "post-tile-item", w, key: post_key(p.room) })
     b.enter(view.Node { kind: .Button, look: "post-tile", label: spoken(c, p, badge), on: move on })
     let h = w * 3 / 4
-    if !hidden && front(p) is .Some(f) { small(c, p, f, w, h, mut b) } else {
+    if !hidden && front(c, p) is .Some(f) { small(c, p, f, w, h, mut b) } else {
         b.enter(view.Node { kind: .Col, look: "post-picture", w, h })
         kit.icon(mut b, if hidden || p.files.is_empty() { "eye-off" } else { app.files.icon_of(p.files[0]) }, 24)
         if !hidden && !p.files.is_empty() { b.words(.Para, "post-file", p.files[0].name) }

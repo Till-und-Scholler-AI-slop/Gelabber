@@ -15,6 +15,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "sound-hint", is: kit.Style { w: .Fill, pad: kit.sides(12, 4), text: .Small, ink: .Muted } }
     kit.Look { name: "recorder-bars", is: kit.Style { row: true, h: .Px(32), gap: 2, align: .Center } }
     kit.Look { name: "recorder-bar", is: kit.Style { radius: .Sm, bg: .Danger } }
-    kit.Look { name: "recorder-words", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    kit.Look { name: "recorder-words", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "recorder-wrong", is: kit.Style { w: .Fill, text: .Small, ink: .DangerText } }
 ] }

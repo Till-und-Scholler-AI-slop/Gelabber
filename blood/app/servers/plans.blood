@@ -253,7 +253,7 @@ fn draw_plan(c: app.base.Core, p: model.Plan, mut b: view.Build<Msg>) {
             for u in p.going.slice(0, std.num.min(GOING_SHOWN, p.going.len())) {
                 let name = c.person_in(.Some(p.server), u)
                 b.enter(view.Node { kind: .Item, look: "call-item", key: u.n.to_u64(), label: name.clone(), more: [.Tip { text: name.clone() }] })
-                kit.avatar(mut b, name, u.n, 24)
+                kit.face(mut b, kit.Face { name: name.clone(), ..c.face(u, 24) })
                 b.leave()
             }
             b.leave()
