@@ -23,7 +23,8 @@ pub enum Report.About {
 @derive(Eq, Show, std.Json)
 pub enum Report.Seen {
     Server { server: Server, members: u64 }
-    Message { message: Message, author: User, room: str, server: str }
+    /// `server` is its name at that time, `on` leads there. Older reports have no `on`.
+    Message { message: Message, author: User, room: str, server: str, on: Option<Id<Server>> = .None }
     Person { user: User, member: Option<Member> }
 }
 

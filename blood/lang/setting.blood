@@ -7,7 +7,7 @@ pub fn setting(s: model.Setting) -> SettingText {
     match s {
         .Contact => SettingText {
             name: Text { de: "Kontakt", en: "Contact" }
-            about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint." }
+            about: Text { de: "Eine E-Mail-Adresse oder ein Link. Steht in offiziellen Nachrichten und dort, wo ein Konto oder Server gesperrt ist. Ohne Angabe verweist Gelabber auf das Impressum, und wenn es keins gibt, nennen Mails die erste Adresse aus GELABBER_OPERATORS.", en: "An email address or a link. It appears in official messages and wherever an account or a server is blocked. Without it Gelabber points to the imprint, and if there is none, emails name the first address in GELABBER_OPERATORS." }
         }
         .InvitedOnly => SettingText {
             name: Text { de: "Nur mit Einladung registrieren", en: "Register by invitation only" }

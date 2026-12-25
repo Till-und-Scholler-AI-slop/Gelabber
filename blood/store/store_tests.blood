@@ -81,7 +81,7 @@ test "a backup holds what was there at its start while the server goes on writin
                 fill(0, 1500, long)?
                 let b = Backup.new()
                 defer b.close()
-                b.start("/data/gelabber.db", "/data/files", "/backup", "a.db")?
+                b.start("/data/gelabber.db", "/data/files", "/data/legal", "/backup", "a.db")?
                 let n: i64 = 1500
                 let steps: u64 = 0
                 while b.step()? {

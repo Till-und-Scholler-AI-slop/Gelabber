@@ -72,9 +72,9 @@ test "OPS-011 OPS-012 an operator disables an account with a reason and an end, 
     p.press("Auch in der App mitteilen")
     p.press("Konto sperren")
     assert p.fake.asked.any({ c => c is .Operator(.Disable { id, bar, tell }) && id == o.lena && bar.why == "Spam" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
-    assert p.says("Spam Bis ") && !p.has("Begründung")
+    assert p.says("Spam · Bis ") && !p.has("Begründung")
     p.press("Konto entsperren")
-    assert p.has("Konto sperren") && !p.says("Spam Bis ")
+    assert p.has("Konto sperren") && !p.says("Spam · Bis ")
 }
 
 test "OPS-013 OPS-014 OPS-015 an operator sends the mail again, confirms by hand and switches the codes off, each after a question where it matters" {
@@ -126,8 +126,9 @@ test "OPS-017 OPS-018 an operator writes officially to a person and reads what w
     p.press("Offiziell schreiben")
     p.press("Nachricht senden")
     assert p.says("Schreib ein paar Worte.")
-    p.type_into("Nachricht", "Bitte ändere den Namen deines Servers.")
+    p.type_into("Nachricht", "Bitte ändere **den Namen** deines Servers.")
     p.press("Nachricht senden")
+    assert !p.says("**")
     for x in ["Bitte ändere den Namen deines Servers.", "rafi@example.test", "Noch nicht gelesen", "Die Nachricht ist gesendet."] { assert p.says(x) }
 }
 
@@ -175,6 +176,16 @@ test "OPS-024 the servers stand with owner, members, files, place in the directo
     assert p.says("lena@example.test") && p.says("Sichtbar") && p.says("${o.chess.n}")
 }
 
+test "an installation without a server says so, and a search without a hit says what it looked through" {
+    let s = sample()
+    let _ = s.office()
+    s.fake.installed = []
+    let p = visit("/operator/servers", s)
+    assert p.says("Noch kein Server") && !p.says("Gesucht wird")
+    p.press("Gesperrt")
+    assert p.says("Kein Server gefunden")
+}
+
 test "OPS-025 an operator takes a server out of the directory with a reason and an end, and allows it again" {
     let (p, o) = at_work("/operator/servers")
     p.press("Schachclub, Gehört Lena Vogt")
@@ -188,7 +199,7 @@ test "OPS-025 an operator takes a server out of the directory with a reason and 
     p.press("Auch in der App mitteilen")
     p.press("Aus dem Verzeichnis nehmen")
     assert p.fake.asked.any({ c => c is .Operator(.Delist { server, bar, tell }) && server == o.chess && bar.why == "Werbung" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
-    assert p.says("Aus dem Verzeichnis genommen: Werbung Bis ") && p.says("Nicht im Verzeichnis") && p.fake.reported[0].done is .Some(d) && d.acted
+    assert p.says("Aus dem Verzeichnis genommen: Werbung · Bis ") && p.says("Nicht im Verzeichnis") && p.fake.reported[0].done is .Some(d) && d.acted
     p.press("Im Verzeichnis erlauben")
     assert !p.says("Aus dem Verzeichnis genommen") && p.says("Sichtbar") && p.has("Aus dem Verzeichnis nehmen")
 }
@@ -200,7 +211,7 @@ test "OPS-026 an operator blocks a server with a reason and lifts the block" {
     p.press("Server sperren")
     p.type_into("Begründung", "Betrug")
     p.press("Server sperren")
-    assert p.says("Gesperrt: Betrug Ohne Ende") && p.fake.reported[0].done is .Some(d) && d.acted
+    assert p.says("Gesperrt: Betrug · Ohne Ende") && p.fake.reported[0].done is .Some(d) && d.acted
     p.press("Sperre aufheben")
     assert !p.says("Gesperrt: Betrug") && p.fake.installed.any({ x => x.server == o.chess && x.blocked.is_none() })
 }
@@ -243,7 +254,7 @@ test "OPS-035 OPS-036 an operator works through reports with what was seen, and 
     assert p.has("Offen, 2") && p.says("Verkauft im Verzeichnis gefälschte Karten.")
     p.press("Nachricht von Lena Vogt, Belästigung")
     for x in ["Till (@till) · till@example.test", "Sofa · #allgemein", "Wer kommt am Samstag mit an den See?"] { assert p.says(x) }
-    assert p.has("Zum Kanal") && p.has("Zum Konto")
+    assert p.has("Zum Kanal") && p.has("Zum Konto") && p.has("Zum Server")
     p.press("Ohne Maßnahme schließen")
     p.type_into("Notiz", "Harmlos")
     p.press("Ohne Maßnahme schließen")

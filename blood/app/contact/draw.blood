@@ -47,10 +47,11 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
 }
 
-/// The way to the operators: what they named, or else the imprint.
+/// The way to the operators: what they named, or else the imprint. Nothing when there is neither.
 pub fn reach<Any: std.Storable>(c: app.base.Core, mut b: view.Build<Any>) {
     let to = c.contact.reach.clone()
-    let href = if to.is_empty() { if c.language is .German { "/de/impressum" } else { "/en/imprint" } } else if to.contains("://") { to.clone() } else { "mailto:$to" }
+    if to.is_empty() { return }
+    let href = if to == "/imprint" { if c.language is .German { "/de/impressum" } else { "/en/imprint" } } else if to.contains("://") { to.clone() } else { "mailto:$to" }
     b.enter(view.Node { kind: .Link, look: "quiet-sm", href })
     b.run(c.t(lang.contact.REACH))
     b.leave()
@@ -127,8 +128,10 @@ fn draw_picture(n: New, c: app.base.Core, mut b: view.Build<Msg>) {
 
 /// What goes along, for the person before and for the operator afterwards.
 pub fn about_lines(a: model.Feedback.About, c: app.base.Core) -> Vec<(str, str)> {
-    let app = if a.program == "web" { c.t(lang.contact.WEB_APP) } else if a.program == "desktop" { c.t(lang.contact.DESKTOP_APP) } else { a.program.clone() }
-    let system = match a.system { "mac" => "macOS", "windows" => "Windows", "linux" => "Linux", "android" => "Android", _ => a.system.clone() }
+    let app = if a.program == "web" { c.t(lang.contact.WEB_APP) } else if a.program == "desktop" { c.t(lang.contact.DESKTOP_APP) } else if a.program == "form" { c.t(lang.contact.PUBLIC_FORM) } else { a.program.clone() }
+    // The form has no program of ours that knows its system, only what the browser says of itself.
+    let (browser, on, _) = model.Account.Device.kind(a.system)
+    let system = if a.program == "form" { lang.accounts.device(c.language, browser, on) } else { match a.system { "mac" => "macOS", "windows" => "Windows", "linux" => "Linux", "android" => "Android", _ => a.system.clone() } }
     let out: Vec<(str, str)> = []
     for (what, value) in [(lang.contact.APP, app.clone()), (lang.contact.SYSTEM, system.clone()), (lang.contact.VERSION, a.version.clone()), (lang.contact.LANGUAGE, if a.language is .German { "Deutsch" } else { "English" }), (lang.contact.PAGE, a.page.clone())] {
         if !value.is_empty() { out.push((c.t(what), value.clone())) }

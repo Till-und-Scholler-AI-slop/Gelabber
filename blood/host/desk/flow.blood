@@ -152,7 +152,7 @@ fn Flow.put(mut f: Flow, id: u32, r: ui.Rect) {
 
 /// The paragraph of `n`, from the last layout if nothing about it has changed.
 fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
-    let stamp = view.mix(stamp_of(n), e.hash())
+    let stamp = view.mix(stamp_of(n), e.stamp())
     if move f.texts.remove(n.id) is .Some(old) && old.stamp == stamp {
         old.turn = f.turn
         return move old

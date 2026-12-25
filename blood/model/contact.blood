@@ -30,7 +30,7 @@ pub struct Official { id: Id<Official>, text: str, made_ms: i64 }
 pub struct Contact.Start {
     /// The name of this server in official messages: its host.
     instance: str = ""
-    /// Where to turn to: an address or a link. Empty: the imprint has to do.
+    /// Where to turn to: an address, a link, or `/imprint` for that page. Empty: there is nothing.
     reach: str = ""
     notice: Option<Notice> = .None
     /// The newest official message, for the list of conversations.

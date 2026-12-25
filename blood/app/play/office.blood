@@ -26,7 +26,7 @@ pub fn Sample.office(mut s: Sample) -> Office {
     let old = model.User { id: lena, name: "Lena Vogt", username: "lena" }
     let about_chess = f.add_report(s.mira, .Server(chess), .Spam, long, .Server { server: model.Server { id: chess, name: "Schachclub", owner: lena }, members: 1480 })
     let said = f.messages[0].clone()
-    let about_text = f.add_report(s.till, .Message(said.id), .Harassment, "", .Message { message: said, author: old.clone(), room: "allgemein", server: "Sofa" })
+    let about_text = f.add_report(s.till, .Message(said.id), .Harassment, "", .Message { message: said, author: old.clone(), room: "allgemein", server: "Sofa", on: .Some(s.sofa) })
     let invited = model.Invitation { id: model.Id<model.Invitation> { n: 1 }, code: "Q4WZ8KDN2PXV", email: "mia@example.test", note: "Für den Schachclub", by: "rafi@example.test", made_ms: NOW - 2 * DAY, until_ms: .Some(NOW + 5 * DAY), revoked: false, used: .None }
     f.invitations = [
         invited.clone()

@@ -60,6 +60,25 @@ priv fn of(vars: Map<str, str>, name: str) -> Option<str> {
     if value.is_empty() { .None } else { .Some(value) }
 }
 
+/// Compose, systemd and people write this in many ways. None when the variable is not set.
+priv fn yes_or_no(vars: Map<str, str>, name: str) -> Option<bool> fails { Wrong } {
+    let .Some(text) = of(vars, name) else { return .None }
+    match std.text.lower(text) {
+        "yes" | "true" | "on" | "1" => .Some(true)
+        "no" | "false" | "off" | "0" => .Some(false)
+        _ => fail Wrong { name: name.clone(), advice: "write yes or no" }
+    }
+}
+
+/// What to write instead of a public address that cannot work.
+priv fn advise_public(url: str) -> str {
+    let host = url.clone()
+    for scheme in ["https://", "http://"] { if url.starts_with(scheme) { host = url[scheme.len()..].clone() } }
+    if host.contains("/") { return "write the address without a path, such as https://chat.example.org; Gelabber needs a name of its own" }
+    if url.starts_with("http://") && is_host(host) { return "write https://$host; people's passwords would be readable on the way over plain http. In a network of your own that you trust, GELABBER_PLAIN_HTTP=yes allows it" }
+    "write the address people type, such as https://chat.example.org"
+}
+
 pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let at = std.sys.SocketAddr.parse(of(vars, "GELABBER_ADDRESS") ?? "127.0.0.1:8080") catch {
         std.Malformed { .. } => fail Wrong { name: "GELABBER_ADDRESS", advice: "write an IP address and a port, such as 0.0.0.0:8080" }
@@ -71,7 +90,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     let live = srv.live.Settings { public: url.clone(), files: "$data/files", archives: "$data/archives", legal: "$data/legal" }
     let plain = may_be_plain(vars)? && url.starts_with("http://") && is_host(url[7..])
     if !live.is_local() && !plain && !(url.starts_with("https://") && is_host(url[8..])) {
-        fail Wrong { name: "GELABBER_PUBLIC", advice: "write the address people type, such as https://chat.example.org; plain http works only for localhost" }
+        fail Wrong { name: "GELABBER_PUBLIC", advice: advise_public(url) }
     }
     // A proxy in front of the server brings no UDP, so clients have to reach it from everywhere.
     let alone = at.text().starts_with("127.") || at.text().starts_with("[::1]")
@@ -88,7 +107,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
             std.Malformed { .. } => fail Wrong { name: "GELABBER_PROXIES", advice: "list the addresses of your proxies with commas, such as 10.0.0.2, 172.16.0.0/12, or write none" }
         }
     }
-    let log = srv.live.Level.read(of(vars, "GELABBER_LOG") ?? "info") ?? fail Wrong { name: "GELABBER_LOG", advice: "write error, warn, info or debug" }
+    let log = srv.live.Level.read(std.text.lower(of(vars, "GELABBER_LOG") ?? "info")) ?? fail Wrong { name: "GELABBER_LOG", advice: "write error, warn, info or debug" }
     let operators: Vec<str> = []
     for part in (of(vars, "GELABBER_OPERATORS") ?? "").split(",") {
         let one = srv.live.plain_email(part)

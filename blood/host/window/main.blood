@@ -44,6 +44,8 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
 }
 
 fn copy_to(path: str, to: str) -> Put needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    // Not every home has a folder for downloads yet.
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")
     if (try std.sys.Fs.copy_file(path, to)) is .Err(why) {
         note("$to cannot be written: ${std.text.show(why.kind)}")
         return .Failed
@@ -56,7 +58,7 @@ fn note(line: str) needs { std.sys.Clock, std.sys.Stdio } { std.sys.Stdio.eprint
 
 fn own() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? "." }
 
-fn downloads() -> str needs { std.sys.Env } { std.sys.Env.var("XDG_DOWNLOAD_DIR") ?? "${own()}/Downloads" }
+fn downloads() -> str needs { std.sys.Env, std.sys.Fs } { std.sys.Env.var("XDG_DOWNLOAD_DIR") ?? host.system.downloads(own(), settings_of(this_system())) }
 
 /// A name in `folder` that nothing has yet.
 fn free(folder: str, name: str) -> str needs { std.sys.Fs } {
@@ -191,7 +193,7 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, media.
     let over: std.sync.Channel<bool> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move over)
     let uid = host.outside.user()
-    let who = host.outside.Who { uid, flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own() }
+    let who = host.outside.Who { uid, flatpak, bus: std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS") ?? "unix:path=/run/user/$uid/bus", home: own(), downloads: downloads() }
     let stop = host.net.Bell.new()?
     let screen = host.outside.compositor(std.sys.Env.var("WAYLAND_DISPLAY"), std.sys.Env.var("XDG_RUNTIME_DIR"))
     scope {
@@ -218,6 +220,8 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, media.
 fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.Machine, media.host.Films, Glass, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
     let Life { at, kept, start, system, folder, program } = move l
     let level = std.sys.Env.var("GELABBER_LOG") ?? ""
+    let elsewhere = std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? ""
+    if !elsewhere.is_empty() && host.system.look_at(elsewhere) != elsewhere { note("GELABBER_UPDATE_ENDPOINT is not an https address, so it does not count") }
     let file = host.system.start_file(system, settings_of(system))
     let setup = host.system.setup_of(system, program)
     // In a Flatpak the desktop keeps the list, and a sandbox does not see it.
@@ -235,7 +239,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
             log_fixed: !level.is_empty(), log_verbose: is_verbose(level)
         }
         media: std.sys.Env.var("GELABBER_MEDIA_LOG") == .Some("1")
-        hidden: stays_away(kept, start.by_system, token), updates: host.system.look_at(std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? "")
+        hidden: stays_away(kept, start.by_system, token), updates: host.system.look_at(elsewhere)
     }
     let c = Client.new(at, move kept, token, begin(w)?, h, "$folder/private/loaded")
     c.installs = a.desk.setup is .Installer

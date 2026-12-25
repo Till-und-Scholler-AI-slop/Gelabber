@@ -3,7 +3,7 @@
 namespace host.desk
 
 /// What a node hands down to its text.
-@derive(Copy, Eq, Hash, Show)
+@derive(Copy, Eq, Show)
 pub struct Env {
     text: kit.Type = .Body
     /// The size of what people wrote, in thousandths, and that of the text here.
@@ -23,6 +23,16 @@ pub struct Env {
     tint: Option<u32> = .None
     /// The size of everything below the lens of a canvas, in permille.
     zoom: i32 = 1000
+}
+
+/// A number for everything here. A derived `Hash` gives strong text in `.Text` that of plain text in `.Muted`, see docs/upstream.md.
+fn Env.stamp(e: Env) -> u64 {
+    let flags: u64 = 0
+    for on in [e.strong, e.center, e.line, e.cut, e.apart, e.tint.is_some()] { flags = flags * 2 + (if on { 1 } else { 0 }) }
+    let (size, line, weight) = e.text.font()
+    let h = view.mix(size.to_u64() * 1_000_000 + line.to_u64() * 1000 + weight.to_u64(), flags)
+    for part in [kit.place(e.ink), kit.place(e.over), (e.tint ?? 0).to_u64(), e.read.to_u64(), e.grown.to_u64(), e.zoom.to_u64()] { h = view.mix(h, part) }
+    h
 }
 
 /// Size and height of a line, and the weight: under the lens, and as large as the person reads.

@@ -10,6 +10,8 @@ priv fn page(move ids: Vec<model.Id<model.User>>, skip: i64) -> (Vec<model.Id<mo
 
 priv fn clean_find(find: str) -> str fails { model.Refusal } {
     let text = std.text.lower(find.trim())
+    // The lists write user names with an @.
+    if text.starts_with("@") { text = text[1..].clone() }
     if model.length(text) > model.SEARCH_MOST { fail .Bad { field: .Name, why: .Long } }
     text
 }

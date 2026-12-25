@@ -287,10 +287,10 @@ pub fn opens(path: str) -> bool {
 /// A web address of this server as a link that the program opens by itself.
 pub fn at_home(c: app.base.Core, href: str) -> Option<str> {
     let .Some(d) = c.desk else { return .None }
-    if !(href.starts_with("https://") || href.starts_with("http://")) || href.len() > LONGEST || host_of(href) != host_of(d.address) { return .None }
+    if !(href.starts_with("https://") || href.starts_with("http://")) || href.len() > LONGEST || !c.homes().any({ x => host_of(x) == host_of(href) }) { return .None }
     let rest = href[(href.find("://") catch { NotFound => return .None }) + 3..].clone()
     let path = rest[(rest.find("/") catch { NotFound => rest.len() })..].clone()
-    if path.starts_with("/api/") || !opens(path) { .None } else { .Some("gelabber://${host_of(href)}$path") }
+    if path.starts_with("/api/") || !opens(path) { .None } else { .Some("gelabber://${host_of(d.address)}$path") }
 }
 
 fn is_direct(c: app.base.Core, room: model.Id<model.Room>) -> bool {
