@@ -269,6 +269,29 @@ fn Rich.run(r: Rich, p: ui.tokens.PositionedRun) -> view str {
     r.doc.text[from..from + p.byte_len.to_u64()]
 }
 
+/// A run as it is painted. The layout has put the runs of a line from right to left in their places, but a run of
+/// signs does not say that it belongs there: its signs stand in the order of reading, and its brackets open to the other side.
+fn Rich.drawn(r: Rich, p: ui.tokens.PositionedRun) -> str {
+    let text = r.run(p)
+    let line = r.out.lines[p.line.to_u64()]
+    if !line.rtl || p.is_ellipsis || !(side(text) is .Signs) { return text.to_owned() }
+    let before: Side = .Signs
+    let after: Side = .Signs
+    for k in line.run_start..line.run_start + line.run_len {
+        let q = r.out.runs[k.to_u64()]
+        let s = side(r.run(q))
+        if s is .Signs { continue }
+        if q.x < p.x { before = s } else if after is .Signs { after = s }
+    }
+    // Between two words from left to right they belong to those.
+    if before is .Left && after is .Left { return text.to_owned() }
+    let all: Vec<std.text.Char> = []
+    for c in text.chars() { all.push(c) }
+    let out = ""
+    for i in 0..all.len() { std.text.push_char(mut out, std.text.Char(opposite(all[all.len() - 1 - i]))) }
+    out
+}
+
 /// Width of the first `n` bytes of a run.
 fn Rich.prefix(r: Rich, p: ui.tokens.PositionedRun, n: u64) -> f32 needs { TextHost } {
     if n == 0 { return 0.0 }

@@ -27,6 +27,38 @@ fn is_emoji(cluster: view str) -> bool {
     false
 }
 
+/// What a run of a line from right to left is made of: letters from left to right, only signs, or anything else.
+@derive(Copy)
+enum Side { Left, Signs, Other }
+
+fn side(text: view str) -> Side {
+    let out: Side = .Signs
+    for c in text.chars() {
+        if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= 0xC0 && c < 0x590 { return .Left }
+        if c >= '0' && c <= '9' || c >= 0x590 && !(c >= 0x2000 && c < 0x2070) { out = .Other }
+    }
+    out
+}
+
+/// The bracket that opens to the other side.
+fn opposite(c: u32) -> u32 {
+    match c {
+        '(' => ')'
+        ')' => '('
+        '[' => ']'
+        ']' => '['
+        '{' => '}'
+        '}' => '{'
+        '<' => '>'
+        '>' => '<'
+        '«' => '»'
+        '»' => '«'
+        '‹' => '›'
+        '›' => '‹'
+        _ => c
+    }
+}
+
 @derive(Copy)
 pub struct FaceMetrics { ascent: f32, descent: f32 }
 

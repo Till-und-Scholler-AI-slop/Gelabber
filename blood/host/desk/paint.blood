@@ -253,7 +253,7 @@ fn Desk.words(d: Desk, p: Rich, c: Ctx, x: f32, y: f32, block: bool, mut v: ui.V
         if tag & T_EMOJI != 0 { continue }
         if tag & (T_COMPOSING | T_LINK) != 0 || st.flags & ui.tokens.TEXT_FLAG_UNDERLINE != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx, y + ui.engine.points(line.baseline_y) + 2.0, rw, 1.0), fill: color }) }
         if st.flags & ui.tokens.TEXT_FLAG_STRIKETHROUGH != 0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(rx, top + rh * 0.55, rw, 1.0), fill: color }) }
-        let _ = v.paint_text(p.run(run), ui.PaintText { at: ui.Rect.new(rx, top, rw + 2.0, rh), color, font: ui.Font.sized(st.size.raw.to_f32() / 64.0, face_of(st)) })
+        let _ = v.paint_text(p.drawn(run), ui.PaintText { at: ui.Rect.new(rx, top, rw + 2.0, rh), color, font: ui.Font.sized(st.size.raw.to_f32() / 64.0, face_of(st)) })
     }
 }
 

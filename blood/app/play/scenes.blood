@@ -75,6 +75,7 @@ pub fn scenes() -> Vec<str> {
         "join"
         "join-card"
         "talk"
+        "scripts"
         "forum"
         "forum-guide"
         "forum-new"
@@ -550,6 +551,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
+    if name == "scripts" {
+        for text in ["中文：今天晚上八点见，**别迟到**！", "日本語：明日の写真をありがとう。", "한국어: 내일 **저녁**에 만나요.", "العربية: أهلاً بكم في **الخيمة** عند الساعة 20:30.", "עברית: נתראה מחר ב-8 (ליד **האגם**).", "Gemischt: 東京 und السلام عليكم und שלום, dann ไทย, हिन्दी → Ende"] {
+            s.message(s.mira, text, [], [])
+        }
+    }
     let friendly = FRIENDLY.to_vec()
     if friendly.contains(name) { s.befriend() }
     if name.starts_with("profile") || name.starts_with("person-card") || name == "card-pane" { s.introduce() }

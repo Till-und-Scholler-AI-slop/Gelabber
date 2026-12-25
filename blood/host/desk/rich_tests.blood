@@ -31,3 +31,23 @@ test "text gets a new layout when anything about its look changes" {
         for a in 0..of.len() { for b in 0..a { assert Env { text: t, ..of[a] }.stamp() != Env { text: t, ..of[b] }.stamp() } }
     }
 }
+
+/// A paragraph as it stands on the screen, each run as the toolkit gets it.
+fn on_screen(text: str) -> str needs { TextHost } {
+    let book = BookRef.open()
+    let r = Rich.words(text, Env {})
+    r.layout(2000.0, book)
+    book.close()
+    let out = ""
+    for p in r.out.runs { out.push(r.drawn(p)) }
+    out
+}
+
+test "brackets in Hebrew and Arabic enclose their words, and stay as they are around Latin ones" {
+    provide { TextHost.Fixed } {
+        // Runs from right to left stand from left to right here, their letters as they are read.
+        assert on_screen("אבג (דה).") == ".(דה) אבג"
+        assert on_screen("אבג x (y) ז") == "ז (x (y אבג"
+        assert on_screen("abc (def).") == "abc (def)."
+    }
+}
