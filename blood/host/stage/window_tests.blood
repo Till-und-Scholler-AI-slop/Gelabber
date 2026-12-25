@@ -147,6 +147,12 @@ test "MSG-230 APP-100 the open conversation takes what is typed, and its field g
     t.type(" ")
     t.type("!")
     assert t.s.play.field(BOX) == "Guten!" && t.focused() == BOX
+    // And after a click on empty space, here below the field.
+    let box = t.find("field", BOX) ?? ui.Rect.zero()
+    t.click_at(box.x + 40.0, 797.0)
+    assert t.focused() != BOX
+    t.type("?")
+    assert t.s.play.field(BOX) == "Guten!?" && t.focused() == BOX
     let low = height(t)
     for _ in 0..4 { t.feed(.Key { key: .Enter, mods: ui.Mods { shift: true } }) }
     assert height(t) > low + 60.0
@@ -675,6 +681,11 @@ fn Win.faces(t: Win, text: str) -> Vec<u8> {
     out
 }
 
+test "what the page paints itself is there: the toolkit drops it after the first box" {
+    let t = win("notice", 1280.0, 800.0)
+    assert !t.faces("Geplante Wartung am 23. Dezember, 20:20 bis 21:20 Uhr").is_empty()
+}
+
 test "the open line of the settings is the only bold one" {
     let t = win("chat-settings-end", 1280.0, 800.0)
     let (chat, themes) = (t.faces("Chat"), t.faces("Themes"))
@@ -710,4 +721,30 @@ test "Tab goes round the buttons of a dialog and stops nowhere else" {
     }
     let quietly = "Nicht mehr fragen, wenn nichts verloren geht"
     assert std.text.join(way, "|") == "$quietly|Abbrechen|Abmelden|$quietly|Abbrechen"
+}
+
+/// The shape of the pointer over this part of the width of a control or a text.
+fn Win.over(mut t: Win, role: str, name: str, part: f32) -> ui.PointerCursor {
+    let r = t.find(role, name)
+    assert r is .Some(_)
+    let at = r ?? ui.Rect.zero()
+    // The first movement on a row says only which one it is.
+    for by in [0.0f32, 1.0] { t.feed(.Move { x: at.x + at.w * part + by, y: at.y + at.h / 2.0 }) }
+    // The one before said what is under the pointer.
+    t.tell(.Bell)
+    t.s.desk.pointer()
+}
+
+test "the pointer says what lies under it, as in a browser" {
+    let t = win("talk", 1280.0, 800.0)
+    let words = "Passt mir auch. Dann um halb zehn bei Mira."
+    let shapes = [t.over("button", "pläne", 0.5), t.over("field", BOX, 0.2), t.over("text", words, 0.1)].to_vec()
+    // Beside the text, on its row, and below everything.
+    let at = t.find("text", words) ?? ui.Rect.zero()
+    for (x, y) in [(at.x - 30.0, at.y + 8.0), (640.0, 797.0)] {
+        t.feed(.Move { x, y })
+        t.tell(.Bell)
+        shapes.push(t.s.desk.pointer())
+    }
+    assert shapes == [.Pointer, .Text, .Text, .Default, .Default]
 }
