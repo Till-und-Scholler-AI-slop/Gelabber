@@ -33,10 +33,11 @@ pub fn Assets.add(mut a: Assets, path: str, text: str) {
     a.all.push(prepare(Raw { path: path.clone(), bytes: std.bytes.of_str(text) }, [], a.stamp))
 }
 
-/// Belongs to one build and is only ever loaded by its page.
+/// Belongs to one build and is only ever loaded by its page. The scripts of the calls ask for the models of their
+/// filters beside themselves, so those stand there too.
 priv fn is_built(path: str) -> bool {
     if path == "/sw.js" { return false }
-    [".js", ".css", ".wasm", ".woff2"].to_vec().any({ ending => path.ends_with(ending) })
+    [".js", ".css", ".wasm", ".woff2", ".weights"].to_vec().any({ ending => path.ends_with(ending) })
 }
 
 priv fn prepare(f: Raw, built: Vec<str>, stamp: str) -> Asset {

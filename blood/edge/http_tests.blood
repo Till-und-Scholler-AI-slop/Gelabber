@@ -450,6 +450,7 @@ priv fn with_web(move live: srv.live.Settings) -> Edge needs { Works } fails { s
     std.sys.write_text("/web/js/app.js", "start('/app.wasm') // ${"x".repeat(500)}")?
     std.sys.write_text("/web/app.wasm", "wasm")?
     std.sys.write_text("/web/icon.png", "png")?
+    std.sys.write_text("/web/js/standard.weights", "model")?
     let web = Assets.load("/web")?
     web.add("/emoji.txt", "🙂\tlächeln")
     Edge.open(srv.app.App.open(move live)?, move web, options())?
@@ -476,6 +477,8 @@ test "OPS-103 the page is asked for each time, its files carry their build in th
             assert names.text() == "🙂\tlächeln" && names.field("Cache-Control") == "no-cache" && !names.field("ETag").is_empty()
             assert wasm.text() == "wasm" && wasm.field("Content-Type") == "application/wasm"
             assert ask(mut e, mut w, "GET", "/js/app.js", "", "", [])?.field("Cache-Control") == "no-cache"
+            // A script asks for it beside itself.
+            assert ask(mut e, mut w, "GET", path.replace("app.js", "standard.weights"), "", "", [])?.text() == "model"
             for path in ["/_0123456789abcdef/js/app.js", "/js/gone.js", "/api/gone", "/../data/gelabber.db", "${path[..18]}/icon.png"] { assert ask(mut e, mut w, "GET", path, "", "", [])?.status == 404 }
         }
     }
