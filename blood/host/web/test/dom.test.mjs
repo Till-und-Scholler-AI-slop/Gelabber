@@ -116,7 +116,7 @@ everywhere(it => {
     const feed = page.getByRole('feed', { name: 'Nachrichten' })
     for (const kind of ['a[class^=mention]', 'a[href^=http]']) {
       await feed.locator(kind).first().click({ button: 'right' })
-      if (kind.includes('mention')) await page.getByRole('menuitem', { name: 'Antworten' }).waitFor()
+      if (kind.includes('mention')) await page.getByRole('menuitem', { name: 'Antworten', exact: true }).waitFor()
       else assert.equal(await page.getByRole('menu').count(), 0)
       await page.keyboard.press('Escape')
       await page.getByRole('menu').waitFor({ state: 'detached' })

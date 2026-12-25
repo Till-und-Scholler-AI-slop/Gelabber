@@ -167,7 +167,7 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
                     wrong = .Some(.File(.TooLarge { most: most.to_i64() }))
                     0
                 }
-                _ => {
+                http.BadReply { .. } => {
                     wrong = .Some(.Bad { field: .Text, why: .Wrong })
                     0
                 }
