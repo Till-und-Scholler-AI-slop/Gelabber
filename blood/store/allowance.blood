@@ -31,11 +31,9 @@ pub fn count_upload(id: model.Id<model.File>, user: model.Id<model.User>, bytes:
     let _ = sql"INSERT INTO upload_days(user, day, bytes) VALUES($user, $day, $bytes) ON CONFLICT(user, day) DO UPDATE SET bytes = bytes + excluded.bytes".exec()?
 }
 
-/// Uploads of the last hour, those on their way included.
-pub fn uploads_since(user: model.Id<model.User>, from_ms: i64) -> i64 needs { sql.Db } fails { sql.Error } {
-    let done = sql"SELECT count(*) FROM files WHERE owner = $user AND at_ms > $from_ms AND id = body".scalar<i64>()?
-    let coming = sql"SELECT count(*) FROM upload_plans WHERE user = $user AND at_ms > $from_ms".scalar<i64>()?
-    done + coming
+/// When the `n`th upload before now began, if it was after `from_ms`. Those on their way count too.
+pub fn nth_upload(user: model.Id<model.User>, from_ms: i64, n: i64) -> Option<i64> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT at_ms FROM (SELECT at_ms FROM files WHERE owner = $user AND at_ms > $from_ms AND id = body UNION ALL SELECT at_ms FROM upload_plans WHERE user = $user AND at_ms > $from_ms) ORDER BY at_ms DESC LIMIT 1 OFFSET ${n - 1}".scalar_opt<i64>()?
 }
 
 @derive(sql.Row)
