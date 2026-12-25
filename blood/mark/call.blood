@@ -1,0 +1,64 @@
+/// Names that somebody typed out instead of choosing them from the suggestions.
+namespace mark
+
+/// A name that stands for `token` after its sign, as in `@Ida`. `shown` is the one that people see; the
+/// others count where nobody is shown under them.
+pub struct Called { name: str, token: str, shown: bool = true }
+
+/// The text with each `@name` of `people` and each `#name` of `rooms` as its token. The longest name counts,
+/// and one that two share stays as it was typed, because nobody can tell who was meant. Code, links and what
+/// follows a backslash stay too.
+pub fn call(src: str, people: Vec<Called>, rooms: Vec<Called>) -> str {
+    let d = parse(src)
+    let out = ""
+    let copied: u64 = 0
+    let n: u64 = 0
+    while n < d.nodes.len() {
+        let node = d.nodes[n]
+        if node.kind is .Code || node.kind is .CodeBlock { .. } || node.kind is .Link { .. } {
+            n = node.next
+            continue
+        }
+        n += 1
+        if !(node.kind is .Text) || is_escaped(src, node.at.from) { continue }
+        for i in node.at.from..node.at.to {
+            let sign = src.byte(i)
+            if i < copied || !(sign == '@' || sign == '#') || !begins_name(src, i) { continue }
+            let (len, token) = called(src, i + 1, node.at.to, if sign == '@' { people } else { rooms })
+            if token.is_empty() { continue }
+            out.push(src[copied..i])
+            out.push(token)
+            copied = i + 1 + len
+        }
+    }
+    out.push(src[copied..src.len()])
+    out
+}
+
+/// Whether the sign at `i` can begin a name: not in `ida@example.org`, and not in the address `/page#part`.
+priv fn begins_name(src: str, i: u64) -> bool {
+    if i == 0 { return true }
+    let c = char_before(src, i)
+    if is_word(c) || c == '-' { return false }
+    if src.byte(i) == '@' { c != '@' } else { !(c == '#' || c == '&' || c == '/' || c == '<') }
+}
+
+/// The longest name at `from`, and its token unless several have that name.
+priv fn called(src: str, from: u64, to: u64, names: Vec<Called>) -> (u64, str) {
+    let best: u64 = 0
+    let shown = false
+    let token = ""
+    for x in names {
+        let len = x.name.len()
+        if len == 0 || len < best || from + len > to || !src[from..to].starts_with(x.name) { continue }
+        if len == best && shown && !x.shown { continue }
+        if from + len < src.len() {
+            let after = std.text.decode_char(src, from + len).c
+            if is_word(after) || after == '-' { continue }
+        }
+        if len > best || x.shown && !shown { token = x.token.clone() } else if token != x.token { token = "" }
+        best = len
+        shown = x.shown
+    }
+    (best, token)
+}

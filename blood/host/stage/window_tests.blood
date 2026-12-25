@@ -201,7 +201,7 @@ test "what is typed goes to where the caret stands" {
 
 test "the menu of a message works with the arrow keys and gives the focus back" {
     let t = win("menu", 1280.0, 800.0)
-    assert t.focused() == "Mit Daumen hoch reagieren"
+    assert t.focused() == "Reaktion: Daumen hoch"
     t.key(.End)
     assert t.focused() == "Löschen"
     t.key(.Up)

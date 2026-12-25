@@ -54,6 +54,8 @@ test "the picker finds emoji by words in both languages and by tone" {
     assert(t.find("👍🏿", .German, 0)[0].emoji == "👍🏿")
     assert(t.name("👍🏿", .English) == .Some("thumbs up: dark skin tone"))
     assert(t.find("xyzzy", .German, 0).is_empty())
+    // The mushroom is a topping, and comes before it in the table.
+    assert(t.find("pizza", .German, 0)[0].emoji == "🍕" && t.find("pizza", .English, 0)[0].emoji == "🍕")
 }
 
 test "suggests used emoji first, then by whole name, start and search word" {

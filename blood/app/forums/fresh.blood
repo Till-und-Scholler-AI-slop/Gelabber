@@ -25,11 +25,13 @@ pub fn draw_text_label(c: app.base.Core, forum: model.Room, mut b: view.Build<Ms
     b.leave()
 }
 
-/// What a post needs, why it did not go, and the button. `waits` while files are on their way.
-pub fn draw_end(s: State, c: app.base.Core, forum: model.Room, waits: bool, mut b: view.Build<Msg>) {
+/// What a post needs, why it did not go, and the button. `waits` while files are on their way, `empty` while
+/// what it needs is not there yet.
+pub fn draw_end(s: State, c: app.base.Core, forum: model.Room, waits: bool, empty: bool, mut b: view.Build<Msg>) {
     let files = c.may(forum.id, .StartPost(rights.Letter { files: true }))
-    b.words(.Para, "field-hint", c.t(if forum.gallery { if files { lang.forums.NEEDS_FILE } else { lang.forums.NO_FILES } } else { lang.forums.TEXT_HINT }))
-    if s.wrong is .Some(r) && !(r is .Bad { field: .Title | .Tags, .. }) { b.words(.Alert, "field-error", why(c, r)) }
+    let lacks = s.wrong is .Some(r) && r is .Bad { field: .Files | .Text, why: .Empty }
+    if !(lacks && empty) { b.words(.Para, "field-hint", c.t(if forum.gallery { if files { lang.forums.NEEDS_FILE } else { lang.forums.NO_FILES } } else { lang.forums.TEXT_HINT })) }
+    if (!lacks || empty) && s.wrong is .Some(r) && !(r is .Bad { field: .Title | .Tags, .. }) { b.words(.Alert, "field-error", why(c, r)) }
     b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "sheet-end" } else { "forum-publish" }, key: 4 })
     let wide = c.shape is .Phone
     kit.button(mut b, kit.Button { label: c.t(lang.forums.PUBLISH), tone: .Main, wide, flags: if waits || s.sending.is_some() { view.BUSY } else { 0 } }, Msg.Publish)

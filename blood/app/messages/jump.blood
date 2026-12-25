@@ -15,11 +15,7 @@ fn to_newest(mut s: State, mut c: app.base.Core) {
 
 /// Shows a message in its place. `from` is where the person was, to come back to.
 fn jump(mut s: State, room: model.Id<model.Room>, to: model.Id<model.Message>, from: Option<Place>, mut c: app.base.Core) {
-    if c.room_at(room) is .None {
-        c.say(c.t(lang.messages.GONE))
-        return
-    }
-    if from is .Some(place) {
+    if from is .Some(place) && c.room_at(room).is_some() {
         s.back.push(place)
         if s.back.len() > PLACES_MOST { let _ = try s.back.remove(0) }
     }

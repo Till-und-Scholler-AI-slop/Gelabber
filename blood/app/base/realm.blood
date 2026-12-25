@@ -100,6 +100,17 @@ pub fn Core.shows(c: Core, r: model.Room) -> bool {
 /// Whether a command leaves everything as others see it.
 fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) | .Post(.Read { .. } | .Know { .. }) | .Plan(.List { .. }) | .File(.Newest { .. }) }
 
+/// What the person looking may do to somebody on a server. An outsider can only be banned.
+pub fn Core.may_moderate(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) -> bool {
+    if c.viewed_as.is_some() { return false }
+    let .Some(me) = c.mine(server) else { return false }
+    let done: Result<(), model.Refusal> = match c.seat(server, user) {
+        .Some(other) => try me.check_person(other, action, c.now_ms)
+        .None => try me.check_outsider(action, c.now_ms)
+    }
+    user != c.me && done.is_ok()
+}
+
 pub fn Core.seat(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<rights.Member> {
     let .Some(r) = c.realms.get_view(server) else { return .None }
     let .Some(s) = r.members.get_view(user) else { return .None }
@@ -169,6 +180,13 @@ pub fn Core.readers(c: Core, room: model.Id<model.Room>) -> Vec<model.Id<model.U
     let out: Vec<model.Id<model.User>> = []
     realm.members.for_each() { id, m => if m.is.sees(rule) { out.push(id) } }
     out
+}
+
+pub const SPOILERS: str = "spoilers"
+
+/// Whether spoilers are shown without a click, in this room or outside of all rooms.
+pub fn Core.shows_spoilers(c: Core, room: Option<model.Id<model.Room>>) -> bool {
+    match c.kept(SPOILERS) ?? "" { "always" => true, "mine" => room is .Some(r) && c.may(r, .Delete { yours: false }), _ => false }
 }
 
 /// Whether to offer something in a room. `why_not` gives the reason to show instead.

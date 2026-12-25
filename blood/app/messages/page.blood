@@ -4,7 +4,6 @@ namespace app.messages
 pub const SECTION: str = "chat"
 const COMPACT: str = "compact"
 const SMILEYS: str = "smileys"
-const SPOILERS: str = "spoilers"
 /// How long the example moves after a choice.
 const EXAMPLE_MS: i64 = 6_000
 const LOVED: str = "favourite"
@@ -56,8 +55,8 @@ fn pick(mut s: State, mut c: app.base.Core, p: Pick) {
             return
         }
         .Spoilers(i) => {
-            c.save(SPOILERS, match i { 1 => "mine", 2 => "always", _ => "" })
-            SPOILERS.clone()
+            c.save(app.base.SPOILERS, match i { 1 => "mine", 2 => "always", _ => "" })
+            app.base.SPOILERS.clone()
         }
         .Forget(host) => {
             trust(mut c, host, false)
@@ -138,8 +137,8 @@ pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "field-hint", lang.messages.writing(c.language, [c.person(c.me)]))
         }
     }
-    let open: u64 = match c.kept(SPOILERS) ?? "" { "mine" => 1, "always" => 2, _ => 0 }
-    few(c, mut b, Few { title: lang.chat.SPOILERS, key: SPOILERS, of: named(c, [lang.chat.ON_CLICK, lang.chat.WHERE_MODERATOR, lang.chat.ALWAYS]), at: open }) { i => .Spoilers(i) }
+    let open: u64 = match c.kept(app.base.SPOILERS) ?? "" { "mine" => 1, "always" => 2, _ => 0 }
+    few(c, mut b, Few { title: lang.chat.SPOILERS, key: app.base.SPOILERS, of: named(c, [lang.chat.ON_CLICK, lang.chat.WHERE_MODERATOR, lang.chat.ALWAYS]), at: open }) { i => .Spoilers(i) }
     kit.group(mut b, kit.Group { title: c.t(lang.chat.TRUSTED), text: c.t(lang.chat.TRUSTED_TEXT), here: true, mark: "trusted" }) { mut b =>
         let sites = trusted(c)
         if sites.is_empty() { b.words(.Para, "field-hint", c.t(lang.chat.NONE_TRUSTED)) } else {

@@ -25,6 +25,8 @@ pub struct Tell {
     path: str
     /// Whose picture stands beside it.
     user: Option<model.Id<model.User>> = .None
+    /// The name that gives the picture its letter, when it is not the person's own: a webhook's, or the one in a server.
+    by: str = ""
     made_ms: i64
     /// It is for this person in particular: it stays longer and has a sound.
     direct: bool = false

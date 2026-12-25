@@ -60,7 +60,7 @@ struct May { write: bool, react: bool, edit: bool, delete: bool, pin: bool, forw
 fn may(c: app.base.Core, m: model.Message) -> May {
     let yours = m.author == c.me && m.line.is_none()
     May {
-        write: may_write(c, m.room), react: c.may(m.room, .React), pin: c.may(m.room, .Pin), forward: m.line.is_none()
+        write: may_write(c, m.room), react: c.may(m.room, .React), pin: c.may(m.room, .Pin), forward: m.line.is_none() && m.poll.is_none()
         edit: c.may(m.room, .Edit { yours, fixed: m.is_fixed() }), delete: c.may(m.room, .Delete { yours })
     }
 }
@@ -127,6 +127,7 @@ fn message_menu(s: State, c: app.base.Core, m: model.Message, can: May, mut b: v
     if foreign {
         if c.may(m.room, .Report { yours: false }) { kit.menu_item(mut b, "flag", "${c.t(lang.reports.FLAG)} …", false, Msg.Report { id, flag: true }) }
         kit.menu_item(mut b, "flag", "${c.t(lang.reports.REPORT)} …", false, Msg.Report { id, flag: false })
+        if server_of(c, m.room) is .Some(server) && m.hook.is_none() && c.may_moderate(server, m.author, .Ban) { kit.menu_item(mut b, "ban", "${c.t(lang.moderation.BAN)} …", true, Msg.Ban { server, user: m.author }) }
     }
     if can.delete {
         let on = b.opens(.Press, layer_of(id, DELETION))

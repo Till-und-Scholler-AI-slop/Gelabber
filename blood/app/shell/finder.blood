@@ -166,7 +166,7 @@ fn people(c: app.base.Core, typed: str, most: u64) -> Vec<Hit> {
     for u in c.people.values_view() {
         if u.id == c.me || is_blocked(c, u.id) || c.talks.any({ t => t.room.kind is .Direct && t.people.contains(u.id) }) { continue }
         let name = c.person(u.id)
-        if best(names_of(c, u.id), typed) is .Some(rank) { out.push(Hit { name, where: "@${u.username}", icon: "person", to: .Person(u.id), rank }) }
+        if best(names_of(c, u.id), typed) is .Some(rank) { out.push(Hit { name, where: c.handle(u), icon: "person", to: .Person(u.id), rank }) }
     }
     out.sort_by { a, b => if a.rank == b.rank { app.base.by_name(a.name, b.name) } else { a.rank.cmp(b.rank) } }
     while out.len() > most { let _ = out.try_pop() }

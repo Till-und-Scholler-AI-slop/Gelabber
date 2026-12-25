@@ -7,7 +7,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "later-button", is: kit.Style { row: true } }
     kit.Look { name: "later-count", is: kit.Style { row: true, pin: .TopEnd } }
     kit.Look { name: "later-mark", is: MARK }
-    kit.Look { name: "later-mark-due", is: kit.Style { ink: .Accent, strong: true, ..MARK } }
+    kit.Look { name: "later-mark-due", is: kit.Style { ink: .AccentText, strong: true, ..MARK } }
     kit.Look { name: "later-waiting", is: kit.Style { row: true, w: .Fill } }
     kit.Look { name: "later-tabs", is: kit.Style { w: .Fill, pad: kit.sides(16, 0) } }
     kit.Look { name: "later-list", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }
@@ -28,7 +28,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "poll-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "poll-pick", is: kit.Style { row: true, w: .Fill, min_h: 32, gap: 8, align: .Center, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "poll-answer", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
-    kit.Look { name: "poll-won", is: kit.Style { text: .Small, strong: true, ink: .Accent } }
+    kit.Look { name: "poll-won", is: kit.Style { text: .Small, strong: true, ink: .AccentText } }
     kit.Look { name: "poll-foot", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, justify: .Between, wrap: true } }
     kit.Look { name: "poll-write", is: kit.Style { row: true, w: .Fill, gap: 8, align: .End } }
     kit.Look { name: "voters", is: kit.Style { w: .Fill, max_h: 360, scroll: true, gap: 4 } }

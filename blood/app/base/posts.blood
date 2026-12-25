@@ -9,6 +9,8 @@ pub struct Posts {
     sought: Vec<model.Id<model.Room>> = []
     /// Of those that were asked for, what the server did not find. It is not asked for again until the next start.
     missed: Vec<model.Id<model.Room>> = []
+    /// The message that the person wants to see, in a post that was asked for.
+    wanted: Option<(model.Id<model.Room>, model.Id<model.Message>)> = .None
 }
 
 pub fn Core.post(c: Core, id: model.Id<model.Room>) -> Option<model.Post> { c.posts.all.get_cloned(id) }
@@ -61,10 +63,30 @@ fn Core.take_posts(mut c: Core, command: model.Command, reply: model.Reply) {
         if c.room == .Some(id) { c.room = .None }
     }
     if c.place.room() is .Some(room) && posts.contains(room) { c.stand() }
+    if c.posts.wanted is .Some(w) && posts.contains(w.0) {
+        c.posts.wanted = .None
+        if c.room_at(w.0).is_some() { c.open_message(w.0, w.1) } else { c.say(c.t(lang.messages.GONE)) }
+    }
+}
+
+/// Finds out about the post in which the person wants to see a message, and then shows it.
+fn Core.seek_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
+    c.posts.wanted = .Some((room, id))
+    c.seek([room])
+    if c.is_sought(room) { return }
+    c.posts.wanted = .None
+    c.say(c.t(lang.messages.GONE))
 }
 
 /// The server could not say which posts there are. Whoever comes to one again asks again.
-fn Core.give_up_posts(mut c: Core, command: model.Command) { if command is .Post(.Know { posts }) { c.posts.sought.retain { x => !posts.contains(x) } } }
+fn Core.give_up_posts(mut c: Core, command: model.Command, why: model.Refusal) {
+    let .Post(.Know { posts }) = command else { return }
+    c.posts.sought.retain { x => !posts.contains(x) }
+    if c.posts.wanted is .Some(w) && posts.contains(w.0) {
+        c.posts.wanted = .None
+        c.fault(c.why(why))
+    }
+}
 
 fn Core.set_follow(mut c: Core, id: model.Id<model.Room>, on: bool) {
     c.posts.follows.retain { x => x != id }

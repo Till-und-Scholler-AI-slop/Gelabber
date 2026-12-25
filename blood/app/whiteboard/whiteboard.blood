@@ -370,7 +370,11 @@ fn pen(mut s: State, p: view.Pen, mut c: app.base.Core) {
         }
         .Over { x, y } => point(mut s, .Some((x, y)), mut c)
         .Up => up(mut s, mut c)
-        .Stop => s.hand = .None
+        .Stop => {
+            s.hand = .None
+            // A second finger came: the first one did not mean a note.
+            if s.writing is .Some(w) && w.id is .None && w.text.is_empty() { s.writing = .None }
+        }
         .Out => point(mut s, .None, mut c)
         .Drift { x, y } | .Wheel { by_x: x, by_y: y, .. } => s.lens = Lens { x: s.lens.x + x.to_f64(), y: s.lens.y + y.to_f64(), ..s.lens }
         .Zoom { x, y, permille } => s.lens = s.lens.zoomed(x.to_f64(), y.to_f64(), s.lens.zoom * permille.to_f64() / 1000.0)
