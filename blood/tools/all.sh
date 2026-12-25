@@ -34,8 +34,8 @@ part edge plain edge edge
 part town plain town sim
 part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage tools/shot tools/site tools/ride tools/demo
 part app plain app app
-# What people start. The tests never link these two, so a function that is missing in C shows only here.
-programs() { GELABBER_DB="$PWD/.blood/programs" tools/build.sh gelabber.main --dev && GELABBER_DB="$PWD/.blood/programs" tools/build.sh host.window.main --dev; }
+# What people start. The tests never link the first two, so a function that is missing in C shows only here.
+programs() { for p in gelabber host.window tools.ride; do GELABBER_DB="$PWD/.blood/programs" tools/build.sh $p.main --dev || return 1; done; }
 part programs programs
 client() { blood --db .blood/client check && plain client lang view kit tools/progress tools/testkit; }
 part client client
@@ -54,6 +54,9 @@ rest() {
         blood --db .blood/rest test --release --timeout 120 mark
 }
 part rest rest
+wait
+# The programs and the page from above at a real server. It was broken for hours while everything else passed.
+part live tools/live.sh
 wait
 bad=0
 for l in .out/all/*.log; do

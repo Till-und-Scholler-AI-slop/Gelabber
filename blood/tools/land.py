@@ -61,6 +61,9 @@ def try_together(requests):
         subprocess.run(["git", "commit", "-q", "package.lock", "-m", "chore(blood): renew package.lock (GEL-759)", "-m", TRAILER], check=True, cwd=here)
     print("testing", *merged, "together" if len(merged) > 1 else "", flush=True)
     r = subprocess.run(["tools/all.sh"], cwd=here, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    if r.returncode:
+        with open(os.path.join(queue, "failed.log"), "w") as f: f.write(f"{merged}\n{r.stdout}")
+        print("failed, see", f.name, flush=True)
     if r.returncode: return [], {**refused, **{w: r.stdout[-12000:] for w in merged}}
     print(r.stdout, end="", flush=True)
     if not ok("git", "-C", home, "merge", "--ff-only", "-q", out("git", "-C", bench, "rev-parse", "HEAD")): stop(f"the shared worktree {home} does not take it; tell the lead")
