@@ -62,9 +62,12 @@ test "a refused form puts the focus on the first field that was refused, and typ
     p.type_into("Passwort", "kurz")
     assert focused(p) == ""
     p.press("Konto erstellen")
+    assert focused(p) == "Anzeigename"
+    p.type_into("Anzeigename", "Neu")
+    p.type_into("Benutzername", "neu.hier")
+    p.press("Konto erstellen")
     assert focused(p) == "Passwort"
     p.type_into("Passwort", "lang genug")
-    p.type_into("Anzeigename", "Neu")
     p.type_into("Benutzername", "Neu Hier")
     p.press("Konto erstellen")
     assert focused(p) == "Benutzername"
