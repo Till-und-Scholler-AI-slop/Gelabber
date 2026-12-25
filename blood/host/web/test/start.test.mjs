@@ -131,7 +131,10 @@ everywhere(it => {
     await enter(page)
     await page.evaluate(() => broken(true, () => sessionStorage.setItem('hung-up', 'yes')))
     await card(page).getByText('Dein Anruf läuft noch. Neu laden beendet ihn.').waitFor()
+    // The old page has the field too.
+    const loaded = page.waitForEvent('load')
     await card(page).getByRole('button', { name: 'Neu laden' }).click()
+    await loaded
     await control(page, 'Nachricht an #allgemein').waitFor()
     assert.equal(await page.evaluate(() => sessionStorage.getItem('hung-up')), 'yes')
   })

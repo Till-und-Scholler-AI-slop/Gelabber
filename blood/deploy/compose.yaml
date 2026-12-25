@@ -39,6 +39,8 @@ services:
     volumes:
       - data:/data
       - ${GELABBER_BACKUPS_AT:-backups}:/backups
+    # 0 is no limit. The server reads it and opens pictures only as far as it leaves room.
+    mem_limit: ${GELABBER_MEMORY:-0}
     read_only: true
     # In memory: backup.sh lets the server put a copy of the database here before it is encrypted.
     tmpfs: ["/run/gelabber:uid=1000,mode=0700"]

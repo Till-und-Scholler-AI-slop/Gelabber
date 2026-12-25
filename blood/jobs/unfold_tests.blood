@@ -28,7 +28,7 @@ test "MSG-105 a page and its pictures come back in one go, and nothing else is l
         ("https://a.example/", html("<title>A page</title><meta property=og:image content=/1.png><meta property=og:image content=/gone.png><meta property=og:image content=/2.png>"))
         ("https://a.example/1.png", picture(900, 10)), ("https://a.example/gone.png", Fetched { status: 404 }), ("https://a.example/2.png", picture(20, 10))
     ]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         std.sys.Fs.make_dir_all("/files")?
         let got = unfold(link("https://a.example/#part"))
         let .Some(f) = got.found else { assert false }
@@ -47,7 +47,7 @@ test "MSG-106 MSG-108 a link to a picture, a film or a sound says so, and a film
         ("https://a.example/f%20a.mp4", Fetched { status: 200, kind: "video/mp4", body: [1, 2, 3] }), ("https://a.example/s.mp3", Fetched { status: 200, kind: "audio/mpeg" })
         ("https://a.example/doc.pdf", Fetched { status: 200, kind: "application/pdf" })
     ]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         std.sys.Fs.make_dir_all("/files")?
         assert unfold(link("https://a.example/cat.png")).found is .Some(f) && f.kind is .Picture && f.pictures[0].1.look.width == 30
         assert unfold(link("https://a.example/f%20a.mp4")).found is .Some(f) && f.kind is .Film && f.page.title == "f a.mp4"
@@ -59,7 +59,7 @@ test "MSG-106 MSG-108 a link to a picture, a film or a sound says so, and a film
 
 test "ACC-137 whoever wants only a picture gets no page and no picture of a page" {
     let sites: Vec<(str, Fetched)> = [("https://a.example/", html("<title>A page</title><meta property=og:image content=/cat.png>")), ("https://a.example/cat.png", picture(30, 20))]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         std.sys.Fs.make_dir_all("/files")?
         assert unfold(Link { bare: true, ..link("https://a.example/") }).found is .None && std.sys.Fs.list("/files")?.is_empty()
         assert unfold(Link { bare: true, ..link("https://a.example/cat.png") }).found is .Some(f) && f.pictures.len() == 1 && f.pictures[0].0 == 11
@@ -73,7 +73,7 @@ test "MSG-111 OPS-156 every step of a redirect is checked, and there are at most
         ("https://a.example/0", moved("/1")), ("https://a.example/in", moved("https://nas.lan/")), ("https://nas.lan/", page.clone()), ("https://a.example/port", moved("https://b.example:8443/"))
         ("https://b.example:8443/", page.clone()), ("https://a.example/shut", moved("https://www.closed.example/")), ("https://www.closed.example/", page)
     ]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         assert unfold(link("https://a.example/1")).found is .Some(_)
         for no in ["0", "in", "port", "shut"] { assert unfold(link("https://a.example/$no")) == Unfolded {} }
     }
@@ -83,7 +83,7 @@ test "MSG-111 a site that does not answer is named, and a slow one gets no more 
     let slow = "<title>x</title>"
     for i in 0..4 { slow.push("<meta property=og:image content=/$i.png>") }
     let sites: Vec<(str, Fetched)> = [("https://a.example/", html(slow)), ("https://a.example/0.png", picture(1, 1)), ("https://a.example/1.png", picture(1, 2)), ("https://a.example/3.png", picture(1, 3))]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         std.sys.Fs.make_dir_all("/files")?
         assert unfold(link("https://dead.example/")) == Unfolded { dead: "dead.example" }
         // The third picture hangs, so nobody waits for the fourth.
@@ -95,7 +95,7 @@ test "MSG-111 a site that does not answer is named, and a slow one gets no more 
 test "MSG-107 a video of YouTube comes with title, channel and picture" {
     let ask = "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ"
     let sites: Vec<(str, Fetched)> = [(ask, Fetched { status: 200, kind: "application/json", body: std.bytes.of_str("{\"title\":\"A  song\",\"author_name\":\"Rick\",\"x\":1}") }), ("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", picture(480, 360))]
-    provide { std.sys.MemFs, Web(sites) } {
+    provide { Memory.Plenty, std.sys.MemFs, Web(sites) } {
         std.sys.Fs.make_dir_all("/files")?
         let got = unfold(link("https://youtu.be/dQw4w9WgXcQ?t=5"))
         assert got.found is .Some(f) && f.video == "dQw4w9WgXcQ" && f.page.title == "A song" && f.page.text == "Rick" && f.page.site == "YouTube" && f.pictures.len() == 1

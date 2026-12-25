@@ -60,6 +60,20 @@ everywhere(it => {
     assert.equal(await focused(page), 'Nachricht an #pläne')
   })
 
+  it('whoever answered a message goes on writing without a click', {}, async page => {
+    await scene(page, 'write')
+    const box = control(page, 'Nachricht an #allgemein')
+    await box.fill('')
+    await page.locator('article').last().click({ button: 'right', position: { x: 200, y: 12 } })
+    await page.getByRole('menuitem', { name: 'Antworten' }).click()
+    await page.keyboard.type('Ich')
+    await page.keyboard.press('Enter')
+    await page.locator('article', { hasText: 'Ich' }).last().waitFor()
+    assert.equal(await focused(page), 'Nachricht an #allgemein')
+    await page.keyboard.type('auch')
+    assert.equal(await box.inputValue(), 'auch')
+  })
+
   it('typing in the middle of a text does not move the cursor', {}, async page => {
     await scene(page, 'write')
     const box = control(page, 'Nachricht an #allgemein')

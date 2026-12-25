@@ -108,6 +108,8 @@ pub enum File.Problem {
     TooLargeTogether { most: i64 }
     /// A picture of so many points that showing it would fill the memory.
     TooManyPoints
+    /// The server has too little memory to open this picture.
+    NoMemory
     /// Its bytes are not of the type it claims, or no picture at all.
     NotWhatItSays
     /// Nothing more can be uploaded until the next day starts.

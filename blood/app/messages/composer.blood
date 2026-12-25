@@ -32,7 +32,8 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     if d.answers is .Some(a) { answer_bar(c, a, mut b) }
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_waiting(s.files, c, mut b) }
     if s.formats || d.text.from != d.text.to { format_bar(c, .Draft, d.text, mut b) }
-    b.el(.Row, "composer-row") { mut b =>
+    // The key keeps the field, and with it the cursor, when the answer above it goes with the message.
+    b.node(view.Node { kind: .Row, look: "composer-row", key: 1 }) { mut b =>
         if s.files.media.records(c) {
             b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
             return

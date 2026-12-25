@@ -1,0 +1,29 @@
+/// How much memory it takes to open a picture. A file of 20 KB can hold 67 million points, so its own size says nothing.
+namespace upload
+
+/// Four bytes for each point, the same again for the picture that is turned or merged, and what a progressive JPEG keeps
+/// before it can draw. Measured with pictures of 66 million points: 4 for a PNG, 6 for a progressive JPEG, 8 for a WebP
+/// without loss and for a PNG in passes.
+priv const PER_POINT: u64 = 10
+
+/// Bytes that `cut`, `crop` and `shrink` need for this picture, and zero for what is none.
+pub fn need_to_open(b: [u8]) -> u64 {
+    let points: Option<u64> = try {
+        let head = image.inspect(b, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
+        head.w.to_u64() * head.h.to_u64()
+    }
+    // One with more points is refused before anybody opens it.
+    std.num.min(points ?? 0, PICTURE_PIXELS_MOST) * PER_POINT
+}
+
+/// Bytes that `take` needs. It reads a plain JPEG, which is what cameras write, in an eighth of its size.
+pub fn need_to_take(b: [u8]) -> u64 {
+    let whole = need_to_open(b)
+    if mime_of(b) == "image/jpeg" && !is_progressive(b) { whole / PER_POINT } else { whole }
+}
+
+priv fn is_progressive(b: [u8]) -> bool {
+    let got: Option<Vec<Seg>> = try segments(b)
+    for s in got ?? [] { if s.mark == 0xC2 { return true } }
+    false
+}

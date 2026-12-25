@@ -140,3 +140,8 @@ test "OPS-144 OPS-232 OPS-233 the key that `push-key` makes turns pushes on, and
     let other = from([key.clone(), "GELABBER_PUSH_CONTACT=https://example.org", "GELABBER_PUSH_HOSTS=Push.Example.org, , other.example"])?
     assert other.live.push is .Some(p) && p.hosts == ["push.example.org", "other.example"]
 }
+
+test "the memory of the machine is read from the lines of the kernel" {
+    assert kib_of("MemTotal:       24557280 kB\nMemFree:          100 kB\n", "MemTotal:") == 24_557_280
+    assert kib_of("", "MemTotal:") == 0 && kib_of("MemTotal:", "MemTotal:") == 0
+}

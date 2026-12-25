@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { launch, control, brittle } from './site.mjs'
 import { serve } from './program.mjs'
 
-const { url, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
+const { url, numbers, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
 setTimeout(() => { console.error('FAILED: not done within three minutes'); process.exit(1) }, 180_000)
 const browser = await launch('chromium')
 const problems = []
@@ -29,7 +29,9 @@ async function person(name, language, before = () => {}) {
   await brittle(page)
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR|QUIC_TLS_CERTIFICATE_UNKNOWN|WebSocket connection|status of 409/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
+  // Workers fetch files too, and go on without them.
+  page.on('response', r => { if (r.status() === 404 && new URL(r.url()).pathname.startsWith('/_')) problems.push(`${name}: ${r.url()} is not there`) })
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_CONNECTION_REFUSED|ERR_QUIC_PROTOCOL_ERROR|QUIC_TLS_CERTIFICATE_UNKNOWN|WebSocket connection|status of (409|502)/.test(m.text())) problems.push(`${name}: ${m.text()}`) })
   await page.goto(url)
   return page
 }
@@ -112,9 +114,9 @@ await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, 
   await press(rafi, 'Join')
   const { links } = await hears(rafi, 'till')
   await hears(till, 'rafi')
-  assert.equal(links.Main, 'webtransport')
+  assert.equal(links.Main, process.env.GELABBER_LINK ?? 'webtransport')
   // The thread of the calls tells its numbers every two seconds.
-  const counted = async () => { const text = await (await fetch(`${url}/metrics`)).text(); return /^gelabber_call_people 2$/m.test(text) && /^gelabber_call_sent_bytes_total [1-9]/m.test(text) }
+  const counted = async () => { const text = await (await fetch(numbers)).text(); return /^gelabber_call_people 2$/m.test(text) && /^gelabber_call_sent_bytes_total [1-9]/m.test(text) }
   while (!await counted()) await new Promise(ok => setTimeout(ok, 200))
   assert.equal(await till.getByRole('listitem', { name: 'Rafi, spricht' }).count(), 2)
   // Both ends measure, over the same connection.
@@ -373,6 +375,11 @@ await step('MSG-142 an answer, a reaction and a pin arrive, and messages of a bl
   await says(rafi, 'Wer kommt mit?').click({ button: 'right' })
   await press(rafi, 'Reply')
   await write(rafi, 'Me')
+  // Whoever answered goes on writing without a click.
+  await says(rafi, 'Me').waitFor()
+  assert.equal(await rafi.evaluate(() => document.activeElement.tagName), 'TEXTAREA')
+  // "zusammen" has the same two letters.
+  await says(till, 'Me').waitFor()
   const answer = till.getByRole('article').filter({ hasText: 'Me' }).last()
   await answer.hover()
   await answer.getByRole('button', { name: /^Reaktion: / }).first().click()

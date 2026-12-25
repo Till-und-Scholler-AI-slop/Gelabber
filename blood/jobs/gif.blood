@@ -18,7 +18,7 @@ pub enum GifCame {
     Down
 }
 
-priv fn pick(p: GifPick) -> GifCame needs { std.sys.Fs, Outside } {
+priv fn pick(p: GifPick) -> GifCame needs { std.sys.Fs, Outside, Memory } {
     let .Some(a) = Outside.fetch(p.ask) else { return .Down }
     if a.status == 429 { return .Paused { wait: a.wait.clone() } }
     if a.status != 200 { return if a.status == 404 { .Gone } else { .Down } }

@@ -202,6 +202,31 @@ or copy it only.
 `blood test srv/messages`. Exit 0 means you are done. Before a merge the integrator runs `tools/full.sh`: all tests in a
 fresh Linux arm64 container. `tools/linux/Dockerfile.desk` says how to build its image; build it again when that file changed.
 
+### The Linux images
+
+Docker makes them once for each version of Blood; nothing is fetched from a registry of ours. Run this in `blood/`:
+
+| Image | What for | Command | Size |
+|---|---|---|---|
+| `blood-linux:0.0.22` | the compiler alone: first stage of `deploy/Dockerfile`, and the start of the next one | `docker build -t blood-linux:0.0.22 --target toolchain - < deploy/Dockerfile` | 1.3 GB |
+| `blood-linux-desk:0.0.22` | `tools/full.sh`, and the desktop program with a screen (`tools/linux/desk.sh`) | `docker build -t blood-linux-desk:0.0.22 -f tools/linux/Dockerfile.desk tools/linux` | 3.5 GB |
+| `blood-linux-release:0.0.22` | only the desktop program that people download (`packaging/linux/tarball.sh`), on an old Debian | `docker build -t blood-linux-release:0.0.22 packaging/linux` | 1.9 GB |
+| `gelabber:latest` | the server as people run it. It needs none of the others: `deploy/Dockerfile` has its own compiler | `tools/image.sh` | 236 MB |
+| `blood-age` | `age` for `tools/deploy-test.sh` on a computer that has none; that script makes it | | 33 MB |
+
+`tools/image.sh --memory 6g` keeps the build from taking more; it needs 4.7 GB. With the server's image there are four tests of
+it, each cleans up after itself:
+
+| Script | What it does |
+|---|---|
+| `tools/deploy-test.sh` | our Compose file with HTTPS, a crash, both backups and restores, an own proxy, the dashboard |
+| `tools/image-live.sh udp`, `… tcp` | the journey of `tools/live.sh web` in two browsers through Caddy, with the UDP port of calls open or shut. `MEMORY=512m CPUS=1` limits the server |
+| `node tools/image-use.mjs 512m 1` | messages while it is stopped and killed, and the largest pictures. `MINUTES=60` measures its memory in use |
+| `tools/update-test.sh OLD_IMAGE` | an update from an older version, the way back, and the restore |
+
+With Docker in a virtual machine, as Colima, its ports reach the Mac over TCP only. So whoever tests calls over UDP sits in a
+container and goes to the address of Docker's bridge, as `tools/image-live.sh` does.
+
 ### Landing
 
 `tools/land.py` brings your commits onto the shared branch `experimental/blood-rewrite`. It merges the shared branch into
