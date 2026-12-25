@@ -1,0 +1,136 @@
+/// What stands in the town from the beginning. Hands need long to found a forum, tag a post and answer it, so there is
+/// one of everything, and they go on from there.
+namespace sim
+
+/// One command of the owner of device `i` that has to work.
+priv fn has_to(mut t: Town, mut e: edge.Edge, i: u64, command: model.Command) -> model.Reply needs { Works, Fate } fails { std.sys.IoError } {
+    let got = say_alone(mut t, mut e, i, command)?
+    if got is .Some(.Ok(reply)) { return reply.clone() }
+    t.report.bad.push("${t.devices[i].owner} cannot furnish the town: $command is answered with $got")
+    .Done
+}
+
+/// A text that nobody wrote before, so that it shows where it does not belong.
+priv fn fresh(mut t: Town, text: str) -> str {
+    t.marks += 1
+    "$text ${mark(t.marks)}"
+}
+
+/// Uploads a file as the app does.
+priv fn upload(mut t: Town, mut e: edge.Edge, i: u64, p: Pick) -> model.Id<model.File> needs { Works } fails { std.sys.IoError } {
+    let w = edge.client.Wire.connect(PORT)?
+    defer w.close()
+    w.talk.request("POST", "/api/files?name=${p.name}", t.devices[i].token, "Content-Type: ${p.mime}\r\n", p.bytes)
+    for _ in 0..4000 {
+        w.pump()
+        if w.talk.answer() is .Some(a) {
+            if (try std.json.decode<model.File>(a.text())) is .Ok(f) { return f.id }
+            break
+        }
+        e.turn(5)?
+    }
+    if t.sky == 0 { t.report.bad.push("${t.devices[i].owner} cannot upload") }
+    model.Id<model.File> { n: 0 }
+}
+
+/// Fills a server of the owner of device `i`, in which the one of device `guest` is too.
+fn furnish(mut t: Town, mut e: edge.Edge, i: u64, guest: u64, server: model.Id<model.Server>) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let soon = srv.live.now_ms() + 3_600_000
+    let word = "s${server.n}"
+    let (mine, theirs) = (t.devices[i].app.s.core.me, t.devices[guest].app.s.core.me)
+    let rooms: Vec<model.Id<model.Room>> = []
+    for (kind, name) in [(model.RoomKind.Category, "Corner"), (.Text, "news"), (.Forum, "Ideas")] {
+        if has_to(mut t, mut e, i, .Server(.AddRoom { key: "$word $name", server, kind, name: name.clone(), parent: rooms.get_cloned(0) }))? is .Server(.Added(r)) { rooms.push(r) }
+    }
+    if rooms.len() < 3 { return }
+    let (text, forum) = (rooms[1], rooms[2])
+    let _ = has_to(mut t, mut e, i, .Server(.ChangeRoom { room: forum, changes: [.Tag(model.Tag { n: 0, name: "good" }), .Tag(model.Tag { n: 0, name: "bad" })] }))?
+    if has_to(mut t, mut e, guest, .Post(.Open { key: "$word post", forum, title: fresh(mut t, "An idea"), text: fresh(mut t, "It begins so"), tags: [1] }))? is .Post(.Opened { post, .. }) {
+        let _ = has_to(mut t, mut e, i, .Message(.Send { key: "$word answer", room: post.room, text: fresh(mut t, "An answer") }))?
+    }
+    if has_to(mut t, mut e, i, .Message(.Send { key: "$word first", room: text, text: fresh(mut t, "The first one here, https://example.org/$word") }))? is .Message(.Sent { message, .. }) {
+        let _ = has_to(mut t, mut e, i, .Message(.Pin { id: message.id }))?
+        let _ = has_to(mut t, mut e, guest, .Message(.React { id: message.id, emoji: "👍" }))?
+        let _ = has_to(mut t, mut e, guest, .Later(.Save { message: message.id }))?
+        let _ = has_to(mut t, mut e, guest, .Report(.Flag { message: message.id, reason: .Spam, details: fresh(mut t, "look") }))?
+        let _ = has_to(mut t, mut e, guest, .Report(.Send { about: .Message(message.id), reason: .Spam, details: fresh(mut t, "look") }))?
+    }
+    let _ = has_to(mut t, mut e, guest, .Poll(.Start { key: "$word poll", room: text, question: fresh(mut t, "Which one?"), options: ["this", "that", "none"], many: false, hours: 24 }))?
+    let _ = has_to(mut t, mut e, i, .Later(.Schedule { key: "$word later", room: text, text: fresh(mut t, "It is later now"), at_ms: soon }))?
+    for name in ["Helper", "Reader"] { let _ = has_to(mut t, mut e, i, .Role(.Add { key: "$word $name", server, name: name.clone() }))? }
+    let _ = has_to(mut t, mut e, i, .Hook(.Add { key: "$word hook", room: text, name: "Builds" }))?
+    let _ = has_to(mut t, mut e, i, .Bot(.Add { key: "$word bot", server, name: "Robot" }))?
+    let _ = has_to(mut t, mut e, i, .Template(.Keep { server }))?
+    let _ = has_to(mut t, mut e, i, .Drawing(.Open { server }))?
+    let _ = has_to(mut t, mut e, i, .Drawing(.Draw { key: "$word note", server, shape: .Note { colour: .Red, x: 80, y: 90, text: fresh(mut t, "a note") } }))?
+    let _ = has_to(mut t, mut e, i, .Drawing(.Draw { key: "$word line", server, shape: .Stroke { colour: .Blue, size: .Medium, points: [10, 10, 200, 150] } }))?
+    let picture = upload(mut t, mut e, i, Pick { name: "wave.png", mime: "image/png", bytes: tiny_png() })?
+    let _ = has_to(mut t, mut e, i, .Server(.AddEmoji { key: "$word emoji", server, name: "wave", file: picture }))?
+    let voice: Option<model.Id<model.Room>> = .None
+    for r in e.app.world.rooms_of(server) { if r.kind is .Voice { voice = .Some(r.id) } }
+    if voice is .Some(room) { let _ = has_to(mut t, mut e, i, .Plan(.Make { key: "$word plan", room, text: model.Plan.Text { title: fresh(mut t, "A round"), start_ms: soon } }))? }
+    if !e.app.world.are_friends(mine, theirs) {
+        let _ = has_to(mut t, mut e, i, .People(.Ask(.User(theirs))))?
+        let _ = has_to(mut t, mut e, guest, .People(.Answer { user: mine, yes: true }))?
+    }
+    if has_to(mut t, mut e, i, .Talk(.Open { user: theirs }))? is .Talk(.Opened(room)) { let _ = has_to(mut t, mut e, i, .Message(.Send { key: "$word talk", room, text: fresh(mut t, "just between us") }))? }
+}
+
+/// What belongs to the whole installation: Till runs it.
+fn furnish_office(mut t: Town, mut e: edge.Edge) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    for p in t.people.clone() { let _ = has_to(mut t, mut e, 0, .Operator(.Confirm { id: p.user }))? }
+    let _ = has_to(mut t, mut e, 0, .Operator(.Set { values: [model.Setting.Value { of: .Directory, value: "yes" }] }))?
+    let _ = has_to(mut t, mut e, 0, .Operator(.Invite { key: "town invitation", note: fresh(mut t, "for a friend") }))?
+    let _ = has_to(mut t, mut e, 3, .Contact(.Feedback(.Send { key: "town feedback", kind: .Idea, text: fresh(mut t, "More light"), about: model.Feedback.About {} })))?
+    let _ = has_to(mut t, mut e, 0, .Operator(.Write { to: t.people[2].user, text: fresh(mut t, "Welcome to the town") }))?
+    let _ = has_to(mut t, mut e, 2, .Talk(.Group { key: "town group", people: [t.people[0].user, t.people[2].user], name: "Trio" }))?
+}
+
+/// What is so in one town and otherwise in the next: a server that takes anybody or asks first, rules, a stranger who
+/// knocks, a call that goes on.
+fn vary(mut t: Town, mut e: edge.Edge, seed: u64, home: model.Id<model.Server>, club: model.Id<model.Server>) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let till = t.people[0].user
+    let asks = seed % 3 == 0
+    let listing = model.Listing { tongue: "en", theme: .Music, open: !asks, tag: "CLUB", tag_icon: "🎉" }
+    let _ = has_to(mut t, mut e, 2, .Server(.Change { server: club, changes: [.About("We play together"), .Listing(.Some(listing)), .Question { text: "Who sent you?", must_answer: false }, .Asks(asks)] }))?
+    for server in [home, club] {
+        let role: Option<i64> = sql"SELECT id FROM roles WHERE server = $server AND name = 'Reader'".scalar_opt<i64>()?
+        if role is .Some(n) { let _ = has_to(mut t, mut e, if server == home { 0 } else { 2 }, .Role(.Change { server, role: model.Id<model.Role> { n }, edits: [.SelfAssignable(true)] }))? }
+    }
+    if asks { let _ = has_to(mut t, mut e, 0, .Join(.Ask { server: club, code: .None, text: fresh(mut t, "Let me in") }))? }
+    if seed % 6 == 1 {
+        let _ = has_to(mut t, mut e, 0, .Find(.Join { server: club }))?
+        if has_to(mut t, mut e, 3, .Talk(.Open { user: till }))? is .Talk(.Opened(room)) { let _ = has_to(mut t, mut e, 3, .Message(.Send { key: "town knock", room, text: fresh(mut t, "We have not met") }))? }
+    }
+    if seed % 2 == 0 { let _ = has_to(mut t, mut e, 0, .Operator(.Set { values: [model.Setting.Value { of: .PublicPages, value: "yes" }] }))? }
+    if seed % 4 == 3 {
+        let _ = has_to(mut t, mut e, 0, .Server(.Change { server: home, changes: [.Rules(fresh(mut t, "Be kind")), .MustAccept(true)] }))?
+        let rules_ms = if e.app.world.servers.get_view(home) is .Some(c) { c.server.rules_ms } else { 0 }
+        let _ = has_to(mut t, mut e, 2, .Server(.AcceptRules { server: home, rules_ms }))?
+    }
+    if seed % 4 == 1 {
+        for (d, server) in [(0u64, home), (2, club)] {
+            if has_to(mut t, mut e, d, .Server(.AddRoom { key: "town warning ${server.n}", server, kind: .Text, name: "endings", parent: .None }))? is .Server(.Added(room)) {
+                let _ = has_to(mut t, mut e, d, .Server(.ChangeRoom { room, changes: [.Warning(.Spoiler)] }))?
+                let _ = has_to(mut t, mut e, d, .Server(.Confirm { server, room: .Some(room), warning: .Spoiler }))?
+                let _ = has_to(mut t, mut e, d, .Message(.Send { key: "town ending ${server.n}", room, text: fresh(mut t, "It ends so") }))?
+            }
+        }
+    }
+    // Somebody who has not opened the mail yet with which they confirm their address.
+    if seed % 5 == 4 {
+        let body = std.json.encode(model.Account.Register { email: "uwe@example.org", password: PASSWORD.clone(), name: "The uwe", username: "uwe" })
+        let a = request(mut e, "POST", "/api/register", "", body)?
+        if a.status >= 300 { t.report.bad.push("uwe cannot register: ${a.status} ${a.text()}") }
+    }
+    if seed % 4 == 2 {
+        for r in e.app.world.rooms_of(home) {
+            if !(r.kind is .Voice) { continue }
+            for d in [0u64, 2] {
+                app.calls.update(mut t.devices[d].app.s.calls, .Join(r.id), mut t.devices[d].app.s.core)
+                t.devices[d].tell(.Timer { tag: "sim" })
+            }
+            break
+        }
+    }
+}

@@ -73,6 +73,8 @@ pub struct State {
     act: Option<Act> = .None
     members: Members = Members {}
     prune: Option<Prune> = .None
+    /// The server that the open question is about.
+    about: Option<model.Id<model.Server>> = .None
     bans: Option<Vec<model.Ban>> = .None
     guard: Guard = Guard {}
     pausing: Option<Pausing> = .None
@@ -148,8 +150,15 @@ const CLOCK: str = "moderation.clock"
 /// Hosts cannot wait for weeks, so a far end is looked at again every day.
 const CLOCK_MOST_MS: i64 = 86_400_000
 
+fn shut(mut s: State) {
+    s.act = .None
+    s.prune = .None
+    s.pausing = .None
+}
+
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     let .Some(server) = c.server else { return }
+    if m is .Act { .. } | .Prune | .Pause { s.about = .Some(server) }
     match move m {
         .Nothing => {}
         .Visit(page) => visit(mut s, server, page, mut c)
@@ -157,11 +166,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Reason { text } => { if s.act is .Some(a) { s.act = .Some(Act { reason: move text, wrong: .None, ..a.clone() }) } }
         .Choose(i) => { if s.act is .Some(a) { s.act = .Some(Act { pick: i, ..a.clone() }) } }
         .Do => act(mut s, server, mut c)
-        .Shut => {
-            s.act = .None
-            s.prune = .None
-            s.pausing = .None
-        }
+        .Shut => shut(mut s)
         .LiftTimeout(user) => c.ask(.Member(.TimeOut { server, user, for_ms: 0, reason: "" }))
         .Messages(user) => c.messages_of(server, user)
         .ResetName(user) => c.ask(.Member(.ResetName { server, user }))
@@ -396,7 +401,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.page = .None
             come(mut s, mut c)
         }
-        .Went => come(mut s, mut c)
+        .Went => {
+            // A server that is gone takes the questions about it along. The next one would answer them.
+            if c.server != s.about { shut(mut s) }
+            come(mut s, mut c)
+        }
         .Store => { if c.server is .Some(server) && draft(s) is .Changed { save_guard(mut s, server, mut c) } }
         .Discard => s.guard = Guard { words: s.guard.words.clone() }
         .Timer { tag } => { if tag == CLOCK { wind(mut c) } }

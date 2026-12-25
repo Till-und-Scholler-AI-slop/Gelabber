@@ -109,6 +109,9 @@ test "signing out shows the form and forgets the conversation" {
     assert p.has("Anmelden")
     assert p.app.s.core.histories.len() == 0
     assert !p.says("Du wurdest auf einem anderen Gerät abgemeldet.")
+    // An address opened now asks for nothing in the name of whoever signs in next.
+    p.tell(.Visit { path: "/settings/feedback" })
+    assert p.app.s.core.link.asked.is_empty()
 }
 
 test "whoever was signed out from another device reads so" {
@@ -147,6 +150,17 @@ test "APP-137 the language is the account's, a device that starts or listens tak
     p.press("English")
     let other = Play.start(std.mem.replace(mut p.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/settings/language", ..begin_wide() })
     assert other.says("Language and time") && !other.says("Sprache und Zeit")
+}
+
+test "a language chosen while adding an account is that of the account which is still signed in" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Dein Konto")
+    p.press("Konto hinzufügen")
+    p.press("English")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Account(.Speak { language: .English })
+    p.press("Back")
+    assert p.fake.language == .Some(.English)
 }
 
 test "APP-137 a language that the server does not take goes back, with a notice" {

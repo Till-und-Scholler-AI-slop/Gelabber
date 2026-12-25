@@ -25,6 +25,17 @@ pub fn count(mut w: srv.live.World, who: model.Id<model.User>) needs { std.sys.C
     w.limit("messages", "${who.n}", w.per_minute(.MessagesPerMinute))?
 }
 
+/// What an answer in this room answers. None is a message that was deleted while somebody wrote, and the answer still
+/// goes out.
+priv fn answered_row(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, a: model.Message.Answer) -> Option<Row> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let old = row_at(a.id)?
+    if old is .Some(o) && (o.room != room || !srv.live.reads(w, author, room, o.made_ms)) { fail .Missing }
+    old
+}
+
+/// Refuses an answer that `send` would refuse too.
+pub fn check_answer(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, a: model.Message.Answer) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } { let _ = answered_row(w, author, room, a)? }
+
 /// Puts a letter into a room for its author. The caller has asked whether they may write there.
 /// `key` lets the device that sent it know its own.
 pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, letter: Letter, key: str) -> model.Message.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
@@ -34,13 +45,9 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
     let alone = w.writes_alone(room, author)
     let old: Option<Row> = .None
     if letter.answers is .Some(a) {
-        old = row_at(a.id)?
-        // An answer to a message that was deleted while somebody wrote it still goes out.
+        old = answered_row(w, author, room, a)?
         m.answers = .Some(match old {
-            .Some(o) => {
-                if o.room != room || !srv.live.reads(w, author, room, o.made_ms) { fail .Missing }
-                original(o, if alone { .Some(author) } else { .None })?
-            }
+            .Some(o) => original(o, if alone { .Some(author) } else { .None })?
             .None => model.Message.Original { id: a.id, what: .Deleted }
         })
     }

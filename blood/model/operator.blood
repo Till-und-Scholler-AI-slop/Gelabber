@@ -83,6 +83,8 @@ pub enum Operator.Event {
     Feedback(i64)
     /// On another device of the same operator.
     Choices(Operator.Choices)
+    /// Another operator, or another device, changed who can register.
+    InvitedOnly(bool)
 }
 
 /// Only an operator has this part of the first picture.

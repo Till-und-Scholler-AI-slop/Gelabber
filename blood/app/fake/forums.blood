@@ -137,6 +137,11 @@ fn Fake.forum_act(mut f: Fake, me: model.Id<model.User>, c: model.Post.Command) 
             for id in posts { if f.head(id) is .Some(p) { out.push(p.clone()) } }
             f.page_of(out, false)
         }
+        .Followed { forum } => {
+            let out: Vec<model.Post> = []
+            for id in f.follows { if f.head(id) is .Some(p) && p.forum == forum { out.push(p.clone()) } }
+            f.page_of(out, false)
+        }
         .Open { forum, title, text, files, tags, .. } => {
             let r = f.forum_at(forum)?
             let name = model.Post.clean_title(title, r.gallery)?

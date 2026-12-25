@@ -321,8 +321,11 @@ pub fn World.end_person(mut w: World, user: model.Id<model.User>) needs { sql.Db
     let _ = sql"PRAGMA defer_foreign_keys = ON".exec()?
     let _ = sql"DELETE FROM people WHERE id = $user".exec()?
     // Nobody can choose this username, and the old one is free again.
-    w.put_person(model.User { id: user, name: "", username: "~${user.n}", bot: was.bot, state: .Gone })?
+    w.put_person(nobody(user, was.bot))?
 }
+
+/// What is left of a person who is gone.
+pub fn nobody(user: model.Id<model.User>, bot: bool) -> model.User { model.User { id: user, name: "", username: "~${user.n}", bot, state: .Gone } }
 
 pub fn World.read_again(mut w: World) needs { sql.Db } fails { sql.Error } {
     load(mut w)?

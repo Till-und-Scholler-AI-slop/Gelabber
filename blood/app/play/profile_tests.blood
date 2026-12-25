@@ -392,3 +392,14 @@ test "a picture stands beside the name on every page that lists people, not only
         assert p.says("Mira Lang") && shows(p.app.screen.root, "/api/files/9001?small=0")
     }
 }
+
+test "the own settings name a person as their account does, whatever they are called on the server behind them" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.app.s.core.ask(.Member(.Name { server: sofa, name: "Kapitän" }))
+    p.tell(.Timer { tag: "test" })
+    assert p.says("Kapitän")
+    p.tell(.Follow { href: "https://chat.example/settings/language" })
+    assert !p.says("Kapitän")
+}

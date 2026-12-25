@@ -239,6 +239,23 @@ test "SRV-088 without the right to the history a channel says that it starts for
     }
 }
 
+test "a conversation that is open loses its past with the right to the history, and has it again with it" {
+    let s = sample()
+    let (sofa, general, till) = (s.sofa, s.general, s.till)
+    let old = s.fake.messages.filter { m => m.room == general }
+    let joined = old[old.len() - 1].made_ms
+    for r in mut s.fake.members { if r.server == sofa { for m in mut r.members { if m.user == till { m.joined_ms = joined } } } }
+    s.fake.me = .Some(till)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+    assert p.says(old[0].text) && p.says("Passt mir auch.")
+    for may in [false, true] {
+        for b in mut p.fake.boards { if b.server == sofa { b.base = b.base.with(.ReadHistory, may) } }
+        for b in p.fake.boards.clone() { if b.server == sofa { p.fake.tell(.Server(.Board(b.clone()))) } }
+        p.settle()
+        assert p.says(old[0].text) == may && p.says("Passt mir auch.")
+    }
+}
+
 test "SRV-059 SRV-066 a channel starts with the access of its category, and a manager gives it to others that stand in it" {
     let s = sample()
     let r = s.roles()

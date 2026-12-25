@@ -39,6 +39,32 @@ test "the page of an invitation is as before after somebody looked into the dial
     assert p.says("Mira Lang lädt dich ein.") && p.has("Beitreten")
 }
 
+test "whoever joined through a link and goes back to its page finds the way in there" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Beitreten")
+    p.tell(.Went { path: "/invite/$code" })
+    assert p.says("Mira Lang lädt dich ein.")
+    p.press("Zum Server")
+    assert p.address().starts_with("/s/")
+}
+
+test "whoever becomes a moderator learns of the requests that wait already" {
+    let s = sample()
+    let sofa = s.sofa
+    let kim = s.fake.add_person("Kim", "kim")
+    let _ = s.fake.add_join(sofa, kim, "Lasst mich rein")
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.app.s.core.joins.open.is_empty()
+    for b in mut p.fake.boards { if b.server == sofa { b.base = b.base.with(.ModerateMembers, true) } }
+    for b in p.fake.boards.clone() { if b.server == sofa { p.fake.tell(.Server(.Board(b.clone()))) } }
+    p.settle()
+    assert p.app.s.core.joins.open.len() == 1 && p.app.s.core.joins.open[0].person.name == "Kim"
+}
+
 test "SRV-134 a link that never worked and one that was revoked say the same" {
     let s = sample()
     let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
@@ -210,6 +236,17 @@ test "SRV-151 language and topic narrow it down, with the number behind each" {
     p.press("Sofa")
     p.tell(.Went { path: again })
     assert p.says("1 Server") && p.says("Kernel Kitchen")
+}
+
+test "a search that is refused leaves no numbers of the one before behind the languages and topics" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover")
+    p.press("Sprache: Alle")
+    assert p.has("English (2)")
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9_000 })
+    p.press("English (2)")
+    assert p.has("Sprache: English") && !p.has("Sprache: English (2)")
 }
 
 test "SRV-152 an open server is joined from its card, another one is asked, and one's own opens" {

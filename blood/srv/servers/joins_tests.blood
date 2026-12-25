@@ -49,6 +49,14 @@ test "SRV-138 SRV-147 SRV-156 SRV-158 SRV-159 SRV-160 SRV-163 with approval on, 
         assert heard.len() == 2 && heard[0] is .Join(.New(j)) && j.text == "Till" && j.person.id == eva.user && j.invited_by is .Some(u) && u.id == rafi.user
         assert heard[1] is .Join(.Waiting { server: at, count: 1, person: .Some(p) }) && at == server && p.id == eva.user
         assert start_joins(s.world, till)?.open.len() == 1 && start_joins(s.world, rafi)?.open.is_empty() && start_joins(s.world, eva)?.asked.len() == 1
+        // Whoever becomes a moderator later asks for what waits already.
+        assert ask(mut s, till, .Join(.Open { server }))? is .Yes(.Join(.Open(all))) && all.len() == 1 && all[0].id == id
+        assert (try ask(mut s, rafi, .Join(.Open { server }))) == .Err(.Denied(.Lacks(.ModerateMembers)))
+        // Nobody moderates a server that the operator closed.
+        let .Some(board) = s.world.servers.get_view(server).map({ move c => c.board.clone() }) else { assert false }
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { safety: model.Safety { closed: true }, ..board.clone() })? }?
+        assert start_joins(s.world, till)?.open.is_empty()
+        s.world.act<()>(.None) { mut w => w.put_board(board)? }?
         assert (try ask(mut s, rafi, .Join(.Accept { id }))) == .Err(.Denied(.Lacks(.ModerateMembers)))
         assert (try ask(mut s, eva, .Join(.Accept { id }))) == .Err(.Missing)
         // Declined, they can ask again a week later.

@@ -302,6 +302,9 @@ fn sections(s: State, of: app.base.Area) -> Vec<Found> {
     out
 }
 
+/// The names of the sections that this person may use, as they stand in an address.
+pub fn section_keys(s: State, of: app.base.Area) -> Vec<str> { [x.it.key.clone() for x in sections(s, of)] }
+
 fn draw_section(s: State, by: By, of: app.base.Area, key: str, mut b: view.Build<Msg>) {
     match by {
         .People => {

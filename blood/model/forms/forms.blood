@@ -1,0 +1,105 @@
+/// The shape of every command, so that a program can write any of them without knowing one. A new command is in it
+/// by itself. Tests and the simulated town use it; the server and the clients do not.
+namespace model.forms
+
+/// The commands as text, made by the compiler from the types. So a new command is in it by itself.
+@deriver(model.forms.derive_shapes)
+priv trait Shapes { fn shapes() -> str }
+
+@derive(Shapes)
+priv struct Everything { command: model.Command }
+
+/// One line per type (`=` a struct, `|` an enum), then its variants (`-`) and fields (`.`).
+@budget(max_steps: 40000000)
+priv fn derive_shapes(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "a struct" } }
+        let seen: Set<str> = Set.new()
+        let open: Vec<std.meta.Def> = []
+        let text = ""
+        let _ = spell(s, fields[0].ty, mut open)?
+        while !open.is_empty() {
+            let def = open.pop() ?? break
+            let info = std.meta.def_info(s, def)
+            if !seen.insert(info.path.clone()) { continue }
+            match info.shape {
+                .Struct { fields: its, .. } => {
+                    text.push("=${info.path}\n")
+                    for f in its { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
+                }
+                .Enum { variants, .. } => {
+                    text.push("|${info.path}\n")
+                    for v in variants {
+                        text.push("-${v.name}\n")
+                        for f in v.fields { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
+                    }
+                }
+                _ => fail std.meta.Refused { field: info.path.clone(), reason: "neither a struct nor an enum" }
+            }
+        }
+        let b = std.meta.builder(s)
+        let body = quote { $text }
+        std.meta.emit_one(b, "shapes", std.meta.OverflowMode.Default, body)
+    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+/// `str`, `bool`, `num`, `#` an id of something, `?` an option, `*` a list, `@` a type of ours.
+priv fn spell(s: std.meta.Schema, ty: std.meta.Ty, mut open: Vec<std.meta.Def>) -> str fails { std.meta.Refused } {
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(t) { return "?${spell(s, t, mut open)?}" }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(t) { return "*${spell(s, t, mut open)?}" }
+    if std.meta.instance_item(s, ty, "model.Id") is .Some(t) {
+        let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, t) else { fail std.meta.Refused { field: "", reason: "an id of nothing" } }
+        return "#${std.meta.def_info(s, def).path}"
+    }
+    match std.meta.ty_node(s, ty) {
+        .Str => "str"
+        .Bool => "bool"
+        .Scalar { .. } => "num"
+        .Named { def, .. } => {
+            open.push(def)
+            "@${std.meta.def_info(s, def).path}"
+        }
+        _ => fail std.meta.Refused { field: "", reason: "a type this walk does not know" }
+    }
+}
+
+/// One variant, or all of a struct: its fields with their types, as `spell` writes them.
+pub struct Arm { name: str, fields: Vec<(str, str)> }
+pub struct Kind { is_enum: bool, arms: Vec<Arm> }
+
+/// Every type that a command holds, by its name. `model.Command` is the first.
+pub fn kinds() -> Map<str, Kind> {
+    let out: Map<str, Kind> = Map.new()
+    let name = ""
+    let now = Kind { is_enum: false, arms: [] }
+    for line in Shapes.shapes<Everything>().lines() {
+        let rest: str = line[1..].clone()
+        match line.byte(0) {
+            '=' | '|' => {
+                if !name.is_empty() { out.insert(name, now) }
+                name = rest
+                now = Kind { is_enum: line.byte(0) == '|', arms: if line.byte(0) == '|' { [] } else { [Arm { name: "", fields: [] }] } }
+            }
+            '-' => now.arms.push(Arm { name: rest, fields: [] })
+            _ => {
+                let gap = rest.find(" ") ?? 0
+                let field: str = rest[..gap].clone()
+                let its: str = rest[gap + 1..].clone()
+                now.arms[now.arms.len() - 1].fields.push((field, its))
+            }
+        }
+    }
+    out.insert(name, now)
+    out
+}
+
+/// Every command by its name, such as `Message.Read`, with its own shape.
+pub fn commands(all: Map<str, Kind>) -> Vec<(str, Arm)> {
+    let out: Vec<(str, Arm)> = []
+    let .Some(top) = all.get_cloned("model.Command") else { return out }
+    for subject in top.arms {
+        let .Some(k) = all.get_cloned(subject.fields[0].1[1..]) else { continue }
+        for a in k.arms { out.push(("${subject.name}.${a.name}", a.clone())) }
+    }
+    out
+}

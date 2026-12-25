@@ -673,7 +673,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Post(.Open { key, .. }) => key.clone()
         _ => ""
     }
-    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Post(.Read { .. } | .Know { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Post(.Read { .. } | .Know { .. } | .Followed { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
     if f.refuse_texts is .Some(r) && c is .Message(.Send { .. }) { fail r.clone() }
     if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }

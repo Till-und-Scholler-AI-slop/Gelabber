@@ -113,6 +113,23 @@ test "SRV-190 whoever moderates nothing sees no flags" {
     assert !p.has("2 offene Meldungen")
 }
 
+test "whoever begins or ceases to moderate sees at once how many flags are open, or no longer" {
+    let s = sample()
+    let _ = s.reported()
+    s.fake.me = .Some(s.till)
+    let sofa = s.sofa
+    let p = open_report(mut s, "/s/${sofa.n}/c/${s.general.n}", 1280)
+    for on in [true, false] {
+        let b = p.fake.boards.find({ x => x.server == sofa }) ?? return
+        b.base = b.base.with(.ModerateMembers, on)
+        p.fake.put_board(b)
+        p.settle()
+        p.press("Servermenü")
+        assert p.has("2 offene Meldungen") == on
+        p.press_away()
+    }
+}
+
 test "a server that the operator closed offers no flags" {
     let s = sample()
     let _ = s.reported()

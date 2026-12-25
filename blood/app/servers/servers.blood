@@ -347,6 +347,8 @@ fn done(mut s: State) {
 /// The answer and the event come in either order. Whichever is second finds the server there.
 fn arrive(mut s: State, id: model.Id<model.Server>, mut c: app.base.Core) {
     done(mut s)
+    // Whoever comes back to the page of the link sees it anew, and not still on the way.
+    s.into = Coming {}
     if c.server_at(id).is_none() {
         s.coming = .Some(id)
         return

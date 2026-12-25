@@ -98,7 +98,7 @@ pub fn Core.shows(c: Core, r: model.Room) -> bool {
 }
 
 /// Whether a command leaves everything as others see it.
-fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) | .Post(.Read { .. } | .Know { .. }) | .Plan(.List { .. }) | .File(.Newest { .. }) }
+fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) | .Post(.Read { .. } | .Know { .. } | .Followed { .. }) | .Plan(.List { .. }) | .Join(.Open { .. }) | .File(.Newest { .. }) }
 
 /// What the person looking may do to somebody on a server. An outsider can only be banned.
 pub fn Core.may_moderate(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) -> bool {

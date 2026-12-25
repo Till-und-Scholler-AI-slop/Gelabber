@@ -42,6 +42,7 @@ pub fn Core.back(mut c: Core) { if !c.came_from.is_empty() { c.travel(Address.of
 /// Goes to an address that came as text, such as that of a link.
 pub fn Core.visit(mut c: Core, path: str) {
     let to = Address.of(path)
+    if to.side.is_none() { to.side = c.whole(to.place).side }
     if to.answer && to.place.room() is .Some(room) { c.news.push(.Answer(room)) }
     if to.message is .Some(id) && to.place.room() is .Some(room) && c.room_at(room).is_some() { c.open_message(room, id) } else { c.travel(move to, .Step) }
 }
@@ -231,6 +232,12 @@ fn Core.stand(mut c: Core) {
         }
     }
     if c.aim is .Some(.At { room, .. }) && c.room == .Some(room) && c.is_voice(room) { c.show_chat() }
+    // Any other conversation is the page itself. One that is not known yet may still be the chat of a voice channel.
+    let chat = if c.room is .Some(room) { c.is_voice(room) } else { c.place.room().is_some() }
+    if c.side == .Some(.Chat) && !chat && !c.place.is_settings() {
+        c.side = if c.shape is .Wide { c.kept_side(c.place) } else { .None }
+        c.fx.push(.Go { path: c.address(), replace: true })
+    }
     if !(c.place is .Settings { .. } | .Start | .Lost { .. } | .Parts | .Door(_) | .Invite { .. } | .Template { .. } | .Friend { .. } | .Share) {
         c.save("$LAST.${c.me.n}", c.place.path())
         if c.place is .Room { .. } | .Talk(_) | .Overview(_) { c.was_here(c.place) }

@@ -199,7 +199,7 @@ priv fn names(room: model.Id<model.Room>, message: model.Id<model.Message>, emoj
 }
 
 /// Everybody that these messages show, for a reader who may not know them.
-priv fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
+pub fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
     let ids: Vec<model.Id<model.User>> = []
     for m in messages {
         ids.push(m.author)

@@ -178,3 +178,13 @@ test "a changed setting holds at once and after a restart, and a wrong one chang
         assert audited()?.len() == 2 && audited()?[0].detail == "\"ChangesPerMinute\": \"180\" -> \"90\""
     }
 }
+
+test "every device of an operator hears at once whether people can still register without an invitation" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let _ = s.heard(s.till.clone())?
+        let _ = set_one(mut s, .InvitedOnly, "yes")?
+        assert s.heard(s.till.clone())?.contains(model.Event.Operator(.InvitedOnly(true))) && start(s.world, s.till)? is .Some(o) && o.invited_only
+        assert !s.heard(s.eva.clone())?.any({ x => x is .Operator(_) })
+    }
+}

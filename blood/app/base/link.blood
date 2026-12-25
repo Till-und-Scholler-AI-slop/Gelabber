@@ -164,7 +164,9 @@ pub fn Link.leave(mut l: Link, mut fx: Vec<Fx>) {
     l = Link { phase: .SignedOut, up: l.up, next: l.next, random: l.random }
 }
 
+/// Without anybody signed in there is nobody to ask for, and whoever signs in next must not send it.
 pub fn Link.ask(mut l: Link, now: i64, move command: model.Command, mut fx: Vec<Fx>) {
+    if l.phase is .SignedOut { return }
     let a = Asked { id: l.next, command: move command }
     l.next += 1
     if l.phase is .Live {

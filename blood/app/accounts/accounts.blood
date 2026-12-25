@@ -120,6 +120,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.language = match c.language { .German => .English, .English => .German }
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
+            // Whoever adds an account is still signed in, and their language is that of the account.
+            if s.adding { c.ask(.Account(.Speak { language: c.language })) }
         }
         .Settings => {
             s.menu = false

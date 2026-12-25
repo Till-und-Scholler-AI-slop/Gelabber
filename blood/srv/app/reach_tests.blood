@@ -1,95 +1,6 @@
 /// Who reaches what: every command there is, sent by somebody who may not.
 namespace srv.app
 
-/// The commands as text, made by the compiler from the types. So a new command is in it by itself.
-@deriver(srv.app.derive_shapes)
-priv trait Shapes { fn shapes() -> str }
-
-@derive(Shapes)
-priv struct Everything { command: model.Command }
-
-/// One line per type (`=` a struct, `|` an enum), then its variants (`-`) and fields (`.`).
-@budget(max_steps: 40000000)
-priv fn derive_shapes(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try {
-        let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "a struct" } }
-        let seen: Set<str> = Set.new()
-        let open: Vec<std.meta.Def> = []
-        let text = ""
-        let _ = spell(s, fields[0].ty, mut open)?
-        while !open.is_empty() {
-            let def = open.pop() ?? break
-            let info = std.meta.def_info(s, def)
-            if !seen.insert(info.path.clone()) { continue }
-            match info.shape {
-                .Struct { fields: its, .. } => {
-                    text.push("=${info.path}\n")
-                    for f in its { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
-                }
-                .Enum { variants, .. } => {
-                    text.push("|${info.path}\n")
-                    for v in variants {
-                        text.push("-${v.name}\n")
-                        for f in v.fields { text.push(".${f.name} ${spell(s, f.ty, mut open)?}\n") }
-                    }
-                }
-                _ => fail std.meta.Refused { field: info.path.clone(), reason: "neither a struct nor an enum" }
-            }
-        }
-        let b = std.meta.builder(s)
-        let body = quote { $text }
-        std.meta.emit_one(b, "shapes", std.meta.OverflowMode.Default, body)
-    } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
-}
-
-/// `str`, `bool`, `num`, `#` an id of something, `?` an option, `*` a list, `@` a type of ours.
-priv fn spell(s: std.meta.Schema, ty: std.meta.Ty, mut open: Vec<std.meta.Def>) -> str fails { std.meta.Refused } {
-    if std.meta.instance_item(s, ty, "std.Option") is .Some(t) { return "?${spell(s, t, mut open)?}" }
-    if std.meta.instance_item(s, ty, "std.Vec") is .Some(t) { return "*${spell(s, t, mut open)?}" }
-    if std.meta.instance_item(s, ty, "model.Id") is .Some(t) {
-        let std.meta.TyNode.Named { def, .. } = std.meta.ty_node(s, t) else { fail std.meta.Refused { field: "", reason: "an id of nothing" } }
-        return "#${std.meta.def_info(s, def).path}"
-    }
-    match std.meta.ty_node(s, ty) {
-        .Str => "str"
-        .Bool => "bool"
-        .Scalar { .. } => "num"
-        .Named { def, .. } => {
-            open.push(def)
-            "@${std.meta.def_info(s, def).path}"
-        }
-        _ => fail std.meta.Refused { field: "", reason: "a type this walk does not know" }
-    }
-}
-
-priv struct Arm { name: str, fields: Vec<(str, str)> }
-priv struct Kind { is_enum: bool, arms: Vec<Arm> }
-
-priv fn kinds() -> Map<str, Kind> {
-    let out: Map<str, Kind> = Map.new()
-    let name = ""
-    let now = Kind { is_enum: false, arms: [] }
-    for line in Shapes.shapes<Everything>().lines() {
-        let rest: str = line[1..].clone()
-        match line.byte(0) {
-            '=' | '|' => {
-                if !name.is_empty() { out.insert(name, now) }
-                name = rest
-                now = Kind { is_enum: line.byte(0) == '|', arms: if line.byte(0) == '|' { [] } else { [Arm { name: "", fields: [] }] } }
-            }
-            '-' => now.arms.push(Arm { name: rest, fields: [] })
-            _ => {
-                let gap = rest.find(" ") ?? 0
-                let field: str = rest[..gap].clone()
-                let its: str = rest[gap + 1..].clone()
-                now.arms[now.arms.len() - 1].fields.push((field, its))
-            }
-        }
-    }
-    out.insert(name, now)
-    out
-}
-
 /// Texts and numbers that pass the checks of the field with this name, so that a command gets as far as its rights.
 priv fn plain(field: str) -> str {
     match field {
@@ -114,7 +25,7 @@ priv fn word(field: str) -> str {
 /// Values of a type as JSON: the first one is the usual one, and each of the others differs from it in one place,
 /// so that every variant and every field comes up. The usual list and option hold something when it is `full`,
 /// and nothing otherwise. `<kind/n>` stands for the id number n of a kind.
-priv fn values(all: Map<str, Kind>, there: Map<str, Vec<i64>>, full: bool, kind: str, field: str, depth: u64) -> Vec<str> {
+priv fn values(all: Map<str, model.forms.Kind>, there: Map<str, Vec<i64>>, full: bool, kind: str, field: str, depth: u64) -> Vec<str> {
     let rest: str = kind[1..].clone()
     if depth > 9 { return [] }
     match kind.byte(0) {
@@ -151,7 +62,7 @@ priv fn either(none: str, some: Vec<str>, full: bool) -> Vec<str> {
 }
 
 /// `name` stands for a field without one of its own.
-priv fn records(all: Map<str, Kind>, there: Map<str, Vec<i64>>, full: bool, fields: Vec<(str, str)>, name: str, depth: u64) -> Vec<str> {
+priv fn records(all: Map<str, model.forms.Kind>, there: Map<str, Vec<i64>>, full: bool, fields: Vec<(str, str)>, name: str, depth: u64) -> Vec<str> {
     let each: Vec<Vec<str>> = [ values(all, there, full, f.1, if f.0 == "0" { name } else { f.0 }, depth + 1) for f in fields ]
     let out: Vec<str> = []
     for i in 0..fields.len() {
@@ -167,14 +78,14 @@ priv fn records(all: Map<str, Kind>, there: Map<str, Vec<i64>>, full: bool, fiel
 
 /// Every command with its name, such as `Message.Read`.
 priv fn commands(there: Map<str, Vec<i64>>) -> Vec<(str, str)> {
-    let all = kinds()
+    let all = model.forms.kinds()
     let out: Vec<(str, str)> = []
     let .Some(top) = all.get_cloned("model.Command") else { return out }
     for subject in top.arms {
         let .Some(k) = all.get_cloned(subject.fields[0].1[1..]) else { continue }
         for a in k.arms {
-            let one: Map<str, Kind> = all.clone()
-            one.insert("one", Kind { is_enum: true, arms: [a.clone()] })
+            let one: Map<str, model.forms.Kind> = all.clone()
+            one.insert("one", model.forms.Kind { is_enum: true, arms: [a.clone()] })
             for full in [true, false] { for v in values(one, there, full, "@one", "", 0) { out.push(("${subject.name}.${a.name}", "{\"${subject.name}\":{\"0\":$v}}")) } }
         }
     }
@@ -432,7 +343,7 @@ priv fn changes(now: Vec<str>, before: Vec<str>) -> str {
 /// Everybody with an account, whatever server they name: their own things, and what is public.
 priv const EVERYBODY: str = "Account.Speak Account.Look Account.ChangePassword Account.ChangeEmail Account.SignOutOthers Account.PasskeyProof Account.PasskeyStart Account.Connect Account.Rest Account.Delete Account.Archive Profile.Save Profile.Username Profile.NoPicture Profile.Mine Server.Create Server.Arrange Join.Decline Find.Find Message.Like People.Block People.Code People.LetIn People.Mode People.Status People.Idle Later.Unsave Later.Remind Later.Read Call.Leave Call.Awake Call.Decline Report.Send Report.Mine Notify.ReadAll Notify.Restore Notify.Prefs Notify.Window Notify.Peek Notify.Mentions Notify.Unfollow Search.Find Contact.Official Contact.OfficialSeen Contact.Feedback File.Allowance File.Load Gif.Trending Gif.Search Gif.Pick Gif.Kept Gif.Keep Gif.Unkeep Drawing.Close Post.Know Profile.Tag"
 /// What a plain member may do besides, where the server leaves all rights as they are. One message there is their own.
-priv const MEMBERS: str = "Profile.Here Profile.Card Server.Leave Invite.Make Invite.List Plan.Go Plan.List Find.Join Message.Send Message.Read Message.Forward Message.React Message.Unreact Message.Reactors Message.Pins Message.Typing Message.Crowd People.Ask Talk.Open Poll.Start Poll.Vote Poll.Voters Later.Save Later.Schedule Role.Chosen Member.Name Report.Flag Notify.Seen Notify.Unread Notify.Count Notify.Choose File.Shared File.Links Drawing.Open Drawing.Draw Drawing.Erase Drawing.Point Post.Read Post.Open Post.Follow Message.Edit Message.Delete Message.DropCards Poll.End File.Newest"
+priv const MEMBERS: str = "Profile.Here Profile.Card Server.Leave Invite.Make Invite.List Plan.Go Plan.List Find.Join Message.Send Message.Read Message.Forward Message.React Message.Unreact Message.Reactors Message.Pins Message.Typing Message.Crowd People.Ask Talk.Open Poll.Start Poll.Vote Poll.Voters Later.Save Later.Schedule Role.Chosen Member.Name Report.Flag Notify.Seen Notify.Unread Notify.Count Notify.Choose File.Shared File.Links Drawing.Open Drawing.Draw Drawing.Erase Drawing.Point Post.Read Post.Followed Post.Open Post.Follow Message.Edit Message.Delete Message.DropCards Poll.End File.Newest"
 /// What a time-out takes away again.
 priv const HELD_BACK: str = "-Profile.Here -Message.Send -Message.Edit -Message.Forward -Message.React -Message.Typing -Message.Crowd -Post.Open -Poll.Start -Poll.Vote -Later.Schedule -Member.Name -Drawing.Draw -Drawing.Erase"
 

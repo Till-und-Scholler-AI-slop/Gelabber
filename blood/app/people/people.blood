@@ -52,6 +52,7 @@ pub enum Msg {
     Part(model.Id<model.User>)
     Block(model.Id<model.User>)
     Unblock(model.Id<model.User>)
+    Unnick(model.Id<model.User>)
     Write(model.Id<model.User>)
     Open(Form)
     Shut
@@ -159,6 +160,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Part(user) => c.ask(.People(.Part { user }))
         .Block(user) => c.ask(.People(.Block { user }))
         .Unblock(user) => c.ask(.People(.Unblock { user }))
+        .Unnick(user) => c.ask(.People(.Nick { user, name: "" }))
         .Write(user) => c.ask(.Talk(.Open { user }))
         .Open(f) => {
             s.wrong = .None

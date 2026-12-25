@@ -77,8 +77,9 @@ fn Core.count(mut c: Core, e: model.Event) {
             c.unread.insert(m.room, move u)
         }
         // A closed server or a role had hidden it, and what is unread there went with it.
-        .Server(.Room(r)) => if c.room_at(r.id).is_none() { c.ask(.Notify(.Count { room: r.id })) }
-        .Server(.RoomGone(id)) => { let _ = c.unread.remove(id) }
+        .Server(.Room(r)) => if c.room_at(r.id).is_none() { c.ask(if r.kind is .Forum { .Post(.Followed { forum: r.id }) } else { .Notify(.Count { room: r.id }) }) }
+        .Talk(.Changed { talk, .. }) => if c.room_at(talk.room.id).is_none() { c.ask(.Notify(.Count { room: talk.room.id })) }
+        .Server(.RoomGone(id)) | .Talk(.Gone(id)) => { let _ = c.unread.remove(id) }
         .Server(.Left(id)) => for r in c.rooms { if r.server == .Some(id) { let _ = c.unread.remove(r.id) } }
         // It may have been one of the unread ones. The server knows.
         .Message(.Deleted { room, id } | .Edited(model.Message { room, id, .. })) => {

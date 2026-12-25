@@ -114,6 +114,24 @@ test "MSG-125 a scheduled message goes out at its time with its files, as an ans
     }
 }
 
+test "a message that answers what its author cannot see is refused when it is planned, not hours later" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let server = s.server
+        let other = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Text, name: "other", server: .Some(server) })?
+            id
+        }?
+        let there = s.world.act<model.Message.Reply>(.None) { mut w => srv.messages.send(mut w, till, "o", other, srv.post.Letter { text: "elsewhere" })? }?
+        let .Sent { message, .. } = there else { assert false }
+        let (room, at_ms) = (s.text, srv.live.now_ms() + 3_600_000)
+        assert (try ask(mut s, rafi, .Schedule { key: "a", room, text: "n", answers: .Some(model.Message.Answer { id: message.id }), at_ms })) == .Err(.Missing)
+        assert start(rafi)?.scheduled.is_empty()
+    }
+}
+
 test "MSG-126 a scheduled message is changed, sent now and deleted, twenty-five wait at most" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?

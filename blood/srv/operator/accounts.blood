@@ -105,6 +105,7 @@ priv fn delete(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, em
         }
     }
     srv.accounts.end_account(mut w, id)?
+    tell_work(mut w)?
     record(mut w, me, "accounts.delete", id.n, what)?
 }
 

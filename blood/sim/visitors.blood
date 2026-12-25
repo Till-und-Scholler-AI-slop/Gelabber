@@ -1,0 +1,53 @@
+/// People without an account: they read the public pages, look for what is none of their business, and write to those
+/// who run the server.
+namespace sim
+
+const OPEN_PAGES: [str; 13] = ["/", "/de/", "/en/", "/de/hilfe", "/en/help/invites", "/de/barrierefreiheit", "/de/impressum", "/en/privacy", "/de/nutzungsbedingungen", "/de/feedback", "/en/feedback/thanks", "/robots.txt", "/sitemap.xml"]
+const SHUT_PAGES: [str; 6] = ["/api/me", "/api/files/1", "/api/stills/1.1", "/api/servers", "/api/public/feedback/confirm?token=none", "/api/invites/none"]
+
+/// What one of them does. Whatever they are shown, no text of the people here is in it.
+fn run_visitor(mut t: Town, mut e: edge.Edge, which: u64) -> str needs { Works, Fate } fails { std.sys.IoError } {
+    let r = std.rand.seeded(which)
+    if r.below(2) == 0 { return write_in(mut t, mut e)? }
+    let path = if r.below(3) == 0 { SHUT_PAGES[r.below(SHUT_PAGES.len)] } else { OPEN_PAGES[r.below(OPEN_PAGES.len)] }
+    let a = request(mut e, "GET", path, "", "")?
+    count(mut t.report.seen, "visitors: $path ${a.status}")
+    if a.status >= 500 { t.report.bad.push("the server broke at $path for a visitor: ${a.status}") }
+    let told = marks_in(a.text())
+    if !told.is_empty() { t.report.bad.push("a visitor was told $told by $path") }
+    "a visitor reads $path, ${a.status}"
+}
+
+/// The form on the page, and the link in the mail that comes of it.
+priv fn write_in(mut t: Town, mut e: edge.Edge) -> str needs { Works, Fate } fails { std.sys.IoError } {
+    t.marks += 1
+    let word = mark(t.marks)
+    put_marks(mut t, 0, word, [.Office])
+    t.secrets.wrote(word, "a visitor")
+    let a = request(mut e, "POST", "/api/public/feedback", "", "lang=de&kind=idea&text=more+light+$word&email=$word%40example.net&website=")?
+    count(mut t.report.seen, "visitors: feedback ${a.status}")
+    if a.status >= 500 { t.report.bad.push("the server broke at the feedback of a visitor: ${a.status}") }
+    if a.status != 303 { return "a visitor cannot write in: ${a.status}" }
+    pass(mut t, mut e, 5000)?
+    let .Some(link) = mailed(word, "/api/public/feedback/confirm?token=") else { return "a visitor writes in and gets no mail" }
+    let b = request(mut e, "GET", link, "", "")?
+    count(mut t.report.seen, "visitors: confirmed ${b.field("Location")}")
+    "a visitor writes in and confirms it, ${b.status}"
+}
+
+/// The link that begins like this in a mail to the address with this name.
+priv fn mailed(name: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list("/data/mail") catch { std.sys.IoError { .. } => return .None }
+    for f in all {
+        let text = std.sys.Fs.read_text("/data/mail/${f.name}") catch { std.sys.IoError { .. } => continue, std.Malformed { .. } => continue }
+        if !text.contains("To: <$name@") { continue }
+        let at = text.find("\r\n\r\n") ?? continue
+        let packed = text[at + 4..].clone().replace("\r\n", "")
+        let .Ok(bytes) = (try std.enc.base64_decode_vec(packed, .Standard)) else { continue }
+        let body = std.text.from_utf8_slice(bytes) ?? ""
+        let from = body.find(path) ?? continue
+        let end = body.find_from("\r\n", from) ?? body.len()
+        return .Some(body[from..end].trim().clone())
+    }
+    .None
+}

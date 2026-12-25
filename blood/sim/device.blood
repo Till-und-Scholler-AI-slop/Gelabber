@@ -44,6 +44,8 @@ pub linear struct Device {
     tunnel: bool
     /// What was copied last.
     clip: str
+    /// With what a provider of accounts sends the browser back to the server.
+    returns: str
     said: Vec<Said>
     /// What the server refused since somebody asked.
     refused: Vec<model.Refusal>
@@ -64,13 +66,15 @@ pub linear struct Device {
     first_port: u64
     /// How many calls it was in.
     calls: u64
+    /// The passkey that this device can make and use.
+    priv pass: srv.pretend.Key
 }
 
 pub fn Device.new(owner: str, port: u16, token: str, b: app.base.Begin) -> Device {
     Device {
         owner: owner.clone(), port, app: app.shell.App.begin(b), begin: b.clone(), trail: [b.path.clone()], at: 0, token: token.clone(), line: .None, stands: false, errands: Vec.new_linear<Errand>(), alarms: [], inputs: []
-        files: Map.new(), named: 0, tunnel: false, clip: "", said: [], refused: [], granted: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
-        phones: Vec.new_linear<Phone>(), mail: [], first_port: 0, calls: 0
+        files: Map.new(), named: 0, tunnel: false, clip: "", returns: "", said: [], refused: [], granted: [], open: Map.new(), came_ms: 0, went_ms: 0, up_ms: 0, faults: [], reloads: 0
+        phones: Vec.new_linear<Phone>(), mail: [], first_port: 0, calls: 0, pass: srv.pretend.new_key("$owner ${b.width}")
     }
 }
 
@@ -310,8 +314,19 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
             d.inputs.push(.Http { tag: move tag, status: if text.is_some() { 200 } else { 0 }, body: text ?? "" })
         }
         .Note { file, name, text } => d.files.insert(move file, Pick { name: move name, mime: "text/plain", bytes: std.bytes.of_str(text) })
-        // There is no key, no camera and nothing to take a colour from.
-        .Passkey { tag, .. } | .Scan { tag, .. } | .Dropper { tag } => d.inputs.push(.Http { tag: move tag, status: 0, body: "" })
+        .Passkey { tag, ask } => {
+            // Now and then somebody thinks better of it.
+            let said: Option<str> = .None
+            if now % 5 > 0 { said = try { if ask.owner.is_some() { std.json.encode(d.pass.make(ask)?) } else { std.json.encode(d.pass.answer(ask, true)?) } } }
+            d.inputs.push(.Http { tag: move tag, status: if said.is_some() { 200 } else { 0 }, body: said ?? "" })
+        }
+        .Dropper { tag } => d.inputs.push(.Http { tag: move tag, status: 200, body: "#1a2b3c" })
+        // There is no camera.
+        .Scan { tag, .. } => d.inputs.push(.Http { tag: move tag, status: 0, body: "" })
+        // The page of a provider, on which this person signs in and comes back.
+        .Depart { href } => if href.starts_with(srv.pretend.ISSUER) && href.contains("?") {
+            d.returns = (srv.pretend.Person { subject: d.owner.clone(), email: "${d.owner}@example.org" }).signs_in(href)
+        }
         .AskNotices => d.inputs.push(.Notices { may: .No })
         // What only a real screen can do.
         _ => {}
@@ -321,7 +336,7 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
 /// What stands in the bar of the browser.
 pub fn Device.path(d: Device) -> str { d.trail[d.at].clone() }
 
-priv fn Device.stride(mut d: Device, move path: str) {
+fn Device.stride(mut d: Device, move path: str) {
     d.trail = d.trail.slice(0, d.at + 1)
     d.trail.push(move path)
     d.at += 1
@@ -355,6 +370,12 @@ priv fn Device.send(mut d: Device, tag: str, file: str, method: str, path: str, 
 /// The host tells the client something, at the next step.
 pub fn Device.tell(mut d: Device, move i: app.base.Input) { d.inputs.push(move i) }
 
+/// All of the whiteboard in view, on a canvas as large as `draw` says.
+priv fn Device.fit_board(mut d: Device) {
+    app.whiteboard.update(mut d.app.s.whiteboard, .Pen { text: CANVAS.text() }, mut d.app.s.core)
+    app.whiteboard.update(mut d.app.s.whiteboard, .Fit, mut d.app.s.core)
+}
+
 /// Closes every menu and dialog, stops editing and searching.
 pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.granted.clear()
@@ -364,6 +385,10 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.core.view_normally()
     d.app.s.core.news.push(.Discard)
     d.app.s.core.leaving = .None
+    // A card of a link is as old as the visit to the conversation, and the link may be over by now.
+    d.app.s.messages.invites.room = .None
+    if d.app.s.core.place is .Invite { .. } { d.app.s.servers.into.card = .None }
+    d.app.s.core.news.push(.Went)
     // The list of devices says when each was used last. It is as old as the page.
     d.app.s.core.news.push(.Event(.Account(.Security)))
     d.app.input(now, .Timer { tag: "sim" })
@@ -374,6 +399,8 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.calls.writes = .None
     // A pane beside the settings speaks of the server behind them, which a new start does not know.
     if d.app.s.core.place.is_settings() { d.app.s.core.close_side() }
+    // The server shows no card of somebody who is nowhere near, so the pane has only what this device happened to hear.
+    if d.app.s.core.side is .Some(.Profile(id)) && !d.app.s.people.cards.contains(id) { d.app.s.core.close_side() }
     d.app.s.calls.over = .None
     d.app.s.core.calls.log = .None
     // The app lets go of the microphone by itself after half a minute.
@@ -403,23 +430,36 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.messages.files.unfolded = Set.new()
     d.app.s.messages.files.rev += 1
     d.app.s.later.planned = false
+    d.app.s.contact.open = .None
+    if d.app.s.forums.page is .Some(p) && p.guide { app.forums.update(mut d.app.s.forums, .Guide, mut d.app.s.core) }
+    if d.app.s.forums.page is .Some(p) && !p.tags.is_empty() { app.forums.update(mut d.app.s.forums, .AllTags, mut d.app.s.core) }
+    d.app.s.people.badge = ""
+    d.app.s.servers.numbers.table = false
+    // Which of the accounts, servers and reports an operator looks at is not in the address either.
+    let office = d.app.s.operator
+    if d.path().starts_with("/operator/") && office.accounts.which + office.servers.which + office.reports.which + office.invitations.which > 0 { app.operator.update(mut d.app.s.operator, .Which(0), mut d.app.s.core) }
     // With what somebody draws and which part of the board they look at is theirs until they leave it.
     d.app.s.whiteboard.tool = .Move
     d.app.s.whiteboard.colour = .Text
     d.app.s.whiteboard.size = .Medium
     d.app.s.whiteboard.undo = []
-    app.whiteboard.update(mut d.app.s.whiteboard, .Fit, mut d.app.s.core)
+    d.fit_board()
     d.app.s.notify.telling.cards = []
     d.app.input(now, .Timer { tag: "sim" })
     d.carry_out(now)
-    for _ in 0..12 {
+    for k in 0..24u64 {
         let all: Vec<Chance> = []
         chances(front(d.app.screen.root), mut all)
         // Some questions have to be answered.
         let next = all.find({ c => c.event is .Dismiss | .Cancel })
-        if next.is_none() && d.app.screen.root.count(.Dialog) > 0 { next = all.find({ c => c.event is .Press }) }
+        if next.is_none() && d.app.screen.root.count(.Dialog) > 0 {
+            // One of them leads out, and others only choose.
+            all.retain { c => c.event is .Press }
+            if !all.is_empty() { next = .Some(all[k % all.len()].clone()) }
+        }
         let .Some(c) = next else {
-            let id = searched(d.app.screen.root)
+            // The address has what somebody seeks in the directory, so a new start seeks the same.
+            let id = if d.app.s.core.place is .Discover { .. } { 0 } else { searched(d.app.screen.root) }
             if id == 0 {
                 // An emptied field may have been one of a page with settings.
                 d.app.s.core.news.push(.Discard)
@@ -432,7 +472,7 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
         }
         let _ = d.act(now, c.id, c.event, "")
     }
-    d.faults.push("a dialog cannot be closed")
+    d.faults.push("a dialog cannot be closed: ${front(d.app.screen.root).words()}")
 }
 
 /// A search field that somebody typed into.
@@ -468,6 +508,7 @@ fn Device.begins_early(d: Device) -> bool {
 }
 
 pub fn Device.to_newest(mut d: Device, now: i64) needs { Air } {
+    d.fit_board()
     // The button back to where somebody came from has the same look and stands before it.
     let row = with_look(d.app.screen.root, "to-newest")
     if d.app.screen.root.at(row) is .Some(n) && !n.kids.is_empty() { let _ = d.act(now, n.kids[n.kids.len() - 1].id, .Press, "") }

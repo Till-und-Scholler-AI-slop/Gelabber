@@ -44,3 +44,13 @@ test "a mark is found in any text it was put into" {
         assert marks_in(std.json.encode(text)) == if blank { [] } else { ["q12z"] }
     }
 }
+
+test "a program can write every command there is, and each excuse names one of them" {
+    provide { Nowhere, quic.Native, opus.Native } {
+        let names = [ x.0.clone() for x in model.forms.commands(model.forms.kinds()) ]
+        assert names.len() > 200
+        for line in OUT_OF_REACH.lines() { assert names.any({ n => line.starts_with("$n: ") }) }
+        let gaps = gaps(Map.new())
+        assert gaps.len() == names.len()
+    }
+}

@@ -131,6 +131,9 @@ fn hear_no_find(mut s: State, cmd: model.Found.Command, no: model.Refusal, mut c
         .Find { .. } => {
             s.finding.busy = false
             s.finding.wrong = .Some(no.clone())
+            // They count for the question before.
+            s.finding.tongues = []
+            s.finding.themes = []
         }
         .Join { .. } => {
             s.finding.joining = .None

@@ -47,10 +47,12 @@ pub enum Join.Command {
     Decline { ids: Vec<Id<Join>> }
     /// What was decided, the newest first.
     Decided { server: Id<Server>, before: Option<Id<Join>> }
+    /// What waits on one server, for whoever may decide about it from now on.
+    Open { server: Id<Server> }
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Join.Reply { Asked(Asked), Decided { joins: Vec<Join>, more: bool }, Declined { count: i64 } }
+pub enum Join.Reply { Asked(Asked), Decided { joins: Vec<Join>, more: bool }, Declined { count: i64 }, Open(Vec<Join>) }
 
 @derive(Eq, Show, std.Json)
 pub enum Join.Event {

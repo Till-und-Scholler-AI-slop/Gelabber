@@ -53,6 +53,7 @@ fn Core.take_posts(mut c: Core, command: model.Command, reply: model.Reply) {
         _ => return
     }
     c.rev += 1
+    if command is .Post(.Followed { .. }) && reply is .Post(.Page { follows, .. }) { for room in follows { c.ask(.Notify(.Count { room })) } }
     let .Post(.Know { posts }) = command else { return }
     c.posts.sought.retain { x => !posts.contains(x) }
     let .Post(.Page { posts: found, .. }) = reply else { return }
