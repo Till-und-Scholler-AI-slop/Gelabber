@@ -3,6 +3,7 @@
 #include "gab_media_win.h"
 #include "gab_notes.h"
 #include "gab_streams.h"
+#include "gab_vp8.h"
 #include <codecapi.h>
 #include <icodecapi.h>
 #include <d3d11.h>
@@ -44,19 +45,20 @@ gab_picture_data *gab_mf_picture(IMFSample *s, IMFMediaType *t) {
     DROP(b); return p;
 }
 
-/* ---- what there is ---- */
+/* ---- what there is. VP8 is ours, see gab_vp8.c ---- */
 static const GUID *const KINDS[4] = { &MFVideoFormat_H264, &MFVideoFormat_HEVC, &MFVideoFormat_AV1, &MFVideoFormat_VP90 };
 /* The first one that starts, those of the graphics card before the others or alone. */
-static IMFTransform *first_of(bool encodes, uint32_t codec, bool card, bool soft, bool *is_card) {
+static IMFTransform *one_of(bool encodes, uint32_t codec, bool card, bool soft, uint32_t skip, bool *is_card) {
     MFT_REGISTER_TYPE_INFO packed = { MFMediaType_Video, *KINDS[codec] }, plain = { MFMediaType_Video, MFVideoFormat_NV12 };
     for (int round = card ? 0 : 1; round < (soft ? 2 : 1); round++) {
         IMFActivate **all = NULL; UINT32 n = 0; IMFTransform *t = NULL; UINT32 how = round ? MFT_ENUM_FLAG_SYNCMFT : MFT_ENUM_FLAG_HARDWARE;
         if (FAILED(gab_mf.MFTEnumEx(encodes ? MFT_CATEGORY_VIDEO_ENCODER : MFT_CATEGORY_VIDEO_DECODER, how | MFT_ENUM_FLAG_SORTANDFILTER, encodes ? &plain : &packed, encodes ? &packed : &plain, &all, &n))) continue;
-        for (UINT32 i = 0; i < n; i++) { if (!t && FAILED(IMFActivate_ActivateObject(all[i], &IID_IMFTransform, (void **)&t))) t = NULL; IMFActivate_Release(all[i]); }
+        for (UINT32 i = 0; i < n; i++) { if (!t && FAILED(IMFActivate_ActivateObject(all[i], &IID_IMFTransform, (void **)&t))) t = NULL; if (t && skip) { skip--; DROP(t); } IMFActivate_Release(all[i]); }
         CoTaskMemFree(all); if (t) { *is_card = !round; return t; }
     }
     return NULL;
 }
+static IMFTransform *first_of(bool encodes, uint32_t codec, bool card, bool soft, bool *is_card) { return one_of(encodes, codec, card, soft, 0, is_card); }
 static ID3D11Device *card(void) {
     typedef HRESULT (WINAPI *make)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
     make create = (make)(void *)GetProcAddress(LoadLibraryW(L"d3d11.dll"), "D3D11CreateDevice"); ID3D11Device *d = NULL; ID3D10Multithread *many = NULL;
@@ -72,10 +74,13 @@ static bool card_shows_av1(void) {
     DROP(v); DROP(d); return can;
 }
 uint32_t gab_video_can(uint32_t codec) {
-    static _Atomic uint32_t known[4]; if (codec > GAB_VP9 || !gab_mf_ready()) return 0;
+    static _Atomic uint32_t known[4]; if (codec == GAB_VP8) return GAB_SHOWS | GAB_CODES;
+    if (codec > GAB_VP9 || !gab_mf_ready()) return 0;
     uint32_t can = atomic_load(&known[codec]); if (can) return can & 7;
     bool on_card = false, is_card; IMFTransform *t = codec == GAB_AV1 && !card_shows_av1() ? NULL : first_of(false, codec, false, true, &is_card); if (t) can |= GAB_SHOWS;
-    DROP(t); if (codec <= GAB_HEVC && (t = first_of(true, codec, true, codec == GAB_H264, &on_card))) { can |= GAB_CODES | (on_card ? GAB_CODES_IN_HARDWARE : 0); IMFTransform_Release(t); }
+    DROP(t); if (codec <= GAB_AV1 && (t = first_of(true, codec, true, false, &on_card))) can |= GAB_CODES_IN_HARDWARE;
+    DROP(t); if (codec == GAB_H264 && (t = first_of(true, codec, false, true, &on_card))) can |= GAB_CODES;
+    DROP(t);
     atomic_store(&known[codec], can | 8); return can;
 }
 
@@ -87,7 +92,7 @@ typedef struct {
     gab_mutex lock; gab_change change; queue in, out; bool stop, broke, started; HANDLE thread;
     gab_video_config config; notes went; bool runs; _Atomic uint32_t bits;
     /* only for the thread */
-    IMFTransform *t; IMFMediaEventGenerator *events; ICodecAPI *knobs; IMFMediaType *gives; DWORD from, to; bool brings; uint32_t room, wants, due; uint32_t set_bits;
+    IMFTransform *t; IMFMediaEventGenerator *events; ICodecAPI *knobs; IMFMediaType *gives; DWORD from, to; bool brings; uint32_t room, wants, due; uint32_t set_bits; gab_av1_head head;
 } coder;
 static void put(queue *q, piece *p) { p->next = NULL; if (!q->first) q->last = &q->first; *q->last = p; q->last = &p->next; q->n++; }
 static piece *take(queue *q) { piece *p = q->first; if (p) { q->first = p->next; q->n--; } return p; }
@@ -128,7 +133,7 @@ static bool begin(coder *c, bool encodes, bool on_card) {
     if (encodes && SUCCEEDED(rc)) {
         IMFMediaType_SetUINT32(packed, &MF_MT_AVG_BITRATE, c->config.bitrate); if (c->config.codec == GAB_H264) IMFMediaType_SetUINT32(packed, &MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main);
         knob(c, &RATE_KIND, eAVEncCommonRateControlMode_CBR, false); knob(c, &BITS, c->config.bitrate, false); c->set_bits = c->config.bitrate;
-        knob(c, &FROM_FUTURE, 0, false); knob(c, &KEY_EVERY, 0x7fffffff, false); knob(c, &AT_ONCE, 1, true); if (c->config.spares) knob(c, &LAYERS, 2, false);
+        knob(c, &FROM_FUTURE, 0, false); knob(c, &KEY_EVERY, 0x7fffffff, false); knob(c, &AT_ONCE, 1, true); if (c->config.spares && c->config.codec != GAB_AV1) knob(c, &LAYERS, 2, false);
         if (SUCCEEDED(rc = IMFTransform_SetOutputType(c->t, c->to, packed, 0))) rc = plain ? IMFTransform_SetInputType(c->t, c->from, plain, 0) : E_OUTOFMEMORY;
     } else if (SUCCEEDED(rc)) rc = IMFTransform_SetInputType(c->t, c->from, packed, 0);
     DROP(packed); DROP(plain); if (FAILED(rc)) return false;
@@ -143,8 +148,18 @@ static IMFSample *sample_of(size_t room, const void *data, size_t n, int64_t pts
     DROP(b); if (!ok) DROP(s);
     return s;
 }
+static void keep_head(coder *c) {
+    IMFMediaType *m = NULL; UINT8 *head = NULL; UINT32 len = 0; if (SUCCEEDED(IMFTransform_GetOutputCurrentType(c->t, c->to, &m)) && SUCCEEDED(IMFMediaType_GetAllocatedBlob(m, &MF_MT_MPEG_SEQUENCE_HEADER, &head, &len))) gab_av1_keep(&c->head, head, len);
+    CoTaskMemFree(head); DROP(m);
+}
 /* A key frame has to have its parameters with it, for whoever starts there. Some encoders give them only once. */
 static piece *packet_of(coder *c, const uint8_t *data, size_t n, bool key, int64_t pts) {
+    if (c->config.codec == GAB_AV1) {
+        gab_av1_keep(&c->head, data, n); if (key && !c->head.len) keep_head(c);
+        piece *p = piece_new(n + (key ? c->head.len : 0), pts); if (!p) return NULL;
+        if (key) p->n = gab_av1_complete(&c->head, data, n, p->data); else memcpy(p->data, data, n);
+        p->key = key; return p;
+    }
     UINT8 *head = NULL; UINT32 len = 0; bool has = false;
     for (size_t i = 0; key && i + 3 < n && i < 256; i++) if (!data[i] && !data[i + 1] && data[i + 2] == 1) { int t = c->config.codec == GAB_H264 ? data[i + 3] & 31 : data[i + 3] >> 1 & 63; has |= t == (c->config.codec == GAB_H264 ? 7 : 33); }
     if (key && !has) { IMFMediaType *m = NULL; if (SUCCEEDED(IMFTransform_GetOutputCurrentType(c->t, c->to, &m))) IMFMediaType_GetAllocatedBlob(m, &MF_MT_MPEG_SEQUENCE_HEADER, &head, &len); DROP(m); }
@@ -181,9 +196,15 @@ static bool feed(coder *c, bool encodes, piece *p) {
 }
 static DWORD WINAPI work(void *of) {
     coder *c = of; bool encodes = c->config.width != 0, on_card = false, ok = gab_mf_ready(); IMFDXGIDeviceManager *cards = NULL; ID3D11Device *d3d = NULL; UINT token = 0;
-    if (ok) c->t = encodes ? first_of(true, c->config.codec, !c->config.software, c->config.software, &on_card) : first_of(false, c->config.codec, false, true, &on_card);
-    if (c->t && !encodes && (d3d = card()) && SUCCEEDED(gab_mf.MFCreateDXGIDeviceManager(&token, &cards)) && SUCCEEDED(IMFDXGIDeviceManager_ResetDevice(cards, (IUnknown *)d3d, token))) IMFTransform_ProcessMessage(c->t, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)cards);
-    ok = c->t && begin(c, encodes, on_card);
+    if (ok && !encodes && (d3d = card()) && FAILED(gab_mf.MFCreateDXGIDeviceManager(&token, &cards))) cards = NULL;
+    if (cards && FAILED(IMFDXGIDeviceManager_ResetDevice(cards, (IUnknown *)d3d, token))) DROP(cards);
+    /* A computer with two cards also lists the coder of the one that does not know this kind of picture. */
+    for (uint32_t skip = 0; ok; skip++) {
+        if (!(c->t = one_of(encodes, c->config.codec, encodes && !c->config.software, !encodes || c->config.software, skip, &on_card))) { ok = false; break; }
+        if (cards) IMFTransform_ProcessMessage(c->t, MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)cards);
+        if (begin(c, encodes, on_card)) break;
+        DROP(c->gives); DROP(c->knobs); DROP(c->events); DROP(c->t); c->from = c->to = 0;
+    }
     gab_mutex_take(&c->lock); c->started = true; c->broke = !ok; gab_changed(&c->change);
     while (!c->stop && !c->broke) {
         piece *p = c->events && !c->wants ? NULL : take(&c->in);
@@ -225,13 +246,15 @@ static piece *coder_next(coder *c, uint32_t timeout_ms, int32_t *rc) {
 /* ---- the host's side ---- */
 static gab_table encoders = GAB_TABLE_INIT(4), decoders = GAB_TABLE_INIT(5);
 uint32_t gab_encoder_open(gab_video_config *v, int32_t *error, int32_t *system_error) {
-    *error = GAB_NOT_SUPPORTED; *system_error = 0; if (v->codec > GAB_HEVC || (v->software && v->codec == GAB_HEVC)) return 0;
+    *error = GAB_NOT_SUPPORTED; *system_error = 0; if (v->codec == GAB_VP8 && v->software) return gab_vp8_encoder_open(v, error);
+    if (v->codec > GAB_AV1 || (v->software && v->codec != GAB_H264)) return 0;
     if (!v->width || !v->height || (v->width | v->height) & 1 || !v->fps || !v->bitrate) { *error = GAB_BAD_ARGUMENT; return 0; }
     coder *c = coder_open(v, error); if (!c) return 0;
     uint32_t id = *error ? 0 : gab_table_put(&encoders, c); if (!id) { if (!*error) *error = GAB_NO_MEMORY; coder_close(c); }
     return id;
 }
 int32_t gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t key) {
+    if (gab_vp8_owns(id)) return gab_vp8_encoder_push(id, frame, pts_us, key);
     coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE;
     gab_picture_data *f = gab_frame_use(frame); if (!f) { gab_table_done(&encoders, id); return GAB_BAD_HANDLE; }
     piece *p = piece_new(0, pts_us); int32_t rc = p ? GAB_OK : GAB_NO_MEMORY;
@@ -244,33 +267,39 @@ int32_t gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t k
     gab_mutex_give(&c->lock); gab_table_done(&encoders, id); return rc;
 }
 int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *k, uint32_t timeout_ms) {
+    if (gab_vp8_owns(id)) return gab_vp8_encoder_next(id, out, cap, k, timeout_ms);
     coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE;
     int32_t rc; gab_mutex_take(&c->lock); piece *p = coder_next(c, timeout_ms, &rc);
     if (p && p->n > cap) rc = GAB_TOO_SMALL; else if (p) { memcpy(out, p->data, p->n); *k = (gab_packet){ p->pts_us, (uint32_t)p->n, p->key && p->n, p->took_us, gab_stream_is_spare(c->config.codec, p->data, p->n) }; piece_free(take(&c->out)); }
     gab_mutex_give(&c->lock); gab_table_done(&encoders, id); return rc;
 }
-int32_t gab_encoder_bitrate(uint32_t id, uint32_t bits) { coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE; atomic_store(&c->bits, bits); gab_table_done(&encoders, id); return GAB_OK; }
-int32_t gab_encoder_close(uint32_t id) { coder *c = gab_table_take(&encoders, id); if (!c) return GAB_BAD_HANDLE; coder_close(c); return GAB_OK; }
+int32_t gab_encoder_bitrate(uint32_t id, uint32_t bits) { if (gab_vp8_owns(id)) return gab_vp8_encoder_bitrate(id, bits); coder *c = gab_table_use(&encoders, id); if (!c) return GAB_BAD_HANDLE; atomic_store(&c->bits, bits); gab_table_done(&encoders, id); return GAB_OK; }
+int32_t gab_encoder_close(uint32_t id) { if (gab_vp8_owns(id)) return gab_vp8_close(id); coder *c = gab_table_take(&encoders, id); if (!c) return GAB_BAD_HANDLE; coder_close(c); return GAB_OK; }
 
 /* Always NV12, as on Linux. */
 uint32_t gab_decoder_open(uint32_t codec, uint32_t format, int32_t *error) {
-    (void)format; *error = GAB_NOT_SUPPORTED; if (codec > GAB_VP9 || !(gab_video_can(codec) & GAB_SHOWS)) return 0;
+    (void)format; *error = GAB_NOT_SUPPORTED; if (codec == GAB_VP8) return gab_vp8_decoder_open(GAB_NV12, error);
+    if (codec > GAB_VP9 || !(gab_video_can(codec) & GAB_SHOWS)) return 0;
     gab_video_config v = { .codec = codec }; coder *c = coder_open(&v, error); if (!c) return 0;
     uint32_t id = *error ? 0 : gab_table_put(&decoders, c); if (!id) { if (!*error) *error = GAB_NO_MEMORY; coder_close(c); }
     return id;
 }
 int32_t gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts_us) {
+    if (gab_vp8_owns(id)) return gab_vp8_decoder_push(id, data, n, pts_us);
     if (!n) return GAB_OK;
     coder *c = gab_table_use(&decoders, id); if (!c) return GAB_BAD_HANDLE;
-    piece *p = piece_new(n, pts_us); int32_t rc = p ? GAB_OK : GAB_NO_MEMORY; if (p) memcpy(p->data, data, n);
+    /* The decoder of Microsoft waits for the delimiter that browsers leave out. */
+    static const uint8_t delimiter[2] = { 0x12, 0 }; size_t more = c->config.codec == GAB_AV1 && !gab_av1_is_delimited(data, n) ? sizeof delimiter : 0;
+    piece *p = piece_new(more + n, pts_us); int32_t rc = p ? GAB_OK : GAB_NO_MEMORY; if (p) { memcpy(p->data, delimiter, more); memcpy(p->data + more, data, n); }
     gab_mutex_take(&c->lock);
     if (p && (c->broke || (!c->runs && !gab_stream_is_key(c->config.codec, data, n, false)))) { rc = GAB_NOT_SUPPORTED; piece_free(p); } else if (p) { c->runs = true; put(&c->in, p); gab_changed(&c->change); }
     gab_mutex_give(&c->lock); gab_table_done(&decoders, id); return rc;
 }
 int32_t gab_decoder_next(uint32_t id, gab_picture *out, uint32_t timeout_ms) {
+    if (gab_vp8_owns(id)) return gab_vp8_decoder_next(id, out, timeout_ms);
     coder *c = gab_table_use(&decoders, id); if (!c) return GAB_BAD_HANDLE;
     int32_t rc; gab_mutex_take(&c->lock); piece *p = coder_next(c, timeout_ms, &rc); if (p) take(&c->out);
     gab_mutex_give(&c->lock); gab_table_done(&decoders, id); if (!p) return rc;
     uint32_t frame = gab_frame_wrap(p->picture); p->picture = NULL; *out = (gab_picture){ .pts_us = p->pts_us, .frame = frame, .decode_us = p->took_us }; piece_free(p); return frame ? GAB_OK : GAB_NO_MEMORY;
 }
-int32_t gab_decoder_close(uint32_t id) { coder *c = gab_table_take(&decoders, id); if (!c) return GAB_BAD_HANDLE; coder_close(c); return GAB_OK; }
+int32_t gab_decoder_close(uint32_t id) { if (gab_vp8_owns(id)) return gab_vp8_close(id); coder *c = gab_table_take(&decoders, id); if (!c) return GAB_BAD_HANDLE; coder_close(c); return GAB_OK; }

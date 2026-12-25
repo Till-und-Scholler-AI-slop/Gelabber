@@ -230,6 +230,7 @@ Package {
                 "vpx/c/vpx_dsp/x86/variance_avx2.c"
                 "vpx/c/vpx_dsp/x86/variance_sse2.c"
                 "vpx/c/vpx_mem/vpx_mem.c"
+                "vpx/c/vpx_ports/emms_mmx.c"
                 "vpx/c/vpx_scale/generic/gen_scalers.c"
                 "vpx/c/vpx_scale/generic/vpx_scale.c"
                 "vpx/c/vpx_scale/generic/yv12config.c"

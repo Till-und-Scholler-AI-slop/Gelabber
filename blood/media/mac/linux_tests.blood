@@ -6,6 +6,8 @@ fn on_mac() -> bool needs { std.sys.Fs } { (try std.sys.Fs.exists("/System/Libra
 
 /// Cameras and screens give a test picture.
 shareable extern service Pretend { fn pictures(on: u32) = "gab_stand_in_pictures" }
+/// The coders of the processor take the place of a graphics card that codes and shows AV1.
+shareable extern service Card { fn pretends(on: u32) = "gab_stand_in_card" }
 
 @timeout(secs: 60)
 test "Linux codes and shows pictures, and a picture that got lost costs only those up to the next key frame" {
@@ -37,6 +39,42 @@ test "Linux gives the pictures of a screen that the person chose in the dialog o
         }
         media.host.Devices.capture_close(c)
         assert (try media.host.Devices.capture_next(c, 0)) is .Err(.StaleHandle)
+        assert media.host.Devices.frames_alive() == 0
+    }
+}
+
+@timeout(secs: 60)
+test "Linux codes AV1 on a graphics card and never on the processor, and whoever starts at a key frame can show it" {
+    provide { Native, Mac, Card, std.sys.Host } {
+        if on_mac() { return }
+        let config = media.host.VideoConfig { codec: .Av1, width: 640, height: 360, fps: 30, bitrate: 2_000_000, low_latency: true }
+        assert !media.host.Devices.video_can(.Av1).codes
+        assert (try media.host.Devices.encoder_open(media.host.VideoConfig { software: true, ..config })) is .Err(.Unsupported)
+        Card.pretends(1)
+        defer Card.pretends(0)
+        assert media.host.Devices.video_can(.Av1) == media.host.VideoCan { shows: true, codes_in_hardware: true }
+        assert media.host.check_video(.Av1)? == .None
+        let e = media.host.Devices.encoder_open(config)?
+        let frame = media.host.Devices.frame_new(640, 360, .Bgra)?
+        let out: Vec<u8> = Vec.filled(1_000_000, 0)
+        for start in 0u64..2 {
+            // Somebody new joins, and the network gives less room.
+            let d = media.host.Devices.decoder_open(.Av1, .Bgra)?
+            for n in start * 5..start * 5 + 5 {
+                paint(frame, n)?
+                media.host.Devices.encoder_push(e, frame, (n * 33_333).to_i64(), n % 5 == 0)?
+                let .Some(p) = media.host.Devices.encoder_next(e, mut out, 5_000)? else { assert false }
+                assert p.len > 0 && p.key == (n % 5 == 0) && !p.spare
+                media.host.Devices.decoder_push(d, out.view_of()[0..p.len], p.pts_us)?
+                let .Some(back) = media.host.Devices.decoder_next(d, 5_000)? else { assert false }
+                assert back.pts_us == p.pts_us && distance(back.frame, frame)? < 6
+                media.host.Devices.frame_drop(back.frame)
+            }
+            media.host.Devices.decoder_close(d)
+            media.host.Devices.encoder_bitrate(e, 500_000)?
+        }
+        media.host.Devices.frame_drop(frame)
+        media.host.Devices.encoder_close(e)
         assert media.host.Devices.frames_alive() == 0
     }
 }

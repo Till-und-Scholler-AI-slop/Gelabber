@@ -466,7 +466,7 @@ pub layer Fake: Devices, World, Films {
         shop.with_mutex { mut m => if (try place(encoder, ENCODER, m.encoders.len())) is .Ok(i) { m.encoders[i].open = false } }
     }
     fn video_can(codec: VideoCodec) -> VideoCan {
-        match codec { .H264 => VideoCan { shows: true, codes: true, codes_in_hardware: true }, _ => VideoCan { shows: true } }
+        match codec { .H264 => VideoCan { shows: true, codes: true, codes_in_hardware: true }, .Vp8 => VideoCan { shows: true, codes: true }, _ => VideoCan { shows: true } }
     }
     fn decoder_open(_codec: VideoCodec, _format: PixelFormat) -> u32 fails { Trouble } {
         shop.with_mutex { mut m =>

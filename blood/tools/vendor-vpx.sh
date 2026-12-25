@@ -18,10 +18,11 @@ processor() {
   PATH="$work/bin:$PATH" ../src/configure --target="$target" --disable-vp9 --disable-examples --disable-tools --disable-docs --disable-unit-tests \
     --disable-webm-io --disable-libyuv --disable-postproc --disable-runtime-cpu-detect --enable-realtime-only "$@" > /dev/null
   make libvpx_srcs.txt vp8_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h vpx_version.h > /dev/null
-  grep '\.c$' libvpx_srcs.txt | grep -v 'vpx_config\|write_yuv_frame' | LC_ALL=C sort -u > "$out/sources-$name.txt"
+  # Without assembler configure forgets one function that the rest calls.
+  { grep '\.c$' libvpx_srcs.txt | grep -v 'vpx_config\|write_yuv_frame'; [ "$name" = arm ] || echo vpx_ports/emms_mmx.c; } | LC_ALL=C sort -u > "$out/sources-$name.txt"
   cp vp8_rtcd.h vpx_dsp_rtcd.h vpx_scale_rtcd.h "$out/port/$name/"
   # What depends on the system and not on the processor.
-  sed -e 's/^#define HAVE_PTHREAD_H .*/#ifdef _WIN32\n#define HAVE_PTHREAD_H 0\n#define HAVE_UNISTD_H 0\n#else\n#define HAVE_PTHREAD_H 1\n#define HAVE_UNISTD_H 1\n#endif/;t' \
+  sed -e 's/^#define HAVE_PTHREAD_H .*/#ifdef _WIN32\n#include <errno.h>\n#define HAVE_PTHREAD_H 0\n#define HAVE_UNISTD_H 0\n#else\n#define HAVE_PTHREAD_H 1\n#define HAVE_UNISTD_H 1\n#endif/;t' \
     -e '/^#define HAVE_UNISTD_H /d' -e 's/^#define HAVE_PTHREAD_SETNAME_NP .*/#define HAVE_PTHREAD_SETNAME_NP 0/' vpx_config.h > "$out/port/$name/vpx_config.h"
   cp vpx_version.h "$out/port/"
   cd "$work/src"

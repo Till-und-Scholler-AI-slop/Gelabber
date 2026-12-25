@@ -65,6 +65,35 @@ fn distance(a: u32, b: u32) -> u64 needs { media.host.Devices } fails { media.ho
     sum / size
 }
 
+/// What stands between an encoder for AV1 and the network. `head` has room for 512 bytes and their count.
+shareable extern service Heads {
+    fn keep(@ptr mut head: [u8], @ptr data: [u8], len: u64) = "gab_av1_keep"
+    fn complete(@ptr head: [u8], @ptr data: [u8], len: u64, @ptr mut out: [u8]) -> u64 = "gab_av1_complete"
+}
+
+test "a key frame in AV1 gets the head of its stream back that an encoder gave only once, or only beside the stream" {
+    provide { Heads, std.sys.Host } {
+        let key = pictures_of("media/mac/fixtures/twelve.av1.ivf")?[0].clone()
+        // A delimiter, then the head with its length in one byte.
+        assert key.slice(0, 3) == [0x12, 0, 0x0a]
+        let end = 4 + key[3].to_u64()
+        let bare = key.slice(0, 2)
+        for b in key.slice(end, key.len()) { bare.push(b) }
+        let beside: Vec<u8> = [0x81, 0, 0, 0]
+        for b in key.slice(2, end) { beside.push(b) }
+        for source in [key.clone(), move beside] {
+            let head: Vec<u8> = Vec.filled(520, 0)
+            Heads.keep(mut head, source, source.len())
+            Heads.keep(mut head, bare, bare.len())
+            for given in [key.clone(), bare.clone()] {
+                let out: Vec<u8> = Vec.filled(key.len() + 512, 0)
+                assert Heads.complete(head, given, given.len(), mut out) == key.len()
+                assert out.slice(0, key.len()) == key
+            }
+        }
+    }
+}
+
 @timeout(secs: 60)
 test "the desktop codes and shows VP8, and a picture that got lost costs only those up to the next key frame" {
     provide { Native, Mac } {
@@ -75,8 +104,10 @@ test "the desktop codes and shows VP8, and a picture that got lost costs only th
 }
 
 @timeout(secs: 60)
-test "a picture in VP8 comes back as it went in, from another size and with every second one to spare" {
-    provide { Native, Mac } {
+test "a picture in VP8 comes back as it went in, from another size and where the system can with every second one to spare" {
+    provide { Native, Mac, std.sys.Host } {
+        // The encoder of GStreamer leaves nothing out of what later pictures build on.
+        let can_spare = on_mac()
         let out: Vec<u8> = Vec.filled(1_000_000, 0)
         for (wide, high, spares) in [(640u32, 360u32, false), (1280, 720, true)] {
             let e = media.host.Devices.encoder_open(media.host.VideoConfig { codec: .Vp8, width: 640, height: 360, fps: 30, bitrate: 3_000_000, software: true, spares })?
@@ -99,7 +130,7 @@ test "a picture in VP8 comes back as it went in, from another size and with ever
                 assert distance(back.frame, small)? < 6
                 media.host.Devices.frame_drop(back.frame)
             }
-            assert spare == [spares && n % 2 == 1 for n in 0u64..8]
+            assert spare == [spares && can_spare && n % 2 == 1 for n in 0u64..8]
             media.host.Devices.frame_drop(frame)
             media.host.Devices.frame_drop(small)
             media.host.Devices.encoder_close(e)

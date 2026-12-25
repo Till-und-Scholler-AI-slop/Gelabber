@@ -4,12 +4,13 @@ Third-party software in the desktop app of Gelabber (Blood)
 1. Blood: The language's library and its packages, among them the drawing of the window, version 0.0.22, partly changed (third/).
 2. Software in Blood: What the notices of the Blood distribution name. Not all of it is in this program.
 3. Opus: The sound of calls.
-4. ngtcp2: The connection of calls (QUIC).
-5. OpenSSL: The encryption of that connection.
-6. RNNoise: The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.
-7. DeepFilterNet: The strong noise filter: a port of libDF to Blood and the weights of DeepFilterNet3.
-8. Unicode emoji and CLDR: The list of emoji and their German and English names.
-9. wgpu-native: libwgpu_native.so, in the packages for Linux only.
+4. libvpx: VP8 for the pictures of calls, in the programs for macOS and Windows only.
+5. ngtcp2: The connection of calls (QUIC).
+6. OpenSSL: The encryption of that connection.
+7. RNNoise: The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.
+8. DeepFilterNet: The strong noise filter: a port of libDF to Blood and the weights of DeepFilterNet3.
+9. Unicode emoji and CLDR: The list of emoji and their German and English names.
+10. wgpu-native: libwgpu_native.so, in the packages for Linux only.
 
 ==============================================================================
 1. Blood
@@ -629,7 +630,66 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 
 ==============================================================================
-4. ngtcp2
+4. libvpx
+==============================================================================
+
+Copyright (c) 2010, The WebM Project authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google, nor the WebM Project, nor the names
+    of its contributors may be used to endorse or promote products
+    derived from this software without specific prior written
+    permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Additional IP Rights Grant (Patents)
+------------------------------------
+
+"These implementations" means the copyrightable works that implement the WebM
+codecs distributed by Google as part of the WebM Project.
+
+Google hereby grants to you a perpetual, worldwide, non-exclusive, no-charge,
+royalty-free, irrevocable (except as stated in this section) patent license to
+make, have made, use, offer to sell, sell, import, transfer, and otherwise
+run, modify and propagate the contents of these implementations of WebM, where
+such license applies only to those patent claims, both currently owned by
+Google and acquired in the future, licensable by Google that are necessarily
+infringed by these implementations of WebM. This grant does not include claims
+that would be infringed only as a consequence of further modification of these
+implementations. If you or your agent or exclusive licensee institute or order
+or agree to the institution of patent litigation or any other patent
+enforcement activity against any entity (including a cross-claim or
+counterclaim in a lawsuit) alleging that any of these implementations of WebM
+or any code incorporated within any of these implementations of WebM
+constitute direct or contributory patent infringement, or inducement of
+patent infringement, then any patent rights granted to you under this License
+for these implementations of WebM shall terminate as of the date such
+litigation is filed.
+
+==============================================================================
+5. ngtcp2
 ==============================================================================
 
 The MIT License
@@ -656,7 +716,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-5. OpenSSL
+6. OpenSSL
 ==============================================================================
 
 Apache License
@@ -837,7 +897,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 
 ==============================================================================
-6. RNNoise
+7. RNNoise
 ==============================================================================
 
 Copyright (c) 2007-2017, 2024 Jean-Marc Valin
@@ -874,7 +934,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-7. DeepFilterNet
+8. DeepFilterNet
 ==============================================================================
 
 Copyright (c) 2021 Hendrik Schröter
@@ -897,7 +957,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-8. Unicode emoji and CLDR
+9. Unicode emoji and CLDR
 ==============================================================================
 
 UNICODE LICENSE V3
@@ -941,7 +1001,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ==============================================================================
-9. wgpu-native
+10. wgpu-native
 ==============================================================================
 
 The library is built from these Rust packages. A licence text stands once, under all that name it.

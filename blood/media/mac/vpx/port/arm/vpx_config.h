@@ -43,6 +43,7 @@
 #define HAVE_LASX 0
 #define HAVE_VPX_PORTS 1
 #ifdef _WIN32
+#include <errno.h>
 #define HAVE_PTHREAD_H 0
 #define HAVE_UNISTD_H 0
 #else

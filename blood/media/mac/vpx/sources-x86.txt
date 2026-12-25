@@ -87,6 +87,7 @@ vpx_dsp/x86/sum_squares_sse2.c
 vpx_dsp/x86/variance_avx2.c
 vpx_dsp/x86/variance_sse2.c
 vpx_mem/vpx_mem.c
+vpx_ports/emms_mmx.c
 vpx_scale/generic/gen_scalers.c
 vpx_scale/generic/vpx_scale.c
 vpx_scale/generic/yv12config.c
