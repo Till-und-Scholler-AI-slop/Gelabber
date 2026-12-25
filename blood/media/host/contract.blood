@@ -38,13 +38,13 @@ pub fn check_handles() -> Option<str> needs { Devices } fails { Trouble } {
     .None
 }
 
-/// The first picture is a key frame, one that was asked for too, and a lost packet costs pictures
+/// Whether `codec` works both ways, coded by the hardware where there is one for it. The first picture is a key frame, one that was asked for too, and a lost packet costs pictures
 /// only until the next key frame.
-pub fn check_video() -> Option<str> needs { Devices } fails { Trouble } {
+pub fn check_video(codec: VideoCodec) -> Option<str> needs { Devices } fails { Trouble } {
     let before = Devices.frames_alive()
-    let e = Devices.encoder_open(VideoConfig { width: 640, height: 360, bitrate: 4000000, low_latency: false, software: !Devices.video_can(.H264).codes_in_hardware })?
+    let e = Devices.encoder_open(VideoConfig { codec, width: 640, height: 360, bitrate: 4000000, low_latency: false, software: !Devices.video_can(codec).codes_in_hardware })?
     defer Devices.encoder_close(e)
-    let d = Devices.decoder_open(.H264, .Bgra)?
+    let d = Devices.decoder_open(codec, .Bgra)?
     defer Devices.decoder_close(d)
     let frame = Devices.frame_new(640, 360, .Bgra)?
     let out = Vec.filled(1000000, 0u8)

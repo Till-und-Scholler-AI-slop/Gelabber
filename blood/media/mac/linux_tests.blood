@@ -11,8 +11,10 @@ shareable extern service Pretend { fn pictures(on: u32) = "gab_stand_in_pictures
 test "Linux codes and shows pictures, and a picture that got lost costs only those up to the next key frame" {
     provide { Native, Mac, std.sys.Host } {
         if on_mac() { return }
-        assert media.host.Devices.video_can(.H264).codes
-        assert media.host.check_video()? == .None
+        for codec in [media.host.VideoCodec.H264, .Vp8] {
+            assert media.host.Devices.video_can(codec).codes
+            assert media.host.check_video(codec)? == .None
+        }
         assert media.host.Devices.frames_alive() == 0
     }
 }

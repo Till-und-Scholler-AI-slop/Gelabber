@@ -172,7 +172,7 @@ static bool feed(coder *c, bool encodes, piece *p) {
     uint32_t bits = atomic_load(&c->bits); if (encodes && bits != c->set_bits) { knob(c, &BITS, bits, false); c->set_bits = bits; }
     if (encodes && p->key) knob(c, &KEY_NOW, 1, false);
     gab_picture_data *f = NULL; const uint8_t *data = p->data; size_t n = p->n;
-    if (encodes) { gab_picture_data *in = p->picture; if (in->format == GAB_NV12 && in->width == c->config.width && in->height == c->config.height) { data = in->data; n = in->size; } else if ((f = gab_picture_fit(in->data, in->row, in->width, in->height, in->format, c->config.width, c->config.height))) { data = f->data; n = f->size; } else return false; }
+    if (encodes) { gab_picture_data *in = p->picture; if (in->format == GAB_NV12 && in->width == c->config.width && in->height == c->config.height) { data = in->data; n = in->size; } else if ((f = gab_picture_fit(in->data, in->row, in->data + in->height * in->row, in->row, in->width, in->height, in->format, c->config.width, c->config.height))) { data = f->data; n = f->size; } else return false; }
     IMFSample *s = sample_of(n, data, n, p->pts_us, c->config.fps); if (f) gab_picture_drop(f);
     if (!s) return false;
     note_down(&c->went, p->pts_us); HRESULT rc = IMFTransform_ProcessInput(c->t, c->from, s, 0);

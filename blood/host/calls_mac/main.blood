@@ -56,7 +56,7 @@ priv fn check() needs { media.host.Devices, std.sys.Stdio } {
     }
     tell("sound", try media.host.check_loopback())
     tell("handles", try media.host.check_handles())
-    tell("pictures", try media.host.check_video())
+    tell("pictures", try media.host.check_video(.H264))
 }
 
 /// Asks the server over HTTP and answers the body.

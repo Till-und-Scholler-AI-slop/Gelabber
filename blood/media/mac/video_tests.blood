@@ -51,3 +51,77 @@ test "what is no picture is refused by a decoder, and nothing stays alive" {
         assert media.host.Devices.frames_alive() == 0
     }
 }
+
+/// How far two pictures of one size are apart, on average for one value of one pixel.
+fn distance(a: u32, b: u32) -> u64 needs { media.host.Devices } fails { media.host.Trouble } {
+    let (w, h) = media.host.Devices.frame_size(a)?
+    let size = w.to_u64() * h.to_u64() * 4
+    let one: Vec<u8> = Vec.filled(size, 0)
+    let two: Vec<u8> = Vec.filled(size, 0)
+    media.host.Devices.frame_read(a, false, mut one)?
+    media.host.Devices.frame_read(b, false, mut two)?
+    let sum: u64 = 0
+    for i in 0..size { sum += if one[i] > two[i] { one[i] - two[i] } else { two[i] - one[i] }.to_u64() }
+    sum / size
+}
+
+@timeout(secs: 60)
+test "the desktop codes and shows VP8, and a picture that got lost costs only those up to the next key frame" {
+    provide { Native, Mac } {
+        assert media.host.Devices.video_can(.Vp8) == media.host.VideoCan { shows: true, codes: true }
+        assert media.host.check_video(.Vp8)? == .None
+        assert media.host.Devices.frames_alive() == 0
+    }
+}
+
+@timeout(secs: 60)
+test "a picture in VP8 comes back as it went in, from another size and with every second one to spare" {
+    provide { Native, Mac } {
+        let out: Vec<u8> = Vec.filled(1_000_000, 0)
+        for (wide, high, spares) in [(640u32, 360u32, false), (1280, 720, true)] {
+            let e = media.host.Devices.encoder_open(media.host.VideoConfig { codec: .Vp8, width: 640, height: 360, fps: 30, bitrate: 3_000_000, software: true, spares })?
+            let d = media.host.Devices.decoder_open(.Vp8, .Bgra)?
+            let small = media.host.Devices.frame_new(640, 360, .Bgra)?
+            let frame = media.host.Devices.frame_new(wide, high, .Bgra)?
+            let spare: Vec<bool> = []
+            for n in 0u64..8 {
+                paint(frame, n)?
+                paint(small, n)?
+                media.host.Devices.encoder_push(e, frame, (n * 33_333).to_i64(), n == 0)?
+                let .Some(p) = media.host.Devices.encoder_next(e, mut out, 5_000)? else { assert false }
+                assert p.len > 0 && p.key == (n == 0) && p.pts_us == (n * 33_333).to_i64()
+                spare.push(p.spare)
+                // What nothing builds on may get lost on the way without a trace.
+                if p.spare && n > 4 { continue }
+                media.host.Devices.decoder_push(d, out.view_of()[0..p.len], p.pts_us)?
+                let .Some(back) = media.host.Devices.decoder_next(d, 5_000)? else { assert false }
+                assert back.pts_us == p.pts_us && media.host.Devices.frame_size(back.frame)? == (640, 360)
+                assert distance(back.frame, small)? < 6
+                media.host.Devices.frame_drop(back.frame)
+            }
+            assert spare == [spares && n % 2 == 1 for n in 0u64..8]
+            media.host.Devices.frame_drop(frame)
+            media.host.Devices.frame_drop(small)
+            media.host.Devices.encoder_close(e)
+            media.host.Devices.decoder_close(d)
+        }
+        assert media.host.Devices.frames_alive() == 0
+    }
+}
+
+/// Four fields in strong colours and a bar that moves, the same in every size.
+fn paint(frame: u32, step: u64) needs { media.host.Devices } fails { media.host.Trouble } {
+    let (w, h) = media.host.Devices.frame_size(frame)?
+    let (wide, high) = (w.to_u64(), h.to_u64())
+    let px: Vec<u8> = Vec.with_capacity(wide * high * 4)
+    for y in 0..high {
+        for x in 0..wide {
+            let (r, g, b): (u8, u8, u8) = if x * 16 / wide == step { (255, 255, 255) } else if x < wide / 2 { if y < high / 2 { (200, 30, 40) } else { (30, 60, 200) } } else if y < high / 2 { (40, 180, 60) } else { (128, 128, 128) }
+            px.push(b)
+            px.push(g)
+            px.push(r)
+            px.push(255)
+        }
+    }
+    media.host.Devices.frame_write(frame, px)?
+}
