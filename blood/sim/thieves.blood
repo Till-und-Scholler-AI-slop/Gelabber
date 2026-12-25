@@ -69,6 +69,9 @@ fn is_foreign(e: edge.Edge, user: model.Id<model.User>, c: model.Command) -> boo
     let ids: Vec<i64> = match c {
         .Message(.Read { room, .. }) | .Notify(.Seen { room, .. }) => [room.n]
         .Notify(.Mentions { .. }) => []
+        // Only one's own seat is left, and leaving any other is no fault.
+        .Call(.Join { room, .. }) => [room.n]
+        .Call(.Leave { .. }) => []
         .Post(.Read { forum, .. }) => [forum.n]
         // Who wrote what is sought only narrows down what the asker may read anyway.
         .Search(.Find(s)) => match s.place { .Directs => [], _ => ids_in(std.json.encode(s.place)) }

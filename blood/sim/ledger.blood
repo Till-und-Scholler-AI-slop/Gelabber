@@ -62,7 +62,7 @@ fn note_reply(mut t: Town, i: u64, command: model.Command, reply: model.Reply) n
     note_robot(mut t, reply)
     match reply {
         .Message(.Sent { message, .. }) => t.ledger.confirmed.insert(message.id, Sent { room: message.room, author: message.author, made_ms: message.made_ms })
-        .Server(.Created(made)) => put_marks(mut t, i, std.json.encode(command), [.Server(made)])
+        .Server(.Created(made)) => put_marks(mut t, i, std.json.encode(command), [.Server(made), .Office])
         .Server(.Added(room)) => put_marks(mut t, i, std.json.encode(command), [.Room(room)])
         .Talk(.Opened(room)) => put_marks(mut t, i, std.json.encode(command), [.Room(room)])
         .Account(.Secret { key, .. }) => t.second.insert(t.devices[i].owner.clone(), std.enc.base32_decode_vec(key, .StandardNoPad) ?? [])

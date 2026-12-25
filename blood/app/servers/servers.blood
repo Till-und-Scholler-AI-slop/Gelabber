@@ -24,6 +24,8 @@ pub enum Form {
 
 pub struct State {
     form: Form = .None
+    /// The server that was open at the last step.
+    near: Option<model.Id<model.Server>> = .None
     /// What is typed into the form.
     name: str = ""
     /// Made when the form opens, so that pressing twice creates one thing.
@@ -319,6 +321,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Event(.Server(.Arranged(rail))) => { if s.rail_sent == 0 { c.put_rail(rail) } }
         .Went => {
             s.edit = Edit {}
+            // A server that is gone takes what was asked about it along. The next one would answer it.
+            if s.near is .Some(was) && c.server_at(was) is .None && s.form is .Leave | .NewRoom { .. } | .NewCategory | .Rules | .Transfer | .DeleteServer | .Plan { done(mut s) }
+            s.near = c.server
             enter(mut s, mut c)
         }
         .Event(.Server(.Joined { server, .. })) => {
