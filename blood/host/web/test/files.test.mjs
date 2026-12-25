@@ -13,7 +13,8 @@ everywhere(it => {
     const from = await feed.evaluate(f => f.scrollTop), b = await lines.boundingBox()
     assert.ok(from > 0)
     await page.mouse.move(b.x + 60, Math.max(b.y + 20, 120))
-    await page.mouse.wheel(0, -30)
+    // Within 40 points of its end the list goes back there by itself.
+    await page.mouse.wheel(0, -200)
     await page.waitForFunction(from => document.querySelector('[role=feed]').scrollTop < from, from)
   })
 

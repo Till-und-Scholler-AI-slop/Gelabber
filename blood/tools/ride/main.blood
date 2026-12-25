@@ -49,6 +49,8 @@ enum Do {
     /// Until the screen says it, or no longer says it.
     Says { text: str }
     Silent { text: str }
+    /// Until the call has noticed that the server is gone.
+    Cut
     Has { name: str }
     /// The keyboard is in this control.
     Held { name: str }
@@ -63,17 +65,30 @@ enum Do {
     /// Until our camera shows its background: the sea is bright at the top left, where the camera itself is dark.
     Dressed
     Shot { name: str }
+    /// Until so many windows are open that belong to one picture each, and show it.
+    Windows { count: u64 }
+    /// The first one of them.
+    ShotApart { name: str }
+    /// Moves the pointer to this place of the first one, and presses there.
+    Point { x: i32, y: i32, press: bool }
     Server { what: str }
     Hand(Hand)
 }
 
 const FILM: str = "see.mp4"
 const PATIENCE_MS: u64 = 10_000
+/// A line of a call is silent for ten seconds before it counts as cut.
+const CUT_MS: u64 = 20_000
+
+fn patience(d: Do) -> u64 { if d is .Cut { CUT_MS } else { PATIENCE_MS } }
 
 /// More than one page of a conversation, and with the others fewer than a person may write in a minute.
 const TALK: u64 = 52
 
 fn hello(i: u64) -> str { "Nummer $i" }
+
+/// Till in the call, muted, with a camera and a Live.
+const LIVE_ME: str = "Till, Live, stumm, Kamera an"
 
 const BOX: str = "Nachricht an #neue-fotos"
 
@@ -103,6 +118,8 @@ fn first_life() -> Vec<Do> {
         .Press { name: "Dein Konto" }, .Press { name: "Einstellungen" }, .Press { name: "Video" }, .Press { name: "Meer" }, .Dressed, .Shot { name: "sea" }, .Press { name: "Aus" }, .Press { name: "Zurück" }
         .Press { name: "Live gehen" }, .Has { name: "Bildschirm 1" }, .Shot { name: "choose" }, .Press { name: "Bildschirm 1" }, .Streams { count: 2 }, .Shot { name: "live" }
         .Press { name: "Dein Live" }, .Press { name: "Vorschaubild zeigen" }, .Says { text: "Vorschau sichtbar für Mitglieder" }, .Pictures, .Server { what: "guest" }, .Says { text: "niemand empfängt es" }
+        // The server starts anew during the call. Nobody presses anything, and the camera and the Live go on.
+        .Lists { name: LIVE_ME }, .Server { what: "stop" }, .Cut, .Server { what: "start" }, .Silent { text: "Verbindung unterbrochen" }, .Streams { count: 2 }, .Lists { name: LIVE_ME }, .Shot { name: "again" }
         .Press { name: "Verlassen" }, .Has { name: "Beitreten" }
         // Somebody else becomes a friend and is called.
         .Press { name: "Direktnachrichten" }, .Server { what: "friend" }, .Press { name: "Freunde, 1 wartet" }, .Press { name: "Ausstehend, 1" }, .Press { name: "Annehmen: Rafi" }, .Press { name: "Alle" }
@@ -125,6 +142,7 @@ fn guest_life() -> Vec<Do> {
         .Held { name: "E-Mail-Adresse" }, typed("till@example.org"), .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
         // Before it joins, this device has the still picture from the server.
         .Press { name: "Küche" }, .Pictures, .Shot { name: "still" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Press { name: "Ansicht" }, .Press { name: "Technische Angaben" }, .Says { text: "Bilder/s" }, .Shot { name: "watch" }
+        .Press { name: "Mehr: Live von Till" }, .Press { name: "Eigenes Fenster" }, .Windows { count: 1 }, .Says { text: "In eigenem Fenster" }, .Point { x: 595, y: 338, press: false }, .Shot { name: "without" }, .ShotApart { name: "apart" }, .Point { x: 595, y: 338, press: true }, .Windows { count: 0 }, .Streams { count: 2 }
     ]
 }
 
@@ -152,13 +170,20 @@ fn second_life() -> Vec<Do> {
 /// The first list on the screen, the conversation.
 fn list_of(c: host.window.Client) -> u32 { if c.desk.flow.feeds.is_empty() { 0 } else { c.desk.flow.feeds[0] } }
 
-fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do, mut said: str) -> bool needs { Needs, host.system.Stage } {
+fn shoot(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, win: host.desk.Win, path: str) -> bool needs { ui.WindowHost } {
+    let ok = false
+    let _ = r.with_window(win) { mut w => { ok = w.screenshot(path) } }
+    ok
+}
+
+fn done(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do, mut said: str) -> bool needs { Needs, host.system.Stage } {
     let root: view view.Node = c.app.screen.root
     if d is .Hand(h) { return use_hand(mut r, mut c, h, mut said) }
     let m: host.desk.Msg = match d {
         .Hand(_) => return false
         .Says { text } => return root.words().contains(text)
         .Silent { text } => return !root.words().contains(text)
+        .Cut => return root.words().contains(lang.calls.BROKEN.de)
         .Has { name } => return app.play.control(root, name) != 0
         .Held { name } => return c.desk.focused != 0 && c.desk.focused == app.play.control(root, name)
         .Lists { name } => return root.find(.Item, name) != 0
@@ -171,12 +196,17 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
             if ran is .Ok(x) && !(x.status is .Code { code: 0 }) { std.sys.Stdio.eprintln(std.sys.decode_utf8_lossy(x.stderr)) }
             return ran is .Ok(x) && x.status is .Code { code: 0 }
         }
-        .Shot { name } => {
-            let ok = false
-            let path = "${folder}/$name.png"
-            let _ = r.with_window(ui.app.MAIN) { mut win => { ok = win.screenshot(path) } }
-            return ok
+        .Shot { name } => return shoot(mut r, host.desk.MAIN, "${folder}/$name.png")
+        .Windows { count } => return c.aparts.len() == count && !c.aparts.any({ a => !a.there || a.stream.is_none() })
+        .Point { x, y, press } => {
+            if c.aparts.is_empty() { return false }
+            let _ = r.with_window(c.aparts[0].win) { mut w =>
+                let kinds: Vec<u32> = if press { [ui.engine.EV_DOWN, ui.engine.EV_UP] } else { [ui.engine.EV_MOVE] }
+                for kind in kinds { let _ = w.post_event(kind, 0, x * 16, y * 16) }
+            }
+            return true
         }
+        .ShotApart { name } => return c.aparts.len() > 0 && shoot(mut r, c.aparts[0].win, "${folder}/$name.png")
         .Press { name } => {
             let id = app.play.control(root, name)
             if id == 0 || root.at(id) is .Some(n) && (n.has(view.DISABLED) || n.has(view.BUSY)) { return false }
@@ -216,7 +246,7 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 /// One run of the program. Answers whether all steps worked.
 fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
-    let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: p.look.w.to_i64(), coarse: false, dark: p.look.dark, language: p.look.language.clone() }
+    let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: p.look.w.to_i64(), coarse: false, dark: p.look.dark, language: p.look.language.clone(), apart: 2 }
     let kept = host.window.read_kept("$folder/state.json")
     kept.address = at.address()
     let _ = try std.sys.Fs.make_dir_all("$folder/loaded")
@@ -249,7 +279,7 @@ fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) ->
             host.window.hang_up(orders, line, call, sound, bells)
             std.tasks.Task.join_ok(move net)
         }
-        let r = if seen { ui.app.Runner.open<ui.app.Main, host.desk.Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, host.desk.Msg>() }
+        let r = if seen { ui.app.Runner.open<host.desk.Win, host.desk.Msg>() } else { ui.app.Runner.open_headless<host.desk.Win, host.desk.Msg>() }
         defer r.close()
         host.desk.fonts(mut r)
         r.set_idle_wait_ms(5)
@@ -278,9 +308,9 @@ fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) ->
                     continue
                 }
                 std.sys.Clock.sleep(std.time.millis(2))
-                if std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 { continue }
+                if std.sys.Clock.now() - since < patience(p.steps[p.next]) * 1_000_000 { continue }
                 let _ = done(mut r, mut c, folder, .Shot { name: "failed" }, mut p.said)
-                let line = "FAILED: $name: ${p.steps[p.next]} within 10 seconds\n${c.app.screen.root.words()}"
+                let line = "FAILED: $name: ${p.steps[p.next]} within ${patience(p.steps[p.next]) / 1_000} seconds\n${c.app.screen.root.words()}"
                 if !p.follows {
                     std.sys.Stdio.eprintln(line)
                     break
@@ -345,7 +375,7 @@ pub fn main() -> u8 {
         let guest = args.len() > 2 && args[2] == "guest"
         let friend = args.len() > 2 && args[2] == "friend"
         let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
-        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { run(at, args[1], "another device in the same call", guest_life(), false)? } else if friend { run(at, args[1], "somebody else, who is called", friend_life(), false)? } else { run(at, args[1], "the desktop program at the real server", first_life(), seen)? && run(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
+        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { run(at, args[1], "another device in the same call", guest_life(), args.len() > 3 && args[3] == "window")? } else if friend { run(at, args[1], "somebody else, who is called", friend_life(), false)? } else { run(at, args[1], "the desktop program at the real server", first_life(), seen)? && run(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
         if ok { 0 } else { 1 }
     }
 }

@@ -110,6 +110,8 @@ everywhere(it => {
   })
 
   it('a client that stops says so in place of its last picture, and a new one goes on at the same place', {}, async page => {
+    // Only a client that breaks within its first 5 s is not replaced at once, and a busy computer needs longer to get there.
+    await page.clock.setFixedTime(Date.now())
     await brittle(page)
     await enter(page)
     await page.getByRole('button', { name: 'pläne', exact: true }).click()

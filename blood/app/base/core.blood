@@ -43,6 +43,8 @@ pub enum News {
     Held { key: str, down: bool }
     /// The window fills the screen now, or no longer.
     Whole { on: bool }
+    /// A picture has no window of its own any more, or got none.
+    Apart { gone: str, failed: bool }
     /// The window is wider or narrower now.
     Width
     /// The window came to the front or left it; `Core.front` has it already.
@@ -309,6 +311,8 @@ pub struct Core {
     screens: bool = true
     /// The host can fill the screen.
     fills: bool = true
+    /// How many windows of their own pictures of a call can have.
+    apart: u32 = 0
     dropper: bool = false
     toasts: Vec<Toast> = []
     /// The notices whose button copies something right now, 0 for a copy from anywhere else.
@@ -350,6 +354,7 @@ pub fn Core.new(b: Begin) -> Core {
         bright: b.bright
         screens: b.screens
         fills: b.fills
+        apart: b.apart
         may: b.may
     }
     c.shape = shape_of(b.width)
@@ -739,6 +744,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
         .Hushed { on } => c.hushed = on
         .Whole { on } => c.news.push(.Whole { on })
+        .Apart { gone, failed } => c.news.push(.Apart { gone: move gone, failed })
         .Visit { path } => c.visit(path)
         .Desk(n) => {
             if n is .Is(d) {

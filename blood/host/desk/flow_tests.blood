@@ -1,0 +1,28 @@
+/// Where the nodes of a screen come to stand.
+namespace host.desk
+
+/// A picture with a bar in it that has an icon and words, which show only from 480 on.
+fn picture_with_words() -> (Flow, view.Node) {
+    let f = Flow.new([
+        kit.Look { name: "picture", is: kit.Style { gauge: true } }
+        kit.Look { name: "bar", is: kit.Style { row: true, gap: 4 } }
+        kit.Look { name: "words", is: kit.Style { roomy: 480 } }
+    ])
+    let words = view.Node { id: 4, kind: .Para, look: "words", kids: [view.Node { id: 5, kind: .Run, text: "Vorschau sichtbar für Mitglieder" }] }
+    let bar = view.Node { id: 2, kind: .Row, look: "bar", kids: [view.Node { id: 3, kind: .Icon, text: "eye", w: 16, h: 16 }, move words] }
+    (move f, view.Node { id: 1, kind: .Col, look: "picture", kids: [move bar] })
+}
+
+test "words that ask for a wide picture measure the picture and not the bar around them, and leave no gap when it is narrow" {
+    provide { TextHost.Fixed } {
+        let (f, n) = picture_with_words()
+        let _ = f.place(n, Env {}, 540.0, 300.0)
+        assert f.at[4].w > 100.0
+        let c = Ctx {}.into(n, f.style(n), ui.Rect.new(0.0, 0.0, 540.0, 300.0))
+        assert c.into(n.kids[0], f.style(n.kids[0]), f.at[2]).room == 540.0
+        let _ = f.place(n, Env {}, 400.0, 300.0)
+        assert f.at[4].w == 0.0 && f.at[5].w == 0.0 && f.wide(n.kids[0], Env {}) > 16.0
+        f.room = 400.0
+        assert f.wide(n.kids[0], Env {}) == 16.0
+    }
+}

@@ -80,18 +80,8 @@ fn Desk.stream(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let mask = v.style(ui.Style { bg: .Some(d.ink(s.bg)), radius: d.radius(s, r), clip_children: true, transition: .Snap })
     let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
     for x in d.streams {
-        if x.name != n.href || x.w <= 0.0 || x.h <= 0.0 { continue }
-        let (percent, u, w) = n.zoom() ?? (100, 5000, 5000)
-        let grown = percent.to_f32() / 100.0
-        let k = std.num.min<f32>(r.w / x.w, r.h / x.h) * grown
-        // A box cannot stand above or left of the one around it, but one that is too large can stand in its middle.
-        let (dx, dy) = ((5000 - u).to_f32() / 5000.0 * grown * r.w, (5000 - w).to_f32() / 5000.0 * grown * r.h)
-        let mid = v.open_col("m", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify: .Center })
-        let at = v.open_stack("p", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: std.num.max<f32>(dx, 0.0), top: std.num.max<f32>(dy, 0.0), right: std.num.max<f32>(-dx, 0.0), bottom: std.num.max<f32>(-dy, 0.0) } })
-        v.image("i", ui.Size { w: x.w * k, h: x.h * k }, ui.ImageId.external(x.slot))
-        v.describe(0, n.label)
-        v.end(at)
-        v.end(mid)
+        if x.name != n.href { continue }
+        standing(x, n.label, r, n.zoom() ?? (100, 5000, 5000), mut v)
     }
     v.end(g)
     let id = n.id
@@ -103,7 +93,7 @@ fn Desk.stream(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         .Down { button: .Left, clicks: 2 } => if ears & view.Event.Twice.bit() != 0 { .Send(.Does { id, event: .Twice, text: "" }) } else { .Pass }
         .Wheel { dy, precise, .. } => {
             if percent > 0 && (e.mods.ctrl || e.mods.cmd) {
-                let by = if precise { finely(percent, dy) } else if dy > 0.0 { -ZOOM_STEP } else { ZOOM_STEP }
+                let by = turned(percent, dy, precise)
                 .Send(.Does { id, event: .Zoom, text: "$by ${parts(e.x, r.w)} ${parts(e.y, r.h)}" })
             } else if pane != 0 { .Send(.Scroll { id: pane, dy }) } else { .Pass }
         }
@@ -111,6 +101,24 @@ fn Desk.stream(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     } }
     if (c.ears | name_bit(n)) & DRAGS != 0 { dragging(id, mut v) } else if n.hears(.Press) { v.on_click(.Press { id }) }
 }
+
+/// `zoom` is as in `view.Node.zoom`.
+fn standing(x: Stream, label: str, r: ui.Rect, zoom: (i32, i32, i32), mut v: ui.View<Msg>) {
+    if x.w <= 0.0 || x.h <= 0.0 { return }
+    let (percent, u, w) = zoom
+    let grown = percent.to_f32() / 100.0
+    let k = std.num.min<f32>(r.w / x.w, r.h / x.h) * grown
+    // A box cannot stand above or left of the one around it, but one that is too large can stand in its middle.
+    let (dx, dy) = ((5000 - u).to_f32() / 5000.0 * grown * r.w, (5000 - w).to_f32() / 5000.0 * grown * r.h)
+    let mid = v.open_col("m", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, align: .Center, justify: .Center })
+    let at = v.open_stack("p", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: std.num.max<f32>(dx, 0.0), top: std.num.max<f32>(dy, 0.0), right: std.num.max<f32>(-dx, 0.0), bottom: std.num.max<f32>(-dy, 0.0) } })
+    v.image("i", ui.Size { w: x.w * k, h: x.h * k }, ui.ImageId.external(x.slot))
+    v.describe(0, label)
+    v.end(at)
+    v.end(mid)
+}
+
+fn turned(percent: i32, dy: f32, precise: bool) -> i32 { if precise { finely(percent, dy) } else if dy > 0.0 { -ZOOM_STEP } else { ZOOM_STEP } }
 
 /// One turn of a wheel, in percent.
 const ZOOM_STEP: i32 = 25

@@ -9,6 +9,7 @@ import { scan, scans } from './scan.js'
 import * as past from './steps.js'
 import { dropShare, takeShare, told as toldBy } from './share.js'
 
+import { apart, windows } from './apart.js'
 import { calls } from './call.js'
 import { media } from './media.js'
 import { notices } from './notices.js'
@@ -750,7 +751,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const held = new Map(feeds().map(f => [f, anchor(f)])), was = before()
     if (n > 1) apply(take((p, size) => x.app_patch(handle, p, size)))
     tiles()
-    theCall.look(root.querySelectorAll('[data-stream]'))
+    look()
     for (const f of feeds()) { hold(f, held.get(f)); away(f); ask(f) }
     edges()
     refocus(was)
@@ -798,6 +799,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   const theCall = calls(tell)
   // What belongs to this page alone is in the storage of its tab.
   const shelf = key => key.startsWith('tab.') ? sessionStorage : localStorage
+  const look = () => theCall.look([...root.querySelectorAll('[data-stream]'), ...theApart.boxes()])
+  const theApart = apart({ gone: (key, failed) => tell({ Apart: { gone: key, failed } }), again: look })
   const theNotices = notices(tell, percent => theCall.order({ 0: { Chime: { cue: 'Message', percent } } }))
   const effects = {
     Player: sound.Player,
@@ -913,6 +916,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       if (on && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {})
       else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {})
     },
+    Apart({ windows }) { theApart.want(windows) },
     async Undrawn({ tag, emoji }) { const none = await undrawn(emoji, !begin.saved); tell({ Http: { tag, status: none === null ? 0 : 200, body: none ?? '' } }) },
     Newest() { for (const f of feeds()) if (sticky(f)) { f._stay = true; f._at = 0; follows(f); away(f) } },
     Focus({ node }) { const el = nodes[node]; if (usable(el)) { if (!el.matches(FOCUSABLE)) el.tabIndex = -1; el.focus(); el.scrollIntoView({ block: 'nearest' }) } },
@@ -1397,6 +1401,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       dropper: 'EyeDropper' in window, bright: matchMedia('(dynamic-range: high)').matches && CSS.supports('dynamic-range-limit', 'standard'),
       screens: !!navigator.mediaDevices?.getDisplayMedia,
       fills: !!document.fullscreenEnabled,
+      apart: windows(),
       may: theNotices.may(),
       crashed,
       in_call: theCall.runs(),

@@ -2,7 +2,7 @@ namespace tools.demo
 
 /// `Begin` with the scene to show.
 @derive(std.Json)
-struct Wanted { scene: str, width: i64, coarse: bool, dark: bool, language: str }
+struct Wanted { scene: str, width: i64, coarse: bool, dark: bool, language: str, apart: u32 }
 
 struct Demo { play: app.play.Play, steps: str, patch: std.bytes.Bytes, fx: str = "[]" }
 
@@ -20,7 +20,7 @@ fn Demo.done(mut d: Demo) -> u32 {
 @export("app_begin")
 pub fn begin(json: [u8]) -> u64 {
     let .Ok(w) = try std.json.decode<Wanted>(std.text.from_utf8_lossy(json)) else { return 0 }
-    let (play, steps) = app.play.scene(w.scene, app.base.Begin { browser: true, width: w.width, coarse: w.coarse, dark: w.dark, language: w.language.clone(), ..app.play.begin_wide() })
+    let (play, steps) = app.play.scene(w.scene, app.base.Begin { browser: true, width: w.width, coarse: w.coarse, dark: w.dark, language: w.language.clone(), apart: w.apart, ..app.play.begin_wide() })
     let d = Demo { play: move play, steps: std.json.encode(steps), patch: std.bytes.Bytes.new() }
     let _ = d.done()
     std.hot.box_new<Demo>(move d)

@@ -179,6 +179,32 @@ test "VOX-115 neither a camera nor the own Live can be enlarged" {
     assert enlarged(q) == .None && !q.key(plain("+"))
 }
 
+test "VOX-144 the key to talk talks in the cinema and in full screen too, and only while push-to-talk is on" {
+    for (key, code) in [("k", "KeyK"), ("m", "KeyM"), (" ", "Space"), ("+", "BracketRight")] {
+        let p = watching(begin_wide())
+        p.app.s.core.calls.setup.settings.by_key = true
+        p.tell(.Went { path: KEYS_PAGE.clone() })
+        assign(mut p, "Push-to-Talk", app.base.Key { key: key.clone(), code: code.clone() })
+        p.tell(.Went { path: "/" })
+        let pressed = app.base.Key { key: key.clone(), code: code.clone() }
+        assert !p.key(pressed) && !p.app.s.core.calls.muted
+        // Muted it talks to nobody, and still is no key for pictures.
+        p.app.s.core.calls.muted = true
+        assert !p.key(pressed) && p.app.s.core.calls.muted
+        p.app.s.core.calls.muted = false
+        if key != "k" { p.press("Vollbild: $HERS") } else { assert !p.key(pressed) }
+        assert !p.key(pressed) && !p.app.s.core.calls.muted && hotkeys_told(p) == [code.clone()]
+        p.tell(.Held { key: code.clone(), down: true })
+        assert last(p) is .Talk { down: true }
+        p.tell(.Held { key: code.clone(), down: false })
+        assert last(p) is .Talk { down: false }
+        // By voice the key is free for the pictures.
+        p.app.s.core.calls.setup.settings.by_key = false
+        p.tell(.Call(.Gauge { gauge: app.base.CallGauge {} }))
+        assert hotkeys_told(p).is_empty() && p.key(pressed)
+    }
+}
+
 test "the keys for pictures leave alone who writes, and a dialog" {
     let p = watching(begin_wide())
     for key in ["k", "+"] { assert !p.key(app.base.Key { key: key.clone(), typing: true }) }

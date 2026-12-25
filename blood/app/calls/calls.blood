@@ -63,6 +63,8 @@ pub struct State {
     last: Option<Last> = .None
     /// The host was asked to fill the screen.
     whole: bool = false
+    /// The windows that the host was told of.
+    apart_told: Vec<app.base.ApartWindow> = []
 }
 
 @derive(Eq, Show)

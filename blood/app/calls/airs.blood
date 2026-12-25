@@ -18,7 +18,7 @@ fn on_air(c: app.base.Core, server: model.Id<model.Server>) -> Vec<OnAir> {
     out
 }
 
-/// The picture of a Live, where this device has it already and no small view of the call shows it.
+/// The picture of a Live, where this device has it already and neither the small view nor a window of its own shows it.
 fn moving(s: State, c: app.base.Core, x: OnAir) -> Option<app.base.Shot> {
     let .Some(h) = c.calls.here else { return .None }
     if h.seat.room != x.room.id { return .None }
@@ -28,7 +28,7 @@ fn moving(s: State, c: app.base.Core, x: OnAir) -> Option<app.base.Shot> {
         for p in h.people { if p.user == x.sitter.seat.user && p.live.is_some() { shot.seat = p.seat } }
         if shot.seat == 0 || !plays(c, shot) { return .None }
     }
-    if floated(s.stage, c) == .Some(shot) { .None } else { .Some(shot) }
+    if floated(s.stage, c) == .Some(shot) || is_apart(s.stage, shot) { .None } else { .Some(shot) }
 }
 
 /// Lives as tiles, with who shows it where to how many, and the way there.

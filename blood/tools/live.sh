@@ -1,6 +1,6 @@
 #!/bin/sh
 # usage: tools/live.sh [web|desk] [SERVER] : the client at the real server program, `.out/gelabber` if absent; both hosts without a name.
-# WINDOW=1 opens the desktop window on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and two in desktop windows that nobody sees. OUT=folder keeps pictures.
+# WINDOW=1 opens the windows of the first desktop person and of the second device on the screen for about 20 seconds. Two people in two real browsers, the account of a third, and two in desktop windows that nobody sees. OUT=folder keeps pictures.
 # Build first with `tools/build.sh gelabber.main`, `tools/web.sh` and `tools/build.sh tools.ride.main`. Ends within two minutes on a quiet computer.
 set -eu
 cd "$(dirname "$0")/.."
@@ -24,7 +24,7 @@ EOF
     mkdir "$dir/guests"
     cat > "$dir/guest" <<EOF
 #!/bin/sh
-exec "$PWD/.out/tools.ride" "http://localhost:$port" "$dir/guests" guest
+exec "$PWD/.out/tools.ride" "http://localhost:$port" "$dir/guests" guest ${WINDOW:+window}
 EOF
     mkdir "$dir/friends"
     cat > "$dir/friend" <<EOF
@@ -44,7 +44,7 @@ EOF
     "$dir/start"
     ok=0
     .out/tools.ride "http://localhost:$port" "$dir" ${WINDOW:+window} || ok=1
-    if [ -n "${OUT:-}" ]; then for f in picture film post forum call camera sea choose live gone back failed guests/still guests/watch guests/failed friends/rung friends/failed talk; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
+    if [ -n "${OUT:-}" ]; then for f in picture film post forum call camera sea choose live again gone back failed guests/still guests/watch guests/apart guests/without guests/failed friends/rung friends/failed talk; do [ ! -f "$dir/$f.png" ] || cp "$dir/$f.png" "$OUT/desk-$(basename $f).png"; done; fi
     [ $ok = 0 ] || exit 1
 fi
 if [ $which != desk ]; then

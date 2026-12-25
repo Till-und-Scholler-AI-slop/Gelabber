@@ -22,7 +22,7 @@ pub fn draw_float(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         kit.live(mut b)
         b.words(.Para, "float-name", c.person(owner(c, x)))
         steps(s, c, x, mut b)
-        if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.watching.PLACE), tone: .Bare, icon: "move", words: false, small: true }, 0xf10a) { mut b => float_menu(c, x, mut b) } }
+        if !phone { kit.popover_button(mut b, kit.Button { label: c.t(lang.watching.PLACE), tone: .Bare, icon: "move", words: false, small: true }, 0xf10a) { mut b => float_menu(s, c, x, mut b) } }
         kit.button(mut b, kit.Button { label: c.t(lang.watching.PUT_AWAY), tone: .Bare, icon: "minus", words: false, small: true }, Msg.Scene(.See(.PutAway(x.seat))))
     }
     // Its padding and its line lie around the picture.
@@ -52,7 +52,7 @@ fn steps(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn float_menu(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+fn float_menu(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     let look = c.calls.pictures.look
     let at: Option<u64> = .None
     for i in 0..4 { if CORNERS[i].1 == look.float_corner { at = .Some(i) } }
@@ -60,6 +60,7 @@ fn float_menu(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     kit.radios(mut b, kit.Radios { label: c.t(lang.watching.SIZE), of: [kit.Choice { label: c.t(lang.watching.SMALL) }, kit.Choice { label: c.t(lang.watching.LARGE) }], at: .Some(if look.float_large { 1 } else { 0 }) }) { i => Msg.Scene(.See(.Large(i == 1))) }
     live_loudness(c, owner(c, x), mut b)
     live_hush(c, owner(c, x), mut b)
+    apart_button(s, c, x, mut b)
     kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat)))
 }
 

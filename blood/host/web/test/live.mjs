@@ -20,11 +20,12 @@ const step = async (what, run) => {
 }
 
 const VOICES = { till: 440, rafi: 620 }
-async function person(name, language) {
+async function person(name, language, before = () => {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: language, colorScheme: 'dark', permissions: ['clipboard-read', 'clipboard-write'], serviceWorkers: 'block' })
   const page = await context.newPage()
   // A voice out of numbers: no test opens a microphone or a loudspeaker.
   await page.addInitScript(how => { globalThis.gelabberSynthetic = how }, { voice: VOICES[name], hears: Object.values(VOICES), camera: { width: 640, height: 360, fps: 15 }, live: { width: 1280, height: 720, fps: 10 } })
+  await page.addInitScript(before)
   await brittle(page)
   page.setDefaultTimeout(8000)
   page.on('pageerror', e => problems.push(`${name}: ${e}`))
@@ -38,7 +39,8 @@ const feed = page => page.getByRole('feed', { name: /^(Nachrichten|Messages)$/ }
 const says = (page, text) => feed(page).getByText(text, { exact: true })
 const write = async (page, text) => { await page.locator('main textarea').last().fill(text); await page.keyboard.press('Enter') }
 
-const till = await person('till', 'de-DE'), rafi = await person('rafi', 'en-GB')
+// Till's browser is one that has only the window for videos.
+const till = await person('till', 'de-DE', () => { delete window.documentPictureInPicture }), rafi = await person('rafi', 'en-GB')
 await step('register, in German and in English', async () => {
   await press(till, 'Konto erstellen')
   await control(till, 'E-Mail-Adresse').fill('till@example.org')
@@ -91,13 +93,13 @@ const hears = async (page, whom, on = true) => {
   throw Error(`${on ? 'does not hear' : 'still hears'} ${whom}`)
 }
 /** Waits until a box shows a picture and not one colour. */
-const plays = (page, source) => page.waitForFunction(source => {
-  const from = document.querySelector(`[data-stream$=${source}] canvas`)
-  if (!from?.width) return false
+const plays = (page, source, where = 'page') => page.waitForFunction(([source, where]) => {
+  const from = where === 'video' ? document.pictureInPictureElement : (where === 'own' ? documentPictureInPicture.window?.document : document)?.querySelector(`[data-stream$=${source}] canvas`)
+  if (!(from?.videoWidth ?? from?.width)) return false
   const pen = new OffscreenCanvas(32, 18).getContext('2d')
   pen.drawImage(from, 0, 0, 32, 18)
   return new Set(pen.getImageData(0, 0, 32, 18).data).size > 8
-}, source)
+}, [source, where])
 await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, mute, leave', async () => {
   await press(till, 'Kanal in „Sprachkanäle“ erstellen')
   await press(till, 'Sprache')
@@ -141,6 +143,23 @@ await step('OPS-080 OPS-276 a call at an address of its own: join, hear, count, 
   await rafi.waitForFunction(() => { const i = document.querySelector('img[src^="/api/stills/"]'); return i?.complete && i.naturalWidth === 640 })
   await press(rafi, 'Küche')
   await plays(rafi, 'Live')
+  // VOX-116: it moves into a window of its own and back, in the browser that has pages for that and in the other one.
+  await press(rafi, 'More: Live of Till')
+  await press(rafi, 'Own window')
+  await plays(rafi, 'Live', 'own')
+  await picture(rafi, 'apart')
+  await rafi.evaluate(() => documentPictureInPicture.window.document.querySelector('.apart-back').click())
+  await plays(rafi, 'Live')
+  await press(rafi, 'Turn camera on')
+  await rafi.getByRole('dialog').getByRole('button', { name: 'Turn camera on' }).click()
+  await plays(till, 'Camera')
+  await press(till, 'Mehr: Kamera von Rafi')
+  await press(till, 'Eigenes Fenster')
+  await plays(till, '', 'video')
+  assert.equal(await till.evaluate(() => document.pictureInPictureElement.srcObject.getAudioTracks().length), 0)
+  await till.evaluate(() => document.exitPictureInPicture())
+  await till.waitForFunction(() => !document.querySelector('.apart-room'))
+  await press(rafi, 'Turn camera off')
   await press(till, 'Live beenden')
   await rafi.locator('[data-stream$=Live]').waitFor({ state: 'detached' })
   // The server starts anew while both talk. Nobody presses anything.
@@ -356,7 +375,7 @@ await step('MSG-142 an answer, a reaction and a pin arrive, and messages of a bl
   await write(rafi, 'Me')
   const answer = till.getByRole('article').filter({ hasText: 'Me' }).last()
   await answer.hover()
-  await answer.getByRole('button', { name: /reagieren$/ }).first().click()
+  await answer.getByRole('button', { name: /^Reaktion: / }).first().click()
   await rafi.getByRole('button', { name: /1 reaction$/ }).click()
   await till.getByRole('button', { name: /2 Reaktionen$/ }).waitFor()
   await answer.getByText('Me', { exact: true }).click({ button: 'right' })

@@ -119,6 +119,9 @@ pub struct Client {
     told: Vec<app.base.Input> = []
     /// The client wants the whole screen, and how far that is.
     whole: bool = false
+    /// The windows of pictures, and how many there were.
+    pub aparts: Vec<host.desk.Apart> = []
+    aparted: u32 = 0
     /// The screen has to stay on.
     light: bool = false
     fill: Fill = .No
@@ -164,6 +167,8 @@ pub fn Client.on(mut c: Client, move m: host.desk.Msg, now: i64, mut cmds: ui.Cm
             c.alarms.retain { a => a.tag != tag }
             if tag == FACES { c.show_faceless(now) } else if host.desk.own_timer(tag) { c.desk.on(mut c.app, now, .Timer { tag: tag.clone() }) } else { c.app.input(now, .Timer { tag: tag.clone() }) }
         }
+        .Apart { win, what: .Shut } => c.shut(win, false, now)
+        .Apart { win, what } => { for a in mut c.aparts { if a.win == win { a.on(what) } } }
         .Bell => {}
         _ => c.desk.on(mut c.app, now, move m)
     }
@@ -470,6 +475,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Player { order } => c.play(move order)
         .Recorder { order } => c.sound.push(.Recorder(move order))
         .Whole { on } => c.whole = on
+        .Apart { windows } => c.arrange(windows)
         .Light { on } => c.light = on
         .Depart { href } => c.tasks.push(.Browse { href: move href })
         // Nothing shares to a window.

@@ -4,6 +4,7 @@ Package {
     name: "tools.ride"
     deps: [
         Dep { name: "view" }
+        Dep { name: "lang", caps: [.Clock] }
         Dep { name: "app.base", caps: [.Clock] }
         Dep { name: "app.play", caps: [.Clock] }
         Dep { name: "host.desk", caps: [.Clock], allow_ffi: true }

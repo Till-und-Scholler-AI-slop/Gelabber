@@ -1,0 +1,89 @@
+/// Pictures of a call in windows of their own, which stay over other programs.
+namespace app.calls
+
+/// One of them. Seats change when somebody comes back, so it belongs to a person.
+@derive(Eq, Show)
+struct Apart { user: model.Id<model.User>, source: media.wire.Source, shot: app.base.Shot, lost_ms: Option<i64> = .None }
+
+const APART: str = "call-apart"
+/// A picture that comes back within this time did not end.
+const APART_LOST_MS: i64 = 1_000
+
+fn Apart.key(a: Apart) -> str { "${a.user.n} ${if a.source is .Live { "Live" } else { "Camera" }}" }
+
+fn may_apart(c: app.base.Core, x: app.base.Shot) -> bool { c.apart > 0 && x.seat != 0 && plays(c, x) }
+
+fn is_apart(s: Stage, x: app.base.Shot) -> bool { s.apart.any { a => a.shot == x } }
+
+/// The oldest window gives its place to a new one where the host has no more.
+fn take_out(mut s: State, x: app.base.Shot, c: app.base.Core) {
+    if !may_apart(c, x) || is_apart(s.stage, x) { return }
+    while s.stage.apart.len() >= c.apart.to_u64() { let _ = try s.stage.apart.remove(0) }
+    s.stage.apart.push(Apart { user: owner(c, x), source: x.source, shot: x })
+}
+
+fn bring_in(mut s: State, x: app.base.Shot) { s.stage.apart.retain { a => a.shot != x } }
+
+/// Closes the windows whose pictures are gone. While our own connection is away nothing is gone.
+fn follow_apart(mut s: State, mut c: app.base.Core) {
+    let reaches = c.calls.here is .Some(h) && h.reach is .In
+    let all = shots(s.stage, c)
+    let kept: Vec<Apart> = []
+    for a in s.stage.apart {
+        let now: Option<app.base.Shot> = .None
+        for x in all { if x.seat != 0 && x.source == a.source && owner(c, x) == a.user { now = .Some(x) } }
+        if now is .Some(x) {
+            // It is there and not watched any more.
+            if plays(c, x) { kept.push(Apart { shot: x, lost_ms: .None, ..a.clone() }) }
+            continue
+        }
+        if a.source is .Camera && c.hides(a.user) { continue }
+        if !reaches {
+            kept.push(Apart { lost_ms: .None, ..a.clone() })
+            continue
+        }
+        let since = a.lost_ms ?? c.now_ms
+        if c.now_ms - since >= APART_LOST_MS { continue }
+        if a.lost_ms is .None { c.fx.push(.After { tag: APART, ms: APART_LOST_MS }) }
+        kept.push(Apart { lost_ms: .Some(since), ..a.clone() })
+    }
+    s.stage.apart = move kept
+    tell_apart(mut s, mut c)
+}
+
+/// Tells the host which windows there should be, whenever that changes.
+fn tell_apart(mut s: State, mut c: app.base.Core) {
+    let now: Vec<app.base.ApartWindow> = []
+    for a in s.stage.apart {
+        let name = c.person(a.user)
+        let label = if a.source is .Live { "$name – Live" } else { name }
+        now.push(app.base.ApartWindow { key: a.key(), shot: a.shot.name(), title: "$label – Gelabber", name: label, back: c.t(lang.watching.BACK_IN) })
+    }
+    if now == s.apart_told { return }
+    s.apart_told = now.clone()
+    c.fx.push(.Apart { windows: move now })
+}
+
+/// Somebody closed a window, or it did not open.
+fn lost_apart(mut s: State, key: str, failed: bool, mut c: app.base.Core) {
+    s.stage.apart.retain { a => a.key() != key }
+    s.apart_told.retain { w => w.key != key }
+    if failed { c.fault(c.t(lang.watching.NO_WINDOW)) }
+}
+
+/// The button in the menu of a picture.
+fn apart_button(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    if !may_apart(c, x) { return }
+    let out = is_apart(s.stage, x)
+    // The menu would lie over the stage that the person wants to see again.
+    let does: Vec<view.On> = [b.on(.Press, Msg.Scene(.See(if out { .BackIn(x) } else { .Apart(x) }))), b.shuts(.Press)]
+    kit.button_on(mut b, kit.Button { label: c.t(if out { lang.watching.BACK_IN } else { lang.watching.OWN_WINDOW }), icon: "window", small: true, wide: true }, does)
+}
+
+/// What stands on the stage instead of a picture that has a window.
+fn draw_out(c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.Build<Msg>) {
+    b.el(.Col, "shot-closed") { mut b =>
+        if !small { b.words(.Para, "shot-says", c.t(lang.watching.IN_WINDOW)) }
+        kit.button(mut b, kit.Button { label: "${c.t(lang.watching.BACK_IN)}: ${title_of(c, x)}", word: c.t(lang.watching.BACK_IN), small: true }, Msg.Scene(.See(.BackIn(x))))
+    }
+}

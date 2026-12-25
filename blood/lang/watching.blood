@@ -36,6 +36,11 @@ pub const BRING_BACK: lang.Text = lang.Text { de: "Bild einblenden", en: "Show t
 pub const ELSEWHERE: lang.Text = lang.Text { de: "Live auf anderen Seiten zeigen", en: "Show a Live on other pages" }
 pub const ELSEWHERE_HINT: lang.Text = lang.Text { de: "Das Live, dem du zuschaust, bleibt klein in einer Ecke zu sehen.", en: "The Live you watch stays in sight, small in a corner." }
 
+pub const OWN_WINDOW: lang.Text = lang.Text { de: "Eigenes Fenster", en: "Own window" }
+pub const BACK_IN: lang.Text = lang.Text { de: "Zurückholen", en: "Bring back" }
+pub const IN_WINDOW: lang.Text = lang.Text { de: "In eigenem Fenster", en: "In its own window" }
+pub const NO_WINDOW: lang.Text = lang.Text { de: "Das Videofenster konnte nicht geöffnet werden.", en: "The video window couldn’t be opened." }
+
 pub const NO_ENCODER: lang.Text = lang.Text { de: "Die Videokodierung deiner Hardware ist ausgefallen", en: "Your hardware’s video encoder failed" }
 pub const OWN_DEVICE: lang.Text = lang.Text { de: "Dein Gerät kommt nicht mit", en: "Your device can’t keep up" }
 pub const OWN_LINE: lang.Text = lang.Text { de: "Deine Leitung bremst das Live", en: "Your connection slows the Live down" }

@@ -8,8 +8,8 @@ struct Ctx {
     e: Env = Env {}
     x: f32 = 0.0
     y: f32 = 0.0
-    /// How wide the node around it is.
-    w: f32 = 0.0
+    /// How wide the `gauge` around it is.
+    room: f32 = 1_000_000.0
     /// The control around it is under the pointer.
     hot: bool = false
     /// The message around it is under the pointer, or the arrow keys stand on it.
@@ -146,14 +146,14 @@ fn name_bit(n: view.Node) -> u32 {
     0
 }
 
-fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, w: r.w, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
+fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, room: if s.gauge { r.w } else { c.room }, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
 
 /// Whether the node is out of sight for now: its row is not under the pointer, or the list is at its end.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
     if n.kind.is_layer() { return true }
     if n.look == "to-newest" { return !d.left }
     if n.edge().is_some() { return !d.calling.contains(n.id) }
-    if c.w < s.roomy.to_f32() { return true }
+    if c.room < s.roomy.to_f32() { return true }
     if s.rests && d.rests && !opened(n) && !(d.rest != 0 && n.at(d.rest).is_some()) && !(d.tip != 0 && n.at(d.tip).is_some()) { return true }
     if !s.reveal { return false }
     if d.flow.coarse { return true }
