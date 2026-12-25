@@ -102,9 +102,12 @@ fn listen(mut t: Town, i: u64, now: i64) needs { std.sys.Clock, std.sys.Fs, sql.
                     .Some(.Talk(.Open { .. })) => refusal is .Denied(.NotTaken)
                     // The name of somebody who is nowhere near any more stays on what they wrote.
                     .Some(.Profile(.Card { .. })) => refusal is .Missing
+                    // An old link leads to a page that says so, and an invitation does not tell of a pause.
+                    .Some(.Invite(.Look { .. }) | .Template(.Look { .. })) => refusal is .Missing
+                    .Some(.Invite(.Take { .. }) | .Find(.Join { .. })) => refusal is .Denied(.JoinsPaused)
                     _ => false
                 }
-                if !vague { t.devices[i].refused.push(refusal.clone()) }
+                if !vague { t.devices[i].refused.push(No { why: refusal.clone(), to: of.clone() }) }
                 if refusal is .Broken { note_broken(mut t, "a command of ${who(t, i)}: $of") }
             }
             .Heard(.Yes { id, reply }) => {

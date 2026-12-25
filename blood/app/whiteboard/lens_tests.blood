@@ -1,0 +1,6 @@
+namespace app.whiteboard
+
+test "a drawing lies where its points are, also far below the corner or far to its right" {
+    assert box_of(.Stroke { colour: .Text, size: .Thin, points: [10, 500, 30, 480, 20, 520] }) == Box { x0: 10, y0: 480, x1: 30, y1: 520 }
+    assert box_of(.Rectangle { colour: .Text, size: .Thin, x: 700, y: 20, w: 40, h: 5 }) == Box { x0: 700, y0: 20, x1: 740, y1: 25 }
+}

@@ -154,6 +154,17 @@ pub fn reads(w: World, who: model.Id<model.User>, room: model.Id<model.Room>, ma
     from is .Ok(ms) && made_ms >= ms
 }
 
+/// The message as this person may know it: the line about the end of a poll that they may not read says neither
+/// what was asked nor what won.
+pub fn as_read_by(w: World, who: model.Id<model.User>, m: model.Message) -> model.Message {
+    if m.line is .Some(.PollEnded { poll, .. }) && !reads(w, who, m.room, poll.made_ms()) { without_poll(m) } else { m.clone() }
+}
+
+/// The line about the end of a poll, for those who may not read the poll.
+pub fn without_poll(m: model.Message) -> model.Message {
+    match m.line { .Some(.PollEnded { poll, .. }) => model.Message { line: .Some(.PollEnded { poll, question: "" }), ..m.clone() }, _ => m.clone() }
+}
+
 /// Whether `who` may see all of the card of `whom`, and not only name and picture.
 pub fn sees_card(w: World, who: model.Id<model.User>, whom: model.Id<model.User>) -> bool {
     w.are_near(who, whom) && rights.sees_whole_card(w.bond(who, whom), w.doors(whom))

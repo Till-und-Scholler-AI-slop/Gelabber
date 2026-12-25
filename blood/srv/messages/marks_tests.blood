@@ -315,6 +315,10 @@ test "MSG-119 MSG-120 pins stand newest first, at most fifty, and are new until 
         assert (try ask(mut s, rafi, .Pin { id: ids[0] })) == .Err(.Denied(.Lacks(.PinMessages)))
         for n in 0..50 { let _ = ask(mut s, till, .Pin { id: ids[n] })? }
         assert (try ask(mut s, till, .Pin { id: ids[50] })) == .Err(.Denied(.TooMany))
+        // Pinned a second time it stays in its place, and nobody hears of it.
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Pin { id: ids[0] })?
+        assert s.heard(rafi)?.is_empty()
         assert ask(mut s, rafi, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && new_pin
         // Whoever pinned it knows it.
         assert ask(mut s, till, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && !new_pin
@@ -543,5 +547,19 @@ test "MSG-132 ACC-205 ACC-206 APP-152 APP-153 APP-154 what somebody wants to see
         assert s.heard(rafi)?.any({ e => e is .Message(.Likes(t)) && t == new })
         let _ = ask(mut s, rafi, .Like(model.Message.Taste { cards: false }))?
         assert taste(rafi.user)? == model.Message.Taste { cards: false } && taste(s.till.user)? == model.Message.Taste {}
+    }
+}
+
+test "@everyone in a group calls nobody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Group, name: "Trio", server: .None })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user, added_ms: 1 })? }
+        }?
+        assert ask(mut s, till, .Send { key: "g1", room, text: "@everyone look" })? is .Yes(.Message(.Sent { message, .. })) && message.calls is .None
+        assert ask(mut s, till, .Send { key: "g2", room, text: "<@${rafi.user.n}> look" })? is .Yes(.Message(.Sent { message, .. })) && message.calls is .Some(c) && c.people == [rafi.user]
     }
 }

@@ -22,7 +22,10 @@ pub fn draw_seen(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let seen: view Seen = s.finding.seen
     if seen.wrong is .Some(no) {
         let gone = no is .Missing
-        b.el(.Col, "state") { mut b => kit.message(mut b, "compass", if gone { c.t(lang.tags.GONE) } else { c.why(no) }, if gone { c.t(lang.tags.GONE_TEXT) } else { "" }) }
+        b.el(.Col, "state") { mut b =>
+            kit.message(mut b, "compass", if gone { c.t(lang.tags.GONE) } else { c.why(no) }, if gone { c.t(lang.tags.GONE_TEXT) } else { "" })
+            if !gone { kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry" }, Msg.Find(.LookAgain)) }
+        }
         return
     }
     let .Some(x) = seen.found.clone() else { return kit.skeleton(mut b, 4, true) }

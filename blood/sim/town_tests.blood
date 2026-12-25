@@ -37,6 +37,11 @@ test "a failure is cut down to the deeds that cause it" {
     assert asked < 100
 }
 
+test "what time a poll has left is no difference between two devices, and all else is" {
+    for left in ["Noch 1 Stunde", "Noch 59 Minuten", "Noch 7 Tage", "Endet gleich", "11 minutes left"] { assert without_poll_time("Tea or coffee?No votes · ${left}End") == "Tea or coffee?No votesEnd" }
+    assert without_poll_time("Tea · Noch 2 Kannen") == "Tea · Noch 2 Kannen"
+}
+
 test "a mark is found in any text it was put into" {
     for kind in 0..24 {
         let text = long_text(kind, mark(12), "till")

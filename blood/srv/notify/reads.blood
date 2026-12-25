@@ -63,7 +63,7 @@ priv fn newest(user: model.Id<model.User>, room: model.Id<model.Room>) -> i64 ne
     while true {
         let rows = sql"SELECT id, author, alone FROM messages WHERE room = $room AND pos < $below ORDER BY pos DESC LIMIT $most".query_as<Late>()?
         for m in rows { if !m.alone || m.author == user.n { return m.id } }
-        if rows.len().to_i64() < most { return 0 }
+        if rows.len().to_i64() < most { break }
         below = rows[rows.len() - 1].id
         most = LOOK_MOST
     }

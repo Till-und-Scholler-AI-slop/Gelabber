@@ -39,6 +39,8 @@ test "a list of a hundred people for a room allocates nothing" {
     let r = busy_room()
     let out: Vec<u64> = Vec.with_capacity<u64>(100)
     count_without_heap(members, r, mut out)
+    // The same list serves for the next room.
+    count_without_heap(members, r, mut out)
     let slow: Vec<u64> = []
     for i in 0..100 { if (i % 40) >= 20 || i % 2 == 1 { slow.push(i) } }
     assert out == slow

@@ -11,6 +11,8 @@ pub struct Work {
     reply: str = ""
     wrong: Option<model.Refusal> = .None
     busy: bool = false
+    /// The entry that this person is deleting. The news of it comes before the page is left.
+    going: Option<model.Id<model.Feedback>> = .None
 }
 
 fn Work.leave(mut w: Work) {
@@ -52,6 +54,7 @@ fn worked(mut w: Work, cmd: model.Feedback.Work, reply: model.Reply, mut c: app.
         }
         .Delete { .. } => {
             w.leave()
+            w.going = .None
             c.say(lang.operator.DELETED)
             c.back_to(.Settings { of: .Operator, section: "feedback" })
         }

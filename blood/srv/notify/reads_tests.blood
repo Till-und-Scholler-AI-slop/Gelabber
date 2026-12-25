@@ -52,6 +52,17 @@ test "counting stops at 100, and a mention behind that still counts" {
     }
 }
 
+test "a message that only its author sees is not counted, and the last one before a hundred is counted once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let first = post(mut s, till, "x", .None)?
+        for _ in 0..99 { let _ = post(mut s, till, "x", .None)? }
+        let _ = sql"UPDATE messages SET alone = 1 WHERE id = $first".exec()?
+        assert counts(s, rafi)? == (99, 0)
+    }
+}
+
 test "MSG-195 with @everyone ignored on a server only a name and a role still count" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

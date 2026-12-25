@@ -385,7 +385,7 @@ priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, wh
         }
         command = mended(t, e, d, mut k, command)
         if name == "Account.PasskeyAdd" && new_key(mut t, mut e, d, mut k)? is .Some(x) { command = x }
-        let stays = sql"SELECT away FROM accounts WHERE user = ${k.me}".scalar<str>()?.is_empty()
+        let stays = leaves && !is_away(k.me)?
         match say_alone(mut t, mut e, d, command)? {
             .Some(.Ok(reply)) => {
                 if reply is .Account(.Go { address, wait }) { visit_provider(mut t, mut e, d, address, wait)? }
@@ -394,7 +394,7 @@ priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, wh
             .Some(.Err(no)) => last = "$no"
             .None => {
                 // The connection ends with the account's sign-ins, often before the answer has come.
-                if leaves && stays && !sql"SELECT away FROM accounts WHERE user = ${k.me}".scalar<str>()?.is_empty() {
+                if stays && is_away(k.me)? {
                     count(mut t.report.seen, "gets $name")
                     return (true, "$owner sends $command")
                 }
@@ -407,6 +407,9 @@ priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, wh
     }
     (false, "$name in vain: ${std.text.join(vain, "; ")}")
 }
+
+/// Whether the account rests or is about to be deleted.
+priv fn is_away(user: i64) -> bool needs { sql.Db } fails { sql.Error } { sql"SELECT away FROM accounts WHERE user = $user".scalar_opt<str>()? is .Some(x) && !x.is_empty() }
 
 /// A new passkey, as the hardware of this person would make it.
 priv fn new_key(mut t: Town, mut e: edge.Edge, i: u64, mut k: Desk) -> Option<model.Command> needs { Works, Fate } fails { std.sys.IoError } {

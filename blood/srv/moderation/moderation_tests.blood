@@ -290,6 +290,8 @@ test "SRV-173 SRV-174 SRV-175 a pause closes every way in until its end or until
         assert guard(mut s, rafi, .Resume { server })? == .Done && turned_away(s, eva) == .None
         let entries = s.log(.Some(.Server))?
         assert entries[0].action == .JoinsResumed && entries[1].action == .JoinsPaused && entries.len() == 3
+        // The log names the end of a pause, and none where it has none.
+        assert entries[1].changes.is_empty() && entries[2].changes.any({ c => c.what == .PausedUntil && c.new is .At { .. } })
     }
 }
 

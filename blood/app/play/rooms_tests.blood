@@ -117,6 +117,11 @@ test "SRV-056 channels move by dragging, by keyboard and by menu, into other cat
     p.press("Nach oben")
     now = list(p)
     assert now[now.len() - 4..now.len()] == ["garten", "pläne", "Werkstatt", "[Archiv]"]
+    // One step down from the first of three is the middle and not the end.
+    p.at(p.control("garten"), .Nudge, "1")
+    now = list(p)
+    assert now[now.len() - 4..now.len()] == ["pläne", "garten", "Werkstatt", "[Archiv]"]
+    p.at(p.control("garten"), .Nudge, "-1")
     p.menu_on("pläne")
     p.press("Verschieben nach …")
     p.press("Archiv")
@@ -500,4 +505,10 @@ test "SRV-062 a new channel can be for some roles only, and a copy is not asked"
     p.type_into("Name des Kanals", "Intern")
     p.press("Erstellen")
     assert p.app.s.core.rooms.any({ x => x.name == "intern" && x.seen_by is .Some(a) && a.roles == [r.moderation].to_vec() })
+}
+
+test "a server without categories says nothing below its channels" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.has("pläne") && !p.says("Alle Kanäle sind stummgeschaltet und ausgeblendet.")
 }

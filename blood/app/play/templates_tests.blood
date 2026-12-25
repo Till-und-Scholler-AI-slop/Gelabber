@@ -25,6 +25,15 @@ test "SRV-139 SRV-140 SRV-141 the owner makes, syncs and deletes the template li
     assert !q.has("Vorlagenlink erstellen") && !q.has("Servervorlage")
 }
 
+test "the limited channels that a template names stand as in the list, in whatever order they came to be known" {
+    let s = sample()
+    let path = "/s/${s.sofa.n}/settings/template"
+    for r in mut s.fake.rooms { if r.id == s.plans || r.id == s.photos || r.id == s.lounge { r.seen_by = .Some(model.Admits { people: [s.mira] }) } }
+    s.fake.rooms.sort_by({ a, b => b.id.n.cmp(a.id.n) })
+    let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+    assert p.says("beschränkten Kanäle: pläne, fotos-vom-letzten-ausflug-ans-meer, Wohnzimmer.")
+}
+
 test "SRV-142 SRV-002 a template link shows channels and roles and makes a server from them, also from the dialog for a new one" {
     let s = sample()
     let sofa = s.sofa

@@ -168,6 +168,8 @@ test "the token of a bot is for who can do and see all that it can" {
     assert told(try manager.check_token(strong, [], NOW)) == "NotHeld(ModerateMembers)"
     let above = a_server().member(MemberFacts { bot: true, ..a_facts(9, [11]) })
     assert told(try manager.check_token(above, [], NOW)) == "Rank"
+    let out = a_server().member(MemberFacts { timeout_until_ms: NOW + 1, ..a_facts(2, [11]) })
+    assert told(try out.check_token(bot, [text()], NOW)) == "TimedOut { until_ms: 1000001 }"
 }
 
 test "a bot is changed by whoever manages the server and stands above it" {
@@ -347,6 +349,8 @@ test "a server that the operator closed is left or deleted, nothing else" {
     assert may(owner, .Manage) == "ServerClosed" && may(owner, .Delete) == "yes" && may(m, .Leave) == "yes"
     assert does(owner, m, .Remove) == "ServerClosed"
     assert told(try s.check_roles(owner, .Delete { at: 0 }, NOW)) == "ServerClosed"
+    assert told(try owner.check_outsider(.Ban, NOW)) == "ServerClosed"
+    assert told(try s.check_pick(s.member(a_facts(3, [])), 4, NOW)) == "ServerClosed"
 }
 
 // ---- voice
@@ -417,6 +421,7 @@ test "moderating needs the right, a higher rank and somebody else" {
     assert does(mod, bot, .Remove) == "Bot" && does(mod, bot, .Ban) == "Bot" && does(mod, bot, .Mute) == "yes"
     assert told(try mod.check_outsider(.Ban, NOW)) == "yes"
     assert told(try mod.check_outsider(.Remove, NOW)) == "missing"
+    assert told(try a_member(2, []).check_outsider(.Ban, NOW)) == "Lacks(ModerateMembers)"
 }
 
 test "clearing out inactive members spares bots, equals, the owner and, unless asked, roles" {

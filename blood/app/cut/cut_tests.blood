@@ -1,0 +1,9 @@
+namespace app.cut
+
+test "a moving picture is taken as it is when it is square, small and no PNG" {
+    let f = model.File { id: model.Id<model.File> { n: 1 }, name: "tanz.gif", mime: "image/gif", size: model.MOVING_MOST, width: model.MOVING_SIDE_MOST, height: model.MOVING_SIDE_MOST, moves: true }
+    assert fits_moving(f)
+    assert !fits_moving(model.File { mime: "image/png", ..f.clone() }) && !fits_moving(model.File { moves: false, ..f.clone() })
+    assert !fits_moving(model.File { height: f.height - 1, ..f.clone() }) && !fits_moving(model.File { size: f.size + 1, ..f.clone() })
+    assert !fits_moving(model.File { width: f.width + 1, height: f.height + 1, ..f.clone() })
+}

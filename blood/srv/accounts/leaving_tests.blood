@@ -96,3 +96,14 @@ test "ACC-122 operators and shut accounts are never deleted as unused, and at mo
 }
 
 priv fn accounts_left() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM accounts".scalar<i64>()? }
+
+test "whoever is first told by mail has thirty days from then on, also when the end was planned before mails went out" {
+    let now: i64 = 1_800_000_000_000
+    let period = 365 * model.DAY_MS
+    let p = Plan { user: model.Id<model.User> { n: 1 }, used_ms: now - period, unused_gone_ms: now + model.DAY_MS, warned: 0 }
+    assert planned(p, period, false, false, now) == p
+    let told = planned(p, period, true, false, now)
+    assert told == Plan { unused_gone_ms: now + NOTICE_MS, warned: 1, ..p.clone() }
+    assert planned(told, period, true, false, now + model.DAY_MS) == told
+    assert planned(told, period, true, false, now + NOTICE_MS - REMINDER_MS) == Plan { warned: 2, ..told.clone() }
+}

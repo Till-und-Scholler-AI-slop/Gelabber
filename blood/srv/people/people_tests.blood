@@ -51,6 +51,10 @@ test "ACC-177 ACC-179 ACC-190 a friend request by username reaches somebody with
         assert ask_for(mut s, till, .Ask(.Name(" @EVA ")))? == .Yes(.People(.Asked { user: eva.user, friends: false }))
         assert news(mut s, eva)?.any({ e => e is .Asked { ask, loud: true, .. } && ask.user == till.user && !ask.mine })
         assert news(mut s, till)?.any({ e => e is .Asked { ask, loud: false, .. } && ask.user == eva.user && ask.mine })
+        // The same after loading anew, each with the card of the other.
+        let (mine, theirs) = (start(s.world, till)?, start(s.world, eva)?)
+        assert mine.asks.len() == 1 && mine.asks[0].user == eva.user && mine.asks[0].mine && mine.people.any({ p => p.id == eva.user })
+        assert theirs.asks.len() == 1 && theirs.asks[0].user == till.user && !theirs.asks[0].mine && theirs.people.any({ p => p.id == till.user })
         done(mut s, eva, .Answer { user: till.user, yes: true })?
         assert is_friend(s, till, eva)?
         assert start(s.world, eva)?.asks.is_empty()

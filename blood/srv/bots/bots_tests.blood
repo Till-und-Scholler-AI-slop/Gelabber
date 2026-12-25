@@ -219,6 +219,11 @@ test "SRV-223 MSG-223 a bot sends a message and an answer, and the same nonce ne
         assert got.status == 201 && got.has("\"channel_id\":\"${room.n}\"") && got.has("\"bot\":true") && got.has("\"nonce\":\"$nonce\"") && got.has("\"excerpt\":\"Weather?\"") && got.has("\"mentions\":[\"${rafi.user.n}\"]")
         assert s.heard(rafi)?.any({ e => e is .Message(.New { message, .. }) && message.author == b.user && message.calls is .Some(c) && c.people == [rafi.user] })
         assert id_in(send(mut s, b, .Post, path, body)) == id_in(got) && s.heard(rafi)?.is_empty()
+        // An answer calls whoever is answered, unless the program says no.
+        for (more, calls) in [("", true), (",\"reply_mention\":true", true), (",\"reply_mention\":false", false)] {
+            assert send(mut s, b, .Post, path, "{\"content\":\"Rain\",\"reply_to\":\"${asked.n}\"$more}").status == 201
+            assert s.heard(rafi)?.any({ e => e is .Message(.New { message, .. }) && (message.calls is .Some(c) && c.people == [rafi.user]) == calls })
+        }
         for (sent, status, word) in [("{\"content\":\"\"}", 422u16, "required"), ("{}", 422, "required"), ("{\"content\":\"${"x".repeat(2001)}\"}", 422, "too_long"), ("hello", 400, "bad_request"), ("{\"content\":\"a\",\"nonce\":\"1\"}", 422, "nonce"), ("{\"content\":\"a\",\"reply_to\":\"x\"}", 422, "reply_to")] {
             let no = send(mut s, b, .Post, path, sent)
             assert no.status == status && no.has(word)

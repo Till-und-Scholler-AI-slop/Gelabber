@@ -149,7 +149,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Answer => answer(mut s.work, mut c)
         .Mark(done) => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Finish { id: e.id, done })) } }
-        .Delete => { if s.work.entry is .Some(e) { ask(mut c, .Feedback(.Delete { id: e.id })) } }
+        .Delete => {
+            let .Some(e) = s.work.entry else { return }
+            s.work.going = .Some(e.id)
+            ask(mut c, .Feedback(.Delete { id: e.id }))
+        }
     }
 }
 
@@ -167,6 +171,7 @@ fn load(mut s: State, mut c: app.base.Core) {
                 return
             }
             let id = model.Id<model.Feedback> { n: entry }
+            if s.work.going == .Some(id) { return }
             if s.work.entry is .Some(e) && e.id != id { s.work.leave() }
             ask(mut c, .Feedback(.Open { id }))
         }
@@ -316,6 +321,10 @@ fn refused(mut s: State, cmd: model.Operator.Command, no: model.Refusal, mut c: 
         .Feedback(.Answer { .. }) => {
             s.work.busy = false
             s.work.wrong = .Some(no.clone())
+        }
+        .Feedback(.Delete { .. }) => {
+            s.work.going = .None
+            c.fault(lang.refused(no))
         }
         _ => c.fault(lang.refused(no))
     }

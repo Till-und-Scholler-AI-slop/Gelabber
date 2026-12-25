@@ -354,6 +354,8 @@ test "MSG-214 a read message is taken back on the other devices and a deleted on
         s.world.act<()>(.None) { mut w => w.tell(.Room(room), .Message(.Deleted { room, id: second })) }?
         assert out(mut s)?.is_empty()
         let (third, _) = post(mut s, till, "three", for_rafi(s))?
+        // The week ends for everybody, however many have a device.
+        follows(mut s, till, device("push.example.org/3"))?
         pass(604_801)
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         s.world.act<()>(.None) { mut w => w.tell(.Room(room), .Message(.Deleted { room, id: third })) }?
@@ -403,6 +405,13 @@ test "OPS-149 a device goes when its service says so, or after 30 days of failin
         s.world.act<()>(.None) { mut w => went(mut w, got[0], 410)? }?
         let (_, one) = post(mut s, till, "you", for_rafi(s))?
         assert one.len() == 1 && one[0].device == got[1].device
+        // A service that fails for a day or two takes no device away either.
+        pass(2 * 86_400)
+        s.world.act<()>(.None) { mut w => {
+            went(mut w, srv.live.Pushed { device: model.Id<srv.live.PushDevice> { n: 1 }, ..one[0].clone() }, 201)?
+            went(mut w, one[0], 500)?
+        } }?
+        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
         follows(mut s, till, device("push.example.org/3"))?
         pass(29 * 86_400)
         let _ = sql"UPDATE sign_ins SET seen_ms = ${srv.live.now_ms()} WHERE id = ${rafi.sign_in}".exec()?

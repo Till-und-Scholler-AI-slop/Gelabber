@@ -33,8 +33,8 @@ fn try_out(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { 
         t.devices[i].refused.clear()
         let _ = t.devices[i].act(srv.live.now_ms(), c.id, c.event, "")
         if !rest(mut t, mut e)? { return }
-        for r in t.devices[i].refused {
-            if r is .Forbidden | .Missing | .Denied(_) { t.report.bad.push("the screen of ${who(t, i)} offers ${c.name}, and the server refuses: $r") }
+        for no in t.devices[i].refused {
+            if no.why is .Forbidden | .Missing | .Denied(_) { t.report.bad.push("the screen of ${who(t, i)} offers ${c.name}, and the server refuses ${no.to}: ${no.why}") }
         }
     }
     t.devices[i].calm(srv.live.now_ms())
@@ -108,16 +108,16 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     read_pins(mut t, mut e, at)?
     for d in [i, at] { try_again(mut t, mut e, d)? }
     // Not every page says that it was asked for too often.
-    if t.devices[at].refused.any({ r => r is .TooOften { .. } }) {
+    if t.devices[at].refused.any({ no => no.why is .TooOften { .. } }) {
         pass(mut t, mut e, 60_000)?
         t.devices[at].restart(srv.live.now_ms())
         let _ = rest(mut t, mut e)?
     }
     meet_strangers(mut t, e, i, at)
     compare_core(mut t, i, at)
-    let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
-    if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
-    let leads = t.devices[at].path()
+    let (path, thinks) = (t.devices[i].page(), t.devices[i].app.s.core.address())
+    if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path: ${t.devices[i].app.screen.root.words()}") }
+    let leads = t.devices[at].page()
     if leads != path { t.report.bad.push("$me is at $path, and a new start at $from leads to $leads") }
     for d in [i, at] { t.devices[d].to_newest(srv.live.now_ms()) }
     if !rest(mut t, mut e)? { return }
@@ -201,7 +201,7 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
     let bad: Vec<str> = []
     let a = t.devices[i].app.s.core
     let b = t.devices[at].app.s.core
-    if !(b.session is .In) { bad.push("$me is signed in, and a new start is not") }
+    if !(b.session is .In) { bad.push("$me is signed in (${a.link.phase}), and a new start is not (${b.link.phase})") }
     if std.text.show(a.servers) != std.text.show(b.servers) { bad.push("$me has the servers ${a.servers} and would have ${b.servers}") }
     let (mine, fresh) = (sorted(a.rooms.clone(), { r => r.id.n }), sorted(b.rooms.clone(), { r => r.id.n }))
     if std.text.show(mine) != std.text.show(fresh) { bad.push("$me has the rooms $mine and would have $fresh") }
@@ -345,12 +345,29 @@ fn without_seconds(s: str) -> str {
     s.clone()
 }
 
+/// A device writes once a minute how long a poll still runs, and each one counts minutes of its own.
+fn without_poll_time(s: str) -> str {
+    if !s.contains(" · ") { return s.clone() }
+    let minute: i64 = 60_000
+    let units: [(i64, i64); 3] = [(minute, 59), (60 * minute, 23), (1440 * minute, 7)]
+    for l in [model.Language.German, .English] {
+        for (unit, most) in units {
+            for n in 1..=most {
+                let left = " · ${lang.later.runs(l, n * unit)}"
+                let at = s.find(left) catch { std.NotFound {} => continue }
+                return "${s[..at]}${s[at + left.len()..]}"
+            }
+        }
+    }
+    s.clone()
+}
+
 fn Page.read(mut p: Page, n: view.Node, feed: bool) {
     if n.kind is .Status | .Alert { p.notes.push(n.words()) }
     if n.kind is .Form | .Dialog | .Menu | .Status | .Alert { return }
     if n.kind is .Article {
         // One that waits or was refused is only on this device.
-        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(without_seconds(n.words())) }
+        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(without_poll_time(without_seconds(n.words()))) }
         return
     }
     if n.kind is .Run && !feed { p.frame.push(n.text.clone()) }

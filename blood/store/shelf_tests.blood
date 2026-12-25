@@ -4,6 +4,8 @@ test "a deleted upload leaves the backups together with the last one that knew i
     provide { std.sys.MemFs } {
         for d in ["/files", "/backup/files"] { std.sys.Fs.make_dir_all(d)? }
         assert last_backup_ms("/nowhere")? is .None && last_backup_ms("/backup")? is .None
+        // Before the first backup there is nothing to tidy up.
+        tidy_backups("/backup", "/files", 2)?
         for f in ["/files/1", "/files/2", "/backup/files/1", "/backup/files/2", "/backup/files/9.part", "/backup/gelabber-2026-12-01T000000.db.part"] { std.sys.write_text(f, "x")? }
         let day: i64 = 1_798_032_000_000
         for n in 0u64..5 {

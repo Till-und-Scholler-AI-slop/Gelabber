@@ -1,0 +1,7 @@
+namespace app.people
+
+test "the badge for the age of an account stands for one, two and five years" {
+    let u = model.User { id: model.Id<model.User> { n: 0 }, name: "Mira", username: "mira" }
+    let seen = [age(u, model.EPOCH_MS + n * 31_557_600_000) for n in [0i64, 1, 2, 3, 4, 5, 9]]
+    assert seen == [0, 1, 2, 2, 2, 5, 5]
+}

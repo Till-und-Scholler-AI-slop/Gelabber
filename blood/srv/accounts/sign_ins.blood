@@ -48,8 +48,18 @@ priv fn who_of(w: srv.live.World, token: str) -> Option<srv.live.Actor> needs { 
 /// Why the cookie stands for nobody any more.
 pub fn why_out(w: srv.live.World, cookie: str) -> model.Refusal needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let .Some(s) = find(cookie.split(".")[0])? else { return .SignedOut }
-    if s.ended == LEFT { return .SignedOut }
-    if s.over(w, srv.live.now_ms()) is .Some(why) { .Account(.Ended(why)) } else { .SignedOut }
+    s.why_out(w) ?? .SignedOut
+}
+
+/// Whether a sign-in is over since somebody was let in with it, and why.
+pub fn out_since(w: srv.live.World, id: model.Id<model.Account.SignIn>) -> Option<model.Refusal> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { return .Some(.SignedOut) }
+    s.why_out(w)
+}
+
+priv fn SignedIn.why_out(s: SignedIn, w: srv.live.World) -> Option<model.Refusal> needs { std.sys.Clock } {
+    if s.ended == LEFT { return .Some(.SignedOut) }
+    if s.over(w, srv.live.now_ms()) is .Some(why) { .Some(.Account(.Ended(why))) } else { .None }
 }
 
 /// The tokens of a cookie that still work, with their people. The first is the account in use, if any.

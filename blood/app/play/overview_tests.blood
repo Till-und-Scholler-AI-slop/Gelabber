@@ -135,6 +135,18 @@ test "SRV-030 the overview greets by the time of day and shows who talks where, 
     assert in_article(p, "Wohnzimmer", "Beitreten") == 0 && in_article(p, "Wohnzimmer", "Öffnen") != 0
 }
 
+test "the overview names the four channels with something new, and how many more there are" {
+    let s = sample()
+    let path = "/s/${s.sofa.n}/overview"
+    let rooms = [s.fake.add_room(s.sofa, .Text, "raum-$n") for n in 0..7]
+    let mira = s.mira
+    let p = Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
+    for room in rooms { let _ = p.fake.write(mira, room, "Neu") }
+    p.settle()
+    let known = p.app.s.core.unread.values_view().to_vec().filter({ u => u.count > 0 }).len()
+    assert known >= 7 && p.says(lang.overview.more_rooms(.German, known - 4))
+}
+
 priv fn articles(n: view.Node, mut out: Vec<view.Node>) {
     if n.kind == .Article { out.push(n.clone()) }
     for k in n.kids { articles(k, mut out) }

@@ -108,7 +108,7 @@ fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Bu
             return
         }
         let limited: Vec<str> = []
-        for r in c.rooms { if r.server == .Some(h.id) && r.seen_by.is_some() { limited.push(c.room_name(r)) } }
+        for kind in [model.RoomKind.Category, .Text, .Voice, .Forum] { for r in c.rooms_of(h.id, kind) { if r.seen_by.is_some() { limited.push(c.room_name(r)) } } }
         if !limited.is_empty() { b.words(.Para, "field-hint", lang.templates.reveals(c.language, std.text.join(limited, ", "))) }
         let busy: u32 = if s.templates.busy { view.BUSY } else { 0 }
         let .Some(t) = own else {

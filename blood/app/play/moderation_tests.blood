@@ -324,3 +324,16 @@ test "VOX-189 SRV-196 SRV-197 SRV-198 every entry of the log is a sentence, and 
         for x in lines { assert p.says(x) }
     }
 }
+
+test "the log of another server takes the place of the one that was open" {
+    let s = sample()
+    let sofa = s.sofa
+    let choir = s.fake.add_server("Chor", [s.rafi, s.mira])
+    for (server, name) in [(sofa, "Sofaecke"), (choir, "Probenraum")] {
+        s.fake.audit.push((server, model.Audit { id: model.Id<model.Audit> { n: s.fake.id() }, by: s.rafi, action: .VoiceMoved, user: .Some(s.mira), name: name.clone(), changes: [] }))
+    }
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/settings/audit", ..begin_wide() })
+    assert p.says("„Sofaecke“") && !p.says("„Probenraum“")
+    p.tell(.Went { path: "/s/${choir.n}/settings/audit" })
+    assert p.says("„Probenraum“") && !p.says("„Sofaecke“")
+}
