@@ -216,6 +216,7 @@ fn refused(mut s: State, cmd: model.Server.Command, no: model.Refusal) {
         .Change { changes, .. } => {
             let out = if changes.is_empty() { "" } else { key_of(changes[0]) }
             for x in changes { if field == .Some(.Name) && x is .Name(_) { out = key_of(x) } else if field == .Some(.Text) && !(x is .Name(_)) { out = key_of(x) } }
+            if field == .Some(.Tag) { out = "server.tag" } else if field == .Some(.Icon) { out = "server.tag-icon" }
             out
         }
         .ChangeRoom { changes, .. } => {
@@ -255,7 +256,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
                 out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "chart", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
             }
             if c.can(server, .Invite) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: if c.can(server, .Manage) { [lang.joining.REVOKE_ALL] } else { [] } }) }
-            if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320 }) }
+            if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320, count: waiting(c, server).len().to_i64() }) }
             if c.can(server, .ManageAsOwner) {
                 out.push(app.base.Section { key: "approval", title: lang.community.APPROVAL, icon: "people", group: lang.community.GROUP_JOINING, rank: 310, holds: [lang.community.ASKS, lang.community.QUESTION, lang.community.MUST_ANSWER] })
                 if c.directory { out.push(app.base.Section { key: "directory", title: lang.joining.LISTING, icon: "compass", group: lang.community.GROUP_JOINING, rank: 330, holds: [lang.joining.LISTED, lang.joining.DOOR, lang.joining.TAG] }) }

@@ -139,6 +139,8 @@ test "OPS-144 OPS-232 OPS-233 the key that `push-key` makes turns pushes on, and
     assert wrong is .Err(Wrong { name, .. }) && name == "GELABBER_PUSH_KEY"
     let other = from([key.clone(), "GELABBER_PUSH_CONTACT=https://example.org", "GELABBER_PUSH_HOSTS=Push.Example.org, , other.example"])?
     assert other.live.push is .Some(p) && p.hosts == ["push.example.org", "other.example"]
+    // An address would never match the host of a subscription, and nobody would hear why.
+    assert blamed("GELABBER_PUSH_HOSTS=https://push.example.org") == "GELABBER_PUSH_HOSTS"
 }
 
 test "the memory of the machine is read from the lines of the kernel" {

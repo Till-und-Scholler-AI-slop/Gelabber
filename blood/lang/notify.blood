@@ -66,7 +66,7 @@ pub fn reminder(l: model.Language, author: str) -> str { match l { .German => "E
 pub const REMINDER: lang.Text = lang.Text { de: "Erinnerung an eine gespeicherte Nachricht", en: "Reminder of a saved message" }
 
 pub const TITLE: lang.Text = lang.Text { de: "Benachrichtigungen", en: "Notifications" }
-pub const MORE: lang.Text = lang.Text { de: "Benachrichtigungen…", en: "Notifications…" }
+pub const MORE: lang.Text = lang.Text { de: "Benachrichtigungen …", en: "Notifications…" }
 pub const MUTE: lang.Text = lang.Text { de: "Stummschalten", en: "Mute" }
 pub const UNMUTE: lang.Text = lang.Text { de: "Stummschaltung aufheben", en: "Unmute" }
 pub const MUTED: lang.Text = lang.Text { de: "Stumm, bis du es aufhebst", en: "Muted until you turn it on again" }
@@ -177,7 +177,7 @@ pub fn new_reaction(l: model.Language, name: str) -> str { match l { .German => 
 
 pub const OFFER: lang.Text = lang.Text { de: "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.", en: "Should Gelabber tell you when the tab is in the background? Your browser will ask for permission." }
 pub const OFFER_ALLOWED: lang.Text = lang.Text { de: "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?", en: "Should Gelabber tell you when the tab is in the background?" }
-pub const OFFER_WAITS: lang.Text = lang.Text { de: "Warte auf den Browser…", en: "Waiting for the browser…" }
+pub const OFFER_WAITS: lang.Text = lang.Text { de: "Warte auf den Browser …", en: "Waiting for the browser…" }
 pub const OFFER_ON: lang.Text = lang.Text { de: "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.", en: "Notifications are on. You can change this under Settings → Notifications." }
 pub const OFFER_BLOCKED: lang.Text = lang.Text { de: "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.", en: "Your browser blocks notifications. Settings → Notifications says how to allow them." }
 pub const TURN_ON: lang.Text = lang.Text { de: "Einschalten", en: "Turn on" }

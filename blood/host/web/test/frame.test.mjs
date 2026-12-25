@@ -130,4 +130,22 @@ everywhere(it => {
     await control(page, 'Nachricht an #pläne').waitFor()
     assert.equal(await control(page, 'Wohin?').count(), 0)
   })
+
+  it('what is said for a moment stands above the field to write in, also during a call', {}, async page => {
+    await enter(page)
+    const field = control(page, 'Nachricht an #allgemein'), rooms = page.getByRole('navigation', { name: 'Kanäle' })
+    const said = async () => {
+      await rooms.getByRole('button', { name: 'allgemein', exact: true }).click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Link zum Kanal kopieren' }).click()
+      const toast = page.getByRole('status').filter({ hasText: 'Kopiert' })
+      const [low, high] = [await toast.boundingBox(), await field.boundingBox()]
+      assert.ok(low.y + low.height <= high.y, `the notice ends at ${low.y + low.height}, the field begins at ${high.y}`)
+    }
+    await said()
+    await rooms.getByRole('button', { name: /^Wohnzimmer/ }).first().click()
+    await button(page, 'Beitreten').click()
+    await rooms.getByRole('button', { name: 'allgemein', exact: true }).click()
+    await button(page, 'Verlassen').waitFor()
+    await said()
+  })
 })

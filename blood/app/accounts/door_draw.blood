@@ -128,7 +128,7 @@ fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     if way(c) is .App {
         let name = if s.guest is .Some(d) { lang.accounts.device(c.language, d.program, d.system) } else { lang.APP.clone() }
-        told(mut b, c.t(lang.accounts.GUEST_TITLE), lang.accounts.guest(c.language, name, model.Door.app_mark(c.mark)))
+        told(mut b, c.t(lang.accounts.GUEST_TITLE), if s.is_old() { "" } else { lang.accounts.guest(c.language, name, model.Door.app_mark(c.mark)) })
         if s.is_old() {
             note(s, c, mut b)
             return
@@ -200,9 +200,9 @@ fn conditions(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     if x.least_age > 0 { kit.check(mut b, kit.Check { label: lang.accounts.old_enough(c.language, x.least_age), on: s.adult, key: 16 }, DoorMsg.Adult) }
     let terms = x.pages.filter({ p => !(p is .Imprint) })
     if terms.is_empty() { return }
-    b.el(.Row, "enter-terms") { mut b =>
+    b.el(.Col, "enter-terms") { mut b =>
         b.words(.Para, "enter-note", c.t(lang.accounts.AGREE))
-        for p in terms { page_link(c, p, mut b) }
+        b.el(.Row, "enter-pages") { mut b => for p in terms { page_link(c, p, mut b) } }
     }
 }
 
@@ -255,7 +255,7 @@ fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, ki
 fn told(mut b: view.Build<DoorMsg>, title: str, text: str) {
     b.el(.Col, "enter-told") { mut b =>
         b.words(.Heading, "enter-name", title)
-        b.words(.Para, "dialog-text", text)
+        if !text.is_empty() { b.words(.Para, "dialog-text", text) }
     }
 }
 
@@ -299,8 +299,8 @@ fn blocked(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, reason: str, u
     let end = match until_ms { .Some(ms) => lang.accounts.blocked_until(c.language, c.moment(ms).full(c.language)), .None => c.t(lang.accounts.BLOCKED_FOREVER) }
     told(mut b, c.t(lang.accounts.BLOCKED), end)
     if !reason.is_empty() { b.words(.Para, "dialog-text", lang.accounts.blocked_because(c.language, reason)) }
-    if s.sight is .Some(x) { b.words(.Para, "dialog-text", whom(x, c).trim()) }
-    if s.sight is .Some(x) && x.contact.is_empty() && x.pages.any({ p => p is .Imprint }) { page_link(c, .Imprint, mut b) }
+    if s.sight is .Some(x) && !x.contact.is_empty() { b.words(.Para, "dialog-text", whom(x, c).trim()) }
+    if s.sight is .Some(x) && x.contact.is_empty() && x.pages.any({ p => p is .Imprint }) { b.el(.Row, "enter-pages") { mut b => page_link(c, .Imprint, mut b) } }
     kit.button(mut b, kit.Button { label: c.t(lang.accounts.TO_SIGN_IN), wide: true }, DoorMsg.Restart)
 }
 

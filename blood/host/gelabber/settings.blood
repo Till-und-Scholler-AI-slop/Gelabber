@@ -123,6 +123,7 @@ pub fn read(vars: Map<str, str>) -> Settings fails { Wrong } {
     // It becomes a part of an address.
     if !gif_key.is_empty() && !model.Gif.is_slug(gif_key) { fail Wrong { name: "GELABBER_GIF_KEY", advice: "copy the key as Klipy shows it: letters, digits, - and _" } }
     let push_hosts = hosts(of(vars, "GELABBER_PUSH_HOSTS") ?? PUSH_HOSTS)
+    if push_hosts.any({ h => h.contains("/") || h.contains(":") }) { fail Wrong { name: "GELABBER_PUSH_HOSTS", advice: "write only the names of the hosts, such as push.example.org, with commas between them" } }
     let push_to = pusher(vars, push_hosts)?
     let web = of(vars, "GELABBER_WEB") ?? ""
     let keep = std.num.parse_u64(of(vars, "GELABBER_BACKUPS_KEEP") ?? "14") ?? 0
