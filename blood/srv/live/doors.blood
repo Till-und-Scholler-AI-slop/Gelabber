@@ -31,12 +31,6 @@ pub fn check_entry(w: World, user: model.Id<model.User>, server: model.Id<model.
     }.check()?
 }
 
-/// Whether this server is one of those that let no strangers write to each other just now.
-pub fn World.pauses_talks(w: World, server: model.Id<model.Server>) -> bool needs { std.sys.Clock } {
-    let .Some(c) = w.servers.get_view(server) else { return false }
-    c.board.safety.talks_paused && c.board.safety.is_paused(now_ms())
-}
-
 /// How somebody became a member. For moderators only.
 pub fn put_came(server: model.Id<model.Server>, user: model.Id<model.User>, came: model.Came) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE members SET came = ${std.json.encode(came)} WHERE server = $server AND user = $user".exec()?

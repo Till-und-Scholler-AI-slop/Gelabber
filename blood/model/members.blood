@@ -95,6 +95,9 @@ pub enum Safety.Reply { Words(Vec<str>) }
 /// Whether joins are paused now.
 pub fn Safety.is_paused(s: Safety, now_ms: i64) -> bool { s.paused_until_ms > now_ms }
 
+/// Until when strangers cannot write to each other here. 0 when they can.
+pub fn Safety.talks_paused_until(s: Safety) -> i64 { if s.talks_paused { s.paused_until_ms } else { 0 } }
+
 /// Small letters, each word once, none empty.
 pub fn Safety.clean_words(words: Vec<str>) -> Vec<str> fails { Refusal } {
     let out: Vec<str> = []
@@ -125,4 +128,3 @@ pub fn Member.clean_name(name: str) -> Option<str> fails { Refusal } {
     if small.ends_with("(operator)") || small.ends_with("(betreiber)") { fail .Bad { field: .Name, why: .Taken } }
     .Some(out)
 }
-

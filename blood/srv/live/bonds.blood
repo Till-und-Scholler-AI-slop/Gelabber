@@ -202,20 +202,13 @@ pub fn World.doors(w: World, user: model.Id<model.User>) -> rights.Doors {
     }
 }
 
-/// `Paused` when not one of their common servers lets strangers write to each other. Whoever asks to join one
-/// counts as there for those who answer.
+/// The pause that ends first counts: one server that lets strangers write to each other is enough. Whoever asks to
+/// join one counts as there for those who answer.
 priv fn World.shared(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> rights.Shared {
-    let out = rights.Shared.None
-    for c in w.servers.values_view() {
-        if !c.members.contains(a) || !c.members.contains(b) { continue }
-        if !c.board.safety.talks_paused { return .Open }
-        out = .Paused
-    }
-    for id in w.answers(a, b) {
-        if w.servers.get_view(id) is .Some(c) && !c.board.safety.talks_paused { return .Open }
-        out = .Paused
-    }
-    out
+    let first = std.i64.MAX
+    for c in w.servers.values_view() { if c.members.contains(a) && c.members.contains(b) { first = std.num.min(first, c.board.safety.talks_paused_until()) } }
+    for id in w.answers(a, b) { if w.servers.get_view(id) is .Some(c) { first = std.num.min(first, c.board.safety.talks_paused_until()) } }
+    if first == std.i64.MAX { .None } else { .Servers { paused_until_ms: first } }
 }
 
 pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {

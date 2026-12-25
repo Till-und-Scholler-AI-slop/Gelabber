@@ -81,7 +81,7 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
         return room
     }
     if !w.people.contains(user) { fail .Missing }
-    let how = rights.open_direct(w.bond(me, user), w.doors(user))?
+    let how = rights.open_direct(w.bond(me, user), w.doors(user), srv.live.now_ms())?
     let room: model.Id<model.Room> = w.new_id()
     let now = srv.live.now_ms()
     w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
@@ -92,8 +92,8 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
     room
 }
 
-priv fn ask_or_talk(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    match rights.open_direct(w.bond(me, user), w.doors(user))? {
+priv fn ask_or_talk(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match rights.open_direct(w.bond(me, user), w.doors(user), srv.live.now_ms())? {
         .Talk => w.drop_knock(room)?
         .Request => w.put_knock(srv.live.Knock { room, asker: me, sent: 0 })?
     }

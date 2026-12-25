@@ -304,8 +304,8 @@ test "SRV-162 whoever answers a request sees the card of the person and may writ
 }
 
 /// Whether the first may read the card of the second and begin a conversation with them.
-priv fn reaches(w: srv.live.World, a: srv.live.Actor, b: srv.live.Actor) -> bool {
-    let talk = try rights.open_direct(w.bond(a.user, b.user), w.doors(b.user))
+priv fn reaches(w: srv.live.World, a: srv.live.Actor, b: srv.live.Actor) -> bool needs { std.sys.Clock } {
+    let talk = try rights.open_direct(w.bond(a.user, b.user), w.doors(b.user), srv.live.now_ms())
     talk.is_ok() && srv.live.sees_card(w, a.user, b.user)
 }
 
