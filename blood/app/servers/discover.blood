@@ -209,7 +209,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     if f.wrong is .Some(r) {
         b.words(.Alert, "field-error", lang.refusal(c.language, r))
-        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), icon: "retry", flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.Again)) }
+        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry", flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.Again)) }
         return
     }
     if !f.loaded {
