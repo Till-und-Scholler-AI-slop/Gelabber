@@ -29,7 +29,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-folded", is: kit.Style { w: .Fill, pad: kit.Pad { t: 4, r: 16, b: 4, l: 68 } } }
     kit.Look { name: "message-called", is: kit.Style { bg: .TintAccent, ..MESSAGE } }
     kit.Look { name: "message-called-next", is: kit.Style { bg: .TintAccent, ..NEXT } }
-    kit.Look { name: "message-name", is: kit.Style { text: .Body, strong: true, ink: .Text } }
+    kit.Look { name: "message-name", is: kit.Style { text: .Body, strong: true, ink: .Text, cut: true } }
     kit.Look { name: "message-tools", is: kit.Style { row: true, pad: kit.all(2), gap: 2, bg: .Raised, line: .Line, radius: .Md, pin: .TopEnd, reveal: true } }
     kit.Look { name: "message-pinned", is: kit.Style { row: true, gap: 4, align: .Center, text: .Small, ink: .Muted } }
     kit.Look { name: "place-link", is: kit.Style { text: .Small, ink: .AccentText, strong: true } }
@@ -55,7 +55,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
     kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
     kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
-    kit.Look { name: "message-head", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "message-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }

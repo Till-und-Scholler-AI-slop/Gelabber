@@ -70,6 +70,12 @@ fn place_name(c: app.base.Core, r: model.Room) -> str {
     if r.server is .Some(s) && c.server_at(s) is .Some(x) { "${c.title(r)} · ${x.name}" } else { c.title(r) }
 }
 
+/// The same beside the sign of the room, which says already what the `#` says.
+fn beside_icon(c: app.base.Core, r: model.Room) -> str {
+    let name = place_name(c, r)
+    if r.kind is .Text { name[1..name.len()].clone() } else { name }
+}
+
 fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     kit.dialog(mut b, phone, c.t(lang.messages.FORWARD_TITLE), Msg.CloseForward) { mut b =>
@@ -91,7 +97,7 @@ fn forwarding(s: State, c: app.base.Core, f: Forwarding, mut b: view.Build<Msg>)
                     .NoteFailed(why) => .Some("${c.t(lang.messages.NOTE_NOT_SENT)} ${c.why(why)}")
                 }
             }
-            kit.check(mut b, kit.Check { label: place_name(c, r), hint: state ?? "", on: picked, key: r.id.n.to_u64(), flags: if !picked && f.to.len() >= model.FORWARD_MOST { view.DISABLED } else { 0 } }, Msg.ForwardTo(r.id))
+            kit.check(mut b, kit.Check { label: place_name(c, r), icon: app.base.room_icon(r), words: beside_icon(c, r), hint: state ?? "", on: picked, key: r.id.n.to_u64(), flags: if !picked && f.to.len() >= model.FORWARD_MOST { view.DISABLED } else { 0 } }, Msg.ForwardTo(r.id))
         }
         if list.is_empty() { b.words(.Para, "state-text", c.t(lang.kit.NOTHING)) }
         b.leave()

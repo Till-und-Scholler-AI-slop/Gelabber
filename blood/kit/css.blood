@@ -139,6 +139,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     if s.gauge { out.push("container-type:inline-size;") }
     // The factor makes one point too few hide everything.
     if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((100cqw - ${px(s.roomy - 1)})*999);") }
+    if s.cut && s.w is .Auto { out.push("flex-shrink:1;") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
     if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
     match s.pin {

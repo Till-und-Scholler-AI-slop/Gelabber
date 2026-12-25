@@ -61,9 +61,22 @@ fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs
     let h = std.num.min<f32>(d.flow.place(n, Env { read: d.flow.read }, w, -1.0), d.h - 16.0)
     let by = if aside { d.asked_from(root) } else { d.rect_of(root, d.opener_of(n.id)) ?? ui.Rect.new(8.0, 0.0, 0.0, 4.0) }
     let point: Option<(f32, f32)> = if aside { .None } else { d.point }
-    let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { by.y - 4.0 - h } else { by.y + by.h + 4.0 })
-    if y + h > d.h - 8.0 { y = if point.is_some() || by.y - 4.0 - h < 8.0 { d.h - 8.0 - h } else { by.y - 4.0 - h } }
+    // A list over its field leaves the label in sight, and beside it that the last choice was saved.
+    let label = if d.rect_of(root, field_around(root, d.opener_of(n.id))) is .Some(f) { f.y } else { by.y }
+    let over = (if label >= 12.0 + h { label } else { by.y }) - 4.0 - h
+    let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { over } else { by.y + by.h + 4.0 })
+    if y + h > d.h - 8.0 { y = if point.is_some() || over < 8.0 { d.h - 8.0 - h } else { over } }
     d.flow.put(n.id, ui.Rect.new(std.num.max<f32>(8.0, std.num.min<f32>(x, d.w - 8.0 - w)), std.num.max<f32>(8.0, y), w, h))
+}
+
+/// The field of `kit` with its label that the node stands in, or 0.
+fn field_around(n: view.Node, id: u32) -> u32 {
+    if id == 0 || !n.holds(id) { return 0 }
+    for k in n.kids {
+        let inner = field_around(k, id)
+        if inner != 0 { return inner }
+    }
+    if n.look == "field" { n.id } else { 0 }
 }
 
 fn Desk.opener_of(d: Desk, id: u32) -> u32 {

@@ -70,7 +70,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
             kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             if c.post(room.id) is .Some(p) { return title(c, p, mut b) }
-            kit.icon(mut b, match room.kind { .Direct => "chat", .Group => "people", _ => app.base.room_icon(room) }, 24)
+            kit.icon(mut b, app.base.room_icon(room), 24)
             let since = read_since(c, room)
             b.words(.Heading, "feed-start", if since > 0 { lang.messages.since_joining(c.language, c.moment(since).date(c.language)) } else if room.kind is .Voice { c.t(lang.messages.START_VOICE) } else if room.server is .None { lang.talks.start(c.language, c.title(room)) } else { lang.messages.start(c.language, c.room_name(room)) })
             if room.server is .Some(server) { start_of_channel(c, server, room, h.rows.is_empty(), mut b) }
