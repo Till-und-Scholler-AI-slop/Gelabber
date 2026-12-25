@@ -15,6 +15,10 @@ docker compose up -d
 `docker buildx version` has to answer: without that plugin the build stops with "COPY failed". Docker's own packages bring it,
 Debian's need `apt install docker-buildx`. Where there is none, run `../tools/image.sh` before the last line.
 
+An x64 processor needs AVX2: Intel from 2013, AMD from 2015, and in a virtual machine a processor type that hands it on, such as
+`host` in Proxmox, whose usual type does not. `grep -c avx2 /proc/cpuinfo` must not say 0; without it the log says `blood crash:
+SIGILL`. An arm64 processor needs ARMv8.2, as a Raspberry Pi 5 has it.
+
 The first start builds the server from the source. That takes 5 minutes on 12 processors and up to 4.7 GB of memory, more than
 running it: for a smaller machine build on another one, and bring the image over with `docker save gelabber | ssh SERVER docker
 load`. Without changes to `.env`, Gelabber then
