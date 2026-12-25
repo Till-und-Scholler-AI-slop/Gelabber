@@ -269,6 +269,8 @@ pub struct Core {
     room: Option<model.Id<model.Room>> = .None
     /// Why the last session is over, if somebody or something else ended it.
     ended: Option<model.Account.End> = .None
+    /// The person asked for the end of this session here. The server's news of it may come before its answer.
+    signs_out: bool = false
     place: Place = .Start
     side: Option<Side> = .None
     /// What the list on the page is searched for. The entries of the list keep it.
@@ -757,7 +759,7 @@ fn Core.take(mut c: Core, move h: Heard) {
             c.news.push(.No { command: move command, refusal: move refusal })
         }
         .SignedOut { why } => {
-            c.ended = why
+            c.ended = if c.signs_out { .None } else { why }
             c.forget()
         }
     }
@@ -800,6 +802,7 @@ pub fn Core.forget(mut c: Core) {
 fn Core.begin(mut c: Core, move s: model.Start) {
     c.session = .In
     c.ended = .None
+    c.signs_out = false
     c.save("signed-in", "yes")
     c.rev += 1
     c.me = s.accounts.me
