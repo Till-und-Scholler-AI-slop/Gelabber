@@ -1,0 +1,207 @@
+/// A film, or a sound file that only the system can read. One reader gives its sound and one its pictures. The loudspeaker is
+/// the clock for both; a film without sound, or a computer without a loudspeaker, runs by the clock on the wall.
+namespace host.player
+
+/// The film is over when it is this close to the end it promised: the last picture has a length too.
+const NEAR_END_US: i64 = 40_000
+const SAME_US: i64 = 400_000
+/// So many late pictures are skipped at once, and then one is shown all the same.
+const SKIP_MOST: u64 = 12
+
+linear struct Reel {
+    path: str
+    speaker: str
+    of_us: i64
+    sound: Option<u32>
+    pictures: Option<u32>
+    /// In percent.
+    rate: u32
+    volume: u32
+    runs: bool = false
+    /// The loudspeaker, the place in the film where it began, when that was, and how many frames it got since.
+    out: Option<u32> = .None
+    began_us: i64 = 0
+    since_ms: i64 = 0
+    given: u64 = 0
+    pace: Pace = Pace {}
+    ready: Vec<f32> = []
+    /// The sound has no more, or it broke off.
+    silent: bool = false
+    /// The next picture, before its time.
+    next: Option<media.host.Picture> = .None
+    dark: bool = false
+    /// After a jump the first picture shows at once, also while the film stands still.
+    fresh: bool = true
+    told_ms: i64 = 0
+}
+
+/// `file` lies on this disk. `.None`: the system can read neither sound nor pictures in it.
+fn Reel.open(path: str, file: str, speaker: str, rate: u32, volume: u32) -> Option<Reel> needs { media.host.Devices, media.host.Films } {
+    let sound = try media.host.Films.open(file, .Sound)
+    let pictures = try media.host.Films.open(file, .Pictures)
+    let of_us: i64 = 0
+    let (a, b): (Option<u32>, Option<u32>) = (.None, .None)
+    if sound is .Ok(x) {
+        a = .Some(x.id)
+        of_us = x.length_us
+    }
+    if pictures is .Ok(x) {
+        b = .Some(x.id)
+        of_us = std.num.max(of_us, x.length_us)
+    }
+    // Half a film is worse than the word that it does not play.
+    if is_broken(sound) || is_broken(pictures) || a is .None && b is .None {
+        for x in [a, b] { if x is .Some(id) { media.host.Films.close(id) } }
+        return .None
+    }
+    .Some(Reel { path: path.clone(), speaker: speaker.clone(), of_us, sound: a, pictures: b, rate, volume, silent: a is .None, dark: b is .None })
+}
+
+fn is_broken(x: Result<media.host.Film, media.host.Trouble>) -> bool { x is .Err(why) && !(why is .NoDevice) }
+
+fn Reel.end(move r: Reel) needs { media.host.Devices, media.host.Films } {
+    let Reel { sound, pictures, out, next, .. } = move r
+    if out is .Some(id) { media.host.Devices.sound_close(id) }
+    if next is .Some(p) { media.host.Devices.frame_drop(p.frame) }
+    for x in [sound, pictures] { if x is .Some(id) { media.host.Films.close(id) } }
+}
+
+fn Reel.place_us(r: Reel, now_ms: i64) -> i64 needs { media.host.Devices, media.host.Films } {
+    if !r.runs { return r.began_us }
+    let gone_us = if r.out is .Some(id) {
+        let stats = try media.host.Devices.sound_stats(id)
+        match stats { .Ok(s) => (std.num.min(s.played, r.given) * 1_000_000 / RATE).to_i64(), .Err(_) => (r.given * 1_000_000 / RATE).to_i64() }
+    } else { (now_ms - r.since_ms) * 1000 }
+    let at = r.began_us + gone_us * r.rate.to_i64() / 100
+    if r.of_us > 0 { std.num.min(at, r.of_us) } else { at }
+}
+
+/// Goes to a place, and stands still there. Its picture is the next one to show.
+fn Reel.seek(mut r: Reel, to_us: i64) needs { media.host.Devices, media.host.Films } {
+    r.quiet()
+    r.runs = false
+    r.began_us = std.num.max(if r.of_us > 0 { std.num.min(to_us, r.of_us) } else { to_us }, 0)
+    r.pace = Pace {}
+    r.ready = []
+    r.drop_next()
+    r.silent = r.sound is .None
+    r.dark = r.pictures is .None
+    r.fresh = true
+    if r.sound is .Some(id) && (try media.host.Films.seek(id, r.began_us)) is .Err(_) { r.silent = true }
+    if r.pictures is .Some(id) && (try media.host.Films.seek(id, r.began_us)) is .Err(_) { r.dark = true }
+}
+
+fn Reel.quiet(mut r: Reel) needs { media.host.Devices, media.host.Films } {
+    if r.out is .Some(id) { media.host.Devices.sound_close(id) }
+    r.out = .None
+    r.given = 0
+}
+
+fn Reel.drop_next(mut r: Reel) needs { media.host.Devices, media.host.Films } {
+    if r.next is .Some(p) { media.host.Devices.frame_drop(p.frame) }
+    r.next = .None
+}
+
+fn Reel.start(mut r: Reel, now_ms: i64) needs { media.host.Devices, media.host.Films } {
+    r.quiet()
+    // Without a loudspeaker the pictures play all the same.
+    if r.sound is .Some(_) { r.out = (try open(.Output, .Speaker, r.speaker)).ok() }
+    r.since_ms = now_ms
+    r.runs = true
+}
+
+/// Stops where the ear is, and not where the loudspeaker has samples to.
+fn Reel.halt(mut r: Reel, now_ms: i64) needs { media.host.Devices, media.host.Films } {
+    if !r.runs { return }
+    let at = r.place_us(now_ms)
+    r.quiet()
+    r.runs = false
+    r.began_us = at
+    // The picture that shows is the right one. Only the sound has run ahead.
+    if r.sound is .Some(id) {
+        r.pace = Pace {}
+        r.ready = []
+        r.silent = (try media.host.Films.seek(id, at)) is .Err(_)
+    }
+}
+
+fn Reel.roll(mut r: Reel, at_ms: i64, speaker: str, rate: u32, volume: u32, now_ms: i64) needs { media.host.Devices, media.host.Films } {
+    r.halt(now_ms)
+    r.speaker = speaker.clone()
+    r.rate = rate
+    r.volume = volume
+    // Going on after a pause needs no jump. The client counts in milliseconds and hears of the place a few times a second.
+    if r.fresh || std.i64.abs(at_ms * 1000 - r.began_us) > SAME_US { r.seek(at_ms * 1000) }
+    r.start(now_ms)
+    r.told_ms = now_ms
+}
+
+/// Another speed from here on.
+fn Reel.pass_at(mut r: Reel, rate: u32, now_ms: i64) needs { media.host.Devices, media.host.Films } {
+    let runs = r.runs
+    r.halt(now_ms)
+    r.rate = rate
+    if runs { r.start(now_ms) }
+}
+
+/// Gives the loudspeaker what fits, and answers the picture whose time has come. `over`: everything has been seen and heard.
+fn Reel.turn(mut r: Reel, now_ms: i64) -> (Option<u32>, bool) needs { media.host.Devices, media.host.Films } fails { media.host.Trouble } {
+    if r.runs { r.feed()? }
+    let at = r.place_us(now_ms)
+    let shows: Option<u32> = .None
+    let skipped: u64 = 0
+    while !r.dark {
+        if r.next is .None {
+            let got = try media.host.Films.picture(r.pictures ?? 0)
+            match got { .Ok(p) => r.next = p, .Err(_) => {} }
+            if r.next is .None {
+                r.dark = true
+                break
+            }
+        }
+        let .Some(p) = r.next else { break }
+        if p.pts_us > at && !r.fresh { break }
+        if shows is .Some(old) { media.host.Devices.frame_drop(old) }
+        shows = .Some(p.frame)
+        r.next = .None
+        r.fresh = false
+        skipped += 1
+        if skipped >= SKIP_MOST { break }
+    }
+    let heard = match r.out { .Some(id) => r.silent && r.ready.is_empty() && media.host.Devices.sound_stats(id)?.played >= r.given, .None => true }
+    let ends = r.dark && heard && r.runs && (r.of_us == 0 || r.out is .Some(_) || at + NEAR_END_US >= r.of_us)
+    (shows, ends)
+}
+
+fn Reel.feed(mut r: Reel) needs { media.host.Devices, media.host.Films } fails { media.host.Trouble } {
+    let .Some(id) = r.out else { return }
+    let loud = r.volume.to_f32() / 100.0
+    while true {
+        while r.ready.len() < 2 * CHUNK && !r.silent {
+            let pcm = Vec.filled(2 * CHUNK, 0.0f32)
+            // What cannot be read any more is over; the pictures may go on.
+            let n = (try media.host.Films.sound(r.sound ?? 0, mut pcm)).ok() ?? 0
+            r.silent = n == 0
+            if r.rate == 100 { for x in pcm[0..n] { r.ready.push(x) } } else { r.pace.through(pcm[0..n], r.rate, r.silent, mut r.ready) }
+        }
+        // The loudspeaker goes on as the clock of the pictures.
+        if r.silent && !r.dark { while r.ready.len() < 2 * CHUNK { r.ready.push(0.0) } }
+        if r.ready.is_empty() { return }
+        let part = r.ready.slice(0, std.num.min(2 * CHUNK, r.ready.len()))
+        for i in 0..part.len() { part[i] = part[i] * loud }
+        let n = media.host.Devices.sound_write(id, part)?
+        r.ready = r.ready.slice(n, r.ready.len())
+        r.given += n / 2
+        if n < part.len() { return }
+    }
+}
+
+/// How long nothing has to be done, in milliseconds.
+fn Reel.rests(r: Reel, now_ms: i64) -> u64 needs { media.host.Devices, media.host.Films } {
+    let .Some(p) = r.next else { return TURN_MS }
+    let left = (p.pts_us - r.place_us(now_ms)) * 100 / r.rate.to_i64() / 1000
+    std.num.clamp<i64>(left, 1, TURN_MS.to_i64()).to_u64()
+}
+
+/// The loudspeaker has to get new samples this often.
+pub const TURN_MS: u64 = 20

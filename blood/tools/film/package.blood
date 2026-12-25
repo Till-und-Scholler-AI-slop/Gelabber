@@ -1,0 +1,10 @@
+/// Tells what the system reads in films and sound files, through the same calls as the desktop program. It opens no device.
+Package {
+    name: "tools.film"
+    deps: [
+        Dep { name: "media.host" }
+        Dep { name: "media.mac", allow_ffi: true }
+    ]
+    // Allowed to hand on the system's functions; it names none itself.
+    ffi: Ffi { symbols: [] }
+}

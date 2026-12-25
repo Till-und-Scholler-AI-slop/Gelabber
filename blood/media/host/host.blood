@@ -253,6 +253,27 @@ pub shareable service Programs {
     fn rest()
 }
 
+@derive(Copy, Eq, Show)
+pub enum FilmPart { Sound, Pictures }
+
+/// A reader of one part of a file. The size is that of the upright picture, and 0 for sound; the length is 0 where nobody knows it.
+@derive(Copy, Eq, Show)
+pub struct Film { pub id: u32, pub length_us: i64 = 0, pub width: u32 = 0, pub height: u32 = 0 }
+
+/// Films and sound files, as far as the system can read them. It opens no device. All calls about one film come from one thread
+/// and may work there for some milliseconds.
+pub shareable service Films {
+    /// `.NoDevice`: the file has no such part. `.Unsupported`: nothing here can read it.
+    fn open(file: str, part: FilmPart) -> Film fails { Trouble }
+    /// Left and right in turn at `RATE`. 0 at the end.
+    fn sound(film: u32, mut stereo: [f32]) -> u64 fails { Trouble }
+    /// The next picture, with its place in the film; `.None` at the end. `Picture.frame` belongs to `Devices`.
+    fn picture(film: u32) -> Option<Picture> fails { Trouble }
+    /// What comes next begins there.
+    fn seek(film: u32, at_us: i64) fails { Trouble }
+    fn close(film: u32)
+}
+
 /// Where the system tells nothing of the other programs.
 pub layer NoPrograms: Programs {
     fn list() -> Vec<Program> fails { Trouble } { fail .Unsupported }

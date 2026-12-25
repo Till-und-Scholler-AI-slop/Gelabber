@@ -10,9 +10,11 @@
 #define GAB_GST_CALLS(X) X(gst_init_check) X(gst_parse_launch) X(gst_bin_get_by_name) X(gst_element_set_state) X(gst_element_get_bus) \
     X(gst_element_send_event) X(gst_bus_timed_pop_filtered) X(gst_object_unref) X(gst_mini_object_unref) X(gst_buffer_new_allocate) X(gst_buffer_fill) \
     X(gst_buffer_map) X(gst_buffer_unmap) X(gst_sample_get_buffer) X(gst_sample_get_caps) X(gst_caps_get_structure) X(gst_caps_from_string) X(gst_structure_get_int) \
-    X(gst_structure_new_empty) X(gst_event_new_custom) X(gst_element_factory_find) X(gst_sample_get_segment) X(gst_segment_to_running_time)
-#define GAB_APP_CALLS(X) X(gst_app_src_push_buffer) X(gst_app_src_set_caps) X(gst_app_sink_try_pull_sample)
-#define GAB_GLIB_CALLS(X) X(g_object_set)
+    X(gst_structure_new_empty) X(gst_event_new_custom) X(gst_element_factory_find) X(gst_sample_get_segment) X(gst_segment_to_running_time) \
+    X(gst_segment_to_stream_time) X(gst_element_query_duration) X(gst_element_seek_simple) X(gst_message_parse_error) X(gst_core_error_quark) \
+    X(gst_message_get_structure) X(gst_structure_to_string)
+#define GAB_APP_CALLS(X) X(gst_app_src_push_buffer) X(gst_app_src_set_caps) X(gst_app_sink_try_pull_sample) X(gst_app_sink_is_eos)
+#define GAB_GLIB_CALLS(X) X(g_object_set) X(g_clear_error) X(g_free)
 typedef struct {
 #define DECLARE(name) __typeof__(&name) name;
     GAB_GST_CALLS(DECLARE) GAB_APP_CALLS(DECLARE) GAB_GLIB_CALLS(DECLARE)
@@ -26,6 +28,9 @@ const char *gab_gst_first(const char *const *parts);
 /* A chain that runs. `in` takes pictures or packets, `out` gives them; either may be missing. */
 typedef struct { GstElement *all, *in, *out, *coder; } gab_chain;
 bool gab_chain_open(gab_chain *c, const char *text);
+/* The same in two steps, for a chain whose parts have to be told something first. */
+bool gab_chain_make(gab_chain *c, const char *text);
+bool gab_chain_run(gab_chain *c);
 void gab_chain_close(gab_chain *c);
 /* Whether something in it broke or came to its end. */
 bool gab_chain_broke(gab_chain *c);

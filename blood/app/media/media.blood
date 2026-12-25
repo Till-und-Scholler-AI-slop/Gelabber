@@ -1,4 +1,4 @@
-/// One player for sound files and voice messages, the speed of films, and the recorder.
+/// One player for sound files, voice messages and the films of our own window, the speed of all films, and the recorder.
 namespace app.media
 
 const JUMP_S: i32 = 5
@@ -7,11 +7,13 @@ const TICK_MS: i64 = 100
 /// The speeds of films, in percent.
 pub const RATES: [u32; 6] = [50, 75, 100, 125, 150, 200]
 const RATE: str = "film-rate"
+const VOLUME: str = "film-volume"
+const SILENT: str = "film-silent"
 const UPLOAD: str = "media.voice"
 const HINT: str = "media.hint"
 
-/// What the player has. `of_ms` is what the message or the file itself says about its length.
-pub struct Now { file: model.Id<model.File>, ms: i64 = 0, of_ms: i64 = 0, runs: bool = true }
+/// What the player has. It `comes` until the host says where it is. `of_ms` is what the message or the file itself says about its length.
+pub struct Now { file: model.Id<model.File>, ms: i64 = 0, of_ms: i64 = 0, runs: bool = true, comes: bool = false }
 
 @derive(Eq, Show)
 pub enum Phase {
@@ -41,8 +43,12 @@ pub struct State {
     now: Option<Now> = .None
     /// Where somebody stopped listening.
     places: Map<model.Id<model.File>, i64> = Map.new()
+    /// How long a file is, once it has played.
+    lengths: Map<model.Id<model.File>, i64> = Map.new()
     /// This host cannot play these.
     failed: Set<model.Id<model.File>> = Set.new()
+    /// The film that has the whole screen.
+    whole: Option<model.File> = .None
     recording: Option<Recording> = .None
     /// Somebody tapped a button that wants to be held.
     hint: bool = false
@@ -57,6 +63,11 @@ pub enum Msg {
     Toggle(model.File)
     Jump { file: model.File, text: str }
     Rate(u32)
+    /// How loud films are, 0 to 100, for all of them on this device.
+    Volume { text: str }
+    Silence
+    Whole(model.File)
+    Small
     Record
     Hold
     /// The finger lets go. `text` is "away" when it does so somewhere else.
@@ -69,6 +80,7 @@ impl view.Typed for Msg {
     fn with_text(move m: Msg, text: str) -> Msg {
         match m {
             .Jump { file, .. } => .Jump { file: file.clone(), text: text.clone() }
+            .Volume { .. } => .Volume { text: text.clone() }
             .Free { .. } => .Free { text: text.clone() }
             _ => m
         }
@@ -76,10 +88,12 @@ impl view.Typed for Msg {
 }
 
 fn address(id: model.Id<model.File>) -> str { "/api/files/${id.n}" }
-fn length(f: model.File) -> i64 { if f.voice is .Some(v) { v.ms } else { 0 } }
 
 pub fn State.place(s: State, id: model.Id<model.File>) -> i64 { match s.now { .Some(n) if n.file == id => n.ms, _ => s.places.lookup(id) ?? 0 } }
 pub fn State.runs(s: State, id: model.Id<model.File>) -> bool { match s.now { .Some(n) => n.file == id && n.runs, .None => false } }
+
+/// How long it is, as far as anybody has said so.
+pub fn State.length(s: State, f: model.File) -> i64 { if f.voice is .Some(v) { v.ms } else { s.lengths.lookup(f.id) ?? 0 } }
 
 /// Whether somebody speaks a voice message in the open room.
 pub fn State.records(s: State, c: app.base.Core) -> bool { match s.recording { .Some(r) => c.room == .Some(r.room), .None => false } }
@@ -89,6 +103,11 @@ pub fn rate(c: app.base.Core) -> u32 {
     for r in RATES { if c.kept(RATE) == .Some("$r") { return r } }
     100
 }
+
+/// How loud films are, in percent, and whether their sound is off.
+pub fn volume(c: app.base.Core) -> u32 { std.num.min((try std.num.parse_u64(c.kept(VOLUME) ?? "100")).ok() ?? 100, 100).to_u32() }
+pub fn is_silent(c: app.base.Core) -> bool { c.kept(SILENT) == .Some("yes") }
+fn loudness(c: app.base.Core) -> u32 { if is_silent(c) { 0 } else { volume(c) } }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match move m {
@@ -101,15 +120,35 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Jump { file, text } => {
             let to = (std.num.parse_i64(text) ?? 0) * 1000
             if s.now is .Some(n) && n.file == file.id {
-                s.now = .Some(Now { file: n.file, ms: to, of_ms: n.of_ms, runs: n.runs })
+                s.now = .Some(Now { ms: to, ..n.clone() })
                 c.fx.push(.Player { order: .Go { at_ms: to } })
             } else { s.places.insert(file.id, to) }
             s.rev += 1
         }
         .Rate(r) => {
             c.save(RATE, "$r")
+            if !c.browser { c.fx.push(.Player { order: .Rate { percent: r } }) }
             s.rev += 1
         }
+        .Volume { text } => {
+            let to = std.num.min((try std.num.parse_u64(text)).ok() ?? 100, 100)
+            c.save(VOLUME, "$to")
+            // Whoever turns it up wants to hear it.
+            c.save(SILENT, "no")
+            c.fx.push(.Player { order: .Volume { percent: loudness(c) } })
+            s.rev += 1
+        }
+        .Silence => {
+            c.save(SILENT, if is_silent(c) { "no" } else { "yes" })
+            c.fx.push(.Player { order: .Volume { percent: loudness(c) } })
+            s.rev += 1
+        }
+        .Whole(f) => {
+            s.whole = .Some(f.clone())
+            s.rev += 1
+            c.fx.push(.Whole { on: true })
+        }
+        .Small => s.shrink(mut c)
         .Record | .Hold => {
             let .Some(room) = c.room else { return }
             if s.recording.is_some() { return }
@@ -144,24 +183,37 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 fn State.play(mut s: State, f: model.File, mut c: app.base.Core) {
     s.halt()
     let from = s.place(f.id)
-    let all = length(f)
+    let all = s.length(f)
     // At its end it starts again.
     if all > 0 && from >= all - 200 { from = 0 }
-    s.now = .Some(Now { file: f.id, ms: from, of_ms: all })
+    s.now = .Some(Now { file: f.id, ms: from, of_ms: all, comes: true })
     s.rev += 1
-    c.fx.push(.Player { order: .Play { path: address(f.id), at_ms: from, speaker: c.kept(app.base.SPEAKER) ?? "" } })
+    let speaker = c.kept(app.base.SPEAKER) ?? ""
+    let film = f.mime.starts_with("video/")
+    // Our own window has decoders for what Gelabber records and for plain sound. The rest is for the system.
+    let order: app.base.PlayOrder = if c.browser || !film && has_decoder(f) { .Play { path: address(f.id), at_ms: from, speaker } } else { .Film { path: address(f.id), at_ms: from, speaker, rate: if film { rate(c) } else { 100 }, volume: if film { loudness(c) } else { 100 } } }
+    c.fx.push(.Player { order })
 }
 
 /// Remembers where the sound stands.
 fn State.halt(mut s: State) {
     let .Some(n) = move std.mem.take(mut s.now) else { return }
     s.places.insert(n.file, n.ms)
-    s.now = .Some(Now { file: n.file, ms: n.ms, of_ms: n.of_ms, runs: false })
+    s.now = .Some(Now { runs: false, comes: false, ..n.clone() })
     s.rev += 1
+}
+
+/// Gives the screen back.
+fn State.shrink(mut s: State, mut c: app.base.Core) {
+    if s.whole is .None { return }
+    s.whole = .None
+    s.rev += 1
+    c.fx.push(.Whole { on: false })
 }
 
 /// Ends what plays.
 fn State.stop(mut s: State, mut c: app.base.Core) {
+    s.shrink(mut c)
     if s.now is .None { return }
     s.halt()
     s.now = .None
@@ -219,8 +271,13 @@ pub fn bars(levels: Vec<u8>) -> str {
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     if c.calls.here.is_some() { s.make_way(mut c) }
     match news {
-        .Player(told) => s.told(told)
+        .Player(told) => s.told(told, mut c)
         .Recorder(told) => s.taped(told, mut c)
+        // The system took the screen back.
+        .Whole { on: false } => {
+            if s.whole is .Some(_) { s.rev += 1 }
+            s.whole = .None
+        }
         .Went | .Opened(_) => {
             // Whoever leaves the conversation leaves its sound and what they were saying.
             if s.recording is .Some(r) && c.room != .Some(r.room) { s.discard(mut c) }
@@ -245,7 +302,7 @@ fn id_of(path: str) -> Option<model.Id<model.File>> {
     .Some(model.Id<model.File> { n })
 }
 
-fn State.told(mut s: State, told: app.base.PlayTold) {
+fn State.told(mut s: State, told: app.base.PlayTold, mut c: app.base.Core) {
     // A film plays by itself in the page, so nothing of it is known before.
     if told is .Failed { path } && id_of(path) is .Some(id) {
         let _ = s.failed.insert(id)
@@ -255,7 +312,12 @@ fn State.told(mut s: State, told: app.base.PlayTold) {
     let mine = address(n.file)
     s.rev += 1
     match told {
-        .At { path, ms, of_ms } => { if path == mine { n = Now { file: n.file, ms, of_ms: if n.of_ms > 0 { n.of_ms } else { of_ms }, runs: n.runs } } }
+        .At { path, ms, of_ms } => {
+            if path == mine {
+                n = Now { file: n.file, ms, of_ms: if n.of_ms > 0 { n.of_ms } else { of_ms }, runs: n.runs }
+                if of_ms > 0 { s.lengths.insert(n.file, of_ms) }
+            }
+        }
         .Paused { path } => {
             if path == mine {
                 n.runs = false
@@ -268,7 +330,20 @@ fn State.told(mut s: State, told: app.base.PlayTold) {
                 return
             }
         }
-        .Failed { path } => { if path == mine { return } }
+        .Failed { path } => {
+            if path == mine {
+                s.shrink(mut c)
+                return
+            }
+        }
+        .Lost { path } => {
+            if path == mine {
+                s.places.insert(n.file, n.ms)
+                s.shrink(mut c)
+                c.say(c.t(lang.messages.NOT_DOWNLOADED))
+                return
+            }
+        }
     }
     s.now = .Some(move n)
 }
@@ -318,11 +393,11 @@ fn State.uploaded(mut s: State, status: i64, body: str, mut c: app.base.Core) {
 }
 
 /// Whether this host can play a sound file in the message.
-pub fn plays(s: State, c: app.base.Core, f: model.File) -> bool {
-    if !f.mime.starts_with("audio/") || s.failed.contains(f.id) { return false }
-    // Our own window brings its decoders along.
-    c.browser || f.mime == "audio/ogg" || f.mime == "audio/webm" || f.mime == "audio/wav" || f.mime == "audio/x-wav" || f.mime == "audio/flac"
+pub fn plays(s: State, f: model.File) -> bool {
+    f.mime.starts_with("audio/") && !s.failed.contains(f.id)
 }
 
-/// Whether a film plays in the message. Our own window has no player for films.
-pub fn shows(s: State, c: app.base.Core, f: model.File) -> bool { c.browser && f.mime.starts_with("video/") && f.width > 0 && f.height > 0 && !s.failed.contains(f.id) }
+fn has_decoder(f: model.File) -> bool { f.mime == "audio/ogg" || f.mime == "audio/webm" || f.mime == "audio/wav" || f.mime == "audio/x-wav" || f.mime == "audio/flac" }
+
+/// Whether a film plays in the message.
+pub fn shows(s: State, f: model.File) -> bool { f.mime.starts_with("video/") && f.width > 0 && f.height > 0 && !s.failed.contains(f.id) }

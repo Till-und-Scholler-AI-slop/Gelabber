@@ -9,7 +9,7 @@ fn ordered(o: host.net.Order) -> str {
         .Note { path, text, .. } => "upload ${text.len()} bytes of text to ${bare(path)}"
         .Picture { href, .. } => "picture ${bare(href)}"
         .Sound { href, .. } => "sound ${bare(href)}"
-        .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
+        .Download { href, goal, .. } => "download ${bare(href)} to ${match goal { .Open => "open", .Save => "save", .Play => "play" }} it"
         .Probe { address } => "look for a server at $address"
         .Newest { url, platform } => "search for a new version for $platform at $url"
         .Installer { offer, .. } => "load the installer of ${offer.version}"

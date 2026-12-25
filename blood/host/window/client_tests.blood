@@ -282,3 +282,46 @@ test "VOX-131 the window is switched to the whole screen and back, and a person 
     c.perform(.Whole { on: false }, app.play.NOW)
     assert !c.fill(.Some(true), app.play.NOW)
 }
+
+test "MSG-077 a film is loaded once onto the disk, plays from there, and is loaded again when its file is gone" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let href = "/api/files/7"
+    let play = app.base.PlayOrder.Film { path: href.clone(), at_ms: 1000, speaker: "Regal", rate: 100, volume: 80 }
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.orders[0] is .Download { href: h, token, goal, .. } && h == href && token == "abc" && goal is .Play
+    // What changes while it loads holds when it begins.
+    c.sounds(.Volume { percent: 0 })
+    c.sounds(.Rate { percent: 150 })
+    c.sound.clear()
+    c.news(.Downloaded { path: .Some("/tmp/downloads/a.mp4"), goal: .Play, href: href.clone() })
+    assert c.sound.len() == 1 && c.sound[0] is .Filmed { file, at_ms, speaker, rate, volume, .. } && file == "/tmp/downloads/a.mp4" && at_ms == 1000 && speaker == "Regal" && rate == 150 && volume == 0
+    c.sounds(.End)
+    c.sound.clear()
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.sound.len() == 1
+    // Somebody emptied the folder in the meantime.
+    c.hear_sound(.Player(.Failed { path: href.clone() }), app.play.NOW)
+    assert c.orders.len() == 2 && c.orders[1] is .Download { .. }
+    // Whoever stops and starts it while it loads does not load it twice.
+    c.sounds(.Pause)
+    c.sounds(play.clone())
+    assert c.orders.len() == 2
+    c.sound.clear()
+    c.news(.Downloaded { path: .None, goal: .Play, href: href.clone() })
+    c.sounds(play.clone())
+    assert c.orders.len() == 3 && c.sound.is_empty()
+}
+
+test "pictures wait for the window in a limited memory, and one that made room is asked for again" {
+    let c = start(Kept {})
+    for i in 0..3 {
+        let _ = c.asked.insert("/p$i")
+        c.pictures.insert("/p$i", image.Image { w: 5, h: 5, pixels: Vec.filled(100, 0u8) })
+    }
+    c.make_room(250)
+    assert !c.pictures.contains("/p0") && !c.asked.contains("/p0")
+    assert c.pictures.contains("/p1") && c.asked.contains("/p2")
+    c.make_room(10)
+    assert c.pictures.len() == 1 && c.pictures.contains("/p2")
+}
