@@ -613,7 +613,8 @@ test "tape: a part of a file never lies outside of it, whatever is asked for" (_
     let text = if t.bool() { "bytes=" } else { "" }
     for _ in 0..t.pick(6) { text.push(bits[t.pick(9)]) }
     let size = if t.bool() { t.uint_span(0, 20) } else { std.u64.MAX }
-    if range_of(text, size) is .Some((from, to)) { assert from <= to && to <= size }
+    let (from, to) = range_of(text, size) ?? (0, size)
+    assert from <= to && to <= size
 }
 
 test "whatever somebody sends, the server goes on for everybody else" {

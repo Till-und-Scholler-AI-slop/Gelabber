@@ -34,6 +34,24 @@ test "OPS-062 a wrong setting stops the start and names the variable, an empty o
     for name in NAMES { assert blamed("$name=") == "none" && blamed("$name=  ") == "none" }
 }
 
+/// What the message about a wrong line advises.
+priv fn advice(lines: Vec<str>) -> str {
+    let got = try from(lines)
+    match got { .Ok(_s) => "none", .Err(w) => w.advice.clone() }
+}
+
+test "a yes or no may be written in the usual ways" {
+    for yes in ["yes", "true", "1", "on", "Yes", "TRUE"] { assert from(["GELABBER_PLAIN_HTTP=$yes", "GELABBER_PUBLIC=http://chat.lan"])?.live.public == "http://chat.lan" }
+    for no in ["no", "false", "0", "off", "No"] { assert blamed("GELABBER_PLAIN_HTTP=$no") == "none" && blamed("GELABBER_CALLS_TRY_LARGER=$no") == "none" }
+    for bad in ["GELABBER_PLAIN_HTTP=2", "GELABBER_CALLS_TRY_LARGER=maybe"] { assert blamed(bad) == bad[..bad.find("=")?] }
+    assert from(["GELABBER_LOG=INFO"])?.live.log is .Info
+}
+
+test "whoever writes an address that cannot work reads why" {
+    assert advice(["GELABBER_PUBLIC=http://chat.lan"]).contains("GELABBER_PLAIN_HTTP=yes")
+    assert advice(["GELABBER_PUBLIC=https://example.org/chat"]).contains("without a path")
+}
+
 test "OPS-253 the log says as much as the operator wants" {
     assert from([])?.live.log is .Info && from(["GELABBER_LOG=error"])?.live.log is .Error && from(["GELABBER_LOG=debug"])?.live.log is .Debug
 }

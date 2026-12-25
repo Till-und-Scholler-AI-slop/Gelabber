@@ -142,4 +142,14 @@ pub enum Account.No {
 
 /// Why a sign-in is over.
 @derive(Copy, Eq, Show, std.Json)
-pub enum Account.End { Unused, SignedOut, Password, Disabled, Deleted, Resting }
+pub enum Account.End {
+    Unused
+    SignedOut
+    Password
+    Disabled
+    /// It can still come back.
+    Deleted
+    Resting
+    /// There is no account any more.
+    Gone
+}

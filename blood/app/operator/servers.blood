@@ -38,7 +38,8 @@ fn draw_servers(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
         return
     }
     if rows.is_empty() {
-        nothing("people", lang.operator.NO_SERVER, lang.operator.NO_SERVER_TEXT, c, mut b)
+        if l.which == 0 && s.typed.trim().is_empty() { nothing("people", lang.operator.NO_SERVERS, lang.operator.NO_SERVERS_TEXT, c, mut b) }
+        else { nothing("people", lang.operator.NO_SERVER, lang.operator.NO_SERVER_TEXT, c, mut b) }
         return
     }
     b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
@@ -80,5 +81,5 @@ fn draw_server(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
 }
 
 fn barred(what: lang.Text, x: model.Bar, c: app.base.Core, mut b: view.Build<Msg>) {
-    kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "${c.t(what)}: ${x.why} ${ends(x.until_ms, c)}", inside: true, key: view.key_of(what.en) }) { mut _ => {} }
+    kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "${c.t(what)}: ${x.why} · ${ends(x.until_ms, c)}", inside: true, key: view.key_of(what.en) }) { mut _ => {} }
 }

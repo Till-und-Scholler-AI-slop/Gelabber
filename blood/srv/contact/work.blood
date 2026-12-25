@@ -78,7 +78,7 @@ priv fn tell_operators(mut w: srv.live.World, id: model.Id<model.Feedback>, repl
     let e = shown(w, entry(id)?, false, true)?
     let .Some(inside) = e.inside else { return }
     let sender = if inside.author is .Some(u) { "${u.name} (${inside.email})" } else { inside.email.clone() }
-    let link = "${w.settings.public}/operator/feedback?entry=${id.n}"
+    let link = "${w.settings.public}/operator/feedback-${id.n}"
     let letter = lang.mail.feedback_arrived(w.settings.instance(), e.kind, reply.is_some(), sender, excerpt(reply ?? e.text), link)
     for operator in srv.accounts.operators(w)? {
         if w.is_limited("feedback_mail", "${operator.n}", NOTICES) { continue }

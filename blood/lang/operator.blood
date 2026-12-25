@@ -9,6 +9,7 @@ pub const NOTICE: lang.Text = lang.Text { de: "Hinweis an alle", en: "Notice to 
 pub const CONFIG: lang.Text = lang.Text { de: "Konfiguration", en: "Configuration" }
 
 pub const NO_MAIL: lang.Text = lang.Text { de: "Es ist kein Mailserver eingerichtet. Gelabber verschickt keine Mails: Adressen werden nicht bestätigt, und niemand kann ein vergessenes Passwort zurücksetzen.", en: "No mail server is set up. Gelabber sends no emails: addresses are not confirmed, and nobody can reset a forgotten password." }
+pub const FILES_BROKEN: lang.Text = lang.Text { de: "Der Server kann nichts mehr speichern. Meist ist die Festplatte voll. Bis Platz ist, scheitern Uploads und Nachrichten.", en: "The server cannot store anything. Usually the disk is full. Until there is room, uploads and messages fail." }
 pub const PROXY_SILENT: lang.Text = lang.Text { de: "Der Proxy davor teilt nicht mit, wer anfragt. Alle Besucher teilen sich deshalb dieselben Grenzen.", en: "The proxy in front does not say who is asking. All visitors therefore share the same limits." }
 pub fn backup_broke(l: model.Language, when: str) -> str {
     match l { .German => "Die Sicherung vom $when hat nicht geklappt. Den Grund nennt das Protokoll des Servers.", .English => "The backup of $when did not work. The server's log says why." }

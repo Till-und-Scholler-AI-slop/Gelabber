@@ -30,6 +30,7 @@ fn draw_warnings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let (text, key) = match w {
             .NoMail => (c.t(lang.operator.NO_MAIL), "settings")
             .BackupBroke { ms } => (lang.operator.backup_broke(c.language, when(ms, c)), "backups")
+            .FilesBroken => (c.t(lang.operator.FILES_BROKEN), "when-something-is-wrong")
             .ProxySilent => (c.t(lang.operator.PROXY_SILENT), "your-own-proxy")
         }
         kit.notice(mut b, kit.Notice { mood: .Danger, text, inside: true, key: view.key_of(key) }) { mut b =>
