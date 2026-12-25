@@ -53,12 +53,12 @@ test "APP-025 the notice names the side that is more than one minor version behi
     let t = seat(app.base.Desk { version: "0.33.2", ..facts() })
     assert !t.p.says("zu alt")
     t.serve_as("0.35.0")
-    assert t.p.says("Diese App ist zu alt für diesen Server.")
+    assert t.p.says("Diese App ist zu alt für diesen Server.") && t.p.has("Update herunterladen")
     t.press("Später")
     assert !t.p.says("zu alt")
     // Another version of the server is another matter.
     t.serve_as("0.31.0")
-    assert t.p.says("Dieser Server ist zu alt für diese App.")
+    assert t.p.says("Dieser Server ist zu alt für diese App.") && !t.p.has("Update herunterladen")
 }
 
 test "APP-296 it looks for a new version 15 s after the start, every 6 h, and 15 min after a failed try" {
@@ -78,6 +78,19 @@ test "APP-296 it looks for a new version 15 s after the start, every 6 h, and 15
     assert !t.p.says("Update")
     t.wait(15 * 60_000)
     assert t.asked(.CheckUpdate) == 3
+}
+
+test "APP-275 a link to this server by the address the program goes to opens here without a question" {
+    // The server calls itself https://chat.example.
+    let t = seat(facts())
+    for home in ["https://chat.example", "https://chat.example.org"] {
+        t.p.tell(.Follow { href: "$home/settings/language" })
+        assert t.p.has("Einstellung suchen") && !t.p.says("Gelabber verlassen?")
+        t.p.tell(.Follow { href: "$home/api/files/7" })
+        assert t.p.fake.done.contains(app.base.Fx.Visit { href: "$home/api/files/7" })
+    }
+    t.p.tell(.Follow { href: "https://chat.example.org.evil.example/settings" })
+    assert t.p.says("Gelabber verlassen?")
 }
 
 test "APP-296 the notice fits how the program was installed, and Later hides it for this version while a mark stays" {

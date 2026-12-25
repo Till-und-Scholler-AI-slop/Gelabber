@@ -22,6 +22,9 @@ pub struct User {
     tag: Option<User.Tag> = .None
 }
 
+/// Bots have none, and of somebody whose account is gone only the number is left.
+pub fn User.has_account(u: User) -> bool { !u.bot && !(u.state is .Gone) }
+
 /// The tag of a server in the directory, worn behind the name of a member who chose it.
 @derive(Eq, Show, std.Json)
 pub struct User.Tag {

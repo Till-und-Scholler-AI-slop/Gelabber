@@ -23,6 +23,7 @@ pub shareable extern service Native {
     priv fn flash() = "gab_desk_flash"
     priv fn rests(mut ms: u64) -> u32 = "gab_desk_rests"
     priv fn raise() = "gab_desk_raise"
+    priv fn point(kind: u32) = "gab_desk_point"
     priv fn full() -> u32 = "gab_desk_full"
     priv fn light(on: u32, reason: [u8]) -> u32 = "gab_desk_light"
     priv fn place(mut out: [f32]) -> u32 = "gab_desk_place"
@@ -47,7 +48,7 @@ pub fn log_to(file: str) -> bool needs { Native } { Native.log(std.bytes.of_str(
 
 pub fn user() -> u32 needs { Native } { Native.user() }
 
-/// Opens a file in the program that the system has for it.
+/// Opens a file or an address in the program that the system has for it. `Sign.Unopened` when no program takes it after all.
 pub fn open_file(path: str) -> bool needs { Native } { Native.open(std.bytes.of_str(path).view_of()) == 1 }
 
 /// Starts a program with a command line of its own kind, and does not wait for it.
@@ -112,6 +113,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn flash() { Native.flash() }
     fn touched(ms: i64) -> bool { (rests() ?? ms) < ms }
     fn raise() { Native.raise() }
+    fn point(kind: u32) { Native.point(kind) }
     fn is_full() -> Option<bool> { full_now() }
     fn keep_light(on: bool, reason: str) -> bool { Native.light(if on { 1 } else { 0 }, std.bytes.of_str(reason).view_of()) == 1 }
     fn place() -> Option<host.system.Place> { place_of() }
@@ -192,6 +194,7 @@ fn sign(kind: u32, text: str) -> Option<host.system.Sign> {
         7 => .Some(.TrayHere)
         8 => .Some(.Notices { may: match text { "1" => .Yes, "2" => .Ask, "3" => .Blocked, _ => .No } })
         9 => .Some(.Notice { path: text.clone() })
+        12 => .Some(.Unopened { path: text.clone() })
         10 => match text { "mute" => .Some(.Media { act: .Mute }), "leave" => .Some(.Media { act: .Leave }), _ => .None }
         _ => .None
     }

@@ -1,9 +1,11 @@
 // Linux: what `pkg/ui` leaves to the program, as far as it is not on the bus. See gab_desk.h.
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -11,6 +13,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #if __has_include(<xcb/xcb.h>) && __has_include(<xcb/randr.h>)
 #define HAS_X11 1
@@ -26,6 +29,7 @@ extern void blood_linux_hand(void (*f)(uint32_t code, uint32_t down, uint32_t mo
 extern uint32_t blood_linux_x11_window(uint64_t host, void **connection, float *scale);
 
 static uint64_t g_host;
+static int32_t g_bell = -1;
 
 static char *text_of(const uint8_t *p, size_t n) {
     char *s = malloc(n + 1);
@@ -80,7 +84,41 @@ static int spawn(char *const argv[]) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
-// xdg-open hands over and ends. Some desktops start the program from it and wait, so it runs apart.
+// What xdg-open could not open, until the window takes it.
+#define UNOPENED 8u
+static pthread_mutex_t g_opens = PTHREAD_MUTEX_INITIALIZER;
+static char *g_unopened[UNOPENED];
+
+typedef struct { pid_t pid; char *what; } Opening;
+
+static time_t seconds(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec;
+}
+
+// Some desktops start the program from xdg-open and wait for its end. An end after minutes is the person's.
+static void *watch_opening(void *arg) {
+    Opening *o = arg;
+    time_t from = seconds();
+    int status = 0;
+    pid_t got;
+    while ((got = waitpid(o->pid, &status, 0)) < 0 && errno == EINTR) {}
+    bool lost = got == o->pid && !(WIFEXITED(status) && WEXITSTATUS(status) == 0) && seconds() - from < 10;
+    pthread_mutex_lock(&g_opens);
+    for (uint32_t i = 0; lost && i < UNOPENED; i++) {
+        if (g_unopened[i]) continue;
+        g_unopened[i] = o->what;
+        o->what = NULL;
+        break;
+    }
+    pthread_mutex_unlock(&g_opens);
+    if (lost && g_bell >= 0) (void)send(g_bell, "!", 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+    free(o->what);
+    free(o);
+    return NULL;
+}
+
 uint32_t gab_desk_open(const uint8_t *path, size_t len) {
     const char *dirs = getenv("PATH");
     char *list = strdup(dirs ? dirs : "/usr/bin:/bin"), *at = NULL;
@@ -93,21 +131,22 @@ uint32_t gab_desk_open(const uint8_t *path, size_t len) {
     free(list);
     if (!tool[0]) return 0;
     char *p = text_of(path, len);
-    pid_t first = fork();
-    if (first == 0) {
-        // The grandchild belongs to nobody, so nobody has to wait for it.
-        if (fork() == 0) {
-            setsid();
-            signal(SIGPIPE, SIG_DFL);
-            int null = open("/dev/null", O_RDWR);
-            if (null >= 0) { dup2(null, STDIN_FILENO); dup2(null, STDOUT_FILENO); }
-            execl(tool, tool, p, (char *)NULL);
-        }
-        _exit(0);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        signal(SIGPIPE, SIG_DFL);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) { dup2(null, STDIN_FILENO); dup2(null, STDOUT_FILENO); }
+        execl(tool, tool, p, (char *)NULL);
+        _exit(127);
     }
-    free(p);
-    if (first < 0) return 0;
-    while (waitpid(first, NULL, 0) < 0 && errno == EINTR) {}
+    if (pid < 0) { free(p); return 0; }
+    Opening *o = malloc(sizeof *o);
+    if (!o) abort();
+    *o = (Opening){.pid = pid, .what = p};
+    pthread_t t;
+    if (pthread_create(&t, NULL, watch_opening, o) == 0) pthread_detach(t);
+    else { free(p); free(o); }
     return 1;
 }
 
@@ -177,7 +216,6 @@ void gab_desk_call(const uint8_t *lines, size_t len) { (void)lines; (void)len; }
 #define PRESSES 64u
 static char g_presses[PRESSES][48];
 static uint32_t g_told, g_taken;
-static int32_t g_bell = -1;
 
 static void press(uint32_t code, uint32_t down, uint32_t mods, uint32_t sign) {
     if (g_told - g_taken == PRESSES) return;
@@ -200,6 +238,18 @@ void gab_desk_begin(int32_t bell, const uint8_t *id, size_t id_len) {
 void gab_desk_attach(uint64_t host) { g_host = host; }
 uint32_t gab_desk_take(uint8_t *out, size_t cap, uint64_t *len) {
     *len = 0;
+    char *lost = NULL;
+    pthread_mutex_lock(&g_opens);
+    for (uint32_t i = 0; !lost && i < UNOPENED; i++) { lost = g_unopened[i]; g_unopened[i] = NULL; }
+    pthread_mutex_unlock(&g_opens);
+    if (lost) {
+        size_t n = strlen(lost);
+        if (n > cap) n = cap;
+        memcpy(out, lost, n);
+        free(lost);
+        *len = n;
+        return GAB_NEWS_UNOPENED;
+    }
     if (g_told == g_taken) return GAB_NEWS_NONE;
     const char *p = g_presses[g_taken++ % PRESSES];
     size_t n = strlen(p);
@@ -285,6 +335,47 @@ void gab_desk_raise(void) {
     xcb_configure_window(x.c, x.w, XCB_CONFIG_WINDOW_STACK_MODE, (uint32_t[]){XCB_STACK_MODE_ABOVE});
     // 2: as a pager, because the click was in the tray and not in this window.
     ask(&x, "_NET_ACTIVE_WINDOW", 2, XCB_CURRENT_TIME, 0, 0);
+}
+
+// The desktop's own pictures come with libxcb-cursor, which not every system has. The X server has plain ones.
+static xcb_cursor_t shape(X *x, const char *name, uint16_t glyph) {
+    typedef struct context context;
+    static context *theme;
+    static xcb_cursor_t (*load)(context *, const char *);
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        void *lib = dlopen("libxcb-cursor.so.0", RTLD_NOW);
+        int (*begin)(xcb_connection_t *, xcb_screen_t *, context **) = NULL;
+        if (lib) {
+            *(void **)&begin = dlsym(lib, "xcb_cursor_context_new");
+            *(void **)&load = dlsym(lib, "xcb_cursor_load_cursor");
+        }
+        if (!begin || !load || begin(x->c, xcb_setup_roots_iterator(xcb_get_setup(x->c)).data, &theme) < 0) theme = NULL;
+    }
+    xcb_cursor_t got = theme ? load(theme, name) : XCB_CURSOR_NONE;
+    if (got != XCB_CURSOR_NONE) return got;
+    xcb_font_t font = xcb_generate_id(x->c);
+    got = xcb_generate_id(x->c);
+    xcb_open_font(x->c, font, 6, "cursor");
+    xcb_create_glyph_cursor(x->c, got, font, font, glyph, (uint16_t)(glyph + 1), 0, 0, 0, 0xffff, 0xffff, 0xffff);
+    xcb_close_font(x->c, font);
+    return got;
+}
+
+void gab_desk_point(uint32_t kind) {
+    // In the order of `UI_CURSOR_*`; the glyphs are those of X11/cursorfont.h.
+    static const struct { const char *name; uint16_t glyph; } known[] = {{"", 0}, {"pointer", 60}, {"text", 152}, {"ew-resize", 108}, {"ns-resize", 116}};
+    static xcb_cursor_t made[sizeof known / sizeof *known];
+    static xcb_connection_t *of;
+    X x;
+    if (kind >= sizeof known / sizeof *known || !window(&x)) return;
+    if (of != x.c) memset(made, 0, sizeof made);
+    of = x.c;
+    if (kind > 0 && !made[kind]) made[kind] = shape(&x, known[kind].name, known[kind].glyph);
+    // Without one of its own the window has that of the desktop.
+    xcb_change_window_attributes(x.c, x.w, XCB_CW_CURSOR, (uint32_t[]){made[kind]});
+    xcb_flush(x.c);
 }
 
 uint32_t gab_desk_full(void) {
@@ -395,6 +486,7 @@ uint32_t gab_desk_rests(uint64_t *ms) {
     return 0;
 }
 void gab_desk_raise(void) {}
+void gab_desk_point(uint32_t kind) { (void)kind; }
 uint32_t gab_desk_full(void) { return 0; }
 uint32_t gab_desk_place(float *out, size_t n) {
     (void)out; (void)n;

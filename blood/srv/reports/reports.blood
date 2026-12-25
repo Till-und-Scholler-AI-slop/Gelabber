@@ -96,11 +96,13 @@ priv fn seen_message(w: srv.live.World, m: model.Message) -> model.Report.Seen f
     let .Some(author) = w.people.get_cloned(m.author) else { fail .Missing }
     let room = ""
     let server = ""
+    let on: Option<model.Id<model.Server>> = .None
     if w.rooms.get_view(m.room) is .Some(r) {
         room = r.name.clone()
-        if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) { server = c.server.name.clone() }
+        on = r.server
+        if on is .Some(s) && w.servers.get_view(s) is .Some(c) { server = c.server.name.clone() }
     }
-    .Message { message: m.clone(), author, room, server }
+    .Message { message: m.clone(), author, room, server, on }
 }
 
 priv fn person_name(w: srv.live.World, id: model.Id<model.User>) -> str { match w.people.get_view(id) { .Some(u) => u.name.clone(), .None => "" } }

@@ -3,8 +3,9 @@
 /// piece by piece while new commits go to the file beside it.
 ///
 /// A backup folder holds one database per backup and one folder `files` for all of them, because an
-/// upload never changes. To restore, stop the server, put one of the databases into the data folder
-/// as `gelabber.db` and `files` beside it.
+/// upload never changes. The folder `legal` holds the operator's own texts as they were at the last one. To
+/// restore, stop the server, put one of the databases into the data folder as `gelabber.db`, and `files` and
+/// `legal` beside it.
 namespace store
 
 priv const PIECE: u64 = 1_048_576
@@ -27,7 +28,7 @@ pub fn Backup.is_running(b: Backup) -> bool { !b.ways.is_empty() }
 
 /// The copy holds everything that was answered before this call. The caller removes no uploads
 /// until it is done. `name` is the new database's.
-pub fn Backup.start(mut b: Backup, database: str, files: str, folder: str, name: str) needs { sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+pub fn Backup.start(mut b: Backup, database: str, files: str, legal: str, folder: str, name: str) needs { sql.sqlite.Sqlite, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$folder/files")?
     b.held = true
     sql.sqlite.Sqlite.pragma_exec("wal_autocheckpoint = 0")?
@@ -37,7 +38,18 @@ pub fn Backup.start(mut b: Backup, database: str, files: str, folder: str, name:
         if f.name.ends_with(".part") || std.sys.Fs.exists("$folder/files/${f.name}")? { continue }
         b.ways.push(Way { from: "$files/${f.name}", to: "$folder/files/${f.name}" })
     }
+    b.take_legal(legal, "$folder/legal")?
     b.ways.push(Way { from: database.clone(), to: "$folder/$name" })
+}
+
+/// Those texts change, so all of them are copied again, and one that is gone goes here too.
+priv fn Backup.take_legal(mut b: Backup, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let texts: Vec<str> = []
+    if std.sys.Fs.exists(from)? { for f in std.sys.Fs.list(from)? { if f.name.ends_with(".html") { texts.push(f.name.clone()) } } }
+    if std.sys.Fs.exists(to)? { for f in std.sys.Fs.list(to)? { if !texts.contains(f.name) { std.sys.Fs.remove("$to/${f.name}")? } } }
+    if texts.is_empty() { return }
+    std.sys.Fs.make_dir_all(to)?
+    for name in texts { b.ways.push(Way { from: "$from/$name", to: "$to/$name" }) }
 }
 
 /// Copies the next piece; false when everything is there.

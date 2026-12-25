@@ -16,6 +16,7 @@ enum {
     GAB_NEWS_NOTICES = 8, // whether notices can be shown: "0" there is no service, "1" yes, "2" the person is not asked yet, "3" they said no
     GAB_NEWS_NOTICE = 9,  // the address of the notice that was pressed
     GAB_NEWS_MEDIA = 10,  // a key of the media controls: "mute" or "leave"
+    GAB_NEWS_UNOPENED = 12, // the path or address that `gab_desk_open` took, and no program did
     GAB_NEWS_PRESS = 11,  // a key of our window, see gab_desk_listen: "DOWN\tMODS\tCODE\tSIGN"
 };
 
@@ -64,6 +65,8 @@ void gab_desk_flash(void);
 // How many milliseconds nobody has touched the computer. 0 when the system does not say.
 uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
+// The shape of the pointer, `UI_CURSOR_*`, where the toolkit cannot set it.
+void gab_desk_point(uint32_t kind);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);
 // Keeps the screen from going dark or locking while `on`, and says why where the system shows that. 0 when it refuses.

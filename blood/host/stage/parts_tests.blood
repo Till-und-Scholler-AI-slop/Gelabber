@@ -140,10 +140,10 @@ test "a page longer than the window scrolls, and Tab brings what it reaches into
 test "a shortcut works wherever the focus is, but not under a dialog" {
     let t = parts(1800.0)
     let on = t.s.play.app.s.parts.sound
-    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: host.desk.held(app.base.Key { key: "", ctrl: true, shift: true }, host.desk.mac()) })
     assert t.s.play.app.s.parts.sound != on
     t.click("button", "Löschen")
-    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: host.desk.held(app.base.Key { key: "", ctrl: true, shift: true }, host.desk.mac()) })
     assert t.s.play.app.s.parts.sound != on
 }
 
@@ -189,4 +189,40 @@ test "ACC-141 an effect asks for frames while it plays, once, and none for whoev
 test "ACC-140 lists ask for no frames, whoever stands in them" {
     let t = win("styled-talk", 1280.0, 900.0)
     assert !t.s.desk.tick(1000)
+}
+
+/// The label over a control that says this.
+fn label_with(n: view.Node, words: str) -> u32 {
+    if n.look == "grow-label" && n.words() == words { return n.id }
+    for k in n.kids {
+        let hit = label_with(k, words)
+        if hit != 0 { return hit }
+    }
+    0
+}
+
+test "a list that opens over its field leaves the label in sight, where it says that the last choice was saved" {
+    let t = win("mod-safety", 1280.0, 460.0)
+    let label = "Konto muss älter sein als"
+    let button = ""
+    for n in t.seen() { if n.role == "button" && n.label.starts_with("$label: ") { button = n.label.clone() } }
+    assert !button.is_empty()
+    t.click("button", button)
+    let root: view view.Node = t.s.play.app.screen.root
+    let list = t.s.desk.rect_of(root, root.find(.Menu, label)) ?? ui.Rect.zero()
+    let words = t.s.desk.rect_of(root, label_with(root, label)) ?? ui.Rect.zero()
+    assert list.h > 0.0 && words.h > 0.0
+    assert list.y + list.h <= words.y
+}
+
+test "a long name gives way to the time of the message, which stays on one line" {
+    let t = win("direct-call", 390.0, 800.0)
+    let root: view view.Node = t.s.play.app.screen.root
+    let head = app.play.part_of(root, "message-head") ?? view.Node { kind: .Row }
+    assert head.kids.len() == 2
+    let name = t.s.desk.rect_of(root, head.kids[0].id) ?? ui.Rect.zero()
+    let time = t.s.desk.rect_of(root, head.kids[1].id) ?? ui.Rect.zero()
+    assert name.w > 100.0 && name.h < 30.0
+    assert time.w > 20.0 && time.h < 30.0
+    assert time.x >= name.x + name.w && time.x + time.w <= 390.0 - 16.0
 }

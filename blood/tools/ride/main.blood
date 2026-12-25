@@ -1,4 +1,4 @@
-/// usage: tools.ride ADDRESS FOLDER [window] : with `window` in a real window on the screen. The scripts FOLDER/stop and FOLDER/start stop and start the server.
+/// usage: tools.ride ADDRESS FOLDER [window | follow] : `follow` stands in follow.blood; with `window` in a real window on the screen. The scripts FOLDER/stop and FOLDER/start stop and start the server.
 /// Leaves the state file, the pictures of the window and the downloads there.
 namespace tools.ride
 
@@ -7,7 +7,10 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
     fn copy(text: str) -> bool { (try std.sys.write_text("$folder/clipboard", text)).is_ok() }
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
-    fn choose() -> Option<Vec<str>> { .Some(["$folder/${(try std.sys.Fs.read_text("$folder/pick")).ok() ?? "bild.png"}"]) }
+    fn choose() -> Option<Vec<str>> {
+        let listed = (try std.sys.Fs.read_text("$folder/choose")).ok() ?? ""
+        .Some(if listed.is_empty() { ["$folder/bild.png"] } else { listed.lines() })
+    }
     fn look(path: str) -> app.base.Looked { host.system.look(path, folder) }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
@@ -47,6 +50,8 @@ enum Do {
     Says { text: str }
     Silent { text: str }
     Has { name: str }
+    /// The keyboard is in this control.
+    Held { name: str }
     /// Until a list has an entry that a screen reader calls so.
     Lists { name: str }
     /// Until every picture in sight is loaded.
@@ -59,6 +64,7 @@ enum Do {
     Dressed
     Shot { name: str }
     Server { what: str }
+    Hand(Hand)
 }
 
 const FILM: str = "see.mp4"
@@ -74,8 +80,9 @@ const BOX: str = "Nachricht an #neue-fotos"
 /// Makes an account, a server and a channel, and talks in it, with the server gone for a while.
 fn first_life() -> Vec<Do> {
     let out: Vec<Do> = [
-        .Has { name: "Anmelden" }, .Shot { name: "bild" }
-        .Press { name: "Konto erstellen" }, .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Anzeigename", text: "Till" }
+        // The keyboard is in the first field before anybody touched the window.
+        .Held { name: "E-Mail-Adresse" }, .Shot { name: "bild" }
+        .Press { name: "Konto erstellen" }, .Held { name: "Anzeigename" }, typed("Till"), .Type { into: "E-Mail-Adresse", text: "till@example.org" }
         .Type { into: "Passwort", text: "right horse" }, .Press { name: "Konto erstellen" }
         .Says { text: "Du bist noch auf keinem Server" }, .Press { name: "Server erstellen" }, .Type { into: "Name des Servers", text: "Sofa" }, .Press { name: "Erstellen" }
         .Press { name: "Schließen" }, .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Type { into: "Name des Kanals", text: "Neue Fotos" }, .Press { name: "Erstellen" }, .Has { name: BOX.clone() }
@@ -115,7 +122,7 @@ fn first_life() -> Vec<Do> {
 /// The same person on another device, who sees the camera and the Live of the first one.
 fn guest_life() -> Vec<Do> {
     [
-        .Type { into: "E-Mail-Adresse", text: "till@example.org" }, .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
+        .Held { name: "E-Mail-Adresse" }, typed("till@example.org"), .Type { into: "Passwort", text: "right horse" }, .Press { name: "Anmelden" }
         // Before it joins, this device has the still picture from the server.
         .Press { name: "Küche" }, .Pictures, .Shot { name: "still" }, .Press { name: "Beitreten" }, .Press { name: "Zusätzlich beitreten" }, .Streams { count: 1 }, .Press { name: "Zuschauen: Live von Till" }, .Streams { count: 2 }, .Press { name: "Ansicht" }, .Press { name: "Technische Angaben" }, .Says { text: "Bilder/s" }, .Shot { name: "watch" }
     ]
@@ -145,16 +152,19 @@ fn second_life() -> Vec<Do> {
 /// The first list on the screen, the conversation.
 fn list_of(c: host.window.Client) -> u32 { if c.desk.flow.feeds.is_empty() { 0 } else { c.desk.flow.feeds[0] } }
 
-fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do) -> bool needs { Needs } {
+fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Client, folder: str, d: Do, mut said: str) -> bool needs { Needs, host.system.Stage } {
     let root: view view.Node = c.app.screen.root
+    if d is .Hand(h) { return use_hand(mut r, mut c, h, mut said) }
     let m: host.desk.Msg = match d {
+        .Hand(_) => return false
         .Says { text } => return root.words().contains(text)
         .Silent { text } => return !root.words().contains(text)
         .Has { name } => return app.play.control(root, name) != 0
+        .Held { name } => return c.desk.focused != 0 && c.desk.focused == app.play.control(root, name)
         .Lists { name } => return root.find(.Item, name) != 0
         .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
         .Dressed => return c.pixels.len() > 3 && c.pixels[1] > 100 && c.pixels[1] < 255
-        .Pick { file } => return (try std.sys.write_text("$folder/pick", file)).is_ok()
+        .Pick { file } => return (try std.sys.write_text("$folder/choose", "$folder/$file")).is_ok()
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
         .Server { what } => {
             let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)
@@ -204,9 +214,9 @@ fn done(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: host.window.Cli
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
-    let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE" }
+    let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: p.look.w.to_i64(), coarse: false, dark: p.look.dark, language: p.look.language.clone() }
     let kept = host.window.read_kept("$folder/state.json")
     kept.address = at.address()
     let _ = try std.sys.Fs.make_dir_all("$folder/loaded")
@@ -215,7 +225,7 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     // Without a password store the session lies in the state file, where the second life finds it.
     let token = ""
     for l in kept.logins { if l.address == kept.address { token = l.token.clone() } }
-    let c = host.window.Client.new(at, move kept, token, move b, 800.0, "$folder/loaded")
+    let c = host.window.Client.new(at, move kept, token, move b, p.look.h, "$folder/loaded")
     let bells = host.window.Bells.new()?
     let orders: std.sync.Channel<host.net.Order> = std.sync.Channel.new(0)
     let line: std.sync.Channel<host.net.LineOrder> = std.sync.Channel.new(0)
@@ -224,9 +234,10 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     let told: std.sync.Channel<host.call.News> = std.sync.Channel.new(0)
     let sound: std.sync.Channel<host.player.Order> = std.sync.Channel.new(0)
     let heard: std.sync.Channel<host.window.Heard> = std.sync.Channel.new(0)
-    let next: u64 = 0
     let stop: std.sync.Channel<bool> = std.sync.Channel.new(0)
     defer std.sync.Channel.release(move stop)
+    if !p.link.is_empty() { let _ = news.try_send(.Called(.Open { link: p.link.clone() })) }
+    bells.news.ring()
     scope {
         let time = fork { host.call.pretend(stop) }
         defer {
@@ -243,21 +254,41 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
         host.desk.fonts(mut r)
         r.set_idle_wait_ms(5)
         let since = std.sys.Clock.now()
-        while next < steps.len() && std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 {
-            provide { Pretend(folder), host.system.Outside.Pretend } {
-                host.system.Stage.set(true, false)
-                let _ = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
+        provide { Pretend(folder), host.system.Outside.Pretend } {
+            host.system.Stage.set(true, false)
+            while p.follows || p.next < p.steps.len() {
+                let open = host.window.turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
+                if !open {
+                    p.ends = a.ends.clone()
+                    break
+                }
                 // A window that nobody sees does not wait for a bell.
                 host.window.tell(mut r, mut c, .Bell)
-                if done(mut r, mut c, folder, steps[next]) {
-                    next += 1
+                if p.next == p.steps.len() {
+                    p.ask(folder)
                     since = std.sys.Clock.now()
-                } else { std.sys.Clock.sleep(std.time.millis(2)) }
+                    std.sys.Clock.sleep(std.time.millis(2))
+                    continue
+                }
+                if p.steps[p.next] is .Hand(.Close) { a.close(c) }
+                if done(mut r, mut c, folder, p.steps[p.next], mut p.said) {
+                    p.next += 1
+                    since = std.sys.Clock.now()
+                    if p.follows && p.next == p.steps.len() { p.answer(folder) }
+                    continue
+                }
+                std.sys.Clock.sleep(std.time.millis(2))
+                if std.sys.Clock.now() - since < PATIENCE_MS * 1_000_000 { continue }
+                let _ = done(mut r, mut c, folder, .Shot { name: "failed" }, mut p.said)
+                let line = "FAILED: $name: ${p.steps[p.next]} within 10 seconds\n${c.app.screen.root.words()}"
+                if !p.follows {
+                    std.sys.Stdio.eprintln(line)
+                    break
+                }
+                p.said.push("$line\n")
+                p.next = p.steps.len()
+                p.answer(folder)
             }
-        }
-        if next < steps.len() {
-            let _ = provide { Pretend(folder) } { done(mut r, mut c, folder, .Shot { name: "failed" }) }
-            std.sys.Stdio.eprintln("FAILED: $name: ${steps[next]} within 10 seconds\n${c.app.screen.root.words()}")
         }
     }
     std.sync.Channel.release(move orders)
@@ -267,9 +298,32 @@ fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) 
     std.sync.Channel.release(move told)
     std.sync.Channel.release(move sound)
     std.sync.Channel.release(move heard)
-    let ok = next == steps.len()
-    if ok { std.sys.Stdio.eprintln("ok: $name (${steps.len()} steps, ${(std.sys.Clock.now() - start) / 1_000_000} ms)") }
+    let ok = p.next == p.steps.len()
+    if ok && !p.follows { std.sys.Stdio.eprintln("ok: $name (${p.steps.len()} steps, ${(std.sys.Clock.now() - start) / 1_000_000} ms)") }
     ok
+}
+
+fn run(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+    let p = Pilot { steps: steps.clone() }
+    live(at, folder, name, mut p, seen)?
+}
+
+/// Goes on as the program does when it starts itself again at another server.
+fn follow(first: str, folder: str, move look: Look) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+    let p = Pilot { steps: [], follows: true, look }
+    let address = first.clone()
+    while true {
+        let at = host.net.Place.read(address) ?? host.net.Place.NOWHERE
+        p.ends = .None
+        live(at, folder, "somebody", mut p, false)?
+        let .Some(.Again { link }) = p.ends.clone() else {
+            p.answer(folder)
+            return true
+        }
+        p.link = link
+        address = host.window.read_kept("$folder/state.json").address
+    }
+    true
 }
 
 pub fn main() -> u8 {
@@ -277,10 +331,21 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"
+        if args.len() > 2 && args[2] == "follow" {
+            let look = Look {}
+            if args.len() > 3 { look.language = args[3].clone() }
+            if args.len() > 4 {
+                let size = args[4].split("x")
+                look.w = number(size, 0).to_f32()
+                look.h = number(size, 1).to_f32()
+            }
+            look.dark = args.len() < 6
+            return provide { host.call.Pins, host.window.Glass.Plain } { try { if follow(args[0], args[1], move look)? { 0 } else { 1 } } catch { std.os.Errno { .. } => 1 } }
+        }
         let guest = args.len() > 2 && args[2] == "guest"
         let friend = args.len() > 2 && args[2] == "friend"
         let .Some(at) = host.net.Place.read(args[0]) else { return 2 }
-        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { live(at, args[1], "another device in the same call", guest_life(), false)? } else if friend { live(at, args[1], "somebody else, who is called", friend_life(), false)? } else { live(at, args[1], "the desktop program at the real server", first_life(), seen)? && live(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
+        let ok = provide { host.call.Pins, host.window.Glass.Plain } { try { if guest { run(at, args[1], "another device in the same call", guest_life(), false)? } else if friend { run(at, args[1], "somebody else, who is called", friend_life(), false)? } else { run(at, args[1], "the desktop program at the real server", first_life(), seen)? && run(at, args[1], "the desktop program started again", second_life(), seen)? } } catch { std.os.Errno { .. } => false } }
         if ok { 0 } else { 1 }
     }
 }

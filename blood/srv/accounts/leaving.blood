@@ -29,7 +29,7 @@ priv fn tick_leaving(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Cl
     let ended = false
     for user in store.ids<model.User>(sql"SELECT user AS id FROM accounts WHERE gone_ms <= $now LIMIT $GONE_AT_ONCE")? {
         let .Some(a) = account(user)? else { continue }
-        remove(mut w, a)?
+        remove(mut w, a, lang.mail.gone(w.settings.instance(), a.keep))?
         ended = true
     }
     let days = w.number(.UnusedDays)
@@ -37,14 +37,15 @@ priv fn tick_leaving(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Cl
     if ended { w.read_again()? }
 }
 
-/// Ends an account for good. Its number stays, so that messages and lists still belong to somebody.
-priv fn remove(mut w: srv.live.World, a: Holder) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// Ends an account for good. Its number stays, so that messages and lists still belong to somebody. `letter` tells
+/// its person.
+priv fn remove(mut w: srv.live.World, a: Holder, letter: lang.Letter) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let user = a.user
-    w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.gone(w.settings.instance(), a.keep))?
+    w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, letter)?
     hand_over(mut w, user)?
     // Nobody is near any more when this goes out, and whoever read a message knows the name.
     w.tell(.Everyone, .Account(.Changed(model.User { id: user, name: "", username: "", state: .Gone })))
-    end_all(mut w, user, .None, .Deleted)?
+    end_all(mut w, user, .None, .Gone)?
     w.end_person(user)?
     let _ = sql"INSERT INTO forgetting(user, keep) VALUES($user, ${a.keep}) ON CONFLICT(user) DO UPDATE SET keep = excluded.keep".exec()?
 }
@@ -53,7 +54,8 @@ priv fn remove(mut w: srv.live.World, a: Holder) needs { sql.Db, std.sys.Clock }
 /// then, or is gone.
 pub fn end_account(mut w: srv.live.World, user: model.Id<model.User>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let .Some(a) = account(user)? else { fail .Missing }
-    remove(mut w, Holder { keep: false, ..a })?
+    let ask = w.whom_to_ask(model.Language.read(a.language))
+    remove(mut w, Holder { keep: false, ..a }, lang.mail.gone_by_operator(w.settings.instance(), ask))?
     w.read_again()?
 }
 
@@ -130,7 +132,7 @@ priv fn tick_unused(mut w: srv.live.World, period: i64, now: i64) -> bool needs 
         if !held && p.unused_gone_ms > 0 && p.unused_gone_ms <= now && p.used_ms + period <= now && (!mails || p.warned == 2) {
             if !has_room(mut w, "unused accounts", UNUSED_RATE) { continue }
             w.note(.Info, "an unused account was deleted", [("user", "${user.n}")].to_vec())
-            remove(mut w, Holder { keep: false, ..a })?
+            remove(mut w, Holder { keep: false, ..a }, lang.mail.gone(w.settings.instance(), false))?
             ended = true
             continue
         }

@@ -6,7 +6,7 @@ import signal
 import subprocess
 import urllib.request
 
-from desktop import Desk, answers, click, front, keys, picture, run, shines, until, window, write
+from desktop import Desk, answers, click, front, keys, picture, pointer, run, shines, until, window, write
 
 PORT = 27463
 SERVER = f"http://127.0.0.1:{PORT}"
@@ -81,6 +81,9 @@ try:
     # The launcher finds the window by its class, and the title bar follows the theme.
     assert '= "gelabber-blood", ' in run("xprop", "-id", w, "WM_CLASS"), run("xprop", "-id", w, "WM_CLASS")
     until("the sign-in is drawn", lambda: shines(560, 450))
+    arrow = pointer(w, 100, 100)
+    until("the pointer is a hand over a button", lambda: pointer(w, 560, 450) != arrow)
+    until("and an arrow again beside it", lambda: pointer(w, 100, 100) == arrow)
     picture("1-start")
     until("the title bar is dark", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
     click(w, 614, 673)
@@ -94,6 +97,9 @@ try:
     click(w, 699, 613)
     until("the form for a new account is drawn", lambda: shines(560, 642))
     # The user name comes from the name.
+    write("Nobody")
+    # Ctrl is here what Command is on a Mac.
+    keys("ctrl+a")
     for text in ["Till", "", "till@example.org"]:
         write(text)
         keys("Tab")
@@ -168,7 +174,8 @@ try:
     until("closing hides the window", gone)
     assert p.poll() is None
     desk.click_icon()
-    until("a click on the icon brings it back", lambda: window() == front() and front())
+    w = until("a click on the icon brings it back", lambda: window() == front() and front())
+    until("to the place where it was", lambda: run("xdotool", "getwindowgeometry", w).split("\n")[1:] == before)
     run("wmctrl", "-ic", w)
     until("closing hides it again", gone)
     desk.pick("Gelabber öffnen")

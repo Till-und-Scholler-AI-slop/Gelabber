@@ -157,13 +157,21 @@ test "OPS-039 OPS-040 the page of the operators takes no answer and counts as re
 }
 
 test "ACC-225 without a contact the way to the operators is their imprint, in one's own language" {
-    for (reach, language, href) in [("", "de-DE", "/de/impressum"), ("", "en-GB", "/en/imprint"), ("https://example.test/hilfe", "de-DE", "https://example.test/hilfe")] {
+    for (reach, language, href) in [("/imprint", "de-DE", "/de/impressum"), ("/imprint", "en-GB", "/en/imprint"), ("https://example.test/hilfe", "de-DE", "https://example.test/hilfe")] {
         let s = sample()
         s.fake.contact.reach = reach.clone()
         s.fake.write_officially("Hallo")
         let p = Play.start(move s.fake, app.base.Begin { path: "/d/operator", language: language.clone(), ..begin_wide() })
         assert p.link(if language == "de-DE" { "Betreiber kontaktieren" } else { "Contact the operators" }) == href
     }
+}
+
+test "without a contact and without an imprint nothing leads to a page that is not there" {
+    let s = sample()
+    s.fake.contact.reach = ""
+    s.fake.write_officially("Hallo")
+    let p = visit("/d/operator", move s)
+    assert p.says("Hier kannst du nicht antworten.") && !p.has("Betreiber kontaktieren")
 }
 
 test "OPS-048 whoever reports a problem can look at the numbers of the last call first, and those go along" {

@@ -4,7 +4,7 @@ namespace host.outside
 
 /// The person as the bus wants them, and how this program is kept.
 @derive(Eq, Show)
-pub struct Who { uid: u32, flatpak: bool, bus: str, home: str }
+pub struct Who { uid: u32, flatpak: bool, bus: str, home: str, downloads: str }
 
 fn dial(who: Who) -> Option<host.dbus.Bus> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     host.dbus.Bus.open(who.bus, who.uid)
@@ -110,6 +110,7 @@ pub layer Linux(asks: std.sync.Channel<Ask>, picks: std.sync.Channel<Pick>, sign
     fn badge(text: str) { tell(asks, wake, .Launcher { count: std.text.parse_i64(text.replace("+", "")) ?? 0, urgent: false }) }
     fn flash() { Native.flash() }
     fn raise() { Native.raise() }
+    fn point(kind: u32) { Native.point(kind) }
     fn is_full() -> Option<bool> { full_now() }
     fn keep_light(on: bool, reason: str) -> bool {
         tell(asks, wake, .Light { on, reason: reason.clone() })

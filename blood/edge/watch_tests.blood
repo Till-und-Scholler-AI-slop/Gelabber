@@ -42,6 +42,11 @@ test "OPS-069 OPS-070 the server says that it runs, and whether the database and
             for _ in 0..300 { e.turn(5)? }
             let broken = ask(mut e, mut w, "GET", "/ready", "", "", [])?
             assert broken.status == 503 && broken.text() == "{\"status\":\"not_ready\",\"database\":\"ok\",\"files\":\"unavailable\"}"
+            // The operator area warns of it, and stops when it works again.
+            assert e.app.world.files_broken
+            std.sys.Fs.rename("/data/gone", "/data/files")?
+            for _ in 0..13_000 { e.turn(5)? }
+            assert !e.app.world.files_broken
             assert ask(mut e, mut w, "GET", "/health", "", "", [])?.status == 200
             let told = e.app.world.take_notes().any({ line => line.contains("not ready") && line.contains("\"files\":\"unavailable\"") })
             assert told

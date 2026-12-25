@@ -28,15 +28,10 @@ fn legal_text(w: srv.live.World, which: Legal, l: model.Language) -> Option<(str
     .None
 }
 
-/// The law wants a name, an address and a way to write.
-fn names_operator(w: srv.live.World) -> bool {
-    [model.Setting.OperatorName, .OperatorStreet, .OperatorCity, .OperatorEmail].to_vec().all({ s => !w.line(s).is_empty() })
-}
-
 fn legal(w: srv.live.World, which: Legal, l: model.Language) -> srv.live.Page {
     let name = legal_name(which)
     let inside = "<h1>${plain(name.to(l))}</h1>\n"
-    if which is .Imprint && names_operator(w) { inside.push(imprint(w, l)) }
+    if which is .Imprint && w.names_operator() { inside.push(imprint(w, l)) }
     if legal_text(w, which, l) is .Some((text, its_language)) {
         if its_language != l { inside.push("<p class=\"notice\">${plain(lang.public.LEGAL_ONLY_OTHER_LANGUAGE.to(l))}</p>\n") }
         // The operator's own file on the operator's own server. What it may load is up to `POLICY`.

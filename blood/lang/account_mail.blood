@@ -77,6 +77,13 @@ pub fn gone(instance: str, kept: bool) -> lang.Letter {
         "Your Gelabber account on $instance has been deleted. $en You have left every server.\n\nThis email is only a confirmation; there is nothing you need to do.")
 }
 
+/// An operator did it, so the person may not know yet. `contact` is where they can object.
+pub fn gone_by_operator(instance: str, contact: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Dein Gelabber-Konto wurde gelöscht", en: "Your Gelabber account has been deleted" }
+        "die Betreiber von $instance haben dein Gelabber-Konto gelöscht. Deine Nachrichten, Dateien und Reaktionen sind entfernt, und du bist aus allen Servern ausgetreten. In Direktnachrichten behalten die anderen nur ihre eigenen Nachrichten.\n\nBist du damit nicht einverstanden? Dann wende dich an: $contact"
+        "The operators of $instance have deleted your Gelabber account. Your messages, files and reactions have been removed, and you have left every server. In direct messages, the others keep only their own messages.\n\nDo you disagree? Then contact: $contact")
+}
+
 pub fn new_passkey(base: str, instance: str, name: str, at_ms: i64) -> lang.Letter {
     lang.Letter.new(lang.Text { de: "Neuer Passkey für dein Gelabber-Konto", en: "New passkey for your Gelabber account" }
         "zu deinem Gelabber-Konto auf $instance wurde am ${lang.Moment.at(at_ms, 0).date(.German)} der Passkey „$name“ hinzugefügt. Mit ihm kann man sich ohne Passwort anmelden.\n\nWarst du das nicht? Dann entferne ihn in den Einstellungen unter „Sicherheit“ und ändere dein Passwort:\n\n$base/settings/security"
