@@ -143,7 +143,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if cmd is .Send { .. } | .Flag { .. } {
                 if s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(refusal.clone()), ..f.clone() }) }
             } else if cmd is .Flags { .. } { if s.flags is .Some(f) { s.flags = .Some(Flags { server: f.server, failed: .Some(refusal.clone()) }) } }
-            else if !(cmd is .Mine) { c.fault(lang.refusal(c.language, refusal)) }
+            else if !(cmd is .Mine) { c.fault(lang.refused(refusal)) }
         }
         .Event(.Report(e)) => match e {
             .Open(o) => {
@@ -166,11 +166,11 @@ fn done(mut s: State, cmd: model.Report.Command, reply: model.Reply, mut c: app.
         (.Send { about, .. }, _) => {
             s.form = .None
             s.sent = match reported(c, about) { .Some(user) if user != c.me && !c.social.blocks(user) && !c.is_bot(user) => .Some(user), _ => .None }
-            if s.sent.is_none() { c.say(c.t(lang.reports.SENT)) }
+            if s.sent.is_none() { c.say(lang.reports.SENT) }
         }
         (.Flag { .. }, _) => {
             s.form = .None
-            c.say(c.t(lang.reports.FLAGGED))
+            c.say(lang.reports.FLAGGED)
         }
         (.Mine, .Report(.Mine { open, notices })) => {
             c.flags = Map.new()

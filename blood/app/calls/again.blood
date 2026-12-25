@@ -94,7 +94,7 @@ fn find_back(runs: bool, mut s: State, mut c: app.base.Core) {
     s.over = .None
     c.note(.Asked)
     ask(k.room, k.seat, false, .Runs, mut c)
-    c.offer(lang.calls.back_in(c.language, names(c, k.room).0), c.t(lang.calls.LEAVE), GET_OUT.clone())
+    c.offer(c.both() { c => lang.calls.back_in(c.language, names(c, k.room).0) }, lang.calls.LEAVE, GET_OUT.clone())
 }
 
 /// Goes on with the call that the host has kept, in the same seat: nobody in it notices anything.
@@ -193,9 +193,9 @@ fn cause_text(x: Cause) -> lang.Text {
 /// Ends the call that cannot go on. It says why, and offers to join again.
 fn give_up(mut s: State, room: model.Id<model.Room>, x: Cause, mut c: app.base.Core) {
     close_call(mut c)
-    let text = c.t(cause_text(x))
+    let text = cause_text(x)
     s.over = .Some(Over { room, text: text.clone(), cause: .Some(x) })
-    if c.room != .Some(room) { c.offer(move text, c.t(lang.calls.JOIN_AGAIN), "$ONCE_MORE${room.n}") }
+    if c.room != .Some(room) { c.offer(text, lang.calls.JOIN_AGAIN, "$ONCE_MORE${room.n}") }
 }
 
 /// Whether the seat goes away again and again. Asked each time it is gone.

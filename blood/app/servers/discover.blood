@@ -160,7 +160,7 @@ fn hear_no_find(mut s: State, cmd: model.Found.Command, no: model.Refusal, mut c
         }
         .Join { .. } => {
             s.finding.joining = .None
-            c.fault(lang.refusal(c.language, no))
+            c.fault(lang.refused(no))
         }
         .Look { server } => { if s.finding.seen.server == .Some(server) { s.finding.seen.wrong = .Some(no.clone()) } }
         _ => {}

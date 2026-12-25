@@ -28,7 +28,7 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
     }
     b.el(.Col, "files-tile-words") { mut b =>
         b.words(.Para, "files-name", a.name)
-        if a.failed is .Some(why) { b.words(.Alert, "field-error", why) } else if a.made is .None {
+        if a.failed is .Some(why) { b.words(.Alert, "field-error", c.t(why)) } else if a.made is .None {
             let percent = if a.from.size > 0 { std.num.min(a.sent * 100 / a.from.size, 99) } else { 0 }
             kit.progress(mut b, lang.files.uploading(c.language, a.name), percent.to_i32(), "$percent %")
             b.words(.Para, "files-size", lang.files.part(c.language, percent, a.from.size))

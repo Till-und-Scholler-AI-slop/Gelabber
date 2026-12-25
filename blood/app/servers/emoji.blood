@@ -60,9 +60,9 @@ fn on_emoji(mut s: State, move m: EmojiMsg, mut c: app.base.Core) {
 fn bring(mut s: State, h: model.Server, json: str, mut c: app.base.Core) {
     let .Ok(picked) = try std.json.decode<Vec<app.base.Picked>>(json) else { return }
     for p in picked {
-        let wrong: Option<str> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(c.t(lang.profile.NO_PICTURE)) }
-            else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refusal(c.language, .File(.TooLarge { most: model.RAW_PICTURE_MOST }))) }
-            else if h.emoji.all.len() + s.emojis.coming.len() >= model.EMOJI_MOST { .Some(c.t(lang.emoji.FULL)) } else { .None }
+        let wrong: Option<lang.Text> = if !p.mime.starts_with("image/") || p.mime == "image/svg+xml" { .Some(lang.profile.NO_PICTURE) }
+            else if p.size > model.RAW_PICTURE_MOST { .Some(lang.refused(.File(.TooLarge { most: model.RAW_PICTURE_MOST }))) }
+            else if h.emoji.all.len() + s.emojis.coming.len() >= model.EMOJI_MOST { .Some(lang.emoji.FULL) } else { .None }
         if wrong is .Some(why) {
             c.fx.push(.Forget { file: p.file.clone() })
             c.fault(why)
@@ -103,18 +103,18 @@ fn hear_emoji(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
                 return true
             }
             s.emojis.coming.retain { a => a.file != file }
-            c.fault(match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) })
+            c.fault(c.both() { c => match (try std.json.decode<model.Refusal>(body)).ok() { .Some(r) => lang.refusal(c.language, r), .None => c.t(lang.profile.UPLOAD_FAILED) } })
             true
         }
         .Progress { tag, .. } if tag.starts_with(EMOJI) => true
         .Yes { command: .Server(.AddEmoji { key, name, .. }), .. } => {
             s.emojis.coming.retain { x => x.key != key }
-            c.say(lang.emoji.added(c.language, name))
+            c.say(c.both() { c => lang.emoji.added(c.language, name) })
             true
         }
         .No { command: .Server(.AddEmoji { key, .. }), refusal } => {
             s.emojis.coming.retain { x => x.key != key }
-            c.fault(why_not(c, refusal))
+            c.fault(c.both() { c => why_not(c, refusal) })
             true
         }
         .Yes { command: .Server(.RenameEmoji { emoji, .. }), .. } => {
@@ -128,7 +128,7 @@ fn hear_emoji(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
         }
         .Yes { command: .Server(.DropEmoji { .. }), .. } => true
         .No { command: .Server(.DropEmoji { .. }), refusal } => {
-            c.fault(c.why(refusal))
+            c.fault(c.both() { c => c.why(refusal) })
             true
         }
         .Went => {

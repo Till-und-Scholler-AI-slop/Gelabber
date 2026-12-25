@@ -222,7 +222,7 @@ fn let_in(mut s: State, which: u64, now: model.LetIn, mut c: app.base.Core) {
 
 fn copy(text: str, mut c: app.base.Core) {
     c.fx.push(.Copy { text: text.clone() })
-    c.say(c.t(lang.COPIED))
+    c.say(lang.COPIED)
 }
 
 fn save(mut s: State, mut c: app.base.Core) {
@@ -274,24 +274,24 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .People(.Ask(_)), reply: .People(.Asked { user, friends }) } => {
             s.busy = false
             s.whom = ""
-            c.say(if friends { lang.people.friends_now(c.language, c.person(user)) } else { lang.people.asked(c.language, c.person(user)) })
+            c.say(c.both() { c => if friends { lang.people.friends_now(c.language, c.person(user)) } else { lang.people.asked(c.language, c.person(user)) } })
         }
         .Yes { reply: .People(.Code(code)), .. } => s.code = code.clone()
         .Yes { command: .People(.LetIn(_)), .. } => { if s.letting.try_remove(0) is .Some(key) { c.done(key) } }
         .No { command: .People(.LetIn(_)), refusal } => {
             let _ = s.letting.try_remove(0)
-            c.fault(lang.refusal(c.language, refusal))
+            c.fault(lang.refused(refusal))
         }
-        .Yes { command: .People(.Block { user }), .. } => c.say(lang.people.blocked(c.language, c.person(user)))
+        .Yes { command: .People(.Block { user }), .. } => c.say(c.both() { c => lang.people.blocked(c.language, c.person(user)) })
         .No { command: .People(.Ask(whom)), refusal } => {
             // Eight small letters can be both, and names come first.
             let code: Option<str> = if whom is .Name(typed) && refusal is .Missing { model.clean_code(typed) } else { .None }
             if code is .Some(x) { return c.ask(.People(.Ask(.Code(x)))) }
             s.busy = false
-            if whom is .User(_) { c.fault(c.why(refusal)) } else { s.wrong = .Some(refusal.clone()) }
+            if whom is .User(_) { c.fault(c.both() { c => c.why(refusal) }) } else { s.wrong = .Some(refusal.clone()) }
         }
         // Somebody else was faster; the event says how it stands now.
-        .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refusal(c.language, refusal)) } }
+        .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refused(refusal)) } }
         .Event(.People(.Asked { ask, loud: true, .. })) => tell(mut c, "ask.${ask.user.n}", lang.notify.asks_friend(c.language, c.person(ask.user)), ask.user)
         .Event(.People(.Befriended { friend, loud: true, .. })) => tell(mut c, "friend.${friend.user.n}", lang.notify.friend_yes(c.language, c.person(friend.user)), friend.user)
         .SignedOut => s = State {}

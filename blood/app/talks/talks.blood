@@ -176,7 +176,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if cmd is .Add { .. } | .Rename { .. } { s.form = .None }
             // From the list of requests the way goes on into the conversation; elsewhere nobody is moved.
             if cmd is .Answer { room, yes: true } && c.place == .Requests { c.go(.Talk(room)) }
-            if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), "$REOPEN${user.n}") }
+            if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(lang.talks.CLOSED, lang.talks.UNDO, "$REOPEN${user.n}") }
         }
         .Chosen { tag } => { if tag.starts_with(REOPEN) { c.ask(.Talk(.Open { user: model.Id<model.User> { n: std.num.parse_i64(tag[REOPEN.len()..]) ?? 0 } })) } }
         .WriteTo { name } => {
@@ -186,7 +186,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Went => match c.place { .Talk(room) => c.save(LAST, "${room.n}"), .Friends | .Requests => c.save(LAST, ""), _ => {} }
         .No { command: .Talk(_), refusal } => {
             s.busy = false
-            if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refusal(c.language, refusal)) }
+            if s.form is .Group { .. } | .Rename(_) { s.wrong = .Some(refusal.clone()) } else { c.fault(lang.refused(refusal)) }
         }
         .Event(.Talk(.Asked { room, by })) => tell(mut c, "request.${room.n}", lang.notify.asks_to_write(c.language, c.person(by)), .Requests, by)
         .Event(.Talk(.Accepted { room, by })) => tell(mut c, "yes.${room.n}", lang.notify.may_write(c.language, c.person(by)), .Talk(room), by)

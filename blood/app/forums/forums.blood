@@ -258,7 +258,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Server(.ChangeRoom { room, changes }), refusal } => {
             if s.tagging is .Some(t) && t.forum == room && t.busy {
                 if std.mem.replace(mut s.tagging, .None) is .Some(x) { s.tagging = .Some(Tagging { wrong: .Some(refusal.clone()), busy: false, ..x }) }
-            } else if changes.any({ x => x is .DropTag(_) | .MustTag(_) }) { c.fault(c.why(refusal)) }
+            } else if changes.any({ x => x is .DropTag(_) | .MustTag(_) }) { c.fault(c.both() { c => c.why(refusal) }) }
         }
         .Composed { room, text, files } => open_post(mut s, room, text, files, mut c)
         // Somebody wrote in a post that the list has not reached yet, so it belongs at the top now.
@@ -321,7 +321,7 @@ fn answered(mut s: State, q: model.Post.Command, reply: model.Reply, mut c: app.
             s.sending = .None
             s.fresh.retain { f => f.forum != forum }
             keep(s, mut c)
-            if notice is .Some(n) { c.say(c.t(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN })) }
+            if notice is .Some(n) { c.say(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN }) }
             if c.place == (app.base.Place.NewPost { server: post.server, room: forum }) { c.turn(.Room { server: post.server, room: post.room }) }
         }
         .Change { post, .. } => { if s.change is .Some(x) && x.post == post { s.change = .None } }
@@ -348,9 +348,9 @@ fn refused(mut s: State, q: model.Post.Command, refusal: model.Refusal, mut c: a
                 s.change = .Some(Change { wrong: .Some(refusal.clone()), busy: false, ..x })
                 return
             }
-            c.fault(if change is .Pinned(_) && refusal is .Denied(.TooMany) { c.t(lang.forums.PINS_FULL) } else { c.why(refusal) })
+            c.fault(c.both() { c => if change is .Pinned(_) && refusal is .Denied(.TooMany) { c.t(lang.forums.PINS_FULL) } else { c.why(refusal) } })
         }
-        .Follow { .. } | .Delete { .. } => c.fault(c.why(refusal))
+        .Follow { .. } | .Delete { .. } => c.fault(c.both() { c => c.why(refusal) })
         .Know { .. } | .Followed { .. } => {}
     }
 }

@@ -207,13 +207,13 @@ test "a setting works at once and says for two seconds that it is stored" {
 
 test "APP-029 a notice stands for five seconds, at most three at once, and the same text only once" {
     let p = start("/", 900)
-    for x in ["Notiz eins", "Notiz zwei", "Notiz zwei", "Notiz drei", "Notiz vier"] { p.app.s.core.say(x.clone()) }
+    for x in ["Notiz eins", "Notiz zwei", "Notiz zwei", "Notiz drei", "Notiz vier"] { p.app.s.core.say(lang.Text { de: x.clone(), en: x.clone() }) }
     p.tell(.Network { up: true })
     assert p.app.s.core.toasts.len() == 3
     assert p.says("Notiz zwei") && p.says("Notiz vier") && !p.says("Notiz eins")
     p.wait(5100)
     assert !p.says("Notiz")
-    p.app.s.core.fault("Das ging nicht.")
+    p.app.s.core.fault(lang.Text { de: "Das ging nicht.", en: "That did not work." })
     p.tell(.Network { up: true })
     p.wait(5100)
     assert p.says("Das ging nicht.")

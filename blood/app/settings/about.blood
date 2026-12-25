@@ -35,7 +35,7 @@ fn State.tells_news(s: State, mut c: app.base.Core) {
     // Whoever went back to an older version is not told the same again later.
     let ahead = model.Release.read(c.kept(SEEN) ?? "") is .Some(old) && model.Release.read(model.RELEASE) is .Some(now) && old.is_newer(now)
     if !ahead { c.save(SEEN, model.RELEASE) }
-    if found is .Some(n) { c.offer(lang.about.new_in(c.language, n.version), c.t(lang.about.LOOK), NEWS.clone()) }
+    if found is .Some(n) { c.offer(c.both() { c => lang.about.new_in(c.language, n.version) }, lang.about.LOOK, NEWS.clone()) }
 }
 
 /// The legal pages are a matter of the server, which says so to anybody.

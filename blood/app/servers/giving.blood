@@ -150,7 +150,7 @@ fn delivered(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.
         if d.key != key { continue }
         d.state = match no { .Some(r) => .Failed(r.clone()), .None => .Sent }
         // While the dialog is open it says so beside the friend.
-        if no is .Some(r) && !(s.form is .Invite) { c.fault("${lang.invites.not_sent(c.language, c.person(d.to))} ${lang.refusal(c.language, r)}") }
+        if no is .Some(r) && !(s.form is .Invite) { c.fault(c.both() { c => "${lang.invites.not_sent(c.language, c.person(d.to))} ${lang.refusal(c.language, r)}" }) }
     }
 }
 

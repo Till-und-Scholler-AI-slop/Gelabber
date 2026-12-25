@@ -93,7 +93,7 @@ fn from_address(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let loading = e.fresh is .Some(f) && f.from.is_empty() && f.file is .None
     let send = b.on(.Submit, Msg.Edit(.Load))
     b.enter(view.Node { kind: .Form, look: "address-form", label: c.t(lang.profile.FROM_ADDRESS), on: [send] })
-    kit.field(mut b, kit.Field { label: c.t(lang.profile.FROM_ADDRESS), value: e.address.clone(), hint: c.t(lang.profile.FROM_ADDRESS_HINT), error: e.address_wrong.clone(), limit: model.ADDRESS_MOST, kind: "url", key: 7 }, Msg.Edit(.Address { text: "" }))
+    kit.field(mut b, kit.Field { label: c.t(lang.profile.FROM_ADDRESS), value: e.address.clone(), hint: c.t(lang.profile.FROM_ADDRESS_HINT), error: e.address_wrong.clone().map({ move x => c.t(x) }), limit: model.ADDRESS_MOST, kind: "url", key: 7 }, Msg.Edit(.Address { text: "" }))
     if !e.address.trim().is_empty() || loading { b.el(.Row, "friends-buttons") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.profile.LOAD), flags: view.SENDS | if loading { view.BUSY } else { 0 } }, Msg.Edit(.Load)) } }
     b.leave()
 }

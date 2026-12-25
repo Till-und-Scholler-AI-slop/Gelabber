@@ -389,7 +389,7 @@ pub fn Safe.yes(mut s: Safe, x: model.Account.Command, r: model.Reply, mut c: ap
                 .SignOutDevice { .. } | .SignOutOthers { .. } => .Some(lang.security.SIGNED_OUT)
                 _ => .None
             }
-            if word is .Some(t) { c.say(c.t(t)) }
+            if word is .Some(t) { c.say(t) }
             s = Safe { it: s.it.clone(), asked: s.asked, shown: s.shown }
         }
         _ => {}

@@ -71,8 +71,8 @@ fn draw_safety(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let off = if manages { 0 } else { view.DISABLED }
     if !manages { kit.notice(mut b, kit.Notice { text: lang.denial(c.language, .Lacks(.ManageServer)), icon: "info", inside: true, key: 3 }) { mut _ => {} } }
     kit.group(mut b, kit.Group { title: c.t(lang.moderation.NEWCOMERS) }) { mut b =>
-        kit.select(mut b, kit.Select { label: c.t(lang.moderation.WAIT), of: spans(c.language, model.WAITS), at: place(model.WAITS, g.wait_ms), hint: c.t(lang.moderation.WAIT_HINT), flags: off, key: 7201, saved: c.is_done(WAIT), error: if s.guard.used == WAIT { s.guard.no.clone() } else { "" } }) { i => Msg.Wait(i) }
-        kit.select(mut b, kit.Select { label: c.t(lang.moderation.AGE), of: spans(c.language, model.ACCOUNT_AGES), at: place(model.ACCOUNT_AGES, g.account_age_ms), hint: c.t(lang.moderation.AGE_HINT), flags: off, key: 7202, saved: c.is_done(AGE), error: if s.guard.used == AGE { s.guard.no.clone() } else { "" } }) { i => Msg.Age(i) }
+        kit.select(mut b, kit.Select { label: c.t(lang.moderation.WAIT), of: spans(c.language, model.WAITS), at: place(model.WAITS, g.wait_ms), hint: c.t(lang.moderation.WAIT_HINT), flags: off, key: 7201, saved: c.is_done(WAIT), error: if s.guard.used == WAIT && s.guard.no is .Some(r) { lang.refusal(c.language, r) } else { "" } }) { i => Msg.Wait(i) }
+        kit.select(mut b, kit.Select { label: c.t(lang.moderation.AGE), of: spans(c.language, model.ACCOUNT_AGES), at: place(model.ACCOUNT_AGES, g.account_age_ms), hint: c.t(lang.moderation.AGE_HINT), flags: off, key: 7202, saved: c.is_done(AGE), error: if s.guard.used == AGE && s.guard.no is .Some(r) { lang.refusal(c.language, r) } else { "" } }) { i => Msg.Age(i) }
     }
 
     let send = b.on(.Submit, .SaveGuard)

@@ -170,7 +170,7 @@ fn hear_no_plan(mut s: State, cmd: model.Plan.Command, no: model.Refusal, mut c:
             s.wrong = .Some(no.clone())
         }
         .List { .. } => {}
-        _ => c.fault(lang.refusal(c.language, no))
+        _ => c.fault(lang.refused(no))
     }
 }
 

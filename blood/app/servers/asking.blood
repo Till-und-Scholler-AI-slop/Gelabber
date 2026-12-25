@@ -136,7 +136,7 @@ fn hear_join(mut s: State, cmd: model.Join.Command, reply: model.Reply, mut c: a
     match reply {
         .Join(.Asked(a)) => {
             if s.form is .Ask { done(mut s) }
-            c.say(c.t(lang.joining.SENT))
+            c.say(lang.joining.SENT)
         }
         .Join(.Decided { joins, more }) => {
             s.desk.busy = false
@@ -158,7 +158,7 @@ fn hear_no_join(mut s: State, cmd: model.Join.Command, no: model.Refusal, mut c:
         .Ask { .. } => s.wrong = .Some(no.clone())
         // Another moderator was faster, and the event says so.
         .Accept { .. } | .Decline { .. } if no is .Missing => {}
-        _ => c.fault(lang.refusal(c.language, no))
+        _ => c.fault(lang.refused(no))
     }
 }
 

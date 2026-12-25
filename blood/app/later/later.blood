@@ -268,7 +268,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         // `app.notify` announces a reminder of a message that is still there.
         .Event(.Later(.Due { message, .. })) => {
-            if message is .None { c.say(c.t(lang.later.REMINDED_GONE)) }
+            if message is .None { c.say(lang.later.REMINDED_GONE) }
             if s.rows is .Some(_) { load(mut s, mut c) }
         }
         .Event(.Later(.Saved(x))) => {
@@ -297,10 +297,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 }
                 .Vote { id, picks } => {
                     voted(id, picks, mut c)
-                    c.fault(c.why(refusal))
+                    c.fault(c.both() { c => c.why(refusal) })
                 }
                 .Voters { .. } => { if s.voters is .Some(v) { s.voters = .Some(Voters { failed: .Some(refusal.clone()), ..v.clone() }) } }
-                .End { .. } => c.fault(c.why(refusal))
+                .End { .. } => c.fault(c.both() { c => c.why(refusal) })
             }
         }
         .SignedOut => s = State {}
@@ -329,13 +329,13 @@ fn answered(mut s: State, l: model.Later.Command, reply: model.Reply, mut c: app
         .Schedule { room, at_ms, .. } => {
             s.when = .None
             c.news.push(.Planned(room))
-            c.say(lang.later.will_send(c.language, c.soon(at_ms)))
+            c.say(c.both() { c => lang.later.will_send(c.language, c.soon(at_ms)) })
         }
         .Change { .. } => s.when = .None
         .Remind { at_ms, .. } => {
             if at_ms is .Some(at) {
                 s.when = .None
-                c.say(lang.later.remind_at(c.language, c.soon(at)))
+                c.say(c.both() { c => lang.later.remind_at(c.language, c.soon(at)) })
             }
         }
         _ => {}
@@ -351,7 +351,7 @@ fn refused(mut s: State, l: model.Later.Command, why: model.Refusal, mut c: app.
         s.when = .Some(When { wrong: .Some(why.clone()), busy: false, ..w.clone() })
         return
     }
-    c.fault(reason(c, l is .Save { .. }, why))
+    c.fault(c.both() { c => reason(c, l is .Save { .. }, why) })
 }
 
 fn reason(c: app.base.Core, saving: bool, why: model.Refusal) -> str {
