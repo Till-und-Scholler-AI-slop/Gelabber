@@ -121,6 +121,20 @@ test "a new start reads the same community, and its ids go on growing when the c
     }
 }
 
+test "a bot that was deleted is gone after a new start too, and the others are there" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([program_tables()])?
+        let (one, other): (model.Id<model.User>, model.Id<model.User>) = (s.world.new_id(), s.world.new_id())
+        let server = s.server
+        s.world.act<()>(.None) { mut w =>
+            for id in [one, other] { w.put_program(model.User { id, name: "Bot", username: "bot${id.n}", bot: true }, Program { server, room: .None, calls: false })? }
+            w.end_program(one)?
+        }?
+        let again = World.open(Settings {})?
+        assert again.programs.keys() == [other]
+    }
+}
+
 priv fn say(mut s: Stage, name: str) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let event = renamed(s, name)
     tell(mut s.world, .Server(s.server), event)?

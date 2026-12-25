@@ -495,3 +495,14 @@ test "OPS-074 the log says why the disk did not take an upload" {
         assert lines.len() == 1 && lines[0].contains("\"request\":\"/api/files\"") && lines[0].contains("\"why\":\"no such file: ")
     }
 }
+
+test "four pushes are on their way at once, and the others wait for them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, Answering } {
+        let a = open()?
+        for n in 1i64..=6 {
+            a.world.pushes.out.push(srv.live.Pushed { device: model.Id<srv.live.PushDevice> { n }, class: .Direct, about: n, parcel: push.Parcel { endpoint: "https://push.example.org/$n", p256dh: "", auth: "", private: "", contact: "", payload: "", keep_s: 60, now_ms: 0 } })
+        }
+        a.work_off()
+        assert a.waiting.len() == 4 && a.world.pushes.out.len() == 2
+    }
+}

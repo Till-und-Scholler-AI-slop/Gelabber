@@ -549,3 +549,17 @@ test "MSG-132 ACC-205 ACC-206 APP-152 APP-153 APP-154 what somebody wants to see
         assert taste(rafi.user)? == model.Message.Taste { cards: false } && taste(s.till.user)? == model.Message.Taste {}
     }
 }
+
+test "@everyone in a group calls nobody" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Group, name: "Trio", server: .None })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user, added_ms: 1 })? }
+        }?
+        assert ask(mut s, till, .Send { key: "g1", room, text: "@everyone look" })? is .Yes(.Message(.Sent { message, .. })) && message.calls is .None
+        assert ask(mut s, till, .Send { key: "g2", room, text: "<@${rafi.user.n}> look" })? is .Yes(.Message(.Sent { message, .. })) && message.calls is .Some(c) && c.people == [rafi.user]
+    }
+}

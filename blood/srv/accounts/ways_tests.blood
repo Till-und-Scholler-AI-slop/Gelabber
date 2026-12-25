@@ -283,6 +283,10 @@ test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in th
         let .Ok(.Account(.Go { address, wait })) = command(mut s, me, .Connect { proof: proof("right horse"), provider: "test" }) else { assert false }
         let theirs = visit(mut s, address, srv.pretend.Person { subject: "b-2", email: "b@example.org" })?
         assert ask_door(mut s, "", .Back { wait: wait.clone(), theirs: theirs.clone() }).no() == .Some(.SignedOut)
+        // Only the sign-in that asked for it ends it, and not another one of the same person.
+        let elsewhere = log_in(mut s, "anna@example.org", "right horse").cookie
+        assert who(s.world, elsewhere)? is .Some(_)
+        assert ask_door(mut s, elsewhere, .Back { wait: wait.clone(), theirs: theirs.clone() }).no() == .Some(.Account(.Old))
         assert ask_door(mut s, token, .Back { wait, theirs }).reply()? == .Connected { provider: "test" }
         assert page(mut s, me)?.connected[0].email == "b@example.org"
         assert through(mut s, "", srv.pretend.Person { subject: "b-2", email: "b@example.org" })?.reply()? == .In { id: me.user }
@@ -345,5 +349,21 @@ test "half ACC-055 ACC-063 an app signs in through a page in the browser, which 
         let in = send_from(mut s, "192.0.2.9", "Gelabber-Desktop/1.2.3 (macos)", "/api/door", "", std.json.encode(model.Door.Ask.Wait { wait }))
         assert in.reply()? is .In { .. } && who(s.world, in.cookie)?.is_some()
         assert ask_door(mut s, "", .App { code }).no() == .Some(.Account(.Old))
+    }
+}
+
+test "connecting a provider confirms the address only when the provider vouches for it and it is the same" {
+    for (vouched, email, confirmed) in [(false, "Anna@example.org", false), (true, "other@example.org", false), (true, "Anna@example.org", true)] {
+        provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+            let s = srv.live.Stage.open([tables()])?
+            srv.live.later(1_000_000_000)
+            let token = anna(mut s)
+            with_provider(mut s)
+            let .Some(me) = who(s.world, token)? else { assert false }
+            let .Ok(.Account(.Go { address, wait })) = command(mut s, me, .Connect { proof: proof("right horse"), provider: "test" }) else { assert false }
+            let theirs = visit(mut s, address, srv.pretend.Person { subject: "a-1", email: email.clone(), vouched })?
+            assert ask_door(mut s, token, .Back { wait, theirs }).reply()? == .Connected { provider: "test" }
+            assert page(mut s, me)?.confirmed == confirmed
+        }
     }
 }

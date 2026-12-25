@@ -227,6 +227,7 @@ test "half ACC-076 ACC-078 a new address holds once its link was opened, also si
         let reset_link = mails(mut s)?[0].2.clone()
         assert command(mut s, me, .ChangeEmail { proof: proof("right horse"), email: "ANNA@example.org" }) == .Err(.Account(.SameAddress))
         assert command(mut s, me, .ChangeEmail { proof: proof("wrong horse"), email: "neu@example.net" }) == .Err(WRONG)
+        assert command(mut s, me, .ChangeEmail { proof: proof("right horse"), email: "neu at example.net" }) is .Err(.Bad { field: .Email, .. })
         assert command(mut s, me, .ChangeEmail { proof: proof("right horse"), email: "neu@example.net" }) == .Ok(.Account(.Mailed))
         assert page(mut s, me)?.email == "anna@example.org"
         let sent = mails(mut s)?

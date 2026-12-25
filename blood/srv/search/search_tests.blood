@@ -218,6 +218,9 @@ test "MSG-161 up to 25 posts are found by their title, the newest first, and a f
         assert posts.len() == 25 && posts[0] == made[26] && hits.is_empty()
         let .Search(.Found { posts: of_rafi, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { place: .Server(server), text: "zelt", from: .Some(rafi.user) })))? else { assert false }
         assert of_rafi.is_empty()
+        // A title mentions nobody.
+        let .Search(.Found { posts: naming_rafi, .. }) = ask(mut s, rafi, .Search(.Find(model.Search { place: .Server(server), text: "zelt", mentions: .Some(rafi.user) })))? else { assert false }
+        assert naming_rafi.is_empty()
         assert refusal(mut s, eva, model.Search { place: .Server(server), text: "zelt" })? == .Some(.Missing)
     }
 }

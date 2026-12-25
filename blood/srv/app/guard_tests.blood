@@ -100,3 +100,19 @@ test "one person holds a limited number of live connections and of sessions that
         assert !heard(mut a, 500).any({ t => t.contains("Welcome") })
     }
 }
+
+test "a poll ends at its time by itself" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let (a, people) = friends()?
+        let (till, olga) = (people[0].clone(), people[1].clone())
+        let .Talk(.Opened(room)) = yes(mut a, till, .Talk(.Open { user: olga.user }))? else { assert false }
+        let .Message(.Sent { message, .. }) = yes(mut a, till, .Poll(.Start { key: "p", room, question: "Where to?", options: ["Sea", "Hills"], many: false, hours: 1 }))? else { assert false }
+        let _ = yes(mut a, olga, .Poll(.Vote { id: message.id, picks: [1] }))?
+        for (ms, ended) in [(3_500_000i64, false), (100_000i64, true)] {
+            std.sys.Clock.Test.advance(std.time.millis(ms))
+            a.beat()
+            let .Message(.Page { messages, .. }) = yes(mut a, olga, .Message(.Read { room, part: .Newest }))? else { assert false }
+            assert messages.any({ m => m.line is .Some(.PollEnded { won, .. }) && won == ["Hills"] }) == ended
+        }
+    }
+}
