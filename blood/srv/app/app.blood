@@ -36,6 +36,9 @@ pub struct App {
     priv waiting: Map<u64, Waiting>
     /// The jobs that ask another service: which one, and when that began.
     priv outside: Map<u64, (str, u64)>
+    /// The files that a job at work may leave behind, and those that a finished one may have.
+    priv making: Map<u64, Vec<i64>> = Map.new()
+    priv made: Vec<i64> = []
     priv tickets: u64
     priv answers: Vec<(u64, srv.live.Response)>
     /// One archive is being made.
@@ -211,14 +214,16 @@ priv fn App.answer(mut a: App, conn: u64, move r: srv.live.Request, done: Option
 }
 
 /// Writes to the log that something failed, and returns what the person sees of it.
-priv fn App.failed(mut a: App, reference: str, what: str, which: str) -> str needs { std.sys.Clock } {
-    a.world.note(.Error, "a $what failed", [("id", reference.clone()), (what.clone(), which.clone())].to_vec())
+priv fn App.failed(mut a: App, reference: str, what: str, which: str, why: str = "") -> str needs { std.sys.Clock } {
+    let fields = [("id", reference.clone()), (what.clone(), which.clone())].to_vec()
+    if !why.is_empty() { fields.push(("why", why.clone())) }
+    a.world.note(.Error, "a $what failed", fields)
     reference.clone()
 }
 
 /// The answer to a request that is refused, or that the server failed at.
-pub fn App.decline(mut a: App, r: srv.live.Request, no: model.Refusal) -> srv.live.Response needs { std.sys.Clock, std.sys.Random } {
-    let reference = if no is .Broken { a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path)) } else { "" }
+pub fn App.decline(mut a: App, r: srv.live.Request, no: model.Refusal, why: str = "") -> srv.live.Response needs { std.sys.Clock, std.sys.Random } {
+    let reference = if no is .Broken { a.failed(if r.id.is_empty() { srv.live.reference() } else { r.id }, "request", srv.live.plain_path(r.path), why) } else { "" }
     if srv.bots.is_program(r) { return srv.bots.refused(r, no, reference) }
     if no is .Broken { .Json { status: 500, body: std.json.encode(model.Failure { reference }) } } else { refused(no) }
 }
@@ -279,6 +284,8 @@ fn App.submit(mut a: App, job: jobs.Job, move who: Waiting) -> bool needs { jobs
     if a.waiting.len() >= JOBS_MOST { return false }
     a.tickets += 1
     if service_of(job) is .Some(name) { a.outside.insert(a.tickets, (name, now_us())) }
+    let makes = job.makes()
+    if !makes.is_empty() { a.making.insert(a.tickets, makes) }
     a.waiting.insert(a.tickets, move who)
     jobs.Jobs.submit(a.tickets, job.clone())
     true
@@ -290,7 +297,13 @@ pub fn App.jobs_waiting(a: App) -> u64 { a.waiting.len() }
 pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random } {
     while jobs.Jobs.finished() is .Some((ticket, done)) {
         if a.outside.remove(ticket) is .Some((name, since)) { a.world.meters.took("gelabber_upstream_request_duration_seconds{upstream=\"$name\"}", now_us() - since) }
+        // Whoever asked may be gone, and the database may not take it. `clear_up` looks what became of it.
+        if a.making.remove(ticket) is .Some(ids) { a.made.append_cloned(ids) }
         let .Some(waits) = a.waiting.remove(ticket) else { continue }
+        if done is .Broke(why) {
+            a.broke(move waits, why)
+            continue
+        }
         match move waits {
             .Command { conn, who, id, command } => { if a.conns.contains(conn) { a.command(conn, who, id, command.clone(), .Some(done)) } }
             .Request { conn, request } => a.answer(conn, request.clone(), .Some(done))
@@ -308,6 +321,22 @@ pub fn App.work_off(mut a: App) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sy
     a.ask_pages()
     a.send_pushes()
     a.begin_archive()
+}
+
+/// The disk failed a job, so nothing goes on. Its person hears that the server is at fault, the log why.
+priv fn App.broke(mut a: App, move waits: Waiting, why: str) needs { std.sys.Clock, std.sys.Random } {
+    match move waits {
+        .Command { conn, id, command, .. } => {
+            let reference = a.failed(srv.live.reference(), "command", kind_of(command), why)
+            if a.conns.contains(conn) { a.world.send(conn, .No { id, refusal: .Broken, reference }) }
+        }
+        .Request { conn, request } => {
+            let answer = a.decline(request, .Broken, why)
+            a.answers.push((conn, answer))
+        }
+        // Only what a person waits for writes files of theirs.
+        _ => {}
+    }
 }
 
 /// Gives the pages that messages link to to the threads.
@@ -402,6 +431,7 @@ pub fn App.beat(mut a: App) needs { sql.Db, std.sys.Clock } {
 /// Clears up. The edge calls it once a minute.
 pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
     if a.backing_up { return }
+    a.drop_unknown()
     a.world.forget_sessions()
     a.world.forget_limits()
     // The next minute tries again; `store.Reported` says what was wrong.
@@ -409,6 +439,22 @@ pub fn App.clear_up(mut a: App) needs { sql.Db, std.sys.Clock, std.sys.Fs } {
         store.forget_keys(srv.live.now_ms() - KEYS_KEPT_MS)?
         tick(mut w)?
         pass_on(mut w)?
+    }
+}
+
+/// Removes what jobs left in the folder and the database does not know: an upload that was refused after a look into
+/// it, or one that did not fit into the database. On a full disk nothing else makes room again.
+priv fn App.drop_unknown(mut a: App) needs { sql.Db, std.sys.Fs } {
+    for id in std.mem.replace(mut a.made, []) {
+        let file = model.Id<model.File> { n: id }
+        let gone: Option<()> = try {
+            if !store.has_body(file)? {
+                let path = a.world.settings.file_path(file)
+                for p in ["$path.part", path, jobs.small_path(path, 0), jobs.small_path(path, 1)] { if std.sys.Fs.exists(p)? { std.sys.Fs.remove(p)? } }
+            }
+        }
+        // The next minute tries again.
+        if gone is .None { a.made.push(id) }
     }
 }
 

@@ -9,7 +9,9 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
     let week = model.first_id<model.Message>(now - 7 * srv.live.DAY_MS).n
     let month = model.first_id<model.Message>(now - 30 * srv.live.DAY_MS).n
     let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()?, pending: srv.accounts.count_waiting()?, disabled: .Some(srv.accounts.accounts_that(.Disabled)?.len().to_i64()) }
-    for id in w.people.keys_view() {
+    for u in w.people.values_view() {
+        if !u.has_account() { continue }
+        let id = u.id
         accounts.all += 1
         if id.n >= week { accounts.week += 1 }
         if id.n >= month { accounts.month += 1 }
@@ -49,6 +51,7 @@ priv fn warnings(w: srv.live.World) -> Vec<model.Operator.Warning> {
     let out: Vec<model.Operator.Warning> = []
     if !w.sends_mail() { out.push(.NoMail) }
     if w.backup_broke_ms is .Some(ms) { out.push(.BackupBroke { ms }) }
+    if w.files_broken { out.push(.FilesBroken) }
     if w.proxy_silent { out.push(.ProxySilent) }
     out
 }

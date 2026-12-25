@@ -179,6 +179,8 @@ fn Fake.settings(f: Fake) -> model.Operator.Reply {
         model.Operator.Fixed { name: "GELABBER_PUBLIC", value: PUBLIC.clone(), given: true }
         model.Operator.Fixed { name: "GELABBER_DATA", value: "/data", given: false }
         model.Operator.Fixed { name: "GELABBER_MAIL", value: "mail.example.test:587", given: true }
+        model.Operator.Fixed { name: "GELABBER_PUSH_KEY", value: "", given: true, hidden: true }
+        model.Operator.Fixed { name: "GELABBER_GIF_KEY", value: "", given: false, hidden: true }
     ] }
 }
 

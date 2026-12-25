@@ -140,10 +140,10 @@ test "a page longer than the window scrolls, and Tab brings what it reaches into
 test "a shortcut works wherever the focus is, but not under a dialog" {
     let t = parts(1800.0)
     let on = t.s.play.app.s.parts.sound
-    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: host.desk.held(app.base.Key { key: "", ctrl: true, shift: true }, host.desk.mac()) })
     assert t.s.play.app.s.parts.sound != on
     t.click("button", "Löschen")
-    t.feed(.Key { key: .Char { ch: 'm' }, mods: ui.Mods { ctrl: true, shift: true } })
+    t.feed(.Key { key: .Char { ch: 'm' }, mods: host.desk.held(app.base.Key { key: "", ctrl: true, shift: true }, host.desk.mac()) })
     assert t.s.play.app.s.parts.sound != on
 }
 

@@ -89,6 +89,10 @@ fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn
     if all.is_empty() { return }
     let n = all.len().to_i64()
     let at: i64 = 0
+    // From a second button of a row, such as its menu, the way goes on from that row.
+    let mine: Vec<u32> = []
+    if a.screen.root.at(row) is .Some(r) { controls(r, mut mine) }
+    for i in 0..all.len() { if !all.contains(id) && !mine.is_empty() && all[i] == mine[0] { at = i.to_i64() } }
     for i in 0..all.len() { if all[i] == id { at = i.to_i64() } }
     let to = match key { .Home => 0, .End => n - 1, .Up | .Left => at - 1, _ => at + 1 }
     to = if group != 0 { (to + n) % n } else { std.num.clamp<i64>(to, 0, n - 1) }

@@ -401,3 +401,20 @@ test "APP-163 the colours of a Linux desktop reach the client whenever they chan
         assert c.app.s.core.system_theme is .None && c.app.s.core.system_dark && c.app.s.core.system_still
     }
 }
+
+test "APP-275 when no browser takes a link the window says so, and a file that no program opens can be saved" {
+    provide { host.system.Outside.Pretend, Files, std.sys.Clock.Fixed } {
+        host.system.Stage.answer_later()
+        let a = Around { desk: a_desk() }
+        let c = start(wants([]))
+        host.system.Stage.feed(.Unopened { path: "https://example.org/a" })
+        let _ = a.tend(mut c, app.play.NOW, 1000, true)
+        assert c.tasks.contains(.Unopened { path: "https://example.org/a" })
+        unopened(mut c, mut a, "https://example.org/a")
+        assert c.app.screen.root.words().contains("Der Browser ließ sich nicht öffnen.")
+        unopened(mut c, mut a, "/tmp/downloads/plan.pdf")
+        assert a.wishes.len() == 1
+        unopened(mut c, mut a, "/home/x/some folder")
+        assert a.wishes.len() == 1
+    }
+}

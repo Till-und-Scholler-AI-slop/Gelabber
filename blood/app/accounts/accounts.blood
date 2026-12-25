@@ -152,6 +152,7 @@ fn leave(mut s: State, mut c: app.base.Core) {
     let .Some(l) = s.leaving.clone() else { return }
     if l.busy { return }
     s.leaving = .Some(Leaving { to: l.to.clone(), busy: true })
+    c.signs_out = l.to is .Out | .AllOut
     match l.to {
         .Reload => c.fx.push(.Reload)
         .Out => c.fx.push(.Http { tag: LEAVE.clone(), method: "POST", path: "/api/sign-out", body: "" })
@@ -168,6 +169,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             match tag {
                 "accounts.leave" => {
                     if status / 100 != 2 {
+                        c.signs_out = false
                         if s.leaving is .Some(l) { s.leaving = .Some(Leaving { to: l.to.clone(), failed: true }) }
                         return
                     }

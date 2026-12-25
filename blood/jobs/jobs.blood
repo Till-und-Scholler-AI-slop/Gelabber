@@ -33,6 +33,29 @@ pub enum Job {
 /// that nobody waits for a slow site to sign in.
 pub fn Job.is_outside(j: Job) -> bool { j is .Mail { .. } || j is .Ask(_) || j is .Unfold(_) || j is .Gif(_) }
 
+/// What the disk said, for the log. What people meet has words instead of a number.
+pub fn disk_said(kind: std.sys.IoKind, path: str) -> str {
+    let what = match kind {
+        .Other { code: 28 } => "no space left on the disk"
+        .Other { code: 30 } => "the disk can only be read"
+        .NotFound => "no such file"
+        k => std.text.show(k)
+    }
+    "$what: $path"
+}
+
+/// The files that the job may leave in the folder, whole or not.
+pub fn Job.makes(j: Job) -> Vec<i64> {
+    match j {
+        .Keep { path, .. } => [std.num.parse_i64(std.path.file_name(path) ?? "") ?? 0]
+        .Crop(p) => [p.id]
+        .Cut { id, .. } | .Shrink { id, .. } => [id]
+        .Gif(p) => [p.id]
+        .Unfold(l) => l.ids.clone()
+        _ => []
+    }
+}
+
 /// `Checked` and `Rehashed` name the hash they compared with, because it can change meanwhile.
 @derive(Eq, Show)
 pub enum Done {
@@ -44,6 +67,8 @@ pub enum Done {
     Crop { id: i64, kept: Option<Kept> }
     Cut { id: i64, kept: Kept }
     Refused(model.Refusal)
+    /// The disk did not do it, and this is what it said. Nobody asked for anything wrong.
+    Broke(str)
     /// None when the mail is with the mail server.
     Mailed(Option<Undelivered>)
     /// None when no answer came.
@@ -67,17 +92,15 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, std.sys.Random
             .Rehashed { stored: stored.clone(), hash }
         }
         .Cut { id, from, to, part, cut } => {
-            let got = try remade(from, to, .Cut { part, cut })
-            match got {
-                .Ok(kept) => .Cut { id, kept }
-                .Err(no) => .Refused(no)
+            try { .Cut { id, kept: remade(from, to, .Cut { part, cut })? } } catch {
+                std.sys.IoError { kind, path } => .Broke(disk_said(kind, path))
+                no => .Refused(no)
             }
         }
         .Shrink { id, from, to } => {
-            let got = try remade(from, to, .Shrink)
-            match got {
-                .Ok(kept) => .Cut { id, kept }
-                .Err(no) => .Refused(no)
+            try { .Cut { id, kept: remade(from, to, .Shrink)? } } catch {
+                std.sys.IoError { kind, path } => .Broke(disk_said(kind, path))
+                no => .Refused(no)
             }
         }
         .Mail { by, letter } => .Mailed((try deliver(by, letter)).err())
@@ -86,13 +109,16 @@ pub fn run(job: Job, memory_kib: u32) -> Done needs { std.sys.Fs, std.sys.Random
         .Gif(p) => .Gif(pick(p))
         .Push(p) => .Pushed(deliver_push(p))
         .Note { folder, notes } => .Noted(note(folder, notes))
-        .Crop(p) => .Crop { id: p.id, kept: try crop_out(p) }
+        .Crop(p) => try { .Crop { id: p.id, kept: .Some(crop_out(p)?) } } catch {
+            std.sys.IoError { kind, path } => .Broke(disk_said(kind, path))
+            model.Refusal.File { .. } => .Crop { id: p.id, kept: .None }
+            no => .Refused(no)
+        }
         .Pack { pieces, to, most, at_ms } => .Packed(pack(pieces, to, most, at_ms, WIDE))
         .Keep { part, path, claimed } => {
-            let got = try keep(part, path, claimed)
-            match got {
-                .Ok(kept) => .Kept(kept)
-                .Err(no) => .Refused(no)
+            try { .Kept(keep(part, path, claimed)?) } catch {
+                std.sys.IoError { kind, path: at } => .Broke(disk_said(kind, at))
+                no => .Refused(no)
             }
         }
     }

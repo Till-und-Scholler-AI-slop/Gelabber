@@ -33,6 +33,27 @@ test "OPS-169 the server backs itself up once a day, makes up for a missed one, 
     }
 }
 
+test "a backup holds the legal texts as they are now" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single } {
+        std.sys.Fs.make_dir_all("/data/files")?
+        std.sys.Fs.make_dir_all("/data/legal")?
+        std.sys.write_text("/data/legal/privacy.de.html", "old")?
+        std.sys.write_text("/data/legal/terms.de.html", "terms")?
+        store.prepare()?
+        let d = new_desk(from(["GELABBER_DATA=/data", "GELABBER_BACKUPS=/backups"])?)?
+        defer close_desk(move d)
+        std.sys.Clock.Test.advance(std.time.nanos(1_798_032_000_000_000_000))
+        all_of(mut d)
+        assert std.sys.Fs.read_text("/backups/legal/privacy.de.html")? == "old"
+        std.sys.write_text("/data/legal/privacy.de.html", "new")?
+        std.sys.Fs.remove("/data/legal/terms.de.html")?
+        std.sys.Clock.Test.advance(std.time.nanos(24 * HOUR_NS))
+        all_of(mut d)
+        // A page that the operator took down does not come back with a restore.
+        assert std.sys.Fs.read_text("/backups/legal/privacy.de.html")? == "new" && !std.sys.Fs.exists("/backups/legal/terms.de.html")?
+    }
+}
+
 test "OPS-171 a failed backup is told and tried again an hour later, and the old ones stay" {
     provide { std.sys.Clock.Test, std.sys.MemFs, std.sys.Stdio.Null, sql.sqlite.Open("/data/gelabber.db", trusted: true), store.Single, srv.live.Dice } {
         std.sys.Fs.make_dir_all("/data/files")?

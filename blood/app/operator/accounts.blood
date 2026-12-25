@@ -62,7 +62,7 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
             kit.chip(mut b, c.t(standing(a)))
             if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) }
         }
-        if a.standing is .Disabled { why, until_ms } { kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "$why ${ends(until_ms, c)}", inside: true }) { mut _ => {} } }
+        if a.standing is .Disabled { why, until_ms } { kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "$why · ${ends(until_ms, c)}", inside: true }) { mut _ => {} } }
         if a.standing is .Leaving { at_ms } { kit.notice(mut b, kit.Notice { icon: "clock", text: lang.operator.leaves(c.language, day(at_ms, c)), inside: true }) { mut _ => {} } }
         b.el(.List, "contact-about") { mut b =>
             fact(c.t(lang.accounts.USERNAME), "@${a.user.username}", mut b)
@@ -100,7 +100,7 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
             let w = x.written[x.written.len() - 1 - i]
             b.enter(view.Node { kind: .Item, look: "op-letter", key: w.message.id.n.to_u64() })
             b.words(.Para, "op-under", "${when(w.message.made_ms, c)} · ${w.by ?? c.t(lang.operator.BY_ITSELF)} · ${c.t(if w.seen_ms.is_some() { lang.operator.LETTER_SEEN } else { lang.operator.LETTER_NEW })}")
-            b.words(.Para, "op-text", w.message.text)
+            app.text.draw(mut b, c, w.message.text, app.text.Reading { key: w.message.id.n.to_u64() })
             b.leave()
         }
         b.leave()

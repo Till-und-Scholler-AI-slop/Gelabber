@@ -22,3 +22,14 @@ test "of a folder with very many files only the first ones are shown, and that i
         assert look("/d", "/") is .Folder { entries, more, .. } && more && entries.len() == FOLDER_MOST
     }
 }
+
+test "APP-287 a file is saved in the folder that the desktop has for downloads" {
+    provide { std.sys.MemFs } {
+        assert downloads("/home/x", "/home/x/.config") == "/home/x/Downloads"
+        std.sys.Fs.make_dir_all("/home/x/.config")?
+        for l in [("\"$$HOME/Téléchargements\"", "/home/x/Téléchargements"), ("\"/data/new\"", "/data/new"), ("nonsense", "/home/x/Downloads")] {
+            std.sys.write_text("/home/x/.config/user-dirs.dirs", "# a comment\nXDG_DESKTOP_DIR=\"$$HOME/Bureau\"\nXDG_DOWNLOAD_DIR=${l.0}\n")?
+            assert downloads("/home/x", "/home/x/.config") == l.1
+        }
+    }
+}
