@@ -31,6 +31,8 @@ struct Pilot {
     link: str = ""
     ends: Option<host.window.End> = .None
     look: Look = Look {}
+    /// How long it waits between two looks for new steps. `pace 500` lets the program rest, for measuring what it needs then.
+    pace_ms: i64 = 2
     said: str = ""
 }
 
@@ -154,6 +156,10 @@ fn Pilot.ask(mut p: Pilot, folder: str) needs { std.sys.Fs } {
     p.said = ""
     for l in text.lines() {
         if l.trim().is_empty() { continue }
+        if l.starts_with("pace ") {
+            p.pace_ms = number(l.split(" "), 1).to_i64()
+            continue
+        }
         if read_step(l) is .Some(d) { p.steps.push(d) } else { p.said.push("no such step: $l\n") }
     }
     if p.steps.is_empty() { p.answer(folder) }
