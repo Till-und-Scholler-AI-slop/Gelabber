@@ -312,7 +312,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             match cmd {
                 .Change { .. } | .ChangeRoom { .. } => refused(mut s, cmd, refusal)
                 // There is no form in which the reason could stand.
-                .MoveRoom { .. } | .DeleteRoom { .. } | .AskRulesAgain { .. } | .Confirm { .. } => c.fault(lang.refusal(c.language, refusal))
+                .MoveRoom { .. } | .DeleteRoom { .. } | .AskRulesAgain { .. } | .Confirm { .. } => c.fault(lang.refused(refusal))
                 .Arrange { .. } => not_arranged(mut s, mut c)
                 _ => s.wrong = .Some(refusal.clone())
             }

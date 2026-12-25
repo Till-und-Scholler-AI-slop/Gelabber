@@ -288,5 +288,5 @@ fn refused(mut s: State, list: bool, form: bool, picture: bool, no: model.Refusa
     if list {
         // The list on the screen stays when only its renewal failed.
         if !(s.page is .Some(.Bot) && s.bots.is_some()) { s.failed = .Some(no.clone()) }
-    } else if form && s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(no.clone()), ..f.clone() }) } else if !(picture && app.cut.refused(mut s.picture, no, shape())) { c.fault(c.why(no)) }
+    } else if form && s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(no.clone()), ..f.clone() }) } else if !(picture && app.cut.refused(mut s.picture, no, shape())) { c.fault(c.both() { c => c.why(no) }) }
 }

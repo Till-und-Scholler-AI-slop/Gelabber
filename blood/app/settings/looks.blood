@@ -262,7 +262,7 @@ fn State.refused_by(mut s: State, refusal: model.Refusal, mut c: app.base.Core) 
     }
     s.settle(mut c)
     s.put_on(mut c)
-    c.fault(lang.refusal(c.language, refusal))
+    c.fault(lang.refused(refusal))
 }
 
 pub fn theme_name(c: app.base.Core, t: model.Theme) -> str { if t.name.is_empty() { c.t(lang.themes.name(t.id)) } else { t.name.clone() } }

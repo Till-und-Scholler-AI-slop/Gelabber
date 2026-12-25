@@ -689,7 +689,7 @@ fn no(mut s: State, q: model.Drawing.Command, refusal: model.Refusal, mut c: app
         return
     }
     // Somebody else was faster: there is nothing left to change, or to bring back.
-    if refusal is .Missing && q is .Back { .. } { undo(mut s, mut c) } else { c.fault(c.why(refusal)) }
+    if refusal is .Missing && q is .Back { .. } { undo(mut s, mut c) } else { c.fault(c.both() { c => c.why(refusal) }) }
 }
 
 /// The shortcuts that work on the board now.

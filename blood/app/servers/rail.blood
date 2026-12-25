@@ -119,7 +119,7 @@ fn arranged(mut s: State) {
 fn not_arranged(mut s: State, mut c: app.base.Core) {
     if std.mem.replace(mut s.rail_was, .None) is .Some(old) { c.put_rail(old) }
     s.rail_sent = 0
-    c.fault(c.t(lang.rail.NOT_SAVED))
+    c.fault(lang.rail.NOT_SAVED)
 }
 
 /// Makes the folder of the form, or renames one.
@@ -134,7 +134,7 @@ fn save_folder(mut s: State, mut c: app.base.Core) {
         .NewFolder(first) => {
             let servers: Vec<model.Id<model.Server>> = [first]
             for id in c.rail.order() { if id != first && s.ticked.contains(id) { servers.push(id) } }
-            if servers.len() < 2 { return c.fault(c.t(lang.rail.NEEDS_ANOTHER)) }
+            if servers.len() < 2 { return c.fault(lang.rail.NEEDS_ANOTHER) }
             arrange(mut s, mut c, c.rail.grouped(name, servers))
             if c.rail.folder_of(first) is .Some(f) { close(mut c, f.id, false) }
         }

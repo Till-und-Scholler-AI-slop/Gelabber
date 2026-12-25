@@ -53,7 +53,7 @@ fn handed(mut s: State, status: i64, body: str, mut c: app.base.Core) {
 }
 
 fn leave_share(mut s: State, why: lang.Text, mut c: app.base.Core) {
-    c.say(c.t(why))
+    c.say(why)
     forget_share(mut s, mut c)
     c.back_to(.Start)
 }

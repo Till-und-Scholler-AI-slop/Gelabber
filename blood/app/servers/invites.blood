@@ -81,7 +81,7 @@ fn hear_invite(mut s: State, cmd: model.Invite.Command, reply: model.Reply, mut 
         .Invite(.List(all)) => s.desk.invites = all.clone()
         .Invite(.Revoked { count }) => {
             s.desk.invites = []
-            c.say(lang.joining.revoked(c.language, count))
+            c.say(c.both() { c => lang.joining.revoked(c.language, count) })
         }
         _ => { if cmd is .Revoke { code } { s.desk.invites.retain { i => i.code != code } } }
     }
@@ -98,7 +98,7 @@ fn hear_no_invite(mut s: State, cmd: model.Invite.Command, no: model.Refusal, mu
         }
         // Such a link does not work any more, which is what the person wanted.
         .Revoke { code } if no is .Missing => s.desk.invites.retain { i => i.code != code }
-        _ => c.fault(lang.refusal(c.language, no))
+        _ => c.fault(lang.refused(no))
     }
 }
 

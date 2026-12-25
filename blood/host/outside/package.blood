@@ -25,7 +25,7 @@ Package {
         windows: Link {
             c_sources: ["c/gab_desk_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
-            libs: ["user32", "shell32", "ole32", "advapi32", "gdi32", "uuid", "comctl32", "ws2_32"]
+            libs: ["user32", "shell32", "ole32", "advapi32", "gdi32", "dwrite", "uuid", "comctl32", "ws2_32"]
         }
     }
 }

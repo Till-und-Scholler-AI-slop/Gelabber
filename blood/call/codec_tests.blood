@@ -48,3 +48,48 @@ test "a way to code that fails is not taken again, and the call goes on with the
         assert e.coded().runs == .Some(Coder { codec: .Vp8 })
     }
 }
+
+/// Who watches: a browser that shows all of it, Safari on a Mac without AV1, a Firefox on a system without H.264, a
+/// desktop program whose graphics card knows AV1, and one on Linux without a card.
+priv fn viewers() -> Vec<Vec<media.wire.Codec>> { [[.H264, .Vp8, .Vp9, .Av1], [.H264, .Vp8, .Vp9, .Hevc], [.Vp8, .Vp9, .Av1], [.H264, .Av1, .Vp8, .Vp9, .Hevc], [.H264, .Vp8, .Vp9]] }
+/// Who sends: Linux or Windows with a card for AV1, a Mac, and a computer without any card.
+priv fn senders() -> Vec<Gear> {
+    let card: Vec<Coder> = [Coder { codec: .H264, hardware: true }, Coder { codec: .H264 }, Coder { codec: .Av1, hardware: true }, Coder { codec: .Vp8 }, Coder { codec: .Hevc, hardware: true }]
+    [gear(card), gear([c for c in card if c.codec != .Av1]), gear([c for c in card if !c.hardware])]
+}
+
+test "whoever is in the call sees the pictures, also with a codec that somebody prefers and after the hardware failed" {
+    let all = viewers()
+    let hardware: Vec<Coder> = [Coder { codec: .Av1, hardware: true }, Coder { codec: .H264, hardware: true }]
+    for sender in senders() {
+        for who in 1u64..32 {
+            let others = [all[n].clone() for n in 0..all.len() if who >> n & 1 == 1]
+            for wish in [model.Picture.Codec.Automatic, .Vp8, .H264, .Av1] {
+                for software in [false, true] {
+                    for broken in 0u64..3 {
+                        let state = choose(sender, hardware.slice(0, broken), others, wish, software)
+                        let .Some(c) = state.runs else { assert false }
+                        assert others.all { o => o.contains(c.codec) }
+                        assert !(software && c.hardware) && !hardware.slice(0, broken).contains(c)
+                        // Either the wish came true, or the person hears why not.
+                        assert (wished(wish) is .None || wished(wish) == .Some(c.codec)) == state.declined.is_none()
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "VOX-175 one coder after another may fail, and the next best takes over" {
+    let sender = senders()[0]
+    let everybody = viewers().slice(3, 4)
+    let failed: Vec<Coder> = []
+    for next in [Coder { codec: .Av1, hardware: true }, Coder { codec: .H264, hardware: true }, Coder { codec: .Vp8 }, Coder { codec: .H264 }] {
+        let state = choose(sender, failed, everybody, .Automatic, false)
+        assert state == Coded { runs: .Some(next), hardware_failed: !failed.is_empty() }
+        failed.push(next)
+    }
+    // AV1 is not coded on the processor, also for whoever prefers it.
+    assert choose(sender, failed.slice(0, 1), everybody, .Av1, false) == Coded { runs: .Some(Coder { codec: .H264, hardware: true }), declined: .Some(.NotHere), hardware_failed: true }
+    assert choose(sender, [], everybody, .Av1, true) == Coded { runs: .Some(Coder { codec: .Vp8 }), declined: .Some(.NotHere) }
+}

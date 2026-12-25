@@ -66,7 +66,7 @@ fn Core.take_posts(mut c: Core, command: model.Command, reply: model.Reply) {
     if c.place.room() is .Some(room) && posts.contains(room) { c.stand() }
     if c.posts.wanted is .Some(w) && posts.contains(w.0) {
         c.posts.wanted = .None
-        if c.room_at(w.0).is_some() { c.open_message(w.0, w.1) } else { c.say(c.t(lang.messages.GONE)) }
+        if c.room_at(w.0).is_some() { c.open_message(w.0, w.1) } else { c.say(lang.messages.GONE) }
     }
 }
 
@@ -76,7 +76,7 @@ fn Core.seek_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model
     c.seek([room])
     if c.is_sought(room) { return }
     c.posts.wanted = .None
-    c.say(c.t(lang.messages.GONE))
+    c.say(lang.messages.GONE)
 }
 
 /// The server could not say which posts there are. Whoever comes to one again asks again.
@@ -85,7 +85,7 @@ fn Core.give_up_posts(mut c: Core, command: model.Command, why: model.Refusal) {
     c.posts.sought.retain { x => !posts.contains(x) }
     if c.posts.wanted is .Some(w) && posts.contains(w.0) {
         c.posts.wanted = .None
-        c.fault(c.why(why))
+        c.fault(c.both() { c => c.why(why) })
     }
 }
 
@@ -141,7 +141,7 @@ fn Core.apply_post(mut c: Core, e: model.Post.Event) {
             c.lose_post(post)
             if c.room != .Some(post) && c.place.room() != .Some(post) { return }
             if was is .Some(p) {
-                c.say(lang.forums.deleted(c.language, c.post_title(p)))
+                c.say(c.both() { c => lang.forums.deleted(c.language, c.post_title(p)) })
                 let to = Place.Room { server: p.server, room: forum }
                 if c.place.is_settings() { c.behind = move to } else { c.turn(move to) }
             }

@@ -239,12 +239,12 @@ fn answered(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c
             if reply is .Operator(.Settings { values, fixed }) { s.config.fill(values, fixed) }
             if cmd is .Set { .. } {
                 s.config.forget()
-                c.say(c.t(lang.operator.STORED))
+                c.say(lang.operator.STORED)
             }
         }
         .PutNotice(_) => {
             s.notice = Notice {}
-            c.say(c.t(lang.operator.PUBLISHED))
+            c.say(lang.operator.PUBLISHED)
         }
         .Feedback(w) => worked(mut s.work, w, reply, mut c)
         _ => office(mut s, cmd, reply, mut c)
@@ -273,7 +273,7 @@ fn office(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c: 
         _ => {}
     }
     match cmd {
-        .MailConfirm { .. } => c.say(c.t(lang.operator.MAILED_AGAIN))
+        .MailConfirm { .. } => c.say(lang.operator.MAILED_AGAIN)
         .Invite { .. } => {
             s.inviting = Inviting {}
             s.invitations = new_list<model.Invitation>()
@@ -281,14 +281,14 @@ fn office(mut s: State, cmd: model.Operator.Command, reply: model.Reply, mut c: 
         }
         .Revoke { .. } => load(mut s, mut c)
         .Write { .. } => {
-            c.say(c.t(lang.operator.WRITTEN))
+            c.say(lang.operator.WRITTEN)
             load(mut s, mut c)
         }
-        .HandOver { .. } => c.say(c.t(lang.operator.HANDED))
-        .Close { .. } => c.say(c.t(lang.operator.REPORT_CLOSED))
+        .HandOver { .. } => c.say(lang.operator.HANDED)
+        .Close { .. } => c.say(lang.operator.REPORT_CLOSED)
         .Delete { .. } => {
             s.account = .None
-            c.say(c.t(lang.operator.ACCOUNT_DELETED))
+            c.say(lang.operator.ACCOUNT_DELETED)
             c.back_to(.Settings { of: .Operator, section: "accounts" })
         }
         _ => {}
@@ -317,7 +317,7 @@ fn refused(mut s: State, cmd: model.Operator.Command, no: model.Refusal, mut c: 
             s.work.busy = false
             s.work.wrong = .Some(no.clone())
         }
-        _ => c.fault(lang.refusal(c.language, no))
+        _ => c.fault(lang.refused(no))
     }
 }
 

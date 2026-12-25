@@ -88,7 +88,7 @@ fn hear_fetch(mut s: State, news: app.base.News, mut c: app.base.Core) {
 fn answered(mut f: Fetching, mut c: app.base.Core) {
     f.waits = f.waits.saturating_sub(1)
     if f.waits > 0 { return }
-    if f.rung > 0 { c.say(lang.calls.ringing(c.language, f.rung)) }
+    if f.rung > 0 { c.say(c.both() { c => lang.calls.ringing(c.language, f.rung) }) }
     if f.wrong.is_some() { c.ask(.Call(.Reach { room: f.room })) }
 }
 

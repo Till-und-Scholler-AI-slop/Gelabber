@@ -441,7 +441,7 @@ fn Door.take(mut s: Door, tag: str, r: model.Door.Reply, mut c: app.base.Core) {
         .Done => { if way(c) is .Move { s.stage = .Moved } }
         // These two end a way that began on the page about security.
         .Connected { .. } | .Renewed => {
-            if r is .Connected { provider } { c.say(lang.accounts.connected(c.language, provider)) }
+            if r is .Connected { provider } { c.say(c.both() { c => lang.accounts.connected(c.language, provider) }) }
             c.turn(.Settings { of: .You, section: "security" })
         }
     }

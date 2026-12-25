@@ -172,13 +172,28 @@ operator opens one UDP port.
   the small one. Each viewer asks for the size of the tile they really show.
 - **A sharp Live gets fewer pictures before it gets smaller.** Its encoder marks every second picture as one that nothing
   builds on. `sfu` leaves those out for a viewer whose connection does not carry all, and sends the small size only when half of
-  what the Live needs does not fit either. An encoder without such pictures (H.264 in WebKit, on Linux all but NVIDIA's) makes
-  that viewer wait for the next key frame.
+  what the Live needs does not fit either. An encoder without such pictures (H.264 in WebKit; on Linux all but NVIDIA's for H.264
+  and HEVC; AV1 in the desktop client) makes that viewer wait for the next key frame.
 - **The sender finds its bitrate** from reports of frames that arrived whole. There is one estimator,
   in Blood, for all clients.
-- **Codecs:** Opus through the C library, linked in and compiled to Wasm for the browser, whose own
-  decoder cannot conceal losses. H.264 first, VP8 where the encoder fails. A stream names its codec, so people with
-  different codecs share a room.
+- **Voices** are Opus, through the C library, linked in and compiled to Wasm for the browser, whose own decoder cannot conceal
+  losses.
+- **Codecs of pictures.** Every device says what it can show, and each sender picks one that everybody in the call shows
+  (`call/codec.blood`): the codec the person prefers, then AV1 and H.264 from the graphics card, VP8, H.264, VP9 and AV1 from the
+  processor, HEVC. It chooses anew when somebody comes or goes and when an encoder fails, which is then left alone for the rest of
+  the call. If nothing suits everybody, it is what most can show. A stream names its codec, so people who send different ones
+  share a room.
+
+  | | sends | shows |
+  |---|---|---|
+  | Browser | what its WebCodecs offer of H.264, VP8, VP9 and AV1 | the same four and HEVC; AV1 only if it says that 4K runs smoothly |
+  | macOS | H.264 and HEVC (VideoToolbox), VP8 (libvpx) | the same, VP9 and AV1 where the Mac has them in hardware |
+  | Linux | H.264 (card, x264 or OpenH264), HEVC (card), AV1 (card: `nvav1enc`, `vaav1enc`, `vaav1lpenc`), VP8 (`vp8enc`) | H.264, HEVC, VP8, VP9; AV1 from the card |
+  | Windows | H.264 (card or Microsoft's), HEVC and AV1 (card), VP8 (libvpx) | H.264, VP8; HEVC, VP9 and AV1 where Windows has a decoder, AV1 only with a card |
+
+  Linux takes all of them from GStreamer, so what is there depends on its plugins. No Mac codes AV1 so far: VideoToolbox lists no
+  encoder for it. The desktop client never codes AV1 on the processor, which would be too slow for a Live, and does not send VP9:
+  libvpx would grow by another 1.1 MB for a codec that is only chosen where neither H.264 nor VP8 is possible.
 - **Certificate:** the server makes its own 13-day certificate, renews it, and hands out its hash with
   the ticket to join. The operator configures nothing. The ticket is signed and names person, channel
   and rights, so a change of rights changes the running seat instead of ending the call.

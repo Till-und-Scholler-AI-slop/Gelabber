@@ -164,7 +164,7 @@ fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
 
 /// A switch with its answer, and the line under it.
 fn set_row(s: State, c: app.base.Core, at: u64, move p: kit.Switch, move msg: Msg, mut b: view.Build<Msg>) {
-    kit.switch(mut b, kit.Switch { saved: c.is_done(control(at)), error: if s.used == at { s.no.clone() } else { "" }, key: at, ..move p }, move msg)
+    kit.switch(mut b, kit.Switch { saved: c.is_done(control(at)), error: if s.used == at && s.no is .Some(r) { lang.refusal(c.language, r) } else { "" }, key: at, ..move p }, move msg)
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET, key: at + 500 })
 }
 

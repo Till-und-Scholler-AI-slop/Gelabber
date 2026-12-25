@@ -137,6 +137,7 @@ pub layer Outside.Pretend: Outside, Stage {
     }
     fn reveal(path: str) -> bool { false }
     fn emoji(text: str, px: u32) -> Option<Vec<u8>> { .None }
+    fn undrawn(list: str) -> str { "" }
     fn start_with(on: bool, reason: str) -> bool {
         std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {
             if p.later { p.seen.starts = .Some(on) }

@@ -125,7 +125,7 @@ fn does(mut s: State, act: app.base.CallAct, mut c: app.base.Core) {
         .Mode => {
             let by_key = !c.calls.setup.settings.by_key
             update(mut s, .Set(.ByKey(by_key)), mut c)
-            c.say(c.t(if by_key { lang.sound.BY_KEY } else { lang.sound.BY_VOICE }))
+            c.say(if by_key { lang.sound.BY_KEY } else { lang.sound.BY_VOICE })
         }
     }
 }

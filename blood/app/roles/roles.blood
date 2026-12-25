@@ -41,7 +41,7 @@ pub struct State {
     undo: Option<Flip> = .None
     /// The control that somebody used last, by a number of its own, and why the server refused it.
     used: u64 = 0
-    no: str = ""
+    no: Option<model.Refusal> = .None
     /// The people ticked in the list of holders, or in the dialog that adds some.
     ticked: Vec<model.Id<model.User>> = []
     adding: bool = false
@@ -283,7 +283,7 @@ pub fn blinded(c: app.base.Core, f: Flip) -> u64 {
 
 fn use_control(mut s: State, at: u64) {
     s.used = at
-    s.no = ""
+    s.no = .None
 }
 
 fn open(mut s: State, role: Option<model.Id<model.Role>>) {
@@ -475,8 +475,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             let typing = s.saving && (cmd is .Add { .. } | .Change { .. } | .Access { .. })
             s.saving = false
             if typing { s.wrong = .Some(refusal.clone()) }
-            else if s.used != 0 && (cmd is .Change { .. } | .AllowAll { .. }) { s.no = lang.refusal(c.language, refusal) }
-            else { c.fault(lang.refusal(c.language, refusal)) }
+            else if s.used != 0 && (cmd is .Change { .. } | .AllowAll { .. }) { s.no = .Some(refusal.clone()) }
+            else { c.fault(lang.refused(refusal)) }
         }
         .Event(.Server(.Board(_) | .Joined { .. })) => arrive(mut s, mut c)
         .Timer { tag } => { if tag == UNDO { s.undo = .None } }
@@ -513,7 +513,7 @@ fn done(mut s: State, cmd: model.Role.Command, reply: model.Reply, mut c: app.ba
         return
     }
     if cmd is .ShareAccess { .. } {
-        c.say(c.t(lang.roles.SHARED))
+        c.say(lang.roles.SHARED)
         return
     }
     let flipped: Option<Flip> = match cmd {

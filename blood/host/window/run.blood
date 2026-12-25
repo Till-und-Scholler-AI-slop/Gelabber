@@ -287,6 +287,7 @@ fn serve(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, mut 
             .Put { path, to } => tell_put(mut c, System.put_at(path, to))
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
             .Read { tag, path } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: System.read(path) })
+            .Undrawn { tag, emoji } => c.app.input(now_ms(), .Http { tag: move tag, status: 200, body: host.system.Outside.undrawn(emoji) })
             .Write { path, text } => if System.write(path, text) { save(mut c, mut a, path) } else { c.app.input(now_ms(), .Desk(.NotSaved)) }
             .Install { path } => if System.install(path) { a.ends = .Some(.Replaced) } else { c.app.input(now_ms(), .Desk(.Update(.Failed { why: .NotStored, detail: move path }))) }
             .Choose { id } => if host.system.Outside.choose(c.app.s.core.t(lang.messages.ATTACH), "") { a.wishes.push(.Attach { id }) } else {

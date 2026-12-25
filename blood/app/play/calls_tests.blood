@@ -251,6 +251,11 @@ test "a call that the engine gives up says so and offers to join again" {
     p.tell(.Call(.Ended { why: .Lost }))
     assert p.says("Die Verbindung zum Anruf ist abgebrochen.") && p.has("Erneut beitreten")
     assert mine.is_some() && p.fake.calls.is_empty()
+    p.fake.tell(.Account(.Speaks(.English)))
+    p.settle()
+    assert p.says("The connection to the call was lost.")
+    p.fake.tell(.Account(.Speaks(.German)))
+    p.settle()
     p.press("Erneut beitreten")
     assert p.has("Verlassen") && p.fake.seat != mine
 }

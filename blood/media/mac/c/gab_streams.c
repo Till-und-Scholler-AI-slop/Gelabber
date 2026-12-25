@@ -105,7 +105,19 @@ size_t gab_av1_strip(const uint8_t *data, size_t n, uint8_t *out) {
     return len;
 }
 
+void gab_av1_keep(gab_av1_head *h, const uint8_t *data, size_t n) {
+    unit u; if (n > 4 && data[0] == 0x81) { data += 4; n -= 4; }
+    for (size_t at = 0; next_unit(data, n, at, &u); at = u.end) if (u.type == SEQUENCE && u.end - u.begin <= sizeof h->data) { memcpy(h->data, data + u.begin, h->len = u.end - u.begin); return; }
+}
+size_t gab_av1_complete(const gab_av1_head *h, const uint8_t *data, size_t n, uint8_t *out) {
+    unit u; size_t before = 0; bool first = true, has = false;
+    for (size_t at = 0; next_unit(data, n, at, &u); at = u.end) { has |= u.type == SEQUENCE; if (first && u.type == DELIMITER) before = u.end; first = false; }
+    size_t len = has || first ? 0 : h->len; memcpy(out, data, before); memcpy(out + before, h->data, len); memcpy(out + before + len, data + before, n - before); return n + len;
+}
+bool gab_av1_is_delimited(const uint8_t *data, size_t n) { unit u; return next_unit(data, n, 0, &u) && u.type == DELIMITER; }
+
 bool gab_stream_is_key(uint32_t codec, const uint8_t *p, size_t n, bool runs) {
+    if (codec == GAB_VP8) return n > 9 && !(p[0] & 1) && p[3] == 0x9d && p[4] == 0x01 && p[5] == 0x2a;
     gab_stream s; if (codec == GAB_VP9) return gab_vp9_stream(p, n, &s) == 1;
     if (codec == GAB_AV1) return gab_av1_stream(p, n, &s) == 1;
     bool key = false;

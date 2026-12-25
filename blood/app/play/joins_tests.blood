@@ -259,6 +259,31 @@ test "SRV-150 the open directory shows what is new without coming back to it" {
     assert again == 0
 }
 
+test "the servers on the open directory stay when only their renewal is refused" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover")
+    p.fake.refuse = .Some(.Broken)
+    let asked = p.fake.asked.len()
+    p.wait(31_000)
+    assert p.fake.asked.slice(asked, p.fake.asked.len()).any({ c => c is .Find(.Find { .. }) })
+    assert p.says("Kernel Kitchen") && p.has("Sprache: Alle") && !p.says(lang.refusal(.German, .Broken))
+}
+
+test "whoever reads beyond the first page of the directory keeps what is loaded" {
+    let s = sample()
+    s.publish()
+    for i in 0..model.FOUND_PAGE {
+        let id = s.fake.add_server("Verein $i", [s.mira])
+        s.fake.list(id, "Wir sind viele.", model.Listing { tongue: "de", theme: .Community, open: true })
+    }
+    let p = at(move s.fake, "/discover")
+    assert p.says("Verein 29")
+    let asked = p.fake.asked.len()
+    p.wait(61_000)
+    assert !p.fake.asked.slice(asked, p.fake.asked.len()).any({ c => c is .Find(.Find { .. }) })
+}
+
 test "a search that is refused leaves no numbers of the one before behind the languages and topics" {
     let s = sample()
     s.publish()

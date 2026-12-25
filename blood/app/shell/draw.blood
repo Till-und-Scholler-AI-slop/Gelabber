@@ -193,8 +193,8 @@ fn toasts(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: if c.calls.place().is_some() { "toasts-call" } else { "toasts" }, key: 90, label: c.t(lang.shell.NOTICES) })
     for t in c.toasts {
         b.enter(view.Node { kind: if t.bad { .Alert } else { .Status }, look: if t.bad { "toast-bad" } else { "toast" }, key: t.key })
-        b.run(t.text)
-        if t.button is .Some((label, tag)) { kit.button(mut b, kit.Button { label: label.clone(), small: true }, Msg.Choose { key: t.key, tag: tag.clone() }) }
+        b.run(c.t(t.text))
+        if t.button is .Some((label, tag)) { kit.button(mut b, kit.Button { label: c.t(label), small: true }, Msg.Choose { key: t.key, tag: tag.clone() }) }
         if t.bad { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutToast(t.key)) }
         b.leave()
     }

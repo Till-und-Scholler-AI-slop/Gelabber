@@ -1,9 +1,18 @@
 // Addresses, the browser's back button and Escape, with the real history of a real browser.
 import assert from 'node:assert/strict'
-import { control, enter, everywhere } from './site.mjs'
+import { control, everywhere, ORIGIN, serve } from './site.mjs'
 
 const path = page => page.evaluate(() => location.pathname + location.search)
 const button = (page, name) => page.getByRole('button', { name, exact: true })
+
+async function enter(page, at = '/') {
+  await serve(page)
+  await page.goto(ORIGIN + at)
+  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
+  await control(page, 'Passwort').fill('correct horse')
+  await page.keyboard.press('Enter')
+  page.problems = []
+}
 
 everywhere(it => {
   it('back and forward walk through the channels, and an address opens the same page again', {}, async page => {
@@ -125,20 +134,21 @@ everywhere(it => {
   it('what is said for a moment stands above the field to write in, also during a call', {}, async page => {
     await enter(page)
     const field = control(page, 'Nachricht an #allgemein'), rooms = page.getByRole('navigation', { name: 'Kanäle' })
-    const toast = page.getByRole('status').filter({ hasText: 'Kopiert' })
     const said = async () => {
       await rooms.getByRole('button', { name: 'allgemein', exact: true }).click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Link zum Kanal kopieren' }).click()
-      const [low, high] = [await toast.boundingBox(), await field.boundingBox()]
-      assert.ok(low.y + low.height <= high.y, `the notice ends at ${low.y + low.height}, the field begins at ${high.y}`)
+      // The same words said again take the place of the notice that is still there, so both are measured in one step.
+      const [end, begin] = await (await page.waitForFunction(field => {
+        const toast = [...document.querySelectorAll('[role=status]')].find(e => e.textContent.includes('Kopiert') && e.checkVisibility())
+        return toast && [toast.getBoundingClientRect().bottom, field.getBoundingClientRect().top]
+      }, await field.elementHandle())).jsonValue()
+      assert.ok(end <= begin, `the notice ends at ${end}, the field begins at ${begin}`)
     }
     await said()
     await rooms.getByRole('button', { name: /^Wohnzimmer/ }).first().click()
     await button(page, 'Beitreten').click()
     await rooms.getByRole('button', { name: 'allgemein', exact: true }).click()
     await button(page, 'Verlassen').waitFor()
-    // The next notice says the same.
-    await toast.waitFor({ state: 'hidden' })
     await said()
     // Nobody answers here for the calls, and some browsers report that.
     page.problems = page.problems.filter(p => !p.includes('/media'))

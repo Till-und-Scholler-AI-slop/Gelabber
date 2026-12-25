@@ -119,7 +119,7 @@ fn hear_sent(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.
         .Some(why) => s.home.wrong = .Some((r, why.clone()))
         .None => {
             s.home.answers.retain { a => a.0 != r }
-            c.say(c.t(lang.overview.SENT))
+            c.say(lang.overview.SENT)
         }
     }
 }

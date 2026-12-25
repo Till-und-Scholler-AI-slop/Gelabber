@@ -198,7 +198,7 @@ fn kept(mut s: State, cmd: model.Server.Command, mut c: app.base.Core) {
         .ChangeRoom { changes, .. } => {
             if changes.any({ x => x is .Warning(_) }) { c.done(WARNING) } else { s.edit = Edit {} }
         }
-        .AskRulesAgain { .. } => c.say(c.t(lang.community.ASKED_AGAIN))
+        .AskRulesAgain { .. } => c.say(lang.community.ASKED_AGAIN)
         .Transfer { .. } => {
             done(mut s)
             s.edit = Edit {}

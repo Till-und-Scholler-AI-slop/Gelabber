@@ -260,7 +260,7 @@ fn hear_view(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
             if tag != ENDED { return }
             let .Some(user) = std.mem.replace(mut s.stage.float.ended, .None) else { return }
-            if !s.stage.lives.any({ k => k.user == user && k.gone_ms.is_none() }) { c.say(lang.watching.ended(c.language, c.person(user))) }
+            if !s.stage.lives.any({ k => k.user == user && k.gone_ms.is_none() }) { c.say(c.both() { c => lang.watching.ended(c.language, c.person(user)) }) }
         }
         _ => {}
     }

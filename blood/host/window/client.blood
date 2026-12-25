@@ -35,6 +35,8 @@ pub enum Task {
     Write { path: str, text: str }
     /// The text of a file, for the client.
     Read { tag: str, path: str }
+    /// Which of these emoji the system has no picture for, for the client.
+    Undrawn { tag: str, emoji: str }
     Call(host.system.Call)
     /// The installer lies there.
     Install { path: str }
@@ -507,6 +509,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Light { on } => c.light = on
         .Depart { href } => c.tasks.push(.Browse { href: move href })
         // Nothing shares to a window.
+        .Undrawn { tag, emoji } => c.tasks.push(.Undrawn { tag: move tag, emoji: move emoji })
         .TakeShare { tag, .. } => c.told.push(.Http { tag: move tag, status: 404, body: "" })
         .DropShare { .. } => {}
         // Only a browser talks to passkeys, and `Begin.passkeys` said so.
@@ -540,7 +543,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         }
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
+        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
     }
 }
 

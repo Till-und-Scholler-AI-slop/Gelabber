@@ -4,7 +4,7 @@ test "the fake machine keeps the contract" {
     provide { Fake } {
         assert check_loopback()? == .None
         assert check_handles()? == .None
-        assert check_video()? == .None
+        assert check_video(.H264)? == .None
         assert World.left_open() == 0
     }
 }

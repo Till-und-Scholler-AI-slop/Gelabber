@@ -36,6 +36,7 @@ priv struct View {
     keep: media.wire.Keep = .AsSent
     /// It gets only the pictures on which others build: half of them, in the same size.
     thin: bool = false
+    thinned_at: u64 = 0
     /// Since when its line carries far too little for it, each time that was looked at.
     poor_since: Option<u64> = .None
     /// It was let go, and its large size is not tried again before this.
@@ -129,6 +130,8 @@ priv const POOR_FOR: u64 = 10 * SECOND
 priv const LET_GO_FOR: u64 = 30 * SECOND
 /// What had queued before the first pictures were left out takes a while to leave.
 priv const THINNED: u64 = SECOND
+/// And this long where the line carries what is left of them and little more, so that the queue shrinks slowly.
+priv const DRAINS: u64 = 4 * SECOND
 
 /// A try costs the room a key frame, so they get rarer: after 4, 8 … 64 s.
 priv const RETRY_FIRST: u64 = 4 * SECOND
@@ -431,6 +434,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     let held = r.is_held(i, w, v, was)
     if held && !v.thin && r.has_spares(owner, now_ns) {
         v.thin = true
+        v.thinned_at = now_ns
         r.members[i].views.insert(w, v)
         if s.setback(now_ns) { r.tries_failed += 1 }
         s.calm_until = now_ns + THINNED
@@ -438,6 +442,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
         if r.members[i].main is .Some(line) { out.push(.DropUnfinished { line, track: media.wire.Track { seat: w.seat, slot: was }, spares: true }) }
         return
     }
+    if held && now_ns < v.thinned_at + DRAINS && r.score(i, owner) == .Some(10) { return }
     let poor = held && r.score(i, owner) is .Some(n) && n <= POOR
     v.poor_since = if poor { .Some(v.poor_since ?? now_ns) } else { .None }
     let let_go = v.poor_since is .Some(t) && now_ns >= t + POOR_FOR

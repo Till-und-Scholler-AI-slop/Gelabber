@@ -599,7 +599,37 @@ uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t 
     }
     return 1;
 }
+
+// The width of `text` in the emoji font, or 0 when the font lacks a part of it.
+static int emoji_width(const char *text, size_t len) {
+    hb_buffer_t *buf = hb_buffer_create();
+    hb_buffer_add_utf8(buf, text, (int)len, 0, (int)len);
+    hb_buffer_guess_segment_properties(buf);
+    hb_shape(g_emoji, buf, NULL, 0);
+    unsigned n = 0;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buf, &n);
+    const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(buf, &n);
+    int w = 0;
+    bool all = true;
+    for (unsigned i = 0; i < n; i++) {
+        w += pos[i].x_advance;
+        if (!info[i].codepoint) all = false;
+    }
+    hb_buffer_destroy(buf);
+    return all ? w : 0;
+}
+
+uint32_t gab_desk_draws(const uint8_t *text, size_t len) {
+    if (len > 256 || !emoji_font()) return 0;
+    int w = emoji_width((const char *)text, len);
+    return w > 0 && 2 * w < 3 * emoji_width("\xF0\x9F\x98\x80", 4);
+}
 #else
+uint32_t gab_desk_draws(const uint8_t *text, size_t len) {
+    (void)text; (void)len;
+    return 0;
+}
+
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
     (void)text; (void)len; (void)size; (void)out; (void)cap;
     return 0;

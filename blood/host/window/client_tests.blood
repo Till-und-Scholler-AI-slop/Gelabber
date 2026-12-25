@@ -297,6 +297,12 @@ test "a sound is fetched once with the session, begins where the person wants it
     assert c.sound.is_empty()
 }
 
+test "the system is asked which emoji of the list its font cannot draw" {
+    let c = start(Kept {}, "abc")
+    c.perform(.Undrawn { tag: "messages.undrawn", emoji: "🎉 🫩" }, 0)
+    assert c.tasks.contains(.Undrawn { tag: "messages.undrawn", emoji: "🎉 🫩" })
+}
+
 test "a picture that did not come is told to the client, and is asked for again once it is wanted anew" {
     let c = start(Kept {}, "abc")
     let href = "/api/files/7?small=1"

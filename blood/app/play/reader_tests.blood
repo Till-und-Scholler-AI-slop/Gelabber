@@ -34,8 +34,8 @@ test "APP-316 MSG-233 a screen reader hears new messages, who writes, notices, t
     p.settle()
     assert statuses(p).contains("Mira Lang schreibt …")
     // A notice waits for its turn, and what went wrong does not.
-    p.app.s.core.say("Notiz")
-    p.app.s.core.fault("Das ging nicht.")
+    p.app.s.core.say(lang.Text { de: "Notiz", en: "Note" })
+    p.app.s.core.fault(lang.Text { de: "Das ging nicht.", en: "That did not work." })
     p.tell(.Network { up: true })
     let alerts: Vec<str> = []
     of_kind(p.app.screen.root, .Alert, mut alerts)

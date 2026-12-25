@@ -72,7 +72,7 @@ fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>
             return
         }
         let again = s.over is .Some(o) && o.room == room.id
-        if again && s.over is .Some(o) { b.words(.Alert, "error", o.text) }
+        if again && s.over is .Some(o) { b.words(.Alert, "error", c.t(o.text)) }
         let cause: Option<Cause> = if again && s.over is .Some(o) { o.cause } else { .None }
         b.el(.Row, if c.shape is .Phone { "call-enter-phone" } else { "beside-8" }) { mut b =>
             // The same files are missing until the page is a new one.

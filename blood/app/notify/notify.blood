@@ -119,7 +119,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.saving = USUAL.clone()
         }
         .Reset(place) => {
-            c.offer(lang.notify.follows_again(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
+            c.offer(c.both() { c => lang.notify.follows_again(c.language, c.place_name(place)) }, lang.notify.UNDO, before(c, place))
             c.ask(.Notify(.Choose(model.Notify.Choice { place: place.clone() })))
         }
         .Shut => s.open = .None
@@ -176,7 +176,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .NoPreview(key) => {
             shut_card(mut s.telling, key)
             c.choose(PREVIEW, false)
-            c.say(c.t(lang.notify.PREVIEW_IS_OFF))
+            c.say(lang.notify.PREVIEW_IS_OFF)
         }
         .Stay { on } => stay(mut s.telling, on == "1", mut c)
         .TurnOn => turn_on(mut s, mut c)
@@ -244,10 +244,10 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Yes { command: .Notify(.ReadAll(_)), reply: .Notify(.Marked(marks)) } => {
             if marks.is_empty() { return }
             s.marks = marks.clone()
-            c.offer(lang.notify.marked(c.language, marks.len()), c.t(lang.notify.UNDO), UNDO.clone())
+            c.offer(c.both() { c => lang.notify.marked(c.language, marks.len()) }, lang.notify.UNDO, UNDO.clone())
         }
         .Yes { command: .Notify(.Choose(_) | .Prefs(_) | .Usual(_)), .. } => { if !s.saving.is_empty() { c.done(std.mem.replace(mut s.saving, "")) } }
-        .No { command: .Notify(_), refusal } => c.fault(lang.refusal(c.language, refusal))
+        .No { command: .Notify(_), refusal } => c.fault(lang.refused(refusal))
         .SignedOut => s = State {}
         _ => {}
     }

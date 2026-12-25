@@ -191,7 +191,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     if status / 100 == 2 { begin_anew(mut c) } else {
                         // Its session ended meanwhile.
                         look_here(mut c)
-                        c.fault(if status == 0 { c.why_lost() } else { c.t(lang.accounts.NOT_HERE) })
+                        c.fault(c.both() { c => if status == 0 { c.why_lost() } else { c.t(lang.accounts.NOT_HERE) } })
                     }
                 }
                 _ => {}

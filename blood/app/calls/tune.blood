@@ -178,7 +178,7 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
             c.calls.sounds = app.base.CallSounds {}
             store(mut c)
             push(true, mut c)
-            c.say(c.t(lang.sound.RESET_DONE))
+            c.say(lang.sound.RESET_DONE)
         }
     }
 }

@@ -109,3 +109,5 @@ void gab_desk_call(const uint8_t *lines, size_t len);
 // Draws one emoji `size` pixels high and wide into `out`, RGBA with straight alpha. 0 when it has no picture, or when
 // `pkg/ui` draws emoji on this system itself.
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap);
+// Whether the emoji font of the system has one picture for this emoji. A joined one that it lacks falls apart.
+uint32_t gab_desk_draws(const uint8_t *text, size_t len);

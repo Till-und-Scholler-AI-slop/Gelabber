@@ -52,7 +52,7 @@ fn worked(mut w: Work, cmd: model.Feedback.Work, reply: model.Reply, mut c: app.
         }
         .Delete { .. } => {
             w.leave()
-            c.say(c.t(lang.operator.DELETED))
+            c.say(lang.operator.DELETED)
             c.back_to(.Settings { of: .Operator, section: "feedback" })
         }
     }

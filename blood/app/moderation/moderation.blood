@@ -52,7 +52,7 @@ pub struct Guard {
     open: u64 = 0
     /// The select that somebody used last, and why the server refused it.
     used: str = ""
-    no: str = ""
+    no: Option<model.Refusal> = .None
 }
 
 pub struct Pausing { pick: u64 = 0, talks: bool = false, busy: bool = false }
@@ -326,7 +326,7 @@ fn set_guard(mut s: State, server: model.Id<model.Server>, control: str, change:
     let g = safety_of(c, server)
     change(mut g)
     s.guard.used = control.clone()
-    s.guard.no = ""
+    s.guard.no = .None
     c.ask(.Safety(.Set { server, wait_ms: g.wait_ms, account_age_ms: g.account_age_ms, mentions_most: g.mentions_most }))
 }
 
@@ -370,7 +370,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             else if (cmd is .Remove { .. } | .Ban { .. } | .TimeOut { .. }) && s.act is .Some(a) { s.act = .Some(Act { busy: false, wrong: .Some(refusal.clone()), ..a.clone() }) }
             else {
                 s.prune = .None
-                c.fault(lang.refusal(c.language, refusal))
+                c.fault(lang.refused(refusal))
             }
         }
         .Yes { command: .Safety(cmd), reply } => safety_done(mut s, cmd, reply, mut c)
@@ -378,7 +378,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             let typing = s.guard.open > 0
             s.guard.open = 0
             s.pausing = .None
-            if cmd is .Words { .. } { s.failed = .Some(refusal.clone()) } else if cmd is .SetWords { .. } { s.guard.wrong = .Some(refusal.clone()) } else if cmd is .Set { .. } && !typing { s.guard.no = lang.refusal(c.language, refusal) } else { c.fault(lang.refusal(c.language, refusal)) }
+            if cmd is .Words { .. } { s.failed = .Some(refusal.clone()) } else if cmd is .SetWords { .. } { s.guard.wrong = .Some(refusal.clone()) } else if cmd is .Set { .. } && !typing { s.guard.no = .Some(refusal.clone()) } else { c.fault(lang.refused(refusal)) }
         }
         .Yes { command: .Audit(.Read { by, kind, before, .. }), reply: .Audit(.Page { entries, people, more }) } => {
             // An answer to an earlier choice of filters, or a page that is here already.
@@ -434,7 +434,7 @@ fn member_done(mut s: State, cmd: model.Member.Command, reply: model.Reply, mut 
             s.members.ticked = spared.clone()
             let names: Vec<str> = []
             for u in spared { names.push(c.person(u)) }
-            c.say(if names.is_empty() { c.t(if banned { lang.moderation.BANNED } else { lang.moderation.REMOVED }) } else { lang.moderation.spared(c.language, std.text.join(names, ", ")) })
+            c.say(c.both() { c => if names.is_empty() { c.t(if banned { lang.moderation.BANNED } else { lang.moderation.REMOVED }) } else { lang.moderation.spared(c.language, std.text.join(names, ", ")) } })
         }
         (.TimeOut { for_ms, .. }, _) => { if for_ms > 0 { s.act = .None } }
         (.LiftBan { user, .. }, _) => { if s.bans is .Some(b) { s.bans = .Some(b.filter { x => x.user != user }) } }
@@ -450,7 +450,7 @@ fn member_done(mut s: State, cmd: model.Member.Command, reply: model.Reply, mut 
             let .Some(p) = s.prune else { return }
             if really {
                 s.prune = .None
-                c.say(lang.moderation.pruned(c.language, n))
+                c.say(c.both() { c => lang.moderation.pruned(c.language, n) })
             } else if p.for_ms == idle_ms && p.with_roles == with_roles { s.prune = .Some(Prune { for_ms: idle_ms, with_roles, count: .Some(n) }) }
         }
         _ => {}

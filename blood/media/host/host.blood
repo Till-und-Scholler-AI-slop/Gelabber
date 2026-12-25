@@ -100,9 +100,9 @@ pub struct SoundStats {
 pub enum PixelFormat { Bgra, Nv12 }
 
 @derive(Copy, Eq, Show)
-pub enum VideoCodec { H264, Hevc, Av1, Vp9 }
+pub enum VideoCodec { H264, Hevc, Av1, Vp9, Vp8 }
 
-/// What the machine can do with a codec. Asking opens nothing.
+/// What the machine can do with a codec, `codes` on the processor. Asking opens nothing.
 @derive(Copy, Eq, Show)
 pub struct VideoCan { pub shows: bool = false, pub codes: bool = false, pub codes_in_hardware: bool = false }
 

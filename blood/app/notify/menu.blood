@@ -53,7 +53,7 @@ pub fn act(a: Act, place: model.Notify.Place, mut c: app.base.Core) {
         .Read => c.mark_read(match place { .Server(id) => .Server(id), .Room(id) => .Room(id) })
         .Mute { minutes } => mute(place, minutes, mut c)
         .Unmute => {
-            c.offer(lang.notify.now_loud(c.language, c.place_name(place)), c.t(lang.notify.UNDO), before(c, place))
+            c.offer(c.both() { c => lang.notify.now_loud(c.language, c.place_name(place)) }, lang.notify.UNDO, before(c, place))
             change(place, mut c) { mut x => x.muted_ms = .None }
         }
         .More => c.news.push(.Notices(place.clone()))
@@ -62,7 +62,7 @@ pub fn act(a: Act, place: model.Notify.Place, mut c: app.base.Core) {
 
 fn mute(place: model.Notify.Place, minutes: i64, mut c: app.base.Core) {
     let until = if minutes == 0 { model.FOR_EVER } else { c.now_ms + minutes * 60_000 }
-    c.offer(lang.notify.now_muted(c.language, c.place_name(place), if minutes == 0 { "" } else { c.soon(until) }), c.t(lang.notify.UNDO), before(c, place))
+    c.offer(c.both() { c => lang.notify.now_muted(c.language, c.place_name(place), if minutes == 0 { "" } else { c.soon(until) }) }, lang.notify.UNDO, before(c, place))
     change(place, mut c) { mut x => x.muted_ms = .Some(until) }
 }
 

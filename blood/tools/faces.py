@@ -37,7 +37,8 @@ for name, source, weight, size in FACES:
         if r.nameID in (1, 4): r.string = family
         if r.nameID == 2: r.string = "Regular"
         if r.nameID == 6: r.string = family.replace(" ", "")
-    font["OS/2"].usWeightClass = 400
+    # Where our face lacks a character, the toolkit looks for one of the same weight.
+    font["OS/2"].usWeightClass = weight
     out = root / f"host/faces/c/{name}.ttf.inc"
     font.save(out)
     print(out.name, out.stat().st_size, len(font.getBestCmap()))
