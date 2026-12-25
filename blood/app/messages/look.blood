@@ -50,7 +50,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "menu-quick", is: kit.Style { row: true, w: .Fill, gap: 4, pad: kit.sides(4, 4), justify: .Between } }
     kit.Look { name: "emoji-list", is: kit.Style { w: .Fill, h: .Px(320), scroll: true } }
     kit.Look { name: "emoji-row", is: kit.Style { row: true, w: .Fill, gap: 2 } }
-    kit.Look { name: "emoji-count", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 4, b: 0, l: 4 }, text: .Small, ink: .Muted } }
+    kit.Look { name: "emoji-hits", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 4, b: 0, l: 4 }, text: .Small, ink: .Muted } }
     kit.Look { name: "emoji-title", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 4, b: 4, l: 4 }, text: .Small, strong: true, ink: .Muted } }
     kit.Look { name: "emoji-cell", is: kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, text: .Title, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "message-side", is: kit.Style { w: .Px(40), align: .Center } }
