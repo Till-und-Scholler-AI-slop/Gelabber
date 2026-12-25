@@ -5,7 +5,7 @@
 #include <unistd.h>
 
 static struct { pthread_mutex_t lock; pthread_cond_t change; bool hangs; } service = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, false };
-static _Atomic uint32_t units, running, requests, late, plugged_in = 1; static _Atomic bool rude;
+static _Atomic uint32_t units, running, requests, late, lost, plugged_in = 1; static _Atomic bool rude;
 typedef struct { uint32_t gate, voice; pthread_t io; _Atomic bool stop; } unit;
 static const gab_sound_driver plain;
 
@@ -14,12 +14,15 @@ static void ask(void) {
     while (service.hangs) pthread_cond_wait(&service.change, &service.lock);
     pthread_mutex_unlock(&service.lock);
 }
-/* The microphone counts its blocks. Where the echo stays in, it hears the block before, half as loud. */
+/* The microphone counts its blocks. Where the echo stays in, it hears the block before, half as loud, and the device
+ * waits for something to play: how fast the computer is must not change what is heard. */
 static bool call_back(uint32_t gate, bool voice, uint32_t *tick, float *before) {
     float out[2 * 480]; bool silent; gab_sound *s = gab_sound_enter(gate); if (!s) return false;
+    if (before && gab_ring_readable(&s->play) < 480 * s->config.out_channels) { gab_sound_leave(gate); return true; }
     uint64_t began = gab_now_ns();
     if (!atomic_load(&plugged_in)) atomic_store(&s->gone, true);
-    if (voice) { for (uint32_t i = 0; i < 480; i++) s->scratch[i] = before ? before[i] : (float)(*tick % 100) / 100; gab_sound_captured(s, s->scratch, 480); ++*tick; }
+    if (voice && atomic_load(&lost)) atomic_fetch_sub(&lost, 1);
+    else if (voice) { for (uint32_t i = 0; i < 480; i++) s->scratch[i] = before ? before[i] : (float)(*tick % 100) / 100; gab_sound_captured(s, s->scratch, 480); ++*tick; }
     gab_sound_render(s, out, 480, &silent); if (before) for (uint32_t i = 0; i < 480; i++) before[i] = 0.5f * out[i * s->config.out_channels];
     gab_sound_ticked(s, began); gab_sound_leave(gate); return true;
 }
@@ -52,6 +55,8 @@ static const gab_sound_driver plain = { s_open, s_start, s_stop, s_dispose, s_li
 void gab_stand_in(uint32_t deadline_ms) { atomic_store(&gab_driver, &stand_in); atomic_store(&gab_deadline_ms, deadline_ms); atomic_store(&plugged_in, 1); }
 /* From now on it does not take the echo out itself. */
 void gab_stand_in_echoes(void) { atomic_store(&gab_driver, &plain); }
+/* The next blocks of the microphone get lost, while the loudspeaker plays on. */
+void gab_stand_in_lose(uint32_t blocks) { atomic_store(&lost, blocks); }
 void gab_stand_in_hang(uint32_t on) { pthread_mutex_lock(&service.lock); service.hangs = on; pthread_cond_broadcast(&service.change); pthread_mutex_unlock(&service.lock); }
 void gab_stand_in_rude(uint32_t on) { atomic_store(&rude, on); }
 void gab_stand_in_unplug(void) { atomic_store(&plugged_in, 0); }

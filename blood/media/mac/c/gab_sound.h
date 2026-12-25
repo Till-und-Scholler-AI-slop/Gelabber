@@ -15,6 +15,7 @@ typedef struct {
     /* `closing`: whoever waits leaves. `gone`: the device was pulled out or is no longer the preferred one. */
     _Atomic bool closing, gone;
     /* What the driver's callbacks get in place of a pointer, and what the driver keeps for itself. */
+    uint32_t heard_reads, heard_least;   /* only for `gab_sound_heard` */
     uint32_t gate; void *unit; uint32_t microphone, speaker;
 } gab_sound;
 

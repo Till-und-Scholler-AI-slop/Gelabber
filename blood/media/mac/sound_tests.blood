@@ -4,6 +4,7 @@ namespace media.mac
 shareable extern service StandIn {
     fn use_it(deadline_ms: u32) = "gab_stand_in"
     fn echoes() = "gab_stand_in_echoes"
+    fn lose(blocks: u32) = "gab_stand_in_lose"
     fn hang(on: u32) = "gab_stand_in_hang"
     fn rude(on: u32) = "gab_stand_in_rude"
     fn unplug() = "gab_stand_in_unplug"
@@ -44,11 +45,12 @@ test "sound keeps the contract, and a sound service that hangs costs an error an
 
         // Where the system leaves the echo of the loudspeaker in, it is taken out here.
         StandIn.echoes()
-        for raw in [true, false] {
+        // Also after a hiccup, when the microphone lost more than the echo is late.
+        for (raw, lost) in [(true, 0u32), (false, 0u32), (false, 6u32)] {
             let v = media.host.Devices.sound_open(media.host.SoundConfig { raw })?
             let dice: u64 = 1
             let (loud, quiet): (u64, u64) = (0, 0)
-            for n in 0u64..400 {
+            for n in 0u64..700 {
                 let out = Vec.filled(960, 0.0f32)
                 for i in 0u64..480 {
                     dice = dice * 48271 % 2147483647
@@ -57,13 +59,16 @@ test "sound keeps the contract, and a sound service that hangs costs an error an
                     out[2 * i + 1] = x
                 }
                 let _ = media.host.Devices.sound_write(v, out)?
+                if n == 50 {
+                    StandIn.lose(lost)
+                    for _ in 0..lost { let _ = media.host.Devices.sound_write(v, out)? }
+                }
                 assert media.host.Devices.sound_wait(v, 480, 480, 5_000)?
                 while media.host.Devices.sound_read(v, mut pcm)? == 480 {
-                    if n > 300 { if dsp.rms(pcm) > 0.05 { loud += 1 } else if dsp.rms(pcm) < 0.01 { quiet += 1 } }
+                    if n > 600 { if dsp.rms(pcm) > 0.05 { loud += 1 } else if dsp.rms(pcm) < 0.01 { quiet += 1 } }
                 }
             }
-            // A busy machine lets a block slip now and then, and the way of the sound is another one for a moment.
-            assert if raw { loud > 3 * quiet } else { quiet > 3 * loud }
+            assert if raw { quiet == 0 } else { loud == 0 && quiet > 0 }
             media.host.Devices.sound_close(v)
         }
         StandIn.use_it(100)

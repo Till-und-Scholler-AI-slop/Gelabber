@@ -12,6 +12,8 @@ priv const CLIMB_FAST: u64 = 1_250
 priv const CLIMB_SLOW: u64 = 1_050
 
 const MS: i64 = 1_000
+/// A longer way than this counts as a queue.
+priv const FASTEST_MOST: i64 = 250 * MS
 
 @derive(Copy)
 priv struct Flying { slot: media.wire.Slot, seq: u32, at: i64, bytes: u64 }
@@ -20,7 +22,7 @@ pub struct Uplink {
     priv rate: u64 = RATE_FIRST
     priv climb: u64 = CLIMB_FAST
     /// The shortest time from sending to the report.
-    priv fastest: i64 = 250_000
+    priv fastest: i64 = FASTEST_MOST
     priv flying: Vec<Flying> = []
     priv next_look: i64 = 0
     priv last_look: i64 = 0
@@ -39,7 +41,7 @@ pub fn Uplink.rate(u: Uplink) -> u64 { u.rate }
 /// How long the oldest picture without a report is on its way.
 priv fn Uplink.age(u: Uplink, now_us: i64) -> i64 { if u.flying.is_empty() { 0 } else { now_us - u.flying[0].at } }
 
-priv fn Uplink.limit(u: Uplink) -> i64 { 2 * std.num.min(u.fastest, 250 * MS) + 100 * MS }
+priv fn Uplink.limit(u: Uplink) -> i64 { 2 * u.fastest + 100 * MS }
 
 /// Whether a new picture would only wait.
 pub fn Uplink.is_behind(u: Uplink, now_us: i64) -> bool { u.age(now_us) > u.limit() * 3 / 2 }
@@ -97,6 +99,6 @@ pub fn Uplink.look(mut u: Uplink, most: u64, now_us: i64) {
         // Only a rate that was used, and left no queue, proves that there is room for more.
         u.rate = std.num.max(u.rate, std.num.min(u.rate * u.climb / 1_000, most))
     }
-    // The way may have become longer.
-    u.fastest += u.fastest / 200
+    // The way may have become longer. A client that sends no pictures gets no report that would shorten it again.
+    u.fastest = std.num.min(u.fastest + u.fastest / 200, FASTEST_MOST)
 }

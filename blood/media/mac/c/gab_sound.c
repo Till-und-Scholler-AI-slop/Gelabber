@@ -124,11 +124,21 @@ int32_t gab_sound_read(uint32_t id, float *pcm, size_t n) {
     return answer(s, id, (int32_t)gab_ring_pop(&s->capture, pcm, (uint32_t)n));
 }
 /* What the loudspeaker played while the microphone recorded what `gab_sound_read` gave: as many samples have to be
- * taken here. Silence stands for what is missing. */
+ * taken here. Silence stands for what is missing. What always lies here beyond what the
+ * microphone still holds is left over from a hiccup of one side. When it is more than what a sound needs to get out of
+ * the loudspeaker, the echo comes before what it is made of, and nobody can take it out. So that goes. */
 int32_t gab_sound_heard(uint32_t id, float *mono, size_t n) {
     gab_sound *s = gab_table_use(&sounds, id); if (!s) return GAB_BAD_HANDLE;
     if (!s->heard.data) { gab_table_done(&sounds, id); return GAB_NOT_SUPPORTED; }
     uint32_t got = gab_ring_pop(&s->heard, mono, (uint32_t)n); memset(mono + got, 0, (n - got) * sizeof(float));
+    uint32_t held = gab_ring_readable(&s->capture), rest = gab_ring_readable(&s->heard); rest = rest > held ? rest - held : 0;
+    if (!s->heard_reads++ || rest < s->heard_least) s->heard_least = rest;
+    if (s->heard_reads == 200) {
+        s->heard_reads = 0;
+        if (s->heard_least > s->latency_frames + s->config.callback_frames) for (uint32_t left = s->heard_least; left;) {
+            float gone[256]; left -= gab_ring_pop(&s->heard, gone, left < 256 ? left : 256);
+        }
+    }
     gab_table_done(&sounds, id); return (int32_t)n;
 }
 int32_t gab_sound_wait(uint32_t id, uint32_t readable, uint32_t writable, uint32_t timeout_ms) {
