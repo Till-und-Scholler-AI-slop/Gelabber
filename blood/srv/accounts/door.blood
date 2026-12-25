@@ -85,10 +85,10 @@ priv fn but_kept(no: model.Refusal) -> srv.live.Response { .Json { status: srv.l
 priv fn knock(mut w: srv.live.World, r: srv.live.Request) needs { std.sys.Clock } fails { model.Refusal } {
     // Everybody seems to call from here when a proxy on this computer does not say who they are.
     if r.from.is_empty() || r.from == "127.0.0.1" || r.from == "::1" { return }
-    w.limit("door", srv.live.network_of(r.from), srv.live.Rate { most: w.number(.SignInsPerMinute).to_u64(), per_ms: srv.live.MINUTE_MS })?
+    w.limit("door", srv.live.network_of(r.from), srv.live.Rate { most: w.number(.SignInsPerMinute).to_u64(), per_ms: model.MINUTE_MS })?
 }
 
-priv const MAILS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+priv const MAILS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: model.HOUR_MS }
 
 /// False when the address got enough mails of this kind. Whoever asked for the mail gets the usual answer,
 /// so that nobody learns what others asked for. Every kind counts by itself: one cannot use up another.
@@ -334,7 +334,7 @@ priv fn reset(mut w: srv.live.World, r: srv.live.Request, link: str, password: s
 /// Whoever reads the mailbox is the owner, whatever others guessed before.
 priv fn forgive_all(mut w: srv.live.World, email: str) { w.clear_limit("password everywhere", email) }
 
-priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     knock(mut w, r)?
     let l = follow("move", link)?
     let a = if l.user is .Some(user) { account(user)? ?? fail .Account(.Old) } else { fail .Account(.Old) }

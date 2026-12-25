@@ -45,7 +45,7 @@ fn alone(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     let twice = b.on(.Twice, Msg.Scene(.See(if covering(s.stage, c) is .Some(.One(_)) { .Uncover } else { .Whole(.Some(x)) })))
     let on: Vec<view.On> = [twice]
     let more = zooming(s, c, x, mut on, mut b)
-    b.leaf(view.Node { kind: .Stream, look: "cover-shot", key: shot_key(x), href: x.name(), label: title_of(c, x), more: move more, on: move on })
+    b.leaf(view.Node { kind: .Stream, look: "fill", key: shot_key(x), href: x.name(), label: title_of(c, x), more: move more, on: move on })
     late_words(s, c, x, mut b)
 }
 
@@ -61,7 +61,7 @@ fn zooming(s: State, c: app.base.Core, x: app.base.Shot, mut on: Vec<view.On>, m
 /// How far a picture is enlarged, and the way back. It does not rest: nobody should take a part for the whole.
 fn zoom_label(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     if !(s.stage.zoom is .Some(z) && z.shot == x) { return }
-    b.el(.Row, "zoom-label") { mut b =>
+    b.el(.Row, "beside-4") { mut b =>
         if s.stage.zoom is .Some(z) { b.words(.Status, "shot-fact", "${z.at.percent} %") }
         kit.button(mut b, kit.Button { label: c.t(lang.watching.ENTIRE), small: true, look: "shot-viewers", keys: "0" }, Msg.Scene(.See(.Entire)))
     }

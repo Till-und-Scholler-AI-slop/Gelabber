@@ -90,7 +90,7 @@ priv fn hand(mut w: srv.live.World, id: model.Id<model.Server>, to: model.Id<mod
     s.owner
 }
 
-priv fn tell_owner(mut w: srv.live.World, server: model.Id<model.Server>, who: model.Id<model.User>, yours: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+priv fn tell_owner(mut w: srv.live.World, server: model.Id<model.Server>, who: model.Id<model.User>, yours: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let name = match w.servers.get_view(server) { .Some(c) => c.server.name.clone(), .None => "" }
     w.mail_with(.Person(who), lang.mail.server_moved(w.settings.public, w.settings.instance(), name, yours, w.whom_to_ask(srv.accounts.language_of(who)?)), reply_to(w), 0)?
 }

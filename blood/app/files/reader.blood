@@ -79,8 +79,8 @@ fn reader(s: State, c: app.base.Core, r: Reader, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Dialog, look: "files-reader", key: 7, label: f.name.clone(), on: [dismiss] })
     b.el(.Row, "files-reader-head") { mut b =>
         b.el(.Col, "grow") { mut b =>
-            b.words(.Heading, "files-title", f.name)
-            b.words(.Para, "files-size", lang.size(c.language, f.size))
+            b.words(.Heading, "strong-as-is-cut", f.name)
+            b.words(.Para, "small-cut", lang.size(c.language, f.size))
         }
         b.enter(view.Node { kind: .Link, look: "icon-button", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 20)
@@ -93,7 +93,7 @@ fn reader(s: State, c: app.base.Core, r: Reader, mut b: view.Build<Msg>) {
     }
     b.enter(view.Node { kind: .Section, look: "files-reader-text", key: key_of(f), label: f.name.clone() })
     match s.texts.lookup(key_of(f)) {
-        .None => b.words(.Status, "files-size", c.t(lang.LOADING))
+        .None => b.words(.Status, "small-cut", c.t(lang.LOADING))
         .Some(text) => {
             if formatted { app.text.draw(mut b, c, text, app.text.Reading { key: view.mix(key_of(f), 5), big: false }) } else {
                 let longest: u64 = 0

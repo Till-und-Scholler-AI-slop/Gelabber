@@ -4,7 +4,6 @@ pub const TALKS: lang.Text = lang.Text { de: "Direktnachrichten", en: "Direct me
 pub const REQUESTS: lang.Text = lang.Text { de: "Anfragen", en: "Requests" }
 pub const NEW: lang.Text = lang.Text { de: "Neue Unterhaltung", en: "New conversation" }
 pub const NONE_TITLE: lang.Text = lang.Text { de: "Noch keine Unterhaltung", en: "No conversation yet" }
-pub const NONE_TEXT: lang.Text = lang.Text { de: "Schreib jemandem oder füg einen Freund hinzu.", en: "Write to somebody, or add a friend." }
 pub const NO_REQUESTS: lang.Text = lang.Text { de: "Keine Anfragen", en: "No requests" }
 pub const NO_REQUESTS_TEXT: lang.Text = lang.Text { de: "Hier stehen Nachrichten von Leuten, mit denen du nur einen Server teilst.", en: "Messages from people who only share a server with you appear here." }
 pub const FIND: lang.Text = lang.Text { de: "Name, Benutzername oder Spitzname", en: "Name, username or nickname" }
@@ -109,4 +108,3 @@ pub fn gone(l: model.Language, name: str) -> str { match l { .German => "$name h
 pub fn waiting(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 wartet" } else { "$n warten" }, .English => "$n waiting" } }
 pub fn read(l: model.Language, name: str) -> str { match l { .German => "Anfrage von $name lesen", .English => "Read the request from $name" } }
 pub fn start(l: model.Language, name: str) -> str { match l { .German => "Hier beginnt eure Unterhaltung: $name", .English => "This is the start of your conversation: $name" } }
-pub fn unpick(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }

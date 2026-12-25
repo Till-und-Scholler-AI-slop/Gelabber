@@ -91,8 +91,6 @@ pub fn Feeds.show(mut f: Feeds, name: u64, key: u64) -> bool {
     true
 }
 
-pub fn Feeds.to_end(mut f: Feeds, name: u64) { if f.at(name) is .Some(n) { f.windows.insert(f.list[n].at, .End) } }
-
 /// All lists that stay at their end go there.
 pub fn Feeds.newest(mut f: Feeds) { for x in f.list { if x.sticky { f.windows.insert(x.at, .End) } } }
 

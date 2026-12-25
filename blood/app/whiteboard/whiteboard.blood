@@ -294,8 +294,6 @@ fn can_undo(s: State) -> bool { s.undo.any({ u => !(u is .New { early: true, .. 
 
 // ---- notes ----------------------------------------------------------------------------------
 
-const PAPER: str = "board.note"
-
 fn note_at(mut s: State, at: model.Drawing.Spot, mut c: app.base.Core) {
     if is_full(s) || barred(s, c) is .Some(_) { return }
     s.writing = .Some(Writing { id: .None, colour: s.colour, at, text: "" })

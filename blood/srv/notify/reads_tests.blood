@@ -34,7 +34,7 @@ test "whoever writes has read the room, and whoever joins later has read what wa
         let _ = post(mut s, till, "one", .None)?
         let _ = post(mut s, rafi, "two", .None)?
         assert unread(s, rafi)?.count == 0 && unread(s, till)?.count == 1
-        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        srv.live.later(1_000)
         s.world.put_member(s.server, eva.user, srv.live.now_ms())?
         assert unread(s, eva)?.count == 0
         let _ = post(mut s, till, "three", .None)?
@@ -141,7 +141,7 @@ test "MSG-104 somebody hears of a reaction where they want to, once in ten minut
         s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
         let _ = ask(mut s, eva, .Message(.React { id, emoji: "🎉" }))?
         assert reacted_to(mut s, till)?.is_empty()
-        std.sys.Clock.Test.advance(std.time.nanos(600_000_000_000))
+        srv.live.later(600_000)
         let _ = ask(mut s, rafi, .Message(.React { id, emoji: "🔥" }))?
         assert reacted_to(mut s, till)? == [("rafi", 1)]
         // Not where the person wants to hear nothing.
@@ -197,7 +197,7 @@ test "MSG-104 a reaction in a direct message is told without any setting, but no
         let _ = ask(mut s, rafi, .Message(.React { id, emoji: "👍" }))?
         assert reacted_to(mut s, till)?.is_empty()
         let _ = ask(mut s, till, .Notify(.Prefs(model.Notify.Prefs { reactions: .Everywhere })))?
-        let _ = ask(mut s, till, .Notify(.Choose(model.Notify.Choice { place: .Room(direct), muted_ms: .Some(model.FOREVER_MS) })))?
+        let _ = ask(mut s, till, .Notify(.Choose(model.Notify.Choice { place: .Room(direct), muted_ms: .Some(model.FOR_EVER) })))?
         let _ = ask(mut s, rafi, .Message(.React { id, emoji: "🎉" }))?
         assert reacted_to(mut s, till)?.is_empty()
         // A blocked one is not told, does not use up the notice, and is not counted among the others.

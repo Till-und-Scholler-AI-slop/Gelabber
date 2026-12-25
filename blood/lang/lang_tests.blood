@@ -17,9 +17,9 @@ test "a time becomes the day and hour of the person's own clock" {
 test "a day is named as people say it" {
     let today = Moment.at(1_798_068_600_000, 0)
     assert today.day_name(.German, today) == "Heute"
-    assert Moment.at(1_798_068_600_000 - DAY_MS, 0).day_name(.English, today) == "Yesterday"
-    assert Moment.at(1_798_068_600_000 - DAY_MS * 2, 0).day_name(.German, today) == "Montag, 21. Dezember"
-    assert Moment.at(1_798_068_600_000 - DAY_MS * 400, 0).day_name(.English, today) == "Tuesday, 18 November 2025"
+    assert Moment.at(1_798_068_600_000 - model.DAY_MS, 0).day_name(.English, today) == "Yesterday"
+    assert Moment.at(1_798_068_600_000 - model.DAY_MS * 2, 0).day_name(.German, today) == "Montag, 21. Dezember"
+    assert Moment.at(1_798_068_600_000 - model.DAY_MS * 400, 0).day_name(.English, today) == "Tuesday, 18 November 2025"
 }
 
 test "a file size is short and uses the language's decimal sign" {

@@ -75,9 +75,9 @@ pub fn draw_access(s: State, c: app.base.Core, id: model.Id<model.Room>, mut b: 
     b.el(.Row, "access-names") { mut b =>
         for i in 0..std.num.min(seen.len(), NAMES) {
             let name = c.person(seen[i])
-            b.enter(view.Node { kind: .Row, look: "access-name", key: view.mix(seen[i].n.to_u64(), 1) | 1 })
+            b.enter(view.Node { kind: .Row, look: "beside-8", key: view.mix(seen[i].n.to_u64(), 1) | 1 })
             kit.face(mut b, c.face(seen[i], 24))
-            b.words(.Para, "roles-name", name)
+            b.words(.Para, "body-as-is-cut", name)
             b.leave()
         }
         if seen.len() > NAMES { b.words(.Para, "field-hint", lang.roles.and_more(c.language, seen.len() - NAMES)) }
@@ -87,12 +87,12 @@ pub fn draw_access(s: State, c: app.base.Core, id: model.Id<model.Room>, mut b: 
 }
 
 fn list_of(c: app.base.Core, room: model.Id<model.Room>, uses: bool, now: Option<model.Admits>, title: str, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Section, look: "access-list", key: if uses { 2 } else { 1 }, label: title.clone() })
+    b.enter(view.Node { kind: .Section, look: "col-8", key: if uses { 2 } else { 1 }, label: title.clone() })
     kit.radios(mut b, kit.Radios { label: title.clone(), of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if now.is_some() { 1 } else { 0 }) }) { i => Msg.Limit { room, uses, on: i == 1 } }
     if now is .Some(a) {
-        b.el(.Row, "access-chips") { mut b =>
-            for id in a.roles { if name_of_role(c, id) is .Some(name) { kit.chip_off(mut b, name, lang.roles.take_name(c.language, name), .Admit { room, uses, who: .Role(id), on: false }) } }
-            for id in a.people { kit.chip_off(mut b, c.person(id), lang.roles.take_name(c.language, c.person(id)), .Admit { room, uses, who: .Person(id), on: false }) }
+        b.el(.Row, "wrap-mid") { mut b =>
+            for id in a.roles { if name_of_role(c, id) is .Some(name) { kit.chip_off(mut b, name, lang.remove(c.language, name), .Admit { room, uses, who: .Role(id), on: false }) } }
+            for id in a.people { kit.chip_off(mut b, c.person(id), lang.remove(c.language, c.person(id)), .Admit { room, uses, who: .Person(id), on: false }) }
             let key = view.mix(ADD, if uses { 2 } else { 1 })
             kit.popover_button(mut b, kit.Button { label: c.t(lang.roles.ADD_ACCESS), icon: "plus", small: true }, key) { mut b => adder_of(c, room, uses, a, key, mut b) }
         }

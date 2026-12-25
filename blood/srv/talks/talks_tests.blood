@@ -95,15 +95,17 @@ test "MSG-165 bots take no messages, and a server whose messages are paused is n
             w.put_member(server, bot, 1)?
         }?
         assert refused(mut s, till, .Open { user: bot }) == .Some(.Denied(.Bot))
-        for paused in [true, false] {
-            s.world.act<()>(.None) { mut w =>
-                let .Some(c) = w.servers.get_view(server) else { return }
-                let board = c.board.clone()
-                board.safety.talks_paused = paused
-                w.put_board(board)?
-            }?
-            assert refused(mut s, till, .Open { user: rafi.user }) == (if paused { .Some(.Denied(.DirectPaused)) } else { .None })
-        }
+        s.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { return }
+            let board = c.board.clone()
+            board.safety.paused_until_ms = srv.live.now_ms() + 3_600_000
+            board.safety.talks_paused = true
+            w.put_board(board)?
+        }?
+        assert refused(mut s, till, .Open { user: rafi.user }) == .Some(.Denied(.DirectPaused))
+        // The end of the pause comes by itself: nobody has to lift it.
+        srv.live.later(3_600_000)
+        assert refused(mut s, till, .Open { user: rafi.user }) == .None
     }
 }
 
@@ -196,7 +198,7 @@ test "MSG-168 pinned conversations say when, for their person alone, on all devi
         let second = opened(mut s, till, .Open { user: rafi.user })?
         let pinned: Vec<i64> = []
         for room in [second, first] {
-            std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+            srv.live.later(60_000)
             let _ = (s.heard(till)?, s.heard(eva)?)
             assert ask(mut s, till, .Pin { room, on: true })? is .Yes(_)
             pinned.push(srv.live.now_ms())
@@ -288,7 +290,7 @@ test "MSG-179 MSG-169 everybody in a group renames it, adds friends and leaves, 
         assert refused(mut s, eva, .Close { room }) == .Some(.Denied(.WrongRoom))
         // Who is no friend of the one who adds stays out.
         assert refused(mut s, eva, .Add { room, people: [jo] }) == .Some(.Person { user: jo, why: .NotFriends })
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         assert ask(mut s, rafi, .Add { room, people: [jo] })? is .Yes(_)
         // Jo reads only from now on.
         assert srv.live.access(s.world, jo, room)?.history_from_ms == srv.live.now_ms()

@@ -89,7 +89,7 @@ priv fn set_status(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<mo
     if !line.is_empty() { model.check_line(.Text, line, model.CALL_STATUS_MOST)? }
     let .Some(call) = w.call_in(room) else { fail .Missing }
     if call.status == line { return }
-    w.limit("call_status", "${room.n}", srv.live.Rate { most: 5, per_ms: srv.live.MINUTE_MS })?
+    w.limit("call_status", "${room.n}", srv.live.Rate { most: 5, per_ms: model.MINUTE_MS })?
     w.set_call_status(room, line)
 }
 
@@ -98,7 +98,7 @@ priv fn take_place(mut w: srv.live.World, who: srv.live.Actor, room: model.Id<mo
     if !there.any({ s => s.seat.user == who.user }) { fail .Missing }
     if spot < 1 || spot > model.SPOTS { fail .Bad { field: .Room, why: .Wrong } }
     for s in there { if s.spot == spot { if s.seat.user == who.user { return } else { fail .Stale } } }
-    w.limit("call_place", "${who.user.n}", srv.live.Rate { most: 10, per_ms: srv.live.MINUTE_MS })?
+    w.limit("call_place", "${who.user.n}", srv.live.Rate { most: 10, per_ms: model.MINUTE_MS })?
     w.move_spot(room, who.user, spot)
 }
 

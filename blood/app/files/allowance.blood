@@ -1,11 +1,9 @@
 /// What this person has uploaded today and how much is left, on the page "Sicherheit".
 namespace app.files
 
-const DAY_MS: i64 = 86_400_000
-
 /// What counts at `now_ms`. The days of the server end at midnight in UTC, also while the page stands open.
 fn current(a: model.File.Allowance, now_ms: i64) -> model.File.Allowance {
-    if now_ms < a.until_ms { a.clone() } else { model.File.Allowance { used: 0, until_ms: (now_ms / DAY_MS + 1) * DAY_MS, ..a.clone() } }
+    if now_ms < a.until_ms { a.clone() } else { model.File.Allowance { used: 0, until_ms: (now_ms / model.DAY_MS + 1) * model.DAY_MS, ..a.clone() } }
 }
 
 pub fn draw_allowance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
@@ -16,7 +14,7 @@ pub fn draw_allowance(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 return
             }
             b.words(.Para, "dialog-text", c.t(lang.files.TODAY_UNKNOWN))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, .Allowance)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, .Allowance)
             return
         }
         let a = current(known, c.now_ms)

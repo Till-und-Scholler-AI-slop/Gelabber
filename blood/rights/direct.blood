@@ -26,8 +26,8 @@ pub struct Talk {
     block: Block = .None
     peer: Peer = .Here
     request: Request = .None
-    /// All servers both share have paused messages between strangers, and they are strangers.
-    paused: bool = false
+    /// They are strangers, and until then all servers both share have paused messages between strangers.
+    paused_until_ms: i64 = 0
 }
 
 /// What everyone may do in a conversation. In a group nobody can call everyone.
@@ -51,14 +51,11 @@ priv fn private_access(kind: model.RoomKind, from_ms: i64) -> Access {
     }
 }
 
-/// The other person blocked this one, who is not told: what they write is kept for them alone.
-pub fn Access.is_alone(a: Access) -> bool { a.kind == .Direct && a.talk.block == .Theirs }
-
 /// Comes before everything else in a direct conversation. Deleting one's own words and taking
 /// back a reaction always works.
-priv fn check_direct(a: Access, action: Action) fails { model.Refusal } {
+priv fn check_direct(a: Access, action: Action, now_ms: i64) fails { model.Refusal } {
     let t = a.talk
-    let calls = action is .Join { .. } || action is .Ring || action is .WatchPreview || action is .SendPreview
+    let calls = action is .Join { .. } || action is .Ring
     let writes = action is .Write(_)
     let changes = writes || action is .Edit { .. } || action is .React || action is .Pin
     if calls && t.request != .None { fail .Denied(.Unanswered) }
@@ -72,7 +69,7 @@ priv fn check_direct(a: Access, action: Action) fails { model.Refusal } {
         .None => ()
         .ToMe => fail .Denied(.Unanswered)
         .FromMe { sent } => {
-            if t.paused { fail .Denied(.DirectPaused) }
+            if t.paused_until_ms > now_ms { fail .Denied(.DirectPaused) }
             match action {
                 .Write(letter) => {
                     if !letter.plain || letter.files { fail .Denied(.RequestPlain) }
@@ -97,9 +94,9 @@ pub struct Doors {
     card_for_friends: bool = false
 }
 
-/// `Paused`: every shared server has paused messages between strangers.
+/// The servers both are on. Until `paused_until_ms` all of them have paused messages between strangers.
 @derive(Copy, Eq, Show)
-pub enum Shared { None, Paused, Open }
+pub enum Shared { None, Servers { paused_until_ms: i64 } }
 
 /// How two people stand to each other, seen from the one who acts.
 @derive(Copy, Eq, Show)
@@ -125,7 +122,7 @@ pub enum Asked {
 pub enum Opening { Talk, Request }
 
 /// Whether somebody may start a direct conversation, and as what.
-pub fn open_direct(bond: Bond, doors: Doors) -> Opening fails { model.Refusal } {
+pub fn open_direct(bond: Bond, doors: Doors, now_ms: i64) -> Opening fails { model.Refusal } {
     if bond.oneself { fail .Denied(.Oneself) }
     if doors.peer == .Gone { fail .Missing }
     if doors.bot { fail .Denied(.Bot) }
@@ -133,11 +130,10 @@ pub fn open_direct(bond: Bond, doors: Doors) -> Opening fails { model.Refusal } 
     if bond.block == .Theirs { fail .Denied(.NotTaken) }
     if doors.peer == .Away { fail .Denied(.PersonAway) }
     if bond.friends { return .Talk }
-    match bond.shared {
-        .None => fail .Denied(.NotTaken)
-        .Paused => if doors.message_requests { fail .Denied(.DirectPaused) } else { fail .Denied(.NotTaken) }
-        .Open => if doors.message_requests { .Request } else { fail .Denied(.NotTaken) }
-    }
+    let .Servers { paused_until_ms } = bond.shared else { fail .Denied(.NotTaken) }
+    if !doors.message_requests { fail .Denied(.NotTaken) }
+    if paused_until_ms > now_ms { fail .Denied(.DirectPaused) }
+    .Request
 }
 
 /// How somebody named the person they want as a friend.

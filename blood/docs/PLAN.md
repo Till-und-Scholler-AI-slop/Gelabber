@@ -7,73 +7,33 @@ how it can be tested. Ticket: GEL-759. Base: `v0.33` at 855878af4.
 **Done** means: `tools/progress` reports no open function, `sim` passes 1,000 seeds, and a person can
 start one program, open the web client and the desktop client, and use every function.
 
-"The app runs" comes earlier: two people sign up on a freshly started server, one in the browser and
-one on the desktop, chat, send a picture, talk to each other and share a screen.
+## Where it stands
 
-## Steps
+All 1,644 functions of `functions/` are built, server, web client and desktop client. Agents that had not
+written them used most of them by hand and repaired what they found; `tools/progress` says which have a test.
+What is written down about it:
 
-Each step ends with something that runs. A step starts when the one before is on the branch, except
-where it says "at the same time".
+- [the old version's defects, judged against this one](comparison/old-defects.md)
+- [the server on Linux: size, start and memory](comparison/server-on-linux.md)
+- [the security review](SECURITY.md)
 
-### 0. Know what to build. Done
+## Open
 
-- [x] 1,644 functions of today's app, each with an id, rules and source (`functions/`)
-- [x] Six prototypes for the open questions (`prototypes/`)
-- [x] `tools/progress`: which functions have a test
-- [x] Architecture
+**Prove it**
 
-### 1. One thin thread through everything. Done but for `sim`, which goes on in step 2
-
-Few hands, because every later package copies what is built here.
-
-- [x] Workspace, pinned toolchain, vendored `ui`, `quic` and `http.h3` with our patches, one command
-      that checks a package before it goes on the branch
-- [x] `model`, `rights`, `mark`, `lang` with what this step needs
-- [x] Server: `edge`, `store`, `jobs`, `srv.live`; register, sign in, one server, one channel, send and
-      receive a message, upload a picture
-- [x] Client: `view`, `kit`, `app.base`; the same screens in the browser and on the desktop
-- [x] `sim`: server and two clients in one test on a bad network
-- [x] `tools/shot`: pictures of any screen, web and desktop, light and dark, wide and phone
-- [x] Calls without a screen: `sfu`, `call`, `dsp`, `opus` on the fake host, moved in from the prototypes
-
-**Shown by:** a recorded run of two clients chatting, and the seeded test that does the same.
-
-### 2. All subjects at the same time
-
-One owner per slice of `functions/SLICES.md`, from table to screen. Each works in a git worktree of
-its own and brings small finished pieces to the branch: code, tests with ids, pictures of new
-screens. Order inside a slice: what people use daily first.
-
-- [ ] `accounts`, `people`, `servers`, `rights`, `messages`, `files`, `conversations`, `notify`
-- [ ] `shell`, `settings`, `whiteboard`, `bots`, `operator`
-- [ ] `sfu`, `engine`, `calls`
-- [ ] `hosts`: browser and macOS first, then Linux, then Windows
-- [ ] `desktop`
-
-**Shown by:** `tools/progress` per slice, and a second person's look at each screen.
-
-### 3. The app runs
-
-- [ ] Fresh start on an empty folder, everything in the definition above by hand, on this Mac
-- [ ] Report to Rafael
-
-### 4. Prove it
-
-- [ ] Every slice is read by an agent that did not write it, against the list and the old source:
-      missing rules, holes in rights, lost messages
-- [ ] A security review of sign-in, rights, files, outgoing requests, tickets and the packet parser
-- [ ] Long seeded runs, fuzzing of every parser, power cuts on the simulated disk
-- [ ] The look: every screen compared side by side in both clients, both themes, phone and desktop
+- [ ] 1,000 seeds of the town with the final code, and an hour of a call
+- [ ] Defects planted on purpose (`tools/plant.py`) and how many each suite finds
 - [ ] Load: 100 members, 25 people in a call, 1 million messages
+- [ ] Windows on a real PC, the image on a real x64 machine, echo with loudspeakers
 
-### 5. The comparison
+**The comparison**
 
 - [ ] One report, Rust and TypeScript against Blood: lines of code and of tests, time of the full test
-      run, what a test needs to run, flaky tests, defects planted on purpose and how many each suite
-      finds, build time, size, memory, start, delay of a message and of a voice, and what was
-      unpleasant. Same machine, same load, with the commands
+      run, what a test needs to run, flaky tests, planted defects, build time, size, memory, start, delay of
+      a message and of a voice, and what was unpleasant. Same machine, same load, with the commands
 - [ ] What comes from the language and what from replacing Postgres, Redis, MinIO and mediasoup, told
       apart: `store` measured on `bsqlite` and on Postgres, both on the same Linux host
+- [ ] Report to Rafael
 
 ## What could stop us
 

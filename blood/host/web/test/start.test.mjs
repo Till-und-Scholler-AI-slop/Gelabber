@@ -3,20 +3,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
-import { brittle, control, everywhere, open, ORIGIN, serve } from './site.mjs'
+import { brittle, control, enter, everywhere, open, ORIGIN, serve } from './site.mjs'
 
 const OUT = new URL('../../../.out/web', import.meta.url)
 const root = page => page.evaluate(() => ({ lang: document.documentElement.lang, theme: document.documentElement.dataset.theme ?? 'dark', icon: document.querySelector('link[rel=icon]').getAttribute('href') }))
 const card = page => page.getByRole('alertdialog')
 
-async function enter(page) {
-  await serve(page)
-  await page.goto(ORIGIN)
-  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
-  await control(page, 'Passwort').fill('correct horse')
-  await page.keyboard.press('Enter')
+/** Signed in, and the first channel is there. */
+async function begin(page) {
+  await enter(page)
   await control(page, 'Nachricht an #allgemein').waitFor()
-  page.problems = []
 }
 
 /** The site over a real connection, because a page without a network is the matter of the browser's own worker. */
@@ -60,7 +56,7 @@ everywhere(it => {
   })
 
   it('APP-001 the next visit begins as the last one ended, before the client runs', {}, async page => {
-    await enter(page)
+    await begin(page)
     await page.goto(`${ORIGIN}/settings/appearance`)
     for (const group of ['Farbschema', 'App-Symbol']) await page.getByRole('radiogroup', { name: group }).or(page.getByRole('group', { name: group })).getByRole('radio', { name: 'Hell', exact: true }).click()
     await page.waitForFunction(() => { const [d] = JSON.parse(localStorage.dress); return !d.dark && d.icon === 'light' })
@@ -75,7 +71,7 @@ everywhere(it => {
 
   it('APP-162 whoever chose System begins in the theme that fits the device now, before the client runs', {}, async page => {
     await page.emulateMedia({ colorScheme: 'dark' })
-    await enter(page)
+    await begin(page)
     await page.goto(`${ORIGIN}/settings/appearance`)
     await page.getByRole('radiogroup', { name: 'Farbschema' }).or(page.getByRole('group', { name: 'Farbschema' })).getByRole('radio', { name: 'Wie das System', exact: true }).click()
     await page.waitForFunction(() => JSON.parse(localStorage.dress)[2]?.length === 2)
@@ -113,7 +109,7 @@ everywhere(it => {
     // Only a client that breaks within its first 5 s is not replaced at once, and a busy computer needs longer to get there.
     await page.clock.setFixedTime(Date.now())
     await brittle(page)
-    await enter(page)
+    await begin(page)
     await page.getByRole('button', { name: 'pläne', exact: true }).click()
     await control(page, 'Nachricht an #pläne').waitFor()
     const at = page.url()
@@ -128,7 +124,7 @@ everywhere(it => {
   })
 
   it('the card over a client that stopped says that a call still runs, and its button asks nothing more', {}, async page => {
-    await enter(page)
+    await begin(page)
     await page.evaluate(() => broken(true, () => sessionStorage.setItem('hung-up', 'yes')))
     await card(page).getByText('Dein Anruf läuft noch. Neu laden beendet ihn.').waitFor()
     // The old page has the field too.
@@ -141,7 +137,7 @@ everywhere(it => {
 
   it('a page that breaks shows an error in its place, and the lists beside it still lead everywhere', {}, async page => {
     await brittle(page)
-    await enter(page)
+    await begin(page)
     await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 5100 })
     page.problems = []
     await page.evaluate(() => { globalThis.breaks = true; dispatchEvent(new Event('online')) })
@@ -157,7 +153,7 @@ everywhere(it => {
 
   it('APP-016 the part for calls is there a few seconds after the start, and nothing happens when it cannot be loaded', {}, async page => {
     const loaded = page.waitForResponse('**/calls/calls.wasm')
-    await enter(page)
+    await begin(page)
     await loaded
     let asked = 0
     await page.route('**/calls/calls.js', route => { asked++; return route.abort() })
@@ -176,7 +172,7 @@ everywhere(it => {
     assert.equal(manifest.handle_links, 'preferred')
     assert.equal(manifest.launch_handler.client_mode[0], 'focus-existing')
     await page.addInitScript(() => Object.defineProperty(window, 'launchQueue', { value: { setConsumer: f => { window.launch = f } } }))
-    await enter(page)
+    await begin(page)
     await page.evaluate(() => { window.stays = true; launch({ targetURL: `${location.origin}/settings/language` }) })
     await page.getByRole('heading', { name: 'Sprache und Zeit' }).first().waitFor()
     assert.equal(await page.evaluate(() => window.stays && location.pathname), '/settings/language')

@@ -139,7 +139,7 @@ test "MSG-130 days, times and names stand where they change, within five minutes
     let (till, mira, plans) = (s.till, s.mira, s.plans)
     let lines: Vec<(model.Id<model.User>, i64)> = [(till, 26 * 60), (till, 60), (till, 56), (till, 50), (mira, 49), (mira, 48)]
     for (who, before) in lines {
-        s.fake.now_ms = NOW - before * MINUTE
+        s.fake.now_ms = NOW - before * model.MINUTE_MS
         let _ = s.fake.write(who, plans, "vor $before")
     }
     s.fake.now_ms = NOW

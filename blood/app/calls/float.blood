@@ -47,7 +47,7 @@ fn steps(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     for i in 0..all.len() { if all[i] == x { n = i + 1 } }
     b.enter(view.Node { kind: .Row, look: "float-steps", key: 2, label: lang.watching.nth(c.language, n, all.len()) })
     kit.button(mut b, kit.Button { label: c.t(lang.watching.PREVIOUS), tone: .Bare, icon: "previous", words: false, small: true }, Msg.Scene(.See(.Step(-1))))
-    b.words(.Para, "airing-more", "$n/${all.len()}")
+    b.words(.Para, "small", "$n/${all.len()}")
     kit.button(mut b, kit.Button { label: c.t(lang.watching.NEXT), tone: .Bare, icon: "next", words: false, small: true }, Msg.Scene(.See(.Step(1))))
     b.leave()
 }

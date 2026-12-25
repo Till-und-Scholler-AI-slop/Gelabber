@@ -48,7 +48,7 @@ fn status_line(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<M
         let send = b.on(.Submit, Msg.StoreStatus(room.id))
         b.enter(view.Node { kind: .Form, look: "call-status-form", label: c.t(lang.calls.STATUS), key: 31, on: [send] })
         kit.field(mut b, kit.Field { label: c.t(lang.calls.STATUS), value: text.clone(), limit: model.CALL_STATUS_MOST, mark: STATUS.clone(), key: 32 }, .WriteStatus { text: "" })
-        b.el(.Row, "call-controls") { mut b =>
+        b.el(.Row, "beside-8") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: view.SENDS }, .StoreStatus(room.id))
             kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true, tone: .Bare }, .StopStatus)
         }
@@ -74,7 +74,7 @@ fn enter(s: State, c: app.base.Core, room: model.Room, no: Option<model.Refusal>
         let again = s.over is .Some(o) && o.room == room.id
         if again && s.over is .Some(o) { b.words(.Alert, "error", c.t(o.text)) }
         let cause: Option<Cause> = if again && s.over is .Some(o) { o.cause } else { .None }
-        b.el(.Row, if c.shape is .Phone { "call-enter-phone" } else { "call-controls" }) { mut b =>
+        b.el(.Row, if c.shape is .Phone { "call-enter-phone" } else { "beside-8" }) { mut b =>
             // The same files are missing until the page is a new one.
             if cause is .Some(.Unloaded) { kit.button(mut b, kit.Button { label: c.t(lang.RELOAD), tone: .Main, icon: "retry", key: 8 }, Msg.Reload) } else { kit.button(mut b, kit.Button { label: c.t(if again { lang.calls.JOIN_AGAIN } else { lang.calls.JOIN }), tone: .Main, icon: "voice-room", key: 7 }, Msg.Join(room.id)) }
             // Whoever sits in another call has these buttons in the bar.

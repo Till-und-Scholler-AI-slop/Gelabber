@@ -38,7 +38,7 @@ priv fn new_link(mut w: srv.live.World, kind: str, to: Target, email: str, hours
     let secret = srv.live.secret()
     let user: Option<model.Id<model.User>> = if to is .Person(u) { .Some(u) } else { .None }
     let who: Option<model.Id<Waiting>> = if to is .Waiting(x) { .Some(x) } else { .None }
-    let _ = sql"INSERT INTO links(id, hash, kind, user, waiting, email, until_ms) VALUES($id, ${stamp(secret)}, $kind, $user, $who, $email, ${srv.live.now_ms() + hours * srv.live.HOUR_MS})".exec()?
+    let _ = sql"INSERT INTO links(id, hash, kind, user, waiting, email, until_ms) VALUES($id, ${stamp(secret)}, $kind, $user, $who, $email, ${srv.live.now_ms() + hours * model.HOUR_MS})".exec()?
     (id.n, secret)
 }
 
@@ -93,7 +93,7 @@ priv fn new_ask(mut w: srv.live.World, kind: str, user: Option<model.Id<model.Us
     let id: model.Id<Open> = w.new_id()
     let mine = srv.live.secret()
     let theirs_stamp: Option<str> = if theirs is .Some(t) { .Some(stamp(t)) } else { .None }
-    let _ = sql"INSERT INTO asks(id, kind, mine, theirs, user, data, until_ms) VALUES($id, $kind, ${stamp(mine)}, $theirs_stamp, $user, $data, ${srv.live.now_ms() + minutes * srv.live.MINUTE_MS})".exec()?
+    let _ = sql"INSERT INTO asks(id, kind, mine, theirs, user, data, until_ms) VALUES($id, $kind, ${stamp(mine)}, $theirs_stamp, $user, $data, ${srv.live.now_ms() + minutes * model.MINUTE_MS})".exec()?
     mine
 }
 

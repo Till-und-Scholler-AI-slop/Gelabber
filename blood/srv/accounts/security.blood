@@ -254,7 +254,7 @@ priv fn leave(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
     for s in w.servers_of(who.user) { if s.owner == who.user { owned.push(s.id) } }
     if !owned.is_empty() { fail .Account(.Owner { servers: owned }) }
     if prove(mut w, who, a, proof, "")? is .Later(job) { return .Later(job) }
-    let gone_ms: Option<i64> = if delete is .Some(_) { .Some(srv.live.now_ms() + w.number(.GraceDays) * srv.live.DAY_MS) } else { .None }
+    let gone_ms: Option<i64> = if delete is .Some(_) { .Some(srv.live.now_ms() + w.number(.GraceDays) * model.DAY_MS) } else { .None }
     let away = if delete is .Some(_) { "leaving" } else { "resting" }
     let _ = sql"UPDATE accounts SET away = $away, gone_ms = $gone_ms, keep = ${delete ?? true} WHERE user = ${who.user}".exec()?
     show_away(mut w, who.user, .Resting)?

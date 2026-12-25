@@ -41,7 +41,6 @@ pub enum Msg {
     Flip
     /// Opens the pane, for the open conversation or for as much as there is.
     Open { wide: bool }
-    Close
     Type { text: str }
     Walk { by: str }
     /// Enter: the suggestion, or the search without waiting.
@@ -127,7 +126,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     match m {
         .Flip => { if is_open(c) { c.close_side() } else { open(mut s, false, mut c) } }
         .Open { wide } => open(mut s, wide, mut c)
-        .Close => c.close_side()
         .Type { text } => {
             s.query.text = move text
             s.at = 0

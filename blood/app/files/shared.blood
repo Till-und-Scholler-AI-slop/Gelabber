@@ -135,8 +135,8 @@ pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if !hidden.is_empty() { app.hits.folded(mut b, c, lang.messages.folded(c.language, hidden.len()), Msg.Reveal(hidden.clone())) }
         match p.tab {
             .Pictures => pictures(s, c, hidden, mut b)
-            .Others => b.el(.List, "files-list") { mut b => for x in p.files { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => file(s, c, c.room, x.file, .None, mut b) } } } }
-            .Links => b.el(.List, "files-list") { mut b => for x in p.links { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => link(x, mut b) } } } }
+            .Others => b.el(.List, "col-12") { mut b => for x in p.files { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => file(s, c, c.room, x.file, .None, mut b) } } } }
+            .Links => b.el(.List, "col-12") { mut b => for x in p.links { if !hidden.contains(x.message) { row(c, x.message, x.author, x.made_ms, mut b) { mut b => link(x, mut b) } } } }
         }
         if p.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
         if p.more { kit.button(mut b, kit.Button { label: c.t(lang.files.LOAD_MORE), wide: true, flags: if p.loading { view.BUSY } else { 0 } }, Msg.More) }
@@ -147,7 +147,7 @@ pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn nothing(p: Shared, c: app.base.Core, mut b: view.Build<Msg>) {
     if p.wrong is .Some(r) {
         kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-        kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.More)
+        kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.More)
     } else if !p.known { kit.skeleton(mut b, 4, false) } else {
         let (icon, title, text) = match p.tab {
             .Pictures => ("picture", lang.files.NO_PICTURES, lang.files.NO_PICTURES_TEXT)
@@ -163,7 +163,7 @@ fn pictures(s: State, c: app.base.Core, hidden: Vec<model.Id<model.Message>>, mu
     for x in s.shared.files { if is_picture(x.file) && !hidden.contains(x.message) { all.push(Shown { file: x.file.clone(), by: .Some(By { message: x.message, author: x.author, made_ms: x.made_ms }) }) } }
     let at: u64 = 0
     let side: u32 = if c.shape is .Phone { 112 } else { 80 }
-    b.el(.Row, "files-tiles") { mut b =>
+    b.el(.Row, "wrap-8") { mut b =>
         for x in s.shared.files {
             if hidden.contains(x.message) { continue }
             let f = x.file.clone()
@@ -185,11 +185,11 @@ fn pictures(s: State, c: app.base.Core, hidden: Vec<model.Id<model.Message>>, mu
 
 /// Something that was sent, who sent it when, and the way to its message.
 fn row(c: app.base.Core, message: model.Id<model.Message>, author: model.Id<model.User>, made_ms: i64, mut b: view.Build<Msg>, what: (mut view.Build<Msg>) -> ()) {
-    b.enter(view.Node { kind: .Item, look: "files-item" })
+    b.enter(view.Node { kind: .Item, look: "col-4" })
     what(mut b)
-    b.el(.Row, "files-item-by") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         let at = c.moment(made_ms)
-        b.words(.Para, "files-size", "${c.person(author)} · ${at.day_name(c.language, c.moment(c.now_ms))}")
+        b.words(.Para, "small-cut", "${c.person(author)} · ${at.day_name(c.language, c.moment(c.now_ms))}")
         kit.button(mut b, kit.Button { label: c.t(lang.messages.TO_MESSAGE), tone: .Bare, icon: "next", words: false, small: true }, Msg.Seek(message))
     }
     b.leave()
@@ -197,7 +197,7 @@ fn row(c: app.base.Core, message: model.Id<model.Message>, author: model.Id<mode
 
 fn link(x: model.File.Link, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Link, look: "files-link", href: x.url.clone(), flags: view.FOREIGN })
-    b.words(.Para, "files-name", if x.title.is_empty() { x.url.clone() } else { x.title.clone() })
-    b.words(.Para, "files-size", host_of(x.url))
+    b.words(.Para, "strong-as-is-cut", if x.title.is_empty() { x.url.clone() } else { x.title.clone() })
+    b.words(.Para, "small-cut", host_of(x.url))
     b.leave()
 }

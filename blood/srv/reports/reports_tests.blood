@@ -155,7 +155,7 @@ test "OPS-121 ten reports and flags an hour, and not one more" {
         // The same once more costs nothing.
         assert ask(mut s, eva, .Flag { message: last.id, reason: .Spam, details: "" })? == .Done
         assert (try ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })) is .Err(.TooOften { .. })
-        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        srv.live.later(3_600_000)
         assert ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })? == .Done
     }
 }

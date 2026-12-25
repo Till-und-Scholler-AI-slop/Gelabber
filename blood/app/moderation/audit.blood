@@ -4,7 +4,7 @@ namespace app.moderation
 fn draw_audit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     b.words(.Para, "mod-hint", c.t(lang.audit.HINT))
-    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "mod-filters-phone" } else { "mod-filters" }, key: 6 })
+    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "col-12" } else { "row-top-12" }, key: 6 })
     let staff = doers(s, c, server)
     let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.audit.ALL_PEOPLE) }]
     let at: u64 = 0
@@ -27,7 +27,7 @@ fn draw_audit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Status, "field-hint", c.t(if s.log.by.is_none() && s.log.kind.is_none() { lang.audit.EMPTY } else { lang.audit.NONE_FOUND }))
         return
     }
-    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.audit.TITLE) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.audit.TITLE) })
     for e in s.log.entries { entry(c, e, mut b) }
     b.leave()
     if s.log.more { kit.button(mut b, kit.Button { label: c.t(lang.audit.MORE), flags: if s.log.busy { view.BUSY } else { 0 } }, .Older) }
@@ -58,8 +58,8 @@ fn entry(c: app.base.Core, e: model.Audit, mut b: view.Build<Msg>) {
     let by = called(c, e.by)
     b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(e.id.n.to_u64(), 1) | 1 })
     kit.face(mut b, kit.Face { name: by.clone(), ..c.face(e.by, 32) })
-    b.el(.Col, "mod-lines") { mut b =>
-        b.words(.Para, "mod-text", lang.audit.sentence(c.language, e.action, by, match e.user { .Some(u) => called(c, u), .None => "" }, e.name))
+    b.el(.Col, "col-2") { mut b =>
+        b.words(.Para, "body", lang.audit.sentence(c.language, e.action, by, match e.user { .Some(u) => called(c, u), .None => "" }, e.name))
         for x in e.changes { b.words(.Para, "mod-small", change(c, x)) }
         if !e.reason.is_empty() { b.words(.Para, "mod-small", lang.audit.reason(c.language, e.reason)) }
         b.words(.Para, "field-hint", c.when(e.id.made_ms()))

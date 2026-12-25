@@ -189,7 +189,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let f = s.finding.clone()
     let .Discover { find, tongue, theme } = c.place.clone() else { return }
     kit.search(mut b, kit.Search { label: c.t(lang.joining.FIND), value: f.text.clone(), key: 1 }, Msg.Find(.Text { text: "" }))
-    b.el(.Row, "filters") { mut b =>
+    b.el(.Row, "wrap-12") { mut b =>
         let tongues: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.joining.ANY) }]
         let at: u64 = 0
         for i in 0..model.TONGUES.len() {
@@ -221,25 +221,25 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         return
     }
     b.words(.Status, "field-hint", lang.joining.count(c.language, f.all))
-    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.joining.DISCOVER) })
+    b.enter(view.Node { kind: .List, look: "col-8", label: c.t(lang.joining.DISCOVER) })
     for x in f.servers {
         b.enter(view.Node { kind: .Item, look: "found", key: x.server.n.to_u64() })
         draw_card(s, c, x, mut b)
         b.leave()
     }
     b.leave()
-    if f.servers.len() < f.all && f.servers.len() < model.FOUND_MOST { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.joining.MORE), flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.More)) } }
+    if f.servers.len() < f.all && f.servers.len() < model.FOUND_MOST { b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.joining.MORE), flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.More)) } }
 }
 
 /// A server as strangers see it, with the one thing to do about it.
 fn draw_card(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>) {
     draw_face(x.name, x.server, x.picture, 40, mut b)
     b.el(.Col, "grow") { mut b =>
-        b.el(.Row, "found-head") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
             b.words(.Heading, "found-name", x.name)
             if !x.listing.tag.is_empty() { app.text.tag_chip(mut b, x.listing.tag_icon, x.listing.tag) }
         }
-        b.words(.Para, "join-text", x.about)
+        b.words(.Para, "body", x.about)
         b.words(.Para, "field-hint", facts(c, x))
     }
     draw_entry(s, c, x, mut b)
@@ -261,7 +261,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let kept: Option<model.Listing> = if on { h.listing.clone() } else { h.was_listed.clone() }
     let now = kept ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
     let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
-    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; b.el(.Row, "set-row") { mut b => app.contact.reach(c, mut b) } }
+    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; b.el(.Row, "row-top-8") { mut b => app.contact.reach(c, mut b) } }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
     b.el(.Col, "set-group") { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else if s.finding.standing.is_some() { "" } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
@@ -294,11 +294,11 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
         b.el(.Row, "found") { mut b =>
             draw_face(h.name, h.id, h.picture, 40, mut b)
             b.el(.Col, "grow") { mut b =>
-                b.el(.Row, "found-head") { mut b =>
+                b.el(.Row, "row-8") { mut b =>
                     b.words(.Heading, "found-name", h.name)
                     if !s.edit.tag_of(c).is_empty() { app.text.tag_chip(mut b, s.edit.icon_of(c), s.edit.tag_of(c)) }
                 }
-                b.words(.Para, "join-text", h.about)
+                b.words(.Para, "body", h.about)
                 b.words(.Para, "field-hint", "${lang.servers.member_count(c.language, c.members_of(h.id).len())} · ${lang.joining.tongue(now.tongue)} · ${lang.joining.theme(c.language, now.theme)}")
             }
         }

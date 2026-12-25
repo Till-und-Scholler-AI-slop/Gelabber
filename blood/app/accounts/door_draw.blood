@@ -3,7 +3,7 @@ namespace app.accounts
 /// The one card of LOOK.md 4.1, with what can be chosen before signing in under it.
 pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     b.el(.Col, "enter-card") { mut b =>
-        b.el(.Row, "enter-mark") { mut b => kit.icon(mut b, "logo-${c.dress.icon}", 64) }
+        b.el(.Row, "row-centre") { mut b => kit.icon(mut b, "logo-${c.dress.icon}", 64) }
         b.words(.Heading, "enter-title", lang.APP)
         let elsewhere = c.place is .Door(w) && !(w is .SignIn)
         if c.ended is .Some(why) && s.stage is .Form && s.wrong.is_none() && !elsewhere { said(mut b, "info", c.t(lang.ended(why))) }
@@ -112,7 +112,7 @@ fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
         .Move => {
             if s.is_old() { old_link(s, c, mut b, .SignIn) } else if s.busy { waits(mut b, c.t(lang.accounts.MOVING)) } else {
                 note(s, c, mut b)
-                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), wide: true }, DoorMsg.Retry)
+                kit.button(mut b, kit.Button { label: c.t(lang.RETRY), wide: true }, DoorMsg.Retry)
             }
         }
         .Back => {
@@ -160,7 +160,7 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 /// The ways in besides a password.
 fn ways(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     or(c, mut b)
-    b.el(.Col, "enter-ways") { mut b =>
+    b.el(.Col, "col-8") { mut b =>
         // The others come with the answer of the server. Above this one they would push it away under the pointer.
         if !(way(c) is .App) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_DEVICE), icon: "screen", wide: true, flags: resting(s) }, DoorMsg.Device) }
         if s.offers_passkeys() && (c.passkeys || !c.browser) { kit.button(mut b, kit.Button { label: c.t(lang.accounts.WITH_PASSKEY), icon: "key", wide: true, flags: resting(s) }, DoorMsg.Passkey) }
@@ -253,7 +253,7 @@ fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, ki
 
 /// A step that says something and has no field.
 fn told(mut b: view.Build<DoorMsg>, title: str, text: str) {
-    b.el(.Col, "enter-told") { mut b =>
+    b.el(.Col, "col-8") { mut b =>
         b.words(.Heading, "enter-name", title)
         if !text.is_empty() { b.words(.Para, "dialog-text", text) }
     }

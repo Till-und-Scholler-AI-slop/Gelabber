@@ -11,8 +11,8 @@ pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Button, look: "me-who", label: "$name, $line", hint: c.t(lang.people.CHANGE_PRESENCE), flags: if b.is_open(MY_MENU) { view.EXPANDED } else { 0 }, on: [on] })
     kit.face(mut b, kit.Face { presence: .Some(dot(c, c.me)), ..c.face(c.me, 32) })
     b.el(.Col, "grow") { mut b =>
-        c.sign(c.me, "me-name", mut b)
-        b.words(.Para, "me-user", line)
+        c.sign(c.me, "strong-as-is-cut", mut b)
+        b.words(.Para, "small-cut", line)
     }
     b.leave()
     b.layer(MY_MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.people.PRESENCE) }) { mut b =>
@@ -123,7 +123,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
 fn blocked(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.people.BLOCKED) }) { mut b =>
         if c.social.blocks.is_empty() { return b.words(.Para, "friends-text", c.t(lang.people.NOBODY_BLOCKED)) }
-        b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.BLOCKED) })
+        b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.people.BLOCKED) })
         let all = c.social.blocks.clone()
         all.sort_by { x, y => y.since_ms.cmp(x.since_ms) }
         for x in all {

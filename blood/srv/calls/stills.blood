@@ -2,15 +2,13 @@
 namespace srv.calls
 
 priv const STILLS: str = "/api/stills/"
-priv const STILL_BYTES_MOST: u64 = 102_400
-priv const STILL_SIDE_MOST: u32 = 640
 priv const STILL_EVERY_MS: i64 = 10_000
 
 /// The picture travels as base64, as the clients send nothing but text.
 pub fn plan(who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Plan> fails { model.Refusal } {
     if !r.path.starts_with(STILLS) || !(r.method is .Post) { return .None }
     if who is .None { fail .SignedOut }
-    .Some(.Read { most: (STILL_BYTES_MOST + 2) / 3 * 4 })
+    .Some(.Read { most: (model.STILL_BYTES_MOST + 2) / 3 * 4 })
 }
 
 pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Request) -> Option<srv.live.Response> needs { std.sys.Clock } fails { model.Refusal } {
@@ -37,8 +35,8 @@ priv fn take_still(mut w: srv.live.World, me: srv.live.Actor, seat: model.Id<mod
     if !s.state.live { fail .Missing }
     let read = try std.enc.base64_decode_vec(text, .Standard)
     let .Ok(jpeg) = move read else { fail .File(.NotWhatItSays) }
-    let caps = image.Caps { max_pixels: STILL_SIDE_MOST.to_u64() * STILL_SIDE_MOST.to_u64() }
-    let fits = jpeg.len() <= STILL_BYTES_MOST && image.probe(jpeg, caps) is .Some(h) && h.format is .Jpeg && h.w <= STILL_SIDE_MOST && h.h <= STILL_SIDE_MOST
+    let caps = image.Caps { max_pixels: model.STILL_SIDE_MOST * model.STILL_SIDE_MOST }
+    let fits = jpeg.len() <= model.STILL_BYTES_MOST && image.probe(jpeg, caps) is .Some(h) && h.format is .Jpeg && h.w.to_u64() <= model.STILL_SIDE_MOST && h.h.to_u64() <= model.STILL_SIDE_MOST
     if !fits { fail .File(.NotWhatItSays) }
     w.limit("stills", "${seat.n}", srv.live.Rate { most: 1, per_ms: STILL_EVERY_MS })?
     w.put_still(s, move jpeg, srv.live.now_ms())

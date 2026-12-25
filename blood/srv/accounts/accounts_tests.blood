@@ -85,8 +85,6 @@ priv fn mails(mut s: srv.live.Stage) -> Vec<(str, str, str)> needs { sql.Db, std
     out
 }
 
-priv fn after(ms: i64) -> std.time.Duration { std.time.nanos(ms.to_u64() * 1_000_000) }
-
 priv const TAKEN_EMAIL: model.Refusal = model.Refusal.Bad { field: .Email, why: .Taken }
 
 test "ACC-001 ACC-005 a person registers and is in, and every refused field is named" {
@@ -162,7 +160,7 @@ test "half ACC-006 ACC-007 an invitation lets in one person, and only the one it
             [invite(mut w, till, "", "", .None)?, invite(mut w, till, "Eva@example.org", "", .None)?, invite(mut w, till, "", "", .Some(now + 1000))?, invite(mut w, till, "", "", .None)?].to_vec()
         }?
         revoke(codes[3].id)?
-        std.sys.Clock.Test.advance(after(2000))
+        srv.live.later(2000)
         let bad: Option<model.Refusal> = .Some(.Account(.InviteBad))
         assert enroll(mut s, entry("anna@example.org", "anna")).no() == .Some(.Account(.InviteNeeded))
         for code in ["NONSENSE", codes[1].code.clone(), codes[2].code.clone(), codes[3].code.clone()] { assert enroll(mut s, with("anna@example.org", "anna", code)).no() == bad }
@@ -198,7 +196,7 @@ test "half ACC-009 ACC-010 the age is asked for and its confirmation and that of
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         s.world.set(.LeastAge, "16")?
-        std.sys.Clock.Test.advance(after(5000))
+        srv.live.later(5000)
         assert ask_door(mut s, "", .Look).reply()? == .Sight(model.Door.Sight { least_age: 16, passkeys: true })
         assert enroll(mut s, entry("anna@example.org", "anna")).no() == .Some(.Account(.TooYoung))
         assert enroll(mut s, model.Account.Register { adult: true, ..entry("anna@example.org", "anna") }).status == 201
@@ -269,14 +267,14 @@ test "half ACC-018 the mailed link and the password together confirm the address
         with_mail(mut s)
         let _ = enroll(mut s, entry("anna@example.org", "anna"))
         let link = mails(mut s)?[0].2.clone()
-        std.sys.Clock.Test.advance(after(23 * srv.live.HOUR_MS))
+        srv.live.later(23 * model.HOUR_MS)
         assert ask_door(mut s, "", .Confirm { link: link.clone(), password: "wrong horse", username: .None }).no() == .Some(WRONG)
         let in = ask_door(mut s, "", .Confirm { link: link.clone(), password: "right horse", username: .None })
         assert in.status == 201 && who(s.world, in.cookie)? is .Some(_)
         assert ask_door(mut s, "", .Confirm { link, password: "right horse", username: .None }).no() == .Some(.Account(.Old))
         let _ = enroll(mut s, entry("bert@example.org", "bert"))
         let late = mails(mut s)?[0].2.clone()
-        std.sys.Clock.Test.advance(after(25 * srv.live.HOUR_MS))
+        srv.live.later(25 * model.HOUR_MS)
         assert ask_door(mut s, "", .Confirm { link: late, password: "right horse", username: .None }).no() == .Some(.Account(.Old))
     }
 }
@@ -334,7 +332,7 @@ test "OPS-126 one address gets five mails of a kind within an hour, who asks for
         }
         let _ = enroll(mut s, entry("bert@example.org", "bert"))
         assert mails(mut s)?.len() == 1
-        std.sys.Clock.Test.advance(after(srv.live.HOUR_MS))
+        srv.live.later(model.HOUR_MS)
         let _ = ask_door(mut s, "", .Again { email: "anna@example.org" })
         assert mails(mut s)?.len() == 1
     }
@@ -381,7 +379,7 @@ test "ACC-025 OPS-225 wrong passwords block one place, and the owner's own place
         let no = send_from(mut s, bad, FIREFOX, "/api/sign-in", "", anna_with("right horse"))
         assert no.status == 429 && no.no() is .Some(.TooOften { wait_ms }) && wait_ms == GUESSES_MS.to_u64()
         assert send_from(mut s, HOME, FIREFOX, "/api/sign-in", "", anna_with("right horse")).status == 200
-        std.sys.Clock.Test.advance(after(GUESSES_MS))
+        srv.live.later(GUESSES_MS)
         for _ in 0..5 { assert send_from(mut s, bad, FIREFOX, "/api/sign-in", "", anna_with("right horse")).status == 200 }
     }
 }
@@ -420,7 +418,7 @@ test "ACC-026 one network can knock twenty times a minute" {
         for i in 0..20 { let _ = send_from(mut s, "2001:db8:1:2::${1 + i % 2}", FIREFOX, asks[i % 4].0, "", asks[i % 4].1) }
         for (path, body) in asks { assert send_from(mut s, "2001:db8:1:2::9", FIREFOX, path, "", body).status == 429 }
         assert send_from(mut s, "2001:db8:1:3::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false })).status == 200
-        std.sys.Clock.Test.advance(after(srv.live.MINUTE_MS))
+        srv.live.later(model.MINUTE_MS)
         assert send_from(mut s, "2001:db8:1:2::9", FIREFOX, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false })).status == 200
     }
 }
@@ -440,7 +438,7 @@ test "half ACC-029 a disabled account is told why and until when, but only after
         let no = log_in(mut s, "anna@example.org", "right horse")
         assert no.status == 403 && no.no() == .Some(.Disabled { reason: "Spam", until_ms: .Some(until) })
         assert ask_door(mut s, "", .Look).reply()? is .Sight(sight) && sight.contact == "help@example.org"
-        std.sys.Clock.Test.advance(after(10_000))
+        srv.live.later(10_000)
         assert log_in(mut s, "anna@example.org", "right horse").status == 200
     }
 }

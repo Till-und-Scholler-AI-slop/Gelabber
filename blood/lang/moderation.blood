@@ -11,7 +11,6 @@ pub const TIME_OUT: lang.Text = lang.Text { de: "Auszeit geben", en: "Give timeo
 pub const LIFT: lang.Text = lang.Text { de: "Auszeit aufheben", en: "Lift timeout" }
 pub const RESET_NAME: lang.Text = lang.Text { de: "Spitznamen zurücksetzen", en: "Reset nickname" }
 pub const ROLES: lang.Text = lang.Text { de: "Rollen", en: "Roles" }
-pub const NO_ROLES: lang.Text = lang.Text { de: "Noch keine Rollen.", en: "No roles yet." }
 
 pub const REASON: lang.Text = lang.Text { de: "Grund (optional)", en: "Reason (optional)" }
 pub const REASON_HINT: lang.Text = lang.Text { de: "Steht im Protokoll des Servers.", en: "Shown in the server's audit log." }

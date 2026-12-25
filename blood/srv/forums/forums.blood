@@ -70,7 +70,7 @@ priv fn page(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<
 
 priv fn read(w: srv.live.World, who: srv.live.Actor, forum: model.Id<model.Room>, sort: model.Post.Sort, tags: Vec<i64>, after: Option<model.Post.Edge>) -> model.Post.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let _ = srv.live.need_room(w, who, forum, .See)?
-    let .Some(f) = w.rooms.get_cloned(forum) else { fail .Missing }
+    let .Some(f) = w.rooms.get_view(forum) else { fail .Missing }
     if f.kind != .Forum { fail .Denied(.WrongRoom) }
     let from = srv.live.reads_from(w, who.user, forum)?
     let pinned: Vec<(i64, i64)> = []

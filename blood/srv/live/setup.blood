@@ -40,4 +40,4 @@ pub fn World.is_on(w: World, s: model.Setting) -> bool { w.line(s) == "yes" }
 pub fn World.number(w: World, s: model.Setting) -> i64 { std.num.parse_i64(w.line(s)) ?? 0 }
 
 /// At most this many changes in a minute.
-pub fn World.per_minute(w: World, s: model.Setting) -> Rate { Rate { most: w.number(s).to_u64(), per_ms: MINUTE_MS } }
+pub fn World.per_minute(w: World, s: model.Setting) -> Rate { Rate { most: w.number(s).to_u64(), per_ms: model.MINUTE_MS } }

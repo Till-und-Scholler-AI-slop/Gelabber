@@ -127,7 +127,7 @@ test "MSG-179 each change of a group writes a line, and who is added reads only 
         for p in s.world.people.values_view() { if p.username.starts_with("other") { friends.push(p.id) } }
         let room = opened(mut s, till, .Group { key: "a", people: friends.clone(), name: "" })?
         let _ = send(mut s, till, room, "secret")?
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
         assert ask(mut s, eva, .Rename { room, name: "Rudern" })? is .Yes(_)
         assert texts(mut s, eva, room)? == ["-", "-"] && texts(mut s, till, room)? == ["secret", "-", "-"]

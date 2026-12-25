@@ -57,7 +57,6 @@ pub fn Person.cut(mut p: Person) needs { std.sys.Net } {
 }
 
 pub fn Person.is_idle(p: Person) -> bool { p.line is .On && p.open.is_empty() }
-pub fn Person.is_on(p: Person) -> bool { p.line is .On }
 
 priv fn say(mut p: Person, text: model.FromClient) { p.talk.say(std.json.encode(text)) }
 

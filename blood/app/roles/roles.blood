@@ -60,7 +60,6 @@ pub struct State {
 
 @derive(Eq, Show)
 pub enum Msg {
-    Nothing
     Open(Option<model.Id<model.Role>>)
     /// A phone goes back to the list.
     List
@@ -92,16 +91,13 @@ pub enum Msg {
     Find { text: str }
     Add
     Take
-    TakeOne(model.Id<model.User>)
     ViewAs(model.Id<model.Role>)
     ViewEnd
     Pick { role: model.Id<model.Role>, on: bool }
-    Picking
     Chosen
     /// Whether only some see a channel, or write or speak in it with `uses`.
     Limit { room: model.Id<model.Room>, uses: bool, on: bool }
     Admit { room: model.Id<model.Room>, uses: bool, who: Who, on: bool }
-    SaveLists
     ShareTick(model.Id<model.Room>)
     Share(model.Id<model.Room>)
 }
@@ -321,7 +317,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
     let .Some(server) = c.server else { return }
     match move m {
-        .Nothing | .ViewEnd => {}
+        .ViewEnd => {}
         .Open(role) => { if unsaved(s) && role != s.role { s.ask = .Some(.Lose { to: role, list: false }) } else { open(mut s, role) } }
         .List => { if unsaved(s) { s.ask = .Some(.Lose { to: s.role, list: true }) } else { s.inside = false } }
         .Tab(i) => {
@@ -408,13 +404,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Find { text } => s.find = move text
         .Add => members(mut s, true, mut c)
         .Take => members(mut s, false, mut c)
-        .TakeOne(u) => {
-            s.ticked = [u]
-            members(mut s, false, mut c)
-        }
         .ViewAs(role) => c.view_as(server, role)
         .Pick { role, on } => c.ask(.Role(.Pick { server, role, on }))
-        .Picking => s.picking = true
         .Chosen => {
             s.picking = false
             if choosing(c) && s.passed != .Some(server) {
@@ -424,7 +415,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Limit { room, uses, on } => put_list(mut s, c, room, uses) { mut l => if on != l.is_some() { l = if on { .Some(model.Admits {}) } else { .None } } }
         .Admit { room, uses, who, on } => put_list(mut s, c, room, uses) { mut l => l = admitted(l, who, on) }
-        .SaveLists => save_lists(mut s, mut c)
         .ShareTick(room) => { if s.shared.contains(room) { s.shared.retain { x => x != room } } else { s.shared.push(room) } }
         .Share(category) => {
             if s.shared.is_empty() { return }

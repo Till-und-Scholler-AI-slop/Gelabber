@@ -191,7 +191,6 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       case TAB: el.setAttribute('aria-selected', String(!!(f & CHECKED))); break
     }
     if (el._kind === FIELD || el._kind === AREA) {
-      if (f & INVALID && !fresh && !el.hasAttribute('aria-invalid')) blamed.push(el)
       attr(el, 'aria-invalid', f & INVALID)
       el.readOnly = !!(f & FIXED)
     }
@@ -343,12 +342,6 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
 
   const puts = new Set() // fields whose text or look this patch changed
   let wanted = null // takes the focus after this patch
-  let blamed = [] // the fields that this patch calls wrong
-  // Whether somebody pressed a button or Enter and did nothing since. Whoever types on keeps the focus.
-  let sent = false
-  root.addEventListener('click', e => { sent = !!e.target.closest('button') }, true)
-  root.addEventListener('keydown', e => { sent = e.key === 'Enter' && !e.isComposing }, true)
-  root.addEventListener('input', () => { sent = false }, true)
   function apply(patch) {
     const data = new DataView(patch.buffer, patch.byteOffset, patch.byteLength)
     const open = [], layers = []
@@ -612,11 +605,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   }
 
   function refocus(was) {
-    const wrong = sent ? blamed.filter(usable) : []
-    const goal = wanted ?? wrong.find(el => wrong.every(o => o === el || el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING))
+    const goal = wanted
     wanted = null
-    blamed = []
-    if (goal && wrong.includes(goal)) { sent = false; goal.focus(); return }
     if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(...goal._caret ?? [goal.value.length, goal.value.length]); return }
     if (!was || document.activeElement !== document.body && document.activeElement !== null && document.activeElement !== was.layer) return
     if (usable(was.el)) {
@@ -1011,9 +1001,6 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     e.preventDefault()
     if (e.submitter && off(e.submitter)) return
     use(e.target, SUBMIT)
-    // Whoever sends the same mistake again is led to it too.
-    const wrong = [...e.target.querySelectorAll('[aria-invalid=true]')].find(usable)
-    if (wrong && sent) wrong.focus()
   })
   // The cursor moved by itself. After typing the client knows already where it is.
   document.addEventListener('selectionchange', () => {

@@ -48,9 +48,3 @@ fn Glow.over(g: Glow, c: Colour, x: f32, y: f32, aspect: f32) -> Colour {
     let distance = std.f32.sqrt(across * across + down * down) / g.reach
     mix(c, split(g.colour), smooth(std.num.clamp(1.0 - distance, 0.0, 1.0)) * g.strength)
 }
-
-/// The colour of a backdrop at a point, for the choice in the settings.
-pub fn sample(b: model.Picture.Background, x: f32, y: f32) -> u32 {
-    let c = scene(b).at(x, y, 16.0 / 9.0)
-    (c.r + 0.5).to_u32() << 16 | (c.g + 0.5).to_u32() << 8 | (c.b + 0.5).to_u32()
-}

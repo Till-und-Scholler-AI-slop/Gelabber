@@ -147,6 +147,13 @@ pub struct Saved { key: str, value: str }
 @derive(Eq, Show, std.Json)
 pub struct Picked { file: str, name: str, size: i64, mime: str }
 
+/// The name of the file at the end of a path, with the strokes of any system.
+pub fn last_part(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 } }
+    path[at..].clone()
+}
+
 /// A picture of a call in a window of its own. `shot` is what the `href` of a stream says and can change, `key`
 /// stays. `name` stands on the picture, and `back` is the button that closes the window.
 @derive(Eq, Show, std.Json)

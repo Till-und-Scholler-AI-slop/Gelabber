@@ -7,9 +7,6 @@ namespace media.host
 pub const RATE: u64 = 48000
 /// Samples per channel in the 10 ms block all processing works on.
 pub const BLOCK: u64 = 480
-/// A call that opens or closes something in the system never takes longer than this. A sound service
-/// that hangs costs the call and not the program.
-pub const ANSWERS_WITHIN_MS: u64 = 3_000
 
 @derive(Copy, Eq, Show)
 pub enum DeviceKind { Microphone, Speaker, Camera }
@@ -50,7 +47,7 @@ pub enum Trouble {
     BadArgument
     /// The picture behind the person cannot be made: too slowly, not in time, or not at all.
     EffectSlow, EffectLate, EffectBroken
-    /// The system did not answer within `ANSWERS_WITHIN_MS`. What was asked is undone when it does.
+    /// The system did not answer within three seconds. A sound service that hangs costs the call and not the program. What was asked is undone when it does.
     NotResponding
     System { code: i32 }
 }

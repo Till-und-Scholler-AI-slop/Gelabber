@@ -34,11 +34,11 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.phase is .Failed && s.all.is_empty() {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.whiteboard.FAILED), c.t(lang.whiteboard.FAILED_TEXT))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, .Retry)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, .Retry)
         }
         return
     }
-    b.enter(view.Node { kind: .Col, look: "board-page", key: 1 })
+    b.enter(view.Node { kind: .Col, look: "fill", key: 1 })
     canvas(s, c, mut b)
     // Beside the tools the zoom has room only on a wide canvas.
     let wide = s.w >= 980
@@ -56,7 +56,7 @@ fn canvas(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let look = if s.hand is .Pan { "board-held" } else { match s.tool { .Move => "board", .Eraser => "board-rub", _ => "board-draw" } }
     if barred(s, c) is .Some(_) && !(s.hand is .Pan) { look = "board" }
     b.enter(view.Node { kind: .Canvas, look, key: 1, label: c.t(lang.whiteboard.TITLE), more: [.Mark { name: BOARD }], on: [on] })
-    b.enter(view.Node { kind: .Plane, look: "board-plane", key: 1, more: [.Lens { x: std.f64.round(s.lens.x).to_i32(), y: std.f64.round(s.lens.y).to_i32(), zoom: std.f64.round(s.lens.zoom * 1000.0).to_i32() }] })
+    b.enter(view.Node { kind: .Plane, look: "plain", key: 1, more: [.Lens { x: std.f64.round(s.lens.x).to_i32(), y: std.f64.round(s.lens.y).to_i32(), zoom: std.f64.round(s.lens.zoom * 1000.0).to_i32() }] })
     let hide = hidden(s)
     for x in s.all {
         let id = x.d.id
@@ -144,7 +144,7 @@ fn paper(c: app.base.Core, w: Writing, mut b: view.Build<Msg>) {
     let n = kit.count(w.text.trim())
     b.enter(view.Node { kind: .Row, look: "note-writing", key: 13, more: [.Spot { x: w.at.x, y: w.at.y, name: "" }], on: [away] })
     b.leaf(view.Node { kind: .Col, look: "note-bar-${colour_name(w.colour)}", flags: view.QUIET })
-    b.enter(view.Node { kind: .Col, look: "note-sheet" })
+    b.enter(view.Node { kind: .Col, look: "grow" })
     b.leaf(view.Node { kind: .Area, look: "note-area", key: 1, flags: view.AUTOFOCUS | view.BREAKS | (if too_long(w) { view.INVALID } else { 0 }), text: w.text.clone(), label: c.t(lang.whiteboard.WRITE), hint: c.t(lang.whiteboard.WRITE), on: [on] })
     if n * 5 >= model.STICKY_MOST * 4 { b.words(if too_long(w) { .Alert } else { .Para }, if too_long(w) { "note-over" } else { "note-count" }, "$n / ${model.STICKY_MOST}") }
     b.leave()

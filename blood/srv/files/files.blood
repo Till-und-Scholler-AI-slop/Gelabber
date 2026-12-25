@@ -3,7 +3,6 @@ namespace srv.files
 
 /// An upload that nobody sends is kept this long.
 pub const UNSENT_MS: i64 = 3_600_000
-priv const HOUR_MS: i64 = 3_600_000
 priv const PAGES_A_MINUTE: u64 = 120
 /// Each one opens a picture as a whole.
 priv const CUTS_A_MINUTE: u64 = 30
@@ -29,7 +28,7 @@ priv fn check_room(w: srv.live.World, me: srv.live.Actor, bytes: u64) needs { sq
     let now = srv.live.now_ms()
     let (often, day) = (w.number(.UploadsPerHour), w.upload_day_most())
     // There is room again when the oldest of the last `often` uploads is an hour old.
-    if often > 0 && store.nth_upload(me.user, now - HOUR_MS, often)? is .Some(at) { fail .TooOften { wait_ms: (at + HOUR_MS - now).to_u64() } }
+    if often > 0 && store.nth_upload(me.user, now - model.HOUR_MS, often)? is .Some(at) { fail .TooOften { wait_ms: (at + model.HOUR_MS - now).to_u64() } }
     if day > 0 && store.used_today(me.user, now)?.to_u64() + bytes > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
 }
 
@@ -188,7 +187,7 @@ priv fn cut(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>
         }
         .Some(_) => fail .File(.NotWhatItSays)
         .None => {
-            w.limit("cut", "${who.user.n}", srv.live.Rate { most: CUTS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+            w.limit("cut", "${who.user.n}", srv.live.Rate { most: CUTS_A_MINUTE, per_ms: model.MINUTE_MS })?
             .Later(.Crop(jobs.CropOut { files: w.settings.files.clone(), from: held.body.n, id: w.new_id<model.File>().n, how }))
         }
     }
@@ -213,7 +212,7 @@ priv fn bring(mut w: srv.live.World, who: srv.live.Actor, typed: str) -> srv.liv
         .Some(_) => fail .File(.NotWhatItSays)
         .None => {
             check_room(w, who, 0)?
-            w.limit("load", "${who.user.n}", srv.live.Rate { most: LOADS_AN_HOUR, per_ms: HOUR_MS })?
+            w.limit("load", "${who.user.n}", srv.live.Rate { most: LOADS_AN_HOUR, per_ms: model.HOUR_MS })?
             .Later(.Unfold(jobs.Link { url, closed: srv.links.closed(w), files: w.settings.files.clone(), ids: [w.new_id<model.File>().n], bare: true }))
         }
     }
@@ -221,7 +220,7 @@ priv fn bring(mut w: srv.live.World, who: srv.live.Actor, typed: str) -> srv.liv
 
 /// Somebody who scrolls reads a few pages a minute, somebody who copies everything many more.
 priv fn count_page(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
-    w.limit("shared files", "${who.user.n}", srv.live.Rate { most: PAGES_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+    w.limit("shared files", "${who.user.n}", srv.live.Rate { most: PAGES_A_MINUTE, per_ms: model.MINUTE_MS })?
 }
 
 /// A file this person uploaded and still sees.

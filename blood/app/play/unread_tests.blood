@@ -1,8 +1,6 @@
 /// What is unread: in the lists, in the conversation, and on other devices.
 namespace app.play
 
-const MINUTE_MS: i64 = 60_000
-
 fn sight(mut p: Play, front: bool, newest: bool) {
     p.tell(.Newest { newest })
     p.tell(.Front { front })
@@ -102,7 +100,7 @@ test "what came while nobody looked stands under a line, and a bar says how many
     assert !p.says("Neu")
     sight(mut p, true, false)
     says(mut p, general, mira, "Eins", .None)
-    p.wait(MINUTE_MS)
+    p.wait(model.MINUTE_MS)
     says(mut p, general, mira, "Zwei", .None)
     assert p.says("2 neue Nachrichten seit 14:20") && p.says("Neu")
     p.press("Als gelesen markieren")

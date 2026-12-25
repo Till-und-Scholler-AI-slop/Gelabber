@@ -25,21 +25,21 @@ fn draw_accounts(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg
         nothing("people", lang.operator.NOBODY, lang.operator.NOBODY_TEXT, c, mut b)
         return
     }
-    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    b.enter(view.Node { kind: .List, look: "col-8", key: 3 })
     for a in rows {
-        b.enter(view.Node { kind: .Item, look: "op-item", key: a.user.id.n.to_u64() })
+        b.enter(view.Node { kind: .Item, look: "grow", key: a.user.id.n.to_u64() })
         let on = b.on(.Press, Msg.Entry(a.user.id.n))
         b.enter(view.Node { kind: .Button, look: "op-line", label: "${a.user.name} (@${a.user.username}), ${a.email}, ${c.t(standing(a))}", on: [on] })
         kit.face(mut b, c.face_of(a.user, 32))
         let much = if a.standing is .Pending { day(a.made_ms, c) } else { "${lang.operator.servers(c.language, a.servers)} · ${lang.operator.sign_ins(c.language, a.sign_ins)} · ${day(a.made_ms, c)}" }
-        b.el(.Col, "op-names") { mut b =>
+        b.el(.Col, "grow") { mut b =>
             b.words(.Para, "op-title", a.user.name)
-            b.words(.Para, "op-under", if a.email.is_empty() { "@${a.user.username}" } else { "@${a.user.username} · ${a.email}" })
-            if c.shape is .Phone { b.words(.Para, "op-under", much) }
+            b.words(.Para, "small-cut", if a.email.is_empty() { "@${a.user.username}" } else { "@${a.user.username} · ${a.email}" })
+            if c.shape is .Phone { b.words(.Para, "small-cut", much) }
         }
         b.el(.Col, "op-side") { mut b =>
-            if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) } else if !(a.standing is .Fine) || !a.confirmed { b.words(.Para, if a.standing is .Disabled { .. } | .Leaving { .. } { "op-bad" } else { "op-state" }, c.t(standing(a))) }
-            if !(c.shape is .Phone) { b.words(.Para, "op-under", much) }
+            if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) } else if !(a.standing is .Fine) || !a.confirmed { b.words(.Para, if a.standing is .Disabled { .. } | .Leaving { .. } { "op-bad" } else { "small" }, c.t(standing(a))) }
+            if !(c.shape is .Phone) { b.words(.Para, "small-cut", much) }
         }
         b.leave()
         b.leave()
@@ -64,7 +64,7 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
         }
         if a.standing is .Disabled { why, until_ms } { kit.notice(mut b, kit.Notice { mood: .Danger, icon: "ban", text: "$why · ${ends(until_ms, c)}", inside: true }) { mut _ => {} } }
         if a.standing is .Leaving { at_ms } { kit.notice(mut b, kit.Notice { icon: "clock", text: lang.operator.leaves(c.language, day(at_ms, c)), inside: true }) { mut _ => {} } }
-        b.el(.List, "contact-about") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.accounts.USERNAME), "@${a.user.username}", mut b)
             fact(c.t(lang.operator.EMAIL), "${a.email} (${c.t(if a.confirmed { lang.operator.CONFIRMED } else { lang.operator.NOT_CONFIRMED })})", mut b)
             fact(c.t(lang.operator.MADE), when(a.made_ms, c), mut b)
@@ -88,18 +88,18 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
     if a.standing is .Pending { return }
     if !x.owns.is_empty() {
         kit.group(mut b, kit.Group { title: c.t(lang.operator.OWN_SERVERS), key: 2 }) { mut b =>
-            b.enter(view.Node { kind: .List, look: "op-list" })
+            b.enter(view.Node { kind: .List, look: "col-8" })
             for o in x.owns { server_line(o, "servers", c, mut b) }
             b.leave()
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.operator.LETTERS), key: 3 }) { mut b =>
         if x.written.is_empty() { b.words(.Para, "field-hint", c.t(lang.operator.NO_LETTERS)) }
-        b.enter(view.Node { kind: .List, look: "op-list" })
+        b.enter(view.Node { kind: .List, look: "col-8" })
         for i in 0..x.written.len() {
             let w = x.written[x.written.len() - 1 - i]
             b.enter(view.Node { kind: .Item, look: "op-letter", key: w.message.id.n.to_u64() })
-            b.words(.Para, "op-under", "${when(w.message.made_ms, c)} · ${w.by ?? c.t(lang.operator.BY_ITSELF)} · ${c.t(if w.seen_ms.is_some() { lang.operator.LETTER_SEEN } else { lang.operator.LETTER_NEW })}")
+            b.words(.Para, "small-cut", "${when(w.message.made_ms, c)} · ${w.by ?? c.t(lang.operator.BY_ITSELF)} · ${c.t(if w.seen_ms.is_some() { lang.operator.LETTER_SEEN } else { lang.operator.LETTER_NEW })}")
             app.text.draw(mut b, c, w.message.text, app.text.Reading { key: w.message.id.n.to_u64() })
             b.leave()
         }

@@ -65,7 +65,7 @@ test "MSG-067 OPS-154 files of deleted messages and unsent ones go away, sent on
         store.drop_files(s.text, gone)?
         tick(mut s.world)?
         assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/2")? && std.sys.Fs.exists("files/3")?
-        std.sys.Clock.Test.advance(std.time.nanos((UNSENT_MS + 1).to_u64() * 1_000_000))
+        srv.live.later(UNSENT_MS + 1)
         tick(mut s.world)?
         assert std.sys.Fs.exists("files/1")? && !std.sys.Fs.exists("files/3")?
         assert store.find_file(model.Id<model.File> { n: 3 })? is .None
@@ -188,7 +188,7 @@ test "MSG-083 the files of a conversation come in pages, the newest first, pictu
 
 test "OPS-113 OPS-223 MSG-070 a day holds so many bytes, uploads on their way count, and midnight in UTC starts anew" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let s = srv.live.Stage.open([srv.links.tables()])?
         let rafi = s.rafi.clone()
         s.world.set(.UploadDayMb, "1")?
@@ -207,9 +207,9 @@ test "OPS-113 OPS-223 MSG-070 a day holds so many bytes, uploads on their way co
         assert (planned(mut s, .Some(rafi.clone()), sixty)) == .Err(full.clone())
         // An upload that never arrives gives its part back after an hour.
         assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 440_000, ..sixty.clone() })) is .Ok(_)
-        std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
+        srv.live.later(3_601_000)
         assert (planned(mut s, .Some(rafi.clone()), srv.live.Request { length: 440_000, ..sixty.clone() })) is .Ok(_)
-        std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+        srv.live.later(86_400_000)
         assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
         s.world.set(.UploadDayMb, "0")?
         assert (planned(mut s, .Some(rafi.clone()), sixty)) is .Ok(_)
@@ -219,7 +219,7 @@ test "OPS-113 OPS-223 MSG-070 a day holds so many bytes, uploads on their way co
 
 test "OPS-222 nobody uploads more often in an hour than the operator allows" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let s = srv.live.Stage.open([srv.links.tables()])?
         let (rafi, till) = (s.rafi.clone(), s.till.clone())
         s.world.set(.UploadsPerHour, "3")?
@@ -228,10 +228,10 @@ test "OPS-222 nobody uploads more often in an hour than the operator allows" {
             assert if i < 3 { got is .Ok(_) } else { got is .Err(.TooOften { .. }) }
         }
         // The answer says how long it takes until one of the three no longer counts.
-        std.sys.Clock.Test.advance(std.time.nanos(600_000_000_000))
+        srv.live.later(600_000)
         assert (planned(mut s, .Some(rafi.clone()), upload(1))) is .Err(.TooOften { wait_ms }) && wait_ms > 2_990_000 && wait_ms <= 3_000_000
         assert (planned(mut s, .Some(till), upload(1))) is .Ok(_)
-        std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
+        srv.live.later(3_601_000)
         assert (planned(mut s, .Some(rafi), upload(1))) is .Ok(_)
     }
 }
@@ -309,7 +309,7 @@ test "nobody looks through more than 120 pages of files and links in a minute" {
             assert tell(mut s, rafi, page)? is .Ok(_)
         }
         assert tell(mut s, rafi, .Links { room, before: .None })? is .Err(.TooOften { .. })
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         assert tell(mut s, rafi, .Links { room, before: .None })? is .Ok(_)
     }
 }

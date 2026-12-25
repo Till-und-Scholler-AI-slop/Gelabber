@@ -304,7 +304,7 @@ pub fn World.begun_minutes(mut w: World, now_ms: i64) -> Vec<(model.Id<model.Roo
                 since = at
                 was = n
             }
-            let begun = (now_ms - since) / MINUTE_MS + 1
+            let begun = (now_ms - since) / model.MINUTE_MS + 1
             new += begun - was
             counted.push((user, since, begun))
         }
@@ -336,7 +336,7 @@ pub fn World.send_idle(mut w: World, now_ms: i64) {
         let .Some(server) = r.server else { continue }
         let .Some(c) = w.servers.get_view(server) else { continue }
         let .Some(away) = c.board.away else { continue }
-        if away.room == s.seat.room || now_ms - s.active_ms < away.after_min * MINUTE_MS { continue }
+        if away.room == s.seat.room || now_ms - s.active_ms < away.after_min * model.MINUTE_MS { continue }
         if (try seat_rights(w, s.seat.user, away.room, now_ms)).is_ok() { w.send_seat(s, away.room, .Away { min: away.after_min }, now_ms) }
     }
 }

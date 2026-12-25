@@ -35,12 +35,7 @@ pub enum Action {
     Join { inside: u64, moved: bool, back: bool }
     /// Call somebody into the channel one sits in.
     Ring
-    WatchPreview
-    SendPreview
     SetStatus { seated: bool }
-    Draw
-    EraseDrawing { yours: bool }
-    ClearBoard
 
     /// Name, topic, lists, place, or deleting the room.
     ManageRoom
@@ -57,7 +52,7 @@ pub struct Letter {
 /// Ends without a failure if they may, and otherwise says why not.
 pub fn Access.check(a: Access, action: Action, now_ms: i64) fails { model.Refusal } {
     if !a.sees { fail .Missing }
-    if a.kind == .Direct { check_direct(a, action)? }
+    if a.kind == .Direct { check_direct(a, action, now_ms)? }
     match action {
         .See => ()
         .Write(letter) => {
@@ -110,26 +105,10 @@ pub fn Access.check(a: Access, action: Action, now_ms: i64) fails { model.Refusa
             let free = a.limit == 0 || inside < a.limit
             if !free && !moved && !back && !a.away && !a.held.has(.ModerateMembers) { fail .Denied(.RoomFull) }
         }
-        .Ring | .WatchPreview => a.check_call(now_ms)?
-        .SendPreview => {
-            a.check_call(now_ms)?
-            a.need(.GoLive, now_ms)?
-        }
+        .Ring => a.check_call(now_ms)?
         .SetStatus { seated } => {
             a.check_kind(.Voice)?
             if seated { a.need(.JoinVoice, now_ms)? } else { a.need_one(.ManageChannels, .ModerateMembers)? }
-        }
-        .Draw => {
-            a.check_kind(.Voice)?
-            a.need(.SendMessages, now_ms)?
-        }
-        .EraseDrawing { yours } => {
-            a.check_kind(.Voice)?
-            if yours { a.need(.SendMessages, now_ms)? } else { a.need(.ManageServer, now_ms)? }
-        }
-        .ClearBoard => {
-            a.check_kind(.Voice)?
-            a.need(.ManageServer, now_ms)?
         }
         .ManageRoom => {
             if a.is_private() { fail .Denied(.WrongRoom) }
@@ -188,7 +167,7 @@ pub struct Seat {
 pub fn Access.seat(a: Access, now_ms: i64) -> Seat fails { model.Refusal } {
     let running = Access { hold: Hold { rules_open: false, ..a.hold }, ..a.clone() }
     if !running.sees { fail .Missing }
-    if running.kind == .Direct { check_direct(running, .Join { inside: 0, moved: true, back: true })? }
+    if running.kind == .Direct { check_direct(running, .Join { inside: 0, moved: true, back: true }, now_ms)? }
     running.check_call(now_ms)?
     let speaks = (try running.check_speaks(now_ms)).is_ok()
     Seat {

@@ -6,8 +6,8 @@ priv struct InRoom { room: model.Id<model.Room>, n: i64 }
 
 priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let now = srv.live.now_ms()
-    let week = model.first_id<model.Message>(now - 7 * srv.live.DAY_MS).n
-    let month = model.first_id<model.Message>(now - 30 * srv.live.DAY_MS).n
+    let week = model.first_id<model.Message>(now - 7 * model.DAY_MS).n
+    let month = model.first_id<model.Message>(now - 30 * model.DAY_MS).n
     let accounts = model.Operator.Accounts { signed_in: srv.accounts.count_signed_in()?, pending: srv.accounts.count_waiting()?, disabled: .Some(srv.accounts.accounts_that(.Disabled)?.len().to_i64()) }
     for u in w.people.values_view() {
         if !u.has_account() { continue }
@@ -16,12 +16,12 @@ priv fn overview(w: srv.live.World) -> model.Operator.Overview needs { sql.Db, s
         if id.n >= week { accounts.week += 1 }
         if id.n >= month { accounts.month += 1 }
     }
-    let (day_all, _) = written_since(w, model.first_id<model.Message>(now - srv.live.DAY_MS).n)?
+    let (day_all, _) = written_since(w, model.first_id<model.Message>(now - model.DAY_MS).n)?
     let (week_all, direct_week) = written_since(w, week)?
     let blocked: i64 = 0
     for c in w.servers.values_view() { if c.blocked.is_some() { blocked += 1 } }
     let (_, talking, live) = w.call_counts()
-    let today = model.first_id<model.Message>(now - now % srv.live.DAY_MS).n
+    let today = model.first_id<model.Message>(now - now % model.DAY_MS).n
     model.Operator.Overview {
         accounts
         servers: model.Operator.Servers { all: w.servers.len().to_i64(), blocked: .Some(blocked), unlisted: .Some(srv.servers.delisted()?.len().to_i64()) }

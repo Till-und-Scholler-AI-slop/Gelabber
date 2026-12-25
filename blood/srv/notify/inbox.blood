@@ -4,8 +4,7 @@ namespace srv.notify
 /// Mentions older than this no longer show.
 priv const MENTIONS_MS: i64 = 2_592_000_000
 priv const MENTIONS_PAGE: u64 = 30
-/// Rooms of one `Peek`, and the lines of each.
-priv const PEEK_ROOMS: u64 = 20
+/// Lines of each room in one `Peek`.
 priv const PEEK_LINES: u64 = 3
 /// Lines looked at for them, because one's own do not count.
 priv const PEEK_LOOK: i64 = 30
@@ -42,7 +41,7 @@ priv fn newest_lines(room: model.Id<model.Room>, after: i64) -> Vec<Line> needs 
 
 /// The newest unread lines of each room, from old to new.
 priv fn peek(w: srv.live.World, user: model.Id<model.User>, rooms: Vec<model.Id<model.Room>>) -> model.Notify.Reply needs { sql.Db } fails { sql.Error, model.Refusal } {
-    if rooms.len() > PEEK_ROOMS { fail .Bad { field: .Room, why: .Long } }
+    if rooms.len() > model.PEEK_ROOMS_MOST { fail .Bad { field: .Room, why: .Long } }
     let out: Vec<model.Message> = []
     for room in rooms {
         let .Ok(from) = (try srv.live.reads_from(w, user, room)) else { continue }

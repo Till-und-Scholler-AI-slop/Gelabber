@@ -88,7 +88,7 @@ fn draw_notice(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let n: view Notice = s.notice
     kit.group(mut b, kit.Group { title: c.t(lang.operator.NOTICE_NEW), text: c.t(lang.operator.NOTICE_NEW_TEXT) }) { mut b =>
         let submit = b.on(.Submit, Msg.Publish)
-        b.enter(view.Node { kind: .Form, look: "op-form", label: c.t(lang.operator.NOTICE_NEW), on: [submit] })
+        b.enter(view.Node { kind: .Form, look: "col-16", label: c.t(lang.operator.NOTICE_NEW), on: [submit] })
         let kinds: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.contact.MAINTENANCE) }, kit.Choice { label: c.t(lang.contact.OUTAGE) }]
         kit.radios(mut b, kit.Radios { label: c.t(lang.operator.KIND), of: move kinds, at: .Some(if n.kind is .Outage { 1 } else { 0 }) }) { i => Msg.Kind(if i == 1 { .Outage } else { .Maintenance }) }
         kit.field(mut b, kit.Field { label: c.t(lang.operator.GERMAN), value: n.german.clone(), error: n.error(.German, c), limit: model.NOTICE_MOST, lines: true, key: 2 }, Msg.Notice { of: .German, text: "" })
@@ -97,7 +97,7 @@ fn draw_notice(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         times(n, c, .EndDay, .EndTime, mut b)
         b.words(.Para, "field-hint", c.t(lang.operator.OPTIONAL))
         if !n.german.trim().is_empty() || !n.english.trim().is_empty() {
-            b.enter(view.Node { kind: .Section, look: "op-form", label: c.t(lang.operator.PREVIEW), key: 6 })
+            b.enter(view.Node { kind: .Section, look: "col-16", label: c.t(lang.operator.PREVIEW), key: 6 })
             b.words(.Para, "field-label", c.t(lang.operator.PREVIEW))
             both(n.whole(c), c, mut b)
             b.leave()
@@ -132,7 +132,7 @@ fn reading(n: model.Notice, l: model.Language, text: str, c: app.base.Core, mut 
     if text.trim().is_empty() { return }
     b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger-in" } else { "notice-in" }, key: if l is .German { 1 } else { 2 } })
     kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
-    b.el(.Col, "contact-notice") { mut b =>
+    b.el(.Col, "col-2") { mut b =>
         b.words(.Para, "contact-title", lang.contact.notice_title(l, n.kind, n.starts_ms, n.ends_ms, c.moment(c.now_ms), c.zone()))
         b.words(.Para, "contact-text", text)
     }

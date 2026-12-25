@@ -20,9 +20,9 @@ pub fn Sample.moderation(mut s: Sample) -> Crowd {
     s.fake.came.push((s.sofa, model.CameIn { user: s.till, came: .Link { code: "SEE2026", by: .Some(s.rafi) } }))
     s.fake.came.push((s.sofa, model.CameIn { user: lea, came: .Directory }))
     s.fake.idle.push(lea)
-    s.fake.now_ms += MINUTE
-    s.does(s.mira, .TimeOut { server: s.sofa, user: lea, for_ms: 60 * MINUTE, reason: "Dreimal ermahnt" })
-    s.fake.now_ms += MINUTE
+    s.fake.now_ms += model.MINUTE_MS
+    s.does(s.mira, .TimeOut { server: s.sofa, user: lea, for_ms: 60 * model.MINUTE_MS, reason: "Dreimal ermahnt" })
+    s.fake.now_ms += model.MINUTE_MS
     s.does(s.mira, .Ban { server: s.sofa, users: [kai], reason: "Verkauft Konten", wipe_ms: 0 })
     let _ = try s.fake.safety(s.rafi, .SetWords { server: s.sofa, words: ["casino", "krypto"] })
     Crowd { roles, ada, kai, lea }

@@ -4,13 +4,12 @@ namespace srv.contact
 
 priv const FORM: str = "/api/public/feedback"
 priv const CONFIRM: str = "/api/public/feedback/confirm"
-priv const DAY_MS: i64 = 86_400_000
 priv const UNCONFIRMED_MOST: i64 = 200
 
-priv const FROM_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
-priv const FROM_ALL: srv.live.Rate = srv.live.Rate { most: 20, per_ms: srv.live.HOUR_MS }
-priv const FROM_ALL_A_DAY: srv.live.Rate = srv.live.Rate { most: 100, per_ms: 24 * srv.live.HOUR_MS }
-priv const TO_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
+priv const FROM_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: model.HOUR_MS }
+priv const FROM_ALL: srv.live.Rate = srv.live.Rate { most: 20, per_ms: model.HOUR_MS }
+priv const FROM_ALL_A_DAY: srv.live.Rate = srv.live.Rate { most: 100, per_ms: 24 * model.HOUR_MS }
+priv const TO_ONE: srv.live.Rate = srv.live.Rate { most: 5, per_ms: model.HOUR_MS }
 
 pub fn request(mut w: srv.live.World, r: srv.live.Request) -> Option<srv.live.Response> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let is_form = r.path == FORM && r.method is .Post
@@ -61,12 +60,12 @@ priv fn confirm(mut w: srv.live.World, token: str) -> (model.Language, srv.pages
     let language = (about ?? model.Feedback.About {}).language
     let now = srv.live.now_ms()
     if e.state != WAITING { return (language, .Thanks) }
-    if e.made_ms + DAY_MS <= now { return (language, .Expired) }
+    if e.made_ms + model.DAY_MS <= now { return (language, .Expired) }
     let _ = sql"UPDATE feedback SET state = $OPEN, active_ms = $now WHERE id = ${e.id}".exec()?
     tell_operators(mut w, e.id, .None)?
     (language, .Thanks)
 }
 
 priv fn forget_unconfirmed(now: i64) needs { sql.Db } fails { sql.Error } {
-    for id in store.ids<model.Feedback>(sql"SELECT id FROM feedback WHERE state = $WAITING AND active_ms <= ${now - DAY_MS}")? { let _ = sql"DELETE FROM feedback WHERE id = $id".exec()? }
+    for id in store.ids<model.Feedback>(sql"SELECT id FROM feedback WHERE state = $WAITING AND active_ms <= ${now - model.DAY_MS}")? { let _ = sql"DELETE FROM feedback WHERE id = $id".exec()? }
 }

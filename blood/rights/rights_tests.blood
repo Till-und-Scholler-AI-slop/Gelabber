@@ -215,17 +215,6 @@ test "SRV-253 what somebody may not see answers like what does not exist" {
     assert asked(m, text(), .ManageRoom) == "Lacks(ManageChannels)"
 }
 
-test "a category shows with a channel that shows, and an empty one by its own list" {
-    let mine = Room { seen_by: a_list([13], []), kind: .Category }
-    let hidden = Room { seen_by: a_list([], []), ..text() }
-    let m = a_member(2, [])
-    assert m.sees_category(mine, [hidden.clone(), text()])
-    assert !m.sees_category(mine, [hidden.clone()])
-    assert !m.sees_category(mine, [])
-    assert a_member(2, [13]).sees_category(mine, [])
-    assert !a_member(2, [13]).sees_category(mine, [hidden])
-}
-
 test "SRV-064 a channel lets only its list write, and all others read and react" {
     let r = Room { used_by: a_list([13], [7]), ..text() }
     let m = a_member(2, [])
@@ -263,7 +252,6 @@ test "each kind of room takes only what belongs there" {
     assert asked(m, Room { kind: .Category }, .Write(Letter {})) == "WrongRoom"
     assert asked(m, text(), .StartPost(Letter {})) == "WrongRoom"
     assert asked(m, text(), .Join { inside: 0, moved: false, back: false }) == "WrongRoom"
-    assert asked(m, text(), .Draw) == "WrongRoom"
     assert asked(m, text(), .ClosePost) == "WrongRoom"
 }
 

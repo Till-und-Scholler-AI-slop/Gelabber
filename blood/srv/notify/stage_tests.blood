@@ -3,7 +3,7 @@ namespace srv.notify
 
 /// In 2027, because ids count from 2026.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
 }
 
@@ -33,8 +33,8 @@ priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> m
 
 /// A message that is there already, with whom it calls. As long as nobody writes with `calls` over
 /// the wire, a test says it itself.
-priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Option<model.Message.Calls>) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    srv.live.later(1_000)
     let room = s.text
     let id: model.Id<model.Message> = s.world.new_id()
     s.world.act<()>(.None) { mut w =>

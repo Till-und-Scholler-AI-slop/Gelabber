@@ -7,7 +7,7 @@ priv const SENT: i64 = 2
 priv const FAILED: i64 = 3
 
 /// So many notices about feedback one operator gets in an hour at most.
-priv const NOTICES: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.HOUR_MS }
+priv const NOTICES: srv.live.Rate = srv.live.Rate { most: 30, per_ms: model.HOUR_MS }
 
 /// Not more than `WAITING_MOST`: a count reads every row that it counts.
 pub fn open_feedback() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM (SELECT active_ms FROM feedback WHERE state = $OPEN ORDER BY active_ms DESC LIMIT ${model.WAITING_MOST}) x".scalar<i64>()? }

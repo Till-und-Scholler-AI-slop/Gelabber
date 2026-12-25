@@ -207,7 +207,8 @@ priv fn private_access(w: World, user: model.Id<model.User>, r: model.Room) -> r
         .None => rights.Request.None
         .Some(k) => if k.is_of(user) { rights.Request.FromMe { sent: k.sent.to_u64() } } else { rights.Request.ToMe }
     }
-    rights.Talk { block: bond.block, peer: w.doors(other).peer, request, paused: bond.shared == .Paused && !bond.friends }.access()
+    let paused_until_ms = if !bond.friends && bond.shared is .Servers { paused_until_ms } { paused_until_ms } else { 0 }
+    rights.Talk { block: bond.block, peer: w.doors(other).peer, request, paused_until_ms }.access()
 }
 
 /// A conversation as this person sees it, if they know of it.

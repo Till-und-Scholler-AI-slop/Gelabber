@@ -112,12 +112,12 @@ fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Bu
         if !limited.is_empty() { b.words(.Para, "field-hint", lang.templates.reveals(c.language, std.text.join(limited, ", "))) }
         let busy: u32 = if s.templates.busy { view.BUSY } else { 0 }
         let .Some(t) = own else {
-            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.templates.MAKE), tone: .Main, flags: busy }, Msg.Template(.Keep)) }
+            b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.templates.MAKE), tone: .Main, flags: busy }, Msg.Template(.Keep)) }
             return
         }
-        b.words(.Para, "join-text", model.Template.link(c.public, t.code))
+        b.words(.Para, "body", model.Template.link(c.public, t.code))
         b.words(.Para, "field-hint", "${lang.templates.last(c.language, t.synced_ms, c.zone())}. ${c.t(lang.templates.SYNC_TEXT)}")
-        b.el(.Row, "set-row") { mut b =>
+        b.el(.Row, "row-top-8") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.templates.COPY), icon: "copy", tone: .Main }, Msg.Template(.Copy))
             kit.button(mut b, kit.Button { label: c.t(lang.templates.SYNC), flags: busy }, Msg.Template(.Keep))
         }
@@ -135,17 +135,17 @@ pub fn draw_template_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         return
     }
     b.el(.Col, "overview") { mut b =>
-        b.el(.Col, "overview-head") { mut b =>
+        b.el(.Col, "col-4") { mut b =>
             b.words(.Heading, "overview-name", lang.templates.from(c.language, card.name))
-            if !card.about.is_empty() { b.words(.Para, "join-text", card.about) }
+            if !card.about.is_empty() { b.words(.Para, "body", card.about) }
         }
         let on = b.on(.Submit, Msg.Template(.Create))
         b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.servers.NEW_SERVER), on: [on] })
         let error: Option<str> = match s.wrong { .Some(no) => .Some(lang.refusal(c.language, no)), .None => .None }
         kit.field(mut b, kit.Field { label: c.t(lang.servers.SERVER_NAME), value: s.name.clone(), error: move error, key: 1 }, Msg.Name { text: "" })
-        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Template(.Create)) }
+        b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Template(.Create)) }
         b.leave()
-        b.enter(view.Node { kind: .List, look: "template-rooms", label: c.t(lang.servers.ROOMS) })
+        b.enter(view.Node { kind: .List, look: "col-2", label: c.t(lang.servers.ROOMS) })
         for i in 0..card.layout.rooms.len() {
             let r = card.layout.rooms[i]
             let name = match r.starter { .Some(x) => lang.layouts.starter(c.language, x), .None => r.name.clone() }
@@ -160,9 +160,9 @@ pub fn draw_template_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         b.leave()
         if !card.layout.roles.is_empty() {
-            b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.templates.ROLES) })
+            b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.templates.ROLES) })
             b.words(.Heading, "overview-title", c.t(lang.templates.ROLES))
-            b.el(.Row, "template-roles") { mut b => for r in card.layout.roles { kit.chip(mut b, r.name) } }
+            b.el(.Row, "wrap-8") { mut b => for r in card.layout.roles { kit.chip(mut b, r.name) } }
             b.leave()
         }
     }

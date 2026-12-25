@@ -19,7 +19,7 @@ priv fn invite(mut w: srv.live.World, me: Operator, key: str, email: str, note: 
     let clean = model.clean_text(note, model.NOTE_MOST) catch { _ => fail .Bad { field: .Note, why: .Long } }
     if days is .Some(n) && (n < 1 || n > DAYS_MOST) { fail .Bad { field: .End, why: .Wrong } }
     let now = srv.live.now_ms()
-    let until: Option<i64> = if days is .Some(n) { .Some(now + n * srv.live.DAY_MS) } else { .None }
+    let until: Option<i64> = if days is .Some(n) { .Some(now + n * model.DAY_MS) } else { .None }
     if mail {
         if !w.sends_mail() { fail .Operator(.NoMail) }
         model.Account.check_email(email)?
@@ -28,7 +28,7 @@ priv fn invite(mut w: srv.live.World, me: Operator, key: str, email: str, note: 
     let made = srv.accounts.invite(mut w, me.user, email, clean, until)?
     store.remember(me.user, key, made.id.n, now)?
     if mail {
-        w.limit("invitation mail", made.email, srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS })?
+        w.limit("invitation mail", made.email, srv.live.Rate { most: 5, per_ms: model.HOUR_MS })?
         w.mail(.Address { address: made.email.clone(), language: srv.accounts.language_of(me.user)? }, lang.mail.invited(w.settings.instance(), model.Invitation.link(w.settings.public, made.code), until))?
     }
     record(mut w, me, "invitations.create", made.id.n, made.email)?

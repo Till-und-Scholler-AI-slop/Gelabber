@@ -224,7 +224,7 @@ fn is_keyless(c: app.base.Core) -> bool { !c.coarse && c.own_mic() is .Key && c.
 fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, name: str, mut b: view.Build<Msg>) {
     let key = c.bind(act)
     let records = c.calls.records == .Some(act)
-    b.enter(view.Node { kind: .Col, look: "call-bind-all", key: act_key(act) })
+    b.enter(view.Node { kind: .Col, look: "col-2", key: act_key(act) })
     b.enter(view.Node { kind: .Row, look: "call-bind" })
     b.words(.Para, "grow", name)
     if records {

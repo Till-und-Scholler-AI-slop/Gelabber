@@ -71,7 +71,7 @@ test "OPS-042 an operator publishes a notice in both languages with a start and 
     p.type_into("Beginn, Uhrzeit", "16:30")
     assert p.says("Geplante Wartung am 24. Dezember, 16:30 bis 18:00 Uhr") && p.says("Scheduled maintenance on 24 December, 16:30 to 18:00")
     p.press("Veröffentlichen")
-    assert p.fake.contact.notice is .Some(n) && n.english == "We are moving." && n.starts_ms == .Some(NOW + 26 * HOUR + HOUR / 6)
+    assert p.fake.contact.notice is .Some(n) && n.english == "We are moving." && n.starts_ms == .Some(NOW + 26 * model.HOUR_MS + model.HOUR_MS / 6)
     assert p.says("Der Hinweis ist jetzt bei allen zu sehen.") && p.has("Hinweis schließen") && p.hint("Ende, Tag") == "Zum Beispiel 31.12.2026"
 }
 

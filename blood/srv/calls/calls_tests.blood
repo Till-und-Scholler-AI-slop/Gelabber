@@ -103,10 +103,10 @@ test "VOX-016 a seat whose device is gone disappears, and one that was never tak
         news(mut s, .Left { seat: mine.clone(), why: .Lost })?
         assert s.heard(rafi)? == [.Call(.Rose { seat: mine, why: .Lost })] && s.world.sittings().is_empty()
         let _ = seat(mut s, till, voice, .None, false)?
-        std.sys.Clock.Test.advance(std.time.nanos(29_000_000_000))
+        srv.live.later(29_000)
         second(mut s)?
         assert s.world.sittings().len() == 1
-        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        srv.live.later(2_000)
         second(mut s)?
         assert s.world.sittings().is_empty() && s.heard(rafi)?.is_empty()
     }
@@ -204,7 +204,7 @@ test "VOX-004 a member in a timeout, before the rules or in the waiting time joi
         let until = srv.live.now_ms() + 60_000
         s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, until)? }?
         assert (try seat(mut s, rafi, voice, .None, false)) == .Err(.Denied(.TimedOut { until_ms: until }))
-        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        srv.live.later(61_000)
         let mine = sit(mut s, rafi, voice)?
         let .Some(c) = s.world.servers.get_view(server) else { assert false }
         let board = c.board.clone()
@@ -303,10 +303,10 @@ test "VOX-185 a moderator brings a member into another channel, where the member
         assert s.world.people_in(voice).is_empty() && s.world.people_in(other).contains(rafi.user)
         // A device that does not follow is cut off, so that nobody stays where they were taken from.
         let _ = ask(mut s, till, .Fetch { user: rafi.user, room: voice })?
-        std.sys.Clock.Test.advance(std.time.nanos(9_000_000_000))
+        srv.live.later(9_000)
         second(mut s)?
         assert s.world.sitting(there.id).is_some()
-        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        srv.live.later(2_000)
         second(mut s)?
         assert s.world.sittings().is_empty()
         // Where the member may not be, nobody brings them.
@@ -427,13 +427,13 @@ test "VOX-194 a call counts from the first join until everybody has left, over a
         let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
         let began = srv.live.now_ms()
         let first = sit(mut s, till, voice)?
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         let second_one = sit(mut s, rafi, voice)?
         let _ = ask(mut s, till, .Leave { seat: first.id })?
         assert start(s.world, till).calls[0].since_ms == began
         news(mut s, .Left { seat: second_one, why: .Lost })?
         assert start(s.world, till).calls.is_empty()
-        std.sys.Clock.Test.advance(std.time.nanos(20_000_000_000))
+        srv.live.later(20_000)
         second(mut s)?
         let back = sit(mut s, rafi, voice)?
         assert start(s.world, till).calls[0].since_ms == began
@@ -546,7 +546,7 @@ test "SRV-031 everybody who sees a channel knows since when somebody is live the
         let live = model.Call.State { live: true }
         news(mut s, .Changed { seat: mine.clone(), now: live })?
         let began = srv.live.now_ms()
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         let _ = s.heard(rafi)?
         news(mut s, .Watched { seat: mine.clone(), viewers: 3 })?
         let told = model.Call.Sitter { seat: mine.clone(), state: live, spot: 1, airs: .Some(model.Call.Airs { since_ms: began, viewers: 3 }) }
@@ -567,23 +567,23 @@ test "SRV-211 every minute that begins in a voice channel counts, for a person o
         let s = stage()?
         let (till, rafi, server, voice) = (s.till.clone(), s.rafi.clone(), s.server, s.voice)
         // Whoever did something within the hour is not noted again.
-        std.sys.Clock.Test.advance(std.time.nanos(7_200_000_000_000))
+        srv.live.later(7_200_000)
         let came = srv.live.now_ms()
         let mine = sit(mut s, till, voice)?
         let other = sit(mut s, till, voice)?
         second(mut s)?
         // The call goes on when the first device leaves it, and with it the minute.
         news(mut s, .Left { seat: mine, why: .Left })?
-        std.sys.Clock.Test.advance(std.time.nanos(59_000_000_000))
+        srv.live.later(59_000)
         second(mut s)?
         let minutes = sql"SELECT sum(count) FROM stats_rooms WHERE room = $voice"
         assert minutes.scalar<i64>()? == 1
         let _ = sit(mut s, rafi, voice)?
-        std.sys.Clock.Test.advance(std.time.nanos(2_000_000_000))
+        srv.live.later(2_000)
         second(mut s)?
         assert minutes.scalar<i64>()? == 3
         news(mut s, .Left { seat: other, why: .Left })?
-        std.sys.Clock.Test.advance(std.time.nanos(125_000_000_000))
+        srv.live.later(125_000)
         second(mut s)?
         assert minutes.scalar<i64>()? == 5
         // Who sits in a call takes part, without a single word.
@@ -594,10 +594,8 @@ test "SRV-211 every minute that begins in a voice channel counts, for a person o
 
 /// What the log of the stage's server says, the oldest first: the action, whom it is about, a name and the reason.
 priv fn logged(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let got = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })?
-    let .Yes(.Audit(.Page { entries, .. })) = got else { return [] }
-    let out: Vec<model.Audit> = []
-    for i in 0..entries.len() { out.push(entries[entries.len() - 1 - i].clone()) }
+    let out = s.log()?
+    out.reverse()
     out
 }
 

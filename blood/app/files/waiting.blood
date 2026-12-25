@@ -26,23 +26,23 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
         kit.icon(mut b, if a.from.mime.starts_with("image/") { "picture" } else { "file" }, 24)
         b.leave()
     }
-    b.el(.Col, "files-tile-words") { mut b =>
-        b.words(.Para, "files-name", a.name)
+    b.el(.Col, "col-2") { mut b =>
+        b.words(.Para, "strong-as-is-cut", a.name)
         if a.failed is .Some(why) { b.words(.Alert, "field-error", c.t(why)) } else if a.made is .None {
             let percent = if a.from.size > 0 { std.num.min(a.sent * 100 / a.from.size, 99) } else { 0 }
             kit.progress(mut b, lang.files.uploading(c.language, a.name), percent.to_i32(), "$percent %")
-            b.words(.Para, "files-size", lang.files.part(c.language, percent, a.from.size))
+            b.words(.Para, "small-cut", lang.files.part(c.language, percent, a.from.size))
         } else {
             let marks = lang.size(c.language, a.from.size)
             if a.spoiler { marks.push(" · Spoiler") }
             if !a.alt.is_empty() { marks.push(" · ALT") }
-            b.words(.Para, "files-size", marks)
+            b.words(.Para, "small-cut", marks)
         }
         b.el(.Row, "files-tile-row") { mut b =>
-            if a.failed.is_some() { kit.button(mut b, kit.Button { label: "${c.t(lang.TRY_AGAIN)}: ${a.name}", tone: .Bare, icon: "retry", words: false, small: true }, Msg.Again { file: file.clone() }) }
+            if a.failed.is_some() { kit.button(mut b, kit.Button { label: "${c.t(lang.RETRY)}: ${a.name}", tone: .Bare, icon: "retry", words: false, small: true }, Msg.Again { file: file.clone() }) }
             else { kit.button(mut b, kit.Button { label: lang.files.edit(c.language, a.name), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit { file: file.clone() }) }
             if a.made is .Some(f) && f.can_cut() { kit.button(mut b, kit.Button { label: lang.files.crop(c.language, a.name), tone: .Bare, icon: "crop", words: false, small: true }, Msg.Cut(.Open { file: file.clone() })) }
-            kit.button(mut b, kit.Button { label: if a.made is .None && a.failed is .None { lang.files.cancel(c.language, a.name) } else { lang.files.remove(c.language, a.name) }, tone: .Bare, icon: "close", words: false, small: true }, Msg.Remove { file: file.clone() })
+            kit.button(mut b, kit.Button { label: if a.made is .None && a.failed is .None { lang.files.cancel(c.language, a.name) } else { lang.remove(c.language, a.name) }, tone: .Bare, icon: "close", words: false, small: true }, Msg.Remove { file: file.clone() })
         }
     }
     b.leave()

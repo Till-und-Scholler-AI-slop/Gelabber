@@ -38,7 +38,7 @@ priv fn picks_of(message: model.Id<model.Message>, who: model.Id<model.User>) ->
 }
 
 /// Puts a poll into a room. The caller has asked whether its author may write there.
-pub fn start_poll(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, poll: model.Poll, key: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+pub fn start_poll(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, poll: model.Poll, key: str) -> model.Message needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let m = model.Message { id: w.new_id(), room, author, text: "", made_ms: srv.live.now_ms(), poll: .Some(poll.clone()) }
     let alone = w.writes_alone(room, author)
     insert(m, .None, alone)?

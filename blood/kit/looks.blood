@@ -218,6 +218,44 @@ fn plain() -> Vec<Look> { [
     Look { name: "set-group", is: Style { w: .Fill, gap: 12 } }
     Look { name: "set-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }
     Look { name: "set-title", is: Style { text: .Head, ink: .Text } }
+    // Arrangements and texts without a subject: `col-8` is a column with gaps of 8, `beside` is only as wide as what it holds,
+    // `cut` ends in dots, and `as-is` keeps the colour of what lies around it.
+    Look { name: "col-2", is: Style { w: .Fill, gap: 2 } }
+    Look { name: "col-4", is: Style { w: .Fill, gap: 4 } }
+    Look { name: "col-8", is: Style { w: .Fill, gap: 8 } }
+    Look { name: "col-12", is: Style { w: .Fill, gap: 12 } }
+    Look { name: "col-16", is: Style { w: .Fill, gap: 16 } }
+    Look { name: "row-4", is: Style { row: true, w: .Fill, gap: 4, align: .Center } }
+    Look { name: "row-8", is: Style { row: true, w: .Fill, gap: 8, align: .Center } }
+    Look { name: "row-12", is: Style { row: true, w: .Fill, gap: 12, align: .Center } }
+    Look { name: "row-16", is: Style { row: true, w: .Fill, gap: 16, align: .Center } }
+    Look { name: "row-top-8", is: Style { row: true, w: .Fill, gap: 8 } }
+    Look { name: "row-top-12", is: Style { row: true, w: .Fill, gap: 12 } }
+    Look { name: "row-centre", is: Style { row: true, w: .Fill, justify: .Center } }
+    Look { name: "wrap-4", is: Style { row: true, wrap: true, w: .Fill, gap: 4 } }
+    Look { name: "wrap-8", is: Style { row: true, wrap: true, w: .Fill, gap: 8 } }
+    Look { name: "wrap-12", is: Style { row: true, wrap: true, w: .Fill, gap: 12 } }
+    Look { name: "wrap-mid", is: Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
+    Look { name: "beside", is: Style { row: true } }
+    Look { name: "beside-4", is: Style { row: true, gap: 4, align: .Center } }
+    Look { name: "beside-8", is: Style { row: true, gap: 8, align: .Center } }
+    Look { name: "beside-wrap", is: Style { row: true, wrap: true, gap: 8, align: .Center } }
+    Look { name: "fill", is: Style { w: .Fill, h: .Fill } }
+    Look { name: "plain", is: Style {} }
+    Look { name: "small", is: Style { text: .Small, ink: .Muted } }
+    Look { name: "small-wide", is: Style { w: .Fill, text: .Small, ink: .Muted } }
+    Look { name: "small-cut", is: Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
+    Look { name: "body", is: Style { w: .Fill, text: .Body, ink: .Text } }
+    Look { name: "body-cut", is: Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
+    Look { name: "words-muted", is: Style { w: .Fill, text: .Body, ink: .Muted } }
+    Look { name: "words-own", is: Style { text: .Body, ink: .Text } }
+    Look { name: "body-as-is-cut", is: Style { w: .Fill, text: .Body, cut: true } }
+    Look { name: "strong-as-is-cut", is: Style { w: .Fill, text: .Body, strong: true, cut: true } }
+    Look { name: "strong-cut", is: Style { w: .Fill, text: .Body, strong: true, ink: .Text, cut: true } }
+    Look { name: "label-cut", is: Style { text: .Label, ink: .Text, cut: true } }
+    Look { name: "label-strong-cut", is: Style { text: .Label, strong: true, ink: .Text, cut: true } }
+    Look { name: "head-cut", is: Style { w: .Fill, text: .Head, ink: .Text, cut: true } }
+    Look { name: "title", is: Style { text: .Title, ink: .Text } }
     Look { name: "line-across", is: Style { w: .Fill, h: .Px(1), bg: .Line } }
     Look { name: "line-down", is: Style { w: .Px(1), h: .Fill, bg: .Line } }
 ] }

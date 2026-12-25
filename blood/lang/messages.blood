@@ -35,7 +35,6 @@ pub fn to_newest(l: model.Language, new: i64) -> str {
         .English => if new == 1 { "1 new message" } else { "$n new messages" }
     }
 }
-pub const UPLOAD_FAILED: lang.Text = lang.Text { de: "Hochladen fehlgeschlagen", en: "Upload failed" }
 
 pub const MESSAGE: lang.Text = lang.Text { de: "Nachricht", en: "Message" }
 pub const START_VOICE: lang.Text = lang.Text { de: "Hier beginnt der Chat dieses Sprachkanals.", en: "This is the start of this voice channel’s chat." }
@@ -198,8 +197,6 @@ pub fn writing(l: model.Language, names: Vec<str>) -> str {
 pub fn not_in_it(l: model.Language, old: str) -> str { match l { .German => "„$old“ steht nicht in deiner letzten Nachricht.", .English => "“$old” is not in your last message." } }
 
 /// How many members a role has.
-pub fn holders(l: model.Language, n: u64) -> str { match l { .German => if n == 1 { "1 Mitglied" } else { "$n Mitglieder" }, .English => if n == 1 { "1 member" } else { "$n members" } } }
-
 /// What the question before `@everyone` says.
 pub fn calls(l: model.Language, n: u64, at_most: bool) -> str {
     match l {

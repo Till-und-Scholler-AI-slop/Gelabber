@@ -46,7 +46,6 @@ pub const SECOND_OFF_TEXT: lang.Text = lang.Text { de: "Danach reicht zum Anmeld
 pub const SECOND_GONE: lang.Text = lang.Text { de: "Die Zwei-Faktor-Anmeldung ist aus.", en: "Two-factor sign-in is off." }
 pub const SCAN_TEXT: lang.Text = lang.Text { de: "Scanne den QR-Code mit deiner Authenticator-App oder gib dort den Schlüssel ein. Gib dann den Code ein, den die App zeigt.", en: "Scan the QR code with your authenticator app, or enter the key there. Then enter the code that the app shows." }
 pub const SCAN_LABEL: lang.Text = lang.Text { de: "QR-Code für die Authenticator-App", en: "QR code for the authenticator app" }
-pub const KEY: lang.Text = lang.Text { de: "Schlüssel", en: "Key" }
 pub const COPY_KEY: lang.Text = lang.Text { de: "Schlüssel kopieren", en: "Copy key" }
 pub const CODE: lang.Text = lang.Text { de: "Code", en: "Code" }
 pub const CODE_HINT: lang.Text = lang.Text { de: "Aus der Authenticator-App oder ein Wiederherstellungscode", en: "From the authenticator app, or a recovery code" }

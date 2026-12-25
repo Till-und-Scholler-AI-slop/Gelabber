@@ -92,7 +92,7 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
     let old: Option<media.host.SoundConfig> = if d.sound.is_some() { .Some(d.config) } else { .None }
     if d.sound is .Some(s) { media.host.Devices.sound_close(s) }
     d.sound = .None
-    d.config = media.host.SoundConfig { raw: d.config.raw, ..config }
+    d.config = config
     d.wants_sound = true
     d.written = 0
     d.listens = false
@@ -120,14 +120,6 @@ fn Desk.open_sound(mut d: Desk, config: media.host.SoundConfig, now_us: i64) nee
             d.lost_sound(t, now_us)
         }
     }
-}
-
-/// Whether the microphone hears the speakers. That changes with the next opening of the sound.
-fn Desk.keep_echo(mut d: Desk, raw: bool, now_us: i64) needs { media.host.Devices } {
-    if d.config.raw == raw { return }
-    d.config.raw = raw
-    let config = d.config
-    if d.sound.is_some() { d.open_sound(config, now_us) }
 }
 
 priv fn Desk.lost_sound(mut d: Desk, t: media.host.Trouble, now_us: i64) needs { media.host.Devices } {

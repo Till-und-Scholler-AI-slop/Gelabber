@@ -1,8 +1,6 @@
 /// A device that nobody touches.
 namespace app.play
 
-const MINUTES: i64 = 60_000
-
 /// Whether the server was told that nobody is there, each time.
 fn told_away(p: Play) -> Vec<bool> {
     let out: Vec<bool> = []
@@ -24,18 +22,18 @@ const ALL: str = "Eingaben am ganzen Computer zählen"
 
 test "ACC-169 a page without input for 15 minutes counts as left, and any input brings the person back" {
     let p = browsed("/", false)
-    p.wait(14 * MINUTES)
+    p.wait(14 * model.MINUTE_MS)
     p.tell(.Used)
-    p.wait(MINUTES)
-    p.wait(13 * MINUTES)
+    p.wait(model.MINUTE_MS)
+    p.wait(13 * model.MINUTE_MS)
     assert told_away(p).is_empty()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true] && mine(p) == .Away
-    p.wait(60 * MINUTES)
+    p.wait(60 * model.MINUTE_MS)
     assert told_away(p) == [true]
     p.tell(.Used)
     assert told_away(p) == [true, false] && mine(p) == .Online
-    p.wait(15 * MINUTES)
+    p.wait(15 * model.MINUTE_MS)
     assert told_away(p) == [true, false, true]
 }
 
@@ -47,13 +45,13 @@ test "ACC-169 with the browser's permission 5 minutes without input on the whole
     assert !p.is_on(ALL)
     p.tell(.Watching { on: true })
     assert p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("yes")
-    p.wait(4 * MINUTES)
+    p.wait(4 * model.MINUTE_MS)
     assert told_away(p).is_empty()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true]
     p.press(ALL)
     assert p.fake.done.any({ x => x == app.base.Fx.Sense { on: false } }) && !p.is_on(ALL) && p.app.s.core.kept("notify.watch") == .Some("no")
-    p.wait(5 * MINUTES)
+    p.wait(5 * model.MINUTE_MS)
     assert told_away(p) == [true, false]
 }
 
@@ -72,47 +70,47 @@ test "OPS-204 an operator chooses after how many minutes somebody counts as away
     let s = sample()
     s.fake.social.away_minutes = 2
     let p = Play.start(move s.fake, begin_wide())
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p).is_empty()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true]
 }
 
 test "ACC-170 the desktop program counts somebody as away after 5 minutes" {
     let p = on(begin_wide())
-    p.wait(4 * MINUTES)
+    p.wait(4 * model.MINUTE_MS)
     p.tell(.Used)
-    p.wait(MINUTES)
-    p.wait(3 * MINUTES)
+    p.wait(model.MINUTE_MS)
+    p.wait(3 * model.MINUTE_MS)
     assert told_away(p).is_empty()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true]
 }
 
 test "ACC-168 a device that was left says so again after its connection broke" {
     let p = on(begin_wide())
-    p.wait(5 * MINUTES)
+    p.wait(5 * model.MINUTE_MS)
     assert told_away(p) == [true]
     p.fake.restart()
     p.settle()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true, true] && mine(p) == .Away
 }
 
 test "ACC-171 whoever listens in a voice channel stays online, and the time starts when they deafen or leave" {
     let (p, _) = with_mira(begin_wide())
-    p.wait(30 * MINUTES)
+    p.wait(30 * model.MINUTE_MS)
     assert told_away(p).is_empty()
     p.press("Ton ausschalten")
-    p.wait(4 * MINUTES)
+    p.wait(4 * model.MINUTE_MS)
     assert told_away(p).is_empty()
-    p.wait(MINUTES)
+    p.wait(model.MINUTE_MS)
     assert told_away(p) == [true]
     p.press("Ton einschalten")
     assert told_away(p) == [true, false]
-    p.wait(30 * MINUTES)
+    p.wait(30 * model.MINUTE_MS)
     p.press("Verlassen")
-    p.wait(5 * MINUTES)
+    p.wait(5 * model.MINUTE_MS)
     assert told_away(p) == [true, false, true]
 }
 
@@ -123,10 +121,10 @@ test "ACC-171 whoever a server moves to its channel for people who are away is a
     p.fake.send(s.kitchen, .Away { min: 5 })
     p.settle()
     assert p.says("Sofa · Küche") && told_away(p) == [true]
-    p.wait(30 * MINUTES)
+    p.wait(30 * model.MINUTE_MS)
     assert told_away(p) == [true]
     p.tell(.Used)
     assert told_away(p) == [true, false]
-    p.wait(5 * MINUTES)
+    p.wait(5 * model.MINUTE_MS)
     assert told_away(p) == [true, false, true]
 }

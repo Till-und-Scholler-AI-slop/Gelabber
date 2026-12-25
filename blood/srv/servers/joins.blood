@@ -151,7 +151,7 @@ priv fn greet(mut w: srv.live.World, user: model.Id<model.User>, server: model.I
     let .Some(c) = w.servers.get_view(server) else { return }
     let .Some(room) = c.server.greet else { return }
     if w.is_limited("greeted", "${server.n} ${user.n}", srv.live.Rate { most: 1, per_ms: 24 * 3_600_000 }) { return }
-    if w.is_limited("greetings", "${server.n}", srv.live.Rate { most: GREETED_MOST, per_ms: srv.live.MINUTE_MS }) { return }
+    if w.is_limited("greetings", "${server.n}", srv.live.Rate { most: GREETED_MOST, per_ms: model.MINUTE_MS }) { return }
     let _ = srv.post.note(mut w, user, room, .Joined)?
 }
 

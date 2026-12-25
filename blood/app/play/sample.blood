@@ -17,12 +17,9 @@ pub struct Sample {
     trips: model.Id<model.Room>
 }
 
-const MINUTE: i64 = 60_000
-const DAY: i64 = 24 * 60 * MINUTE
-
 /// Rafi is signed in and owns the server "Sofa".
 pub fn sample() -> Sample {
-    let f = app.fake.Fake.new(NOW - 2 * DAY)
+    let f = app.fake.Fake.new(NOW - 2 * model.DAY_MS)
     let rafi = f.add_person("Rafi", "rafi")
     let mira = f.add_person("Mira Lang", "mira")
     let till = f.add_person("Till", "till")
@@ -47,39 +44,39 @@ pub fn sample() -> Sample {
 /// The account of somebody who has set up everything there is.
 fn security() -> model.Account.Security {
     model.Account.Security {
-        email: "rafi@example.test", confirmed: true, password: true, codes: true, second: .Some(model.Account.Second { since_ms: NOW - 40 * DAY, left: 9 }), grace_days: 14, mail: true, recent: true
+        email: "rafi@example.test", confirmed: true, password: true, codes: true, second: .Some(model.Account.Second { since_ms: NOW - 40 * model.DAY_MS, left: 9 }), grace_days: 14, mail: true, recent: true
         devices: [model.Account.Device { here: true, ..device(1, .Firefox, .Linux, 30) }, model.Account.Device { fresh: true, ..device(2, .Safari, .Ios, 0) }, model.Account.Device { version: "0.4", ..device(3, .Desktop, .Windows, 12) }]
-        passkeys_on: true, passkeys: [model.Account.Passkey { id: model.Id<model.Passkey> { n: 1 }, name: "Laptop", made_ms: NOW - 20 * DAY, used_ms: .Some(NOW - DAY) }]
-        providers: [model.Door.Provider { id: "google", name: "Google" }], connected: [model.Account.Connected { provider: "google", name: "Rafi", email: "rafi@example.test", made_ms: NOW - 9 * DAY }]
-        archive: .Some(model.Account.Archive { parts: model.Account.Parts {}, is: .Ready { bytes: 184_300_000, until_ms: NOW + 6 * DAY }, asked_ms: NOW - DAY, again_ms: NOW }), archive_most: 10_000_000_000
+        passkeys_on: true, passkeys: [model.Account.Passkey { id: model.Id<model.Passkey> { n: 1 }, name: "Laptop", made_ms: NOW - 20 * model.DAY_MS, used_ms: .Some(NOW - model.DAY_MS) }]
+        providers: [model.Door.Provider { id: "google", name: "Google" }], connected: [model.Account.Connected { provider: "google", name: "Rafi", email: "rafi@example.test", made_ms: NOW - 9 * model.DAY_MS }]
+        archive: .Some(model.Account.Archive { parts: model.Account.Parts {}, is: .Ready { bytes: 184_300_000, until_ms: NOW + 6 * model.DAY_MS }, asked_ms: NOW - model.DAY_MS, again_ms: NOW }), archive_most: 10_000_000_000
     }
 }
 
 fn device(n: i64, program: model.Program, system: model.System, days: i64) -> model.Account.Device {
-    model.Account.Device { id: model.Id<model.Account.SignIn> { n }, program, system, version: "141", made_ms: NOW - days * DAY, seen_ms: NOW - n * MINUTE }
+    model.Account.Device { id: model.Id<model.Account.SignIn> { n }, program, system, version: "141", made_ms: NOW - days * model.DAY_MS, seen_ms: NOW - n * model.MINUTE_MS }
 }
 
 fn talk(mut f: app.fake.Fake, room: model.Id<model.Room>, rafi: model.Id<model.User>, mira: model.Id<model.User>, till: model.Id<model.User>, ada: model.Id<model.User>) {
     let _ = f.write(mira, room, "Wer kommt am Samstag mit an den See?")
-    f.now_ms += 2 * MINUTE
+    f.now_ms += 2 * model.MINUTE_MS
     let _ = f.write(mira, room, "Ich habe Platz für **drei Leute** im Auto.")
-    f.now_ms += 14 * MINUTE
+    f.now_ms += 14 * model.MINUTE_MS
     let _ = f.write(till, room, "Ich bin dabei, wenn wir vor zehn losfahren.")
-    f.now_ms = NOW - DAY
+    f.now_ms = NOW - model.DAY_MS
     let edited = f.write(ada, room, "Zug ab Hauptbahnhof: 9:42 Uhr, Gleis 7. Verbindung: https://bahn.example/see")
     f.edit(edited, "Zug ab Hauptbahnhof: 9:48 Uhr, Gleis 7. Verbindung: https://bahn.example/see")
-    f.now_ms += 40 * MINUTE
+    f.now_ms += 40 * model.MINUTE_MS
     let _ = f.write(rafi, room, "Einkaufsliste:\n\n- Brot und Käse\n- Wasser, *viel* Wasser\n- Sonnencreme")
-    f.now_ms = NOW - 95 * MINUTE
+    f.now_ms = NOW - 95 * model.MINUTE_MS
     let _ = f.write(till, room, "Das Skript für die Wetterabfrage:\n\n```\ncurl -s https://wetter.example/see | jq .morgen\n```\nLäuft bei mir mit `jq 1.7`.")
-    f.now_ms = NOW - 30 * MINUTE
+    f.now_ms = NOW - 30 * model.MINUTE_MS
     let picture = f.write(mira, room, "So sah es dort letztes Jahr aus:")
     let file = model.File { id: model.Id<model.File> { n: 9001 }, name: "see.png", mime: "image/png", size: 812_400, width: 960, height: 600 }
     let list = model.File { id: model.Id<model.File> { n: 9002 }, name: "Packliste für das Wochenende.pdf", mime: "application/pdf", size: 48_200 }
     for m in mut f.messages { if m.id == picture { m.files = [file.clone(), list.clone()] } }
     f.files.push(move file)
     f.files.push(move list)
-    f.now_ms = NOW - 4 * MINUTE
+    f.now_ms = NOW - 4 * model.MINUTE_MS
     let _ = f.write(rafi, room, "> vor zehn losfahren\n\nPasst mir auch. Dann um halb zehn bei Mira.")
 }
 
@@ -89,7 +86,7 @@ fn Sample.leave_unread(mut s: Sample) {
     let old = s.fake.messages[4].id
     s.fake.read(s.general, old)
     for (room, calls) in [(s.plans, 3u64), (s.trips, 0u64)] {
-        s.fake.now_ms = NOW - 40 * MINUTE
+        s.fake.now_ms = NOW - 40 * model.MINUTE_MS
         let first = s.fake.write(mira, room, "Schaut mal hier.")
         for _ in 0..calls { let _ = s.fake.write_to(till, room, "Rafi, passt dir das?", .Some(model.Message.Calls { people: [rafi] })) }
         s.fake.read(room, model.Id<model.Message> { n: first.n - 1 })
@@ -105,9 +102,9 @@ pub fn Sample.liven(mut s: Sample) {
     for (who, emoji) in [(mira, "👍"), (rafi, "👍"), (mira, "🎉")] { s.fake.react(who, seat, emoji) }
     s.fake.pin(mira, s.fake.messages[0].id)
     s.fake.pin(mira, s.fake.messages[3].id)
-    s.fake.now_ms = NOW - 3 * MINUTE
+    s.fake.now_ms = NOW - 3 * model.MINUTE_MS
     let _ = s.fake.answer(mira, ride, "Super, dann holt dich <@${rafi.n}> um neun ab. Mehr steht in <#${s.plans.n}>.")
-    let _ = s.fake.write(till, room, "## Was noch fehlt\n1. Grillkohle\n2. __Decken__ und ~~Zelte~~\n-# Stand von heute Mittag\n||Es gibt Kuchen||, los geht es <t:${(NOW + 3 * DAY) / 1000}:R>.")
+    let _ = s.fake.write(till, room, "## Was noch fehlt\n1. Grillkohle\n2. __Decken__ und ~~Zelte~~\n-# Stand von heute Mittag\n||Es gibt Kuchen||, los geht es <t:${(NOW + 3 * model.DAY_MS) / 1000}:R>.")
     let _ = s.fake.write(mira, room, "```python\ndef weg(km):\n    # Minuten mit dem Rad\n    return km * 4\n```")
     let party = s.fake.write(till, room, "🎉🏖️")
     s.fake.react(rafi, party, "❤️")
@@ -116,10 +113,10 @@ pub fn Sample.liven(mut s: Sample) {
 
 /// Fills a room with `n` messages of two people, one per minute, that end now.
 pub fn Sample.fill(mut s: Sample, n: u64) {
-    s.fake.now_ms = NOW - n.to_i64() * MINUTE
+    s.fake.now_ms = NOW - n.to_i64() * model.MINUTE_MS
     for i in 1..=n {
         let _ = s.fake.write(if i / 5 % 2 == 0 { s.mira } else { s.till }, s.plans, "Nachricht $i")
-        s.fake.now_ms += MINUTE
+        s.fake.now_ms += model.MINUTE_MS
     }
 }
 
@@ -225,8 +222,8 @@ fn Sample.add_new(mut s: Sample, room: model.Id<model.Room>, text: str, calls: O
 
 /// Events: one that runs, one later with several people.
 fn Sample.plan(mut s: Sample) {
-    let _ = s.fake.add_plan(s.till, s.kitchen, model.Plan.Text { title: "Gemeinsam kochen", about: "Linsensuppe. Alle kochen mit, jede und jeder in der eigenen Küche.", start_ms: NOW - 20 * MINUTE })
-    let id = s.fake.add_plan(s.mira, s.lounge, model.Plan.Text { title: "Lesekreis", about: "Wir sprechen über Kapitel 3 und 4.", start_ms: NOW + 1540 * MINUTE, end_ms: .Some(NOW + 1660 * MINUTE) })
+    let _ = s.fake.add_plan(s.till, s.kitchen, model.Plan.Text { title: "Gemeinsam kochen", about: "Linsensuppe. Alle kochen mit, jede und jeder in der eigenen Küche.", start_ms: NOW - 20 * model.MINUTE_MS })
+    let id = s.fake.add_plan(s.mira, s.lounge, model.Plan.Text { title: "Lesekreis", about: "Wir sprechen über Kapitel 3 und 4.", start_ms: NOW + 1540 * model.MINUTE_MS, end_ms: .Some(NOW + 1660 * model.MINUTE_MS) })
     for who in [s.till, s.rafi] { s.fake.goes(id, who, true) }
     s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
     s.fake.sit(s.till, s.kitchen, model.Call.State {})
@@ -249,11 +246,11 @@ fn Sample.share_layout(mut s: Sample) {
 /// Gives Rafi friends, a request of each kind, conversations and a group.
 pub fn Sample.befriend(mut s: Sample) {
     let f = std.mem.replace(mut s.fake, app.fake.Fake.new(NOW))
-    f.now_ms = NOW - 200 * DAY
+    f.now_ms = NOW - 200 * model.DAY_MS
     let ada = f.people[3].user.id
     let jo = f.people[4].user.id
     for id in [s.mira, s.till, jo] { f.befriend(id, false) }
-    f.now_ms = NOW - 3 * DAY
+    f.now_ms = NOW - 3 * model.DAY_MS
     let nele = f.add_person("Nele", "nele.k")
     f.asks(nele)
     f.show(s.mira, .Online, .Some(model.Status { emoji: "🌲", text: "Im Wald, abends wieder da" }))
@@ -263,10 +260,10 @@ pub fn Sample.befriend(mut s: Sample) {
     let _ = f.add_talk(s.till, .None)
     let mira = f.add_talk(s.mira, .None)
     let group = f.add_group("Wochenende am See", [s.mira, s.till, jo])
-    f.now_ms = NOW - DAY
+    f.now_ms = NOW - model.DAY_MS
     let _ = f.write(jo, group, "Ich kann erst ab **Samstag**.")
     let _ = f.write(s.mira, mira, "Hast du den Schlüssel noch?")
-    f.now_ms = NOW - 50 * MINUTE
+    f.now_ms = NOW - 50 * model.MINUTE_MS
     let _ = f.write(s.rafi, mira, "Ja, der liegt bei mir. Ich bringe ihn morgen mit.")
     let ask = f.add_talk(ada, .ToMe)
     let _ = f.write(ada, ask, "Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
@@ -316,7 +313,7 @@ pub fn Sample.programs(mut s: Sample) {
     let _ = s.fake.add_bot(s.sofa, s.mira, "Quizmaster 3000")
     let _ = s.role("Ansagen", [.Colour { first: 4, second: 0 }], [frog])
     let old = s.fake.bots[0].1.clone()
-    s.fake.bots[0] = (s.sofa, model.Bot { made_ms: NOW - 40 * DAY, used_ms: .Some(NOW - 4 * MINUTE), ..old })
+    s.fake.bots[0] = (s.sofa, model.Bot { made_ms: NOW - 40 * model.DAY_MS, used_ms: .Some(NOW - 4 * model.MINUTE_MS), ..old })
     let site = s.fake.add_hook(s.general, s.rafi, "Baustelle")
     let _ = s.fake.add_hook(s.plans, s.mira, "Kalender der Familie")
     s.fake.hooks[0].hook.calls = true

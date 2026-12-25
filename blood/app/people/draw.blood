@@ -44,7 +44,7 @@ fn draw_list(s: State, c: app.base.Core, online: bool, mut b: view.Build<Msg>) {
     let hits = found(c, s.search, ids)
     if hits.is_empty() { return empty(c, c.t(if s.search.trim().is_empty() { lang.people.NOBODY_ONLINE } else { lang.people.NOBODY_FOUND }), "", false, mut b) }
     b.words(.Heading, "friends-count", "${c.t(if online { lang.people.ONLINE_TAB } else { lang.people.ALL_TAB })} · ${hits.len()}")
-    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.FRIENDS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.people.FRIENDS) })
     for id in hits {
         let more = b.opens(.Context, app.base.person_menu(id))
         let sits = seat(c, id)
@@ -55,7 +55,7 @@ fn draw_list(s: State, c: app.base.Core, online: bool, mut b: view.Build<Msg>) {
         if !sits.is_empty() {
             b.el(.Row, "friend-sits") { mut b =>
                 kit.icon(mut b, "voice-room", 16)
-                b.words(.Para, "friend-under", sits)
+                b.words(.Para, "small-cut", sits)
             }
         }
         b.leave()
@@ -99,13 +99,13 @@ fn who(c: app.base.Core, id: model.Id<model.User>, line: str, mut b: view.Build<
     kit.face(mut b, kit.Face { presence: .Some(dot(c, id)), on: .Bg, ..c.face(id, 32) })
     b.el(.Col, "grow") { mut b =>
         c.sign(id, "friend-name", mut b)
-        b.words(.Para, "friend-under", line)
+        b.words(.Para, "small-cut", line)
     }
 }
 
 fn draw_pending(c: app.base.Core, mut b: view.Build<Msg>) {
     if c.social.asks.is_empty() { return empty(c, c.t(lang.people.NOTHING_PENDING), "", true, mut b) }
-    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.people.PENDING_TAB) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.people.PENDING_TAB) })
     // Whoever waits for us comes first.
     for mine in [false, true] {
         for a in c.social.asks {
@@ -137,7 +137,7 @@ fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         .None => .None
     }
     kit.field(mut b, kit.Field { label: c.t(lang.people.WHO), value: s.whom.clone(), hint: c.t(lang.people.WHO_HINT), error: move error, flags: view.AUTOFOCUS }, Msg.Whom { text: "" })
-    b.el(.Row, "friends-buttons") { mut b =>
+    b.el(.Row, "beside-wrap") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.people.ASK), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Ask)
     }
     b.leave()
@@ -145,10 +145,10 @@ fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Heading, "friends-title", c.t(lang.people.OWN_CODE))
         b.words(.Para, "friends-text", c.t(lang.people.OWN_CODE_TEXT))
         if s.code.is_empty() { b.words(.Status, "friends-text", c.t(lang.LOADING)) } else {
-            b.words(.Para, "friends-code-text", s.code)
+            b.words(.Para, "title", s.code)
             // In a row it keeps its own width.
-            b.el(.Row, "friends-buttons") { mut b => kit.qr(mut b, c.t(lang.people.CODE_PICTURE), link(c, s.code)) }
-            b.el(.Row, "friends-buttons") { mut b =>
+            b.el(.Row, "beside-wrap") { mut b => kit.qr(mut b, c.t(lang.people.CODE_PICTURE), link(c, s.code)) }
+            b.el(.Row, "beside-wrap") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_LINK), icon: "link" }, Msg.CopyLink)
                 kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_CODE), icon: "copy" }, Msg.CopyCode)
                 if c.browser {

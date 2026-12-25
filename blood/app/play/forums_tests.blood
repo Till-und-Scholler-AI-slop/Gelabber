@@ -59,7 +59,7 @@ test "MSG-183 thousands of posts come page by page, and coming back keeps the pl
     let s = sample()
     let h = s.open_forums()
     for i in 0i64..120 {
-        s.fake.now_ms = NOW - 30 * DAY + i * MINUTE
+        s.fake.now_ms = NOW - 30 * model.DAY_MS + i * model.MINUTE_MS
         let _ = s.fake.add_post(s.mira, h.forum, "Alte Frage $i", "Text $i")
     }
     s.fake.now_ms = NOW

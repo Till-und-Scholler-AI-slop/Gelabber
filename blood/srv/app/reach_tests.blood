@@ -48,7 +48,7 @@ priv fn values(all: Map<str, model.forms.Kind>, there: Map<str, Vec<i64>>, full:
             let out: Vec<str> = []
             for a in k.arms {
                 if !k.is_enum { return records(all, there, full, a.fields, field, depth) }
-                if a.fields.is_empty() { out.push("\"${a.name}\"") } else { for v in records(all, there, full, a.fields, a.name.clone(), depth) { out.push("{\"${a.name}\":$v}") } }
+                if a.fields.is_empty() { out.push("\"${a.name}\"") } else { for v in records(all, there, full, a.fields, a.name, depth) { out.push("{\"${a.name}\":$v}") } }
             }
             out
         }
@@ -106,7 +106,7 @@ priv fn filled(text: str, there: Map<str, Vec<i64>>, made_up: bool, soon: i64) -
 priv const NOWHERE: i64 = 987_654_300
 
 /// What came of a command: `yes`, or the refusal with every id left out. Everything it did is taken back.
-priv fn outcome(mut a: App, who: srv.live.Actor, text: str, there: Map<str, Vec<i64>>) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+priv fn outcome(mut a: App, who: srv.live.Actor, text: str, there: Map<str, Vec<i64>>) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } {
     let got: Option<model.Command> = try std.json.decode<model.Command>(text)
     let .Some(cmd) = got else { return "unread" }
     let said = "yes"
@@ -172,7 +172,7 @@ priv fn a_post(mut a: App, till: srv.live.Actor, guest: srv.live.Actor, server: 
 /// Till runs the installation and two servers. Rafi is a plain member of the first, Eva of none, and Olga of the
 /// second, where there is something of every kind. Till's first server has a channel and a forum that Rafi does not see.
 priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Fs, std.sys.Random, std.test.Asserts } fails { sql.Error, store.Mismatch, std.sys.IoError, model.Refusal } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     let a = App.open(srv.live.Settings { files: "/data/files", gif_key: "key", operators: ["till@example.org"], accounts: srv.live.Rules {} })?
     a.world.act<()>(.None) { mut w => w.set(.Directory, "yes")? }?
     let people: Vec<srv.live.Actor> = []
@@ -181,7 +181,7 @@ priv fn town() -> Town needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clo
         let token = register(mut a, name)
         people.push(a.who(token)?)
         cookies.push(token)
-        std.sys.Clock.Test.advance(std.time.seconds(120))
+        srv.live.later(120_000)
     }
     a.world.settings.mail = .Some(.Folder { path: "/mail" })
     let (till, olga, rafi, eva, mara) = (people[0].clone(), people[1].clone(), people[2].clone(), people[3].clone(), people[4].clone())
@@ -311,11 +311,11 @@ test "whoever names something hidden hears the same as if it did not exist" {
         let soon = srv.live.now_ms() + SOON
         for (name, text) in commands(t.hidden) {
             for (who, actor) in [("Eva", t.eva.clone()), ("Rafi", t.rafi.clone())] {
-                let real = outcome(mut t.a, actor, filled(text, t.hidden, false, soon), t.hidden)?
+                let real = outcome(mut t.a, actor, filled(text, t.hidden, false, soon), t.hidden)
                 count += 1
                 if real == "unread" { let _ = odd.insert("$name cannot be read: $text") }
                 if real.contains("secret") { let _ = odd.insert("$who $name shows a secret: $text") }
-                let none = outcome(mut t.a, actor, filled(text, t.hidden, true, soon), t.hidden)?
+                let none = outcome(mut t.a, actor, filled(text, t.hidden, true, soon), t.hidden)
                 if real != none && !TELL_OF_PEOPLE.to_vec().contains(name) { let _ = odd.insert("$who $name: $real, and $none for nothing: $text") }
             }
         }
@@ -328,7 +328,7 @@ test "whoever names something hidden hears the same as if it did not exist" {
 priv fn powers(mut a: App, who: srv.live.Actor, there: Map<str, Vec<i64>>) -> Vec<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
     let out: Vec<str> = []
     let soon = srv.live.now_ms() + SOON
-    for (name, text) in commands(there) { if !out.contains(name) && outcome(mut a, who, filled(text, there, false, soon), there)?.starts_with("yes") { out.push(name.clone()) } }
+    for (name, text) in commands(there) { if !out.contains(name) && outcome(mut a, who, filled(text, there, false, soon), there).starts_with("yes") { out.push(name.clone()) } }
     out
 }
 

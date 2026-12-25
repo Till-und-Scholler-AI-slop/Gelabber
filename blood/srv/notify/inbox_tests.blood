@@ -15,7 +15,7 @@ test "MSG-055 the inbox has the mentions of 30 days, newest first and 30 at a ti
         let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
         let me = model.Message.Calls { people: [rafi.user] }
         let _ = post(mut s, till, "too old", .Some(me.clone()))?
-        std.sys.Clock.Test.advance(std.time.nanos(31 * 86_400 * 1_000_000_000))
+        srv.live.later(31 * 86_400 * 1_000)
         let ids: Vec<model.Id<model.Message>> = []
         for i in 0..35 {
             ids.push(post(mut s, till, "for you $i", .Some(me.clone()))?)
@@ -30,7 +30,7 @@ test "MSG-055 the inbox has the mentions of 30 days, newest first and 30 at a ti
         let .Notify(.Mentions { messages: rest, older: more, .. }) = next else { assert false }
         assert rest.len() == 5 && !more && rest[4].text == "for you 0"
         // A mute is no reason to leave them out, and somebody who is not there sees none.
-        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Room(s.text), muted_ms: .Some(model.FOREVER_MS) })))?
+        let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Room(s.text), muted_ms: .Some(model.FOR_EVER) })))?
         assert ask(mut s, rafi, .Notify(.Mentions { before: .None }))? is .Notify(.Mentions { messages: same, .. }) && same.len() == 30
         assert ask(mut s, eva, .Notify(.Mentions { before: .None }))? is .Notify(.Mentions { messages: none, .. }) && none.is_empty()
     }
@@ -65,7 +65,7 @@ test "MSG-194 a mute has an end within a year or none at all, and one that is ov
         let rafi = s.rafi.clone()
         let now = srv.live.now_ms()
         let place = model.Notify.Place.Room(s.text)
-        for until in [now + 60_000, now + model.MUTE_MINUTES_MOST * 60_000, model.FOREVER_MS] {
+        for until in [now + 60_000, now + model.MUTE_MINUTES_MOST * 60_000, model.FOR_EVER] {
             let x = model.Notify.Choice { place: place.clone(), muted_ms: .Some(until) }
             assert ask(mut s, rafi, .Notify(.Choose(x.clone())))? == .Done && start(s.world, rafi)?.choices == [x]
         }
@@ -92,7 +92,7 @@ test "SRV-012 MSG-199 only who manages a server sets the level of members who ch
         assert !rule_of(rafi.user, room)?.announces(false) && rule_of(rafi.user, room)?.announces(true)
         let _ = ask(mut s, rafi, .Notify(.Choose(model.Notify.Choice { place: .Server(s.server), level: .Some(.All) })))?
         assert rule_of(rafi.user, room)?.announces(false)
-        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { assert false }
+        let entries = s.log()?
         assert entries.len() == 1 && entries[0].action == .ServerChanged && entries[0].changes == [model.Audit.Change { what: .AllNotify, old: .Is(true), new: .Is(false) }]
     }
 }

@@ -93,7 +93,7 @@ test "MSG-183 posts stand in the order of the last message or of their age, the 
         let rooms: Vec<model.Id<model.Room>> = []
         for name in ["one", "two", "three"] {
             rooms.push(opened(mut s, till, forum, name, [])?.room)
-            std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+            srv.live.later(1_000)
         }
         assert listed(mut s, rafi, forum, .Active, [])? == ["three", "two", "one"]
         let _ = reply(mut s, rafi, rooms[0], "hello")?
@@ -159,7 +159,7 @@ test "MSG-186 whoever opens a post or replies follows it, until they stop, and o
         let _ = ask(mut s, rafi, .Follow { post: room, on: true })?
         assert start(s.world, rafi)?.follows.len() == 1 && srv.notify.start(s.world, rafi)?.unread.is_empty()
         // A quiet post wakes with the next reply.
-        std.sys.Clock.Test.advance(std.time.nanos(((model.QUIET_MS + 1000) * 1_000_000).to_u64()))
+        srv.live.later(model.QUIET_MS + 1000)
         assert start(s.world, rafi)?.follows.is_empty()
         let _ = s.heard(rafi)?
         let _ = reply(mut s, till, room, "d")?
@@ -196,7 +196,7 @@ test "MSG-188 whoever may pin puts posts on top, the last one first and fifty at
         for i in 0..model.POST_PINS_MOST + 1 {
             rooms.push(opened(mut s, till, forum, "p$i", [])?.room)
             // Nobody writes so many messages at once.
-            std.sys.Clock.Test.advance(std.time.nanos(10_000_000_000))
+            srv.live.later(10_000)
         }
         assert (try ask(mut s, rafi, .Change { post: rooms[0], change: .Pinned(true) })) == .Err(.Denied(.Lacks(.PinMessages)))
         for i in 0..model.POST_PINS_MOST { let _ = ask(mut s, till, .Change { post: rooms[i], change: .Pinned(true) })? }
@@ -238,8 +238,7 @@ test "MSG-190 a moderator deletes a post with its replies and the log keeps its 
         let _ = ask(mut s, till, .Delete { post: room })?
         assert s.heard(rafi)?.contains(.Post(.Gone { forum, post: room })) && listed(mut s, rafi, forum, .Active, [])? == []
         assert (try say(mut s, rafi, .Read { room, part: .Newest })) == .Err(.Missing)
-        let server = s.server
-        let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .Some(.Rooms), before: .None })? else { assert false }
+        let entries = s.log(.Some(.Rooms))?
         assert entries.any({ e => e.action is .PostDeleted && e.name == "tent" && e.user == .Some(rafi.user) })
         // What somebody who was banned wrote goes, and with it a post in which nothing else stands.
         let gone = opened(mut s, rafi, forum, "alone", [])?.room

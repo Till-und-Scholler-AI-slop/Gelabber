@@ -27,12 +27,6 @@ priv fn held(s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Id<model.Role>
     match s.world.member(s.server, who.user) { .Some(m) => m.roles.clone(), .None => [] }
 }
 
-/// The newest entries of the log, the newest first, as "what, about what".
-priv fn log(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { fail .Broken }
-    entries
-}
-
 test "SRV-099 a manager makes roles, each with a name of its own, a colour and the lowest rank" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([])?
@@ -52,7 +46,7 @@ test "SRV-099 a manager makes roles, each with a name of its own, a colour and t
         assert (try ask(mut s, eva, .Add { key: "x", server, name: "Mine" })) == .Err(.Missing)
         for i in 0..48 { let _ = add_role(mut s, till, "r$i")? }
         assert (try ask(mut s, till, .Add { key: "x", server, name: "One more" })) == .Err(.Denied(.TooMany))
-        let entries = log(s)?
+        let entries = s.log()?
         assert entries[49].action == .RoleAdded && entries[49].name == "Team" && entries[49].by == till.user && entries[49].id.made_ms() > 0
         assert team != guests
     }
@@ -71,12 +65,12 @@ test "SRV-100 SRV-101 SRV-102 SRV-103 SRV-104 a role gets a name, a line, colour
         assert roles(s)[0] == want
         let heard = s.heard(rafi)?
         assert heard.len() == 1 && heard[0] is .Server(.Board(b)) && b.roles[0] == want
-        let entry = log(s)?[0].clone()
+        let entry = s.log()?[0].clone()
         assert entry.action == .RoleChanged && entry.name == "Crew" && entry.changes.len() == 6
         assert entry.changes[0] == model.Audit.Change { what: .Name, old: .Text("Team"), new: .Text("Crew") }
         // The same again changes nothing and is not logged.
         let _ = ask(mut s, till, .Change { server, role, edits: [.Name("Crew")] })?
-        assert log(s)?[0] == entry && s.heard(rafi)?.is_empty()
+        assert s.log()?[0] == entry && s.heard(rafi)?.is_empty()
         // Its own name in another spelling is free.
         let _ = ask(mut s, till, .Change { server, role, edits: [.Name("CREW")] })?
         let bad: Vec<(model.Role.Edit, model.Refusal)> = [
@@ -119,7 +113,7 @@ test "SRV-107 what all members may do changes for everybody at once, and never m
         assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))) is .Err(.Denied(.Lacks(.SendMessages)))
         assert (try ask(mut s, till, .AllowAll { server, flag: .Administrator, on: true })) == .Err(.Denied(.AdministratorOnlyByOwner))
         assert (try ask(mut s, rafi, .AllowAll { server, flag: .SendMessages, on: true })) == .Err(.Denied(.Lacks(.ManageServer)))
-        let entry = log(s)?[0].clone()
+        let entry = s.log()?[0].clone()
         let usual = model.Flags.usual()
         assert entry.name == "" && entry.changes == [model.Audit.Change { what: .Rights, old: .Rights(usual), new: .Rights(usual.with(.SendMessages, false)) }]
     }
@@ -142,7 +136,7 @@ test "SRV-105 SRV-115 members pick roles that allow nothing, once right after jo
         assert ask(mut s, eva, .Pick { server, role, on: false })? == .Yes(.Done) && held(s, eva).is_empty()
         assert (try ask(mut s, till, .Pick { server, role, on: true })) == .Err(.Denied(.TheOwner))
         // Picking is nobody's business but theirs.
-        assert log(s)?[0].action == .RoleChanged
+        assert s.log()?[0].action == .RoleChanged
         s.world.act<()>(.None) { mut w => w.put_timeout(server, eva.user, srv.live.now_ms() + 60_000)? }?
         assert (try ask(mut s, eva, .Pick { server, role, on: true })) is .Err(.Denied(.TimedOut { .. }))
         // Who holds it keeps it when it is no longer there to pick.
@@ -177,13 +171,13 @@ test "SRV-109 SRV-110 a deleted role takes its rights with it and leaves its cha
         let a = s.role("A", [.PinMessages], [rafi.clone()])?
         let b = add_role(mut s, till, "B")?
         assert ask(mut s, till, .Order { server, roles: [b, a] })? == .Yes(.Done) && names(s) == ["B", "A"]
-        assert log(s)?[0].changes == [model.Audit.Change { what: .Order, old: .List(["A", "B"]), new: .List(["B", "A"]) }]
+        assert s.log()?[0].changes == [model.Audit.Change { what: .Order, old: .List(["A", "B"]), new: .List(["B", "A"]) }]
         assert (try ask(mut s, till, .Order { server, roles: [a] })) == .Err(.Missing) && (try ask(mut s, till, .Order { server, roles: [a, a] })) == .Err(.Missing)
         s.limit(text, [a], [])?
         assert srv.live.sees(s.world, rafi.user, text)
         assert ask(mut s, till, .Delete { server, role: a })? == .Yes(.Done)
         assert names(s) == ["B"] && held(s, rafi).is_empty() && !srv.live.sees(s.world, rafi.user, text) && srv.live.sees(s.world, till.user, text)
-        assert log(s)?[0].action == .RoleDeleted && log(s)?[0].name == "A"
+        assert s.log()?[0].action == .RoleDeleted && s.log()?[0].name == "A"
         assert (try ask(mut s, till, .Delete { server, role: a })) == .Err(.Missing)
     }
 }
@@ -196,11 +190,11 @@ test "SRV-111 SRV-112 a manager gives a role to several people at once, and the 
         let role = add_role(mut s, till, "Team")?
         assert ask(mut s, till, .Members { server, role, add: [rafi.user, eva.user], remove: [] })? == .Yes(.Done)
         assert held(s, rafi) == [role] && held(s, eva) == [role]
-        let given = log(s)?
+        let given = s.log()?
         assert given[0].action == .RoleGiven && given[1].action == .RoleGiven && given[0].user == .Some(eva.user) && given[1].user == .Some(rafi.user) && given[0].name == "Team"
         // Who has it already is passed over, also in the log.
         assert ask(mut s, till, .Members { server, role, add: [rafi.user], remove: [eva.user] })? == .Yes(.Done)
-        assert held(s, eva).is_empty() && log(s)?.len() == given.len() + 1
+        assert held(s, eva).is_empty() && s.log()?.len() == given.len() + 1
         assert (try ask(mut s, till, .Members { server, role, add: [till.user], remove: [] })) == .Err(.Denied(.TheOwner))
         assert (try ask(mut s, till, .Members { server, role, add: [rafi.user], remove: [rafi.user] })) == .Err(.Bad { field: .People, why: .Wrong })
         let many: Vec<model.Id<model.User>> = []
@@ -222,7 +216,7 @@ test "SRV-080 a channel is opened to roles and people of the server only, by who
         assert (try ask(mut s, rafi, set)) == .Err(.Denied(.Lacks(.ManageChannels)))
         assert ask(mut s, till, set)? == .Yes(.Done)
         assert s.world.rooms.get_cloned(text) is .Some(r) && r.seen_by == seen_by && r.used_by == .Some(model.Admits { roles: [role] })
-        assert log(s)?[0].changes == [
+        assert s.log()?[0].changes == [
             model.Audit.Change { what: .SeenBy, old: .None, new: .List(["Team", "rafi"]) }
             model.Audit.Change { what: .UsedBy, old: .None, new: .List(["Team"]) }
         ]
@@ -252,14 +246,14 @@ test "SRV-059 the channels of a category take over its access, and only those" {
         assert (try ask(mut s, till, .ShareAccess { category, rooms: [text, voice] })) == .Err(.Bad { field: .Room, why: .Wrong })
         assert ask(mut s, till, .ShareAccess { category, rooms: [text] })? == .Yes(.Done)
         assert s.world.rooms.get_cloned(text) is .Some(r) && r.seen_by == seen_by && !srv.live.sees(s.world, rafi.user, text)
-        assert log(s)?[0].action == .CategoryShared && log(s)?[0].name == "Team"
+        assert s.log()?[0].action == .CategoryShared && s.log()?[0].name == "Team"
         assert (try ask(mut s, rafi, .ShareAccess { category, rooms: [text] })) == .Err(.Missing)
     }
 }
 
 test "SRV-194 SRV-195 managers and moderators read the log in pages, by person and by kind, for 90 days" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let s = srv.live.Stage.open([])?
         let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
         let refused: Option<srv.live.Answer> = try srv.live.read_log(s.world, rafi, .Read { server, by: .None, kind: .None, before: .None })
@@ -278,8 +272,8 @@ test "SRV-194 SRV-195 managers and moderators read the log in pages, by person a
         assert his.len() == 20 && his.all({ e => e.by == rafi.user })
         let .Yes(.Audit(.Page { entries: both, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .Some(rafi.user), kind: .Some(.Roles), before: .None })? else { assert false }
         assert both.len() == 10 && both.all({ e => e.by == rafi.user && e.action == .RoleAdded })
-        std.sys.Clock.Test.advance(std.time.nanos((model.AUDIT_KEPT_MS + 1).to_u64() * 1_000_000))
-        let .Yes(.Audit(.Page { entries: old, .. })) = srv.live.read_log(s.world, till, .Read { server, by: .None, kind: .None, before: .None })? else { assert false }
+        srv.live.later(model.AUDIT_KEPT_MS + 1)
+        let old = s.log()?
         assert old.is_empty()
         srv.live.tick()?
         assert sql"SELECT count(*) FROM server_log".scalar<i64>()? == 0

@@ -6,10 +6,6 @@ namespace srv.live
 @derive(Copy, Eq, Show)
 pub struct Rate { most: u64, per_ms: i64 }
 
-pub const MINUTE_MS: i64 = 60_000
-pub const HOUR_MS: i64 = 3_600_000
-pub const DAY_MS: i64 = 86_400_000
-
 @derive(Copy)
 priv struct Count { n: u64, until_ms: i64 }
 
@@ -21,7 +17,7 @@ priv fn Limits.key(l: Limits, what: str, whose: str) -> str { std.enc.hex_32(std
 /// Counts one more, or refuses with the time to wait.
 ///
 /// ```blood
-/// w.limit("mail", network, Rate { most: 20, per_ms: MINUTE_MS })?
+/// w.limit("mail", network, Rate { most: 20, per_ms: model.MINUTE_MS })?
 /// ```
 ///
 /// `what` is a fixed word; the numbers for the operator count by it.

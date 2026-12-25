@@ -584,7 +584,7 @@ fn Client.name_file(mut c: Client, path: str, size: i64) -> app.base.Picked {
     c.named += 1
     let file = "f${c.named}"
     c.files.insert(file.clone(), path.clone())
-    app.base.Picked { file, name: host.system.last_part(path), size, mime: host.net.kind_of(path) }
+    app.base.Picked { file, name: app.base.last_part(path), size, mime: host.net.kind_of(path) }
 }
 
 /// Uploads to the window what it lacks. True if something was new.

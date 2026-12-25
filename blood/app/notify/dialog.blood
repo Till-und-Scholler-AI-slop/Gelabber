@@ -23,11 +23,11 @@ fn muting(place: model.Notify.Place, direct: bool, mine: model.Notify.Choice, c:
     kit.group(mut b, kit.Group { title: c.t(lang.notify.MUTE), text: c.t(if direct { lang.notify.MUTE_DIRECT } else { lang.notify.MUTE_ROOM }) }) { mut b =>
         if mine.muted_ms is .Some(until) && until > c.now_ms {
             b.el(.Row, "notify-line") { mut b =>
-                b.words(.Status, "grow", if until == model.FOREVER_MS { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) })
+                b.words(.Status, "grow", if until == model.FOR_EVER { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) })
                 kit.button(mut b, kit.Button { label: c.t(lang.notify.UNMUTE), small: true }, Msg.In { place: place.clone(), a: .Unmute })
             }
         } else {
-            b.el(.Row, "notify-chips") { mut b =>
+            b.el(.Row, "wrap-8") { mut b =>
                 for m in lang.notify.MUTES { kit.button(mut b, kit.Button { label: c.t(lang.notify.mute_time(m)), small: true }, Msg.In { place: place.clone(), a: .Mute { minutes: m } }) }
             }
         }
@@ -104,7 +104,7 @@ fn own_line(place: model.Notify.Place, what: str, c: app.base.Core, mut b: view.
 fn says(x: model.Notify.Choice, c: app.base.Core) -> Option<str> {
     let parts: Vec<str> = []
     if x.level is .Some(l) { parts.push(c.t(lang.notify.level(l))) }
-    if x.muted_ms is .Some(until) && until > c.now_ms { parts.push(if until == model.FOREVER_MS { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) }) }
+    if x.muted_ms is .Some(until) && until > c.now_ms { parts.push(if until == model.FOR_EVER { c.t(lang.notify.MUTED) } else { lang.notify.muted_until(c.language, c.soon(until)) }) }
     if x.no_everyone { parts.push(c.t(lang.notify.NO_EVERYONE)) }
     if x.calls { parts.push(c.t(lang.notify.CALLS)) }
     if x.lives is .Some(on) { parts.push("${c.t(lang.notify.LIVES)}: ${c.t(if on { lang.notify.ON } else { lang.notify.OFF })}") }

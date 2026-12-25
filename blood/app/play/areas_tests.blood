@@ -108,8 +108,8 @@ test "APP-139 days, times, numbers and distances are written as the language doe
     let at = lang.Moment.at(1_766_588_700_000, 60)
     assert at.full(.German) == "24. Dezember 2025, 16:05 Uhr" && at.full(.English) == "24 December 2025, 16:05"
     assert lang.size(.German, 1_536_000) == "1,5 MB" && lang.size(.English, 1_536_000) == "1.5 MB"
-    assert lang.distance(.German, 60_000) == "in 1 Minute" && lang.distance(.German, -3 * DAY) == "vor 3 Tagen"
-    assert lang.distance(.English, 60_000) == "in 1 minute" && lang.distance(.English, -3 * DAY) == "3 days ago"
+    assert lang.distance(.German, 60_000) == "in 1 Minute" && lang.distance(.German, -3 * model.DAY_MS) == "vor 3 Tagen"
+    assert lang.distance(.English, 60_000) == "in 1 minute" && lang.distance(.English, -3 * model.DAY_MS) == "3 days ago"
     let names: Vec<str> = ["Zoe", "Ölaf", "anton", "Änne", "Oskar", "Anna", "Olga"]
     names.sort_by { a, b => app.base.by_name(a, b) }
     assert std.text.join(names, " ") == "Anna Änne anton Ölaf Olga Oskar Zoe"

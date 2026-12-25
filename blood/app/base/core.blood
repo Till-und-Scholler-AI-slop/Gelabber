@@ -828,7 +828,7 @@ fn Core.take(mut c: Core, move h: Heard) {
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
             if command is .Join(.Open { server }) && reply is .Join(.Open(joins)) {
                 c.joins.open.retain { x => x.server != server }
-                for j in joins { c.meet(j.person.clone()) }
+                for j in joins { c.meet(j.person) }
                 c.joins.open.append_cloned(joins)
                 c.rev += 1
             }
@@ -1091,7 +1091,7 @@ fn Core.apply_join(mut c: Core, e: model.Join.Event) {
         .New(j) => {
             c.joins.open.retain { x => x.id != j.id }
             c.joins.open.push(j.clone())
-            c.meet(j.person.clone())
+            c.meet(j.person)
         }
         .Settled { id, .. } => c.joins.open.retain { x => x.id != id }
         .Mine(a) => {

@@ -66,12 +66,12 @@ test "ACC-129 a username changes twice in a week, and the refusal says when agai
         let s = srv.live.Stage.open([tables()])?
         let rafi = s.rafi.clone()
         fine(mut s, rafi, .Username("rafi1"))?
-        std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+        srv.live.later(86_400_000)
         fine(mut s, rafi, .Username("rafi2"))?
         // The one they have is no change.
         fine(mut s, rafi, .Username("rafi2"))?
         assert tried(mut s, rafi, .Username("rafi3"))? == .Err(.TooOften { wait_ms: 6 * 86_400_000 })
-        std.sys.Clock.Test.advance(std.time.nanos(6 * 86_400_000_000_000))
+        srv.live.later(6 * 86_400_000)
         fine(mut s, rafi, .Username("rafi3"))?
     }
 }
@@ -88,7 +88,7 @@ test "ACC-130 a username that was given up stays with its last owner for 30 days
         // The owner takes it back.
         fine(mut s, rafi, .Username("rafi"))?
         fine(mut s, till, .Username("till2"))?
-        std.sys.Clock.Test.advance(std.time.nanos(30 * 86_400_000_000_000))
+        srv.live.later(30 * 86_400_000)
         tick()?
         fine(mut s, rafi, .Username("till"))?
     }
@@ -266,7 +266,7 @@ test "ACC-164 nobody writes to an account that is deactivated or deleted, and it
         let (rafi, till) = (s.rafi.clone(), s.till.clone())
         for (state, why) in [(model.User.State.Resting, model.Refusal.Denied(.PersonAway)), (model.User.State.Gone, model.Refusal.Missing)] {
             s.world.put_person(model.User { state, ..s.world.people.lookup(rafi.user) ?? model.User { id: rafi.user, name: "", username: "" } })?
-            assert (try rights.open_direct(s.world.bond(till.user, rafi.user), s.world.doors(rafi.user))) is .Err(no) && no == why
+            assert (try rights.open_direct(s.world.bond(till.user, rafi.user), s.world.doors(rafi.user), srv.live.now_ms())) is .Err(no) && no == why
             assert card_for(mut s, till, rafi)? is .Some(c) && c.profile is .None && c.user.state == state
         }
     }

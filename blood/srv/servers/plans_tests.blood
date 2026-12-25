@@ -1,6 +1,5 @@
 namespace srv.servers
 
-
 priv fn plans_of(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Plan> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let server = s.server
     let .Yes(.Plan(.List(all))) = ask(mut s, who, .Plan(.List { server }))? else { fail .Broken }
@@ -19,11 +18,11 @@ test "SRV-199 an event needs the right to manage channels, a title and a start t
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let now = srv.live.now_ms()
-        let good = model.Plan.Text { title: " Spieleabend ", about: "Bringt Chips mit.", start_ms: now + HOUR }
+        let good = model.Plan.Text { title: " Spieleabend ", about: "Bringt Chips mit.", start_ms: now + model.HOUR_MS }
         assert (try plan(mut s, rafi, "a", good)) == .Err(.Denied(.Lacks(.ManageChannels)))
         for bad in [
             model.Plan.Text { title: " ", ..good.clone() }, model.Plan.Text { start_ms: now, ..good.clone() }, model.Plan.Text { start_ms: now + model.PLAN_AHEAD_MS + 1, ..good.clone() }
-            model.Plan.Text { end_ms: .Some(now + HOUR), ..good.clone() }, model.Plan.Text { end_ms: .Some(now + HOUR + model.PLAN_LONG_MS + 1), ..good.clone() }
+            model.Plan.Text { end_ms: .Some(now + model.HOUR_MS), ..good.clone() }, model.Plan.Text { end_ms: .Some(now + model.HOUR_MS + model.PLAN_LONG_MS + 1), ..good.clone() }
         ] { assert (try plan(mut s, till, "bad", bad)) is .Err(.Bad { .. }) }
         let text = s.text
         assert (try ask(mut s, till, .Plan(.Make { key: "text", room: text, text: good.clone() }))) == .Err(.Bad { field: .Room, why: .Wrong })
@@ -43,9 +42,9 @@ test "SRV-200 SRV-201 members see the events of the next 30 days, say that they 
         let rafi = s.rafi.clone()
         let eva = s.eva.clone()
         let now = srv.live.now_ms()
-        let late = plan(mut s, till, "late", model.Plan.Text { title: "Spät", start_ms: now + 40 * 24 * HOUR })?
-        let soon = plan(mut s, till, "soon", model.Plan.Text { title: "Bald", start_ms: now + 2 * HOUR })?
-        let first = plan(mut s, till, "first", model.Plan.Text { title: "Gleich", start_ms: now + HOUR })?
+        let late = plan(mut s, till, "late", model.Plan.Text { title: "Spät", start_ms: now + 40 * 24 * model.HOUR_MS })?
+        let soon = plan(mut s, till, "soon", model.Plan.Text { title: "Bald", start_ms: now + 2 * model.HOUR_MS })?
+        let first = plan(mut s, till, "first", model.Plan.Text { title: "Gleich", start_ms: now + model.HOUR_MS })?
         assert [p.id for p in plans_of(mut s, rafi)?] == [first, soon]
         assert [p.id for p in plans_of(mut s, till)?] == [first, soon, late]
         // Eva is no member.
@@ -70,7 +69,7 @@ test "SRV-202 SRV-203 whoever may changes or cancels an event, and those who are
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let now = srv.live.now_ms()
-        let text = model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR }
+        let text = model.Plan.Text { title: "Spieleabend", start_ms: now + model.HOUR_MS }
         let id = plan(mut s, till, "a", text)?
         let _ = ask(mut s, rafi, .Plan(.Go { id, on: true }))?
         assert (try ask(mut s, rafi, .Plan(.Change { id, text: text.clone() }))) == .Err(.Denied(.Lacks(.ManageChannels))) && (try ask(mut s, rafi, .Plan(.Cancel { id }))) is .Err(.Denied(_))
@@ -78,7 +77,7 @@ test "SRV-202 SRV-203 whoever may changes or cancels an event, and those who are
         let _ = ask(mut s, till, .Plan(.Change { id, text: model.Plan.Text { about: "Mit Chips", ..text.clone() } }))?
         let heard = s.heard(rafi)?
         assert heard.len() == 1 && heard[0] is .Plan(.Put(p)) && p.text.about == "Mit Chips" && p.going == [till.user, rafi.user]
-        let _ = ask(mut s, till, .Plan(.Change { id, text: model.Plan.Text { start_ms: now + 2 * HOUR, ..text.clone() } }))?
+        let _ = ask(mut s, till, .Plan(.Change { id, text: model.Plan.Text { start_ms: now + 2 * model.HOUR_MS, ..text.clone() } }))?
         let heard = s.heard(rafi)?
         assert heard.len() == 2 && heard[1] is .Plan(.Told { news, .. }) && news == .Moved
         let _ = s.heard(till)?
@@ -102,21 +101,21 @@ test "SRV-205 whoever is going hears once that an event begins, and past ones di
         let till = s.till.clone()
         let rafi = s.rafi.clone()
         let now = srv.live.now_ms()
-        let _ = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", start_ms: now + HOUR })?
+        let _ = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", start_ms: now + model.HOUR_MS })?
         let _ = s.heard(till)?
         let _ = s.heard(rafi)?
-        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR - 1)? }?
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + model.HOUR_MS - 1)? }?
         assert s.heard(till)?.is_empty()
-        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR)? }?
-        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + HOUR + 1000)? }?
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + model.HOUR_MS)? }?
+        s.world.act<()>(.None) { mut w => begin_plans(mut w, now + model.HOUR_MS + 1000)? }?
         let heard = s.heard(till)?
-        assert heard.len() == 1 && heard[0] is .Plan(.Told { news, at_ms, .. }) && news == .Begins && at_ms == now + HOUR
+        assert heard.len() == 1 && heard[0] is .Plan(.Told { news, at_ms, .. }) && news == .Begins && at_ms == now + model.HOUR_MS
         assert s.heard(rafi)?.is_empty()
-        std.sys.Clock.Test.advance(std.time.nanos((3 * HOUR * 1_000_000).to_u64()))
+        srv.live.later(3 * model.HOUR_MS)
         assert plans_of(mut s, till)?.is_empty()
         tick_plans()?
         assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 1
-        std.sys.Clock.Test.advance(std.time.nanos((31 * 24 * HOUR * 1_000_000).to_u64()))
+        srv.live.later(31 * 24 * model.HOUR_MS)
         tick_plans()?
         assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 0 && sql"SELECT count(*) FROM going".scalar<i64>()? == 0
     }
@@ -126,7 +125,7 @@ test "the archive of a person holds their events, those they are going to and th
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
         let till = s.till.clone()
-        let id = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", about: "Bringt Chips mit.", start_ms: srv.live.now_ms() + HOUR })?
+        let id = plan(mut s, till, "a", model.Plan.Text { title: "Spieleabend", about: "Bringt Chips mit.", start_ms: srv.live.now_ms() + model.HOUR_MS })?
         let _ = ask(mut s, till, .Plan(.Go { id, on: true }))?
         let _ = ask(mut s, till, .Server(.Arrange { rail: model.Rail {}.fitted([s.server]) }))?
         let found: Vec<str> = []

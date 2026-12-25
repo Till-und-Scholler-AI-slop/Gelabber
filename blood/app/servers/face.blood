@@ -130,10 +130,10 @@ fn draw_looks(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg
     kit.group(mut b, kit.Group { title: c.t(lang.community.LOOK), saved: c.is_done("server.accent") }) { mut b =>
         b.el(.Row, "server-look") { mut b =>
             draw_face(h.name, h.id, h.picture, 80, mut b)
-            b.el(.Col, "server-look-words") { mut b =>
+            b.el(.Col, "col-4") { mut b =>
                 b.words(.Para, "field-label", c.t(lang.server_look.PICTURE))
                 b.words(.Para, "field-hint", c.t(lang.server_look.PICTURE_HINT))
-                b.el(.Row, "server-look-do") { mut b =>
+                b.el(.Row, "beside-wrap") { mut b =>
                     pick(c, .Face, mut b)
                     if h.picture.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_PICTURE), tone: .Bare, icon: "delete" }, Msg.Face(.Drop(.Face))) }
                 }
@@ -143,7 +143,7 @@ fn draw_looks(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg
         b.words(.Para, "field-label", c.t(lang.server_look.BANNER))
         b.words(.Para, "field-hint", c.t(lang.server_look.BANNER_HINT))
         draw_banner(h.banner, "banner-look", mut b)
-        b.el(.Row, "server-look-do") { mut b =>
+        b.el(.Row, "beside-wrap") { mut b =>
             pick(c, .Banner, mut b)
             if h.banner.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_BANNER), tone: .Bare, icon: "delete" }, Msg.Face(.Drop(.Banner))) }
         }
@@ -172,8 +172,8 @@ fn draw_first(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if s.face.first is .Some((x, at)) {
             b.leaf(view.Node { kind: .Cutter, look: "cutter-frame", href: "/api/files/${x.file.n}?small=1", w: 64, h: 64, flags: view.QUIET, more: [.Window { width: at.width.to_i32(), height: at.height.to_i32(), x: at.x.to_i32(), y: at.y.to_i32(), w: at.w.to_i32() }] })
         } else { kit.face(mut b, kit.Face { name: s.name.clone(), id: 0, size: 64, square: true }) }
-        b.el(.Col, "server-look-words") { mut b =>
-            b.el(.Row, "server-look-do") { mut b =>
+        b.el(.Col, "col-4") { mut b =>
+            b.el(.Row, "beside-wrap") { mut b =>
                 pick(c, .Face, mut b)
                 if s.face.first.is_some() { kit.button(mut b, kit.Button { label: c.t(lang.server_look.DROP_PICTURE), tone: .Bare, icon: "delete" }, Msg.Face(.NoFirst)) }
             }

@@ -58,13 +58,6 @@ pub fn who_sees(members: [Member], r: Room, mut out: Vec<u64>) {
     for i in 0..members.len() { if members[i].sees(r) { out.push(i) } }
 }
 
-/// A category shows with a channel in it that shows. An empty one shows to whom its own list
-/// admits, so that whoever may fill it finds it.
-pub fn Member.sees_category(m: Member, category: Room, channels: [Room]) -> bool {
-    for c in channels { if m.sees(c) { return true } }
-    channels.is_empty() && m.sees(category)
-}
-
 /// Everything that decides what one person may do in one room.
 @derive(Eq, Show)
 pub struct Access {

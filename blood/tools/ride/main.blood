@@ -19,7 +19,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
         (try std.sys.write_text(path, text)).is_ok()
     }
     fn put(path: str) -> host.window.Put {
-        let to = "$folder/${host.system.last_part(path)}"
+        let to = "$folder/${app.base.last_part(path)}"
         if (try std.sys.Fs.copy_file(path, to)) is .Ok(_) { .At { path: to } } else { .Failed }
     }
     fn put_at(path: str, to: str) -> host.window.Put { .No }

@@ -17,7 +17,7 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
         (try std.sys.write_text(path, text)).is_ok()
     }
     fn put(path: str) -> Put {
-        let name = host.system.last_part(path)
+        let name = app.base.last_part(path)
         let asked = try ui.desktop.save_file(ui.desktop.SaveFileOptions { directory: .Some(downloads()), default_name: .Some(name.clone()) })
         match asked {
             .Ok(chosen) => if chosen is .Some(to) { copy_to(path, to) } else { .No }
@@ -27,7 +27,7 @@ layer System.Live(window: u64, system: app.base.System, folder: str, program: st
             }
         }
     }
-    fn put_at(path: str, to: str) -> Put { copy_to(path, if to.is_empty() { free(downloads(), host.system.last_part(path)) } else { to }) }
+    fn put_at(path: str, to: str) -> Put { copy_to(path, if to.is_empty() { free(downloads(), app.base.last_part(path)) } else { to }) }
     fn browse(href: str) -> bool { if system is .Linux { host.outside.open_file(href) } else { (try ui.desktop.open_url(href)).is_ok() } }
     fn show(path: str) -> bool { host.outside.open_file(path) }
     fn reveal(path: str) { let _ = try ui.desktop.reveal_file(path) }

@@ -4,9 +4,6 @@ namespace app.messages
 /// From here on the field says how many characters are left.
 const LEFT_SHOWN: i64 = 200
 
-/// The field for the text and files of a new post. Its page has the button that sends them.
-pub fn draw_text(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) { composer(s, c, room, mut b) }
-
 /// Whether a new post goes as soon as its files are there.
 pub fn is_waiting(s: State, room: model.Id<model.Room>) -> bool { s.drafts.get_view(room) is .Some(d) && d.waits }
 
@@ -15,7 +12,8 @@ pub fn has_nothing(s: State, room: model.Id<model.Room>, needs_file: bool) -> bo
     app.files.pile(s.files, room).is_empty() && (needs_file || !(s.drafts.get_view(room) is .Some(d) && !d.text.is_empty()))
 }
 
-fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+/// The field for the text and files of a message, or of a new post. The page of a post has the button that sends them.
+pub fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let forum = room.kind is .Forum
     let failed: u64 = 0
     for o in s.outgoing { if o.room == room.id && o.failed.is_some() { failed += 1 } }
@@ -159,7 +157,7 @@ fn answer_bar(c: app.base.Core, a: model.Message.Answer, mut b: view.Build<Msg>)
         }
         kit.button(mut b, kit.Button { label: c.t(lang.messages.STOP_REPLY), tone: .Bare, icon: "close", words: false, small: true }, Msg.StopReply)
     }
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
 }
 
 /// The field in place of the message, with its files, each of which can go.
@@ -183,8 +181,8 @@ fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.
                 b.enter(view.Node { kind: .Item, look: if out { "attached-gone" } else { "attached" }, key: f.id.n.to_u64() })
                 kit.icon(mut b, app.files.icon_of(f), 24)
                 b.el(.Col, "grow") { mut b =>
-                    b.words(.Para, "file-name", f.name)
-                    b.words(.Para, "file-size", if out { c.t(lang.messages.GOES) } else { lang.size(c.language, f.size) })
+                    b.words(.Para, "strong-as-is-cut", f.name)
+                    b.words(.Para, "small", if out { c.t(lang.messages.GOES) } else { lang.size(c.language, f.size) })
                 }
                 kit.button(mut b, kit.Button { label: if out { c.t(lang.messages.PUT_BACK) } else { c.t(lang.messages.REMOVE_FILE) }, tone: .Bare, icon: if out { "retry" } else { "close" }, words: false, small: true }, Msg.EditFile(e.id, f.id))
                 b.leave()
@@ -192,7 +190,7 @@ fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.
         }
     }
     if e.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
-    b.el(.Row, "message-again") { mut b =>
+    b.el(.Row, "beside-wrap") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit(e.id))
         let sends = view.SENDS | (if e.busy { view.BUSY } else if !may(c, m).edit { view.DISABLED } else { 0 })
         kit.button_on(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: sends }, [])
@@ -212,6 +210,6 @@ fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<M
     }
     b.enter(view.Node { kind: .Row, look: "composer-held", key: view.mix(room.id.n.to_u64(), 10) | 1 })
     kit.icon(mut b, match d { .TimedOut { .. } | .Waiting { .. } => "clock", .OnlyLooking => "eye", _ => "lock" }, 16)
-    b.words(.Status, "composer-why", text)
+    b.words(.Status, "words-muted", text)
     b.leave()
 }

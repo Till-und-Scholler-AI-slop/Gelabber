@@ -6,7 +6,6 @@ priv fn at_overview(move s: Sample) -> Play {
     Play.start(move s.fake, app.base.Begin { path, ..begin_wide() })
 }
 
-
 test "SRV-199 SRV-202 SRV-203 an event is planned, changed and cancelled on the overview, and the form says what is wrong" {
     let s = sample()
     let p = at_overview(move s)
@@ -43,7 +42,7 @@ test "SRV-199 SRV-202 SRV-203 an event is planned, changed and cancelled on the 
 test "SRV-200 SRV-201 the overview shows who planned what and who is going, and the person joins them" {
     let s = sample()
     let (mira, till, lounge, rafi) = (s.mira, s.till, s.lounge, s.rafi)
-    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", about: "Kapitel 3", start_ms: NOW + HOUR_MS })
+    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", about: "Kapitel 3", start_ms: NOW + model.HOUR_MS })
     let p = at_overview(move s)
     for x in ["Lesekreis", "Kapitel 3", "Heute, 15:20", "Wohnzimmer · von Mira Lang", "1 Person ist dabei"] { assert p.says(x) }
     p.press("Ich bin dabei")
@@ -55,11 +54,11 @@ test "SRV-200 SRV-201 the overview shows who planned what and who is going, and 
     assert p.fake.plans[0].going == [mira, till]
     // While it runs, the way into the channel stands there.
     assert !p.says("Läuft")
-    p.wait(HOUR_MS)
+    p.wait(model.HOUR_MS)
     assert p.says("Läuft")
     p.press("Beitreten")
     assert p.app.s.core.calls.place() == .Some(lounge)
-    p.wait(2 * HOUR_MS)
+    p.wait(2 * model.HOUR_MS)
     p.tell(.Went { path: "/" })
     assert !p.says("Lesekreis")
 }
@@ -74,7 +73,7 @@ fn news(mut p: Play, id: model.Id<model.Plan>, news: model.Plan.News) {
 test "SRV-204 whoever is going is told that an event begins, with the way into its channel, and that it was moved or cancelled" {
     let s = sample()
     let (mira, lounge, plans, sofa) = (s.mira, s.lounge, s.plans, s.sofa)
-    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", start_ms: NOW + HOUR_MS })
+    let id = s.fake.add_plan(mira, lounge, model.Plan.Text { title: "Lesekreis", start_ms: NOW + model.HOUR_MS })
     let p = Play.start(move s.fake, begin_telling())
     p.tell(.Front { front: true })
     for (what, words) in [(model.Plan.News.Moved, "„Lesekreis“ wurde verschoben"), (.Cancelled, "„Lesekreis“ wurde abgesagt")] {

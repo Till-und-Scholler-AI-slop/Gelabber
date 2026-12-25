@@ -63,7 +63,7 @@ pub fn draw(s: State, c: app.base.Core, m: model.Message, mut b: view.Build<Msg>
         if is_picture(f) { continue }
         let menu = view.mix(key_of(f), 0x3e4) | 1
         let around = b.opens(.Context, menu)
-        b.enter(view.Node { kind: .Col, look: "files-one", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
+        b.enter(view.Node { kind: .Col, look: "grow", key: view.mix(key_of(f), 0x3e5) | 1, on: [around] })
         file(s, c, .Some(m.room), f, .Some(menu), mut b)
         file_menu(c, f, m, menu, mut b)
         b.leave()
@@ -95,7 +95,7 @@ fn picture(s: State, c: app.base.Core, m: model.Message, n: u64, w: u32, h: u32,
     }
     let on = b.on(.Press, Msg.Look { message: m.id, at: n })
     let near: Vec<view.On> = if f.moves && f.size <= PLAYS_MOST && c.at_rest() && !c.coarse { [b.on(.Stay, Msg.Point { key: key_of(f), on: "" })] } else { [] }
-    b.enter(view.Node { kind: .Col, look: "files-seat", w, h, key: key_of(f), on: move near })
+    b.enter(view.Node { kind: .Col, look: "plain", w, h, key: key_of(f), on: move near })
     let menu = view.mix(key_of(f), 0x3e4) | 1
     let around = b.opens(.Context, menu)
     b.enter(view.Node { kind: .Button, look: "files-picture", w, h, label: picture_words(c, f), more: ground(f), on: [on, around] })
@@ -137,7 +137,7 @@ fn ground(f: model.File) -> Vec<view.More> { if f.colour is .Some(n) { [.Tint { 
 fn lost(c: app.base.Core, f: model.File, path: str, w: u32, h: u32, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Section, look: "files-lost", key: key_of(f), w, h, label: picture_words(c, f) })
     if h >= 100 { b.words(.Para, "files-lost-text", c.t(lang.files.LOST)) }
-    b.el(.Row, "files-lost-row") { mut b =>
+    b.el(.Row, "beside-4") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.files.RELOAD), icon: "retry", tone: .Bare, words: w >= 320, small: true }, Msg.Reload { path: path.clone() })
         b.enter(view.Node { kind: .Link, look: "icon-button", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 20)
@@ -203,13 +203,13 @@ fn file(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, f: model
 }
 
 /// Somebody wanted to hear or see it, and it did not work.
-fn unplayed(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) { if s.media.failed.contains(f.id) { b.words(.Status, "sound-wrong", c.t(lang.media.NOT_HERE)) } }
+fn unplayed(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) { if s.media.failed.contains(f.id) { b.words(.Status, "small-wide", c.t(lang.media.NOT_HERE)) } }
 
 fn card_words(f: model.File, size: str, mut b: view.Build<Msg>) {
     kit.icon(mut b, icon_of(f), 24)
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "files-name", f.name)
-        b.words(.Para, "files-size", size)
+        b.words(.Para, "strong-as-is-cut", f.name)
+        b.words(.Para, "small-cut", size)
     }
 }
 
@@ -234,14 +234,14 @@ fn card(s: State, c: app.base.Core, m: model.Message, n: u64, mut b: view.Build<
     b.enter(view.Node { kind: .Section, look: "files-page", key, label: "${c.t(lang.files.LINK_CARD)}: ${if x.title.is_empty() { site.clone() } else { x.title.clone() }}" })
     if x.colour is .Some(n) { b.leaf(view.Node { kind: .Col, look: "files-page-colour", w: 32, h: 4, flags: view.QUIET, more: [.Tint { fill: .Some(n) }] }) }
     b.el(.Row, "files-page-row") { mut b =>
-        b.el(.Col, "files-page-text") { mut b =>
-            b.words(.Para, "files-size", if x.author.is_empty() { site.clone() } else { "$site · ${x.author}" })
+        b.el(.Col, "col-2") { mut b =>
+            b.words(.Para, "small-cut", if x.author.is_empty() { site.clone() } else { "$site · ${x.author}" })
             let title = if x.title.is_empty() { x.url.clone() } else { x.title.clone() }
             b.enter(view.Node { kind: .Link, look: "files-page-title", href: x.url.clone(), flags: view.FOREIGN })
             b.run(title)
             b.leave()
-            if !x.text.is_empty() { b.words(.Para, "files-page-words", x.text) }
-            if lang.day_words(c.language, x.day) is .Some(day) { b.words(.Para, "files-size", day) }
+            if !x.text.is_empty() { b.words(.Para, "words-own", x.text) }
+            if lang.day_words(c.language, x.day) is .Some(day) { b.words(.Para, "small-cut", day) }
         }
         if x.pictures.len() == 1 && x.pictures[0].width < 2 * x.pictures[0].height && !is_film(x) { card_picture(c, x, 0, 96, 96, mut b) }
     }

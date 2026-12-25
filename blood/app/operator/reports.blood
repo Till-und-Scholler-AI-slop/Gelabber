@@ -29,19 +29,19 @@ fn draw_reports(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
         nothing("flag", if l.which == 0 { lang.operator.NO_REPORTS } else { lang.operator.NO_CLOSED }, lang.operator.NO_REPORTS_TEXT, c, mut b)
         return
     }
-    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    b.enter(view.Node { kind: .List, look: "col-8", key: 3 })
     for r in rows {
         let (kind, name) = reported(r)
         let title = lang.operator.report_title(c.language, kind, name)
-        b.enter(view.Node { kind: .Item, look: "op-item", key: r.id.n.to_u64() })
+        b.enter(view.Node { kind: .Item, look: "grow", key: r.id.n.to_u64() })
         let on = b.on(.Press, Msg.Entry(r.id.n))
         b.enter(view.Node { kind: .Button, look: "op-entry", label: "$title, ${c.t(lang.reports.reason(r.reason))}", on: [on] })
-        b.el(.Row, "contact-head") { mut b =>
+        b.el(.Row, "wrap-mid") { mut b =>
             b.words(.Para, "contact-title", title)
-            b.words(.Para, "op-who", c.t(lang.reports.reason(r.reason)))
-            b.words(.Para, "contact-when", when(r.at_ms, c))
+            b.words(.Para, "words-own", c.t(lang.reports.reason(r.reason)))
+            b.words(.Para, "small", when(r.at_ms, c))
         }
-        if !r.details.is_empty() { b.words(.Para, "op-short", r.details) }
+        if !r.details.is_empty() { b.words(.Para, "body-cut", r.details) }
         b.leave()
         b.leave()
     }
@@ -58,7 +58,7 @@ fn draw_report(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
     let (kind, name) = reported(r)
     kit.group(mut b, kit.Group { title: lang.operator.report_title(c.language, kind, name), key: 1 }) { mut b =>
         b.el(.Row, "op-row") { mut b => kit.chip(mut b, c.t(if r.done.is_some() { lang.operator.CLOSED } else { lang.contact.OPEN })) }
-        b.el(.List, "contact-about") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.operator.REPORT_WHY), c.t(lang.reports.reason(r.reason)), mut b)
             fact(c.t(lang.operator.REPORTED_BY), "${r.by.name} (@${r.by.username})${if r.by_email.is_empty() { "" } else { " · ${r.by_email}" }}", mut b)
             fact(c.t(lang.operator.REPORTED_AT), when(r.at_ms, c), mut b)
@@ -72,7 +72,7 @@ fn draw_report(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
     }
     if r.done is .Some(d) {
         kit.group(mut b, kit.Group { title: c.t(lang.operator.CLOSED), key: 3 }) { mut b =>
-            b.el(.List, "contact-about") { mut b =>
+            b.el(.List, "col-4") { mut b =>
                 fact(c.t(lang.operator.OUTCOME), c.t(if d.acted { lang.operator.WAS_ACTED } else { lang.operator.DISMISSED }), mut b)
                 fact(c.t(lang.operator.CLOSED_BY), "${if d.by.is_empty() { c.t(lang.operator.ACCOUNT_GONE) } else { d.by.clone() }} · ${when(d.at_ms, c)}", mut b)
                 if !d.note.is_empty() { fact(c.t(lang.operator.NOTE), d.note, mut b) }
@@ -88,14 +88,14 @@ fn draw_report(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>)
 
 fn draw_seen(x: model.Report.Seen, c: app.base.Core, mut b: view.Build<Msg>) {
     match x {
-        .Server { server, members } => b.el(.List, "contact-about") { mut b =>
+        .Server { server, members } => b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.operator.SERVER), server.name, mut b)
             fact(c.t(lang.operator.MEMBERS), lang.number(c.language, members.to_i64()), mut b)
         }
         .Message { message, author, room, server } => {
             b.enter(view.Node { kind: .Article, look: "op-letter", label: author.name.clone() })
             b.words(.Para, "op-title", "${author.name} (@${author.username})")
-            b.words(.Para, "op-under", "${if server.is_empty() { "" } else { "$server · #$room · " }}${when(message.made_ms, c)}")
+            b.words(.Para, "small-cut", "${if server.is_empty() { "" } else { "$server · #$room · " }}${when(message.made_ms, c)}")
             if !message.text.is_empty() { b.words(.Para, "op-text", message.text) }
             for f in message.files {
                 b.enter(view.Node { kind: .Link, look: "quiet-sm", href: "/api/files/${f.id.n}", key: f.id.n.to_u64() })
@@ -105,7 +105,7 @@ fn draw_seen(x: model.Report.Seen, c: app.base.Core, mut b: view.Build<Msg>) {
             }
             b.leave()
         }
-        .Person { user, member } => b.el(.List, "contact-about") { mut b =>
+        .Person { user, member } => b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.accounts.NAME), user.name, mut b)
             fact(c.t(lang.accounts.USERNAME), "@${user.username}", mut b)
             if member is .Some(m) && m.name is .Some(nick) { fact(c.t(lang.operator.SERVER_NAME), nick, mut b) }

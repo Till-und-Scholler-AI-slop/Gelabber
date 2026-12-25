@@ -80,7 +80,6 @@ pub fn Slot.source(s: Slot) -> Option<Source> {
 pub struct Track { pub seat: u16, pub slot: Slot }
 
 priv const SLOTS: [Slot; 6] = [.Voice, .Camera, .CameraSmall, .Live, .LiveSmall, .LiveSound]
-priv const SEAT_MOST: u16 = 2047
 
 pub fn Slot.number(s: Slot) -> u16 {
     match s { .Voice => 0, .Camera => 1, .CameraSmall => 2, .Live => 3, .LiveSmall => 4, .LiveSound => 5 }

@@ -202,7 +202,7 @@ fn way_to(at: host.net.Place, join: model.Call.Join) -> std.sys.SocketAddr needs
     found[0]
 }
 
-fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine, Wardrobe } fails { NoCall } {
+fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.sys.Poller) -> Running needs { Machine } fails { NoCall } {
     let server = way_to(at, join)?
     let any = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0), 0)
     let main = quic.UdpSocket.bind(any) catch { _ => fail NoCall { why: "no UDP port is free" } }
@@ -216,7 +216,7 @@ fn begin(at: host.net.Place, join: model.Call.Join, turn: u64, mut poller: std.s
     Running { turn, client: move client, main: move main, sound: move sound, server, turns: [0, 0] }
 }
 
-fn end(move c: Running) needs { Machine, Wardrobe } {
+fn end(move c: Running) needs { Machine } {
     let Running { client, main, sound, .. } = move c
     client.close()
     main.close()
@@ -224,7 +224,7 @@ fn end(move c: Running) needs { Machine, Wardrobe } {
 }
 
 /// Goes on in the seat that `join` names, over the same sockets.
-fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine, Wardrobe } fails { NoCall } {
+fn Running.renew(mut c: Running, at: host.net.Place, join: model.Call.Join) needs { Machine } fails { NoCall } {
     c.server = way_to(at, join)?
     let address = media.client.Address { local_main: c.main.local_addr(), local_sound: c.sound.local_addr(), server: c.server }
     c.client.renew(join, move address, std.sys.Clock.now()) catch { _ => fail NoCall { why: "the engine does not go on with the ticket of the server" } }
@@ -238,6 +238,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
     c.client.open_sound(voice(setup), std.sys.Clock.now())
     studio.hear(setup.system.hears.app)
     let system = setup.system.clone()
+    let echo = setup.settings.echo
     let refused = media.host.SoundCan {}
     let hush = Hush {}
     defer hush.end(errands)
@@ -296,7 +297,8 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                     tune(mut c.client.engine, setup)
                     system = setup.system.clone()
                     studio.hear(system.hears.app)
-                    if reopen { c.client.open_sound(voice(setup), std.sys.Clock.now()) }
+                    if reopen || setup.settings.echo != echo { c.client.open_sound(voice(setup), std.sys.Clock.now()) }
+                    echo = setup.settings.echo
                 }
                 .Ok(.Do { what, .. }) => simple(mut c.client.engine, what)
                 .Err(.Empty) => break
@@ -367,6 +369,7 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
     let quiet_at: u64 = 0
     let events: Vec<std.sys.PollEvent> = Vec.with_capacity(1)
     let plays = false
+    let echo = true
     let closed = false
     while true {
         bells.orders.quiet()
@@ -407,12 +410,14 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
                             gauge.on = on
                             plays = false
                             tune(mut a.engine, setup)
+                            echo = setup.settings.echo
                             if on { a.open_sound(voice(setup), std.sys.Clock.now()) } else { a.engine.forget_tape() }
                         }
                         .Tune { setup, reopen } => {
                             tune(mut a.engine, setup)
                             studio.hear(setup.system.hears.app)
-                            if gauge.on && reopen { a.open_sound(voice(setup), std.sys.Clock.now()) }
+                            if gauge.on && (reopen || setup.settings.echo != echo) { a.open_sound(voice(setup), std.sys.Clock.now()) }
+                            echo = setup.settings.echo
                         }
                         .Chime { .. } => {
                             if !gauge.on && !plays {
@@ -485,7 +490,7 @@ fn gains(all: Vec<app.base.CallVolume>) -> Vec<(i64, f32)> { [(v.user.n, v.perce
 
 /// The devices the person chose, or those the system prefers while a chosen one is not there.
 pub fn voice(s: app.base.CallSetup) -> media.host.SoundConfig needs { media.host.Devices } {
-    let c = media.host.SoundConfig { bare: s.system.bare, all_echo: s.system.all_echo }
+    let c = media.host.SoundConfig { raw: !s.settings.echo, bare: s.system.bare, all_echo: s.system.all_echo }
     if s.microphone.is_empty() && s.speaker.is_empty() { return c }
     for d in (try media.host.Devices.list()).ok() ?? [] {
         if d.key.is_empty() { continue }
@@ -616,7 +621,7 @@ fn without(w: Option<call.Without>) -> Option<app.base.CallWithout> {
 }
 
 /// Takes the packets of the sockets that `events` names.
-fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine, Wardrobe } fails { opus.Error } {
+fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine } fails { opus.Error } {
     let now = std.sys.Clock.now()
     for e in events {
         if e.token.raw == ORDERS { continue }
@@ -630,7 +635,7 @@ fn Running.read(mut c: Running, events: Vec<std.sys.PollEvent>) needs { Machine,
     }
 }
 
-fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine, Wardrobe } {
+fn Running.write(mut c: Running, round: Round, bells: Bells) needs { Machine } {
     c.send_round(round, bells)
     while c.client.write_udp(std.sys.Clock.now()) is .Some((lane, packets)) {
         for p in packets {

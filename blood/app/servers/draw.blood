@@ -32,15 +32,6 @@ pub fn small_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
     b.leave()
 }
 
-fn menu_key(n: i64) -> u64 { view.mix(n.to_u64(), 21) | 1 }
-
-/// The menu of a server or a channel, opened on its entry in the list.
-fn place_menu(c: app.base.Core, place: model.Notify.Place, name: str, key: u64, mut b: view.Build<Msg>) {
-    b.layer(key, view.Node { kind: .Menu, look: "menu", label: name.clone() }) { mut b =>
-        app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
-    }
-}
-
 /// How the menu of a server, a category or a channel begins: read, mute and what notifies.
 fn notify_rows(c: app.base.Core, place: model.Notify.Place, mut b: view.Build<Msg>) {
     app.notify.rows(mut b, c, place) { a => Msg.Notify(place.clone(), a) }
@@ -62,7 +53,7 @@ fn draw_head(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
         draw_banner(here.banner, "banner-top", mut b)
     }
     b.enter(view.Node { kind: .Button, look: if here.banner.is_some() { "server-head-over" } else { "server-head" }, flags: if b.is_open(MENU) { view.EXPANDED } else { 0 }, label: c.t(lang.servers.SERVER_MENU), hint: here.name.clone(), on: [on] })
-    b.words(.Para, "head-title", here.name)
+    b.words(.Para, "head-cut", here.name)
     kit.icon(mut b, "chevron", 16)
     b.leave()
     if here.banner.is_some() { b.leave() }

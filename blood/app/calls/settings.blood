@@ -29,7 +29,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             talk_key(s, c, mut b)
             kit.slider(mut b, kit.Slider { label: c.t(lang.sound.RELEASE), most: model.VOICE_RELEASE_MOST_MS.to_i32(), step: 50, value: v.release_ms.to_i32(), shown: "${v.release_ms} ms" }, .Set(.Slide { knob: .Release, at: "" }), .Set(.Rest(.Release)))
         } else { gate_of(s, c, mut b) }
-        b.el(.Row, "sound-acts") { mut b =>
+        b.el(.Row, "wrap-8") { mut b =>
             if !v.by_key { level(c, false, mut b) }
             kit.button(mut b, kit.Button { label: c.t(lang.sound.TEST), icon: "mic" }, .Set(.Test { on: true }))
         }
@@ -63,7 +63,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     kit.group(mut b, kit.Group { title: c.t(lang.sound.RESET_TITLE), text: c.t(lang.sound.RESET_TEXT) }) { mut b =>
         let on = b.opens(.Press, RESET_ASK)
-        b.el(.Row, "sound-acts") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.sound.RESET) }, [on]) }
+        b.el(.Row, "wrap-8") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.sound.RESET) }, [on]) }
         kit.ask(mut b, RESET_ASK, kit.Ask { title: c.t(lang.sound.RESET_ASK), text: c.t(lang.sound.RESET_TEXT), yes: c.t(lang.sound.RESET_YES) }, .Set(.Defaults))
     }
 }
@@ -102,7 +102,7 @@ fn device(c: app.base.Core, kind: app.base.CallKind, short: bool, mut b: view.Bu
     for i in 0..all.len() { if all[i].0 == chosen { at = .Some(i) } }
     if short { kit.radios(mut b, kit.Radios { label, of: move of, at }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } } else { kit.select(mut b, kit.Select { label, of: move of, at, key: if speaker { 0xca11_0211 } else { 0xca11_0210 } }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } }
     if !speaker && !c.calls.devices.named {
-        b.el(.Row, "sound-acts") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+        b.el(.Row, "wrap-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
         if c.calls.devices.denied { b.words(.Alert, "field-error", c.t(lang.calls.MIC_DENIED)) }
     }
 }
@@ -200,7 +200,7 @@ fn cues(c: app.base.Core, mut b: view.Build<Msg>) {
         for g in all {
             kit.switch(mut b, kit.Switch { label: c.t(g.title), on: g.on }, .Set(.Turn(g.by)))
             if !g.on { continue }
-            b.el(.Row, "cue-row") { mut b =>
+            b.el(.Row, "wrap-mid") { mut b =>
                 for cue in g.of { kit.button(mut b, kit.Button { label: lang.sound.play(c.language, cue), word: c.t(lang.sound.cue_name(cue)), icon: "play", tone: .Bare, small: true }, .Set(.Hear(cue))) }
             }
         }
@@ -255,7 +255,7 @@ fn draw_test(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         device(c, .Microphone, true, mut b)
         filters(c, false, mut b)
         b.words(.Para, "field-hint", c.t(lang.sound.RECORD_HINT))
-        b.el(.Row, "cue-row") { mut b =>
+        b.el(.Row, "wrap-mid") { mut b =>
             kit.button(mut b, kit.Button { label: if g.records { "${c.t(lang.sound.RECORD_END)} (${g.taped_ms / 1000} s)" } else { c.t(lang.sound.RECORD) }, tone: if g.records { .Danger } else { .Quiet }, icon: "mic", key: 61 }, .Set(.Record { on: !g.records }))
             if g.taped_ms > 0 && !g.records {
                 kit.button(mut b, kit.Button { label: c.t(lang.sound.PLAY_RAW), icon: "play" }, .Set(.Replay { clean: false }))

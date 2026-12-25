@@ -7,8 +7,8 @@ priv const WAITING: i64 = 0
 priv const OPEN: i64 = 1
 priv const DONE: i64 = 2
 
-priv const SENDS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: srv.live.HOUR_MS }
-priv const ANSWERS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.HOUR_MS }
+priv const SENDS: srv.live.Rate = srv.live.Rate { most: 5, per_ms: model.HOUR_MS }
+priv const ANSWERS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: model.HOUR_MS }
 
 priv fn feedback_tables() -> str {
     """

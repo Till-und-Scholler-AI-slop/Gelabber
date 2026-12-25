@@ -11,8 +11,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "feed", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { b: 12 }, scroll: true } }
     kit.Look { name: "feed-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 64, r: 16, b: 8, l: 16 }, gap: 8, align: .Start, ink: .Muted } }
     kit.Look { name: "feed-title", is: kit.Style { w: .Fill, text: .Title, ink: .Text } }
-    kit.Look { name: "feed-tags", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
-    kit.Look { name: "feed-start", is: kit.Style { text: .Title, ink: .Text } }
     kit.Look { name: "feed-text", is: kit.Style { max_w: 640, text: .Body, ink: .Muted } }
     kit.Look { name: "feed-tools", is: kit.Style { row: true, wrap: true, gap: 8, pad: kit.Pad { t: 4 } } }
     kit.Look { name: "message-face", is: kit.Style { radius: .Full } }
@@ -57,26 +55,18 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-late", is: kit.Style { h: .Px(22), pad: kit.Pad { t: 4 }, text: .Small, ink: .Muted, reveal: true } }
     kit.Look { name: "message-body", is: kit.Style { w: .Fill, gap: 4, align: .Start } }
     kit.Look { name: "message-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
-    kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
-    kit.Look { name: "message-again", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
-    kit.Look { name: "file-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
-    kit.Look { name: "file-size", is: kit.Style { text: .Small, ink: .Muted } }
 
     kit.Look { name: "editor", is: kit.Style { w: .Fill, gap: 8, pad: kit.sides(0, 4) } }
     kit.Look { name: "editor-text", is: kit.Style { w: .Fill, min_h: 44, max_h: 320, pad: kit.sides(12, 10), radius: .Md, bg: .Field, line: .Outline, text: .Read, reads: true, ink: .Text } }
     kit.Look { name: "composer-pane", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 4, l: 16 }, gap: 4 } }
     kit.Look { name: "composer-held", is: kit.Style { row: true, w: .Fill, min_h: 48, pad: kit.sides(16, 12), gap: 12, align: .Center, bg: .Field, radius: .Lg, ink: .Muted } }
-    kit.Look { name: "composer-why", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
     kit.Look { name: "composer", is: kit.Style { w: .Fill, bg: .Field, line: .Outline, radius: .Lg } }
     kit.Look { name: "composer-row", is: kit.Style { row: true, w: .Fill, pad: kit.all(4), gap: 4, align: .End } }
     kit.Look { name: "formats", is: kit.Style { row: true, gap: 2, pad: kit.sides(4, 2) } }
     kit.Look { name: "suggestions", is: kit.Style { w: .Px(360), pad: kit.all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
     kit.Look { name: "suggestion", is: OFFER }
     kit.Look { name: "suggestion-here", is: kit.Style { bg: .Selected, ..OFFER } }
-    kit.Look { name: "suggestion-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
-    kit.Look { name: "suggestion-more", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "composer-text", is: kit.Style { w: .Fill, min_h: 36, max_h: 240, pad: kit.sides(4, 7), text: .Read, reads: true, ink: .Text } }
     kit.Look { name: "composer-files", is: kit.Style { row: true, w: .Fill, pad: kit.all(8), gap: 8, wrap: true } }
     kit.Look { name: "attached", is: ATTACHED }
@@ -102,13 +92,10 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "favourite-now", is: kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Md, bg: .Field, text: .Title } }
     kit.Look { name: "sites", is: kit.Style { w: .Fill, radius: .Md, line: .Line } }
     kit.Look { name: "site", is: kit.Style { row: true, w: .Fill, min_h: 44, pad: kit.sides(12, 4), gap: 8, align: .Center } }
-    kit.Look { name: "site-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
     kit.Look { name: "share-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), scroll: true } }
     kit.Look { name: "share-body", is: kit.Style { w: .Fill, max_w: 640, gap: 12 } }
     kit.Look { name: "share-hint", is: kit.Style { max_w: 640, text: .Body, ink: .Muted } }
     kit.Look { name: "share-files", is: kit.Style { w: .Fill, max_w: 640, gap: 4 } }
-    kit.Look { name: "share-file", is: kit.Style { w: .Fill, gap: 2 } }
-    kit.Look { name: "share-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
     kit.Look { name: "share-places", is: kit.Style { w: .Fill, max_w: 640 } }
     kit.Look { name: "share-place", is: kit.Style { row: true, w: .Fill, h: .Px(44), pad: kit.sides(12, 0), gap: 12, align: .Center, radius: .Md, ink: .Text, hover: kit.Paint { bg: .Hover }, pressed: kit.DOWN } }
     kit.Look { name: "targets", is: kit.Style { w: .Fill, max_h: 280, scroll: true } }
@@ -118,7 +105,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "pins-dot", is: kit.Style { w: .Px(8), h: .Px(8), radius: .Full, bg: .Accent, pin: .TopEnd } }
     kit.Look { name: "pins-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(8), gap: 8, scroll: true } }
     kit.Look { name: "pinned", is: kit.Style { w: .Fill, pad: kit.all(12), gap: 4, radius: .Lg, line: .Line } }
-    kit.Look { name: "pinned-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "dialog-quote", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, max_h: 120, scroll: true } }
 ] }
 

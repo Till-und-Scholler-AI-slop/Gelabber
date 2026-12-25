@@ -64,7 +64,7 @@ fn away(mut b: view.Build<Msg>, words: str, href: str) {
 fn about(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let version = "Gelabber ${model.RELEASE} (${platform(c)})"
     kit.group(mut b, kit.Group { title: c.t(lang.about.VERSION) }) { mut b =>
-        b.words(.Para, "about-text", version)
+        b.words(.Para, "body", version)
         b.el(.Row, "about-row") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.about.COPY), icon: "copy", small: true }, Msg.CopyText(version.clone()))
             away(mut b, c.t(lang.about.RELEASE_PAGE), "$RELEASE_PAGE${model.RELEASE}")
@@ -73,12 +73,12 @@ fn about(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.about.NEWS), mark: NEWS }) { mut b =>
         for n in lang.whats_new.NOTES {
             b.words(.Heading, "field-label", n.version)
-            b.words(.Para, "about-text", c.t(n.text))
+            b.words(.Para, "body", c.t(n.text))
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.about.INSTANCE) }) { mut b =>
         let at = if c.desk is .Some(d) { d.address.clone() } else { c.public.clone() }
-        b.words(.Para, "about-text", at)
+        b.words(.Para, "body", at)
         b.el(.Row, "about-row") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.about.ADDRESS), icon: "copy", small: true }, Msg.CopyText(at.clone()))
             if s.pages is .Some(all) {

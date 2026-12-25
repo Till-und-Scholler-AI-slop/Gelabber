@@ -1,6 +1,5 @@
 namespace notice
 
-priv const HOUR: i64 = 3_600_000
 priv fn server() -> model.Id<model.Server> { model.Id<model.Server> { n: 1 } }
 priv fn room_id(n: i64) -> model.Id<model.Room> { model.Id<model.Room> { n } }
 priv fn channel() -> model.Room { model.Room { id: room_id(3), kind: .Text, name: "a", server: .Some(server()), parent: .Some(room_id(2)) } }
@@ -26,10 +25,10 @@ test "a channel follows its category, that its server, that the server's usual l
 
 test "a mute takes the dot and the notice, mentions still count, and it ends by itself" {
     let s = Settings {}
-    s.put(model.Notify.Choice { place: .Room(room_id(2)), muted_ms: .Some(HOUR) })
+    s.put(model.Notify.Choice { place: .Room(room_id(2)), muted_ms: .Some(model.HOUR_MS) })
     let r = s.rule(channel(), 0)
     assert r.badge(unread(5, 2)) == Badge { count: 2 } && r.badge(unread(5, 0)).is_empty() && !r.announces(true)
-    let after = s.rule(channel(), HOUR)
+    let after = s.rule(channel(), model.HOUR_MS)
     assert after.badge(unread(5, 2)) == Badge { count: 2, dot: true, outside: true } && after.announces(false)
 }
 
@@ -43,8 +42,8 @@ test "in a direct conversation every message counts, on a server only mentions; 
     assert r.badge(unread(5, 0)) == Badge { count: 0, dot: true } && r.announces(true) && !r.announces(false)
     s.put(model.Notify.Choice { place: .Room(room_id(3)), level: .Some(.Nothing) })
     assert s.rule(channel(), 0).badge(unread(5, 5)).is_empty() && !s.rule(channel(), 0).announces(true)
-    s.put(model.Notify.Choice { place: .Room(room_id(9)), muted_ms: .Some(model.FOREVER_MS) })
-    assert s.rule(direct(), HOUR).badge(unread(5, 1)) == Badge { count: 1 }
+    s.put(model.Notify.Choice { place: .Room(room_id(9)), muted_ms: .Some(model.FOR_EVER) })
+    assert s.rule(direct(), model.HOUR_MS).badge(unread(5, 1)) == Badge { count: 1 }
 }
 
 test "somebody who ignores @everyone is still called by name and by role" {

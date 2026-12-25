@@ -25,9 +25,9 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let shut = b.on(.Dismiss, Msg.Close)
     b.enter(view.Node { kind: .Popover, look: if c.shape is .Phone { "gifs-phone" } else { "gifs" }, key: 0x61F5, label: c.t(lang.gifs.OPEN), on: [shut] })
     kit.search(mut b, kit.Search { label: c.t(lang.gifs.SEARCH), value: s.text.clone(), flags: view.AUTOFOCUS }, Msg.Type { text: "" })
-    if s.picking.is_some() { b.words(.Status, "gifs-line", c.t(lang.messages.SENDING)) } else if s.wrong is .Some(r) && (r is .Gif(.KeptTooMany) || !s.gifs.is_empty()) { b.words(.Alert, "gifs-wrong", lang.refusal(c.language, r)) }
+    if s.picking.is_some() { b.words(.Status, "small-wide", c.t(lang.messages.SENDING)) } else if s.wrong is .Some(r) && (r is .Gif(.KeptTooMany) || !s.gifs.is_empty()) { b.words(.Alert, "gifs-wrong", lang.refusal(c.language, r)) }
     b.el(.Col, "gifs-body") { mut b => body(s, c, mut b) }
-    b.words(.Para, "gifs-credit", c.t(lang.gifs.CREDIT))
+    b.words(.Para, "small-wide", c.t(lang.gifs.CREDIT))
     b.leave()
 }
 
@@ -40,13 +40,13 @@ fn body(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             if s.kept.len() > FIRST { kit.button(mut b, kit.Button { label: if s.all { c.t(lang.gifs.FEWER) } else { lang.gifs.all(c.language, s.kept.len()) }, small: true }, Msg.All) }
         }
         b.words(.Heading, "gifs-head", c.t(lang.gifs.TOPIC))
-        b.el(.Row, "gifs-topics") { mut b => for t in lang.gifs.TOPICS { kit.button(mut b, kit.Button { label: c.t(t), small: true }, Msg.Topic { text: c.t(t) }) } }
+        b.el(.Row, "wrap-8") { mut b => for t in lang.gifs.TOPICS { kit.button(mut b, kit.Button { label: c.t(t), small: true }, Msg.Topic { text: c.t(t) }) } }
         b.words(.Heading, "gifs-head", c.t(lang.gifs.TRENDING))
     }
     if s.gifs.is_empty() {
         if s.wrong is .Some(r) {
             kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Retry)
         } else if s.loading { kit.skeleton(mut b, 4, false) } else { kit.message(mut b, "search", c.t(lang.gifs.NONE), c.t(lang.gifs.NONE_TEXT)) }
         return
     }
@@ -64,7 +64,7 @@ fn grid(s: State, c: app.base.Core, all: Vec<model.Gif>, mut b: view.Build<Msg>)
         place.push(at)
     }
     b.el(.Row, "gifs-grid") { mut b =>
-        for col in 0u64..2 { b.el(.Col, "gifs-column") { mut b => for i in 0..all.len() { if place[i] == col { tile(s, c, all[i], mut b) } } } }
+        for col in 0u64..2 { b.el(.Col, "col-8") { mut b => for i in 0..all.len() { if place[i] == col { tile(s, c, all[i], mut b) } } } }
     }
 }
 
@@ -73,7 +73,7 @@ fn height(c: app.base.Core, g: model.Gif) -> i64 { std.num.clamp(column(c) * std
 fn tile(s: State, c: app.base.Core, g: model.Gif, mut b: view.Build<Msg>) {
     let (w, h) = (column(c).to_u32(), height(c, g).to_u32())
     let title = if g.title.is_empty() { "GIF" } else { g.title.clone() }
-    b.enter(view.Node { kind: .Col, look: "gifs-seat", key: view.key_of(g.slug), w, h })
+    b.enter(view.Node { kind: .Col, look: "plain", key: view.key_of(g.slug), w, h })
     let on = b.on(.Press, Msg.Pick { slug: g.slug.clone() })
     b.enter(view.Node { kind: .Button, look: "gifs-tile", w, h, label: title.clone(), on: [on] })
     b.leaf(view.Node { kind: .Image, look: "gifs-image", href: if c.at_rest() && !g.still.is_empty() { g.still.clone() } else { g.path.clone() }, w, h, flags: view.QUIET })

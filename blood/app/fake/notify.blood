@@ -42,7 +42,7 @@ pub fn Fake.set_choice(mut f: Fake, choice: model.Notify.Choice) {
     f.tell(.Notify(.Chosen(choice.clone())))
 }
 
-fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -> model.Reply fails { model.Refusal } {
+fn Fake.notify(mut f: Fake, me: model.Id<model.User>, c: model.Notify.Command) -> model.Reply {
     match c {
         .Follow(_) | .Unfollow { .. } => .Done
         .Seen { room, upto } => {

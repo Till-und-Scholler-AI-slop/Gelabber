@@ -71,7 +71,7 @@ test "OPS-011 OPS-012 an operator disables an account with a reason and an end, 
     p.press("In 7 Tagen")
     p.press("Auch in der App mitteilen")
     p.press("Konto sperren")
-    assert p.fake.asked.any({ c => c is .Operator(.Disable { id, bar, tell }) && id == o.lena && bar.why == "Spam" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
+    assert p.fake.asked.any({ c => c is .Operator(.Disable { id, bar, tell }) && id == o.lena && bar.why == "Spam" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * model.DAY_MS) && tell })
     assert p.says("Spam · Bis ") && !p.has("Begründung")
     p.press("Konto entsperren")
     assert p.has("Konto sperren") && !p.says("Spam · Bis ")
@@ -198,7 +198,7 @@ test "OPS-025 an operator takes a server out of the directory with a reason and 
     p.press("In 7 Tagen")
     p.press("Auch in der App mitteilen")
     p.press("Aus dem Verzeichnis nehmen")
-    assert p.fake.asked.any({ c => c is .Operator(.Delist { server, bar, tell }) && server == o.chess && bar.why == "Werbung" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * DAY) && tell })
+    assert p.fake.asked.any({ c => c is .Operator(.Delist { server, bar, tell }) && server == o.chess && bar.why == "Werbung" && bar.until_ms == .Some(p.app.s.core.now_ms + 7 * model.DAY_MS) && tell })
     assert p.says("Aus dem Verzeichnis genommen: Werbung · Bis ") && p.says("Nicht im Verzeichnis") && p.fake.reported[0].done is .Some(d) && d.acted
     p.press("Im Verzeichnis erlauben")
     assert !p.says("Aus dem Verzeichnis genommen") && p.says("Sichtbar") && p.has("Aus dem Verzeichnis nehmen")

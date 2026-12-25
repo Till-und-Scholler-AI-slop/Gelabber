@@ -1,15 +1,13 @@
 /// The dialog that asks for a time: some that people often want, or any other.
 namespace app.later
 
-const HOUR_MS: i64 = 3_600_000
-
 /// The offered times with their names. The dialog adds "Anderer Zeitpunkt".
 fn offers(c: app.base.Core, of: Purpose) -> Vec<(lang.Text, i64)> {
     let today = c.moment(c.now_ms)
     let tomorrow = nine(c, today.day_number + 1)
     match of {
-        .Remind(_) => [(lang.later.IN_30, c.now_ms + HOUR_MS / 2), (lang.later.IN_HOUR, c.now_ms + HOUR_MS), (lang.later.IN_3, c.now_ms + 3 * HOUR_MS), (lang.later.TOMORROW, tomorrow)]
-        .Send(_) => [(lang.later.IN_HOUR, c.now_ms + HOUR_MS), (lang.later.TOMORROW, tomorrow), (lang.later.MONDAY, nine(c, today.day_number + 7 - today.weekday))]
+        .Remind(_) => [(lang.later.IN_30, c.now_ms + model.HOUR_MS / 2), (lang.later.IN_HOUR, c.now_ms + model.HOUR_MS), (lang.later.IN_3, c.now_ms + 3 * model.HOUR_MS), (lang.later.TOMORROW, tomorrow)]
+        .Send(_) => [(lang.later.IN_HOUR, c.now_ms + model.HOUR_MS), (lang.later.TOMORROW, tomorrow), (lang.later.MONDAY, nine(c, today.day_number + 7 - today.weekday))]
         // What was planned once has a time already, which stands in the fields.
         .Move(_) => []
     }
@@ -19,7 +17,7 @@ fn offers(c: app.base.Core, of: Purpose) -> Vec<(lang.Text, i64)> {
 fn nine(c: app.base.Core, day: i64) -> i64 { c.zone().time_of(day, 540) }
 
 fn open_when(c: app.base.Core, move of: Purpose, old: Option<i64>) -> When {
-    let at = c.moment(old ?? (c.now_ms / HOUR_MS + 2) * HOUR_MS)
+    let at = c.moment(old ?? (c.now_ms / model.HOUR_MS + 2) * model.HOUR_MS)
     let pick = if old is .Some(_) { offers(c, of).len() } else { 0 }
     When { of: move of, pick, date: at.day_field(c.language, c.desk.is_some()), clock: at.clock_field() }
 }
@@ -58,7 +56,7 @@ fn when_dialog(c: app.base.Core, w: When, mut b: view.Build<Msg>) {
             .None => .None
         }
         if w.pick >= of.len() {
-            b.el(.Row, "when-fields") { mut b =>
+            b.el(.Row, "row-top-12") { mut b =>
                 kit.field(mut b, kit.Field { label: c.t(lang.later.DATE), value: w.date.clone(), kind: "date", key: 2 }, Msg.Date { text: "" })
                 kit.field(mut b, kit.Field { label: c.t(lang.later.CLOCK), value: w.clock.clone(), kind: "time", key: 3 }, Msg.Clock { text: "" })
             }

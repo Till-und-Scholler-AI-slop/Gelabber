@@ -131,13 +131,13 @@ pub fn draw_overview(s: State, calls: app.calls.State, c: app.base.Core, mut b: 
     let .Some(h) = server_here(c) else { return }
     b.el(.Col, "overview") { mut b =>
         draw_banner(h.banner, if c.shape is .Phone { "banner-page-small" } else { "banner-page" }, mut b)
-        b.el(.Col, "overview-head") { mut b =>
-            b.words(.Para, "overview-greeting", lang.overview.greeting(c.language, c.moment(c.now_ms).hour, c.person(c.me)))
-            b.el(.Row, "overview-line") { mut b =>
+        b.el(.Col, "col-4") { mut b =>
+            b.words(.Para, "words-muted", lang.overview.greeting(c.language, c.moment(c.now_ms).hour, c.person(c.me)))
+            b.el(.Row, "row-8") { mut b =>
                 if h.picture.is_some() { draw_face(h.name, h.id, h.picture, 40, mut b) }
                 b.words(.Heading, "overview-name", h.name)
             }
-            if !h.about.is_empty() { b.words(.Para, "join-text", h.about) }
+            if !h.about.is_empty() { b.words(.Para, "body", h.about) }
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, c.members_of(h.id).len()))
             b.el(.Row, "overview-ways") { mut b =>
                 if !h.rules.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.community.RULES), icon: "check", small: true }, Msg.New(.Rules)) }
@@ -163,7 +163,7 @@ fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     if h.welcome.is_empty() { return }
     let shut = is_folded(c, h)
     let fold = b.on(.Press, Msg.Home(.Fold))
-    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.WELCOME) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.overview.WELCOME) })
     b.enter(view.Node { kind: .Button, look: "overview-fold", flags: if shut { view.SHUT } else { view.EXPANDED }, label: c.t(lang.overview.WELCOME), on: [fold] })
     kit.icon(mut b, if shut { "next" } else { "chevron" }, 16)
     b.words(.Para, "overview-title", c.t(lang.overview.WELCOME))
@@ -172,7 +172,7 @@ fn draw_welcome(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
         let long = h.welcome.len() > WELCOME_SHORT
         let text = if long && !s.home.whole { "${h.welcome[0..h.welcome.floor_char_boundary(WELCOME_SHORT)].trim()} …" } else { h.welcome.clone() }
         app.text.draw(mut b, c, text, app.text.Reading { key: view.mix(h.id.n.to_u64(), 71), big: false })
-        if long { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(if s.home.whole { lang.overview.LESS } else { lang.overview.MORE }), small: true }, Msg.Home(.Whole)) } }
+        if long { b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(if s.home.whole { lang.overview.LESS } else { lang.overview.MORE }), small: true }, Msg.Home(.Whole)) } }
     }
     b.leave()
 }
@@ -198,17 +198,17 @@ fn draw_steps_list(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     if h.owner != c.me || h.id.made_ms() + STEPS_MS < c.now_ms || c.kept(own(c, "steps", h.id)).is_some() { return }
     let all = steps(c, h)
     if all.all({ x => x.done }) { return }
-    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.FIRST_STEPS) })
-    b.el(.Row, "overview-line") { mut b =>
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.overview.FIRST_STEPS) })
+    b.el(.Row, "row-8") { mut b =>
         b.words(.Heading, "overview-title", c.t(lang.overview.FIRST_STEPS))
         kit.button(mut b, kit.Button { label: c.t(lang.overview.HIDE), tone: .Bare, small: true }, Msg.Home(.HideSteps))
     }
-    b.enter(view.Node { kind: .List, look: "server-cards", label: c.t(lang.overview.FIRST_STEPS) })
+    b.enter(view.Node { kind: .List, look: "col-8", label: c.t(lang.overview.FIRST_STEPS) })
     for x in all {
         b.enter(view.Node { kind: .Item, look: "overview-step" })
         kit.icon(mut b, if x.done { "check" } else { x.icon.clone() }, 20)
-        b.words(.Para, if x.done { "overview-done" } else { "grow" }, c.t(x.label))
-        if x.done { b.words(.Para, "overview-note", c.t(lang.overview.DONE)) } else { kit.button(mut b, kit.Button { label: c.t(x.label), icon: "next", words: false, tone: .Bare, small: true }, x.go.clone()) }
+        b.words(.Para, if x.done { "words-muted" } else { "grow" }, c.t(x.label))
+        if x.done { b.words(.Para, "small", c.t(lang.overview.DONE)) } else { kit.button(mut b, kit.Button { label: c.t(x.label), icon: "next", words: false, tone: .Bare, small: true }, x.go.clone()) }
         b.leave()
     }
     b.leave()
@@ -229,7 +229,7 @@ fn talking(c: app.base.Core, server: model.Id<model.Server>) -> Vec<model.Room> 
 
 fn draw_voices(c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     if !c.rooms.any({ r => r.server == .Some(h.id) && r.kind is .Voice && c.shows(r) }) { return }
-    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.VOICES) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.overview.VOICES) })
     b.words(.Heading, "overview-title", c.t(lang.overview.VOICES))
     let rooms = talking(c, h.id)
     if rooms.is_empty() { b.words(.Para, "field-hint", c.t(lang.overview.NOBODY)) }
@@ -243,7 +243,7 @@ fn draw_voice(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     let first = people.filter({ p => p.state.live })
     for p in people { if !p.state.live { first.push(p.clone()) } }
     b.enter(view.Node { kind: .Article, look: "missed", key: view.mix(r.id.n.to_u64(), 96) | 1, label: "${c.room_name(r)}, ${lang.calls.people(c.language, people.len())}" })
-    b.el(.Row, "overview-line") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         kit.icon(mut b, app.base.room_icon(r), 16)
         b.words(.Heading, "found-name", c.room_name(r))
         b.leaf(view.Node { kind: .Col, look: "grow", flags: view.QUIET })
@@ -257,7 +257,7 @@ fn draw_voice(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "overview-people", label: c.t(lang.calls.PEOPLE) })
     for p in first.slice(0, std.num.min(TALKING_MOST, first.len())) {
         let name = c.person(p.user)
-        b.enter(view.Node { kind: .Item, look: "overview-person", key: p.user.n.to_u64(), label: if p.state.live { "$name, Live" } else { name.clone() } })
+        b.enter(view.Node { kind: .Item, look: "beside-8", key: p.user.n.to_u64(), label: if p.state.live { "$name, Live" } else { name.clone() } })
         kit.face(mut b, c.face(p.user, 24))
         b.words(.Para, "missed-who", name)
         if p.state.live { b.words(.Para, "sitter-live", "Live") }
@@ -269,7 +269,7 @@ fn draw_voice(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
 }
 
 fn draw_missed(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.MISSED) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.overview.MISSED) })
     b.words(.Heading, "overview-title", c.t(lang.overview.MISSED))
     let rooms = missed(c, h.id)
     if rooms.is_empty() { b.words(.Status, "field-hint", c.t(lang.overview.CAUGHT_UP)) }
@@ -282,7 +282,7 @@ fn draw_missed_room(s: State, c: app.base.Core, r: model.Room, most: u64, mut b:
     let name = c.room_name(r)
     let badge = c.badge(r)
     b.enter(view.Node { kind: .Article, look: "missed", key: r.id.n.to_u64(), label: named(c, name, badge) })
-    b.el(.Row, "overview-line") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         kit.icon(mut b, app.base.room_icon(r), 16)
         b.words(.Heading, "found-name", name)
         if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
@@ -327,9 +327,9 @@ fn draw_files(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg
     let files = new_files(s, c, h)
     if files.is_empty() { return }
     let several = files.any({ x => x.room != files[0].room })
-    b.enter(view.Node { kind: .Section, look: "overview-part", label: c.t(lang.overview.FILES) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.overview.FILES) })
     b.words(.Heading, "overview-title", c.t(lang.overview.FILES))
-    b.enter(view.Node { kind: .List, look: "overview-files", label: c.t(lang.overview.FILES) })
+    b.enter(view.Node { kind: .List, look: "wrap-8", label: c.t(lang.overview.FILES) })
     for x in files { draw_file(c, x, several, mut b) }
     b.leave()
     b.leave()
@@ -346,11 +346,11 @@ fn draw_file(c: app.base.Core, x: model.File.Placed, several: bool, mut b: view.
     if app.files.is_picture(f) && !covered {
         b.leaf(view.Node { kind: .Image, look: "overview-thumb", href: app.files.address(f, 0), w: 48, h: 48, flags: view.QUIET })
     } else { b.el(.Row, "overview-thumb-none") { mut b => kit.icon(mut b, if covered { "eye-off" } else { app.files.icon_of(f) }, 20) } }
-    b.el(.Col, "overview-file-words") { mut b =>
+    b.el(.Col, "col-2") { mut b =>
         b.words(.Para, "found-name", name)
         let day = c.moment(x.of.made_ms).day_name(c.language, c.moment(c.now_ms))
         let place = if several && c.room_at(x.room) is .Some(r) { " · #${c.room_name(r)}" } else { "" }
-        b.words(.Para, "overview-file-by", "$who · $day$place")
+        b.words(.Para, "small-cut", "$who · $day$place")
     }
     b.leave()
     b.leave()
@@ -375,10 +375,10 @@ fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     }
     let who = c.writer(m.author, m.hook)
     let text = c.line_of(m).replace("\n", " ")
-    b.el(.Row, "missed-line") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         kit.face(mut b, kit.Face { name: who.clone(), ..c.face(m.author, 24) })
         if m.line is .None { b.words(.Para, "missed-who", who) }
-        b.words(.Para, "missed-text", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
+        b.words(.Para, "body-cut", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
     }
 }
 

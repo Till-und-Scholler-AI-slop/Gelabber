@@ -2,12 +2,9 @@ namespace app.media
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "sound", is: kit.Style { row: true, w: .Fill, max_w: 420, pad: kit.all(8), gap: 12, align: .Center, radius: .Lg, bg: .Panel, line: .Line } }
-    kit.Look { name: "sound-middle", is: kit.Style { w: .Fill, gap: 4 } }
     kit.Look { name: "sound-name", is: kit.Style { w: .Fill, text: .Label, cut: true } }
     kit.Look { name: "sound-wave", is: kit.Style { w: .Fill, h: .Px(32) } }
     kit.Look { name: "sound-track", is: kit.Style { w: .Fill, h: .Px(20) } }
-    kit.Look { name: "sound-time", is: kit.Style { text: .Small, ink: .Muted } }
-    kit.Look { name: "sound-wrong", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "film", is: kit.Style { max_w: 420, gap: 4 } }
     kit.Look { name: "film-picture", is: kit.Style { radius: .Lg, bg: .Media } }
     kit.Look { name: "film-still", is: kit.Style { radius: .Lg } }
@@ -15,11 +12,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "film-start", is: kit.Style { row: true, align: .Center, justify: .Center, w: .Px(56), h: .Px(56), radius: .Full, bg: .Scrim } }
     kit.Look { name: "film-volume", is: kit.Style { w: .Px(72), h: .Px(20) } }
     kit.Look { name: "film-whole", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia } }
-    kit.Look { name: "film-all", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "film-strip", is: kit.Style { row: true, w: .Fill, max_w: 720, gap: 8, pad: kit.sides(12, 8), align: .Center, pin: .Bottom, inset: kit.all(16), rests: true, bg: .Raised, ink: .Text, radius: .Lg, shadow: 2 } }
     kit.Look { name: "film-strip-phone", is: kit.Style { w: .Fill, gap: 4, pad: kit.sides(12, 8), pin: .Bottom, inset: kit.all(16), rests: true, bg: .Raised, ink: .Text, radius: .Lg, shadow: 2 } }
-    kit.Look { name: "film-row", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "film-name", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "recorder", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 8, align: .Center } }
     kit.Look { name: "sound-hint", is: kit.Style { w: .Fill, pad: kit.sides(12, 4), text: .Small, ink: .Muted } }
     kit.Look { name: "recorder-bars", is: kit.Style { row: true, h: .Px(32), gap: 2, align: .Center } }

@@ -145,7 +145,7 @@ pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.el(.List, "sites") { mut b =>
                 for host in sites {
                     b.enter(view.Node { kind: .Item, look: "site", key: view.key_of(host) })
-                    b.words(.Para, "site-name", host)
+                    b.words(.Para, "body-cut", host)
                     kit.button(mut b, kit.Button { label: lang.chat.forget(c.language, host), tone: .Bare, icon: "close", words: false, small: true }, Msg.Pick(.Forget(host.clone())))
                     b.leave()
                 }

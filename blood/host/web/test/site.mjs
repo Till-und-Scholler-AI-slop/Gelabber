@@ -97,6 +97,17 @@ async function share(page) {
   }))
 }
 
+/** The app at `at`, signed in as rafi. Answers what `serve` does. */
+export async function enter(page, at = '/') {
+  const cut = await serve(page)
+  await page.goto(ORIGIN + at)
+  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
+  await control(page, 'Passwort').fill('correct horse')
+  await page.keyboard.press('Enter')
+  page.problems = []
+  return cut
+}
+
 /** Opens a scene of `app/play/scenes.blood` and does its steps with the real mouse and keyboard. */
 export async function scene(page, name, coarse = false) {
   if (name === 'share') await share(page)
