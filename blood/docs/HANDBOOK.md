@@ -39,13 +39,17 @@ One workspace. One package per topic, one owner per package. A package has its f
 ```
 blood/  workspace.blood   package.lock   blood-lint.json   tools/   docs/
   model  rights  mark  lang   what server and clients know alike
+  notice  cards               what a message means to somebody, what is behind a link
   store  edge  jobs           the server's base: database, sockets, slow work
+  upload  push  outside       bytes of uploads, sealed pushes, the way out into the internet
   srv/NAME                    one subject on the server
   view  kit                   the vocabulary of screens and the building blocks of the look
   app/NAME                    one subject in the client; app/base is shared
-  sfu  call  dsp  veil  opus  calls
+  sfu  call  dsp  veil  opus  the server's and the client's side of a call, sound, backgrounds, the codec
+  media/NAME                  between a call and its machine: packets, sockets, devices, the browser
   sim                         server, clients and calls in one test
-  host/NAME                   programs: gelabber (server), web, desk. Only here `main` opens anything
+  host/NAME                   the programs `gelabber` (server), `web` and `window`, and what they are made of.
+                              Only here `main` opens anything
   third/NAME                  copies of Blood packages with our patches
 ```
 
@@ -325,11 +329,11 @@ w.tell(.Room(room), .Message(.New { ... }))                                    /
   `first_seen(access)` is the id at which a room begins for somebody without the right to read the history: every query of old messages asks it.
 - **`World`** holds what everybody needs without a query (people, servers with roles and members, rooms). Change it through `put_…`, `change_member` and `drop_…`
   only, which write the table too. **Tell nobody of it:** after the command `srv/live/sync.blood` compares what each client knows with what it may see now, and sends
-  `Joined`, `Left`, `Room`, `RoomGone`, `Board`, `Arrived`, `Member`, `Departed`, `Holds`. `w.laws` goes up when rights may have changed. What only you need, read from your table.
+  `Joined`, `Left`, `Room`, `RoomGone`, `Board`, `Arrived`, `Member`, `Gone`, `Holds`. `w.laws` goes up when rights may have changed. What only you need, read from your table.
 - **The log of a server:** `w.audit(who, server, .RoomAdded, srv.live.Entry { name, changes, .. })?` in the same command as the change. All actions
   and their texts exist (`model/audit.blood`, `lang/audit.blood`). A long text goes in as `.Long`, never in full.
 - **Every way into a server** (link, directory, request, bot) asks `srv.live.check_entry` first: bans, the pause, blocked names and the approval. Then
-  `srv.live.put_came` notes how the person came. New conversations ask `w.pauses_talks(server)`. `w.note_active(server, user)` counts as doing something there;
+  `srv.live.put_came` notes how the person came. Whether strangers may write to each other is in `w.bond(a, b).shared`. `w.note_active(server, user)` counts as doing something there;
   messages do it already, a seat in a call has to.
 - **Reports to the operator** are closed with `srv.reports.close`, which tells whoever reported.
 - **Slow work** (`jobs.Job`): answer `.Later(job)`. Then the same command runs again from its first line with `w.job_done()`
@@ -347,8 +351,8 @@ w.tell(.Room(room), .Message(.New { ... }))                                    /
   `PUBLIC/api/auth/oidc/google/callback`. The file `secret` in the data folder is the key of the second factors. No backup holds it; keep a copy elsewhere.
 - **Migrations:** append a step to `tables().steps`. Never change one that is on the branch.
 - **SQL:** `UPDATE` and `DELETE` by primary key only; `store.ids` finds the rows first. Otherwise they read the whole table.
-- **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `ask` and `s.heard(who)` in
-  `srv/servers/servers_tests.blood` run a command and give what a person's client hears. Add your rows and commands to
+- **Tests:** `srv.live.Stage` has a server with an owner, a member and a stranger. `s.heard(who)` gives what a person's
+  client hears, `s.log()` the log of the server, and `srv.live.later(ms)` lets time go by. Add your rows and commands to
   `srv/app/scan_tests.blood`. A whole journey over a bad network goes into `edge/edge_tests.blood`.
 
 ## 9. How to add a screen to the client
@@ -444,6 +448,8 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   `export GELABBER_QUICK=1; tools/web.sh demo && tools/build.sh tools.shot.main && tools/shot.sh /tmp/pictures my-scene`. Quick builds are not
   optimised: 34 s instead of 112 s for `tools.shot`. Use them for pictures and for one test file in a browser, never for all of `tools/web-test.sh` (it needs over 20 GB then), for what people get or for a measurement.
 - **Real browsers and programs:** `tools/web-test.sh` for a change in `host/web/site/dom.js`, `tools/live.sh` for both clients at the real server.
+  `tools/smoke.sh` uses the server alone, with curl, through a restart and a restored backup; `node tools/smoke-mail.mjs PROGRAM` goes the
+  ways that need mail; `tools/calls-load.sh` measures a full call; the scripts in `tools/linux` press keys in the window on a Linux screen.
 - **Pictures of a call** are nodes of kind `.Stream` whose `href` is `Shot.name()`, such as `12 Live`; the seat 0 is our own. In the page
   `pictures.js` fills them. In the window the thread of the call hangs the newest frame of each on `host.call.Wall`, `Client.hang` takes it
   into a slot of the window, and `Client.measure` tells the thread which pictures have a box and how large. Our own camera and Live are

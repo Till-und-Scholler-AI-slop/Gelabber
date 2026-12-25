@@ -11,7 +11,7 @@ Each decision names the prototype that carries it. The reports are in `prototype
 ```
  browser                                desktop (macOS, Linux, Windows)
  ┌───────────────────────────┐          ┌───────────────────────────┐
- │ site/*.js  DOM, media     │          │ desk       pkg/ui, media  │   thin hosts
+ │ host/web   DOM, media     │          │ host/window pkg/ui, media │   thin hosts
  ├───────────────────────────┤          ├───────────────────────────┤
  │ app        state, update, views, texts, protocol client         │   one Blood code base
  │ call       jitter buffer, bandwidth, mixer, noise filter        │
@@ -21,7 +21,7 @@ Each decision names the prototype that carries it. The reports are in `prototype
  │ gelabber   one process                                           │
  │   edge     sockets, HTTP, WebSocket, files                       │
  │   srv.*    one package per subject: accounts, messages, …        │
- │   sfu      forwards voice, cameras and Go Live                   │
+ │   sfu      forwards voice, cameras and Go Live, in its own thread│
  │   store    SQLite file through pkg/bsqlite, uploads as files     │
  └──────────────────────────────────────────────────────────────────┘
 ```
@@ -74,7 +74,7 @@ the same result and acts once, also after a restart: keys are rows, kept for a w
 
 ### Ids
 
-64 bits, growing with time, made by the server. Each kind has its own type (`UserId`, `ChannelId`),
+64 bits, growing with time, made by the server. Each kind has its own type (`Id<User>`, `Id<Room>`),
 so they cannot be mixed up. In the bot API they are strings.
 
 ## Server
@@ -133,18 +133,18 @@ how it is laid out. The same view function draws in the browser and on the deskt
   text, find in page, phone keyboards, autofill and screen readers work because they are the
   browser's own. `pkg/ui`'s own web output was tried and rejected: no text selection, no touch
   scrolling.
-- On the **desktop** `desk` maps the nodes to `pkg/ui`, with rich text, selection, lists of any
-  length and video. We carry a copy of `pkg/ui` with three small patches.
+- On the **desktop** `host.desk` maps the nodes to `pkg/ui`, with rich text, selection, lists of any
+  length and video. We carry a copy of `pkg/ui` with [changes of our own](../third/README.md).
 
 `app` is state, one `update` function and views:
 
 ```blood
-pub fn update(mut s: State, move m: Msg, mut fx: Effects)
-pub fn draw(s: State, mut b: view.Build<Msg>)
+pub fn update(mut s: State, move m: Msg, mut c: app.base.Core)
+pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>)
 ```
 
 It performs nothing itself. Sending a command, copying text or showing a notification is a value in
-`Effects`, which the host carries out. A test compares the values.
+`Core.fx`, which the host carries out. A test compares the values.
 
 Each subject has a package `app.<subject>` with its own `State`, `Msg`, `update` and views. `app.base`
 holds what they share: the connection, and the cache of people, servers, channels and messages.
@@ -194,15 +194,8 @@ out. The prototype plays 23 seconds of a call on a bad network in 1.3 seconds an
 under its seed.
 
 `call` is the same Blood code in the browser and on the desktop: jitter buffer, lip sync, loss
-handling, mixing, levels, the input gate and noise filters. A host only moves samples and pictures:
-
-```blood
-pub service Devices {
-    fn list() -> Vec<Device>
-    fn open(what: Capture) -> Opened
-    fn close(move o: Opened)
-}
-```
+handling, mixing, levels, the input gate and noise filters. A host only moves samples and pictures, on the
+desktop behind the service `media.host.Devices`. Tests give it a pretend one.
 
 **Sound devices are handled with care.** All calls into the system's sound run on one device thread
 with a deadline, so a hanging sound service costs the call and not the app (prototype
