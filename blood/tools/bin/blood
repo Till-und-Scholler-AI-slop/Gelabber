@@ -46,6 +46,7 @@ def room():
             time.sleep(2)
         os.utime(last)
 
+if sys.argv[1:2] == ["--available"]: print(int(available()) if sys.platform == "darwin" else 99); sys.exit()
 args, program = sys.argv[1:], real()
 heavy = verb(args) in HEAVY and not {"-h", "--help", "--list"} & set(args)
 if heavy and os.environ.get("GELABBER_LANDING"): room()
