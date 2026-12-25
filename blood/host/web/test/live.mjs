@@ -283,15 +283,19 @@ await step('VOX-208 VOX-209 VOX-210 VOX-213 a call in a conversation: ring, answ
   for (const page of [till, rafi]) { await page.getByRole('button', { name: /^Sofa/ }).first().click(); await press(page, 'neue-fotos') }
 })
 await step('VOX-166 a call whose program does not load says so', async () => {
-  await till.route('**/calls/calls.js', r => r.abort())
-  // It was loaded soon after the start.
-  await till.reload()
-  await press(till, 'Küche')
-  await press(till, 'Beitreten')
-  await till.getByText('Der Teil für Anrufe ließ sich nicht laden', { exact: false }).waitFor()
-  await picture(till, 'call-not-loaded')
-  await till.unroute('**/calls/calls.js')
-  problems.splice(0, problems.length, ...problems.filter(p => !/ERR_FAILED/.test(p)))
+  // Each of its parts, as after an update that took the old ones away.
+  for (const part of ['calls.js', 'calls.wasm', 'worker.js']) {
+    const gone = `**/calls/${part}`
+    await till.route(gone, r => part === 'calls.wasm' ? r.fulfill({ status: 404, body: '' }) : r.abort())
+    // It was loaded soon after the start.
+    await till.reload()
+    await press(till, 'Küche')
+    await press(till, 'Beitreten')
+    await till.getByText('Der Teil für Anrufe ließ sich nicht laden', { exact: false }).waitFor()
+    if (part === 'calls.js') await picture(till, 'call-not-loaded')
+    await till.unroute(gone)
+  }
+  problems.splice(0, problems.length, ...problems.filter(p => !/ERR_FAILED|404/.test(p)))
   await press(till, 'Neu laden')
   await press(till, 'Beitreten')
   await till.waitForFunction(() => globalThis.gelabberCall)
@@ -472,6 +476,60 @@ await step('SRV-206 MSG-097 an emoji of the server: add it and write it', async 
   await theirs.waitFor()
   await rafi.waitForFunction(() => [...document.querySelectorAll('[role=feed] img')].some(i => i.alt === ':Welle:' && i.complete && i.naturalWidth > 0))
   await picture(rafi, 'own-emoji-written')
+})
+await step('VOX-039 VOX-083 VOX-125 with real capture: the filter loads, and a background, no background and another Live source go on at the other side', async () => {
+  // Numbers instead of devices switch the filter off and never change their source. Chromium brings a camera and a
+  // microphone of its own that open nothing of this computer.
+  const other = await launch('chromium', ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
+  const context = await other.newContext({ viewport: { width: 1280, height: 800 }, locale: 'de-DE', colorScheme: 'dark', storageState: await till.context().storageState(), permissions: ['microphone', 'camera'], serviceWorkers: 'block' })
+  const real = await context.newPage(), came = []
+  real.setDefaultTimeout(8000)
+  real.on('pageerror', e => problems.push(`real: ${e}`))
+  real.on('response', r => { if (r.url().endsWith('.weights')) came.push(`${r.status()} ${r.url().split('/').at(-1)}`) })
+  // A screen that is a page of its own: red the first time, blue the second, and never still.
+  await real.addInitScript(() => {
+    let k = 0
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const film = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }), pen = film.getContext('2d'), paint = k++ ? '#2828c8' : '#c82828'
+      setInterval(() => { pen.fillStyle = paint; pen.fillRect(0, 0, 1280, 720); pen.fillStyle = '#fff'; pen.fillRect(performance.now() / 5 % 1200, 300, 80, 80) }, 60)
+      return film.captureStream(15)
+    }
+  })
+  /** Until the middle colour of what Rafi sees fits. A picture that stands still never gets there. */
+  const shows = (source, fits) => rafi.waitForFunction(([source, fits]) => {
+    const from = document.querySelector(`[data-stream$=${source}] canvas`)
+    if (!from?.width) return false
+    const pen = new OffscreenCanvas(1, 1).getContext('2d')
+    pen.imageSmoothingQuality = 'high'
+    pen.drawImage(from, 0, 0, 1, 1)
+    const [r, g, b] = pen.getImageData(0, 0, 1, 1).data
+    return { red: r > g + 60 && r > b + 60, blue: b > r + 60 && b > g + 60, green: g > r + 30 && g > b + 30, sea: b > g }[fits]
+  }, [source, fits])
+  await real.goto(url)
+  await real.getByRole('button', { name: /^Sofa/ }).first().click()
+  await press(real, 'Küche')
+  await press(real, 'Beitreten')
+  await press(rafi, 'Küche')
+  await press(rafi, 'Join')
+  await press(real, 'Kamera einschalten')
+  await real.getByRole('dialog').getByRole('button', { name: 'Kamera einschalten' }).click()
+  await shows('Camera', 'green')
+  await press(real, 'Live gehen')
+  await press(rafi, 'Watch: Live of Till')
+  await shows('Live', 'red')
+  await press(real, 'Dein Live: 1 schaut zu')
+  await press(real, 'Etwas anderes zeigen')
+  await shows('Live', 'blue')
+  await real.evaluate(() => { history.pushState(null, '', '/settings/video'); dispatchEvent(new PopStateEvent('popstate')) })
+  await real.getByRole('radio', { name: 'Meer', exact: true }).first().click()
+  await shows('Camera', 'sea')
+  await real.getByRole('radio', { name: 'Aus', exact: true }).first().click()
+  await shows('Camera', 'green')
+  assert.deepEqual([...new Set(came)].sort(), ['200 person.weights', '200 standard.weights'])
+  await picture(rafi, 'real-capture')
+  await other.close()
+  await press(rafi, 'Leave')
+  await press(rafi, 'neue-fotos')
 })
 await step('sign out', async () => {
   await press(till, 'Dein Konto')

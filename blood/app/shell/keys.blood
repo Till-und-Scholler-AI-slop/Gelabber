@@ -6,7 +6,8 @@ fn own_shortcuts(s: State) -> Vec<app.base.Short<Msg>> {
     let other = app.base.Short<Msg> { key: c.combo("s", true), what: c.t(lang.desktop.SETUP_OTHER), msg: .Desktop(.Setup(.Ask)) }
     if !(c.session is .In) { return if c.desk is .Some(_) { [move other] } else { [] } }
     let out = frame_shortcuts(c, s.finder.is_some())
-    if c.room is .Some(room) && c.is_voice(room) && !c.place.is_settings() {
+    // Under a picture that covers the page the chat is not to be seen, and Escape means the picture.
+    if c.room is .Some(room) && c.is_voice(room) && !c.place.is_settings() && app.calls.cover_of(s.calls, c).is_none() {
         out.push(app.base.Short<Msg> { key: app.base.Key { key: "c" }, what: c.t(lang.shell.CHAT_FLIP), msg: .Side(.Chat) })
         if c.side == .Some(.Chat) && app.messages.is_blank(s.messages, room) { out.push(app.base.Short<Msg> { key: app.base.Key { key: "Escape" }, what: c.t(lang.shell.TO_STAGE), msg: .ToStage }) }
     }

@@ -57,6 +57,14 @@ test "VOX-130 the cinema shows one picture over the page and the bar of the call
     assert p.has("allgemein")
 }
 
+test "VOX-130 Escape leaves the cinema first, also with the chat open beside the call" {
+    let p = watching(begin_wide())
+    p.press("Chat öffnen")
+    assert p.key(plain("k")) && with_look(p.app.screen.root, "cover").len() == 1
+    assert p.key(plain("Escape")) && with_look(p.app.screen.root, "cover").is_empty() && p.has("Chat schließen")
+    assert p.key(plain("Escape")) && p.has("Chat schließen")
+}
+
 test "VOX-130 the cinema needs a picture and room, and ends with either" {
     let empty = joined(sample(), begin_wide())
     assert !empty.key(plain("k"))

@@ -13,7 +13,12 @@ import { Engine } from "./engine.js";
 import { Sound } from "./sound.js";
 
 let module;
-const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url)).then((r) => r.arrayBuffer()).then(WebAssembly.compile).catch((e) => { module = null; throw e; }));
+const LOADS_WITHIN = 60_000;
+// Whoever has no program for calls reads something else than somebody whose line broke.
+const missing = (e) => Object.assign(e, { how: "Missing" });
+const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url), { signal: AbortSignal.timeout(LOADS_WITHIN) })
+  .then((r) => { if (!r.ok) throw new Error(`calls.wasm: ${r.status}`); return r.arrayBuffer(); })
+  .then(WebAssembly.compile).catch((e) => { module = null; throw missing(e instanceof DOMException ? new Error(e.message) : e); }));
 /** Loads what a call needs before there is one. */
 export const prepare = async () => void (await compiled());
 const RETRY_SOUND = 2000;
@@ -32,6 +37,7 @@ export class Call {
     c.onEvent = onEvent;
     c.sound = null;
     c.shared = {};
+    c.runs = false;
     c.settings = null;
     c.voice = {};
     c.background = "Off";
@@ -39,8 +45,14 @@ export class Call {
     c.waiting = [];
     c.closed = new Promise((r) => (c.finished = r));
     c.worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-    c.worker.onmessage = ({ data: [name, fields] }) => c.heard(name, fields);
-    c.worker.onerror = (e) => onEvent("Trouble", { what: "worker", why: e.message });
+    c.worker.onmessage = ({ data: [name, fields] }) => { c.runs = true; c.heard(name, fields); };
+    c.worker.onerror = (e) => {
+      if (c.runs) return onEvent("Trouble", { what: "worker", why: e.message });
+      // It never began, so nothing else would ever say that this call does not come.
+      onEvent("Trouble", { what: "worker", how: "Missing", why: e.message ?? "worker.js did not load" });
+      onEvent("Ended", { why: "Lost" });
+      c.end();
+    };
     c.send("Start", { module: wasm, join, host, ws, detour, synthetic });
     c.unload = () => c.send("Close");
     addEventListener("pagehide", c.unload);

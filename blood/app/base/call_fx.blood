@@ -47,6 +47,7 @@ pub struct CallVolume { user: model.Id<model.User>, percent: u32 = 100, off: boo
 pub fn CallSetup.sent(s: CallSetup) -> CallSetup {
     let out = s.clone()
     for v in mut out.voices { if v.off { v.percent = 0 } }
+    for v in mut out.lives { if v.off { v.percent = 0 } }
     if s.lives_off { out.settings.lives = 0 }
     out.system.hears = s.system.live()
     out.system.hears_now = .None
@@ -236,6 +237,8 @@ pub struct CallDevices {
     list: Vec<CallDevice> = []
     /// The browser tells no names before it was allowed the microphone.
     named: bool = true
+    /// It was asked, and it or the person said no.
+    denied: bool = false
     /// Somebody else, the browser or the phone, decides where the sound comes out.
     speakers: bool = true
     can: CallCan = CallCan {}

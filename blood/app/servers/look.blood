@@ -59,7 +59,7 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "room-item", is: kit.Style { w: .Fill } }
     kit.Look { name: "room", is: ROOM }
     kit.Look { name: "room-here", is: kit.Style { bg: .Selected, ink: .Text, strong: true, hover: kit.Paint {}, ..ROOM } }
-    kit.Look { name: "room-more", is: kit.Style { row: true, h: .Fill, pad: kit.sides(2, 2), align: .Center, pin: .TopEnd, reveal: true } }
+    kit.Look { name: "room-more", is: kit.Style { row: true, h: .Px(32), dense: true, pad: kit.sides(2, 2), align: .Center, pin: .TopEnd, reveal: true } }
     kit.Look { name: "rooms-none", is: kit.Style { w: .Fill, pad: kit.sides(8, 16), text: .Body, ink: .Muted } }
     kit.Look { name: "rules", is: kit.Style { w: .Fill, max_h: 400, gap: 8, scroll: true } }
     kit.Look { name: "page-scroll", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }

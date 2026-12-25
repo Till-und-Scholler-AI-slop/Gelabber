@@ -105,7 +105,7 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
     let name = c.person(user)
     let title = title_of(c, x)
     let look = if small { "shot-small" } else if c.shape is .Phone && x.source is .Live && x.seat != 0 && plays(c, x) { "shot-phone" } else { "shot-box" }
-    b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone(), on: if x.seat == 0 || !plays(c, x) { [] } else { [b.opens(.Context, more_key(x))] } })
+    b.enter(view.Node { kind: .Item, look: if loud(c, x) { "$look-loud" } else { look.clone() }, key: shot_key(x), label: title.clone(), href: if x.seat == 0 { "" } else { voice_mark(c, user, x.source is .Live) }, on: if x.seat == 0 || !plays(c, x) { [] } else { [b.opens(.Context, more_key(x))] } })
     if plays(c, x) {
         let twice = b.on(.Twice, Msg.Scene(.See(.Whole(.Some(x)))))
         let on: Vec<view.On> = if small { [] } else { [twice] }
@@ -127,13 +127,13 @@ fn shot(s: State, c: app.base.Core, x: app.base.Shot, small: bool, mut b: view.B
         kit.live(mut b)
         if !small { viewer_count(c, x, mut b) }
         if x.seat == 0 && !small && c.calls.here is .Some(h) && h.flows is .Some(_) { b.words(.Para, "shot-fact", sent(c)) }
-        if !small { zoom_label(s, c, x, mut b) }
+        if small { stutter_sign(s, c, x, mut b) } else { zoom_label(s, c, x, mut b) }
     } }
     if (x.source is .Camera || x.seat != 0) && c.calls.pictures.look.numbers && !small && !(c.shape is .Phone) && reading(c, x) is .Some(r) {
         b.el(.Row, "shot-numbers") { mut b => b.words(.Para, "shot-fact", r.words(c, true)) }
     }
     if x == (app.base.Shot { seat: 0, source: .Live }) && !small { own_live(c, mut b) }
-    stutter(s, c, x, mut b)
+    if !small { stutter(s, c, x, mut b) }
     shot_tools(s, c, x, title, small, mut b)
     b.leave()
 }
@@ -227,7 +227,7 @@ fn late_words(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Ms
 
 /// Somebody without a picture, beside the pictures.
 fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Item, look: "stage-item", key: key_of(p), label: described(c, p) })
+    b.enter(view.Node { kind: .Item, look: "stage-item", key: key_of(p), label: described(c, p), href: voice_mark(c, p.user, false) })
     enter_person(c, p, ON_STAGE, if p.speaks { "stage-card-loud" } else { "stage-card" }, mut b)
     let name = c.person(p.user)
     kit.face(mut b, c.face(p.user, 40))

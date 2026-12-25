@@ -53,11 +53,11 @@ test "VOX-142 on a phone the chat takes the place of the call, and Escape in its
 
 test "APP-009 a link to a voice channel's chat, and one to a message in it, open the channel with its chat" {
     for phone in [false, true] {
-        for by_message in [false, true] {
+        for link in ["?side=chat", "#chat", ""] {
             let s = sample()
             let page = "/s/${s.sofa.n}/c/${s.lounge.n}"
             let id = s.fake.write_to(s.mira, s.lounge, "Bis gleich", .None)
-            let path = if by_message { "$page?m=${id.n}" } else { "$page?side=chat" }
+            let path = if link.is_empty() { "$page?m=${id.n}" } else { "$page$link" }
             let p = Play.start(move s.fake, app.base.Begin { path, ..(if phone { a_phone() } else { begin_wide() }) })
             assert p.says("Bis gleich") && p.address() == "$page?side=chat"
         }

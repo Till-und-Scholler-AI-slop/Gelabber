@@ -178,3 +178,20 @@ fn hotkeys(p: Play) -> Vec<str> {
     }
     out
 }
+
+test "VOX-031 without a key for push-to-talk the call and the settings say that nobody hears you, and a key is assigned right there" {
+    let (p, s) = with_mira(begin_wide())
+    assert !p.says(lang.callkeys.KEYLESS.de)
+    p.press("Mikrofon einstellen")
+    p.press("Push-to-Talk")
+    assert p.says(lang.callkeys.KEYLESS.de) && p.has("Taste belegen")
+    p.press("Alle Audioeinstellungen")
+    assert p.says(lang.callkeys.KEYLESS.de)
+    assign(mut p, "Push-to-Talk", app.base.Key { key: "F8", code: "F8" })
+    assert !p.says(lang.callkeys.KEYLESS.de) && p.says("F8") && hotkeys_told(p).contains("F8")
+    // A finger has a button for it.
+    let (touch, _) = with_mira(app.base.Begin { width: 390, coarse: true, ..begin_wide() })
+    touch.press("Alle Audioeinstellungen")
+    touch.press("Push-to-Talk")
+    assert !touch.says(lang.callkeys.KEYLESS.de)
+}

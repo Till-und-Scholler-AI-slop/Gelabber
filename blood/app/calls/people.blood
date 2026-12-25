@@ -16,6 +16,16 @@ fn pane_of(p: app.base.Present, place: u64) -> u64 { view.mix(p.user.n.to_u64(),
 fn hushed(c: app.base.Core, user: model.Id<model.User>) -> bool { volume(c.calls.setup.voices, user).off }
 
 /// What a screen reader says about somebody in the call.
+/// Tells the host whose tile this is: from its place on the page it takes the side from which their voice comes.
+/// `live` is the picture of a Live, which counts only for somebody who has no other tile.
+fn voice_mark(c: app.base.Core, user: model.Id<model.User>, live: bool) -> str {
+    let out = if live { "live" } else { "voice" }
+    let .Some(h) = c.calls.here else { return "" }
+    if user == c.me { return "" }
+    for p in h.people { if p.user == user { out.push(" ${p.seat}") } }
+    out
+}
+
 fn described(c: app.base.Core, p: app.base.Present) -> str {
     let out = c.person(p.user)
     if p.speaks { out.push(", ${c.t(lang.calls.SPEAKS)}") }
@@ -55,7 +65,7 @@ fn face(c: app.base.Core, p: app.base.Present, size: u32, on: kit.On, mut b: vie
 fn tiles(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, free: u64, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "call-tiles", key: 21, label: c.t(lang.calls.PEOPLE) })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: if p.speaks { "call-box-loud" } else { "call-box" }, key: key_of(p), label: described(c, p) })
+        b.enter(view.Node { kind: .Item, look: if p.speaks { "call-box-loud" } else { "call-box" }, key: key_of(p), label: described(c, p), href: voice_mark(c, p.user, false) })
         enter_person(c, p, ON_STAGE, "call-tile-${kit.tint(p.user.n)}", mut b)
         let name = c.person(p.user)
         kit.face(mut b, c.face(p.user, 80))
@@ -223,7 +233,9 @@ fn person(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, m
     watch_button(c, room, p, mut b)
     loudness(c, p.user, p.state.live, "", mut b)
     if p.state.camera { kit.switch(mut b, kit.Switch { label: c.t(lang.pictures.HIDE_CAMERA), on: c.hides(p.user) }, .Scene(.Hide { user: p.user, hide: !c.hides(p.user) })) }
-    kit.button(mut b, kit.Button { label: c.t(lang.shell.PROFILE), icon: "person", small: true, wide: true }, .Scene(.Profile(p.user)))
+    let go = b.on(.Press, Msg.Scene(.Profile(p.user)))
+    let shut = b.shuts(.Press)
+    kit.button_on(mut b, kit.Button { label: c.t(lang.shell.PROFILE), icon: "person", small: true, wide: true }, [go, shut])
     moderate(c, room, p.user, place, mut b)
 }
 
@@ -231,17 +243,25 @@ fn person(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, m
 fn loudness(c: app.base.Core, user: model.Id<model.User>, live: bool, name: str, mut b: view.Build<Msg>) {
     let v = volume(c.calls.setup.voices, user)
     let l = volume(c.calls.setup.lives, user)
-    kit.slider(mut b, kit.Slider { label: if name.is_empty() { c.t(lang.calls.VOLUME) } else { name.clone() }, most: 200, step: 5, value: place_of(v.percent), shown: "${v.percent} %", key: view.mix(user.n.to_u64(), 31) | 1 }, .Set(.Slide { knob: .Person(user), at: "" }), .Set(.Rest(.Person(user))))
+    if live {
+        live_loudness(c, user, mut b)
+        live_hush(c, user, mut b)
+    }
+    kit.slider(mut b, kit.Slider { label: if live { c.t(lang.calls.VOICE_VOLUME) } else if name.is_empty() { c.t(lang.calls.VOLUME) } else { name.clone() }, most: 200, step: 5, value: place_of(v.percent), shown: "${v.percent} %", key: view.mix(user.n.to_u64(), 31) | 1 }, .Set(.Slide { knob: .Person(user), at: "" }), .Set(.Rest(.Person(user))))
     if !name.is_empty() { return }
-    if live { live_loudness(c, user, mut b) }
     kit.switch(mut b, kit.Switch { label: c.t(lang.calls.HUSH), on: v.off }, .Set(.Hush(user)))
-    if v.off || v.percent != 100 || l.percent != 100 { kit.button(mut b, kit.Button { label: c.t(lang.calls.PLAIN), small: true }, .Set(.Plain(user))) }
+    if v.off || l.off || v.percent != 100 || l.percent != 100 { kit.button(mut b, kit.Button { label: c.t(lang.calls.PLAIN), small: true }, .Set(.Plain(user))) }
 }
 
 /// How loud somebody's Live is.
 fn live_loudness(c: app.base.Core, user: model.Id<model.User>, mut b: view.Build<Msg>) {
     let l = volume(c.calls.setup.lives, user)
     kit.slider(mut b, kit.Slider { label: c.t(lang.calls.LIVE_VOLUME), most: LIVE_MOST.to_i32(), step: 5, value: l.percent.to_i32(), shown: "${l.percent} %", key: view.mix(user.n.to_u64(), 33) | 1 }, .Set(.Slide { knob: .Live(user), at: "" }), .Set(.Rest(.Live(user))))
+}
+
+/// Silences somebody's Live for us alone; the voice stays.
+fn live_hush(c: app.base.Core, user: model.Id<model.User>, mut b: view.Build<Msg>) {
+    kit.switch(mut b, kit.Switch { label: c.t(lang.calls.HUSH_LIVE), on: volume(c.calls.setup.lives, user).off }, .Set(.HushLive(user)))
 }
 
 fn may_do(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, what: rights.PersonAction) -> bool {

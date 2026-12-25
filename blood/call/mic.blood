@@ -6,8 +6,9 @@ namespace call
 priv const MARKS: u64 = 3
 /// A clear voice. More is for channels that ask for it: on a narrow line four voices share it.
 const VOICE_BITS: i32 = 40_000
-/// Music as it is, and the sound of a Live.
-priv const ORIGINAL_BITS: i32 = 510_000
+/// Music as it is, and the sound of a Live. A browser throws a larger packet away without a word, so
+/// `packet_most` holds the peaks down.
+priv const ORIGINAL_BITS: i32 = 384_000
 const LIVE_BITS: i32 = 256_000
 const LIVE_ECONOMY_BITS: i32 = 128_000
 
@@ -84,6 +85,12 @@ fn Sender.set_bits(mut s: Sender, bits: i32) needs { opus.Native } fails { opus.
     s.bits = bits
 }
 
+/// How large a packet may be, so that it fits into a datagram, with the one before it when `twice`.
+priv fn packet_most(twice: bool) -> u64 {
+    let all = media.wire.DATAGRAM_MOST - media.wire.HEADER_LEN
+    if twice { (all - 2) / 2 } else { all }
+}
+
 /// Takes 10 ms and answers the object that is due, at most one every 20 ms.
 fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track, loud: bool, repeat: bool, now_us: i64)
     -> Option<std.bytes.Bytes> needs { opus.Native } fails { opus.Error } {
@@ -98,9 +105,11 @@ fn Sender.take(mut s: Sender, pcm: [f32], audible: bool, track: media.wire.Track
     if s.filled < s.pcm.len() { return .None }
     s.filled = 0
     let head = media.wire.Header { kind: .Sound, track, seq: s.seq, time_us: s.stamp.to_u64() }
+    let room = packet_most(repeat)
     // Opus says with a packet of two bytes that it goes quiet.
-    let size = if s.audible { s.encoder.encode(s.pcm, mut s.packet)? } else { 0 }
-    let old: Vec<u8> = if repeat { std.mem.take(mut s.before) } else { [] }
+    let size = if s.audible { s.encoder.encode(s.pcm, mut s.packet[0..room])? } else { 0 }
+    // The first one after the loss began may still be too large to go twice.
+    let old: Vec<u8> = if repeat && s.before.len() <= room { std.mem.take(mut s.before) } else { [] }
     s.before.clear()
     if size > 2 {
         s.marks = MARKS
@@ -234,10 +243,12 @@ fn Mic.take(mut m: Mic, pcm: [f32], open: bool, track: media.wire.Track, repeat:
     let may = open && (!m.by_key() || m.held || now_us < m.open_until)
     let raw = loudness(dsp.rms(pcm))
     if music {
-        m.level = dsp.rms(pcm)
-        m.gauge = Gauge { raw, clean: raw, before_gate: raw, open: true }
+        let both = pcm.to_vec()
+        m.evener.process(mut both, false, false, m.settings.microphone.to_f32() / 100.0)
+        m.level = dsp.rms(both)
+        m.gauge = Gauge { raw, clean: loudness(m.level), before_gate: raw, open: true }
         m.loud = m.speaking.now(if may { m.level } else { 0.0 })
-        return m.sender.take(pcm, may, track, m.loud, repeat, now_us)?
+        return m.sender.take(both, may, track, m.loud, repeat, now_us)?
     }
     if pcm.len() == dsp.BLOCK {
         for i in 0..dsp.BLOCK { m.mono[i] = pcm[i] }

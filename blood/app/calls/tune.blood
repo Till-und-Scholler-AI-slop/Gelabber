@@ -69,6 +69,8 @@ pub enum Change {
     ForgetTape
     /// Mutes somebody for us alone, or gives them back.
     Hush(model.Id<model.User>)
+    /// The same for the sound of their Live.
+    HushLive(model.Id<model.User>)
     /// Everything about somebody as it was before.
     Plain(model.Id<model.User>)
     Defaults
@@ -153,6 +155,12 @@ fn on_change(mut s: State, m: Change, mut c: app.base.Core) {
         .Hush(user) => {
             let v = volume(c.calls.setup.voices, user)
             put(mut c.calls.setup.voices, app.base.CallVolume { off: !v.off, ..v })
+            store(mut c)
+            push(false, mut c)
+        }
+        .HushLive(user) => {
+            let v = volume(c.calls.setup.lives, user)
+            put(mut c.calls.setup.lives, app.base.CallVolume { off: !v.off, ..v })
             store(mut c)
             push(false, mut c)
         }

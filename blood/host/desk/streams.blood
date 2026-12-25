@@ -42,6 +42,39 @@ fn Desk.gather_boxes(d: Desk, n: view.Node, mut out: Vec<(str, f32)>) {
     for k in n.kids { d.gather_boxes(k, mut out) }
 }
 
+/// How far to the side a voice can come from, in hundredths.
+priv const ASIDE: f32 = 60.0
+
+/// From where the voices of a call come: the seats of everybody with a tile on the page, and how far its middle lies
+/// from that of the page, in hundredths of the way to the ear. Their Live counts only where they have no other tile.
+/// Empty without a stage.
+pub fn Desk.voices(d: Desk, root: view.Node) -> Vec<(u16, i32)> {
+    let marks: Vec<(str, f32)> = []
+    let page = (0.0f32, 0.0f32)
+    d.gather_voices(root, 0.0, mut page, mut marks)
+    let out: Vec<(u16, i32)> = []
+    if page.1 <= 0.0 { return out }
+    for live in [false, true] {
+        for (mark, middle) in marks {
+            if mark.starts_with("live") != live { continue }
+            let x = std.num.clamp<f32>((middle - page.0) / page.1 * 2.0 - 1.0, -1.0, 1.0) * ASIDE
+            for part in mark.split(" ") {
+                let seat = std.num.parse_u64(part) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
+                if seat <= std.u16.MAX.to_u64() && !out.any({ v => v.0 == seat.to_u16() }) { out.push((seat.to_u16(), std.f32.round(x).to_i32())) }
+            }
+        }
+    }
+    out
+}
+
+fn Desk.gather_voices(d: Desk, n: view.Node, left: f32, mut page: (f32, f32), mut out: Vec<(str, f32)>) {
+    let at = if n.id.to_u64() < d.flow.at.len() { d.flow.at[n.id.to_u64()] } else { ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let x = left + at.x
+    if n.kind is .Main { page = (x, at.w) }
+    if n.kind is .Item && !n.href.is_empty() { out.push((n.href.clone(), x + at.w / 2.0)) }
+    for k in n.kids { d.gather_voices(k, x, mut page, mut out) }
+}
+
 /// The whole picture, as large as its box allows, or the part of it that the client enlarged.
 fn Desk.stream(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
     let mask = v.style(ui.Style { bg: .Some(d.ink(s.bg)), radius: d.radius(s, r), clip_children: true, transition: .Snap })

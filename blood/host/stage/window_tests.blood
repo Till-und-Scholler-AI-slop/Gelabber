@@ -635,6 +635,19 @@ test "a list of posts keeps its place when the guidelines open above it, and sho
     assert t.post_at("Was wir mitnehmen") >= 0.0 && t.post_at("Brauchen wir") > t.post_at("Was wir mitnehmen") && t.post_at("Brauchen wir") < t.post_at("Hat jemand")
 }
 
+test "VOX-065 each voice comes from the side of the page where its person has a tile" {
+    let t = win("call", 1280.0, 800.0)
+    let people = t.s.play.app.s.core.calls.here.clone()
+    let .Some(h) = people else { assert false }
+    let all = t.s.desk.voices(t.s.play.app.screen.root)
+    // Everybody but ourselves, on both sides of the middle, and nobody at the very ear.
+    assert all.len() == h.people.count({ p => p.user != t.s.play.app.s.core.me }) && all.len() > 1
+    assert all.any({ v => v.1 < -10 }) && all.any({ v => v.1 > 10 }) && all.all({ v => v.1.abs() <= 60 })
+    // Another page has no stage, so there is nothing to say.
+    let away = win("talk", 1280.0, 800.0)
+    assert away.s.desk.voices(away.s.play.app.screen.root).is_empty()
+}
+
 test "text of messages can be marked with the pointer, over several messages, and copied" {
     let t = win("talk", 1280.0, 800.0)
     let list = t.find("group", "Nachrichten") ?? ui.Rect.zero()

@@ -15,6 +15,8 @@ priv const ASKED_LEAST: u64 = 4
 priv const STOPS: i64 = 200 * MS
 /// Pictures that take this much longer than the fastest ones come in jerks.
 priv const JERKS: i64 = 500 * MS
+/// Whoever looks at a picture that stands still hears the reason this soon.
+priv const STANDS: i64 = 2_000 * MS
 /// Thousandths.
 priv const LOST_FROM: u64 = 20
 
@@ -35,12 +37,17 @@ fn Limits.now(l: Limits) -> Option<model.Call.Limit> { if l.device.counts { .Som
 
 /// Of a Live that is watched here.
 @derive(Copy)
-struct Ails { sign: Sign = Sign {}, stopped_at: Option<i64> = .None, lost_at: Option<i64> = .None }
+struct Ails { sign: Sign = Sign {}, stopped_at: Option<i64> = .None, lost_at: Option<i64> = .None, held_since: Option<i64> = .None, held_at: Option<i64> = .None }
+
+/// The picture stands still because the server keeps it back. The tries in between do not count as an end.
+fn Ails.stands(a: Ails, now_us: i64) -> bool { a.held_since is .Some(t) && now_us - t >= STANDS }
 
 priv fn recent(at: Option<i64>, now_us: i64) -> bool { at is .Some(t) && now_us - t < BURST }
 
 fn Tile.suffers(mut t: Tile, lost: bool, now_us: i64) {
     if lost { t.ails.lost_at = .Some(now_us) }
+    if t.held { t.ails.held_at = .Some(now_us) }
+    t.ails.held_since = if recent(t.ails.held_at, now_us) { .Some(t.ails.held_since ?? now_us) } else { .None }
     let waits = (t.small.stuck_at is .Some(a) && now_us > a + STOPS) || (t.large.stuck_at is .Some(z) && now_us > z + STOPS) || (t.lacks is .Some(l) && now_us > l.since + STOPS)
     if waits || (t.fastest != std.i64.MAX && t.slowest > t.fastest + JERKS) { t.ails.stopped_at = .Some(now_us) }
     t.ails.sign = t.ails.sign.follow(recent(t.ails.stopped_at, now_us) && recent(t.ails.lost_at, now_us), now_us)
@@ -55,7 +62,7 @@ fn Engine.judge(mut e: Engine, now_us: i64) {
     for i in 0..e.tiles.len() {
         if !(e.tiles[i].source is .Live) { continue }
         e.tiles[i].suffers(lost, now_us)
-        if e.tiles[i].ails.sign.counts { found.push(model.Call.Limited { seat: e.tiles[i].seat, by: .Line }) }
+        if e.tiles[i].ails.sign.counts || e.tiles[i].ails.stands(now_us) { found.push(model.Call.Limited { seat: e.tiles[i].seat, by: .Line }) }
     }
     if found == e.limited { return }
     e.limited = found.clone()

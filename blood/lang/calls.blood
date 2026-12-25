@@ -77,7 +77,6 @@ pub fn waits_until(l: model.Language, when: str) -> str { match l { .German => "
 pub const MUTED_BY: lang.Text = lang.Text { de: "Ein Moderator hat dich stummgeschaltet.", en: "A moderator has muted you." }
 pub const NO_SPEAKING: lang.Text = lang.Text { de: "Du darfst hier zuhören, aber nicht sprechen.", en: "You may listen here, but not speak." }
 pub const TOLD_MUTED: lang.Text = lang.Text { de: "Ein Moderator hat dich stummgeschaltet.", en: "A moderator has muted you." }
-pub const TOLD_SPEAKS: lang.Text = lang.Text { de: "Du darfst wieder sprechen. Dein Mikrofon ist noch aus.", en: "You may speak again. Your microphone is still off." }
 pub const TOLD_DEAFENED: lang.Text = lang.Text { de: "Ein Moderator hat deinen Ton ausgeschaltet.", en: "A moderator has turned your sound off." }
 pub const TOLD_HEARS: lang.Text = lang.Text { de: "Du hörst die anderen wieder.", en: "You can hear the others again." }
 
@@ -106,8 +105,10 @@ pub const LOCKED: lang.Text = lang.Text { de: "gesperrt", en: "locked" }
 pub const MORE: lang.Text = lang.Text { de: "Mehr", en: "More" }
 
 pub const VOLUME: lang.Text = lang.Text { de: "Lautstärke", en: "Volume" }
+pub const VOICE_VOLUME: lang.Text = lang.Text { de: "Lautstärke der Stimme", en: "Volume of the voice" }
 pub const LIVE_VOLUME: lang.Text = lang.Text { de: "Lautstärke des Lives", en: "Volume of the Live" }
 pub const HUSH: lang.Text = lang.Text { de: "Für mich stummschalten", en: "Mute for me" }
+pub const HUSH_LIVE: lang.Text = lang.Text { de: "Ton des Lives stummschalten", en: "Mute the Live's sound" }
 pub const HUSHED: lang.Text = lang.Text { de: "für dich stumm", en: "muted for you" }
 pub const PLAIN: lang.Text = lang.Text { de: "Zurücksetzen", en: "Reset" }
 pub const MODERATE: lang.Text = lang.Text { de: "Für alle auf diesem Server", en: "For everyone on this server" }

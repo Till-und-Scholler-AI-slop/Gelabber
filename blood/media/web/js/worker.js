@@ -2,7 +2,7 @@
 // page is in the background, and a busy page does not make a voice stutter.
 import { Engine, now } from "./engine.js";
 import { openWebTransport, openWebSocket } from "./link.js";
-import { Coder, Source, Tile, gear } from "./pictures.js";
+import { Coder, Source, Tile, asSeen, gear } from "./pictures.js";
 
 const TURN = 5;
 let engine, join, home, url, wsUrl, forced = false, blocked = false, away = false, over = false, timer = 0;
@@ -93,7 +93,10 @@ const DO = {
     const [name, fields] = typeof event === "string" ? [event, {}] : Object.entries(event)[0];
     if (name === "Ended") end();
     // The server has ended what is not allowed any more; the devices have to go dark too.
-    if (name === "Rights") { const r = fields[0]; if (!r.camera) drop("Camera"); if (!r.live) drop("Live"); }
+    if (name === "Rights") { const r = fields[0]; if (!r.camera) dark("Camera"); if (!r.live) dark("Live"); }
+    const size = (seat, source) => tiles.get(`${seat} ${source}`)?.size;
+    if (name === "Pictures") fields[0] = asSeen(fields[0], size);
+    if (name === "Health") fields[0].hears = asSeen(fields[0].hears ?? [], size);
     tell(name, ["Rights", "Cleaning", "Coded", "Health", "Pictures", "Limits"].includes(name) ? fields[0] : fields);
   },
 };
@@ -116,14 +119,20 @@ function tile(seat, source) {
 
 function drop(source) {
   sources[source]?.close();
-  if (sources[source]) tell("Dark", { source });
   sources[source] = null;
+}
+
+// Ends a source that the page still takes for running. When the page itself ends or replaces one, it must not hear
+// of it: by then it may already hold the next.
+function dark(source) {
+  if (sources[source]) tell("Dark", { source });
+  drop(source);
 }
 
 function end() {
   over = true;
-  drop("Camera");
-  drop("Live");
+  dark("Camera");
+  dark("Live");
 }
 
 function finish() {

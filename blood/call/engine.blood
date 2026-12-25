@@ -581,6 +581,7 @@ fn Engine.told(mut e: Engine, m: media.wire.ToClient, now_us: i64) needs { opus.
             } else if e.live is .Some(s) { e.live = .Some(Sharing { small, large, ..s }) }
             e.arrange()
         }
+        .Held { seat, source, on } => if e.tile(seat, source) is .Some(i) { e.tiles[i].held = on }
         .Repeat { on } => {
             e.repeats = on
             e.mic.narrow = on
@@ -658,6 +659,7 @@ fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {
     e.blank(seat, .Live)
     e.drop_ear(seat, .Voice)
     e.people.retain() { p => p.seat != seat }
+    let _ = e.places.remove(seat)
     e.arrange()
     e.todo.push(.Tell(.Gone { seat }))
 }

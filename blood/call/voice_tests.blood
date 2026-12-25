@@ -81,7 +81,7 @@ test "VOX-042 the music mode sends both sides of the microphone as they are, als
         let ear = opus.Decoder.open(2)?
         defer opus.Decoder.close(ear)
         let _ = e.take()
-        e.tune(model.Voice.Settings { filter: .Original, microphone: 10, gate: .Above(-20) })
+        e.tune(model.Voice.Settings { filter: .Original, gate: .Above(-20) })
         let left: f32 = 0.0
         let right: f32 = 0.0
         let bytes: u64 = 0
@@ -106,9 +106,59 @@ test "VOX-042 the music mode sends both sides of the microphone as they are, als
         assert packets == 100
         assert left > 0.26 && left < 0.30
         assert right > 0.002 && right < 0.004
-        // About 510 kbit/s, and silence is sent like everything else.
-        assert bytes * 8 / 2 > 300_000 && bytes * 8 / 2 < 520_000
+        // Up to 384 kbit/s, and silence is sent like everything else.
+        assert bytes * 8 / 2 > 300_000 && bytes * 8 / 2 < 400_000
         assert words(e.speaks_for(201, 100, 0.0)?) == 50
+    }
+}
+
+/// Both sides of real music are never alike, and no two moments.
+fn noise(n: u64, level: f32) -> Vec<f32> {
+    let x = n * 7_919 + 1
+    let all: Vec<f32> = []
+    for _ in 0..2 * dsp.BLOCK {
+        x = (x * 1_103_515_245 + 12_345) % 2_147_483_648
+        all.push((x.to_f32() / 1_073_741_824.0 - 1.0) * level)
+    }
+    all
+}
+
+test "music and the sound of a Live fit into a datagram, also with the packet before them, because a browser throws larger ones away" {
+    provide { opus.Native } {
+        for bits in [ORIGINAL_BITS, LIVE_BITS] {
+            let s = Sender.open(Sort { music: true, channels: 2 }, bits)?
+            defer s.close()
+            for repeat in [false, true] {
+                let sent: u64 = 0
+                let twice: u64 = 0
+                for n in 0u64..100 {
+                    let made = s.take(noise(n, 0.5), true, media.wire.Track { seat: 1, slot: .Voice }, true, repeat, n.to_i64() * 10 * SMS + 10 * SMS)?
+                    let .Some(b) = made else { continue }
+                    assert b.len() <= media.wire.DATAGRAM_MOST
+                    sent += 1
+                    if media.wire.Header.read(b.view_of()) is .Some(h) && h.has(media.wire.FLAG_REPEAT) { twice += 1 }
+                }
+                assert sent == 50
+                assert if repeat { twice >= 48 } else { twice == 0 }
+            }
+        }
+    }
+}
+
+test "VOX-049 the gain of the microphone holds in every mode, also for music" {
+    provide { opus.Native } {
+        for filter in [model.Voice.Filter.System, .Original] {
+            let levels: Vec<f32> = []
+            for percent in [0u32, 50, 100, 200] {
+                let e = joined(model.Call.Rights {})?
+                defer e.close()
+                e.tune(model.Voice.Settings { filter, gate: .Always, even_out: false, microphone: percent })
+                let _ = e.speaks_for(0, 100, 0.2)?
+                levels.push(e.mic.level)
+            }
+            assert levels[0] == 0.0
+            assert (levels[1] * 2.0 - levels[2]).abs() < 0.01 && (levels[2] * 2.0 - levels[3]).abs() < 0.01 && levels[2] > 0.1
+        }
     }
 }
 

@@ -130,6 +130,8 @@ pub fn Address.of(path: str) -> Address {
         let (now, part) = settled(section, mark)
         return Address { place: .Settings { of: .You, section: now }, side, mark: part, find, message, answer }
     }
+    // How the addresses before this program named the chat of a voice channel. Remove in v0.36.
+    if mark == "chat" && side is .None && place is .Room { .. } { return Address { place, side: .Some(.Chat), find, message, answer } }
     Address { place, side, mark, find, message, answer }
 }
 

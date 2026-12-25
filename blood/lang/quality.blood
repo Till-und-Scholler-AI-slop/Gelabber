@@ -98,4 +98,6 @@ fn decimal(l: model.Language, tenths: i64) -> str {
 pub fn waits(l: model.Language, ms: i64) -> str { match l { .German => "$ms ms Puffer", .English => "$ms ms buffer" } }
 pub fn loss(l: model.Language, permille: i64) -> str { match l { .German => "${percent(l, permille)} Verlust", .English => "${percent(l, permille)} loss" } }
 pub fn frames(l: model.Language, fps: i64) -> str { match l { .German => if fps == 1 { "1 Bild/s" } else { "$fps Bilder/s" }, .English => "$fps fps" } }
+/// Of a history in which nothing changed.
+pub fn always(l: model.Language, what: str) -> str { match l { .German => "immer $what", .English => "always $what" } }
 pub fn between(l: model.Language, least: str, most: str) -> str { match l { .German => "zwischen $least und $most", .English => "between $least and $most" } }

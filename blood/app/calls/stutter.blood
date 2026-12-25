@@ -30,30 +30,44 @@ fn keep_of(s: Stage, seat: u16) -> media.wire.Keep {
     .AsSent
 }
 
-fn stutter(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
-    let .Some(why) = stutter_of(s.stage, c, x) else { return }
-    let name = c.person(owner(c, x))
-    let words = match why {
+fn stutter_words(c: app.base.Core, x: app.base.Shot, why: Stutter) -> str {
+    match why {
         .Encoder => c.t(lang.watching.NO_ENCODER)
         .Own(.Device) => c.t(lang.watching.OWN_DEVICE)
         .Own(.Line) => c.t(lang.watching.OWN_LINE)
         .Here => c.t(lang.watching.LINE_HERE)
-        .There(by) => lang.watching.held_back(c.language, name, by is .Device)
+        .There(by) => lang.watching.held_back(c.language, c.person(owner(c, x)), by is .Device)
     }
+}
+
+fn stutter(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let .Some(why) = stutter_of(s.stage, c, x) else { return }
     b.enter(view.Node { kind: .Row, look: "stutter", key: view.mix(shot_key(x), 0x57) | 1 })
     kit.icon(mut b, "warning", 16)
-    b.words(.Status, "stutter-words", words)
-    b.el(.Row, "stutter-steps") { mut b =>
-        let look = c.calls.pictures.look
-        if why is .Encoder { kit.button(mut b, kit.Button { label: c.t(lang.pictures.SOFTWARE), small: true }, Msg.Scene(.Flip(.Software))) }
-        if why is .Own(_) {
-            kit.popover_button(mut b, kit.Button { label: c.t(lang.watching.LESS), small: true }, view.mix(shot_key(x), 0x58) | 1) { mut b => quality(c, look.live_lines, look.live_rate, true, view.mix(shot_key(x), 0x5a) | 1, mut b) }
-            if look.sharp { kit.button(mut b, kit.Button { label: c.t(lang.watching.RATHER_SMOOTH), small: true }, Msg.Scene(.LiveSharp)) }
-        }
-        if why is .Here && !(keep_of(s.stage, x.seat) is .Smooth) { kit.button(mut b, kit.Button { label: c.t(lang.watching.BE_SMOOTH), small: true }, Msg.Scene(.Prefer { seat: x.seat, keep: .Smooth })) }
-        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), icon: "close", words: false, small: true, tone: .Bare }, Msg.Scene(.ShutHint { seat: x.seat, hint: why }))
-    }
+    b.words(.Status, "stutter-words", stutter_words(c, x, why))
+    b.el(.Row, "stutter-steps") { mut b => stutter_steps(s, c, x, why, mut b) }
     b.leave()
+}
+
+/// The same on a picture of the strip, which has no room for words: a sign that opens them.
+fn stutter_sign(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
+    let .Some(why) = stutter_of(s.stage, c, x) else { return }
+    let words = stutter_words(c, x, why)
+    kit.popover_button(mut b, kit.Button { label: words.clone(), icon: "warning", words: false, small: true, look: "shot-viewers" }, view.mix(shot_key(x), 0x59) | 1) { mut b =>
+        b.words(.Para, "dialog-text", words)
+        b.el(.Row, "sound-acts") { mut b => stutter_steps(s, c, x, why, mut b) }
+    }
+}
+
+fn stutter_steps(s: State, c: app.base.Core, x: app.base.Shot, why: Stutter, mut b: view.Build<Msg>) {
+    let look = c.calls.pictures.look
+    if why is .Encoder { kit.button(mut b, kit.Button { label: c.t(lang.pictures.SOFTWARE), small: true }, Msg.Scene(.Flip(.Software))) }
+    if why is .Own(_) {
+        kit.popover_button(mut b, kit.Button { label: c.t(lang.watching.LESS), small: true }, view.mix(shot_key(x), 0x58) | 1) { mut b => quality(c, look.live_lines, look.live_rate, true, view.mix(shot_key(x), 0x5a) | 1, mut b) }
+        if look.sharp { kit.button(mut b, kit.Button { label: c.t(lang.watching.RATHER_SMOOTH), small: true }, Msg.Scene(.LiveSharp)) }
+    }
+    if why is .Here && !(keep_of(s.stage, x.seat) is .Smooth) { kit.button(mut b, kit.Button { label: c.t(lang.watching.BE_SMOOTH), small: true }, Msg.Scene(.Prefer { seat: x.seat, keep: .Smooth })) }
+    kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), icon: "close", words: false, small: true, tone: .Bare }, Msg.Scene(.ShutHint { seat: x.seat, hint: why }))
 }
 
 const KEEPS: [media.wire.Keep; 3] = [.AsSent, .Sharp, .Smooth]

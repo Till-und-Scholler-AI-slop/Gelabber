@@ -59,6 +59,7 @@ fn float_menu(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     kit.radios(mut b, kit.Radios { label: c.t(lang.watching.CORNER), of: [kit.Choice { label: c.t(k.2) } for k in CORNERS], at }) { i => Msg.Scene(.See(.Corner(CORNERS[i].1))) }
     kit.radios(mut b, kit.Radios { label: c.t(lang.watching.SIZE), of: [kit.Choice { label: c.t(lang.watching.SMALL) }, kit.Choice { label: c.t(lang.watching.LARGE) }], at: .Some(if look.float_large { 1 } else { 0 }) }) { i => Msg.Scene(.See(.Large(i == 1))) }
     live_loudness(c, owner(c, x), mut b)
+    live_hush(c, owner(c, x), mut b)
     kit.button(mut b, kit.Button { label: c.t(lang.pictures.UNWATCH), icon: "eye-off", small: true, wide: true }, Msg.Scene(.Unwatch(x.seat)))
 }
 

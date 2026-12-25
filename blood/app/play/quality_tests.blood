@@ -26,7 +26,7 @@ test "VOX-148 a press on the bars tells ping, loss, way and rates, and leads to 
     for text in ["Direkt verbunden", "90 ms", "0,4 %", "64 kbit/s", "1,3 Mbit/s", "zwischen 20 und 90 ms"] { assert p.says(text) }
     // The pane shows a minute and forgets what is older.
     for _ in 0..30 { p.measure(model.Call.Health { ping_ms: .Some(50), way: .Web }) }
-    assert p.says("zwischen 50 und 50 ms") && p.says("Über den Webserver verbunden")
+    assert p.says("immer 50 ms") && p.says("Über den Webserver verbunden")
     p.press("Alle Details")
     assert p.app.s.core.place == (app.base.Place.Settings { of: .You, section: "call-numbers" }) && !p.has("Alle Details")
 }

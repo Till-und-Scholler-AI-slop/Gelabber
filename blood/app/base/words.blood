@@ -19,7 +19,7 @@ pub fn Core.line(c: Core, line: model.Message.Line, who: model.Id<model.User>) -
     let name = c.person(who)
     match line {
         .Joined => lang.talks.joined(c.language, name)
-        .Call { lasted_ms } => match lasted_ms { .Some(ms) => lang.talks.call(c.language, name, ms), .None => lang.talks.missed(c.language, name) }
+        .Call { lasted_ms } => match lasted_ms { .Some(ms) => lang.talks.call(c.language, name, ms), .None => if who == c.me { c.t(lang.talks.UNANSWERED) } else { lang.talks.missed(c.language, name) } }
         .PollEnded { question, won, .. } => lang.talks.poll_ended(c.language, question, won)
         .GroupNamed { name: title } => lang.talks.named(c.language, name, title)
         .GroupAdded { by } => lang.talks.added(c.language, name, c.person(by))

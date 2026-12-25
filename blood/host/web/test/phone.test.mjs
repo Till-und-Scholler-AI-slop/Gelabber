@@ -22,7 +22,20 @@ const apple = (page, app) => page.addInitScript(app => {
   for (const [name, value] of [['platform', 'MacIntel'], ['maxTouchPoints', 5], ['standalone', app]]) Object.defineProperty(navigator, name, { value, configurable: true })
 }, app)
 
-everywhere(it => {
+/** The page of a call in which the microphone only sends while a button is held. */
+async function withKey(page) {
+  await scene(page, 'call', true)
+  await control(page, 'Alle Audioeinstellungen').click()
+  await page.getByRole('radio', { name: 'Push-to-Talk' }).click()
+  await control(page, 'Zurück').click()
+  await page.getByRole('button', { name: /^Anruf anzeigen/ }).click()
+  if (await control(page, 'Mikrofon einschalten').isVisible()) await control(page, 'Mikrofon einschalten').click()
+  const talks = control(page, 'Zum Sprechen gedrückt halten')
+  await talks.waitFor()
+  return talks
+}
+
+everywhere((it, engine) => {
   it('APP-044 a finger from the left edge uncovers the lists, and one to the left brings the page back', { width: 390, touch: true }, async page => {
     await apple(page, true)
     await scene(page, 'talk', true)
@@ -105,5 +118,58 @@ everywhere(it => {
     await lists(page).click()
     await page.getByRole('button', { name: /Mitglieder/ }).first().click()
     await opens(page.getByRole('button', { name: /Mira Lang/ }).last(), /Profil/)
+  })
+
+  it('a phone that is turned in a call and back has its own layout all along, also after something was too wide', { width: 390, touch: true }, async page => {
+    await scene(page, 'call', true)
+    const lists = page.getByRole('navigation', { name: 'Kanäle' })
+    await lists.waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 844, height: 390 })
+    assert.equal(await lists.isVisible(), false)
+    // A phone zooms out until all of it fits, and counts the points of the small picture from then on.
+    await page.locator('main').evaluate(el => { el.style.minWidth = '1100px' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('main').evaluate(el => { el.style.minWidth = '' })
+    await control(page, 'Verlassen').click({ trial: true })
+    assert.equal(await lists.isVisible(), false)
+  })
+
+  it('a tablet that is turned gets the lists beside the page', { width: 800, height: 1180, touch: true }, async page => {
+    await scene(page, 'call', true)
+    await page.setViewportSize({ width: 1180, height: 800 })
+    await page.getByRole('navigation', { name: 'Kanäle' }).waitFor()
+  })
+
+  it('the name of the channel stands whole over the call it is in', { width: 390, touch: true }, async page => {
+    await scene(page, 'call', true)
+    assert.deepEqual(await page.locator('.bar-heading > .bar-name').evaluate(el => [el.scrollWidth <= el.clientWidth, [...el.querySelectorAll('*')].every(x => x.scrollWidth <= x.clientWidth + 1)]), [true, true])
+  })
+
+  it('VOX-032 with a button to hold, all controls of the call stay in the window, upright and sideways', { width: 390, touch: true }, async page => {
+    await withKey(page)
+    for (const [width, height] of [[390, 844], [320, 568], [844, 390], [640, 360]]) {
+      await page.setViewportSize({ width, height })
+      const boxes = await page.locator('.call-sheet button').evaluateAll(all => all.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round) }))
+      assert.equal(boxes.length, 6)
+      for (const [i, [left, top, right, bottom]] of boxes.entries()) {
+        assert.ok(left >= 0 && top >= 0 && right <= width && bottom <= height, `button ${i} at ${width}×${height}: ${boxes[i]}`)
+        assert.ok(right - left >= 44 && bottom - top >= 44, `button ${i} at ${width}×${height} is large enough for a thumb`)
+        for (const other of boxes.slice(i + 1)) assert.ok(other[0] >= right || other[1] >= bottom, `button ${i} at ${width}×${height} lies on another`)
+      }
+    }
+  })
+
+  // Only Chromium takes real fingers from outside, and only a real one makes the browser scroll instead.
+  if (engine === 'chromium') it('VOX-032 a finger that wanders while it holds the button goes on talking', { width: 390, touch: true }, async page => {
+    const talks = await withKey(page), box = await talks.boundingBox()
+    const cdp = await page.context().newCDPSession(page), x = box.x + box.width / 2, y = box.y + box.height / 2
+    const finger = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    await finger('touchStart', { x, y })
+    await control(page, 'Du sprichst').waitFor()
+    for (let i = 1; i <= 8; i++) await finger('touchMove', { x: x + i, y: y - 8 * i })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.equal(await control(page, 'Du sprichst').isVisible(), true)
+    await finger('touchEnd')
+    await talks.waitFor()
   })
 })

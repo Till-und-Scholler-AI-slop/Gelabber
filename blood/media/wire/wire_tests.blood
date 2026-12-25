@@ -76,7 +76,7 @@ test "control messages read back as they were written" {
     for m in up { assert read_control<ToServer>(write_control(1, m).view_of()) == .Some(m.clone()) }
     let down: Vec<ToClient> = [
         .Welcome { seat: 1, rights: model.Call.Rights {}, people: [Person { seat: 2, user: seat().user }] }
-        .Gone { seat: 2 }, .Speaks { seat: 2, on: true }, .Send { source: .Camera, small: true, large: false }, .Repeat { on: true }, .Bye { why: .Full }
+        .Gone { seat: 2 }, .Speaks { seat: 2, on: true }, .Send { source: .Camera, small: true, large: false }, .Held { seat: 2, source: .Live, on: true }, .Repeat { on: true }, .Bye { why: .Full }
     ]
     for m in down { assert read_control<ToClient>(write_control(1, m).view_of()) == .Some(m.clone()) }
 }

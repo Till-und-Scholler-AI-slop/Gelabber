@@ -102,7 +102,7 @@ fn trace(c: app.base.Core, title: str, points: Vec<app.base.CallPoint>, loss: bo
         b.leaf(view.Node { kind: .Col, look })
     }
     b.leave()
-    b.words(.Para, "field-hint", lang.quality.between(c.language, say.0, say.1))
+    b.words(.Para, "field-hint", if low == most { lang.quality.always(c.language, say.1) } else { lang.quality.between(c.language, say.0, say.1) })
     b.leave()
 }
 

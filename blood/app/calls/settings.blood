@@ -26,9 +26,13 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         gain(c, mut b)
         input_mode(c, mut b)
         if v.by_key {
+            talk_key(s, c, mut b)
             kit.slider(mut b, kit.Slider { label: c.t(lang.sound.RELEASE), most: model.VOICE_RELEASE_MOST_MS.to_i32(), step: 50, value: v.release_ms.to_i32(), shown: "${v.release_ms} ms" }, .Set(.Slide { knob: .Release, at: "" }), .Set(.Rest(.Release)))
         } else { gate_of(s, c, mut b) }
-        kit.button(mut b, kit.Button { label: c.t(lang.sound.TEST), icon: "mic" }, .Set(.Test { on: true }))
+        b.el(.Row, "sound-acts") { mut b =>
+            if !v.by_key { level(c, false, mut b) }
+            kit.button(mut b, kit.Button { label: c.t(lang.sound.TEST), icon: "mic" }, .Set(.Test { on: true }))
+        }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.sound.FILTER), here: true, saved: c.is_done(FILTERS), mark: "voice-processing" }) { mut b =>
         filters(c, true, mut b)
@@ -59,7 +63,7 @@ fn draw_audio(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     kit.group(mut b, kit.Group { title: c.t(lang.sound.RESET_TITLE), text: c.t(lang.sound.RESET_TEXT) }) { mut b =>
         let on = b.opens(.Press, RESET_ASK)
-        kit.button_on(mut b, kit.Button { label: c.t(lang.sound.RESET) }, [on])
+        b.el(.Row, "sound-acts") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.sound.RESET) }, [on]) }
         kit.ask(mut b, RESET_ASK, kit.Ask { title: c.t(lang.sound.RESET_ASK), text: c.t(lang.sound.RESET_TEXT), yes: c.t(lang.sound.RESET_YES) }, .Set(.Defaults))
     }
 }
@@ -97,7 +101,10 @@ fn device(c: app.base.Core, kind: app.base.CallKind, short: bool, mut b: view.Bu
     let at: Option<u64> = .None
     for i in 0..all.len() { if all[i].0 == chosen { at = .Some(i) } }
     if short { kit.radios(mut b, kit.Radios { label, of: move of, at }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } } else { kit.select(mut b, kit.Select { label, of: move of, at, key: if speaker { 0xca11_0211 } else { 0xca11_0210 } }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } }
-    if !speaker && !c.calls.devices.named { kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+    if !speaker && !c.calls.devices.named {
+        b.el(.Row, "sound-acts") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+        if c.calls.devices.denied { b.words(.Alert, "field-error", c.t(lang.calls.MIC_DENIED)) }
+    }
 }
 
 fn gain(c: app.base.Core, mut b: view.Build<Msg>) {
@@ -122,14 +129,20 @@ fn gate_of(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         meter(c.t(lang.sound.LEVEL), g.before_gate, words, mut b)
     }
     if gate is .Above(db) { kit.slider(mut b, kit.Slider { label: c.t(lang.sound.THRESHOLD), least: model.VOICE_GATE_LEAST, most: model.VOICE_GATE_MOST, value: db, shown: "$db dB" }, .Set(.Slide { knob: .Gate, at: "" }), .Set(.Rest(.Gate))) }
-    level(s, c, mut b)
+    dead(s, c, mut b)
 }
 
-/// Starts and ends the look at the level, and says when nothing comes.
-fn level(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let on = c.calls.trial.is_some() && !c.calls.tested
-    if on && is_dead(s, c) { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) }
-    kit.button(mut b, kit.Button { label: c.t(if on { lang.sound.LOOK_END } else { lang.sound.LOOK }), small: true }, .Set(.Level { on: !on }))
+fn metering(c: app.base.Core) -> bool { c.calls.trial.is_some() && !c.calls.tested }
+
+/// Says during the look at the level that nothing comes.
+fn dead(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if metering(c) && is_dead(s, c) { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) }
+}
+
+/// Starts and ends the look at the level.
+fn level(c: app.base.Core, small: bool, mut b: view.Build<Msg>) {
+    let on = metering(c)
+    kit.button(mut b, kit.Button { label: c.t(if on { lang.sound.LOOK_END } else { lang.sound.LOOK }), small }, .Set(.Level { on: !on }))
 }
 
 /// A level in dB on the scale of the threshold.
@@ -199,9 +212,11 @@ fn mic_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     device(c, .Microphone, true, mut b)
     if c.calls.here is .Some(h) && h.unheard { b.words(.Status, "error", c.t(lang.sound.TEST_DEAD)) }
     if c.calls.trial is .Some(g) && !c.calls.tested { meter(c.t(lang.sound.LEVEL), g.clean, "${g.clean} dB", mut b) }
-    level(s, c, mut b)
+    dead(s, c, mut b)
+    level(c, true, mut b)
     gain(c, mut b)
     input_mode(c, mut b)
+    if c.calls.setup.settings.by_key || c.own_mic() is .Key { talk_key(s, c, mut b) }
     filters(c, false, mut b)
     let try_it = b.on(.Press, Msg.Set(.Test { on: true }))
     let shut = b.shuts(.Press)

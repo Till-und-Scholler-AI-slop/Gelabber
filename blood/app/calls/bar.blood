@@ -12,6 +12,7 @@ const FACES: u64 = 3
 pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(room) = c.calls.place() else { return }
     let phone = c.shape is .Phone
+    let small = phone || is_cramped(c)
     b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
     notes(s, c, mut b)
     b.enter(view.Node { kind: .Section, look: if phone { "call-bar-phone" } else { "call-bar" }, label: c.t(lang.calls.CALL) })
@@ -30,7 +31,7 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Status, look: "" , key: 41, label: if c.calls.here is .Some(h) && h.reach is .Broken { c.t(lang.calls.BROKEN) } else { "" } })
         b.leave()
         float_back(s, c, mut b)
-        if !phone { faces(c, room, mut b) }
+        if !small { faces(c, room, mut b) }
     }
     b.el(.Row, "call-controls") { mut b =>
         if holds(c) { push_button(c, false, mut b) }
@@ -51,9 +52,9 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 if c.screens { kit.popover_button(mut b, kit.Button { label: c.t(lang.pictures.LIVE_PANE), tone: .Bare, icon: "chevron-up", words: false, small: true }, LIVE_PANE) { mut b => live_pane(c, mut b) } }
             }
         }
-        if phone { kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up", words: false }, Msg.Leave) }
+        if small { kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up", words: false }, Msg.Leave) }
     }
-    if !phone { b.el(.Row, "call-side-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up" }, Msg.Leave) } }
+    if !small { b.el(.Row, "call-side-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.calls.LEAVE), tone: .Danger, icon: "hang-up" }, Msg.Leave) } }
     b.leave()
 }
 
@@ -120,6 +121,9 @@ fn push_button(c: app.base.Core, large: bool, mut b: view.Build<Msg>) {
 /// Whether the buttons of the bar have room for their words.
 fn is_roomy(c: app.base.Core) -> bool { c.points() >= 1400 }
 
+/// The bar of the call has no room for faces and words. It goes on under the pane beside the page.
+fn is_cramped(c: app.base.Core) -> bool { c.is_tight(0) && (c.side.is_none() || !(c.shape is .Wide) || c.page_width() + c.side_width() < 680) }
+
 fn names(c: app.base.Core, room: model.Id<model.Room>) -> (str, str) {
     let .Some(r) = c.room_at(room) else { return ("", "") }
     let server = if r.server is .Some(id) && c.server_at(id) is .Some(s) { s.name.clone() } else { "" }
@@ -151,6 +155,8 @@ fn notes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again)
             choose_mic(c, mut b)
         }
+    } else if is_keyless(c) {
+        note(c, lang.callkeys.KEYLESS, 58, mut b) { mut b => open_mic(c, lang.callkeys.ASSIGN_TALK, mut b) }
     } else if h.unheard && !s.unheard_shut && !c.is_quiet() {
         note(c, lang.calls.UNHEARD, 54, mut b) { mut b =>
             choose_mic(c, mut b)
@@ -171,9 +177,12 @@ fn note(c: app.base.Core, text: lang.Text, key: u64, mut b: view.Build<Msg>, end
     b.leave()
 }
 
-fn choose_mic(c: app.base.Core, mut b: view.Build<Msg>) {
-    if c.shape is .Phone { kit.button(mut b, kit.Button { label: c.t(lang.calls.CHOOSE_MIC), small: true }, Msg.Settings) } else {
+fn choose_mic(c: app.base.Core, mut b: view.Build<Msg>) { open_mic(c, lang.calls.CHOOSE_MIC, mut b) }
+
+/// Leads to the settings of the microphone.
+fn open_mic(c: app.base.Core, what: lang.Text, mut b: view.Build<Msg>) {
+    if c.shape is .Phone { kit.button(mut b, kit.Button { label: c.t(what), small: true }, Msg.Settings) } else {
         let on = b.opens(.Press, MIC_PANE)
-        kit.button_on(mut b, kit.Button { label: c.t(lang.calls.CHOOSE_MIC), small: true }, [on])
+        kit.button_on(mut b, kit.Button { label: c.t(what), small: true }, [on])
     }
 }

@@ -50,6 +50,9 @@ fn Desk.asked_from(d: Desk, root: view.Node) -> ui.Rect {
     d.rect_of(root, if up != 0 { up } else { form }) ?? ui.Rect.new(8.0, d.h - 80.0, 0.0, 0.0)
 }
 
+/// The least height in which what a button opens can still be used.
+const LEAST: f32 = 200.0
+
 fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs { TextHost } {
     let aside = n.has(view.ASIDE)
     if d.w < 720.0 && !aside {
@@ -61,11 +64,16 @@ fn Desk.lay_menu(mut d: Desk, root: view.Node, n: view.Node, s: kit.Style) needs
     let h = std.num.min<f32>(d.flow.place(n, Env { read: d.flow.read }, w, -1.0), d.h - 16.0)
     let by = if aside { d.asked_from(root) } else { d.rect_of(root, d.opener_of(n.id)) ?? ui.Rect.new(8.0, 0.0, 0.0, 4.0) }
     let point: Option<(f32, f32)> = if aside { .None } else { d.point }
+    // Where neither side of the button has room for all of it, it scrolls on the greater one. The same as `stand` in dom.js.
+    let (over, under) = (by.y - 12.0, d.h - 12.0 - by.y - by.h)
+    let most = if aside { over } else { std.num.max<f32>(over, under) }
+    let is_cut = point.is_none() && h > most && most >= LEAST
+    if is_cut { h = most }
     // A list over its field leaves the label in sight, and beside it that the last choice was saved.
     let label = if d.rect_of(root, field_around(root, d.opener_of(n.id))) is .Some(f) { f.y } else { by.y }
-    let over = (if label >= 12.0 + h { label } else { by.y }) - 4.0 - h
-    let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { over } else { by.y + by.h + 4.0 })
-    if y + h > d.h - 8.0 { y = if point.is_some() || over < 8.0 { d.h - 8.0 - h } else { over } }
+    let higher = (if label >= 12.0 + h { label } else { by.y }) - 4.0 - h
+    let (x, y) = point ?? (if by.x + w > d.w - 8.0 { by.x + by.w - w } else { by.x }, if aside { higher } else { by.y + by.h + 4.0 })
+    if is_cut { y = if most == over { 8.0 } else { by.y + by.h + 4.0 } } else if y + h > d.h - 8.0 { y = if point.is_some() || higher < 8.0 { d.h - 8.0 - h } else { higher } }
     d.flow.put(n.id, ui.Rect.new(std.num.max<f32>(8.0, std.num.min<f32>(x, d.w - 8.0 - w)), std.num.max<f32>(8.0, y), w, h))
 }
 

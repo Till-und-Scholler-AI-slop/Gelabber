@@ -11,7 +11,7 @@ test "APP-292 choices made while using the app are there again at the next start
     let p = joined(move s, begin)
     // How loud one person and her Live are, and that she is silent for us.
     p.press("Mira Lang: Lautstärke und mehr")
-    slide(mut p, "Lautstärke", "150")
+    slide(mut p, "Lautstärke der Stimme", "150")
     slide(mut p, "Lautstärke des Lives", "180")
     p.press("Für mich stummschalten")
     p.press_away()

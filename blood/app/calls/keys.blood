@@ -198,16 +198,26 @@ fn watch_keys(mut s: State, mut c: app.base.Core) {
 /// The group on the page of all keys.
 pub fn draw_keys(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.callkeys.TITLE), text: c.t(if c.desk.is_some() { lang.callkeys.WHERE_PROGRAM } else { lang.callkeys.WHERE }), here: true, saved: c.is_done(STORED), mark: "call" }) { mut b =>
-        for act in app.base.CALL_ACTS { key_row(s, c, act, mut b) }
+        for act in app.base.CALL_ACTS { key_row(s, c, act, c.t(act.text()), mut b) }
     }
 }
 
-fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, mut b: view.Build<Msg>) {
+/// The key for push-to-talk, where that is chosen. Without one nobody hears them, but for the button under a finger.
+fn talk_key(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.coarse && c.bind(.Talk).is_none() { return }
+    key_row(s, c, .Talk, c.t(lang.callkeys.KEY), mut b)
+    if c.bind(.Talk).is_none() { b.words(.Status, "field-hint", c.t(lang.callkeys.KEYLESS)) }
+}
+
+/// Push-to-talk holds, and there is neither a key nor a button for it.
+fn is_keyless(c: app.base.Core) -> bool { !c.coarse && c.own_mic() is .Key && c.bind(.Talk).is_none() }
+
+fn key_row(s: State, c: app.base.Core, act: app.base.CallAct, name: str, mut b: view.Build<Msg>) {
     let key = c.bind(act)
     let records = c.calls.records == .Some(act)
     b.enter(view.Node { kind: .Col, look: "call-bind-all", key: act_key(act) })
     b.enter(view.Node { kind: .Row, look: "call-bind" })
-    b.words(.Para, "grow", c.t(act.text()))
+    b.words(.Para, "grow", name)
     if records {
         let ears: Vec<view.On> = [b.on(.Key, Msg.Key(.Pressed { key: "" })), b.on(.Press, Msg.Key(.Stop)), b.on(.Cancel, Msg.Key(.Stop))]
         kit.button_on(mut b, kit.Button { label: c.t(lang.callkeys.PRESS), tone: .Main, small: true, mark: RECORDER.clone(), key: 1 }, ears)

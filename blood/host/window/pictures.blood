@@ -56,8 +56,9 @@ fn Client.show(mut c: Client, mut win: ui.Window, name: str, frame: u32, mirrore
     win.upload_external(slot, c.pixels.view_of(), w.to_u64(), h.to_u64(), .Bgra8)
 }
 
-/// Tells the thread of the call which pictures have a box now.
+/// Tells the thread of the call which pictures have a box now, and where the voices stand.
 pub fn Client.measure(mut c: Client) {
+    c.listen()
     let now: Vec<host.call.Box> = []
     for (name, w) in c.desk.boxes(c.app.screen.root) {
         let .Some(shot) = app.base.Shot.read(name) else { continue }
@@ -66,4 +67,13 @@ pub fn Client.measure(mut c: Client) {
     if now == c.boxes { return }
     c.boxes = now.clone()
     c.call.push(.Boxes { boxes: move now })
+}
+
+/// Without a stage everybody stays where they were. A new call knows nothing of the old one.
+fn Client.listen(mut c: Client) {
+    if c.call.any({ o => o is .Do { what: .Join { .. }, .. } }) { c.voices = [] }
+    let now = c.desk.voices(c.app.screen.root)
+    if now.is_empty() || now == c.voices { return }
+    c.voices = now.clone()
+    c.call.push(.Voices { places: move now })
 }
