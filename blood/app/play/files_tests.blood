@@ -39,9 +39,12 @@ test "MSG-057 files go with a message, up to ten, and none that is empty or too 
     let s = sample()
     let p = plans(mut s)
     let some: Vec<(str, str, i64)> = [("a", "liste.pdf", 48_200), ("b", "leer", 0), ("c", "film.mkv", 30_000_000)]
+    p.fake.done = []
     attach(mut p, some)
     // The reason of the last one stands there.
     assert p.says("Die Datei ist zu groß. Höchstens 26 MB.")
+    // Whoever has chosen goes on writing.
+    assert p.fake.done.contains(app.base.Fx.Write)
     assert uploads(p) == ["/api/files?name=liste.pdf"]
     p.press("Senden")
     assert p.has("liste.pdf, 48 KB")
@@ -571,6 +574,13 @@ test "MSG-062 MSG-063 the author describes and covers a sent file, and the other
     p.at(p.control("liste.pdf, 9 B"), .Context, "")
     p.press("Nicht mehr verdecken")
     assert !p.fake.messages[p.fake.messages.len() - 1].files[1].spoiler
+    // A description that the server refuses says so, and the old one stands there.
+    p.at(p.control("Bild: Ein See im Nebel"), .Context, "")
+    p.press("Bildbeschreibung")
+    p.fake.refuse = .Some(.Broken)
+    p.type_into("Bildbeschreibung", "Ein Berg")
+    p.press("Speichern")
+    assert p.says(lang.refusal(.German, .Broken)) && p.has("Bild: Ein See im Nebel")
     // What others sent only its author describes and covers.
     let q = with_files([model.File { spoiler: true, alt: "Ein Berg", ..picture(71, "berg.png") }, model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9 }], [], "")
     assert !q.has("Bild, Spoiler")

@@ -229,6 +229,21 @@ test "a long history loads page by page and mounts a few hundred rows at most" {
     assert p.fake.done.contains(app.base.Fx.Newest)
 }
 
+test "an older page that a lost connection swallowed is there after it comes back" {
+    let s = sample()
+    s.fill(200)
+    let p = plans(mut s)
+    assert p.messages().len() == 50
+    p.fake.cut(false)
+    p.at(p.app.screen.root.find(.Feed, "Nachrichten"), .Older, "")
+    p.settle()
+    assert p.messages().len() == 50
+    p.fake.up = true
+    p.tell(.Network { up: true })
+    p.settle()
+    assert p.messages().len() == 100
+}
+
 test "what is written without a connection waits, says so and arrives in order" {
     let s = sample()
     let (mira, room) = (s.mira, s.plans)

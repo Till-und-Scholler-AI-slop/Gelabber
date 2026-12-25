@@ -24,8 +24,10 @@ pub struct Asked { id: u64, command: model.Command, sent_ms: i64 = 0 }
 pub struct Link {
     phase: Phase = .Off
     asked: Vec<Asked> = []
-    /// Attempts since the last time the connection stood.
+    /// Attempts since the last time the connection stood for a while.
     tries: u64 = 0
+    /// Whose session it was when it stood last.
+    priv whose: Option<model.Id<model.User>> = .None
     /// The version of the server, empty before its first answer.
     release: str = ""
     /// The server has no place for one more window of this person.
@@ -36,6 +38,8 @@ pub struct Link {
     /// said something. 0 for never.
     priv gone_ms: i64 = 0
     priv back_ms: i64 = 0
+    /// Since when it stands.
+    priv stood_ms: i64 = 0
     priv heard_ms: i64 = 0
     /// When the client asked whether anybody is there, without an answer yet.
     priv beat_ms: i64 = 0
@@ -184,6 +188,8 @@ pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 }
 
 fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    // A server that greets and hangs up at once must not be asked again and again without a pause.
+    if l.phase is .Live && now - l.stood_ms >= BEAT_MS { l.tries = 0 }
     let tries = l.tries
     l.tries += 1
     l.full = false
@@ -247,6 +253,10 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
         .Welcome { session, seq, release, start } => {
             l.release = move release
             l.seen = .Some(model.Seen { session: move session, seq })
+            // Another tab may have signed somebody else in. What the one before asked for must not be done in their name.
+            let me = start.accounts.me
+            if l.whose is .Some(was) && was != me { l.asked.clear() }
+            l.whose = .Some(me)
             out.push(.Start(move start))
             l.live(now, mut fx)
         }
@@ -300,7 +310,7 @@ fn Link.live(mut l: Link, now: i64, mut fx: Vec<Fx>) {
         fx.push(.After { tag: SHOWN.clone(), ms: QUIET_MS })
     }
     l.phase = .Live
-    l.tries = 0
+    l.stood_ms = now
     l.full = false
     l.gone_ms = 0
     for a in mut l.asked {

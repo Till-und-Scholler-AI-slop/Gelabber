@@ -495,3 +495,14 @@ test "MSG-207 a reminder is told for 12 s, also over the conversation it is from
     let got = banners(p)
     assert got.len() == 1 && got[0].title == "Erinnerung an eine gespeicherte Nachricht" && got[0].text.is_empty() && got[0].path.ends_with("?m=${old.id.n}")
 }
+
+test "a window that starts leaves the notices of the other windows alone, and signing out takes them away" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_telling())
+    assert hidden(p).is_empty()
+    p.fake.me = .None
+    p.fake.restart()
+    p.settle()
+    p.wait(60_000)
+    assert hidden(p) == [""]
+}

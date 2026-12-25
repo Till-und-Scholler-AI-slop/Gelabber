@@ -32,3 +32,10 @@ test "a colour that turns and comes back stays the same" {
     assert shade_of(turned(0x808080, 0, "120")).h == 120
     assert color_of("#FFF") == .Some(0xffffff) && color_of("1a2b3c") == .Some(0x1a2b3c) && color_of("#1a2b3") is .None && color_of("#1a2b3g") is .None
 }
+
+test "APP-168 a run on an accent that had to move for its text is mended from where the accent is then" {
+    let grey = presets()[0].clone()
+    grey.colors.accent = 0x7a7a7a
+    grey.runs = [model.Theme.Run { of: .Accent, to: 0x303030, angle: 90 }]
+    assert !issues(grey).is_empty() && issues(mended(grey)).is_empty()
+}

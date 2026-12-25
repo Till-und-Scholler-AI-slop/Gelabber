@@ -64,6 +64,18 @@ test "APP-009 a link to a voice channel's chat, and one to a message in it, open
     }
 }
 
+test "APP-009 a press on the notice of a message opens the closed chat of the channel that is on the screen" {
+    let s = sample()
+    let (mira, lounge) = (s.mira, s.lounge)
+    let page = "/s/${s.sofa.n}/c/${lounge.n}"
+    let p = at_lounge(move s.fake, begin_wide())
+    let id = p.fake.write_to(mira, lounge, "Kommt jemand dazu?", .None)
+    p.settle()
+    assert !p.app.s.core.shows_talk()
+    p.tell(.Visit { path: "$page?m=${id.n}" })
+    assert p.app.s.core.shows_talk() && p.address() == "$page?side=chat"
+}
+
 test "VOX-143 a new message in the closed chat shows for six seconds over the call, and only as this person wants it" {
     let s = sample()
     let (mira, lounge, plans) = (s.mira, s.lounge, s.plans)

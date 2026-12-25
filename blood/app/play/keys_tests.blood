@@ -39,6 +39,16 @@ test "the quick switcher finds places by the start, a word, the inside or single
     assert p.says("Nichts gefunden")
 }
 
+test "the quick switcher counts what calls the person in the chat of a voice channel, as for any other" {
+    let s = sample()
+    let (mira, rafi, voice) = (s.mira, s.rafi, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, voice, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert p.key(ctrl("k"))
+    p.type_into("Wohin?", "wzr")
+    assert p.found()[0].contains("Wohnzimmer") && p.found()[0].contains("1")
+}
+
 test "the first character narrows the quick switcher, and Enter opens the marked row" {
     let p = wide("/")
     let _ = p.key(ctrl("k"))
