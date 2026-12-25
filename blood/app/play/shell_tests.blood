@@ -54,6 +54,12 @@ test "every look on the screen is defined" {
     assert std.text.join(missing, " ") == ""
 }
 
+test "no words and no icon stand in the plain accent, which is too pale on a light ground" {
+    let pale: Vec<str> = []
+    for l in app.shell.looks() { if l.is.ink is .Accent { pale.push(l.name.clone()) } }
+    assert std.text.join(pale, " ") == ""
+}
+
 test "everything that can be used has a name for a screen reader" {
     let nameless: Vec<str> = []
     everywhere() { p => for n in p.app.screen.root.unnamed() { nameless.push(n.clone()) } }

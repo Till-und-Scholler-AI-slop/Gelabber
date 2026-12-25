@@ -192,7 +192,7 @@ pub fn draw_name(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     b.layer(key, view.Node { kind: .Popover, look: "popover", label: lang.rooms.details(c.language, name) }) { mut b =>
         b.el(.Col, "topic-all") { mut b =>
             b.words(.Heading, "overview-title", name)
-            if r.server is .Some(id) && c.server_at(id) is .Some(x) { b.words(.Para, "topic-line", lang.rooms.of_server(c.language, r.kind is .Voice, x.name)) }
+            if r.server is .Some(id) && c.server_at(id) is .Some(x) { b.words(.Para, "topic-line", lang.rooms.of_server(c.language, r, x.name)) }
             if !r.topic.is_empty() { app.text.draw(mut b, c, r.topic, app.text.Reading { key: view.mix(r.id.n.to_u64(), 77), big: false }) }
             if r.server is .Some(server) && c.can(server, .ManageRooms) { kit.button(mut b, kit.Button { label: c.t(lang.rooms.EDIT), icon: "edit", small: true }, Msg.List(.Settings(r.id))) }
         }

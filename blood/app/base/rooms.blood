@@ -36,7 +36,7 @@ pub fn Core.beside(c: Core, r: model.Room) -> Vec<model.Room> {
 }
 
 /// The icon that says what kind of room it is.
-pub fn room_icon(r: model.Room) -> str { match r.kind { .Direct => "chat", .Group => "people", .Voice => "voice-room", .Forum => if r.gallery { "gallery" } else { "forum" }, .Category => "folder", _ => "text-room" } }
+pub fn room_icon(r: model.Room) -> str { match r.kind { .Voice => "voice-room", .Forum => if r.gallery { "gallery" } else { "forum" }, .Category => "folder", .Direct => "chat", .Group => "people", _ => "text-room" } }
 
 /// What still keeps the person from taking part on a server.
 pub fn Core.my_hold(c: Core, server: model.Id<model.Server>) -> model.Hold {

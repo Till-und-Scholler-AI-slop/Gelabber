@@ -15,7 +15,7 @@ p, h2 { flex: 0 1 auto }
 time { flex: none }
 p, h2, time { text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
 ul { list-style: none }
-[role=tab] { display: flex; flex-direction: column }
+:where([role=tab]) { display: flex; flex-direction: column }
 button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; text-align: start }
 button { position: relative; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent }
 button, label { white-space: nowrap }
@@ -29,6 +29,8 @@ input::placeholder, textarea::placeholder { color: var(--lr-muted); opacity: 1; 
 svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
 
 :focus-visible { outline: 2px solid var(--lr-focus); outline-offset: 2px }
+/* A title gets the focus only so that reading goes on there. Nothing can be done with it. */
+h2[tabindex='-1']:focus-visible { outline: none }
 input:focus-visible, textarea:focus-visible { outline-offset: -2px; border-color: transparent }
 .field-wrap:has(> input:focus-visible) { outline: 2px solid var(--lr-focus); outline-offset: -2px; border-color: transparent }
 .field-wrap > input:focus-visible { outline: none }
@@ -90,7 +92,7 @@ article button { max-width: 100% }
 
 /* With large text on a phone the buttons go under the field instead of squeezing it to a letter. */
 :is(.composer-row, #_) { flex-wrap: wrap }
-:is(.composer-text, #_) { flex: 1 1 0; min-width: 5rem }
+:is(.composer-text, .recorder, #_) { flex: 1 1 0; min-width: 5rem }
 .composer-row > :last-child { margin-inline-start: auto }
 
 /* Before the client runs, and instead of it */
@@ -144,7 +146,6 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 [role=separator]:is(:hover, :active, :focus-visible) { background: var(--lr-accent-text); outline: none }
 [data-resizing] * { cursor: col-resize !important; user-select: none }
 [role=tablist] { overflow-x: auto; scrollbar-width: none }
-[role=tab] { display: flex; flex-direction: column }
 [role=tablist] > :focus-visible { outline-offset: -2px }
 
 /* The surface that people draw on. */
@@ -219,14 +220,15 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   :is(.icon-button, .icon-button-sm, .icon-button-main, .icon-button-off, .icon-button-danger, #_) { min-width: 44px }
   .message-tools { display: none }
   .message-late { visibility: hidden }
+  .menu-keys { display: none }
   :is(article, nav, .bar, .head, .lists, .lists-phone, .people-list) { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }
   input, textarea { font-size: 1rem !important }
   :is(.composer-text, #_) { padding-block: 11px }
 }
 dialog[open], dialog:popover-open, .toast, .toast-bad { animation: rise .16s cubic-bezier(.2, .8, .2, 1) }
-.seen { animation: seen 1.5s ease-out }
+[data-seen] { animation: seen 1.5s ease-out }
 [data-calm] :is(img, video) { dynamic-range-limit: standard }
-[data-still] .seen { background: var(--lr-tint-accent) }
+[data-still] [data-seen] { background: var(--lr-tint-accent) }
 @keyframes seen { from, 40% { background: var(--lr-tint-accent) } }
 @keyframes rise { from { opacity: 0; translate: 0 4px } }
 [data-still] :is(*, ::before, ::after) { transition: none !important; animation: none !important }

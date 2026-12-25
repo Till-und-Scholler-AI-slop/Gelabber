@@ -41,7 +41,7 @@ pub fn Sample.open_forums(mut s: Sample) -> Hall {
     let _ = s.fake.write(s.mira, tent, "Ich habe eins für drei, das kannst du haben.")
     let _ = s.fake.write(s.till, tent, "Super, danke!")
     s.fake.now_ms = NOW - 26 * 60 * MINUTE
-    let film = s.fake.add_post(s.mira, media, "", "", [model.File { id: model.Id<model.File> { n: 9325 }, name: "sprung.mp4", mime: "video/mp4", size: 12_400_000, width: 1920, height: 1080, small: 1 }], [])
+    let film = s.fake.add_post(s.mira, media, "", "", [model.File { id: model.Id<model.File> { n: 9325 }, name: "sprung.mp4", mime: "video/mp4", size: 12_400_000, width: 1920, height: 1080 }], [])
     let names = ["Steg am Morgen", "", "Nebel über dem Wasser, fotografiert vom anderen Ufer aus", "Unser Lager"]
     for i in 0u64..4 {
         s.fake.now_ms = NOW - (20 - 2 * i.to_i64()) * 60 * MINUTE

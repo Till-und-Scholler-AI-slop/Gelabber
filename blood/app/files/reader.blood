@@ -65,7 +65,7 @@ fn text_card(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) 
             if goes_on(f) { kit.button(mut b, kit.Button { label: c.t(if open { lang.files.LESS } else { lang.files.MORE_LINES }), tone: .Bare, small: true, icon: if open { "up" } else { "down" }, flags: if s.loading.contains(key) { view.BUSY } else { 0 } }, Msg.Unfold(f.clone())) }
         }
         kit.button(mut b, kit.Button { label: "${c.t(lang.files.READ)}: ${f.name}", tone: .Bare, icon: "expand", words: false, small: true }, Msg.Read(f.clone()))
-        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 16)
         b.leave()
     }
@@ -82,7 +82,7 @@ fn reader(s: State, c: app.base.Core, r: Reader, mut b: view.Build<Msg>) {
             b.words(.Heading, "files-title", f.name)
             b.words(.Para, "files-size", lang.size(c.language, f.size))
         }
-        b.enter(view.Node { kind: .Link, look: "icon-button", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        b.enter(view.Node { kind: .Link, look: "icon-button", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 20)
         b.leave()
         kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, keys: "Esc" }, Msg.CloseText)

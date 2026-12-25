@@ -254,9 +254,9 @@ fn person(s: State, c: app.base.Core, u: model.Id<model.User>, off: bool, mut b:
     let press = b.on(.Press, .Tick(u))
     b.enter(view.Node { kind: .Check, look: "choice-row", label: name.clone(), flags: (if on { view.CHECKED } else { 0 }) | (if off { view.DISABLED } else { 0 }), on: [press] })
     kit.tick(mut b, on, false)
-    kit.avatar(mut b, name, u.n, 24)
+    kit.face(mut b, c.face(u, 24))
     b.words(.Para, "roles-person", name)
-    if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
+    if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", c.handle(p)) }
     b.leave()
 }
 

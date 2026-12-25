@@ -23,10 +23,7 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
         .Banned { reason } => if reason.is_empty() { denial(l, .Banned) } else { "${denial(l, .Banned)} $reason" }
         .Denied(d) => denial(l, d)
         .Person { why, .. } => denial(l, why)
-        .TooOften { wait_ms } => {
-            let s = (wait_ms + 999) / 1000
-            match l { .German => "Das war zu oft. Warte $s s.", .English => "That was too often. Wait $s s." }
-        }
+        .TooOften { wait_ms } => match l { .German => "Das war zu oft. Warte ${wait(wait_ms)}.", .English => "That was too often. Wait ${wait(wait_ms)}." }
         .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
@@ -141,3 +138,6 @@ fn blocked(l: model.Language, b: model.Bar) -> str {
     let end = if b.until_ms is .Some(ms) { match l { .German => " Bis ${Moment.at(ms, 0).date(l)}.", .English => " Until ${Moment.at(ms, 0).date(l)}." } } else { "" }
     "${BLOCKED.to(l)} ${b.why}$end"
 }
+
+/// How long something takes, in the shortest words that are exact enough to wait by.
+pub fn wait(ms: u64) -> str { if ms <= 90_000 { "${(ms + 999) / 1000} s" } else { "${(ms + 59_999) / 60_000} min" } }

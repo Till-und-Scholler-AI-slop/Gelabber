@@ -10,6 +10,7 @@ pub fn draw_poll(c: app.base.Core, m: model.Message, p: model.Poll, mut b: view.
     let mine = c.later.picks(id, p)
     let open = !ended && c.may(m.room, .React)
     let won: Vec<u64> = if ended { p.winners() } else { [] }
+    let best = c.t(if won.len() > 1 { lang.later.TIED } else { lang.later.WON })
     b.enter(view.Node { kind: .Col, look: "poll", key: 8 })
     b.words(.Heading, "poll-question", p.question)
     if !ended { b.words(.Para, "poll-note", c.t(if p.many { lang.later.PICK_MANY } else { lang.later.PICK_ONE })) }
@@ -22,11 +23,11 @@ pub fn draw_poll(c: app.base.Core, m: model.Message, p: model.Poll, mut b: view.
         b.enter(view.Node { kind: .Row, look: "poll-line" })
         b.enter(view.Node {
             kind: .Button, look: "poll-pick"
-            flags: (if has { view.SELECTED } else { 0 }) | (if open || has && !ended { 0 } else { view.DISABLED }), label: "${p.options[i]}, $words${if won.contains(i) { ", ${c.t(lang.later.WON)}" } else { "" }}", on: [on]
+            flags: (if has { view.SELECTED } else { 0 }) | (if open || has && !ended { 0 } else { view.DISABLED }), label: "${p.options[i]}, $words${if won.contains(i) { ", $best" } else { "" }}", on: [on]
         })
         if p.many { kit.tick(mut b, has, false) } else { kit.ring(mut b, has) }
         b.words(.Para, "poll-answer", p.options[i])
-        if won.contains(i) { b.words(.Para, "poll-won", c.t(lang.later.WON)) }
+        if won.contains(i) { b.words(.Para, "poll-won", best) }
         b.leave()
         if p.counts[i] > 0 {
             kit.button(mut b, kit.Button { label: "$words, ${lang.later.votes_for(c.language, p.options[i])}", tone: .Bare, small: true, word: words.clone() }, Msg.Voters { id, option: i })

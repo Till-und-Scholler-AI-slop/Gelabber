@@ -32,7 +32,7 @@ fn theme_card(c: app.base.Core, f: model.File, t: model.Theme, mut b: view.Build
             b.words(.Para, "files-name", t.name)
             b.words(.Para, "files-size", "Theme, ${c.t(if t.dark { lang.themes.DARK } else { lang.themes.LIGHT })}")
         }
-        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: address(f, 9), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
+        b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 16)
         b.leave()
     }

@@ -57,6 +57,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Invites(x) => app.invites.update(mut s.invites, move x, mut c)
         .Files(x) => {
+            // A message that waited for this file is not what the person wants to send any more.
+            if x is .Remove { .. } && c.room is .Some(room) { let _ = s.drafts.modify(room, { mut d => d.waits = false }) }
             app.files.update(mut s.files, move x, mut c)
             mark_drafts(s, mut c)
         }
@@ -90,6 +92,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .DropCards(id) => c.ask(.Message(.DropCards { id }))
         .KeepUnread(id) => c.keep_unread(id)
         .Report { id, flag } => c.report(.Message(id), flag)
+        .Ban { server, user } => c.news.push(.Ban { server, user })
         .Edit(id) => edit(mut s, id, mut c)
         .EditLast => {
             if draft_of(s, c).is_empty() && !app.files.waits_in(s.files, c.room) && last_own(c, { m => c.may(m.room, .Edit { yours: true, fixed: m.is_fixed() }) }) is .Some(m) { edit(mut s, m.id, mut c) }
@@ -264,7 +267,8 @@ fn save(mut s: State, id: model.Id<model.Message>, mut c: app.base.Core) {
     for e in mut s.edits {
         if e.id != id || e.busy { continue }
         if old is .Some(m) { for f in m.files { if !e.without.contains(f.id) { files.push(f.id) } } }
-        let text = converted(c, server_here(c), e.text.source())
+        let typed = converted(c, server_here(c), e.text.source())
+        let text = if old is .Some(m) { called(c, m.room, typed) } else { move typed }
         let done = try model.Message.clean(text, files.len())
         match done {
             // Nothing would be left. The view asks whether the message should go.
@@ -404,6 +408,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
             follow_share(mut s, mut c)
         }
         .Aimed => { if c.room is .Some(r) { settle_in(mut s, r, mut c) } }
+        .Yes { command: .Poll(.Start { room, .. }), .. } => { if c.room == .Some(room) { to_newest(mut s, mut c) } }
         .Yes { command: .Message(cmd), reply } => answered(mut s, cmd, reply, mut c)
         .Compose { room } => send(mut s, room, false, mut c)
         .Yes { command: .Post(.Open { forum, .. }), reply: .Post(.Opened { .. }) } => {

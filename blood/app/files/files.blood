@@ -181,11 +181,13 @@ const TRIES: u8 = 3
 
 /// The address of a file; `small` is 0 or 1 for a smaller version of a picture, 9 for the file itself.
 pub fn address(f: model.File, small: u64) -> str { if small < f.small.to_u64() { "/api/files/${f.id.n}?small=$small" } else { "/api/files/${f.id.n}" } }
+/// A link to this keeps the file. A browser would show a picture, a text or a PDF at its plain address.
+fn save_at(f: model.File) -> str { "/api/files/${f.id.n}?save" }
 
 /// A picture that both hosts can draw. Everything else, also SVG, is a file to download.
 pub fn is_picture(f: model.File) -> bool { f.width > 0 && f.height > 0 && f.mime.starts_with("image/") && f.mime != "image/svg+xml" }
 
-pub fn is_open(s: State, key: u64) -> bool { s.opened.contains(key) }
+fn is_open(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, key: u64) -> bool { s.opened.contains(key) || c.shows_spoilers(room) }
 pub fn key_of(f: model.File) -> u64 { f.id.n.to_u64() }
 
 /// The files that wait in a room's composer.

@@ -17,7 +17,7 @@ pub fn draw_float(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Section, look: look.clone(), key: 28, w: if phone { 0 } else { w.to_u32() }, label: lang.watching.floating(c.language, title_of(c, x)), on: move on })
     if phone { float_picture(s, c, x, 96, 54, mut b) }
     b.el(.Row, "float-bar") { mut b =>
-        let room = if c.calls.place() is .Some(id) && c.room_at(id) is .Some(r) { r.name.clone() } else { "" }
+        let room = if c.calls.place() is .Some(id) && c.room_at(id) is .Some(r) { c.room_name(r) } else { "" }
         kit.button(mut b, kit.Button { label: lang.watching.back_to(c.language, room), tone: .Bare, icon: "back", words: false, small: true }, Msg.Scene(.See(.Back(x))))
         kit.live(mut b)
         b.words(.Para, "float-name", c.person(owner(c, x)))
