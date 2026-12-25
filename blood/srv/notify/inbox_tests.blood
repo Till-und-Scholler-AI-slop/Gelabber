@@ -96,3 +96,24 @@ test "SRV-012 MSG-199 only who manages a server sets the level of members who ch
         assert entries.len() == 1 && entries[0].action == .ServerChanged && entries[0].changes == [model.Audit.Change { what: .AllNotify, old: .Is(true), new: .Is(false) }]
     }
 }
+
+test "the preview of a room does not say what a poll asked that the person may not read" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let (server, room) = (s.server, s.text)
+        let poll = post(mut s, till, "", .None)?
+        srv.live.later(60_000)
+        s.world.act<()>(.None) { mut w =>
+            w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .SendMessages]) })?
+            w.put_member(server, eva.user, srv.live.now_ms())?
+        }?
+        let (whole, bare) = (model.Message.Line.PollEnded { poll, question: "Where to?", won: ["Hills"] }, model.Message.Line.PollEnded { poll, question: "" })
+        let end = post(mut s, till, "", .None)?
+        let _ = sql"UPDATE messages SET line = ${std.json.encode(whole)} WHERE id = $end".exec()?
+        for (who, line) in [(rafi, whole), (eva, bare)] {
+            let .Notify(.Peeked { messages, .. }) = ask(mut s, who, .Notify(.Peek { rooms: [room] }))? else { assert false }
+            assert messages[messages.len() - 1].line == .Some(line.clone())
+        }
+    }
+}
