@@ -33,7 +33,7 @@ part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command
 part edge plain edge edge
 # Whole towns of people, a server and their devices.
 part town plain town sim
-part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage host/desk host/lower host/player tools/shot tools/site tools/ride tools/demo
+part hosts plain hosts host/net host/dbus host/outside host/system host/faces host/window host/stage host/desk host/lower host/player tools/shot tools/site tools/ride tools/demo
 part app plain app app
 # What people start. The tests never link the first two, so a function that is missing in C shows only here.
 programs() { for p in gelabber host.window tools.ride; do GELABBER_DB="$PWD/.blood/programs" tools/build.sh $p.main --dev || return 1; done; }

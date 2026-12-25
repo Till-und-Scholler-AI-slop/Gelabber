@@ -1,14 +1,30 @@
 /// The fonts of the window.
 namespace host.desk
 
-/// Registers the faces that `pkg/ui` has no slot for. All of them come from the system: Inter, which the browser
-/// uses and `docs/LOOK.md` asks for, is not shipped with the window yet.
-pub fn fonts<Win>(mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
-    if std.os.target() is .MacOs {
-        r.font(FACE_ITALIC, "HelveticaNeue-Italic")
-        r.font(FACE_BOLD_ITALIC, "HelveticaNeue-BoldItalic")
-    } else {
-        r.font(FACE_ITALIC, "Noto Sans Italic")
-        r.font(FACE_BOLD_ITALIC, "Noto Sans Bold Italic")
+/// Gives the window the typeface that `docs/LOOK.md` names and the browser uses too. `folder` is ours to write in.
+pub fn fonts<Win>(mut r: ui.app.Runner<Win, Msg>, folder: str) needs { host.faces.Native, std.sys.Fs, ui.WindowHost } {
+    let paths = host.faces.lay_out(folder)
+    for i in 0..paths.len() { if !paths[i].is_empty() { r.font(slot(host.faces.ALL[i]), paths[i]) } }
+}
+
+/// Where `pkg/ui` keeps a face. The slots below 16 are its own and hold the typeface of the system.
+fn slot(f: host.faces.Face) -> u8 {
+    match f {
+        .Regular => 16
+        .Medium => 17
+        .Semibold => 18
+        .Bold => 19
+        .Title => 20
+        .Display => 21
+        .Italic => 22
+        .SemiboldItalic => 23
     }
+}
+
+/// The face for a weight and a size, whose larger sizes are drawn a little narrower and finer.
+fn face_for(weight: u16, pt: f32, italic: bool) -> host.faces.Face {
+    if italic { return if weight >= 600 { .SemiboldItalic } else { .Italic } }
+    if weight >= 600 && pt >= 24.0 { return .Display }
+    if weight >= 600 && pt >= 18.0 { return .Title }
+    if weight >= 700 { .Bold } else if weight >= 600 { .Semibold } else if weight >= 500 { .Medium } else { .Regular }
 }
