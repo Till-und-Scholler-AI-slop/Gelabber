@@ -50,6 +50,8 @@ pub struct State {
     coming: Option<model.Id<model.Role>> = .None
     /// The dialog in which members pick roles, opened from the menu.
     picking: bool = false
+    /// The server that has yet to hear that the person is done with that dialog.
+    passed: Option<model.Id<model.Server>> = .None
     /// The access of a channel as it is being chosen.
     lists: Option<Lists> = .None
     /// The channels ticked to take over the access of their category.
@@ -58,7 +60,6 @@ pub struct State {
 
 @derive(Eq, Show)
 pub enum Msg {
-    Nothing
     Open(Option<model.Id<model.Role>>)
     /// A phone goes back to the list.
     List
@@ -90,16 +91,13 @@ pub enum Msg {
     Find { text: str }
     Add
     Take
-    TakeOne(model.Id<model.User>)
     ViewAs(model.Id<model.Role>)
     ViewEnd
     Pick { role: model.Id<model.Role>, on: bool }
-    Picking
     Chosen
     /// Whether only some see a channel, or write or speak in it with `uses`.
     Limit { room: model.Id<model.Room>, uses: bool, on: bool }
     Admit { room: model.Id<model.Room>, uses: bool, who: Who, on: bool }
-    SaveLists
     ShareTick(model.Id<model.Room>)
     Share(model.Id<model.Room>)
 }
@@ -319,7 +317,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
     let .Some(server) = c.server else { return }
     match move m {
-        .Nothing | .ViewEnd => {}
+        .ViewEnd => {}
         .Open(role) => { if unsaved(s) && role != s.role { s.ask = .Some(.Lose { to: role, list: false }) } else { open(mut s, role) } }
         .List => { if unsaved(s) { s.ask = .Some(.Lose { to: s.role, list: true }) } else { s.inside = false } }
         .Tab(i) => {
@@ -406,20 +404,17 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Find { text } => s.find = move text
         .Add => members(mut s, true, mut c)
         .Take => members(mut s, false, mut c)
-        .TakeOne(u) => {
-            s.ticked = [u]
-            members(mut s, false, mut c)
-        }
         .ViewAs(role) => c.view_as(server, role)
         .Pick { role, on } => c.ask(.Role(.Pick { server, role, on }))
-        .Picking => s.picking = true
         .Chosen => {
             s.picking = false
-            if choosing(c) { c.ask(.Role(.Chosen { server })) }
+            if choosing(c) && s.passed != .Some(server) {
+                s.passed = .Some(server)
+                c.ask(.Role(.Chosen { server }))
+            }
         }
         .Limit { room, uses, on } => put_list(mut s, c, room, uses) { mut l => if on != l.is_some() { l = if on { .Some(model.Admits {}) } else { .None } } }
         .Admit { room, uses, who, on } => put_list(mut s, c, room, uses) { mut l => l = admitted(l, who, on) }
-        .SaveLists => save_lists(mut s, mut c)
         .ShareTick(room) => { if s.shared.contains(room) { s.shared.retain { x => x != room } } else { s.shared.push(room) } }
         .Share(category) => {
             if s.shared.is_empty() { return }
@@ -482,6 +477,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Role(cmd), reply } => done(mut s, cmd, reply, mut c)
         .No { command: .Role(cmd), refusal } => {
+            if cmd is .Chosen { .. } { s.passed = .None }
             let typing = s.saving && (cmd is .Add { .. } | .Change { .. } | .Access { .. })
             s.saving = false
             if typing { s.wrong = .Some(refusal.clone()) }
@@ -509,6 +505,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 }
 
 fn done(mut s: State, cmd: model.Role.Command, reply: model.Reply, mut c: app.base.Core) {
+    if cmd is .Chosen { .. } { s.passed = .None }
     if reply is .Role(.Added(id)) {
         s.coming = .Some(id)
         s.saving = false

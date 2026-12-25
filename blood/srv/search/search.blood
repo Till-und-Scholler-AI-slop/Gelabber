@@ -14,7 +14,7 @@ priv const BEGIN_MOST: u64 = 300
 pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Search.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     match move cmd {
         .Find(q) => {
-            w.limit("search", "${who.user.n}", srv.live.Rate { most: 60, per_ms: srv.live.MINUTE_MS })?
+            w.limit("search", "${who.user.n}", srv.live.Rate { most: 60, per_ms: model.MINUTE_MS })?
             .Yes(.Search(find(w, who.user, q)?))
         }
     }

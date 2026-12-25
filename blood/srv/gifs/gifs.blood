@@ -55,7 +55,7 @@ priv fn filter(w: srv.live.World) -> str {
 
 priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
     let most = w.number(.GifsPerMinute).to_u64()
-    if most > 0 { w.limit("gifs", "${who.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
+    if most > 0 { w.limit("gifs", "${who.user.n}", srv.live.Rate { most, per_ms: model.MINUTE_MS })? }
 }
 
 /// The service counts what this whole server asks. While it wants to be left alone nobody asks it.
@@ -113,7 +113,7 @@ priv fn search(mut w: srv.live.World, who: srv.live.Actor, text: str, page: u32)
         let gifs: Vec<model.Gif> = []
         for f in a.all { gifs.push(f.gif.clone()) }
         let more = a.more && page < model.GIF_PAGES_MOST
-        let kept_ms = w.number(.GifKeptMinutes) * srv.live.MINUTE_MS
+        let kept_ms = w.number(.GifKeptMinutes) * model.MINUTE_MS
         if kept_ms > 0 {
             let body = std.json.encode(Stored { gifs: gifs.clone(), more })
             let until = now + kept_ms
@@ -220,7 +220,7 @@ pub fn request(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.R
     let path = r.path[cards.GIF_PATH.len()..].clone()
     if !is_on(w) || !cards.is_gif_path(path) { fail .Missing }
     let most = w.number(.GifPicturesPerMinute).to_u64()
-    if most > 0 { w.limit("gif pictures", "${me.user.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })? }
+    if most > 0 { w.limit("gif pictures", "${me.user.n}", srv.live.Rate { most, per_ms: model.MINUTE_MS })? }
     if w.job_done() is .Some(.Told(told)) {
         let .Some(a) = told else { fail .Gif(.Down) }
         if a.status == 404 || a.status == 410 { fail .Missing }

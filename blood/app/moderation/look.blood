@@ -1,30 +1,16 @@
 namespace app.moderation
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "mod-head", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
-    kit.Look { name: "mod-page", is: kit.Style { w: .Fill, gap: 16 } }
     kit.Look { name: "mod-bar", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(12, 8), gap: 8, align: .Center, radius: .Lg, bg: .Raised, text: .Body } }
     kit.Look { name: "mod-hint", is: kit.Style { w: .Fill, ink: .Muted, text: .Body } }
-    kit.Look { name: "mod-tools", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
-    kit.Look { name: "mod-filters", is: kit.Style { row: true, w: .Fill, gap: 12 } }
-    kit.Look { name: "mod-filters-phone", is: kit.Style { w: .Fill, gap: 12 } }
-    kit.Look { name: "mod-rows", is: kit.Style { w: .Fill } }
     kit.Look { name: "mod-row", is: kit.Style { row: true, w: .Fill, min_h: 56, pad: kit.sides(0, 8), gap: 12, align: .Center } }
     kit.Look { name: "mod-entry", is: kit.Style { row: true, w: .Fill, pad: kit.sides(0, 12), gap: 12, align: .Start } }
     kit.Look { name: "mod-tick", is: kit.Style { row: true, w: .Px(28), h: .Px(28), align: .Center, justify: .Center, radius: .Md, hover: kit.OVER } }
-    kit.Look { name: "mod-cells", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
-    kit.Look { name: "mod-cells-phone", is: kit.Style { w: .Fill, gap: 4 } }
-    kit.Look { name: "mod-lines", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "mod-came", is: kit.Style { w: .Px(210), gap: 2 } }
     kit.Look { name: "mod-gap", is: kit.Style { w: .Px(28), h: .Px(28) } }
-    kit.Look { name: "mod-names", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "mod-who", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
-    kit.Look { name: "mod-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
-    kit.Look { name: "mod-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "mod-small", is: kit.Style { w: .Fill, text: .Small, ink: .Text } }
     kit.Look { name: "mod-mark", is: kit.Style { row: true, align: .Center, ink: .AccentText } }
     kit.Look { name: "mod-roles", is: kit.Style { row: true, wrap: true, w: .Px(150), gap: 4 } }
-    kit.Look { name: "mod-roles-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
     kit.Look { name: "mod-role", is: kit.Style { row: true, max_w: 150, h: .Px(24), pad: kit.sides(8, 0), gap: 6, align: .Center, radius: .Full, bg: .Field } }
     kit.Look { name: "mod-role-name", is: kit.Style { text: .Small, cut: true } }
     kit.Look { name: "mod-pause", is: kit.Style { row: true, w: .Fill, gap: 16, pad: kit.all(16), align: .Center, radius: .Lg, line: .Line } }

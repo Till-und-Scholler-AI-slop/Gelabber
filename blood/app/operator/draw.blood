@@ -4,7 +4,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     draw_warnings(s, c, mut b)
     if s.wrong is .Some(why) {
         kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, why), inside: true, alert: true }) { mut b =>
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, Msg.Again)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again)
         }
     }
     let failed = s.wrong.is_some()
@@ -25,7 +25,7 @@ fn draw_warnings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(o) = c.operator else { return }
     let warnings = if s.overview is .Some(v) { v.warnings.clone() } else { o.warnings.clone() }
     if warnings.is_empty() { return }
-    b.enter(view.Node { kind: .Col, look: "op-warnings", key: 9 })
+    b.enter(view.Node { kind: .Col, look: "col-8", key: 9 })
     for w in warnings {
         let (text, key) = match w {
             .NoMail => (c.t(lang.operator.NO_MAIL), "settings")
@@ -75,7 +75,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) { if s.st
 
 fn numbers(title: lang.Text, counts: Vec<(lang.Text, Option<i64>)>, sizes: Option<Vec<(lang.Text, i64)>>, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
-        b.enter(view.Node { kind: .List, look: "op-facts" })
+        b.enter(view.Node { kind: .List, look: "col-8" })
         for (what, many) in counts { if many is .Some(n) { number(c.t(what), lang.number(c.language, n), mut b) } }
         for (what, n) in sizes ?? [] { number(c.t(what), lang.size(c.language, n), mut b) }
         b.leave()

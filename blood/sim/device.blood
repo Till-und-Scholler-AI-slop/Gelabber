@@ -397,6 +397,8 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     if d.app.s.accounts.adding { app.accounts.update(mut d.app.s.accounts, .NoAdd, mut d.app.s.core) }
     d.app.s.accounts.safe.shown = false
     d.app.s.calls.writes = .None
+    // What somebody passes on from another app never leaves this device.
+    if d.app.s.core.place is .Share { d.app.s.core.go(.Start) }
     // A pane beside the settings speaks of the server behind them, which a new start does not know.
     if d.app.s.core.place.is_settings() { d.app.s.core.close_side() }
     // The server shows no card of somebody who is nowhere near, so the pane has only what this device happened to hear.

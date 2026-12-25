@@ -81,7 +81,7 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
         return room
     }
     if !w.people.contains(user) { fail .Missing }
-    let how = rights.open_direct(w.bond(me, user), w.doors(user))?
+    let how = rights.open_direct(w.bond(me, user), w.doors(user), srv.live.now_ms())?
     let room: model.Id<model.Room> = w.new_id()
     let now = srv.live.now_ms()
     w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
@@ -92,8 +92,8 @@ priv fn open(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<mod
     room
 }
 
-priv fn ask_or_talk(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error, model.Refusal } {
-    match rights.open_direct(w.bond(me, user), w.doors(user))? {
+priv fn ask_or_talk(mut w: srv.live.World, me: model.Id<model.User>, user: model.Id<model.User>, room: model.Id<model.Room>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    match rights.open_direct(w.bond(me, user), w.doors(user), srv.live.now_ms())? {
         .Talk => w.drop_knock(room)?
         .Request => w.put_knock(srv.live.Knock { room, asker: me, sent: 0 })?
     }
@@ -118,6 +118,8 @@ priv fn group(mut w: srv.live.World, me: model.Id<model.User>, key: str, people:
     for id in all { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
     store.remember(me, key, room.n, now)?
     w.tell_talk(room)
+    // Friends of one person may be strangers to each other.
+    for i in 1..all.len() { w.introduce_to(all[i], all.slice(0, i)) }
     room
 }
 
@@ -133,6 +135,10 @@ priv fn add(mut w: srv.live.World, me: model.Id<model.User>, room: model.Id<mode
     let now = srv.live.now_ms()
     for id in new { w.put_chair(srv.live.Chair { room, user: id, added_ms: now })? }
     w.tell_talk(room)
+    for i in 0..new.len() {
+        w.introduce_to(new[i], there)
+        w.introduce_to(new[i], new.slice(0, i))
+    }
     if w.call_in(room) is .Some(c) { for id in new { w.tell(.User(id), .Call(.Now(c.clone()))) } }
     for id in new { let _ = srv.post.note(mut w, id, room, .GroupAdded { by: me })? }
 }

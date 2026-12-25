@@ -59,7 +59,7 @@ fn kind_icon(k: model.Search.Kind) -> str { match k { .File => "file", .Image =>
 fn filters(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let q = s.query
     let server = s.server(c)
-    b.enter(view.Node { kind: .Group, look: "find-chips", key: 3, label: c.t(lang.search.SUGGESTIONS) })
+    b.enter(view.Node { kind: .Group, look: "wrap-mid", key: 3, label: c.t(lang.search.SUGGESTIONS) })
     if q.from is .Some(id) { off(c, "${c.t(lang.search.FROM)}: ${c.person_in(server, id)}", Msg.From(.None), mut b) }
     if q.mentions is .Some(id) { off(c, "${c.t(lang.search.MENTIONS)}: ${c.person_in(server, id)}", Msg.Mentions(.None), mut b) }
     for k in q.has { off(c, "${c.t(lang.search.HAS)}: ${c.t(kind_name(k))}", Msg.Has(k), mut b) }
@@ -169,7 +169,7 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.wrong is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Again)
         }
         return
     }

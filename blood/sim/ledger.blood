@@ -72,11 +72,11 @@ fn note_reply(mut t: Town, i: u64, command: model.Command, reply: model.Reply) n
 }
 
 /// Takes what device `i` said and heard since the last time.
-fn listen(mut t: Town, i: u64, now: i64) needs { std.sys.Clock, sql.Db } {
+fn listen(mut t: Town, i: u64, now: i64) needs { std.sys.Clock, std.sys.Fs, sql.Db } {
     for f in std.mem.replace(mut t.devices[i].faults, []) { t.report.bad.push("${who(t, i)}: $f") }
     for s in std.mem.replace(mut t.devices[i].said, []) {
         t.report.trace = stir(t.report.trace, std.text.show(s))
-        if s is .Heard(m) { guard(mut t, i, std.json.encode(m), now) }
+        if s is .Heard(m) { guard(mut t, i, std.json.encode(m), now, sent_ms(m, now)) }
         match s {
             .Stored(f) => {
                 put_marks(mut t, i, f.name, [])
@@ -100,10 +100,12 @@ fn listen(mut t: Town, i: u64, now: i64) needs { std.sys.Clock, sql.Db } {
                 let vague = match of {
                     .Some(.People(.Ask(_))) => refusal is .Missing
                     .Some(.Talk(.Open { .. })) => refusal is .Denied(.NotTaken)
+                    // The name of somebody who is nowhere near any more stays on what they wrote.
+                    .Some(.Profile(.Card { .. })) => refusal is .Missing
                     _ => false
                 }
                 if !vague { t.devices[i].refused.push(refusal.clone()) }
-                if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}: $of") }
+                if refusal is .Broken { note_broken(mut t, "a command of ${who(t, i)}: $of") }
             }
             .Heard(.Yes { id, reply }) => {
                 let .Some(command) = t.devices[i].open.remove(id) else { continue }

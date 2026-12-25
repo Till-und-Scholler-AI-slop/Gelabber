@@ -46,9 +46,9 @@ test "the quick switcher tells posts without a title apart by their time" {
     let s = sample()
     let h = s.open_forums()
     let sofa = s.sofa
-    s.fake.now_ms = NOW + DAY
+    s.fake.now_ms = NOW + model.DAY_MS
     let _ = s.fake.add_post(s.mira, h.media, "", "", [picture(9401, "a.jpg")], [])
-    s.fake.now_ms = NOW + 3 * DAY
+    s.fake.now_ms = NOW + 3 * model.DAY_MS
     let _ = s.fake.add_post(s.mira, h.media, "", "", [picture(9402, "b.jpg")], [])
     let p = Play.start(move s.fake, begin_wide())
     p.visit(.Room { server: sofa, room: h.media })

@@ -48,7 +48,8 @@ What a new subject has to do for it:
 
 `tools/mutate.py PACKAGE_DIR --suite own=PACKAGE_DIR --suite sim=sim` plants defects one by one in the files
 here, puts them back, and says which suite finds each. A defect that nobody finds is a missing test, or code that does
-nothing. For hundreds of them there is `tools/plant.py`: it puts each behind a switch, so one build has them all.
+nothing. For hundreds of them there is `tools/plant.py`: it puts each behind a switch, so one
+build has them all, and it finds out which tests go through the place of a defect, so that only those need to run.
 
 `tools/progress` leaves a function open when it has a client and a server side and tests claim only one.
 `tools/claims.py --read MSG-062` prints the function with its rules and the tests below it, for the question

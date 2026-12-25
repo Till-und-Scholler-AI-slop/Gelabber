@@ -6,7 +6,6 @@ pub const FIELDS: lang.Text = lang.Text { de: "Felder", en: "Fields" }
 pub const VALUES: lang.Text = lang.Text { de: "Werte", en: "Values" }
 pub const SMALL: lang.Text = lang.Text { de: "Kleines", en: "Small things" }
 pub const ORDER: lang.Text = lang.Text { de: "Reihenfolge", en: "Order" }
-pub const NOTICE: lang.Text = lang.Text { de: "Hinweis", en: "Notice" }
 pub const SOUND: lang.Text = lang.Text { de: "Ton bei Nachrichten", en: "Message sound" }
 pub const SOUND_HINT: lang.Text = lang.Text { de: "Gilt nur für dieses Gerät.", en: "Only for this device." }
 pub const VOLUME: lang.Text = lang.Text { de: "Lautstärke", en: "Volume" }

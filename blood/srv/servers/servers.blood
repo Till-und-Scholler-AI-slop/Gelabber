@@ -34,7 +34,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Server
         }
         .Delete { server } => {
             srv.live.any_seat_of(w, who.user, server)?.check(.Delete, srv.live.now_ms())?
-            w.drop_server(server)?
+            end_server(mut w, server)?
             .Yes(.Done)
         }
         .AddRoom { key, server, kind, name, parent, gallery, changes } => {

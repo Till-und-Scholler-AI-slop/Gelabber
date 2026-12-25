@@ -13,7 +13,7 @@ test "VOX-104 the desktop app makes a small picture of a frame of its Live, with
         media.host.Devices.frame_write(frame, blue)?
         let .Some(text) = still_of(frame) else { assert false }
         let jpeg = std.enc.base64_decode_vec(text, .Standard)?
-        assert jpeg.len() <= STILL_BYTES_MOST
+        assert jpeg.len() <= model.STILL_BYTES_MOST
         let p = image.decode(jpeg, image.Caps.default())?
         assert (p.w, p.h) == (640, 360) && p.pixels[0] < 60 && p.pixels[2] > 180
         // The frame is given back.

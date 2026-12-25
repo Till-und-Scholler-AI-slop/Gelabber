@@ -13,20 +13,20 @@ pub fn draw_poll(c: app.base.Core, m: model.Message, p: model.Poll, mut b: view.
     let best = c.t(if won.len() > 1 { lang.later.TIED } else { lang.later.WON })
     b.enter(view.Node { kind: .Col, look: "poll", key: 8 })
     b.words(.Heading, "poll-question", p.question)
-    if !ended { b.words(.Para, "poll-note", c.t(if p.many { lang.later.PICK_MANY } else { lang.later.PICK_ONE })) }
-    b.enter(view.Node { kind: .List, look: "poll-options", label: p.question.clone() })
+    if !ended { b.words(.Para, "small", c.t(if p.many { lang.later.PICK_MANY } else { lang.later.PICK_ONE })) }
+    b.enter(view.Node { kind: .List, look: "col-8", label: p.question.clone() })
     for i in 0..p.options.len() {
         let has = mine.contains(i)
         let words = lang.later.votes(c.language, p.counts[i], p.share(i))
         let on = b.on(.Press, Msg.Vote { id, option: i })
-        b.enter(view.Node { kind: .Item, look: "poll-option", key: i + 1 })
-        b.enter(view.Node { kind: .Row, look: "poll-line" })
+        b.enter(view.Node { kind: .Item, look: "col-4", key: i + 1 })
+        b.enter(view.Node { kind: .Row, look: "row-8" })
         b.enter(view.Node {
             kind: .Button, look: "poll-pick"
             flags: (if has { view.SELECTED } else { 0 }) | (if open || has && !ended { 0 } else { view.DISABLED }), label: "${p.options[i]}, $words${if won.contains(i) { ", $best" } else { "" }}", on: [on]
         })
         if p.many { kit.tick(mut b, has, false) } else { kit.ring(mut b, has) }
-        b.words(.Para, "poll-answer", p.options[i])
+        b.words(.Para, "body", p.options[i])
         if won.contains(i) { b.words(.Para, "poll-won", best) }
         b.leave()
         if p.counts[i] > 0 {
@@ -40,7 +40,7 @@ pub fn draw_poll(c: app.base.Core, m: model.Message, p: model.Poll, mut b: view.
     b.el(.Row, "poll-foot") { mut b =>
         let count = if p.voters > 0 { lang.later.voters(c.language, p.voters) } else if ended { "" } else { c.t(lang.later.NO_VOTES) }
         let left = if ended { c.t(lang.later.ENDED) } else { lang.later.runs(c.language, p.ends_ms - c.now_ms) }
-        b.words(.Para, "poll-count", if count.is_empty() { left } else { "$count · $left" })
+        b.words(.Para, "small-wide", if count.is_empty() { left } else { "$count · $left" })
         if !ended && c.may(m.room, .EndPoll { yours: m.author == c.me }) {
             let key = view.mix(END, id.n.to_u64()) | 1
             kit.button_on(mut b, kit.Button { label: c.t(lang.later.END_POLL), tone: .Bare, small: true }, [b.opens(.Press, key)])
@@ -81,13 +81,13 @@ fn voters_dialog(c: app.base.Core, v: Voters, mut b: view.Build<Msg>) {
         if v.failed is .Some(r) { b.words(.Alert, "field-error", c.why(r)) } else if v.people is .Some(people) {
             b.el(.List, "voters") { mut b =>
                 for u in people {
-                    b.enter(view.Node { kind: .Item, look: "voter", key: u.n.to_u64() })
+                    b.enter(view.Node { kind: .Item, look: "row-12", key: u.n.to_u64() })
                     kit.face(mut b, c.face(u, 32))
                     c.sign(u, "friend-name", mut b)
                     b.leave()
                 }
             }
-            if v.blocked > 0 { b.words(.Para, "poll-note", lang.later.blocked_voters(c.language, v.blocked)) }
+            if v.blocked > 0 { b.words(.Para, "small", lang.later.blocked_voters(c.language, v.blocked)) }
         } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
         b.el(.Row, "dialog-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.CLOSE) }, Msg.Shut) }
     }

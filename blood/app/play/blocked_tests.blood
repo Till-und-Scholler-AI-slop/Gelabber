@@ -55,9 +55,9 @@ test "MSG-142 the lines of the day and of what is new stand over blocked message
     let s = sample()
     against_mira(mut s)
     let (mira, plans) = (s.mira, s.plans)
-    s.fake.now_ms = NOW - DAY
+    s.fake.now_ms = NOW - model.DAY_MS
     let _ = s.fake.write(mira, plans, "gestern")
-    s.fake.now_ms = NOW - MINUTE
+    s.fake.now_ms = NOW - model.MINUTE_MS
     let read = s.fake.write(mira, plans, "eben")
     let _ = s.fake.write(mira, plans, "jetzt")
     s.fake.read(plans, read)

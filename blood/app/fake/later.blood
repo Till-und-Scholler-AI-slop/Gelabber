@@ -73,7 +73,7 @@ fn Fake.later_act(mut f: Fake, me: model.Id<model.User>, c: model.Later.Command)
             let all = f.later.saved.clone()
             all.sort_by { a, b => b.saved_ms.cmp(a.saved_ms) }
             for s in all {
-                if f.message(s.message) is .Some(m) {
+                if f.message(s.message) is .Some(m) && !f.hidden.contains(m.room) {
                     people.push(f.user(m.author))
                     messages.push(m.clone())
                 }

@@ -1,6 +1,8 @@
 namespace app.contact
 
 pub struct State {
+    /// How many official messages the server is asked to note as read.
+    seen: i64 = 0
     /// Oldest first. None: not here yet.
     official: Option<Vec<model.Official>> = .None
     official_wrong: Option<model.Refusal> = .None
@@ -100,6 +102,7 @@ fn load(mut s: State, mut c: app.base.Core) {
 /// Official messages count as read when the person has them on the screen and looks at it.
 fn see(mut s: State, mut c: app.base.Core) {
     if c.place is .Official && c.front && c.contact.unread > 0 && s.official.is_some() {
+        s.seen = c.contact.unread
         c.contact.unread = 0
         c.ask(.Contact(.OfficialSeen))
     }
@@ -171,6 +174,8 @@ fn answered(mut s: State, cmd: model.Contact.Command, reply: model.Reply, mut c:
 fn refused(mut s: State, cmd: model.Contact.Command, no: model.Refusal, mut c: app.base.Core) {
     match cmd {
         .Official => s.official_wrong = .Some(no.clone())
+        // They are new until the server has taken note.
+        .OfficialSeen => c.contact.unread += std.mem.replace(mut s.seen, 0)
         .Feedback(.Send { .. }) => {
             s.new.busy = false
             s.new.wrong = .Some(no.clone())

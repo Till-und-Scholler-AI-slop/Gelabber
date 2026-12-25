@@ -90,11 +90,6 @@ test "VOX-188 a member learns that a moderator muted, deafened, moved or removed
     }
 }
 
-priv fn log_of(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { model.Refusal, sql.Error } {
-    let got = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })?
-    if got is .Yes(.Audit(.Page { entries, .. })) { entries.clone() } else { [] }
-}
-
 test "VOX-186 VOX-187 VOX-184 VOX-185 the log says who muted, deafened, moved and removed whom, once for each change" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -104,7 +99,7 @@ test "VOX-186 VOX-187 VOX-184 VOX-185 the log says who muted, deafened, moved an
         for (muted, deafened) in [(true, false), (true, false), (true, true), (false, false)] { let _ = ask(mut s, till, .Silence { server, user: rafi.user, muted, deafened })? }
         let _ = ask(mut s, till, .Fetch { user: rafi.user, room: other })?
         let _ = ask(mut s, till, .Remove { server, user: rafi.user })?
-        let log = log_of(s)?
+        let log = s.log()?
         log.reverse()
         assert [e.action for e in log] == [.VoiceMuted, .VoiceDeafened, .VoiceUnmuted, .VoiceUndeafened, .VoiceMoved, .VoiceDisconnected]
         for e in log { assert e.by == till.user && e.user == .Some(rafi.user) }
@@ -118,7 +113,7 @@ test "the log says how a voice channel and the channel for people who are away w
         let (till, voice, server) = (s.till.clone(), s.voice, s.server)
         assert arrange_as(mut s, till, voice, 5, .High)? && arrange_as(mut s, till, voice, 5, .High)?
         let _ = ask(mut s, till, .SetAway { server, away: .Some(model.Call.Away { room: voice, after_min: 15 }) })?
-        let log = log_of(s)?
+        let log = s.log()?
         assert log.len() == 2 && log[0].action is .ServerChanged && log[1].action is .RoomChanged
         assert log[1].changes == [model.Audit.Change { what: .Limit, old: .None, new: .Count(5) }, model.Audit.Change { what: .Quality, old: .Text("128 kbit/s"), new: .Text("192 kbit/s") }]
         assert log[0].changes[1] == (model.Audit.Change { what: .AwayAfter, old: .None, new: .Span { ms: 900_000 } })

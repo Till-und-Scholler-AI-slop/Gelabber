@@ -316,7 +316,7 @@ pub fn Fake.put_board(mut f: Fake, b: model.Board) {
 
 pub fn Fake.put_room(mut f: Fake, r: model.Room) {
     for x in mut f.rooms { if x.id == r.id { x = r.clone() } }
-    f.tell_room(r.clone())
+    f.tell_room(r)
     f.review()
 }
 

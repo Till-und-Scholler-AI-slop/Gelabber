@@ -32,7 +32,7 @@ test "the codes are those of RFC 6238" {
 test "half ACC-042 ACC-043 ACC-046 the second factor starts with a right code and gives ten spare codes" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         assert !page(mut s, me)?.codes && command(mut s, me, .CodesStart { proof: proof("right horse") }) == .Err(.Forbidden)
         s.world.settings.accounts.key = std.bytes.of_str(KEY)
@@ -54,7 +54,7 @@ test "half ACC-042 ACC-043 ACC-046 the second factor starts with a right code an
 test "half ACC-047 a sign-in takes a code after the password, and each code once" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         let (key, codes) = switch_on(mut s, me)?
         let got = log_in(mut s, "anna@example.org", "right horse")
@@ -72,7 +72,7 @@ test "half ACC-047 a sign-in takes a code after the password, and each code once
         }
         assert page(mut s, me)?.second is .Some(x) && x.left == 8
         let .Second { step: late } = log_in(mut s, "anna@example.org", "right horse").reply()? else { assert false }
-        std.sys.Clock.Test.advance(after(300_000))
+        srv.live.later(300_000)
         assert ask_door(mut s, "", .Code { step: late, code: app_code(key, 0)? }).no() == .Some(.Account(.Old))
     }
 }
@@ -80,7 +80,7 @@ test "half ACC-047 a sign-in takes a code after the password, and each code once
 test "half ACC-044 ACC-045 new spare codes replace the old ones, and a code switches the second factor off" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         let (key, old) = switch_on(mut s, me)?
         assert command(mut s, me, .CodesAfresh { code: old[0].clone() }) == .Err(.Bad { field: .Code, why: .Wrong })
@@ -96,7 +96,7 @@ test "half ACC-048 five wrong codes in a row close the second factor for a quart
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         s.world.set(.SignInsPerMinute, "1000")?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         let (_, codes) = switch_on(mut s, me)?
         for round in 0..2 {
@@ -110,10 +110,10 @@ test "half ACC-048 five wrong codes in a row close the second factor for a quart
         assert ask_door(mut s, "", .Code { step, code: codes[2].clone() }).no() is .Some(.TooOften { wait_ms }) && wait_ms == 900_000
         assert command(mut s, me, .CodesOff { code: codes[2].clone() }) is .Err(.TooOften { .. })
         // Codes after a password count too, although a job runs in between.
-        std.sys.Clock.Test.advance(after(900_000))
+        srv.live.later(900_000)
         for _ in 0..5 { assert command(mut s, me, .SignOutOthers { proof: proof_with("right horse", "000000") }) == .Err(.Bad { field: .Code, why: .Wrong }) }
         assert command(mut s, me, .SignOutOthers { proof: proof_with("right horse", codes[2]) }) is .Err(.TooOften { .. })
-        std.sys.Clock.Test.advance(after(900_000))
+        srv.live.later(900_000)
         assert command(mut s, me, .SignOutOthers { proof: proof_with("right horse", codes[2]) }) == .Ok(.Done)
     }
 }
@@ -121,13 +121,13 @@ test "half ACC-048 five wrong codes in a row close the second factor for a quart
 test "half ACC-067 ACC-068 ACC-069 a new device shows a code and is let in once" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
         let new = send_from(mut s, HOME, SAFARI, "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false }))
         let .Shown { code, wait, until_ms } = new.reply()? else { assert false }
         assert code.len() == 8 && until_ms == srv.live.now_ms() + 120_000
         assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? is .Waiting
-        std.sys.Clock.Test.advance(after(5_000))
+        srv.live.later(5_000)
         let typed = "${std.text.lower(code[..4])}-${code[4..]} "
         let .Ok(.Account(.Stranger(d))) = command(mut s, me, .Stranger { code: typed.clone() }) else { assert false }
         assert d.program is .Safari && d.system is .Ios && d.version == "18" && d.made_ms == 1_000_000_000
@@ -143,7 +143,7 @@ test "half ACC-067 ACC-068 ACC-069 a new device shows a code and is let in once"
         for (wait_ms, let_in) in turns {
             let .Shown { code, wait, .. } = ask_door(mut s, "", .NewDevice { app: false }).reply()? else { assert false }
             if let_in { assert command(mut s, me, .LetIn { code, proof: proof_with("", codes[2]) }) == .Ok(.Done) }
-            std.sys.Clock.Test.advance(after(wait_ms))
+            srv.live.later(wait_ms)
             assert ask_door(mut s, "", .Wait { wait }).no() == .Some(.Account(.Old))
         }
     }
@@ -166,7 +166,7 @@ test "half ACC-071 ACC-072 a mailed link sets a new password, confirms the addre
         assert log_in(mut s, "anna@example.org", "right horse").status == 401 && log_in(mut s, "anna@example.org", "new horse 1").status == 200
         let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
         let late = mails(mut s)?[0].2.clone()
-        std.sys.Clock.Test.advance(after(srv.live.HOUR_MS))
+        srv.live.later(model.HOUR_MS)
         assert ask_door(mut s, "", .Reset { link: late, password: "new horse 2" }).no() == .Some(.Account(.Old))
         // The mailbox is one factor. It neither replaces the second nor opens a disabled account.
         let .Some(me) = who(s.world, in.cookie)? else { assert false }
@@ -210,7 +210,7 @@ test "half ACC-025 wrong passwords of all sign-ins count together, and signing i
         let again = log_in(mut s, "anna@example.org", "right horse")
         let .Some(other) = who(s.world, again.cookie)? else { assert false }
         assert again.status == 200 && command(mut s, other, .SignOutOthers { proof: proof("right horse") }) is .Err(.TooOften { .. })
-        std.sys.Clock.Test.advance(after(GUESSES_MS))
+        srv.live.later(GUESSES_MS)
         assert command(mut s, other, .SignOutOthers { proof: proof("right horse") }) == .Ok(.Done)
     }
 }
@@ -240,7 +240,7 @@ test "half ACC-076 ACC-078 a new address holds once its link was opened, also si
         assert ask_door(mut s, "", .Reset { link: reset_link, password: "new horse 1" }).no() == .Some(.Account(.Old))
         let _ = command(mut s, me, .ChangeEmail { proof: proof("right horse"), email: "spaet@example.net" })
         let late = mails(mut s)?[0].2.clone()
-        std.sys.Clock.Test.advance(after(srv.live.DAY_MS))
+        srv.live.later(model.DAY_MS)
         assert ask_door(mut s, "", .Move { link: late }).no() == .Some(.Account(.Old))
     }
 }
@@ -274,7 +274,7 @@ test "ACC-080 ACC-081 a sign-in ends after two weeks without use, use keeps it, 
         let s = srv.live.Stage.open([tables()])?
         let token = anna(mut s)
         for _ in 0..3 {
-            std.sys.Clock.Test.advance(after(13 * srv.live.DAY_MS))
+            srv.live.later(13 * model.DAY_MS)
             assert who(s.world, token)? is .Some(_)
         }
         s.world.set(.SignInEndsHours, "960")?
@@ -282,14 +282,14 @@ test "ACC-080 ACC-081 a sign-in ends after two weeks without use, use keeps it, 
         s.world.set(.SignInEndsHours, "912")?
         assert who(s.world, token)? is .None
         s.world.set(.SignInEndsHours, "0")?
-        std.sys.Clock.Test.advance(after(13 * srv.live.DAY_MS))
+        srv.live.later(13 * model.DAY_MS)
         assert who(s.world, token)? is .Some(_)
         s.world.set(.SignInHours, "1")?
-        std.sys.Clock.Test.advance(after(2 * srv.live.HOUR_MS))
+        srv.live.later(2 * model.HOUR_MS)
         assert who(s.world, token)? is .None && why_out(s.world, token)? == .Account(.Ended(.Unused))
         tick(mut s.world)?
         assert why_out(s.world, token)? == .Account(.Ended(.Unused))
-        std.sys.Clock.Test.advance(after(31 * srv.live.DAY_MS))
+        srv.live.later(31 * model.DAY_MS)
         tick(mut s.world)?
         assert sql"SELECT count(*) FROM sign_ins".scalar<i64>()? == 0 && why_out(s.world, token)? == .SignedOut
     }
@@ -302,7 +302,7 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
         let .Some(me) = who(s.world, token)? else { assert false }
         let _ = s.world.enter(500, me)
         for _ in 0..30 {
-            std.sys.Clock.Test.advance(after(srv.live.DAY_MS))
+            srv.live.later(model.DAY_MS)
             tick(mut s.world)?
         }
         assert who(s.world, token)? is .Some(_)
@@ -316,10 +316,10 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
 test "half ACC-089 ACC-090 ACC-091 ACC-092 the devices of a person, and the ends of single ones and of all others" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000))
+        srv.live.later(1_000)
         let token = anna(mut s)
         let .Some(me) = who(s.world, token)? else { assert false }
-        std.sys.Clock.Test.advance(after(2 * srv.live.DAY_MS))
+        srv.live.later(2 * model.DAY_MS)
         let body = anna_with("right horse")
         let phone = send_from(mut s, HOME, SAFARI, "/api/sign-in", "", body).cookie
         let desk = send_from(mut s, HOME, "Gelabber-Desktop/0.34.1 (linux)", "/api/sign-in", "", body).cookie
@@ -343,7 +343,7 @@ test "ACC-041 a kind of device that is new to the account sends its owner a mail
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         with_mail(mut s)
-        std.sys.Clock.Test.advance(after(1_790_000_000_000))
+        srv.live.later(1_790_000_000_000)
         let _ = enroll(mut s, entry("anna@example.org", "anna"))
         let _ = ask_door(mut s, "", .Confirm { link: mails(mut s)?[0].2.clone(), password: "right horse", username: .None })
         assert mails(mut s)?.is_empty()
@@ -359,7 +359,7 @@ test "ACC-041 a kind of device that is new to the account sends its owner a mail
         let _ = send_from(mut s, HOME, desk, "/api/sign-in", "", body)
         assert mails(mut s)?.is_empty()
         for _ in 0..3 {
-            std.sys.Clock.Test.advance(after(60 * srv.live.DAY_MS))
+            srv.live.later(60 * model.DAY_MS)
             let _ = send_from(mut s, HOME, FIREFOX, "/api/sign-in", "", body)
             assert mails(mut s)?.is_empty()
         }
@@ -428,7 +428,7 @@ test "half ACC-112 ACC-114 ACC-115 ACC-117 a deleted account waits, is out of si
         s.world.put_member(server, me.user, 0)?
         s.world.put_member(server, s.till.user, 0)?
         let go = model.Account.Command.Delete { proof: proof("right horse"), email: "", keep_messages: true }
-        assert command(mut s, me, go.clone()) == .Err(.Account(.Owner { servers: [server] }))
+        assert command(mut s, me, go) == .Err(.Account(.Owner { servers: [server] }))
         let till = s.till.clone()
         s.world.act<()>(.None) { mut w => w.put_server(model.Server { id: server, name: "Mine", owner: till.user })? }?
         let _ = s.heard(till)?
@@ -439,7 +439,7 @@ test "half ACC-112 ACC-114 ACC-115 ACC-117 a deleted account waits, is out of si
         assert sent.len() == 1 && sent[0].1 == "Your Gelabber account will be deleted on 15 January 1970"
         s.world.settings.mail = .None
         let .Leaving { step, gone_ms } = log_in(mut s, "anna@example.org", "right horse").reply()? else { assert false }
-        assert gone_ms == .Some(14 * srv.live.DAY_MS)
+        assert gone_ms == .Some(14 * model.DAY_MS)
         let back = ask_door(mut s, "", .Restore { step })
         assert back.reply()? == .In { id: me.user } && s.heard(till)? == [model.Event.Account(.Changed(model.User { id: me.user, name: "Anna", username: "anna" }))]
         let .Some(again) = who(s.world, back.cookie)? else { assert false }

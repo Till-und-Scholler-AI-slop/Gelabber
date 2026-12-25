@@ -1,15 +1,6 @@
 // Keyboard and screen reader: the ways through the page, and what is said aloud.
 import assert from 'node:assert/strict'
-import { control, everywhere, focused, ORIGIN, scene, serve } from './site.mjs'
-
-async function enter(page) {
-  await serve(page)
-  await page.goto(ORIGIN)
-  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
-  await control(page, 'Passwort').fill('correct horse')
-  await page.keyboard.press('Enter')
-  page.problems = []
-}
+import { control, enter, everywhere, focused, scene } from './site.mjs'
 
 everywhere((it, engine) => {
   it('APP-315 the first stop leads over the lists to the page, each list is one stop, and the focus is seen', {}, async page => {

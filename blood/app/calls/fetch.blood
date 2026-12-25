@@ -131,7 +131,7 @@ fn choices(f: Fetching, c: app.base.Core, server: model.Id<model.Server>, all: V
     rows.sort_by { x, y => x.0.cmp(y.0).then(x.1.n.cmp(y.1.n)) }
     b.enter(view.Node { kind: .List, look: "live-offers", label: c.t(lang.calls.FETCH_WHO), key: 2 })
     for (_, user, at) in rows {
-        b.enter(view.Node { kind: .Item, look: "offer-item", key: view.mix(user.n.to_u64(), 1) | 1 })
+        b.enter(view.Node { kind: .Item, look: "grow", key: view.mix(user.n.to_u64(), 1) | 1 })
         let waits = at > c.now_ms
         kit.check(mut b, kit.Check { label: c.person_in(.Some(server), user), on: f.picked.contains(user), hint: if waits { lang.calls.rung_again(c.language, at - c.now_ms) } else { "" }, flags: if waits { view.DISABLED } else { 0 } }, Msg.Fetching(.Pick(user)))
         b.leave()

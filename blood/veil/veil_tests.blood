@@ -101,6 +101,12 @@ test "VOX-081 the blur leaves nothing of the room to recognise and keeps the per
     }
 }
 
+/// The colour of a backdrop at a point.
+fn sample(b: model.Picture.Background, x: f32, y: f32) -> u32 {
+    let c = scene(b).at(x, y, 16.0 / 9.0)
+    (c.r + 0.5).to_u32() << 16 | (c.g + 0.5).to_u32() << 8 | (c.b + 0.5).to_u32()
+}
+
 test "a built-in picture stands behind the person, whatever the room looks like" {
     provide { std.sys.Host } {
         for effect in [model.Picture.Background.Dusk, .Sea, .Forest, .Sand] {

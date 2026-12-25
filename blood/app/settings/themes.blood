@@ -13,7 +13,7 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     let all = kit.presets()
     kit.group(mut b, kit.Group { title: c.t(lang.themes.GALLERY), text: c.t(lang.themes.GALLERY_TEXT), everywhere: true, mark: "gallery" }) { mut b =>
-        b.enter(view.Node { kind: .Group, look: "theme-chips", label: c.t(lang.themes.GALLERY) })
+        b.enter(view.Node { kind: .Group, look: "wrap-mid", label: c.t(lang.themes.GALLERY) })
         let names: [lang.Text; 4] = [lang.themes.ALL, lang.themes.LIGHT, lang.themes.DARK, lang.themes.MINE]
         for i in 0..4 { kit.chip_one(mut b, c.t(names[i]), s.shown == i, Msg.Shown(i)) }
         b.leave()
@@ -23,9 +23,9 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if show.is_empty() {
             b.el(.Col, "theme-none") { mut b => kit.message(mut b, "palette", c.t(lang.themes.NONE), c.t(lang.themes.NONE_TEXT)) }
         } else {
-            b.el(.Row, "theme-grid") { mut b => for (t, own) in show { card(c, t, own, t.id == worn.id, mut b) } }
+            b.el(.Row, "wrap-12") { mut b => for (t, own) in show { card(c, t, own, t.id == worn.id, mut b) } }
         }
-        b.el(.Row, "theme-chips") { mut b =>
+        b.el(.Row, "wrap-mid") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.themes.NEW), icon: "plus" }, Msg.New)
             let on = b.on(.Files, Msg.Import { files: "" })
             b.enter(view.Node { kind: .FilePick, look: "quiet", label: c.t(lang.themes.OPEN), fill: ".json,application/json", on: [on] })
@@ -108,7 +108,7 @@ fn color(c: app.base.Core, e: Edit, at: Spot, label: lang.Text, mut b: view.Buil
 
 fn editor(s: State, e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let t: view model.Theme = e.now
-    b.el(.Row, "theme-chips") { mut b =>
+    b.el(.Row, "wrap-mid") { mut b =>
         let back = kit.Button { label: c.t(lang.BACK), icon: "back" }
         if draft(s) is .None { kit.button(mut b, back, Msg.CloseEdit) } else {
             let on = b.opens(.Press, 90)
@@ -180,13 +180,10 @@ fn editor(s: State, e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "about-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "about-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12, align: .Center } }
     kit.Look { name: "about-link", is: kit.Style { ink: .AccentText, text: .Label, pad: kit.sides(4, 4) } }
     kit.Look { name: "keys-row", is: kit.Style { row: true, w: .Fill, min_h: 32, gap: 16, align: .Center } }
     kit.Look { name: "keys-key", is: kit.Style { pad: kit.sides(8, 2), radius: .Sm, bg: .Field, text: .Small, ink: .Text } }
-    kit.Look { name: "theme-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "theme-grid", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12 } }
     kit.Look { name: "theme-none", is: kit.Style { w: .Fill, pad: kit.all(24), gap: 8, align: .Center, radius: .Lg, line: .Line } }
     kit.Look { name: "theme-card", is: kit.Style { w: .Px(152), gap: 4 } }
     kit.Look { name: "theme-pick", is: PICK }

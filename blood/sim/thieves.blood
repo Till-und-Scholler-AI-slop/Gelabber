@@ -117,7 +117,7 @@ fn ageless(table: str, row: str) -> str {
         let end = out.find_from(",", at) ?? out.len()
         out = "${out[..at]}${out[end..]}"
     }
-    out
+    out.replace("\"stance\":\"Rings\"", "\"stance\":\"Silent\"")
 }
 
 /// Every row there is, after the name of its table. Ids are used up by whatever happens, also in vain, and a call that

@@ -17,8 +17,6 @@ priv fn write(mut s: srv.live.Stage, who: srv.live.Actor, text: str) -> model.Me
     message
 }
 
-priv fn ms(n: i64) -> std.time.Duration { std.time.nanos(n.to_u64() * 1_000_000) }
-
 /// The texts in the text room, from old to new.
 priv fn texts(s: srv.live.Stage) -> Vec<str> needs { sql.Db } fails { sql.Error, model.Refusal } {
     let out: Vec<str> = []
@@ -40,7 +38,7 @@ test "MSG-121 MSG-122 a saved message is there for its owner only, newest first,
         let two = write(mut s, till, "two")?
         let _ = ask(mut s, rafi, .Save { message: one.id })?
         let _ = ask(mut s, rafi, .Save { message: one.id })?
-        std.sys.Clock.Test.advance(ms(5))
+        srv.live.later(5)
         let _ = ask(mut s, rafi, .Save { message: two.id })?
         assert (try ask(mut s, eva, .Save { message: two.id })) == .Err(.Missing)
         assert news(mut s, rafi)?.len() == 2 && news(mut s, till)?.is_empty()
@@ -176,7 +174,7 @@ test "MSG-127 what cannot go out stays with its reason, a full minute is tried a
         srv.later.send_out(mut s.world, now + 60_000 + 86_400_001, [])?
         assert start(till)?.scheduled[0].failed == .Some(.Bad { field: .Time, why: .Long })
         // Failed ones go after a month.
-        std.sys.Clock.Test.advance(ms(2_592_000_000 + 2 * 86_400_000))
+        srv.live.later(2_592_000_000 + 2 * 86_400_000)
         s.world.act<()>(.None) { mut w =>
             tick(mut w)?
         }?

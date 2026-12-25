@@ -27,7 +27,7 @@ test "VOX-104 the picture of a Live comes from its own device, one in ten second
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
         // A picture is known by its time, and 0 is none.
-        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        srv.live.later(1_000)
         let (till, rafi, voice) = (s.till.clone(), s.rafi.clone(), s.voice)
         let seat = sit(mut s, till, voice)?
         let at = "${seat.id.n}"
@@ -52,7 +52,7 @@ test "VOX-104 the picture of a Live comes from its own device, one in ten second
 test "VOX-105 whoever may join sees the picture until the Live ends or no newer one comes, and nobody else learns of it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
-        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        srv.live.later(1_000)
         let (till, rafi, eva, voice) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.voice)
         let seat = sit(mut s, till, voice)?
         let live = model.Call.State { live: true }
@@ -64,7 +64,7 @@ test "VOX-105 whoever may join sees the picture until the Live ends or no newer 
         // The camera goes on or off beside it.
         news(mut s, .Changed { seat: seat.clone(), now: model.Call.State { camera: true, ..live } })?
         assert still(mut s, .Some(rafi.clone()), .Get, path) is .Ok(.Some(_))
-        std.sys.Clock.Test.advance(std.time.nanos(121_000_000_000))
+        srv.live.later(121_000)
         second(mut s)?
         assert version(s, rafi) == 0 && still(mut s, .Some(rafi.clone()), .Get, path) == .Err(.Missing)
         assert still(mut s, .Some(till.clone()), .Post, "${seat.id.n}", grey(360, 640)?) is .Ok(.Some(_))

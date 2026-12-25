@@ -27,8 +27,8 @@ test "SRV-009 only a manager changes the picture, and only with an upload of the
         let s = open()?
         let (till, rafi, eva, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.server)
         let rafis = put_up(s, rafi, .Face, 900)?
-        assert (try ask(mut s, rafi, rafis.clone())) == .Err(.Denied(.Lacks(.ManageServer)))
-        assert (try ask(mut s, till, rafis.clone())) == .Err(.Missing)
+        assert (try ask(mut s, rafi, rafis)) == .Err(.Denied(.Lacks(.ManageServer)))
+        assert (try ask(mut s, till, rafis)) == .Err(.Missing)
         assert (try ask(mut s, eva, rafis)) == .Err(.Missing)
         assert (try ask(mut s, rafi, .Server(.NoPicture { server, part: .Face }))) == .Err(.Denied(.Lacks(.ManageServer)))
     }

@@ -258,7 +258,7 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
     let walk = b.on(.Walk, Msg.FinderWalk { by: "" })
     let take = b.on(.Take, Msg.FinderTake(f.at))
     let phone = c.shape is .Phone
-    b.el(.Row, "finder-head") { mut b =>
+    b.el(.Row, "row-4") { mut b =>
         b.el(.Col, "grow") { mut b =>
             kit.search_on(mut b, kit.Search { label: c.t(lang.shell.FINDER_HINT), value: f.typed.clone(), flags: view.AUTOFOCUS }, [typed, walk, take], [view.On { event: .Press, act: typed.act }])
         }
@@ -280,6 +280,6 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
-    if !(c.shape is .Phone) { b.words(.Para, "finder-help", c.t(lang.shell.FINDER_HELP)) }
+    if !(c.shape is .Phone) { b.words(.Para, "small-wide", c.t(lang.shell.FINDER_HELP)) }
     b.leave()
 }

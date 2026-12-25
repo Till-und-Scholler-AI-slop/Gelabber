@@ -14,8 +14,6 @@ pub fn looks() -> Vec<kit.Look> {
 
 fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-grid", is: kit.Style { row: true, wrap: true, max_w: 480, gap: 8 } }
-    kit.Look { name: "files-seat", is: kit.Style {} }
-    kit.Look { name: "files-one", is: kit.Style { w: .Fill } }
     kit.Look { name: "files-picture", is: kit.Style { radius: .Lg, bg: .Field } }
     kit.Look { name: "files-image", is: kit.Style { radius: .Lg } }
     kit.Look { name: "files-more", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(12, 6), align: .Center, radius: .Lg, bg: .Raised, ink: .Text, text: .Head, pin: .BottomEnd } }
@@ -26,7 +24,6 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-cover", is: COVER }
     kit.Look { name: "files-lost", is: kit.Style { gap: 4, align: .Center, justify: .Center, radius: .Lg, bg: .Field, line: .Line, ink: .Muted } }
     kit.Look { name: "files-lost-text", is: kit.Style { text: .Label } }
-    kit.Look { name: "files-lost-row", is: kit.Style { row: true, gap: 4, align: .Center } }
     kit.Look { name: "files-card", is: kit.Style { row: true, w: .Fill, max_w: 360, pad: kit.all(12), gap: 12, align: .Center, radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "files-text", is: kit.Style { w: .Fill, max_w: 720, radius: .Lg, line: .Line, bg: .Panel } }
     kit.Look { name: "files-text-head", is: kit.Style { row: true, w: .Fill, pad: kit.sides(12, 8), gap: 8, align: .Center } }
@@ -37,17 +34,12 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-reader-tools", is: kit.Style { row: true, wrap: true, w: .Fill, pad: kit.sides(16, 8), gap: 24 } }
     kit.Look { name: "files-reader-text", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 8, scroll: true } }
     kit.Look { name: "files-theme", is: kit.Style { w: .Px(240), pad: kit.all(8), gap: 8, radius: .Lg, line: .Line } }
-    kit.Look { name: "files-theme-end", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "files-both", is: kit.Style { row: true, w: .Fill, max_w: 404, gap: 8, align: .Center } }
-    kit.Look { name: "files-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
-    kit.Look { name: "files-size", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
 
     kit.Look { name: "files-page", is: kit.Style { w: .Fill, max_w: 456, pad: kit.all(12), gap: 8, align: .Start, radius: .Lg, line: .Line, bg: .Panel } }
     kit.Look { name: "files-page-colour", is: kit.Style { radius: .Full } }
     kit.Look { name: "files-page-row", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Start } }
-    kit.Look { name: "files-page-text", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "files-page-title", is: kit.Style { text: .Body, strong: true, ink: .AccentText } }
-    kit.Look { name: "files-page-words", is: kit.Style { text: .Body, ink: .Text } }
     kit.Look { name: "files-page-play-words", is: kit.Style { cut: true } }
     kit.Look { name: "files-page-play", is: kit.Style { row: true, max_w: 432, h: .Px(28), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, line: .Outline, text: .Label, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
 
@@ -55,38 +47,29 @@ fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "files-tile", is: kit.Style { row: true, w: .Px(260), min_h: 96, pad: kit.all(12), gap: 12, align: .Center, radius: .Md, bg: .Panel, line: .Line } }
     kit.Look { name: "files-thumb", is: kit.Style { radius: .Md, bg: .Field } }
     kit.Look { name: "files-thumb-none", is: kit.Style { row: true, align: .Center, justify: .Center, radius: .Md, bg: .Field, ink: .Muted } }
-    kit.Look { name: "files-tile-words", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "files-tile-row", is: kit.Style { row: true, gap: 4 } }
     kit.Look { name: "files-wrong", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), text: .Small, ink: .DangerText } }
 
     kit.Look { name: "files-tabs", is: kit.Style { w: .Fill, pad: kit.sides(12, 0) } }
     kit.Look { name: "files-pane", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(12), gap: 12, scroll: true } }
-    kit.Look { name: "files-tiles", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "files-thumb-link", is: kit.Style { row: true, w: .Px(80), h: .Px(80), align: .Center, justify: .Center, radius: .Md, bg: .Field, ink: .Muted, hover: kit.OVER } }
-    kit.Look { name: "files-list", is: kit.Style { w: .Fill, gap: 12 } }
-    kit.Look { name: "files-item", is: kit.Style { w: .Fill, gap: 4 } }
-    kit.Look { name: "files-item-by", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "files-link", is: kit.Style { w: .Fill, pad: kit.all(12), radius: .Lg, line: .Line, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
 
     kit.Look { name: "files-viewer", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia } }
     kit.Look { name: "files-head", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(16, 0), gap: 4, align: .Center } }
-    kit.Look { name: "files-title", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "files-by", is: kit.Style { w: .Fill, text: .Small, cut: true } }
     kit.Look { name: "files-zoom", is: kit.Style { w: .Px(48), text: .Label, center: true } }
     kit.Look { name: "files-tool", is: TOOL }
     kit.Look { name: "files-stage", is: kit.Style { row: true, w: .Fill, h: .Fill, pad: kit.sides(8, 0), gap: 8, align: .Center } }
     kit.Look { name: "files-middle", is: kit.Style { w: .Fill, h: .Fill, align: .Center, justify: .Center } }
     kit.Look { name: "files-large", is: kit.Style { w: .Fill, h: .Fill } }
-    kit.Look { name: "files-zoomed", is: kit.Style {} }
     kit.Look { name: "cut-dialog", is: kit.Style { w: .Fill, max_w: 760, pad: kit.all(24), gap: 16, bg: .Raised, radius: .Xl, shadow: 2, ink: .Text, text: .Body } }
     kit.Look { name: "cut-sheet", is: kit.Style { w: .Fill, pad: kit.all(16), gap: 12, bg: .Raised, radius: .Xl, shadow: 2, ink: .Text, text: .Body } }
     kit.Look { name: "cut-stage", is: kit.Style { w: .Fill, h: .Px(440), bg: .Bg, radius: .Lg } }
     kit.Look { name: "cut-stage-phone", is: kit.Style { w: .Fill, h: .Px(340), bg: .Bg, radius: .Lg } }
-    kit.Look { name: "cut-picture", is: kit.Style {} }
     kit.Look { name: "cut-shade", is: kit.Style { bg: .Scrim } }
     kit.Look { name: "cut-box", is: kit.Style { line: .Focus, thick: true } }
     kit.Look { name: "cut-dot", is: kit.Style { w: .Px(14), h: .Px(14), bg: .Accent, line: .OnAccent, radius: .Full } }
-    kit.Look { name: "cut-tools", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "cut-size", is: kit.Style { text: .Label, ink: .Muted } }
     kit.Look { name: "files-caption", is: kit.Style { w: .Fill, pad: kit.sides(16, 12), text: .Body, center: true } }
 ] }

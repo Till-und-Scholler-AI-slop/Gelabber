@@ -3,7 +3,7 @@ namespace srv.servers
 /// Adds a picture of this person as an emoji. The answer is the emoji.
 priv fn added(mut s: srv.live.Stage, who: srv.live.Actor, name: str, n: i64) -> model.Emoji needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let cmd = brought(s, who, name, n)?
-    let .Later(.Shrink { id, .. }) = ask(mut s, who, cmd.clone())? else { fail .Broken }
+    let .Later(.Shrink { id, .. }) = ask(mut s, who, cmd)? else { fail .Broken }
     let kept = jobs.Kept { look: upload.Look { mime: "image/webp", width: 128, height: 64 }, size: 7 }
     assert ask(mut s, who, cmd, .Some(.Cut { id, kept }))? == .Yes(.Done)
     emoji_of(s.world, s.server).find(id) ?? fail .Missing

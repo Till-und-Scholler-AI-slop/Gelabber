@@ -2,7 +2,7 @@ namespace srv.gifs
 
 priv const KEY: str = "secret-key"
 
-priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } {
+priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } {
     let s = srv.live.Stage.open([tables()])?
     s.world.settings.gif_key = KEY.clone()
     s
@@ -45,7 +45,6 @@ priv fn json(slug: str) -> str {
 }
 priv fn told(slug: str) -> jobs.Done { .Told(.Some(jobs.Fetched { status: 200, body: std.bytes.of_str("{\"result\":true,\"data\":{\"data\":[${json(slug)}],\"has_next\":true}}") })) }
 priv fn too_many(wait: str) -> jobs.Done { .Told(.Some(jobs.Fetched { status: 429, wait: wait.clone() })) }
-priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
 priv fn search_for(text: str, page: u32 = 1) -> model.Gif.Command { .Search { text: text.clone(), page } }
 priv fn url_of(j: Option<jobs.Job>) -> str { if j is .Some(.Ask(f)) { f.url.clone() } else { "" } }
 
@@ -82,20 +81,20 @@ test "MSG-091 OPS-231 an answer serves everybody for ten minutes, and a tired se
         // Another page is another question.
         let (_, second) = run(mut s, till, search_for("cat", 2), told("b"))?
         assert url_of(second).contains("page=2&")
-        later(600_000)
+        srv.live.later(600_000)
         let (_, again) = run(mut s, till, search_for("cat"), told("a"))?
         assert again is .Some(_)
-        later(1000)
+        srv.live.later(1000)
         assert (try run(mut s, rafi, search_for("dog"), too_many("120"))) == .Err(.Gif(.Paused { wait_ms: 120_000 }))
         // Nobody asks now, but what is known is still there.
-        later(20_000)
+        srv.live.later(20_000)
         assert (try run(mut s, till, search_for("bird"), told("a"))) == .Err(.Gif(.Paused { wait_ms: 100_000 }))
         assert run(mut s, till, search_for("cat"), told("a"))?.1 is .None
-        later(100_000)
+        srv.live.later(100_000)
         let waits: Vec<(str, u64)> = [("", 60_000), ("5", 60_000), ("90000", 3_600_000)]
         for (said, wait_ms) in waits {
             assert (try run(mut s, rafi, search_for("dog"), too_many(said))) == .Err(.Gif(.Paused { wait_ms }))
-            later(3_600_000)
+            srv.live.later(3_600_000)
         }
         s.world.set(.GifKeptMinutes, "0")?
         let _ = run(mut s, rafi, search_for("fox"), told("a"))?

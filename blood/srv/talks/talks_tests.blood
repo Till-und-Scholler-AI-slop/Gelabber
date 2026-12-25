@@ -95,15 +95,17 @@ test "MSG-165 bots take no messages, and a server whose messages are paused is n
             w.put_member(server, bot, 1)?
         }?
         assert refused(mut s, till, .Open { user: bot }) == .Some(.Denied(.Bot))
-        for paused in [true, false] {
-            s.world.act<()>(.None) { mut w =>
-                let .Some(c) = w.servers.get_view(server) else { return }
-                let board = c.board.clone()
-                board.safety.talks_paused = paused
-                w.put_board(board)?
-            }?
-            assert refused(mut s, till, .Open { user: rafi.user }) == (if paused { .Some(.Denied(.DirectPaused)) } else { .None })
-        }
+        s.world.act<()>(.None) { mut w =>
+            let .Some(c) = w.servers.get_view(server) else { return }
+            let board = c.board.clone()
+            board.safety.paused_until_ms = srv.live.now_ms() + 3_600_000
+            board.safety.talks_paused = true
+            w.put_board(board)?
+        }?
+        assert refused(mut s, till, .Open { user: rafi.user }) == .Some(.Denied(.DirectPaused))
+        // The end of the pause comes by itself: nobody has to lift it.
+        srv.live.later(3_600_000)
+        assert refused(mut s, till, .Open { user: rafi.user }) == .None
     }
 }
 
@@ -196,7 +198,7 @@ test "MSG-168 pinned conversations say when, for their person alone, on all devi
         let second = opened(mut s, till, .Open { user: rafi.user })?
         let pinned: Vec<i64> = []
         for room in [second, first] {
-            std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+            srv.live.later(60_000)
             let _ = (s.heard(till)?, s.heard(eva)?)
             assert ask(mut s, till, .Pin { room, on: true })? is .Yes(_)
             pinned.push(srv.live.now_ms())
@@ -252,7 +254,7 @@ test "MSG-178 a group takes three to ten friends who do not block each other, an
         let make = model.Talk.Command.Group { key: "a", people: [rafi.user, eva.user, till.user], name: " Seefahrt " }
         let room = opened(mut s, till, make)?
         assert opened(mut s, till, make)? == room
-        let told = s.heard(eva)?
+        let told = s.heard(eva)?.filter({ e => !(e is .People(_)) })
         assert told.len() == 1 && told[0] is .Talk(.Changed { talk, people }) && talk.room.name == "Seefahrt" && talk.people.len() == 3 && people.len() == 3
         let many: Vec<model.Id<model.User>> = []
         for i in 0..8i64 {
@@ -288,7 +290,7 @@ test "MSG-179 MSG-169 everybody in a group renames it, adds friends and leaves, 
         assert refused(mut s, eva, .Close { room }) == .Some(.Denied(.WrongRoom))
         // Who is no friend of the one who adds stays out.
         assert refused(mut s, eva, .Add { room, people: [jo] }) == .Some(.Person { user: jo, why: .NotFriends })
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         assert ask(mut s, rafi, .Add { room, people: [jo] })? is .Yes(_)
         // Jo reads only from now on.
         assert srv.live.access(s.world, jo, room)?.history_from_ms == srv.live.now_ms()
@@ -346,5 +348,26 @@ test "VOX-217 somebody who is added to a group while its call runs sees the call
         assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
         let got = s.heard(eva)?
         assert got.any({ e => e is .Call(.Now(c)) && c.room == room && c.sitters.len() == 1 }) && !got.any({ e => e is .Call(.Rings(_)) })
+    }
+}
+
+test "people who meet in a group see at once who of them is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let jo: model.Id<model.User> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_person(model.User { id: jo, name: "Jo", username: "jo" })?
+            w.put_friends(rafi.user, jo, 1)?
+            w.put_friends(rafi.user, eva.user, 1)?
+            w.put_friends(rafi.user, till.user, 1)?
+        }?
+        let _ = s.heard(eva)?
+        let _ = s.heard(till)?
+        // Eva and Till have nothing else in common.
+        let room = opened(mut s, rafi, .Group { key: "a", people: [eva.user, jo], name: "" })?
+        assert !s.heard(till)?.any({ e => e is .People(.Shown(x)) && x.user == eva.user })
+        assert ask(mut s, rafi, .Add { room, people: [till.user] })? is .Yes(_)
+        for (viewer, other) in [(eva.clone(), till.user), (till, eva.user)] { assert s.heard(viewer)?.any({ e => e is .People(.Shown(x)) && x.user == other && x.presence == .Online }) }
     }
 }

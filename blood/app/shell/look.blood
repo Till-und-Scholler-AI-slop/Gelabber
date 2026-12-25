@@ -9,7 +9,6 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "start-name", is: kit.Style { text: .Display, ink: .Text, center: true } }
     // The browser lets it appear after a moment (host/web/site/base.css).
     kit.Look { name: "start-word", is: kit.Style { max_w: 360, text: .Body, ink: .Muted, center: true } }
-    kit.Look { name: "out-end", is: kit.Style { row: true, w: .Fill, justify: .Center } }
     kit.Look { name: "app-out", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "skip", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(16, 0), align: .Center, radius: .Md, text: .Label, bg: .Raised, ink: .Text, shadow: 2 } }
     kit.Look { name: "frame", is: kit.Style { w: .Fill, h: .Fill } }
@@ -18,8 +17,6 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "lists-phone", is: kit.Style { apart: true, row: true, w: .Fill, h: .Fill } }
     kit.Look { name: "rooms-pane", is: kit.Style { h: .Fill, bg: .Panel } }
     kit.Look { name: "rooms-pane-phone", is: kit.Style { w: .Fill, h: .Fill, bg: .Panel } }
-    kit.Look { name: "rooms-top", is: kit.Style { w: .Fill, h: .Fill } }
-    kit.Look { name: "talk-frame", is: kit.Style { w: .Fill, h: .Fill } }
     kit.Look { name: "main-pane", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
     kit.Look { name: "side", is: kit.Style { apart: true, h: .Fill, bg: .Panel } }
     kit.Look { name: "side-phone", is: kit.Style { apart: true, w: .Fill, h: .Fill, bg: .Panel } }
@@ -30,7 +27,6 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "chat-button", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(8, 0), gap: 4, align: .Center, justify: .Center, radius: .Md, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN, selected: kit.Paint { bg: .Hover, ink: .Text } } }
     kit.Look { name: "place-of", is: kit.Style { w: .Fill, pad: kit.Pad { l: 8, r: 8 }, gap: 8 } }
     kit.Look { name: "side-watch", is: kit.Style { w: .Fill, pad: kit.sides(16, 8), gap: 8 } }
-    kit.Look { name: "side-body", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
     kit.Look { name: "set-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { t: 8, r: 8, b: 16, l: 8 }, gap: 2, scroll: true } }
     kit.Look { name: "set-find", is: kit.Style { w: .Fill, pad: kit.sides(8, 8) } }
     kit.Look { name: "finder-count", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 8, b: 0, l: 8 }, text: .Small, ink: .Muted } }
@@ -41,18 +37,14 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "set-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(24), scroll: true, align: .Center } }
     kit.Look { name: "set-page-phone", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), scroll: true } }
     kit.Look { name: "set-body", is: kit.Style { w: .Fill, max_w: 720, gap: 32 } }
-    kit.Look { name: "set-name", is: kit.Style { text: .Title, ink: .Text } }
     kit.Look { name: "set-draft", is: kit.Style { w: .Fill, pad: kit.sides(24, 12), align: .Center, bg: .Raised, shadow: 1, text: .Body, ink: .Text } }
     kit.Look { name: "set-draft-row", is: kit.Style { row: true, w: .Fill, max_w: 720, gap: 8, align: .Center } }
-    kit.Look { name: "set-draft-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "finder", is: kit.Style { w: .Fill, max_w: 560, pad: kit.all(12), gap: 8, bg: .Raised, radius: .Xl, shadow: 2, ink: .Text, text: .Body } }
-    kit.Look { name: "finder-head", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
     kit.Look { name: "finder-list", is: kit.Style { w: .Fill, h: .Px(360), gap: 2, scroll: true } }
     kit.Look { name: "finder-list-phone", is: kit.Style { w: .Fill, h: .Fill, gap: 2, scroll: true } }
     kit.Look { name: "finder-row", is: ROW }
     kit.Look { name: "finder-row-on", is: kit.Style { bg: .Selected, ..ROW } }
     kit.Look { name: "finder-where", is: kit.Style { max_w: 200, text: .Small, ink: .Muted, cut: true } }
-    kit.Look { name: "finder-help", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "finder-phone", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(12), gap: 8, bg: .Raised, ink: .Text, text: .Body } }
     kit.Look { name: "bar", is: kit.Style { row: true, w: .Fill, h: .Px(48), pad: kit.sides(8, 0), gap: 8, align: .Center } }
     kit.Look { name: "lists-button", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(8, 0), gap: 4, align: .Center, radius: .Md, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN } }

@@ -5,17 +5,12 @@ const BOX: kit.Style = kit.Style { w: .Px(420), h: .Px(440), pad: kit.all(12), g
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "gifs", is: BOX }
     kit.Look { name: "gifs-phone", is: kit.Style { w: .Fill, h: .Px(480), ..BOX } }
-    kit.Look { name: "gifs-line", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "gifs-wrong", is: kit.Style { w: .Fill, text: .Small, ink: .DangerText } }
     kit.Look { name: "gifs-body", is: kit.Style { w: .Fill, h: .Fill, gap: 8, align: .Start, scroll: true } }
     kit.Look { name: "gifs-head", is: kit.Style { w: .Fill, text: .Small, strong: true, ink: .Muted } }
-    kit.Look { name: "gifs-topics", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
     kit.Look { name: "gifs-grid", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Start } }
-    kit.Look { name: "gifs-column", is: kit.Style { w: .Fill, gap: 8 } }
-    kit.Look { name: "gifs-seat", is: kit.Style {} }
     kit.Look { name: "gifs-tile", is: kit.Style { radius: .Md, bg: .Field } }
     kit.Look { name: "gifs-image", is: kit.Style { radius: .Md } }
     kit.Look { name: "gifs-star", is: kit.Style { row: true, pad: kit.all(4), pin: .TopEnd } }
     kit.Look { name: "gifs-ground", is: kit.Style { row: true, radius: .Md, bg: .Raised } }
-    kit.Look { name: "gifs-credit", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
 ] }

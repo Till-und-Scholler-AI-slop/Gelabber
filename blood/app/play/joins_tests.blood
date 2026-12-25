@@ -477,3 +477,18 @@ test "SRV-157 from the page of one's own requests the way back leads to where on
     p.press("Meine Anfragen")
     assert p.fake.done.contains(app.base.Fx.Go { path: "/join-requests", replace: false })
 }
+
+test "a page that was asked for too often says so and is asked for again" {
+    let s = sample()
+    s.publish()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let p = at(move s.fake, "/")
+    for path in ["/invite/$code", "/discover?find=Sofa"] {
+        p.fake.refuse = .Some(.TooOften { wait_ms: 9000 })
+        p.tell(.Went { path: path.clone() })
+        assert p.says("Das war zu oft") && !p.says("Einladung ungültig")
+        p.fake.refuse = .None
+        p.press("Erneut versuchen")
+        assert p.has("Zum Server") && !p.says("Das war zu oft")
+    }
+}

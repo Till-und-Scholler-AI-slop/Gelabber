@@ -178,19 +178,13 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Desk(.Tray(.Quit)) => c.fx.push(.Desk(.Quit))
         .Desk(.Tray(.Open)) => c.fx.push(.Desk(.Raise))
         .Desk(.NotOpened { href }) => c.say(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED })
-        .Desk(.Saved { path }) => c.offer(c.both() { c => lang.desktop.saved(c.language, name_of(path)) }, lang.desktop.IN_FOLDER, "$REVEAL$path")
+        .Desk(.Saved { path }) => c.offer(c.both() { c => lang.desktop.saved(c.language, app.base.last_part(path)) }, lang.desktop.IN_FOLDER, "$REVEAL$path")
         .Desk(.NotSaved) => c.say(lang.desktop.NOT_SAVED)
         .Desk(.Looked(l)) => looked(mut s, l, mut c)
         .Desk(.Field(f)) => s.field = .Some(f)
         _ => {}
     }
     c.newer = match waiting(s, c) { .Some(n) => n.version.clone(), .None => "" }
-}
-
-fn name_of(path: str) -> str {
-    let at: u64 = 0
-    for i in 0..path.len() { if path.byte(i) == '/' || path.byte(i) == '\\' { at = i + 1 } }
-    path[at..].clone()
 }
 
 fn updated(mut s: State, u: app.base.UpdateNews, mut c: app.base.Core) {

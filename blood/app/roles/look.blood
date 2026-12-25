@@ -3,38 +3,23 @@ namespace app.roles
 const ROW: kit.Style = kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.Pad { t: 0, r: 4, b: 0, l: 0 }, gap: 4, align: .Center, radius: .Md, hover: kit.OVER }
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "roles-page", is: kit.Style { w: .Fill, gap: 16 } }
-    kit.Look { name: "roles-head", is: kit.Style { row: true, w: .Fill, gap: 16, align: .Center } }
     kit.Look { name: "roles-hint", is: kit.Style { w: .Fill, ink: .Muted, text: .Body } }
     kit.Look { name: "roles", is: kit.Style { row: true, w: .Fill, gap: 32, pad: kit.Pad { t: 8, r: 0, b: 0, l: 0 } } }
     kit.Look { name: "roles-list", is: kit.Style { w: .Px(220), gap: 8 } }
     kit.Look { name: "roles-list-phone", is: kit.Style { w: .Fill, gap: 8, pad: kit.Pad { t: 16, r: 0, b: 0, l: 0 } } }
-    kit.Look { name: "roles-rows", is: kit.Style { w: .Fill, gap: 2 } }
     kit.Look { name: "roles-row", is: ROW }
     kit.Look { name: "roles-here", is: kit.Style { bg: .Selected, strong: true, ..ROW } }
     kit.Look { name: "roles-open", is: kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md } }
-    kit.Look { name: "roles-name", is: kit.Style { w: .Fill, text: .Body, cut: true } }
-    kit.Look { name: "roles-count", is: kit.Style { text: .Small, ink: .Muted } }
-    kit.Look { name: "roles-editor", is: kit.Style { w: .Fill, gap: 16 } }
-    kit.Look { name: "roles-back", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "roles-part", is: kit.Style { w: .Fill, text: .Head, cut: true } }
-    kit.Look { name: "roles-switches", is: kit.Style { w: .Fill } }
     kit.Look { name: "roles-group", is: kit.Style { w: .Fill, pad: kit.Pad { t: 8, r: 0, b: 0, l: 0 } } }
-    kit.Look { name: "roles-colours", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
     kit.Look { name: "roles-colour", is: kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "roles-colour-on", is: kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Full, line: .AccentText, bg: .Selected } }
     kit.Look { name: "roles-colour-phone", is: kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Full, pressed: kit.DOWN } }
     kit.Look { name: "roles-colour-phone-on", is: kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Full, line: .AccentText, bg: .Selected } }
-    kit.Look { name: "roles-tools", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
-    kit.Look { name: "roles-people", is: kit.Style { w: .Fill, gap: 2 } }
-    kit.Look { name: "roles-person", is: kit.Style { w: .Fill, text: .Body, cut: true } }
     kit.Look { name: "roles-room", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 12, pad: kit.sides(8, 0), align: .Center } }
     kit.Look { name: "roles-adder", is: kit.Style { w: .Fill, max_h: 360, gap: 2, scroll: true } }
     kit.Look { name: "access", is: kit.Style { row: true, w: .Fill, gap: 32 } }
     kit.Look { name: "access-phone", is: kit.Style { w: .Fill, gap: 24 } }
-    kit.Look { name: "access-list", is: kit.Style { w: .Fill, gap: 8 } }
-    kit.Look { name: "access-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "access-title", is: kit.Style { w: .Fill, text: .Head } }
     kit.Look { name: "access-names", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 12, align: .Center, pad: kit.sides(0, 8) } }
-    kit.Look { name: "access-name", is: kit.Style { row: true, gap: 8, align: .Center } }
 ] }

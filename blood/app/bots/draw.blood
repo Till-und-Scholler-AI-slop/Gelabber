@@ -2,10 +2,10 @@ namespace app.bots
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
     let kind: Kind = if key == "bots" { .Bot } else { .Hook }
-    b.el(.Col, "mod-page") { mut b =>
+    b.el(.Col, "col-16") { mut b =>
         head(s, c, kind, mut b)
         if s.failed is .Some(no) {
-            kit.notice(mut b, kit.Notice { mood: .Danger, text: c.why(no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, .Visit) }
+            kit.notice(mut b, kit.Notice { mood: .Danger, text: c.why(no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, .Visit) }
             return
         }
         if kind is .Bot { bots(s, c, mut b) } else { hooks(s, c, mut b) }
@@ -22,7 +22,7 @@ fn head(s: State, c: app.base.Core, kind: Kind, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Link, look: "open-there", href: if bot { lang.BOTS_GUIDE } else { lang.HOOKS_GUIDE } })
     b.run(c.t(if bot { lang.bots.BOTS_GUIDE } else { lang.bots.HOOKS_GUIDE }))
     b.leave()
-    b.el(.Row, "mod-head") { mut b =>
+    b.el(.Row, "row-16") { mut b =>
         b.words(.Status, "mod-hint", match count { .Some(n) => lang.bots.count(c.language, n, most), .None => "" })
         let why = if full { c.t(if bot { lang.bots.BOTS_FULL } else { lang.bots.HOOKS_FULL }) } else { "" }
         kit.button(mut b, kit.Button { label: c.t(if bot { lang.bots.ADD_BOT } else { lang.bots.ADD_HOOK }), tone: .Main, icon: "plus", flags: if full || count is .None { view.DISABLED } else { 0 }, why, mark: "bots.new" }, .New(kind))
@@ -38,7 +38,7 @@ fn date(c: app.base.Core, ms: i64) -> str { c.moment(ms).date(c.language) }
 fn bots(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(all) = s.bots else { return kit.skeleton(mut b, 3, true) }
     if all.is_empty() { return empty(c, "bot", lang.bots.NO_BOTS, mut b) }
-    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.bots.BOTS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.bots.BOTS) })
     for x in all { bot_row(s, c, x, mut b) }
     b.leave()
 }
@@ -48,8 +48,8 @@ fn bot_row(s: State, c: app.base.Core, x: model.Bot, mut b: view.Build<Msg>) {
     let name = name_of(c, x.user)
     b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(x.user.n.to_u64(), 1) | 1 })
     kit.face(mut b, c.face(x.user, 40))
-    b.el(.Col, "mod-lines") { mut b =>
-        b.words(.Para, "mod-name", name)
+    b.el(.Col, "col-2") { mut b =>
+        b.words(.Para, "label-cut", name)
         b.words(.Para, "field-hint", lang.bots.made(c.language, made_by(c, x.by), date(c, x.made_ms)))
         b.words(.Para, "field-hint", match x.used_ms { .Some(ms) => lang.bots.used(c.language, c.when(ms)), .None => c.t(lang.bots.UNUSED) })
         roles(c, server, x.user, name, mut b)
@@ -65,7 +65,7 @@ fn roles(c: app.base.Core, server: model.Id<model.Server>, bot: model.Id<model.U
     let .Some(m) = c.member(server, bot) else { return }
     let .Some(realm) = c.realms.get_view(server) else { return }
     let give = realm.board.roles.filter({ r => app.moderation.may_give(c, server, m, r.id) })
-    b.enter(view.Node { kind: .Row, look: "mod-roles-phone" })
+    b.enter(view.Node { kind: .Row, look: "wrap-4" })
     for r in realm.board.roles { if m.roles.contains(r.id) { app.moderation.role_chip(r, mut b) } }
     if !give.is_empty() {
         let shown = realm.board.roles.filter({ r => m.roles.contains(r.id) || give.any({ x => x.id == r.id }) })
@@ -98,13 +98,13 @@ fn hooks(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.hooks is .None { return kit.skeleton(mut b, 3, true) }
     let all = hooks_here(s, c)
     if all.is_empty() { return empty(c, "plug", if room_here(c).is_some() { lang.bots.NO_HOOKS_HERE } else { lang.bots.NO_HOOKS }, mut b) }
-    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.bots.HOOKS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.bots.HOOKS) })
     for h in all {
         let name = name_of(c, h.user)
         b.enter(view.Node { kind: .Item, look: "mod-entry", key: view.mix(h.user.n.to_u64(), 1) | 1 })
         kit.face(mut b, c.face(h.user, 40))
-        b.el(.Col, "mod-lines") { mut b =>
-            b.words(.Para, "mod-name", name)
+        b.el(.Col, "col-2") { mut b =>
+            b.words(.Para, "label-cut", name)
             if room_here(c) is .None && c.room_at(h.room) is .Some(r) { b.words(.Para, "mod-small", "#${c.room_name(r)}") }
             b.words(.Para, "field-hint", lang.bots.made(c.language, made_by(c, h.by), date(c, h.made_ms)))
             b.words(.Para, "field-hint", lang.bots.ends_in(c.language, h.end))
@@ -122,7 +122,7 @@ fn buttons(c: app.base.Core, kind: Kind, id: model.Id<model.User>, name: str, re
     let l = c.language
     let renew = view.mix(id.n.to_u64(), 66)
     let delete = view.mix(id.n.to_u64(), 67)
-    b.el(.Row, "bot-buttons") { mut b =>
+    b.el(.Row, "beside-4") { mut b =>
         kit.button(mut b, kit.Button { label: lang.bots.edit(l, name), icon: "edit", words: false, tone: .Bare, small: true }, .Edit(kind, id))
         let title = if bot { lang.bots.new_token(l, name) } else { lang.bots.new_address(l, name) }
         let why = if renews { "" } else { c.t(if bot { lang.bots.TOKEN_NOT } else { lang.bots.ADDRESS_NOT }) }
@@ -176,9 +176,9 @@ fn fields(s: State, c: app.base.Core, f: Form, phone: bool, title: str, mut b: v
 
 fn picture(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     let has = !c.picture(id).is_empty()
-    b.el(.Row, "profile-row") { mut b =>
+    b.el(.Row, "row-16") { mut b =>
         kit.face(mut b, kit.Face { size: 64, ..c.face(id, 64) })
-        b.el(.Row, "friends-buttons") { mut b =>
+        b.el(.Row, "beside-wrap") { mut b =>
             b.part({ move x => Msg.Picture(move x) }) { mut b => app.cut.draw_pick(c.t(lang.bots.PICK), mut b) }
             if has { kit.button(mut b, kit.Button { label: c.t(lang.bots.DROP), tone: .Bare, icon: "delete" }, .NoPicture) }
         }
@@ -200,6 +200,5 @@ fn secret(x: Shown, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
 }
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "bot-buttons", is: kit.Style { row: true, gap: 4, align: .Center } }
     kit.Look { name: "bot-secret", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text } }
 ] }

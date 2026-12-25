@@ -119,11 +119,11 @@ test "SRV-230 silent connections end, and so does the seventeenth of one bot" {
         assert got(mut s, 90) == ["4429 too_many_connections"]
         connect(mut s, other, 91)?
         assert got(mut s, 91).is_empty()
-        later(srv.live.GATE_BEAT_MS)
+        srv.live.later(srv.live.GATE_BEAT_MS)
         beat(mut s.world, srv.live.now_ms())?
         assert got(mut s, 91) == ["{\"op\":\"h\"}"]
         let _ = say(mut s, other, 91, "{\"op\":\"h\"}")
-        later(srv.live.GATE_BEAT_MS)
+        srv.live.later(srv.live.GATE_BEAT_MS)
         beat(mut s.world, srv.live.now_ms())?
         let out = s.world.take_out()
         assert out.contains(.Close { conn: 70, code: 1001, reason: "" }) && !out.any({ o => o is .Close { conn: 91, .. } })

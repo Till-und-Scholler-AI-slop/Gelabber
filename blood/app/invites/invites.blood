@@ -5,6 +5,7 @@ namespace app.invites
 const MOST: u64 = 3
 /// So many links of a message are looked at.
 const LINKS_MOST: u64 = 20
+const AGAIN: str = "invites.again"
 
 pub struct Known {
     card: Option<model.Invite.Card> = .None
@@ -68,6 +69,14 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .No { command: .Invite(.Look { code }), refusal } => change(mut s, code) { mut k =>
             k.card = .None
             k.refused = .Some(refusal.clone())
+            if refusal is .TooOften { wait_ms } { c.fx.push(.After { tag: AGAIN, ms: wait_ms.to_i64() }) }
+        }
+        .Timer { tag } if tag == AGAIN => {
+            // The visit counts from 1, so these are asked for anew.
+            let late: Vec<str> = []
+            for code in s.known.keys_view() { if s.known.get_view(code) is .Some(k) && k.card is .None && k.refused is .Some(.TooOften { .. }) { late.push(code.clone()) } }
+            for code in late { let _ = s.known.modify(code) { mut k => k.visit = 0 } }
+            look(mut s, mut c)
         }
         .Yes { command: .Invite(.Take { code }), .. } => change(mut s, code) { mut k => k.busy = false }
         .No { command: .Invite(.Take { code }), refusal } => change(mut s, code) { mut k =>

@@ -2,7 +2,7 @@
 namespace app.moderation
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    b.el(.Col, "mod-page") { mut b =>
+    b.el(.Col, "col-16") { mut b =>
         match page_of(key) {
             .Some(.Members) => draw_members(s, c, mut b)
             .Some(.Bans) => draw_bans(s, c, mut b)
@@ -20,7 +20,7 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     // Whoever was banned may still have a link of somebody else.
     if c.server is .Some(server) && c.can(server, .Manage) {
         let open = b.opens(.Press, REVOKE_KEY)
-        b.el(.Row, "mod-tools") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.invites.REVOKE_ALL), icon: "link", small: true }, [open]) }
+        b.el(.Row, "wrap-8") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.invites.REVOKE_ALL), icon: "link", small: true }, [open]) }
         kit.ask(mut b, REVOKE_KEY, kit.Ask { title: "${c.t(lang.invites.REVOKE_ALL)}?", text: c.t(lang.joining.REVOKE_ALL_TEXT), yes: c.t(lang.joining.REVOKE_ALL) }, .RevokeInvites)
     }
     if failed(s, c, .Bans, mut b) { return }
@@ -29,13 +29,13 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "state") { mut b => kit.message(mut b, "shield", c.t(lang.moderation.NO_BANS), c.t(lang.moderation.NO_BANS_TEXT)) }
         return
     }
-    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.moderation.BANS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.moderation.BANS) })
     for x in bans {
         let name = c.person(x.user)
         b.enter(view.Node { kind: .Item, look: "mod-row", key: view.mix(x.user.n.to_u64(), 1) | 1 })
         kit.face(mut b, c.face(x.user, 32))
-        b.el(.Col, "mod-lines") { mut b =>
-            b.words(.Para, "mod-name", name)
+        b.el(.Col, "col-2") { mut b =>
+            b.words(.Para, "label-cut", name)
             let by = if c.people.contains(x.by) { c.person(x.by) } else { "" }
             b.words(.Para, "field-hint", lang.moderation.banned_by(c.language, by, c.moment(x.at_ms).date(c.language)))
             if !x.reason.is_empty() { b.words(.Para, "mod-small", lang.audit.reason(c.language, x.reason)) }
@@ -52,7 +52,7 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// Says why a page did not load, with a way to try again.
 fn failed(s: State, c: app.base.Core, page: Page, mut b: view.Build<Msg>) -> bool {
     let .Some(no) = s.failed else { return false }
-    kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, .Visit(page)) }
+    kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, .Visit(page)) }
     true
 }
 
@@ -89,9 +89,9 @@ fn draw_safety(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn pause(c: app.base.Core, g: model.Safety, may: bool, mut b: view.Build<Msg>) {
     b.el(.Row, "mod-pause") { mut b =>
-        b.el(.Col, "mod-lines") { mut b =>
+        b.el(.Col, "col-2") { mut b =>
             let on = g.is_paused(c.now_ms)
-            b.words(.Para, "mod-name", if on { lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { c.when(g.paused_until_ms) }) } else { c.t(lang.moderation.PAUSE) })
+            b.words(.Para, "label-cut", if on { lang.moderation.paused(c.language, if g.paused_until_ms == model.FOR_EVER { "" } else { c.when(g.paused_until_ms) }) } else { c.t(lang.moderation.PAUSE) })
             b.words(.Para, "field-hint", c.t(lang.moderation.PAUSE_HINT))
         }
         let flags = if may { 0 } else { view.DISABLED }

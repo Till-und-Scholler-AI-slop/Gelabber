@@ -49,7 +49,7 @@ fn find(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
         let hits = reach(c, s.search)
         // Enter writes to the first one found.
         let first: Vec<view.On> = if hits.is_empty() { [] } else { [b.on(.Submit, Msg.Write(hits[0]))] }
-        b.enter(view.Node { kind: .Form, look: "talks-find", label: c.t(lang.talks.NEW), key: 1, on: first })
+        b.enter(view.Node { kind: .Form, look: "grow", label: c.t(lang.talks.NEW), key: 1, on: first })
         kit.search(mut b, kit.Search { label: c.t(lang.talks.FIND), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
         b.leave()
         if hits.is_empty() {
@@ -63,7 +63,7 @@ fn find(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .List, look: "choose-list", label: c.t(lang.talks.FIND_FOUND), key: 2 })
         for id in hits {
             let on = b.on(.Press, Msg.Write(id))
-            b.enter(view.Node { kind: .Item, look: "friends-list", key: view.mix(id.n.to_u64(), 1) | 1 })
+            b.enter(view.Node { kind: .Item, look: "grow", key: view.mix(id.n.to_u64(), 1) | 1 })
             b.enter(view.Node { kind: .Button, look: "pick", label: lang.people.message_to(c.language, c.person(id)), on: [on] })
             person(c, id, mut b)
             b.leave()
@@ -77,7 +77,7 @@ fn person(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on: .Raised, ..c.face(id, 32) })
     b.el(.Col, "grow") { mut b =>
         c.sign(id, "friend-name", mut b)
-        if c.people.get_view(id) is .Some(u) { b.words(.Para, "friend-under", "@${u.username}") }
+        if c.people.get_view(id) is .Some(u) { b.words(.Para, "small-cut", "@${u.username}") }
     }
 }
 
@@ -95,12 +95,12 @@ fn group(s: State, c: app.base.Core, phone: bool, room: Option<model.Id<model.Ro
     }
     form(s, c, phone, title, if room is .None { c.t(lang.CREATE) } else { c.t(lang.talks.ADD_YES) }, mut b) { mut b =>
         if !s.picked.is_empty() {
-            b.el(.Row, "pick-chips") { mut b => for id in s.picked { kit.chip_off(mut b, c.person(id), lang.talks.unpick(c.language, c.person(id)), Msg.Pick(id)) } }
+            b.el(.Row, "wrap-4") { mut b => for id in s.picked { kit.chip_off(mut b, c.person(id), lang.remove(c.language, c.person(id)), Msg.Pick(id)) } }
         }
         kit.search(mut b, kit.Search { label: c.t(lang.people.SEARCH), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
         b.enter(view.Node { kind: .List, look: "choose-list", label: c.t(lang.talks.GROUP_WHO), key: 2 })
         for id in app.people.found(c, s.search, all) {
-            b.enter(view.Node { kind: .Item, look: "friends-list", key: view.mix(id.n.to_u64(), 1) | 1 })
+            b.enter(view.Node { kind: .Item, look: "grow", key: view.mix(id.n.to_u64(), 1) | 1 })
             kit.check(mut b, kit.Check { label: c.person(id), on: s.picked.contains(id) }, Msg.Pick(id))
             b.leave()
         }

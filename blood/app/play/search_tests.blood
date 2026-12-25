@@ -74,7 +74,7 @@ test "MSG-159 filters are typed or picked, stand as chips, and are taken away ag
     assert p.says("1 Treffer") && p.says("Zug ab Hauptbahnhof")
     p.press("Filter „Enthält: Link“ entfernen")
     // Yesterday, in the person's own calendar.
-    let day = lang.Moment.at(NOW - DAY, p.app.s.core.zone_min)
+    let day = lang.Moment.at(NOW - model.DAY_MS, p.app.s.core.zone_min)
     find(mut p, "am:${day.day}.${day.month}.${day.year} ")
     assert p.says("2 Treffer") && p.says("Einkaufsliste")
     says(mut p, general, till, "Na, <@${rafi.n}>?", .None)
@@ -98,7 +98,7 @@ test "MSG-160 hits come in pages, the newest or the oldest first, and one opens 
     p.press("Neueste zuerst")
     p.press("Älteste zuerst")
     assert p.says("Nachricht 1") && !p.says("Nachricht 60")
-    let first = lang.Moment.at(NOW - 60 * MINUTE, p.app.s.core.zone_min).clock()
+    let first = lang.Moment.at(NOW - 60 * model.MINUTE_MS, p.app.s.core.zone_min).clock()
     p.press("Mira Lang, $first: Nachricht 1")
     assert !p.says("60 Treffer") && p.says("Nachricht 2")
     p.press("Nachrichten suchen")

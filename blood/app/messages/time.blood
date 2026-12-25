@@ -1,13 +1,12 @@
 /// The dialog that puts a time into a text, which everybody then reads on their own clock.
 namespace app.messages
 
-const HOUR_MS: i64 = 3_600_000
 const STYLES: [mark.TimeStyle; 3] = [.Clock, .DateAndClock, .Relative]
 
 pub struct TimeAsk { at: Where, date: str, clock: str, style: u64 = 1 }
 
 fn ask_time(mut s: State, mut c: app.base.Core) {
-    let next = c.moment((c.now_ms / HOUR_MS + 1) * HOUR_MS)
+    let next = c.moment((c.now_ms / model.HOUR_MS + 1) * model.HOUR_MS)
     s.time = .Some(TimeAsk { at: s.at, date: next.day_field(c.language, c.desk.is_some()), clock: next.clock_field() })
 }
 

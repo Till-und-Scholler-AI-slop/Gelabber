@@ -179,4 +179,3 @@ pub fn seen_by(l: model.Language, n: u64) -> str {
     match l { .German => if n == 1 { "Das sieht 1 Mitglied" } else { "Das sehen $n Mitglieder" }, .English => if n == 1 { "1 member sees this" } else { "$n members see this" } }
 }
 pub fn and_more(l: model.Language, n: u64) -> str { match l { .German => "und $n weitere", .English => "and $n more" } }
-pub fn take_name(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }

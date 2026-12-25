@@ -37,7 +37,7 @@ pub fn Stage.open(own: Vec<store.Tables>) -> Stage needs { sql.Db, sql.sqlite.Sq
     Stage { world: w, till, rafi, eva, server, text, voice }
 }
 
-priv fn person(mut w: World, name: str) -> Actor needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error } {
+priv fn person(mut w: World, name: str) -> Actor needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let who = Actor { user: w.new_id(), sign_in: w.new_id() }
     w.put_person(model.User { id: who.user, name: name.clone(), username: name.clone() })?
     who
@@ -71,6 +71,15 @@ pub fn Stage.heard(mut s: Stage, who: Actor) -> Vec<model.Event> fails { std.jso
     s.world.out = move others
     mine
 }
+
+/// The log of the server as its owner reads it, the newest first.
+pub fn Stage.log(s: Stage, kind: Option<model.Audit.Kind> = .None) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let .Yes(.Audit(.Page { entries, .. })) = read_log(s.world, s.till, .Read { server: s.server, by: .None, kind, before: .None })? else { fail .Broken }
+    entries
+}
+
+/// So much time goes by.
+pub fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.millis(ms)) }
 
 /// Makes a role below the others and gives it to these people.
 pub fn Stage.role(mut s: Stage, name: str, flags: [model.Flag], to: [Actor]) -> model.Id<model.Role> needs { sql.Db, std.sys.Clock } fails { sql.Error } {

@@ -42,7 +42,7 @@ test "SRV-021 SRV-023 SRV-024 the owner hands the server on and stays a member, 
         assert (try ask(mut s, till, to(server, till.user))) == .Err(.Denied(.Oneself))
         let _ = ask(mut s, till, .Server(.Change { server, changes: [.Rules("Be kind")] }))?
         s.world.act<()>(.None) { mut w => w.put_accepted(server, till.user, false)? }?
-        s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, srv.live.now_ms() + HOUR)? }?
+        s.world.act<()>(.None) { mut w => w.put_timeout(server, rafi.user, srv.live.now_ms() + model.HOUR_MS)? }?
         assert (try ask(mut s, rafi, .Server(.Delete { server }))) == .Err(.Denied(.OwnerOnly))
         assert ask(mut s, till, to(server, rafi.user))? == .Yes(.Done)
         assert (try srv.live.need_room(s.world, rafi, text, .Write(rights.Letter {}))).is_ok() && (try srv.live.need_room(s.world, till, text, .Write(rights.Letter {}))).is_ok()

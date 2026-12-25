@@ -46,6 +46,10 @@ pub struct State {
     /// The saved messages themselves, absent until the server sent them.
     rows: Option<Vec<model.Message>> = .None
     failed: Option<model.Refusal> = .None
+    /// The saved messages were asked for and have not come.
+    loading: bool = false
+    /// Something changed meanwhile, so they are asked for once more.
+    stale: bool = false
     /// The time that a running poll has left is written anew every minute.
     ticks: bool = false
 }
@@ -129,7 +133,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Move(id) => {
             let .Some(old) = c.later.planned(id) else { return }
-            let w = open_when(c, .Move(id), .Some(std.num.max(old.at_ms, c.now_ms + HOUR_MS)))
+            let w = open_when(c, .Move(id), .Some(std.num.max(old.at_ms, c.now_ms + model.HOUR_MS)))
             w.text = old.text.clone()
             s.when = .Some(move w)
         }
@@ -163,12 +167,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .End(id) => c.ask(.Poll(.End { id }))
     }
-}
-
-/// Whether the first word of a typed command opens the dialog for a poll.
-pub fn ask_poll(mut s: State, move question: str, mut c: app.base.Core) {
-    let .Some(r) = c.room else { return }
-    s.asking = .Some(Asking { room: r, key: c.key(), question: move question })
 }
 
 fn with_when(mut s: State, change: (mut When) -> ()) {
@@ -245,7 +243,30 @@ fn vote(id: model.Id<model.Message>, option: u64, mut c: app.base.Core) {
     c.ask(.Poll(.Vote { id, picks: move picks }))
 }
 
+/// Shows the saved messages as they are now: at once if they are on the screen, else when they are next.
+fn renew(mut s: State, mut c: app.base.Core) { if c.side == .Some(.Later) { load(mut s, mut c) } else { s.rows = .None } }
+
+/// Messages of places that this person no longer sees go out of the list.
+fn forget_lost(mut s: State, mut c: app.base.Core) {
+    let .Some(rows) = s.rows else { return }
+    let kept = rows.filter { m => c.room_at(m.room).is_some() }
+    if kept.len() == rows.len() { return }
+    s.rows = .Some(move kept)
+    renew(mut s, mut c)
+}
+
+/// A place that this person did not see may hold what they saved.
+fn find_missing(mut s: State, mut c: app.base.Core) {
+    let .Some(rows) = s.rows else { return }
+    if c.later.saved.any({ x => !rows.any({ m => m.id == x.message }) }) { renew(mut s, mut c) }
+}
+
 fn load(mut s: State, mut c: app.base.Core) {
+    if s.loading {
+        s.stale = true
+        return
+    }
+    s.loading = true
     s.failed = .None
     c.ask(.Later(.Read))
     c.seek([ x.room for x in c.later.scheduled ])
@@ -254,10 +275,18 @@ fn load(mut s: State, mut c: app.base.Core) {
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Waiting => update(mut s, .Planned, mut c)
+        .Started => {
+            let had = s.rows.is_some() || s.loading
+            s.loading = false
+            s.stale = false
+            if had { renew(mut s, mut c) }
+        }
         .Went => { if c.side == .Some(.Later) && s.rows is .None { load(mut s, mut c) } }
         .Opened(_) => tick(mut s, mut c)
         .StartPoll { question } => ask_all(mut s, question, mut c)
         .Event(.Message(.New { .. })) => tick(mut s, mut c)
+        .Event(.Server(.Left(_) | .RoomGone(_) | .Blocked { .. }) | .Talk(.Gone(_)) | .Post(.Gone { .. })) => forget_lost(mut s, mut c)
+        .Event(.Server(.Joined { .. } | .Room(_)) | .Talk(.Changed { .. })) => find_missing(mut s, mut c)
         .Event(.Message(.Edited(m))) => { if s.rows is .Some(rows) { s.rows = .Some(rows.map { x => if x.id == m.id { m.clone() } else { x.clone() } }) } }
         .Event(.Message(.Deleted { id, .. })) => { if s.rows is .Some(rows) { s.rows = .Some(rows.filter { x => x.id != id }) } }
         .Timer { tag } => {
@@ -319,11 +348,16 @@ fn voted(id: model.Id<model.Message>, picks: Vec<u64>, mut c: app.base.Core) {
 fn answered(mut s: State, l: model.Later.Command, reply: model.Reply, mut c: app.base.Core) {
     match l {
         .Read => {
+            s.loading = false
             if reply is .Later(.Saved { messages, people }) {
                 for u in people { c.meet(u) }
                 s.rows = .Some(messages.clone())
                 // Their places are to be named, and a post may be one that nobody opened here.
                 c.seek(messages.map({ m => m.room }))
+            }
+            if s.stale {
+                s.stale = false
+                load(mut s, mut c)
             }
         }
         .Schedule { room, at_ms, .. } => {
@@ -344,6 +378,8 @@ fn answered(mut s: State, l: model.Later.Command, reply: model.Reply, mut c: app
 
 fn refused(mut s: State, l: model.Later.Command, why: model.Refusal, mut c: app.base.Core) {
     if l is .Read {
+        s.loading = false
+        s.stale = false
         s.failed = .Some(why.clone())
         return
     }

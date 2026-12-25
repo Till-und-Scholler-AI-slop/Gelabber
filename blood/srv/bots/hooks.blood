@@ -91,7 +91,7 @@ priv struct Post { content: Option<str>, username: Option<str> }
 /// A service posts something. The address is all that says who it is.
 priv fn receive(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     // Counted first, so that nobody tries out addresses faster than this.
-    w.limit("webhook addresses", srv.live.network_of(r.from), srv.live.Rate { most: CALLS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+    w.limit("webhook addresses", srv.live.network_of(r.from), srv.live.Rate { most: CALLS_A_MINUTE, per_ms: model.MINUTE_MS })?
     let parts = r.path[HOOK_PATH.len()..].clone().split("/")
     if !(r.method is .Post) || parts.len() != 2 { fail .Missing }
     let .Some(hook) = program_with(w, parts[1])? else { fail .Missing }
@@ -113,7 +113,7 @@ priv fn receive(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Response
         name = typed.trim()
         if (try model.Account.check_name(name)).is_err() || model.length(name) > HOOK_NAME_MOST { return no(400, "bad_request", "\"username\" must be a name of 1 to $HOOK_NAME_MOST characters.") }
     }
-    w.limit("webhook", "${hook.n}", srv.live.Rate { most: POSTS_A_MINUTE, per_ms: srv.live.MINUTE_MS })?
+    w.limit("webhook", "${hook.n}", srv.live.Rate { most: POSTS_A_MINUTE, per_ms: model.MINUTE_MS })?
     // Nobody in the channel knows its author, who is no member.
     if w.people.get_cloned(hook) is .Some(u) { w.tell(.Room(room), .Account(.Changed(u))) }
     let made: model.Id<model.Message> = w.new_id()

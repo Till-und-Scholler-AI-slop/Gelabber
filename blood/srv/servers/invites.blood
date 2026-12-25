@@ -67,7 +67,7 @@ pub fn handle_invite(mut w: srv.live.World, who: srv.live.Actor, move cmd: model
 }
 
 /// What one address may ask about links in a minute: for cards, and for pictures.
-priv const LOOKS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.MINUTE_MS }
+priv const LOOKS: srv.live.Rate = srv.live.Rate { most: 30, per_ms: model.MINUTE_MS }
 
 /// `GET /api/invites/<code>`: what the page of a link shows to somebody who is not signed in. Its picture and its
 /// banner are below it, `/files/<id>`, for as long as the link works.

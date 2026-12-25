@@ -101,7 +101,7 @@ test "MSG-003 a refused message says why, a timeout and a waiting time until whe
         assert (try ask(mut s, rafi, letter)) == .Err(.Denied(.TimedOut { until_ms: until }))
         assert texts(mut s, till, .Newest)?.is_empty()
         // The key was not used up, so the same message goes out as soon as it may.
-        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        srv.live.later(61_000)
         assert ask(mut s, rafi, letter)? is .Message(.Sent { .. }) && texts(mut s, till, .Newest)? == ["Hello"]
         s.world.set(.MessagesPerMinute, "1")?
         assert (try ask(mut s, rafi, .Message(.Send { key: "k2", room, text: "Again" }))) is .Err(.TooOften { wait_ms }) && wait_ms > 0
@@ -179,31 +179,6 @@ test "SRV-088 MSG-129 without the right to the history a room starts when somebo
     }
 }
 
-test "deleting what others wrote, taking their reactions and pinning come with the right to delete messages" {
-    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        let s = stage()?
-        let (till, rafi) = (s.till.clone(), s.rafi.clone())
-        let m = write(mut s, till, "k1", "Hello", [])?
-        for emoji in ["👍", "🎉"] { let _ = ask(mut s, till, .Message(.React { id: m.id, emoji: emoji.clone() }))? }
-        let steps: Vec<model.Command> = [
-            .Message(.Unreact { id: m.id, emoji: "👍", user: .Some(till.user) })
-            .Message(.ClearReaction { id: m.id, emoji: "🎉" })
-            .Message(.Pin { id: m.id })
-            .Message(.Unpin { id: m.id })
-            .Message(.Delete { id: m.id })
-        ]
-        for step in steps { assert (try ask(mut s, rafi, step)) is .Err(.Denied(.Lacks(_))) }
-        // Pinning alone has a right of its own.
-        let pins = give(mut s, rafi, [.PinMessages])?
-        assert ask(mut s, rafi, steps[2])? == .Done && ask(mut s, rafi, steps[3])? == .Done
-        assert (try ask(mut s, rafi, steps[4])) == lacks(.ManageMessages)
-        take(mut s, rafi, pins)?
-        let _ = give(mut s, rafi, [.ManageMessages])?
-        for step in steps { assert ask(mut s, rafi, step)? == .Done }
-        assert texts(mut s, till, .Newest)?.is_empty()
-    }
-}
-
 test "SRV-095 making a link needs its right, and a link goes on working when the right is taken" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -243,6 +218,11 @@ test "SRV-081 whoever may delete messages takes away what others wrote, their ca
             .Message(.Delete { id: m.id })
         ]
         for step in steps { assert (try ask(mut s, rafi, step)) is .Err(.Denied(.Lacks(_))) }
+        // Pinning alone has a right of its own.
+        let pins = give(mut s, rafi, [.PinMessages])?
+        assert ask(mut s, rafi, steps[3])? == .Done && ask(mut s, rafi, steps[4])? == .Done
+        assert (try ask(mut s, rafi, steps[5])) == lacks(.ManageMessages)
+        take(mut s, rafi, pins)?
         let role = give(mut s, rafi, [.ManageMessages])?
         for step in steps { assert ask(mut s, rafi, step)? == .Done }
         assert texts(mut s, till, .Newest)?.is_empty()
@@ -401,7 +381,6 @@ priv fn last_of(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model
     let .Message(.Page { messages, .. }) = ask(mut s, who, .Message(.Read { room, part: .Newest }))? else { assert false }
     messages[messages.len() - 1].clone()
 }
-
 
 test "ACC-193 what a blocked person makes of a message from before reaches nobody else, until they change it after the block" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {

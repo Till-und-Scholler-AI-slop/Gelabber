@@ -31,11 +31,9 @@ priv fn sight(mut s: srv.live.Stage, viewer: srv.live.Actor, user: srv.live.Acto
     out
 }
 
-priv fn ms(n: i64) -> std.time.Duration { std.time.nanos(n.to_u64() * 1_000_000) }
-
 /// A second goes by.
 priv fn second(mut w: srv.live.World) needs { std.sys.Clock.TestControl, sql.Db, std.sys.Clock } fails { sql.Error } {
-    std.sys.Clock.Test.advance(ms(1000))
+    srv.live.later(1000)
     w.act<()>(.None) { mut w =>
         let at = srv.live.now_ms()
         beat(mut w, at)?
@@ -122,7 +120,7 @@ test "ACC-181 after a no the request is gone on both sides, and the same person 
         // The clean-up may not forget it early, and the other side may ask at once.
         tick(mut s.world)?
         assert refused(mut s, till, .Ask(.Name("eva"))) is .Some(.Denied(.AskedLately { .. }))
-        std.sys.Clock.Test.advance(ms(AGAIN_MS + 1))
+        srv.live.later(AGAIN_MS + 1)
         done(mut s, till, .Ask(.Name("eva")))?
         done(mut s, eva, .Answer { user: till.user, yes: true })?
         assert is_friend(s, till, eva)?
@@ -135,7 +133,7 @@ test "ACC-182 a request that was taken back and sent again within the hour stays
         let (till, eva) = (s.till.clone(), s.eva.clone())
         let loud: Vec<bool> = []
         for wait in [0i64, 60_000, AGAIN_MS] {
-            std.sys.Clock.Test.advance(ms(wait))
+            srv.live.later(wait)
             done(mut s, till, .Ask(.Name("eva")))?
             for e in news(mut s, eva)? { if e is .Asked { loud: l, .. } { loud.push(l) } }
             done(mut s, till, .Withdraw { user: eva.user })?
@@ -154,7 +152,7 @@ test "ACC-177 nobody has more than fifty open requests" {
             let id: model.Id<model.User> = s.world.new_id()
             s.world.put_person(model.User { id, name: "n", username: "other$i" })?
             done(mut s, till, .Ask(.Name("other$i")))?
-            if i % 20 == 19 { std.sys.Clock.Test.advance(ms(AGAIN_MS)) }
+            if i % 20 == 19 { srv.live.later(AGAIN_MS) }
         }
         assert refused(mut s, till, .Ask(.Name("eva"))) == .Some(.Denied(.TooMany))
         // One less, and there is room again.
@@ -378,7 +376,7 @@ test "ACC-172 what somebody chose stands on all their devices, over a restart, a
             let told: u64 = 0
             for o in move s.world.take_out() { if o is .Text { text, .. } && text.contains("Mine") { told += 1 } }
             assert told == 2
-            std.sys.Clock.Test.advance(ms(8 * 86_400_000))
+            srv.live.later(8 * 86_400_000)
             second(mut s.world)?
             assert srv.live.World.open(srv.live.Settings {})?.manners_of(rafi.user).mode == mode
         }
@@ -394,13 +392,13 @@ test "ACC-172 a chosen presence holds on every device until its time is over" {
         assert sight(mut s, till, rafi)? is .Some(x) && x.presence == .Offline
         assert start(s.world, rafi)?.mine.mode == .Invisible
         assert refused(mut s, rafi, .Mode { mode: .Busy, until_ms: .Some(now + model.STATUS_AHEAD_MOST_MS + 1) }) is .Some(.Bad { field: .Time, .. })
-        std.sys.Clock.Test.advance(ms(899_000))
+        srv.live.later(899_000)
         s.world.act<()>(.None) { mut w =>
             let at = srv.live.now_ms()
             beat(mut w, at)?
         }?
         assert sight(mut s, till, rafi)? is .None
-        std.sys.Clock.Test.advance(ms(1_000))
+        srv.live.later(1_000)
         s.world.act<()>(.None) { mut w =>
             let at = srv.live.now_ms()
             beat(mut w, at)?
@@ -424,7 +422,7 @@ test "ACC-148 ACC-149 ACC-176 a status shows to everybody near, ends at its time
         for ends in [srv.live.now_ms(), srv.live.now_ms() + 604_800_001] { assert refused(mut s, rafi, .Status(.Some(model.Status { text: "x", until_ms: .Some(ends) }))) == .Some(.Bad { field: .Time, why: .Wrong }) }
         let again = srv.live.World.open(srv.live.Settings {})?
         assert again.manners_of(rafi.user).status == .Some(want)
-        std.sys.Clock.Test.advance(ms(3_600_000))
+        srv.live.later(3_600_000)
         again.act<()>(.None) { mut w =>
             let at = srv.live.now_ms()
             beat(mut w, at)?
@@ -442,7 +440,7 @@ test "ACC-148 ACC-149 a status is a text, an emoji or both, for a week at most o
             done(mut s, rafi, .Status(.Some(want.clone())))?
             assert sight(mut s, till, rafi)? is .Some(x) && x.status == .Some(want)
         }
-        std.sys.Clock.Test.advance(ms(8 * 86_400_000))
+        srv.live.later(8 * 86_400_000)
         second(mut s.world)?
         assert s.world.manners_of(rafi.user).status is .Some(x) && x.text == "Berlin"
         done(mut s, rafi, .Status(.None))?
@@ -475,7 +473,7 @@ test "ACC-177 names and codes can be tried twenty times an hour" {
         assert refused(mut s, till, .Ask(.Name("eva"))) is .Some(.TooOften { .. })
         // Somebody whose card is open needs no looking up.
         done(mut s, till, .Ask(.User(rafi.user)))?
-        std.sys.Clock.Test.advance(ms(3_600_000))
+        srv.live.later(3_600_000)
         done(mut s, till, .Ask(.Name("eva")))?
     }
 }
@@ -493,5 +491,21 @@ test "ACC-119 the archive has friends, requests, blocks, nicknames, privacy and 
         assert !srv.live.shared_words(share(rafi.user))?.contains("Raf\"")
         s.world.put_block(till.user, eva.user, 5000)?
         assert srv.live.shared_words(share(till.user))?.contains("blocked.json") && !srv.live.shared_words(share(eva.user))?.contains("block")
+    }
+}
+
+test "a card for friends hides the status from strangers in a group too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        s.world.act<()>(.None) { mut w =>
+            let room: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id: room, kind: .Group, name: "Trio" })?
+            for user in [rafi.user, eva.user] { w.put_chair(srv.live.Chair { room, user, added_ms: 1 })? }
+        }?
+        done(mut s, rafi, .Status(.Some(model.Status { text: "am See" })))?
+        assert sight(mut s, eva, rafi)? is .Some(x) && x.status is .Some(_)
+        done(mut s, rafi, .LetIn(model.LetIn { card_for_friends: true }))?
+        assert sight(mut s, eva, rafi)? is .Some(x) && x.status is .None
     }
 }

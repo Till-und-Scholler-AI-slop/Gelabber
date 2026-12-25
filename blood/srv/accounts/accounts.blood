@@ -193,7 +193,7 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
     tick_leaving(mut w, now)?
     for id in store.ids<Link>(sql"SELECT id FROM links WHERE until_ms < $now")? { drop_link(id)? }
     for id in store.ids<Step>(sql"SELECT id FROM halves WHERE until_ms < $now")? { let _ = sql"DELETE FROM halves WHERE id = $id".exec()? }
-    for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE until_ms < ${now - srv.live.HOUR_MS}")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }
+    for id in store.ids<Newcomer>(sql"SELECT id FROM new_devices WHERE until_ms < ${now - model.HOUR_MS}")? { let _ = sql"DELETE FROM new_devices WHERE id = $id".exec()? }
     for id in store.ids<Open>(sql"SELECT id FROM asks WHERE until_ms < $now")? { let _ = sql"DELETE FROM asks WHERE id = $id".exec()? }
-    for id in store.ids<Waiting>(sql"SELECT id FROM waiting WHERE made_ms < ${now - 30 * srv.live.DAY_MS}")? { let _ = sql"DELETE FROM waiting WHERE id = $id".exec()? }
+    for id in store.ids<Waiting>(sql"SELECT id FROM waiting WHERE made_ms < ${now - 30 * model.DAY_MS}")? { let _ = sql"DELETE FROM waiting WHERE id = $id".exec()? }
 }

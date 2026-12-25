@@ -61,7 +61,7 @@ pub fn act(a: Act, place: model.Notify.Place, mut c: app.base.Core) {
 }
 
 fn mute(place: model.Notify.Place, minutes: i64, mut c: app.base.Core) {
-    let until = if minutes == 0 { model.FOREVER_MS } else { c.now_ms + minutes * 60_000 }
+    let until = if minutes == 0 { model.FOR_EVER } else { c.now_ms + minutes * 60_000 }
     c.offer(c.both() { c => lang.notify.now_muted(c.language, c.place_name(place), if minutes == 0 { "" } else { c.soon(until) }) }, lang.notify.UNDO, before(c, place))
     change(place, mut c) { mut x => x.muted_ms = .Some(until) }
 }

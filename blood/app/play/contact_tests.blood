@@ -1,8 +1,6 @@
 /// The notice over the app, official messages and feedback.
 namespace app.play
 
-const HOUR: i64 = 3_600_000
-
 fn notice(kind: model.Notice.Kind, starts_ms: Option<i64>, ends_ms: Option<i64>) -> model.Notice {
     model.Notice { id: model.Id<model.Notice> { n: 9001 }, kind, german: "Wir ziehen um. Anrufe brechen kurz ab.", english: "We are moving. Calls break off for a moment.", starts_ms, ends_ms }
 }
@@ -11,10 +9,10 @@ fn visit(path: str, move s: Sample) -> Play { Play.start(move s.fake, app.base.B
 
 test "APP-026 the operators' notice stands over the app in one's own language and time, until its end or until it is closed" {
     let s = sample()
-    s.fake.contact.notice = .Some(notice(.Maintenance, .Some(NOW + HOUR), .Some(NOW + 3 * HOUR)))
+    s.fake.contact.notice = .Some(notice(.Maintenance, .Some(NOW + model.HOUR_MS), .Some(NOW + 3 * model.HOUR_MS)))
     let p = visit("/", move s)
     assert p.says("Geplante Wartung am 23. Dezember, 15:20 bis 17:20 Uhr") && p.says("Wir ziehen um.")
-    p.wait(3 * HOUR + 1000)
+    p.wait(3 * model.HOUR_MS + 1000)
     assert !p.says("Wir ziehen um.")
     // A new one appears at once, and stays closed on this device.
     let outage = notice(.Outage, .None, .None)
@@ -113,6 +111,20 @@ test "OPS-039 the operators have a row of their own above the conversations, fro
     p.press("Betreiber von chat.example.test, Offiziell, 1 ungelesene Benachrichtigung")
     assert p.app.s.core.place is .Official && p.has("Betreiber von chat.example.test, Offiziell")
     assert p.says("Hier kannst du nicht antworten.") && !p.has("Nachricht an Betreiber")
+}
+
+test "official messages stay new when the server does not take note that they were read" {
+    let p = visit("/d/operator", sample())
+    p.tell(.Front { front: false })
+    p.fake.write_officially("Morgen ist Wartung.")
+    p.settle()
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9_000 })
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 1
+    p.fake.refuse = .None
+    p.tell(.Front { front: false })
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 0 && p.fake.contact.unread == 0
 }
 
 test "OPS-040 a message of the operators is told like a direct one and is new until somebody looks at it" {

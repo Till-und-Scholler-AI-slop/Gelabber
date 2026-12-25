@@ -75,7 +75,7 @@ test "OPS-007 every action of an operator leaves a line that stays, one that was
         assert (try ask(mut s, s.till.clone(), .Disable { id: till, bar: WHY })) is .Err(.Operator(.AnOperator))
         assert (try ask(mut s, s.till.clone(), .Block { server: home, bar: model.Bar { why: "" } })) is .Err(_)
         assert audited()?.len() == all.len()
-        let soon = model.Bar { why: "Spam", until_ms: .Some(srv.live.now_ms() + srv.live.DAY_MS) }
+        let soon = model.Bar { why: "Spam", until_ms: .Some(srv.live.now_ms() + model.DAY_MS) }
         let _ = ask(mut s, s.till.clone(), .Disable { id: rafi, bar: soon.clone() })?
         let _ = ask(mut s, s.till.clone(), .Block { server: home, bar: soon.clone() })?
         let _ = ask(mut s, s.till.clone(), .Delist { server: home, bar: soon })?

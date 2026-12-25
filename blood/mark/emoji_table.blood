@@ -303,9 +303,6 @@ pub fn EmojiTable.name(t: EmojiTable, emoji: str, language: model.Language) -> O
     .None
 }
 
-/// Whether it is exactly one emoji of Unicode. A reaction has to be.
-pub fn EmojiTable.has(t: EmojiTable, emoji: str) -> bool { t.name(emoji, .English) is .Some(_) }
-
 /// One of a server's own emoji.
 @derive(Eq, Show)
 pub struct OwnEmoji { id: i64, name: str }

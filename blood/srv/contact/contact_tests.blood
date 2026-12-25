@@ -43,7 +43,7 @@ test "APP-026 a notice is there for everybody who signs in, and gone when its en
         s.world.act<()>(.None) { mut w => let _ = put_notice(mut w, model.Notice { id: model.Id<model.Notice> { n: 0 }, kind: .Outage, german: "a", english: "b", ends_ms: .Some(1000) })? }?
         let _ = s.heard(s.eva.clone())?
         for who in [s.till.clone(), s.eva.clone()] { assert start(s.world, who)?.notice is .Some(n) && n.german == "a" && n.english == "b" && n.ends_ms == .Some(1000) }
-        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        srv.live.later(1_000)
         assert start(s.world, s.eva)?.notice is .None
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         assert s.heard(s.eva.clone())? == [model.Event.Contact(.Notice(.None))]

@@ -9,7 +9,7 @@ pub const LAND: u64 = 903
 pub const CARD: u64 = 904
 
 fn group(c: app.base.Core, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Build<Msg>) -> ()) {
-    b.enter(view.Node { kind: .Section, look: "parts-group", label: c.t(title), key: view.key_of(title.en) })
+    b.enter(view.Node { kind: .Section, look: "col-12", label: c.t(title), key: view.key_of(title.en) })
     b.words(.Heading, "parts-title", c.t(title))
     body(mut b)
     b.leave()
@@ -32,7 +32,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn buttons(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.el(.Row, "parts-row") { mut b =>
+    b.el(.Row, "wrap-mid") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, keys: "Strg+S" }, .Nothing)
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL) }, .Nothing)
         kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare }, .Nothing)
@@ -77,7 +77,7 @@ fn values(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn small(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.el(.Row, "parts-row") { mut b =>
+    b.el(.Row, "wrap-mid") { mut b =>
         for p in [kit.Presence.Online, .Away, .Busy, .Offline] { kit.face(mut b, kit.Face { name: "Lena", id: 3, size: 40, presence: .Some(p), on: .Bg }) }
         kit.face(mut b, kit.Face { name: "Jonas", id: 4, size: 32, speaking: true, on: .Bg })
         kit.face(mut b, kit.Face { name: "Kim", id: 5, size: 24, presence: .Some(.Away), on: .Bg })

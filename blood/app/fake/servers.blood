@@ -110,7 +110,7 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             for x in f.rooms { if parent == .Some(x.id) { r.seen_by = x.seen_by.clone(); r.used_by = x.used_by.clone() } }
             changed(mut r, changes)?
             f.rooms.push(r.clone())
-            f.tell_room(r.clone())
+            f.tell_room(r)
             .Server(.Added(r.id))
         }
         .ChangeRoom { room, changes } => {
@@ -203,7 +203,7 @@ pub fn Fake.keep_server(mut f: Fake, s: model.Server) {
 
 pub fn Fake.keep_room(mut f: Fake, r: model.Room) {
     for i in 0..f.rooms.len() { if f.rooms[i].id == r.id { f.rooms[i] = r.clone() } }
-    f.tell_room(r.clone())
+    f.tell_room(r)
 }
 
 priv fn changed(mut r: model.Room, changes: Vec<model.Room.Change>) fails { model.Refusal } {

@@ -73,7 +73,7 @@ test "OPS-036 taking a server out of the directory or blocking it closes the rep
         let (done, _) = shown(mut s, .Reports { done: true })?
         assert done.len() == 1 && done[0].done is .Some(d) && d.acted && d.note == "Spam"
         let _ = server_of(mut s, .Unblock { server: s.server })?
-        std.sys.Clock.Test.advance(std.time.nanos(2 * 86_400_000_000_000))
+        srv.live.later(2 * 86_400_000)
         report(mut s, rafi, .Server(s.server))?
         assert server_of(mut s, .Delist { server: s.server, bar: model.Bar { why: "Ads" } })?.reports == 0
         let (both, _) = shown(mut s, .Reports { done: true })?
@@ -89,12 +89,12 @@ test "OPS-037 OPS-008 a new report goes to the operators by mail at once, the ne
         report(mut s, rafi, .Server(s.server))?
         let first = mailed()?
         assert first.len() == 1 && first[0].user == .Some(s.till.user) && first[0].body_en.contains("One report is waiting")
-        std.sys.Clock.Test.advance(std.time.nanos(60_000_000_000))
+        srv.live.later(60_000)
         report(mut s, rafi, .Person { user: s.eva.user, on: .None })?
         report(mut s, s.eva.clone(), .Person { user: rafi.user, on: .None })?
         tick(mut s.world)?
         assert mailed()? == []
-        std.sys.Clock.Test.advance(std.time.nanos(840_000_000_000))
+        srv.live.later(840_000)
         tick(mut s.world)?
         let second = mailed()?
         assert second.len() == 1 && second[0].body_en.contains("2 reports are waiting")
@@ -108,5 +108,16 @@ test "OPS-037 OPS-008 a new report goes to the operators by mail at once, the ne
         let _ = ask(mut s, s.till.clone(), .Choose(model.Operator.Choices {}))?
         tick(mut s.world)?
         assert mailed()? == []
+    }
+}
+
+test "a report leads to a server only while it is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let (rafi, server) = (s.rafi.clone(), s.server)
+        report(mut s, rafi, .Person { user: s.till.user, on: .Some(server) })?
+        assert shown(mut s, .Reports {})?.0[0].about is .Person { on: .Some(_), .. }
+        s.world.act<()>(.None) { mut w => w.drop_server(server)? }?
+        assert shown(mut s, .Reports {})?.0[0].about is .Person { on: .None, .. }
     }
 }

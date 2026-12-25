@@ -3,7 +3,7 @@ namespace app.later
 
 pub fn draw_button(c: app.base.Core, mut b: view.Build<Msg>) {
     let due = c.later.due()
-    b.el(.Row, "later-button") { mut b =>
+    b.el(.Row, "beside") { mut b =>
         kit.button(mut b, kit.Button { label: lang.later.button(c.language, due), tone: .Bare, icon: "bookmark", words: false, flags: if c.side == .Some(.Later) { view.EXPANDED } else { 0 } }, Msg.Flip)
         if due > 0 { b.el(.Row, "later-count") { mut b => kit.badge(mut b, due, "") } }
     }
@@ -73,7 +73,7 @@ fn saved(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Reload)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Reload)
         }
         return
     }
@@ -95,17 +95,17 @@ fn saved_row(c: app.base.Core, s: model.Saved, found: Option<model.Message>, mut
     let id = s.message
     b.enter(view.Node { kind: .Item, look: "later-row", key: id.n.to_u64() })
     if found is .Some(m) {
-        b.words(.Para, "later-place", place(c, s.room))
+        b.words(.Para, "small-cut", place(c, s.room))
         b.el(.Row, "later-head") { mut b =>
-            if m.hook.is_some() { b.words(.Para, "later-name", c.writer(m.author, m.hook)) } else {
+            if m.hook.is_some() { b.words(.Para, "label-strong-cut", c.writer(m.author, m.hook)) } else {
                 let server: Option<model.Id<model.Server>> = match c.room_at(s.room) { .Some(r) => r.server, .None => .None }
-                kit.name(mut b, .Para, "later-name", c.person_in(server, m.author), c.hand_on(server, m.author, c.wear(m.author) ?? model.Wear {}))
+                kit.name(mut b, .Para, "label-strong-cut", c.person_in(server, m.author), c.hand_on(server, m.author, c.wear(m.author) ?? model.Wear {}))
             }
-            b.words(.Para, "later-time", c.soon(m.made_ms))
+            b.words(.Para, "small", c.soon(m.made_ms))
         }
-        b.words(.Para, "later-text", c.gist(m))
-        if !m.text.is_empty() && !m.files.is_empty() { b.words(.Para, "later-time", lang.talks.files(c.language, m.files.len())) }
-    } else { b.words(.Para, "later-time", c.t(lang.later.GONE)) }
+        b.words(.Para, "body", c.gist(m))
+        if !m.text.is_empty() && !m.files.is_empty() { b.words(.Para, "small", lang.talks.files(c.language, m.files.len())) }
+    } else { b.words(.Para, "small", c.t(lang.later.GONE)) }
     if s.remind_ms.is_some() { draw_mark(c, id, mut b) }
     b.el(.Row, "later-buttons") { mut b =>
         if found.is_some() {
@@ -132,11 +132,11 @@ fn planned_row(c: app.base.Core, x: model.Scheduled, mut b: view.Build<Msg>) {
     let id = x.id
     b.enter(view.Node { kind: .Item, look: "later-row", key: id.n.to_u64() })
     b.el(.Row, "later-head") { mut b =>
-        b.words(.Para, "later-place", place(c, x.room))
-        b.words(.Para, "later-time", c.soon(x.at_ms))
+        b.words(.Para, "small-cut", place(c, x.room))
+        b.words(.Para, "small", c.soon(x.at_ms))
     }
-    if !x.text.is_empty() { b.words(.Para, "later-text", mark.short_lines(x.text, c)) }
-    if !x.files.is_empty() { b.words(.Para, "later-time", lang.talks.files(c.language, x.files.len())) }
+    if !x.text.is_empty() { b.words(.Para, "body", mark.short_lines(x.text, c)) }
+    if !x.files.is_empty() { b.words(.Para, "small", lang.talks.files(c.language, x.files.len())) }
     // A post that this client has not heard of yet may well be open.
     let lost = c.room_at(x.room) is .None && !c.is_sought(x.room)
     if x.failed is .Some(r) { b.words(.Alert, "field-error", "${c.t(lang.later.NOT_SENT)} ${unsent(c, r)}") } else if lost { b.words(.Para, "field-error", c.t(lang.later.NO_ACCESS)) }

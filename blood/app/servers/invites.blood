@@ -19,7 +19,6 @@ pub enum InviteMsg {
     Pasted { text: str }
     Check
     /// A link that somebody opened or pressed.
-    Follow { code: str }
     Take
 }
 
@@ -34,11 +33,6 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
         }
         .Pasted { text } => s.into = Coming { typed: move text }
         .Check => check_pasted(mut s, mut c)
-        .Follow { code } => {
-            s.form = .Join
-            s.into = Coming { typed: move code }
-            check_pasted(mut s, mut c)
-        }
         .Take => {
             if s.into.card is .Some(card) && !s.into.busy {
                 s.into.busy = true
@@ -138,10 +132,10 @@ fn is_inside(c: app.base.Core, card: model.Invite.Card) -> bool { card.inside ||
 
 fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view.Build<Msg>) {
     draw_banner(card.banner, "banner-card", mut b)
-    b.el(.Row, "invite-card") { mut b =>
+    b.el(.Row, "row-12") { mut b =>
         draw_face(card.name, card.server, card.picture, 48, mut b)
         b.el(.Col, "grow") { mut b =>
-            b.words(.Heading, "invite-name", card.name)
+            b.words(.Heading, "head-cut", card.name)
             b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
             if card.maker is .Some(u) && u.id != c.me { b.words(.Para, "field-hint", lang.invites.from(c.language, u.name)) }
         }
@@ -150,8 +144,8 @@ fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view
     if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone())) }
     if is_inside(c, card) { return }
     if asked_at(c, card.server) is .Some(a) {
-        b.words(.Status, "join-text", if a.state is .Open { c.t(lang.joining.WAITS) } else { "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone())}" })
-    } else if card.asks { b.words(.Para, "join-text", c.t(lang.joining.ASKS_HINT)) }
+        b.words(.Status, "body", if a.state is .Open { c.t(lang.joining.WAITS) } else { "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone())}" })
+    } else if card.asks { b.words(.Para, "body", c.t(lang.joining.ASKS_HINT)) }
     if s.into.refused is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }
 }
 
@@ -181,7 +175,10 @@ pub fn draw_invite_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             return
         }
         if s.into.wrong is .Some(t) { kit.message(mut b, "link", c.t(lang.invites.GONE), c.t(t)) }
-        else if s.into.refused is .Some(r) { kit.message(mut b, "warning", c.t(lang.invites.GONE), lang.refusal(c.language, r)) }
+        else if s.into.refused is .Some(r) {
+            kit.message(mut b, "warning", c.t(lang.invites.NOT_LOADED), lang.refusal(c.language, r))
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Invite(.Check))
+        }
         else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
     }
 }

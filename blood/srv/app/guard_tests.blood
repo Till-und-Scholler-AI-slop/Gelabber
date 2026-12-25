@@ -3,13 +3,13 @@ namespace srv.app
 
 /// Till, Olga, Mara and Rafi. Till is a friend of all the others.
 priv fn friends() -> (App, Vec<srv.live.Actor>) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Fs, std.sys.Random } fails { sql.Error, store.Mismatch, std.sys.IoError, model.Refusal } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     let a = open()?
     let people: Vec<srv.live.Actor> = []
     for name in ["till", "olga", "mara", "rafi"] {
         let token = register(mut a, name)
         people.push(a.who(token)?)
-        std.sys.Clock.Test.advance(std.time.seconds(120))
+        srv.live.later(120_000)
     }
     for i in 1..4u64 {
         let (one, other) = (people[0].user, people[i].user)
@@ -25,10 +25,10 @@ test "whoever is added to a group learns nothing of what was written before, not
         let .Talk(.Opened(room)) = yes(mut a, till, .Talk(.Group { key: "g", people: [olga.user, mara.user], name: "" }))? else { assert false }
         for n in 0u64..5 {
             let _ = yes(mut a, till, .Message(.Send { key: "m$n", room, text: "geheim $n" }))?
-            std.sys.Clock.Test.advance(std.time.seconds(1))
+            srv.live.later(1_000)
         }
         let _ = yes(mut a, till, .Talk(.Add { room, people: [rafi.user] }))?
-        std.sys.Clock.Test.advance(std.time.seconds(1))
+        srv.live.later(1_000)
         let _ = yes(mut a, till, .Message(.Send { key: "after", room, text: "welcome" }))?
         let .Notify(.Peeked { messages, .. }) = yes(mut a, rafi, .Notify(.Peek { rooms: [room] }))? else { assert false }
         assert messages.any({ m => m.text == "welcome" }) && !messages.any({ m => m.text.contains("geheim") })
@@ -46,7 +46,7 @@ test "what a blocked person writes reaches nobody by the search or the inbox eit
         let .Talk(.Opened(room)) = yes(mut a, till, .Talk(.Open { user: olga.user }))? else { assert false }
         let _ = yes(mut a, till, .Message(.Send { key: "before", room, text: "Segeln before" }))?
         let _ = yes(mut a, olga, .People(.Block { user: till.user }))?
-        std.sys.Clock.Test.advance(std.time.seconds(1))
+        srv.live.later(1_000)
         a.world.act<()>(.None) { mut w =>
             let _ = srv.post.send(mut w, till.user, room, srv.post.Letter { text: "Segeln after" }, "after")?
             pass_on(mut w)?

@@ -251,35 +251,35 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         match row {
             .Person(id) => {
                 kit.face(mut b, c.face(id, 24))
-                c.sign(id, "suggestion-name", mut b)
-                if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", c.handle(u)) }
+                c.sign(id, "label-cut", mut b)
+                if c.people.get_view(id) is .Some(u) { b.words(.Para, "small-cut", c.handle(u)) }
             }
             .Role(id) => {
                 kit.icon(mut b, "shield", 16)
-                b.words(.Para, "suggestion-name", mark.Names.role(c, id))
-                b.words(.Para, "suggestion-more", lang.messages.holders(c.language, c.holders(id)))
+                b.words(.Para, "label-cut", mark.Names.role(c, id))
+                b.words(.Para, "small-cut", lang.moderation.people(c.language, c.holders(id)))
             }
             .Crowd { here } => {
                 kit.icon(mut b, "people", 16)
-                b.words(.Para, "suggestion-name", if here { "@here" } else { "@everyone" })
-                b.words(.Para, "suggestion-more", c.t(if here { lang.messages.HERE_ABOUT } else { lang.messages.EVERYONE_ABOUT }))
+                b.words(.Para, "label-cut", if here { "@here" } else { "@everyone" })
+                b.words(.Para, "small-cut", c.t(if here { lang.messages.HERE_ABOUT } else { lang.messages.EVERYONE_ABOUT }))
             }
             .Time => {
                 kit.icon(mut b, "clock", 16)
-                b.words(.Para, "suggestion-name", c.t(lang.messages.TIME_OFFER))
+                b.words(.Para, "label-cut", c.t(lang.messages.TIME_OFFER))
             }
             .Room(id) => {
                 let voice = match c.room_at(id) { .Some(r) => r.kind is .Voice, .None => false }
                 kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
-                b.words(.Para, "suggestion-name", match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" })
+                b.words(.Para, "label-cut", match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" })
             }
             .Emoji { emoji, name } => {
                 app.text.emoji(mut b, c, server_here(c), emoji)
-                b.words(.Para, "suggestion-name", if model.Emoji.id_in(emoji) is .Some(_) { ":$name:" } else { ":${mark.short_name(name)}:" })
+                b.words(.Para, "label-cut", if model.Emoji.id_in(emoji) is .Some(_) { ":$name:" } else { ":${mark.short_name(name)}:" })
             }
             .Command(x) => {
-                b.words(.Para, "suggestion-name", "/${x.name()}")
-                b.words(.Para, "suggestion-more", c.t(x.about()))
+                b.words(.Para, "label-cut", "/${x.name()}")
+                b.words(.Para, "small-cut", c.t(x.about()))
             }
         }
         b.leave()

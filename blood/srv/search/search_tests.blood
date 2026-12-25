@@ -2,13 +2,13 @@ namespace srv.search
 
 /// In 2027, because ids count from 2026.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
 }
 
 /// Runs a command, and this package hears what was told.
 priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command) -> model.Reply needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error, model.Refusal } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+    srv.live.later(1_000)
     let got = s.world.act<srv.live.Answer>(.None) { mut w =>
         let answer = match cmd.clone() {
             .Message(c) => srv.messages.handle(mut w, who, move c)?
@@ -121,7 +121,7 @@ test "MSG-160 pages of 25 in either order, a count that stops at 1001, and who w
             }
         }?
         let q = model.Search { place: .Room(room), text: "wort" }
-        let first = found(mut s, rafi, q.clone())?
+        let first = found(mut s, rafi, q)?
         assert first.texts.len() == 25 && first.texts[0] == "wort 1100" && first.count == .Some(1001) && first.more
         let old = found(mut s, rafi, model.Search { oldest_first: true, ..q.clone() })?.texts
         for i in 0..25 { assert old[i] == "wort ${i + 1}" }
@@ -250,7 +250,7 @@ test "MSG-161 up to 25 posts are found by their title, the newest first, and a f
 
 /// A message that is there already.
 priv fn there(mut s: srv.live.Stage, room: model.Id<model.Room>, author: srv.live.Actor, text: str) needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+    srv.live.later(1_000)
     let id: model.Id<model.Message> = s.world.new_id()
     s.world.act<()>(.None) { mut _w =>
         let now = srv.live.now_ms()

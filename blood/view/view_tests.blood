@@ -195,7 +195,7 @@ test "a feed mounts a few hundred rows, starts at its end and moves in steps" {
     long(mut b, mut s, 900, 2001)
     assert ends(s) == ("900", "1139", MOUNT_MOST)
     assert !b.tree.feeds.slide(5, true)
-    b.tree.feeds.to_end(5)
+    b.tree.feeds.newest()
     long(mut b, mut s, 900, 2001)
     assert ends(s) == ("1761", "2000", MOUNT_MOST)
     assert !b.tree.feeds.slide(5, false)

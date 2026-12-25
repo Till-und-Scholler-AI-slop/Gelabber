@@ -379,6 +379,3 @@ pub fn Core.present(c: Core, room: model.Id<model.Room>) -> Vec<Present> {
 }
 
 fn still_at(s: model.Call.Sitter) -> str { "/api/stills/${s.seat.id.n}.${s.still}" }
-
-/// Whether a person sits in a call of a room.
-pub fn Core.is_in(c: Core, room: model.Id<model.Room>, user: model.Id<model.User>) -> bool { c.present(room).any { p => p.user == user } }

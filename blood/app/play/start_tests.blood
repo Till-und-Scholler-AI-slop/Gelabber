@@ -41,7 +41,7 @@ test "MSG-133 a direct conversation begins with how long the two are friends, an
     let s = sample()
     s.befriend()
     let (mira, till) = (s.mira, s.till)
-    let year = 365 * DAY
+    let year = 365 * model.DAY_MS
     for f in mut s.fake.social.friends { if f.user == mira { f.since_ms = NOW - 2 * year } }
     s.fake.social.friends.retain { f => f.user != till }
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d", ..begin_wide() })
@@ -69,7 +69,7 @@ test "MSG-054 a name, a picture and a mention lead to the profile, and the menu 
     let (mira, till, plans) = (s.mira, s.till, s.plans)
     let away = s.fake.add_person("Nele", "nele")
     let _ = s.fake.write(mira, plans, "Frag <@${till.n}>")
-    s.fake.now_ms += 10 * MINUTE
+    s.fake.now_ms += 10 * model.MINUTE_MS
     let _ = s.fake.write(away, plans, "Ich bin nicht mehr da")
     let p = at_plans(mut s)
     let row = article(p.app.screen.root, "Frag")

@@ -316,7 +316,7 @@ fn unopened(mut c: Client, mut a: Around, path: str) needs { System, host.system
 }
 
 fn save(mut c: Client, mut a: Around, path: str) needs { System, host.system.Outside, std.sys.Clock } {
-    if host.system.Outside.choose(c.app.s.core.t(lang.desktop.SAVE_FILE), host.system.last_part(path)) { a.wishes.push(.Save { path: path.clone() }) } else { tell_put(mut c, System.put(path)) }
+    if host.system.Outside.choose(c.app.s.core.t(lang.desktop.SAVE_FILE), app.base.last_part(path)) { a.wishes.push(.Save { path: path.clone() }) } else { tell_put(mut c, System.put(path)) }
 }
 
 fn tell_put(mut c: Client, put: Put) needs { std.sys.Clock } {

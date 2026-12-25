@@ -62,7 +62,7 @@ priv fn confirmed_anna(mut s: srv.live.Stage) -> str needs { sql.Db, std.sys.Clo
 test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told, and it signs in alone" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_mail(mut s)
         let token = confirmed_anna(mut s)?
         let .Some(me) = who(s.world, token)? else { assert false }
@@ -74,7 +74,7 @@ test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told
         let kept = page(mut s, me)?.passkeys
         assert kept.len() == 1 && kept[0].name == "Laptop" && kept[0].used_ms == .None
 
-        std.sys.Clock.Test.advance(after(5000))
+        srv.live.later(5000)
         let ask = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
         assert ask.host == "chat.example" && ask.keys.is_empty()
         let in = ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(ask, true)? })
@@ -85,7 +85,7 @@ test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told
         // A passkey that did not check who touched it is one factor only.
         let again = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
         assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, false)? }).no() == .Some(.Account(.Passkey))
-        std.sys.Clock.Test.advance(after(PASSKEY_MINUTES * srv.live.MINUTE_MS + 1))
+        srv.live.later(PASSKEY_MINUTES * model.MINUTE_MS + 1)
         assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, true)? }).no() == .Some(.Account(.Old))
         let stranger = srv.pretend.new_key("two")
         let third = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
@@ -96,7 +96,7 @@ test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told
 test "half ACC-050 a passkey needs a name, a server with a name, and there are at most twenty" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_mail(mut s)
         let token = confirmed_anna(mut s)?
         let .Some(me) = who(s.world, token)? else { assert false }
@@ -117,7 +117,7 @@ test "half ACC-050 a passkey needs a name, a server with a name, and there are a
 test "half ACC-047 ACC-050 ACC-053 ACC-069 with a second factor a passkey does instead of the code" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_mail(mut s)
         let token = confirmed_anna(mut s)?
         let .Some(me) = who(s.world, token)? else { assert false }
@@ -151,7 +151,7 @@ priv fn shown_code(mut s: srv.live.Stage, app: bool) -> (str, str, i64) needs { 
 test "half ACC-053 ACC-065 the last way in stays" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
         let in = ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .German, invite: "", adult: false })
@@ -174,7 +174,7 @@ test "half ACC-053 ACC-065 the last way in stays" {
 test "half ACC-057 ACC-058 somebody new comes through a provider, picks names and is in, also the next time" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         s.world.set(.LeastAge, "16")?
         assert ask_door(mut s, "", .Look).reply()? is .Sight(x) && x.providers == [model.Door.Provider { id: "test", name: "Test" }].to_vec()
@@ -195,14 +195,14 @@ test "half ACC-057 ACC-058 somebody new comes through a provider, picks names an
 test "half ACC-057 the way through a provider ends after ten minutes, and the names after thirty" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
-        std.sys.Clock.Test.advance(after(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS + 1))
+        srv.live.later(AT_PROVIDER_MINUTES * model.MINUTE_MS + 1)
         assert visit(mut s, address, anna_there())? == ""
         assert ask_door(mut s, "", .Back { wait, theirs: "" }).no() == .Some(.Account(.Old))
         let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
-        std.sys.Clock.Test.advance(after(NAMES_MINUTES * srv.live.MINUTE_MS + 1))
+        srv.live.later(NAMES_MINUTES * model.MINUTE_MS + 1)
         assert ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .English, invite: "", adult: true }).no() == .Some(.Account(.Old))
     }
 }
@@ -210,7 +210,7 @@ test "half ACC-057 the way through a provider ends after ten minutes, and the na
 test "a link that somebody else sent signs nobody in, and nobody in for them" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
         let theirs = visit(mut s, address, anna_there())?
@@ -224,7 +224,7 @@ test "a link that somebody else sent signs nobody in, and nobody in for them" {
 test "half ACC-059 ACC-061 a provider that vouches for the address opens the account that has it, if it was confirmed" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         let _ = anna(mut s)
         with_provider(mut s)
         assert through(mut s, "", srv.pretend.Person { vouched: false, ..anna_there() })?.no() == .Some(.Account(.Unvouched))
@@ -245,7 +245,7 @@ test "half ACC-059 ACC-061 a provider that vouches for the address opens the acc
 test "half ACC-060 a provider takes over a registration that nobody confirmed" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let _ = enroll(mut s, entry("anna@example.org", "anna"))
         let link = mails(mut s)?[0].2.clone()
@@ -259,7 +259,7 @@ test "half ACC-060 a provider takes over a registration that nobody confirmed" {
 test "half ACC-062 why the way through a provider failed" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         for (error, no) in [("access_denied", model.Account.No.Cancelled), ("server_error", .Provider)] {
             let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
@@ -275,7 +275,7 @@ test "half ACC-062 why the way through a provider failed" {
 test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in through it" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let token = confirmed_anna(mut s)?
         let .Some(me) = who(s.world, token)? else { assert false }
@@ -288,7 +288,7 @@ test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in th
         assert through(mut s, "", srv.pretend.Person { subject: "b-2", email: "b@example.org" })?.reply()? == .In { id: me.user }
 
         let _ = sql"UPDATE accounts SET password = '' WHERE user = ${me.user}".exec()?
-        std.sys.Clock.Test.advance(after(FRESH_MS + 1))
+        srv.live.later(FRESH_MS + 1)
         assert command(mut s, me, .ChangePassword { proof: proof(""), new: "a new horse" }) == .Err(.Account(.Recent)) && !page(mut s, me)?.recent
         for (subject, reply) in [("other", model.Door.Reply.Done), ("b-2", .Renewed)] {
             let .Ok(.Account(.Go { address: again, wait: wait2 })) = command(mut s, me, .Renew { provider: "test" }) else { assert false }
@@ -296,7 +296,7 @@ test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in th
             assert if reply is .Renewed { got.reply()? is .Renewed } else { got.no() == .Some(.Account(.Elsewhere)) }
         }
         // Whoever sits at a browser that is still signed in at the provider proves nothing.
-        std.sys.Clock.Test.advance(after(FRESH_MS + 1))
+        srv.live.later(FRESH_MS + 1)
         for (ago_s, fine) in [(3_600i64, false), (5i64, true)] {
             let .Ok(.Account(.Go { address: again, wait: wait2 })) = command(mut s, me, .Renew { provider: "test" }) else { assert false }
             let there = srv.pretend.Person { subject: "b-2", email: "b@example.org", signed_in_s: .Some(srv.live.now_ms() / 1000 - ago_s) }
@@ -310,7 +310,7 @@ test "half ACC-064 ACC-066 a person connects a provider, and renews a sign-in th
 test "half ACC-073 a reset cuts off providers that belong to another address" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let _ = confirmed_anna(mut s)?
         assert through(mut s, "", anna_there())?.status == 200
@@ -330,13 +330,13 @@ test "half ACC-073 a reset cuts off providers that belong to another address" {
 test "half ACC-055 ACC-063 an app signs in through a page in the browser, which stays signed out" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
-        std.sys.Clock.Test.advance(after(1_000_000_000))
+        srv.live.later(1_000_000_000)
         with_provider(mut s)
         let _ = confirmed_anna(mut s)?
         let (code, wait, _) = shown_code(mut s, true)?
         assert ask_door(mut s, "", .App { code: code.clone() }).reply()? is .App(d) && d.program == .Desktop && d.system == .MacOs
         assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? == .Waiting
-        std.sys.Clock.Test.advance(after(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS))
+        srv.live.later(AT_PROVIDER_MINUTES * model.MINUTE_MS)
         let .Go { address: address, wait: own } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
         let theirs = visit(mut s, address, anna_there())?
         let page = send(mut s, "/api/door?app=$code", "", std.json.encode(model.Door.Ask.Back { wait: own, theirs }))

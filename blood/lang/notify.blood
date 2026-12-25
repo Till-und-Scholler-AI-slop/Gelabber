@@ -198,7 +198,6 @@ pub const LISTEN: lang.Text = lang.Text { de: "Anhören", en: "Listen" }
 pub const SOUND_OPEN: lang.Text = lang.Text { de: "Ton für die geöffnete Unterhaltung", en: "Sound for the open conversation" }
 pub const SOUND_OPEN_HINT: lang.Text = lang.Text { de: "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.", en: "Messages in the conversation you are reading play the sound too." }
 pub const HUSHED: lang.Text = lang.Text { de: "Der Browser hält Töne zurück. Klicke irgendwo, um sie zu erlauben.", en: "The browser holds sounds back. Click anywhere to allow them." }
-pub const ALLOW: lang.Text = lang.Text { de: "Benachrichtigungen erlauben", en: "Allow notifications" }
 pub const MAY_ASK: lang.Text = lang.Text { de: "Der Browser braucht noch deine Erlaubnis.", en: "The browser still needs your permission." }
 pub const MAY_BLOCKED: lang.Text = lang.Text { de: "Vom Browser blockiert. Klicke auf das Symbol links neben der Adresse und erlaube Benachrichtigungen.", en: "Blocked by the browser. Click the icon to the left of the address and allow notifications." }
 pub const MAY_BLOCKED_PHONE: lang.Text = lang.Text { de: "Vom Browser blockiert. Erlaube Benachrichtigungen in den Website-Einstellungen des Browsers, für die installierte App in ihren App-Einstellungen.", en: "Blocked by the browser. Allow notifications in its site settings, or for the installed app in its app settings." }

@@ -64,7 +64,7 @@ fn draw_card_style(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
 fn offer(mut b: view.Build<Msg>, label: str, body: (mut view.Build<Msg>) -> ()) {
     b.enter(view.Node { kind: .Col, look: "field", key: view.key_of(label) })
     b.words(.Para, "field-label", label)
-    b.enter(view.Node { kind: .Group, look: "style-row", label: label.clone() })
+    b.enter(view.Node { kind: .Group, look: "wrap-8", label: label.clone() })
     body(mut b)
     b.leave()
     b.leave()

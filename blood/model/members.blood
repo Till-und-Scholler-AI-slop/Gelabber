@@ -5,18 +5,14 @@ pub const MEMBERS_AT_ONCE: u64 = 50
 pub const BLOCKED_WORDS_MOST: u64 = 100
 pub const BLOCKED_WORD_MOST: u64 = 32
 
-priv const MINUTE: i64 = 60_000
-priv const HOUR: i64 = 3_600_000
-priv const DAY: i64 = 86_400_000
-
 /// What a moderator can choose from. Zero is "off" or "nothing" where that is a choice.
-pub const TIMEOUTS: [i64; 6] = [MINUTE, 5 * MINUTE, 10 * MINUTE, HOUR, DAY, 7 * DAY]
-pub const WAITS: [i64; 5] = [0, 5 * MINUTE, 10 * MINUTE, HOUR, DAY]
-pub const ACCOUNT_AGES: [i64; 3] = [0, DAY, 7 * DAY]
-pub const WIPES: [i64; 4] = [0, HOUR, DAY, 7 * DAY]
+pub const TIMEOUTS: [i64; 6] = [MINUTE_MS, 5 * MINUTE_MS, 10 * MINUTE_MS, HOUR_MS, DAY_MS, 7 * DAY_MS]
+pub const WAITS: [i64; 5] = [0, 5 * MINUTE_MS, 10 * MINUTE_MS, HOUR_MS, DAY_MS]
+pub const ACCOUNT_AGES: [i64; 3] = [0, DAY_MS, 7 * DAY_MS]
+pub const WIPES: [i64; 4] = [0, HOUR_MS, DAY_MS, 7 * DAY_MS]
 /// Zero lasts until somebody ends it.
-pub const PAUSES: [i64; 4] = [HOUR, 6 * HOUR, DAY, 0]
-pub const PRUNES: [i64; 3] = [7 * DAY, 30 * DAY, 90 * DAY]
+pub const PAUSES: [i64; 4] = [HOUR_MS, 6 * HOUR_MS, DAY_MS, 0]
+pub const PRUNES: [i64; 3] = [7 * DAY_MS, 30 * DAY_MS, 90 * DAY_MS]
 pub const MENTIONS_LEAST: i64 = 5
 pub const MENTIONS_MOST: i64 = 100
 
@@ -95,6 +91,9 @@ pub enum Safety.Reply { Words(Vec<str>) }
 /// Whether joins are paused now.
 pub fn Safety.is_paused(s: Safety, now_ms: i64) -> bool { s.paused_until_ms > now_ms }
 
+/// Until when strangers cannot write to each other here. 0 when they can.
+pub fn Safety.talks_paused_until(s: Safety) -> i64 { if s.talks_paused { s.paused_until_ms } else { 0 } }
+
 /// Small letters, each word once, none empty.
 pub fn Safety.clean_words(words: Vec<str>) -> Vec<str> fails { Refusal } {
     let out: Vec<str> = []
@@ -125,4 +124,3 @@ pub fn Member.clean_name(name: str) -> Option<str> fails { Refusal } {
     if small.ends_with("(operator)") || small.ends_with("(betreiber)") { fail .Bad { field: .Name, why: .Taken } }
     .Some(out)
 }
-

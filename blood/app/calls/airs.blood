@@ -35,9 +35,9 @@ fn moving(s: State, c: app.base.Core, x: OnAir) -> Option<app.base.Shot> {
 pub fn draw_lives(s: State, c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
     let all = on_air(c, server)
     if all.is_empty() { return }
-    b.enter(view.Node { kind: .Section, look: "airs-part", label: c.t(lang.watching.LIVES) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.watching.LIVES) })
     b.words(.Heading, "airs-title", c.t(lang.watching.LIVES))
-    b.enter(view.Node { kind: .List, look: "airs", label: c.t(lang.watching.LIVES) })
+    b.enter(view.Node { kind: .List, look: "wrap-12", label: c.t(lang.watching.LIVES) })
     for x in all { air(s, c, x, mut b) }
     b.leave()
     b.leave()
@@ -62,8 +62,8 @@ fn air(s: State, c: app.base.Core, x: OnAir, mut b: view.Build<Msg>) {
             }
         }
     }
-    b.words(.Para, "air-name", name)
-    b.words(.Para, "air-room", room)
+    b.words(.Para, "strong-cut", name)
+    b.words(.Para, "small-cut", room)
     let there = c.calls.place()
     let no: Option<model.Refusal> = if user == c.me || there == .Some(x.room.id) { .None } else { gate(c, x.room) }
     let word = c.t(if user == c.me { lang.pictures.TO_OWN } else if there is .Some(r) && r != x.room.id { lang.pictures.TO_ROOM } else { lang.pictures.WATCH })

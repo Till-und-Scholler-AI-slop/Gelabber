@@ -107,7 +107,7 @@ pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fai
 }
 
 /// An open connection is use. Everything unused for too long goes.
-priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db } fails { sql.Error } {
     for id in w.connected() {
         let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
         if now - s.seen_ms > SEEN_EVERY_MS { note_use(id, s.user, now)? }
@@ -170,7 +170,7 @@ priv fn note_kind(mut w: srv.live.World, user: model.Id<model.User>, program: mo
     if fresh {
         let _ = sql"INSERT INTO kinds(user, program, system, first_ms, seen_ms) VALUES($user, ${word(program)}, ${word(system)}, $now, $now) ON CONFLICT(user, program, system) DO UPDATE SET first_ms = excluded.first_ms, seen_ms = excluded.seen_ms".exec()?
     } else { let _ = sql"UPDATE kinds SET seen_ms = $now WHERE user = $user AND program = ${word(program)} AND system = ${word(system)}".exec()? }
-    if first || !fresh || w.is_limited("new device", "${user.n}", srv.live.Rate { most: 1, per_ms: srv.live.HOUR_MS }) { return }
+    if first || !fresh || w.is_limited("new device", "${user.n}", srv.live.Rate { most: 1, per_ms: model.HOUR_MS }) { return }
     w.mail(.Person(user), lang.mail.new_sign_in(w.settings.public, w.settings.instance(), program, system, now))?
 }
 
@@ -187,7 +187,7 @@ priv fn devices(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Account.Dev
         if now >= d.held_ms && (now - d.seen_ms > w.idle_ms() || d.made_ms < oldest) { continue }
         out.push(model.Account.Device {
             id: d.id, program: read_word<model.Program>(d.program) ?? .Other, system: read_word<model.System>(d.system) ?? .Other, version: d.version.clone()
-            made_ms: d.made_ms, seen_ms: d.seen_ms, here: d.id == who.sign_in, fresh: d.first_ms is .Some(first) && now - first < srv.live.DAY_MS
+            made_ms: d.made_ms, seen_ms: d.seen_ms, here: d.id == who.sign_in, fresh: d.first_ms is .Some(first) && now - first < model.DAY_MS
         })
     }
     out.sort_by { a, b => if a.here == b.here { .Equal } else if a.here { .Less } else { .Greater } }

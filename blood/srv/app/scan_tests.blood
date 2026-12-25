@@ -148,7 +148,7 @@ test "no command reads a whole table" {
         std.sys.Fs.make_dir_all("/data/files")?
         let a = App.open(srv.live.Settings { files: "/data/files", operators: ["anna@example.org"] })?
         // Ids count from the clock, so everything new lies behind what `fill` makes.
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let token = register(mut a, "anna")
         let who = a.who(token)?
         a.connect(7, who.clone())

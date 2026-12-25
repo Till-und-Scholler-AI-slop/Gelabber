@@ -114,8 +114,14 @@ pub fn World.introduce(mut w: World, user: model.Id<model.User>, server: model.I
     let .Some(c) = w.servers.get_view(server) else { return }
     let devices = w.devices()
     let there: Vec<model.Id<model.User>> = []
-    for id in c.members.keys_view() { if id != user && (devices.contains(id) || w.bonds.manners.contains(id)) { there.push(id) } }
-    for id in there {
+    for id in c.members.keys_view() { if devices.contains(id) || w.bonds.manners.contains(id) { there.push(id) } }
+    w.introduce_to(user, there)
+}
+
+/// Shows somebody and each of `others` to one another.
+pub fn World.introduce_to(mut w: World, user: model.Id<model.User>, others: Vec<model.Id<model.User>>) {
+    for id in others {
+        if id == user { continue }
         w.tell_shown(user, id)
         w.tell_shown(id, user)
     }

@@ -118,6 +118,33 @@ test "MSG-117 MSG-118 a poll ends at its time or by its author, and a line names
     }
 }
 
+test "whoever may not read a poll learns that it ended, and neither its question nor the winner" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let server = s.server
+        // The number of a message says when it was made, from 2026 on.
+        std.sys.Clock.sleep(std.time.seconds(1_800_000_000))
+        let m = begun(mut s, rafi, false)?
+        let _ = ask(mut s, till, .Vote { id: m.id, picks: [1] })?
+        std.sys.Clock.sleep(std.time.seconds(60))
+        s.world.act<()>(.None) { mut w =>
+            w.put_board(model.Board { server, base: model.Flags.of([.ViewChannels, .SendMessages]) })?
+            w.put_member(server, eva.user, srv.live.now_ms())?
+        }?
+        let _ = (s.heard(rafi)?, s.heard(eva)?)
+        let _ = ask(mut s, rafi, .End { id: m.id })?
+        let lines: Vec<model.Message.Line> = []
+        for who in [rafi, eva] {
+            for e in s.heard(who)? { if e is .Message(.New { message, .. }) && message.line is .Some(l) { lines.push(l.clone()) } }
+            let .Page { messages, .. } = srv.post.read(s.world, who.user, m.room, .Newest)? else { assert false }
+            lines.push(messages[messages.len() - 1].line.clone() ?? .Joined)
+        }
+        let (whole, bare) = (model.Message.Line.PollEnded { poll: m.id, question: "Where to?", won: ["Hills"] }, model.Message.Line.PollEnded { poll: m.id, question: "" })
+        assert lines == [whole.clone(), whole, bare.clone(), bare]
+    }
+}
+
 test "ACC-116 the votes of a deleted account no longer count" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?

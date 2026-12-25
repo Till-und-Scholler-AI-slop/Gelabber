@@ -1,0 +1,6 @@
+/// How long things last.
+namespace model
+
+pub const MINUTE_MS: i64 = 60_000
+pub const HOUR_MS: i64 = 3_600_000
+pub const DAY_MS: i64 = 86_400_000

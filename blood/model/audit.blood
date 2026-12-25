@@ -49,7 +49,7 @@ pub enum Audit.What {
     Name, About, Colour, Icon, Apart, Mentionable, SelfAssignable, Rights, Order, Members
     SeenBy, UsedBy, Topic, Category, Limit, Slow, Adult
     Wait, AccountAge, MentionsMost, BlockedWords, PausedUntil, TalksPaused, TimeoutUntil
-    Rules, Welcome, AwayRoom, AwayAfter, Listed, Approval, Tags, Quality, Region, Expires, Uses, Owner, Channel
+    Rules, Welcome, AwayRoom, AwayAfter, Listed, Approval, Tags, Quality, Uses, Owner, Channel
     /// Members who chose no level hear of every message.
     AllNotify
     /// The messages of a webhook may call everybody.

@@ -444,3 +444,17 @@ test "SRV-098 switching off a right says how many people it takes out of a call,
         assert p.is_on("Sprachkanälen beitreten")
     }
 }
+
+test "the step after joining in which roles are picked closes at once, before the server has answered" {
+    let s = sample()
+    let r = s.roles()
+    s.fake.me = .Some(s.mira)
+    for m in mut s.fake.members { if m.server == s.sofa { m.holds.push(model.Hold { user: s.mira, choosing: true }) } }
+    let (p, _) = open_with(move s, move r, 1280)
+    assert p.app.screen.root.find(.Dialog, "Rollen wählen") != 0
+    let skip = p.control("Überspringen")
+    assert p.app.act(p.fake.now_ms, skip, .Press, "")
+    assert p.app.screen.root.find(.Dialog, "Rollen wählen") == 0
+    p.settle()
+    assert p.app.screen.root.find(.Dialog, "Rollen wählen") == 0
+}

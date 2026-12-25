@@ -1,18 +1,18 @@
 namespace srv.live
 
-priv fn tries(mut w: World, whose: str) -> bool needs { std.sys.Clock } { (try w.limit("x", whose, Rate { most: 3, per_ms: MINUTE_MS })).is_ok() }
+priv fn tries(mut w: World, whose: str) -> bool needs { std.sys.Clock } { (try w.limit("x", whose, Rate { most: 3, per_ms: model.MINUTE_MS })).is_ok() }
 
 test "OPS-077 something may happen so often, then it names the wait, and time or a success frees it" {
     provide { std.sys.Clock.Test, Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
         for _ in 0..3 { assert tries(mut s.world, "anna") }
-        std.sys.Clock.Test.advance(std.time.nanos(20_000_000_000))
-        assert (try s.world.limit("x", "anna", Rate { most: 3, per_ms: MINUTE_MS })) is .Err(.TooOften { wait_ms: 40_000 })
+        later(20_000)
+        assert (try s.world.limit("x", "anna", Rate { most: 3, per_ms: model.MINUTE_MS })) is .Err(.TooOften { wait_ms: 40_000 })
         assert s.world.meters.text([]).contains("gelabber_rate_limited_total{bucket=\"x\"} 1\n")
         assert tries(mut s.world, "bert")
         s.world.unlimit("x", "anna")
         assert tries(mut s.world, "anna") && !tries(mut s.world, "anna")
-        std.sys.Clock.Test.advance(std.time.nanos(40_000_000_000))
+        later(40_000)
         s.world.forget_limits()
         assert tries(mut s.world, "anna")
     }
@@ -21,7 +21,7 @@ test "OPS-077 something may happen so often, then it names the wait, and time or
 test "a refused command keeps its count, and one that waited for a job is counted once" {
     provide { std.sys.Clock.Test, Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
-        let rate = Rate { most: 1, per_ms: MINUTE_MS }
+        let rate = Rate { most: 1, per_ms: model.MINUTE_MS }
         let done: Option<jobs.Done> = .None
         for _ in 0..2 {
             let got: Option<()> = try s.world.act<()>(done) { mut w =>

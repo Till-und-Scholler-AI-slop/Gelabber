@@ -15,6 +15,10 @@ pub const CALL_AWAY_AFTER: [i64; 4] = [5, 15, 30, 60]
 /// A ticket has to be used within this time. After that it is only the key of the seat it opened.
 pub const CALL_TICKET_LASTS_MS: u64 = 30_000
 
+/// The still picture of a Live, for members who are not in the call.
+pub const STILL_SIDE_MOST: u64 = 640
+pub const STILL_BYTES_MOST: u64 = 102_400
+
 /// One device of one person in one call. The main server names it; a new ticket is a new seat.
 @derive(Eq, Hash, Show, std.Json)
 pub struct Seat {

@@ -54,7 +54,7 @@ pub fn keep_talking(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.sy
 const LOOK_NS: u64 = 1_000_000_000
 
 /// Tells the colours of the desktop at once and whenever they change, until `over` is closed.
-pub fn keep_looking(closet: host.system.Closet, signs: std.sync.Channel<host.system.Sign>, over: std.sync.Channel<bool>, window: host.net.Bell) needs { host.net.Pipes, std.sys.Clock, std.sys.Fs } {
+pub fn keep_looking(closet: host.system.Closet, signs: std.sync.Channel<host.system.Sign>, over: std.sync.Channel<bool>, window: host.net.Bell) needs { host.net.Pipes, std.sys.Fs } {
     let seen = ""
     let told: Option<model.Theme> = .None
     while true {
@@ -72,7 +72,7 @@ pub fn keep_looking(closet: host.system.Closet, signs: std.sync.Channel<host.sys
     }
 }
 
-fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, mut b: host.dbus.Bus, mut t: Talk, window: host.net.Bell) needs { Native, host.net.Pipes, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+fn talk(asks: std.sync.Channel<Ask>, signs: std.sync.Channel<host.system.Sign>, wake: host.net.Bell, mut b: host.dbus.Bus, mut t: Talk, window: host.net.Bell) needs { Native, host.net.Pipes, std.sys.Net, std.sys.Poll } {
     while true {
         wake.quiet()
         while true {

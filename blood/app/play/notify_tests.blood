@@ -1,8 +1,6 @@
 /// Reading at once, and what notifies a person where.
 namespace app.play
 
-const HOUR_MS: i64 = 60 * MINUTE_MS
-
 fn escape(shift: bool) -> app.base.Key { app.base.Key { key: "Escape", shift } }
 
 /// The settings of a person's places that the server got.
@@ -68,7 +66,7 @@ test "MSG-194 a channel is quiet for an hour, says until when, still counts ment
     row_menu(mut p, "pläne")
     p.press("Stummschalten")
     p.press("1 Stunde")
-    assert chosen(p) == [model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + HOUR_MS) }]
+    assert chosen(p) == [model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + model.HOUR_MS) }]
     assert p.says("#pläne bis 15:20 stummgeschaltet.")
     says(mut p, plans, mira, "Leise", .None)
     assert p.has("pläne") && p.has("Sofa")
@@ -80,7 +78,7 @@ test "MSG-194 a channel is quiet for an hour, says until when, still counts ment
     p.press("Stummschalten")
     p.press("15 Minuten")
     p.key(escape(true))
-    p.wait(15 * MINUTE_MS)
+    p.wait(15 * model.MINUTE_MS)
     says(mut p, plans, mira, "Laut", .None)
     assert p.has("pläne, ungelesen")
 }
@@ -153,7 +151,7 @@ test "MSG-198 the settings list every place with a setting of its own, change it
     let (sofa, plans) = (s.sofa, s.plans)
     let p = Play.start(move s.fake, app.base.Begin { path: "/settings/notifications", ..begin_wide() })
     assert p.says("Noch kein Server und keine Unterhaltung hat eine eigene Einstellung.")
-    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), level: .Some(.Nothing), muted_ms: .Some(NOW + HOUR_MS) })
+    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), level: .Some(.Nothing), muted_ms: .Some(NOW + model.HOUR_MS) })
     p.fake.set_choice(model.Notify.Choice { place: .Server(sofa), no_everyone: true })
     p.settle()
     assert p.says("#pläne") && p.says("Nichts · Stumm bis 15:20") && p.says("@everyone und @here ignorieren")

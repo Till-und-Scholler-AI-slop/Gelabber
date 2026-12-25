@@ -20,7 +20,7 @@ pub fn draw(s: State, c: app.base.Core, forum: model.Room, mut b: view.Build<Msg
     if p.failed is .Some(r) && posts.is_empty() {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.forums.NOT_LOADED), c.why(r))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Again)
         }
     } else if posts.is_empty() && !p.known { b.el(.Col, "forum-bones") { mut b => kit.skeleton(mut b, 5, false) } } else if posts.is_empty() { none(c, forum, p, mut b) } else { feed(s, c, forum, p, posts, mut b) }
     b.leave()
@@ -46,7 +46,7 @@ fn may_open(c: app.base.Core, forum: model.Id<model.Room>) -> bool { c.may(forum
 /// Guidelines, tags, the order, and the button for a new post.
 fn top(s: State, c: app.base.Core, forum: model.Room, p: Page, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "forum-top", key: 1 })
-    b.el(.Row, "forum-tools") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         if !forum.topic.trim().is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.forums.GUIDELINES), icon: "info", words: !(c.shape is .Phone), flags: if p.guide { view.EXPANDED | view.SELECTED } else { 0 } }, Msg.Guide) }
         let sort = sort_of(c)
         kit.menu_button(mut b, kit.Button { label: c.t(match sort { .Active => lang.forums.BY_ACTIVITY, .Newest => lang.forums.BY_AGE }), icon: "chevron", tone: .Bare }, view.key_of("forum-sort")) { mut b =>
@@ -105,7 +105,7 @@ fn feed(s: State, c: app.base.Core, forum: model.Room, p: Page, posts: Vec<model
             b.el(.Col, "forum-end") { mut b =>
                 if p.failed is .Some(r) {
                     b.words(.Alert, "field-error", "${c.t(lang.forums.NOT_LOADED)}. ${c.why(r)}")
-                    kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.Again)
+                    kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true, icon: "retry" }, Msg.Again)
                 } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
             }
         } else if forum.gallery {
@@ -165,13 +165,13 @@ fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "post-item" })
     b.enter(view.Node { kind: .Button, look: if badge.is_empty() { "post-row" } else { "post-row-new" }, label: spoken(c, p, badge), on: move on })
     b.el(.Col, "post-words") { mut b =>
-        b.el(.Row, "post-head") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
             marks(p, badge, mut b)
             b.words(.Heading, "post-title", name_of(c, p))
         }
         if !hidden {
             let begins = c.plain(p.text, .Some(p.server))
-            b.words(.Para, "post-text", if !begins.is_empty() { begins } else if !p.files.is_empty() { lang.forums.files(c.language, p.files.len()) } else { "" })
+            b.words(.Para, "post-text", if !begins.is_empty() { begins } else if !p.files.is_empty() { lang.messages.files(c.language, p.files.len()) } else { "" })
             let tags = c.tags_of(p)
             if !tags.is_empty() { b.el(.Row, "post-tags") { mut b => for t in tags { kit.chip(mut b, tag_words(t)) } } }
         }
@@ -208,7 +208,7 @@ fn tile(s: State, c: app.base.Core, forum: model.Room, p: model.Post, w: u32, mu
     let badge = c.badge(p.as_room())
     let hidden = c.social.blocks(p.author)
     let on: Vec<view.On> = [b.on(.Press, Msg.Open(p.room)), b.opens(.Context, menu_key(p.room))]
-    b.enter(view.Node { kind: .Col, look: "post-tile-item", w, key: post_key(p.room) })
+    b.enter(view.Node { kind: .Col, look: "plain", w, key: post_key(p.room) })
     b.enter(view.Node { kind: .Button, look: "post-tile", label: spoken(c, p, badge), on: move on })
     let h = w * 3 / 4
     if !hidden && front(c, p) is .Some(f) { small(c, p, f, w, h, mut b) } else {

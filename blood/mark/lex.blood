@@ -81,7 +81,7 @@ priv fn Lexed.scan(mut l: Lexed, s: str, from: u64, to: u64, links: bool) {
             }
             'h' | 'H' => {
                 let end = bare_end(s, i, from, to)
-                if end > 0 && end - i <= ADDRESS_MOST {
+                if end > 0 && end - i <= model.ADDRESS_MOST {
                     l.add(i, end, .Link { to: Span { from: i, to: end }, label: Span { from: i, to: i }, quiet: false })
                 }
                 i = if end == 0 { i + 1 } else { end }
@@ -106,7 +106,7 @@ priv fn Lexed.scan_angle(mut l: Lexed, s: str, i: u64, to: u64) -> u64 {
     }
     if !is_web(s, i + 1, to) && !is_mail(s, i + 1, to) { return 0 }
     let end = address_end(s, i + 1, to)
-    if end >= to || s.byte(end) != '>' || end - i > ADDRESS_MOST || !leads_somewhere(s, i + 1, end) { return 0 }
+    if end >= to || s.byte(end) != '>' || end - i > model.ADDRESS_MOST || !leads_somewhere(s, i + 1, end) { return 0 }
     l.add(i, end + 1, .Link { to: Span { from: i + 1, to: end }, label: Span { from: i, to: i }, quiet: true })
     end + 1
 }
@@ -121,7 +121,7 @@ priv fn Lexed.scan_masked(mut l: Lexed, s: str, i: u64, to: u64, from: u64, clos
     let first = if quiet { open + 1 } else { open }
     if !is_web(s, first, to) && !is_mail(s, first, to) { return 0 }
     let end = if quiet { address_end(s, first, to) } else { closers[open - from].to_u64() }
-    if end == 0 || end - first > ADDRESS_MOST { return 0 }
+    if end == 0 || end - first > model.ADDRESS_MOST { return 0 }
     if quiet && (end + 1 >= to || s.byte(end) != '>' || s.byte(end + 1) != ')') { return 0 }
     if !leads_somewhere(s, first, end) { return 0 }
     let whole = if quiet { end + 2 } else { end + 1 }

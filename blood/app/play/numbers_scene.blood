@@ -10,7 +10,7 @@ fn numbers(s: Sample) -> model.Server.Stats {
     let weeks: Vec<model.Server.Week> = []
     for i in 0u64..12 { weeks.push(model.Server.Week { monday_ms: model.Server.Week.monday_of(last - 11 + i.to_i64()), active: model.Server.Week.told(active[i]), joined: model.Server.Week.told(joined[i]), left: model.Server.Week.told(gone[i]), asked: .Some(0) }) }
     model.Server.Stats {
-        since_ms: NOW - 200 * DAY, weeks, asks: false, texts: [model.Server.Busy { room: s.general, count: .Some(1412) }, model.Server.Busy { room: s.photos, count: .Some(230) }, model.Server.Busy { room: s.plans, count: .None }]
+        since_ms: NOW - 200 * model.DAY_MS, weeks, asks: false, texts: [model.Server.Busy { room: s.general, count: .Some(1412) }, model.Server.Busy { room: s.photos, count: .Some(230) }, model.Server.Busy { room: s.plans, count: .None }]
         voices: [model.Server.Busy { room: s.lounge, count: .Some(2745) }, model.Server.Busy { room: s.kitchen, count: .Some(310) }]
     }
 }
@@ -20,7 +20,7 @@ fn Sample.show_lives(mut s: Sample) {
     s.message(s.mira, "", [a_picture(9200, 800, 600), a_picture(9201, 600, 800)], [])
     s.message(s.till, "", [model.File { id: model.Id<model.File> { n: 9202 }, name: "Packliste.pdf", mime: "application/pdf", size: 84_000 }], [])
     s.fake.sit(s.till, s.lounge, model.Call.State { live: true })
-    s.fake.now_ms += MINUTE
+    s.fake.now_ms += model.MINUTE_MS
     s.fake.sit(s.mira, s.kitchen, model.Call.State { live: true })
     let seat = s.fake.person_seat(s.mira)
     s.fake.put_still(seat.to_i64(), 1)

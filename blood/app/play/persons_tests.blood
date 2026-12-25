@@ -130,7 +130,7 @@ test "ACC-191 a conversation tells of the anniversary of a friendship, every yea
     }
     let s = sample()
     s.befriend()
-    let two_years = NOW - 730 * DAY
+    let two_years = NOW - 730 * model.DAY_MS
     s.fake.social.friends = [model.Friend { user: s.till, since_ms: two_years }]
     let p = Play.start(move s.fake, app.base.Begin { path: "/d", ..begin_wide() })
     p.press("Till")

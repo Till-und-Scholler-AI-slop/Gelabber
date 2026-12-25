@@ -1,6 +1,6 @@
 // The frame on a phone: the page over the lists, moved by a finger and by the browser's back button.
 import assert from 'node:assert/strict'
-import { control, everywhere, ORIGIN, scene, serve } from './site.mjs'
+import { control, enter, everywhere, scene } from './site.mjs'
 
 /** A finger that moves from `from` by `[x, y]` over whatever lies under it. */
 const move = (page, from, by) => page.evaluate(([[fx, fy], [x, y]]) => {
@@ -59,12 +59,7 @@ everywhere((it, engine) => {
   })
 
   it('back in the browser uncovers the lists', { width: 390, touch: true }, async page => {
-    await serve(page)
-    await page.goto(ORIGIN)
-    await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
-    await control(page, 'Passwort').fill('correct horse')
-    await page.keyboard.press('Enter')
-    page.problems = []
+    await enter(page)
     await control(page, 'allgemein').click()
     await talk(page).waitFor()
     await page.goBack()

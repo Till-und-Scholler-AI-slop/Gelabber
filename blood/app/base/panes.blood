@@ -69,7 +69,7 @@ pub fn Core.fold(mut c: Core) { if c.can_fold() { c.choose("folded", !c.chose("f
 pub fn Core.recent(c: Core) -> Vec<Place> {
     let out: Vec<Place> = []
     for x in (c.kept("recent.${c.me.n}") ?? "").split(" ") { if !x.is_empty() {
-            let at = Address.of(x.clone())
+            let at = Address.of(x)
             out.push(at.place.clone())
         } }
     out

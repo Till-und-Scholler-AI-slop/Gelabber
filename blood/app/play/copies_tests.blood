@@ -74,7 +74,7 @@ test "MSG-143 signing out, a channel that is gone or hidden, a deleted message a
     p.settle()
     p.wait(2_100)
     assert copies(p).len() == 4 && cut_off(p, 0, alone()).says("Nur kurz hier")
-    assert !cut_off(p, 31 * DAY, alone()).says("Nur kurz hier")
+    assert !cut_off(p, 31 * model.DAY_MS, alone()).says("Nur kurz hier")
     p.fake.tell(.Message(.Deleted { room: general, id: secret }))
     p.settle()
     p.wait(2_100)

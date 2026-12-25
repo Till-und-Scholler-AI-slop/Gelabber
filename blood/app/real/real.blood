@@ -262,7 +262,7 @@ pub fn Town.wait(mut t: Town, ms: i64) needs { std.sys.Clock.TestControl, sql.Db
 /// Many days, of which everybody's computer sleeps through all but a minute each.
 pub fn Town.days(mut t: Town, n: i64) needs { std.sys.Clock.TestControl, sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     for _ in 0..n {
-        advance(srv.live.DAY_MS - 60_000)
+        advance(model.DAY_MS - 60_000)
         t.wait(60_000)
     }
 }

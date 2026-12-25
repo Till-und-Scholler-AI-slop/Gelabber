@@ -1,8 +1,7 @@
 /// The weekly numbers of a server.
 namespace srv.servers
 
-priv const DAY: i64 = 24 * HOUR
-priv const WEEK: i64 = 7 * DAY
+priv const WEEK: i64 = 7 * model.DAY_MS
 
 priv fn numbers(mut s: srv.live.Stage, who: srv.live.Actor) -> model.Server.Stats needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let server = s.server

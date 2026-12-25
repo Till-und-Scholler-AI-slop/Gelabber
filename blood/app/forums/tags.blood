@@ -34,7 +34,7 @@ pub fn draw_section(c: app.base.Core, mut b: view.Build<Msg>) {
 fn tag_row(c: app.base.Core, t: model.Tag, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "tags-row", key: t.n.to_u64() * 2 + 1 })
     b.words(.Para, "tags-emoji", t.emoji)
-    b.words(.Para, "tags-name", t.name)
+    b.words(.Para, "body-cut", t.name)
     kit.button(mut b, kit.Button { label: lang.forums.change_tag(c.language, t.name), tone: .Bare, icon: "edit", words: false }, Msg.EditTag(t.n))
     let key = view.mix(t.n.to_u64(), 0x7a9) | 1
     let open = b.opens(.Press, key)
@@ -55,7 +55,7 @@ fn tag_dialog(s: State, c: app.base.Core, t: Tagging, phone: bool, mut b: view.B
             .None => .None
         }
         kit.field(mut b, kit.Field { label: c.t(lang.forums.TAG_NAME), value: t.name.clone(), limit: model.TAG_NAME_MOST, flags: view.AUTOFOCUS, error, key: 1 }, Msg.TagName { text: "" })
-        b.el(.Row, "tags-pick") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
             if !t.emoji.is_empty() { b.words(.Para, "tags-emoji", t.emoji) }
             let key = view.key_of("tags.emoji")
             kit.popover_button(mut b, kit.Button { label: c.t(lang.forums.TAG_EMOJI), icon: "react" }, key) { mut b => app.text.picker(mut b, c, s.used, .None, key) { emoji => Msg.TagEmoji(emoji.clone()) } }

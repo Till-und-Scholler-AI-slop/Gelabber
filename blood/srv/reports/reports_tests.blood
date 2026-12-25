@@ -155,7 +155,7 @@ test "OPS-121 ten reports and flags an hour, and not one more" {
         // The same once more costs nothing.
         assert ask(mut s, eva, .Flag { message: last.id, reason: .Spam, details: "" })? == .Done
         assert (try ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })) is .Err(.TooOften { .. })
-        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        srv.live.later(3_600_000)
         assert ask(mut s, eva, .Send { about: .Message(last.id), reason: .Spam, details: "" })? == .Done
     }
 }
@@ -168,5 +168,25 @@ test "somebody keeps the newest hundred notices" {
         let got = notices(mut s, eva)?
         assert got.len() == 100 && got[0].name == "s102" && got[99].name == "s3"
         assert sql"SELECT count(*) FROM report_notices".scalar<i64>()? == 100
+    }
+}
+
+test "a post that goes takes its flags along, and the moderators hear the new count" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = staffed()?
+        let (till, eva, server) = (s.till.clone(), s.eva.clone(), s.server)
+        let (forum, post): (model.Id<model.Room>, model.Id<model.Room>) = (s.world.new_id(), s.world.new_id())
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: forum, kind: .Forum, name: "ideas", server: .Some(server) })?
+            w.put_room(model.Room { id: post, kind: .Post, name: "gold", server: .Some(server), parent: .Some(forum) })?
+        }?
+        let m = say(mut s, till, post, "Buy gold")?
+        let _ = ask(mut s, eva, .Flag { message: m.id, reason: .Spam, details: "" })?
+        assert s.heard(till)?.contains(.Report(.Open(model.Report.Open { server, flags: 1 })))
+        s.world.act<()>(.None) { mut w =>
+            srv.post.drop_post(mut w, post)?
+            hear(mut w, .Post(.Gone { forum, post }))?
+        }?
+        assert s.heard(till)?.contains(.Report(.Open(model.Report.Open { server, flags: 0 })))
     }
 }

@@ -1,6 +1,5 @@
 namespace lang.people
 
-pub const HOME: lang.Text = lang.Text { de: "Startseite", en: "Home" }
 pub const FRIENDS: lang.Text = lang.Text { de: "Freunde", en: "Friends" }
 pub const ONLINE_TAB: lang.Text = lang.Text { de: "Online", en: "Online" }
 pub const ALL_TAB: lang.Text = lang.Text { de: "Alle", en: "All" }
@@ -60,7 +59,6 @@ pub const MENTION: lang.Text = lang.Text { de: "Erwähnen", en: "Mention" }
 pub const INVISIBLE: lang.Text = lang.Text { de: "Unsichtbar", en: "Invisible" }
 pub const AUTOMATIC: lang.Text = lang.Text { de: "Automatisch", en: "Automatic" }
 pub const PRESENCE: lang.Text = lang.Text { de: "Anwesenheit", en: "Presence" }
-pub const STATUS: lang.Text = lang.Text { de: "Status", en: "Status" }
 pub const SET_STATUS: lang.Text = lang.Text { de: "Status setzen", en: "Set status" }
 pub const STATUS_TEXT: lang.Text = lang.Text { de: "Was machst du gerade?", en: "What are you up to?" }
 pub const STATUS_EMOJI: lang.Text = lang.Text { de: "Emoji", en: "Emoji" }

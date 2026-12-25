@@ -86,11 +86,11 @@ fn ask_out(s: State, l: Leaving, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.dialog(mut b, phone, title, Msg.Shut) { mut b =>
         if lost.is_empty() { b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES_NOTHING)) } else {
             b.words(.Para, "dialog-text", c.t(lang.accounts.LOSES))
-            b.el(.List, "leave-list") { mut b => for x in lost { b.words(.Item, "", x) } }
+            b.el(.List, "col-4") { mut b => for x in lost { b.words(.Item, "", x) } }
         }
         if l.failed { alert(mut b, c.t(lang.accounts.STILL_IN)) }
         if l.to is .Out | .AllOut { kit.check(mut b, kit.Check { label: c.t(lang.accounts.NOT_ASK), on: c.chose(QUIETLY, false), key: 4 }, Msg.Quietly) }
-        let label = if l.failed { c.t(lang.TRY_AGAIN) } else if l.to is .Reload { c.t(lang.RELOAD) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
+        let label = if l.failed { c.t(lang.RETRY) } else if l.to is .Reload { c.t(lang.RELOAD) } else if l.to is .To(_) { c.t(lang.accounts.SWITCH_YES) } else { c.t(lang.accounts.SIGN_OUT) }
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label, tone: if lost.is_empty() { .Main } else { .Danger }, flags: if l.busy { view.BUSY } else if lost.is_empty() { view.AUTOFOCUS } else { 0 } }, Msg.GoNow)
     }
 }

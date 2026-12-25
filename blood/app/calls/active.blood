@@ -29,7 +29,7 @@ pub fn draw_active(c: app.base.Core, mut b: view.Build<Msg>) {
     let open = b.flipped(ACTIVE_FOLD)
     b.enter(view.Node { kind: .Section, look: "active", key: 71, label: c.t(lang.calls.ACTIVE) })
     b.words(.Heading, "call-caps", c.t(lang.calls.ACTIVE))
-    b.enter(view.Node { kind: .List, look: "offers-list", key: 72, label: c.t(lang.calls.ACTIVE) })
+    b.enter(view.Node { kind: .List, look: "grow", key: 72, label: c.t(lang.calls.ACTIVE) })
     for x in if open { all.clone() } else { all.slice(0, std.num.min(ACTIVE_FIRST, all.len())) } { active_row(c, x, mut b) }
     b.leave()
     if all.len() > ACTIVE_FIRST {
@@ -48,8 +48,8 @@ fn active_row(c: app.base.Core, x: Active, mut b: view.Build<Msg>) {
     for p in x.people.slice(0, std.num.min(ACTIVE_FACES, x.people.len())) { kit.face(mut b, kit.Face { on: .Bg, ..c.face(p.user, 24) }) }
     b.leave()
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "call-name", who)
-        b.words(.Para, "call-time", place)
+        b.words(.Para, "body-as-is-cut", who)
+        b.words(.Para, "small-cut", place)
     }
     if c.calls.place() == .Some(x.room.id) { kit.button(mut b, kit.Button { label: c.t(lang.calls.SHOW), small: true }, Msg.Show) } else {
         let no = gate(c, x.room)

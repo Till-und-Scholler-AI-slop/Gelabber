@@ -65,7 +65,7 @@ fn draw_picker(p: Picker, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     kit.dialog(mut b, phone, c.t(lang.desktop.CHOOSE_FILE), Msg.Pick(.Stop)) { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.desktop.NO_CHOOSER))
-        b.enter(view.Node { kind: .Row, look: "pick-top", key: 1 })
+        b.enter(view.Node { kind: .Row, look: "row-8", key: 1 })
         kit.button(mut b, kit.Button { label: c.t(lang.desktop.FOLDER_UP), icon: "back", words: false, small: true, flags: if p.up is .None { view.DISABLED } else { 0 } }, Msg.Pick(.Up))
         b.words(.Status, "pick-folder", p.folder)
         b.leave()
@@ -77,13 +77,13 @@ fn draw_picker(p: Picker, c: app.base.Core, mut b: view.Build<Msg>) {
             b.enter(view.Node { kind: .Button, look: if e.size.is_some() && e.name == p.path { "pick-on" } else { "pick-row" }, on: [on] })
             kit.icon(mut b, if e.size is .None { "folder" } else { "file" }, 16)
             b.words(.Para, "pick-name", e.name)
-            if e.size is .Some(n) { b.words(.Para, "pick-size", lang.size(c.language, n)) }
+            if e.size is .Some(n) { b.words(.Para, "small", lang.size(c.language, n)) }
             b.leave()
         }
         if p.more { b.words(.Para, "pick-note", c.t(lang.desktop.FOLDER_LONG)) }
         b.leave()
         let submit = b.on(.Submit, Msg.Pick(.Open))
-        b.enter(view.Node { kind: .Form, look: "pick-form", key: 3, label: c.t(lang.desktop.PATH), on: [submit] })
+        b.enter(view.Node { kind: .Form, look: "col-8", key: 3, label: c.t(lang.desktop.PATH), on: [submit] })
         kit.field(mut b, kit.Field { label: c.t(lang.desktop.PATH), value: p.path.clone(), error: if p.wrong { .Some(c.t(lang.desktop.PATH_WRONG)) } else { .None }, flags: view.AUTOFOCUS }, Msg.Pick(.Path { text: "" }))
         kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Pick(.Stop), kit.Button { label: c.t(lang.desktop.OPEN_FILE), tone: .Main, flags: view.SENDS }, Msg.Pick(.Open))
         b.leave()

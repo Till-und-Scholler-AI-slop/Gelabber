@@ -64,7 +64,7 @@ test "MSG-196 VOX-222 a call that begins is pushed to who asked for it on that s
         let _ = hears(mut s)?
         // Not while the server is muted, not to somebody who uses the app, and not without the right to join.
         pass(600)
-        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), calls: true, muted_ms: .Some(model.FOREVER_MS) }))?
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), calls: true, muted_ms: .Some(model.FOR_EVER) }))?
         let muted = sit(mut s, till, voice)?
         assert hears(mut s)?.is_empty()
         rise(mut s, muted)?
@@ -105,7 +105,7 @@ test "MSG-197 APP-227 a Live is pushed to who hears everything there, or as they
             (account, model.Notify.Choice { place: here.clone(), lives: off }, false)
             (account, model.Notify.Choice { place: here.clone(), level: .Some(.Mentions) }, false)
             (account, model.Notify.Choice { place: here.clone(), level: .Some(.Nothing), lives: on }, true)
-            (account, model.Notify.Choice { place: here.clone(), lives: on, muted_ms: .Some(model.FOREVER_MS) }, false)
+            (account, model.Notify.Choice { place: here.clone(), lives: on, muted_ms: .Some(model.FOR_EVER) }, false)
             (model.Notify.Prefs { lives: false }, model.Notify.Choice { place: here.clone() }, false)
             (model.Notify.Prefs { lives: false }, model.Notify.Choice { place: here.clone(), lives: on }, true)
         ]

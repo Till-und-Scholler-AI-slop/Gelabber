@@ -46,7 +46,7 @@ pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Para, look: if phone { "airing-words-strip" } else { "airing-words" }, label: if tight { words.clone() } else { "" }, more: if tight { [.Tip { text: words.clone() }] } else { [] } })
     b.run(if tight { std.text.join([c.person(u) for u in first.people], ", ") } else { words })
     b.leave()
-    if all.len() > 1 { b.words(.Para, "airing-more", "+${all.len() - 1}") }
+    if all.len() > 1 { b.words(.Para, "small", "+${all.len() - 1}") }
     if way(c, first) is .Some(w) { kit.button(mut b, kit.Button { label: c.t(w), small: true }, Msg.Scene(.WatchIn(first.room.id))) }
     b.leave()
 }
@@ -70,7 +70,7 @@ pub fn draw_place(c: app.base.Core, user: model.Id<model.User>, look: str, mut b
     let on = b.on(.Press, Msg.Visit(room.id))
     b.enter(view.Node { kind: .Button, look: "sits-in", on: [on] })
     kit.icon(mut b, if live { "eye" } else { "voice-room" }, 20)
-    b.words(.Para, "sits-words", words)
+    b.words(.Para, "body", words)
     b.leave()
     if user != c.me {
         if live { for p in c.present(room.id) { if p.user == user { watch_button(c, room, p, mut b) } } } else if c.calls.place() != .Some(room.id) && gate(c, room).is_none() {

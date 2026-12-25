@@ -3,9 +3,7 @@ namespace app.parts
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "parts", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(24), scroll: true, align: .Center, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "parts-page", is: kit.Style { w: .Fill, max_w: 640, gap: 24 } }
-    kit.Look { name: "parts-group", is: kit.Style { w: .Fill, gap: 12 } }
     kit.Look { name: "parts-title", is: kit.Style { text: .Head } }
-    kit.Look { name: "parts-row", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "parts-list", is: kit.Style { w: .Fill, gap: 2, bg: .Panel, radius: .Md, pad: kit.all(8) } }
     kit.Look { name: "parts-item", is: kit.Style { row: true, w: .Fill, h: .Px(32), pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "parts-split", is: kit.Style { row: true, w: .Fill, h: .Px(96) } }

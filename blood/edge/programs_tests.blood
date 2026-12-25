@@ -46,7 +46,7 @@ test "SRV-220 a program signs in with its token alone, and to nothing but what i
             let e = open(options())?
             defer e.close()
             let session = register(mut e, "till")?
-            let till = edge.client.Person.new(PORT, session.clone())
+            let till = edge.client.Person.new(PORT, session)
             defer till.close()
             let o = outside(mut e, mut till)?
             let w = edge.client.Wire.connect(PORT)?
@@ -170,7 +170,7 @@ test "SRV-228 SRV-217 a bot hears a channel live, until its token is another one
             let e = open(options())?
             defer e.close()
             let session = register(mut e, "till")?
-            let till = edge.client.Person.new(PORT, session.clone())
+            let till = edge.client.Person.new(PORT, session)
             defer till.close()
             let o = outside(mut e, mut till)?
             for (extra, status) in [("", 401u16), (bot_line("nonsense"), 401), ("${bot_line(o.token)}Cookie: sid=$session\r\n", 400)] {

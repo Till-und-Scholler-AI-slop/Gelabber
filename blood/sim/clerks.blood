@@ -356,7 +356,8 @@ priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, wh
     let who_tried: Vec<str> = []
     let vain: Vec<str> = []
     // An account that goes may not have a server any more, and only Eva has none.
-    let order = if name == "Account.Rest" || name == "Account.Delete" { [3u64].to_vec() } else { [i, 0u64, 2].to_vec() }
+    let leaves = name == "Account.Rest" || name == "Account.Delete"
+    let order = if leaves { [3u64].to_vec() } else { [i, 0u64, 2].to_vec() }
     // Whoever sits in a call can do the most there.
     if name.starts_with("Call.") { for d in 0..t.devices.len() { if t.devices[d].app.s.core.calls.here is .Some(_) { order.insert(0, d) ?? {} } } }
     if name.starts_with("Call.") && which % 4 > 0 { begin_call(mut t, mut e, i, home)? }
@@ -384,13 +385,21 @@ priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, wh
         }
         command = mended(t, e, d, mut k, command)
         if name == "Account.PasskeyAdd" && new_key(mut t, mut e, d, mut k)? is .Some(x) { command = x }
+        let stays = sql"SELECT away FROM accounts WHERE user = ${k.me}".scalar<str>()?.is_empty()
         match say_alone(mut t, mut e, d, command)? {
             .Some(.Ok(reply)) => {
                 if reply is .Account(.Go { address, wait }) { visit_provider(mut t, mut e, d, address, wait)? }
                 return (true, "$owner sends $command")
             }
             .Some(.Err(no)) => last = "$no"
-            .None => last = "no answer"
+            .None => {
+                // The connection ends with the account's sign-ins, often before the answer has come.
+                if leaves && stays && !sql"SELECT away FROM accounts WHERE user = ${k.me}".scalar<str>()?.is_empty() {
+                    count(mut t.report.seen, "gets $name")
+                    return (true, "$owner sends $command")
+                }
+                last = "no answer"
+            }
         }
         vain.push("$owner $last")
         // Only a right or a sight could differ for somebody else.
@@ -417,6 +426,8 @@ priv fn stranger(mut t: Town, mut e: edge.Edge) -> str needs { Works } fails { s
 fn say_alone(mut t: Town, mut e: edge.Edge, i: u64, command: model.Command) -> Option<Result<model.Reply, model.Refusal>> needs { Works, Fate } fails { std.sys.IoError } {
     let owner = t.devices[i].owner.clone()
     let now = srv.live.now_ms()
+    // On a bad line the command before this one may have taken long.
+    note_sight(mut t, e, now)
     put_marks(mut t, i, freight(t, i, command), spot_of(t, i, command))
     t.ledger.remember(owner, command)
     t.ledger.doom(command, now)
@@ -426,9 +437,9 @@ fn say_alone(mut t: Town, mut e: edge.Edge, i: u64, command: model.Command) -> O
         .Some(.Ok(reply)) => {
             count(mut t.report.seen, "gets ${wish(command)}")
             note_reply(mut t, i, command, reply)
-            guard(mut t, i, std.json.encode(reply), now)
+            guard(mut t, i, std.json.encode(reply), now, now)
         }
-        .Some(.Err(no)) => if no is .Broken { t.report.bad.push("the server broke at a command of $owner: $command") }
+        .Some(.Err(no)) => if no is .Broken { note_broken(mut t, "a command of $owner: $command") }
         .None => count(mut t.report.seen, "commands without an answer")
     }
     got

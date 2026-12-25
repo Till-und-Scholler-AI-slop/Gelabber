@@ -5,6 +5,7 @@ namespace model
 /// The longest sides of the smaller versions.
 pub const SMALL_SIDES: [u64; 2] = [400, 800]
 pub const FILE_NAME_MOST: u64 = 255
+/// A longer address is no link.
 pub const ADDRESS_MOST: u64 = 2048
 pub const ALT_MOST: u64 = 1000
 /// Files of a conversation per page.

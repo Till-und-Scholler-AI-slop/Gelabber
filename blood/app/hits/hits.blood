@@ -17,10 +17,6 @@ pub fn looks() -> Vec<kit.Look> { [
     // A side pane is narrow, so the name and the time stand over the text.
     kit.Look { name: "hit", is: kit.Style { w: .Fill, pad: kit.sides(8, 6), gap: 2, radius: .Md, text: .Body, ink: .Text, hover: kit.OVER, pressed: kit.DOWN } }
     kit.Look { name: "hit-folded", is: kit.Style { w: .Fill, pad: kit.sides(8, 6) } }
-    kit.Look { name: "hit-head", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-    kit.Look { name: "hit-name", is: kit.Style { text: .Label, strong: true, ink: .Text, cut: true } }
-    kit.Look { name: "hit-place", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
-    kit.Look { name: "hit-text", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "folded", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center, text: .Small, ink: .Muted } }
     kit.Look { name: "folded-text", is: kit.Style { text: .Small } }
     kit.Look { name: "hit-mark", is: kit.Style { bg: .TintAccent, ink: .AccentText } }
@@ -32,15 +28,15 @@ pub fn row<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, l: Line,
     let (text, marks) = part(l.text, l.marks)
     let on = b.on(.Press, move open)
     b.enter(view.Node { kind: .Button, look: "hit", key: view.mix(l.id.n.to_u64(), 13) | 1, label: if l.place.is_empty() { "$who, $when: $text" } else { "$who, ${l.place}, $when: $text" }, on: [on] })
-    b.enter(view.Node { kind: .Row, look: "hit-head" })
-    b.words(.Para, "hit-name", who)
+    b.enter(view.Node { kind: .Row, look: "row-8" })
+    b.words(.Para, "label-strong-cut", who)
     if c.kind_of(l.author, l.hook) is .Some(kind) { kit.chip(mut b, kind) }
-    b.enter(view.Node { kind: .Time, look: "message-time", label: c.moment(l.made_ms).full(c.language) })
+    b.enter(view.Node { kind: .Time, look: "small", label: c.moment(l.made_ms).full(c.language) })
     b.run(when)
     b.leave()
     b.leave()
-    if !l.place.is_empty() { b.words(.Para, "hit-place", l.place) }
-    b.enter(view.Node { kind: .Para, look: "hit-text" })
+    if !l.place.is_empty() { b.words(.Para, "small-cut", l.place) }
+    b.enter(view.Node { kind: .Para, look: "body" })
     let at: u64 = 0
     for m in marks {
         if m.from > at { b.run(text[at..m.from]) }

@@ -4,9 +4,9 @@ namespace rights
 priv fn talks(t: Talk, action: Action) -> str { told(try t.access().check(action, NOW)) }
 
 priv fn opens(bond: Bond, doors: Doors) -> str {
-    let r = try open_direct(bond, doors)
+    let r = try open_direct(bond, doors, NOW)
     if r is .Ok(how) { return if how == .Talk { "talk" } else { "request" } }
-    told(try { let _ = open_direct(bond, doors)? })
+    told(try { let _ = open_direct(bond, doors, NOW)? })
 }
 
 priv fn asks(bond: Bond, doors: Doors, way: Way) -> str {
@@ -42,11 +42,10 @@ test "who blocks cannot write or call, and the blocked one is not told" {
     let theirs = Talk { block: .Theirs }
     assert talks(mine, .Write(Letter {})) == "Blocked" && talks(mine, .Ring) == "Blocked"
     assert talks(mine, .See) == "yes" && talks(mine, .Delete { yours: true }) == "yes"
-    assert talks(theirs, .Write(Letter {})) == "yes" && theirs.access().is_alone()
+    assert talks(theirs, .Write(Letter {})) == "yes"
     // Both see the same pins, so one of theirs would show.
     assert talks(theirs, .Pin) == "NotTaken" && talks(theirs, .React) == "yes"
     assert talks(theirs, .Ring) == "NotTaken" && talks(Talk { peer: .Away }, .Ring) == "NotTaken"
-    assert !mine.access().is_alone() && !Talk {}.access().is_alone()
 }
 
 test "an account that is gone gets nothing, one that is away still gets messages" {
@@ -63,19 +62,20 @@ test "a request takes three plain messages and waits for the answer" {
     assert talks(first, .React) == "Unanswered" && talks(first, .Pin) == "Unanswered"
     assert talks(first, .Edit { yours: true, fixed: false }) == "yes"
     assert talks(Talk { request: .FromMe { sent: 3 } }, .Write(Letter {})) == "RequestFull"
-    assert talks(Talk { paused: true, ..first }, .Write(Letter {})) == "DirectPaused"
+    assert talks(Talk { paused_until_ms: NOW + 1, ..first }, .Write(Letter {})) == "DirectPaused"
+    assert talks(Talk { paused_until_ms: NOW, ..first }, .Write(Letter {})) == "yes"
     let to_me = Talk { request: .ToMe }
     assert talks(to_me, .Write(Letter {})) == "Unanswered" && talks(to_me, .Ring) == "Unanswered"
     assert talks(to_me, .See) == "yes"
 }
 
 test "a conversation opens for friends, as a request for shared servers, and else not" {
-    let near = Bond { shared: .Open }
+    let near = Bond { shared: .Servers { paused_until_ms: NOW } }
     assert opens(Bond { friends: true }, Doors { message_requests: false }) == "talk"
     assert opens(near, Doors {}) == "request"
     assert opens(near, Doors { message_requests: false }) == "NotTaken"
     assert opens(Bond {}, Doors {}) == "NotTaken"
-    assert opens(Bond { shared: .Paused }, Doors {}) == "DirectPaused"
+    assert opens(Bond { shared: .Servers { paused_until_ms: NOW + 1 } }, Doors {}) == "DirectPaused"
     assert opens(near, Doors { bot: true }) == "Bot"
     assert opens(Bond { block: .Mine, friends: true }, Doors {}) == "Blocked"
     assert opens(Bond { block: .Theirs, friends: true }, Doors {}) == "NotTaken"
@@ -85,7 +85,7 @@ test "a conversation opens for friends, as a request for shared servers, and els
 
 test "each setting lets in the friend requests it names, and refuses like an unknown name" {
     let far = Bond {}
-    let near = Bond { shared: .Paused }
+    let near = Bond { shared: .Servers { paused_until_ms: NOW + 1 } }
     let ways: Vec<Way> = [.Profile, .Name, .Code]
     for way in ways {
         assert asks(far, Doors {}, way) == "asks"
