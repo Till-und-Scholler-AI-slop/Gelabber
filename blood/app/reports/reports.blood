@@ -1,5 +1,7 @@
 namespace app.reports
 
+const AGAIN: str = "reports.again"
+
 /// The dialog. `flag` shows a message to the moderators, everything else goes to the operator.
 @derive(Eq, Show)
 pub struct Form {
@@ -130,6 +132,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.flags = .None
             come(mut s, mut c)
         }
+        .Timer { tag } if tag == AGAIN => c.ask(.Report(.Mine))
         .Went => come(mut s, mut c)
         // The server counts what this person may look at, and says a number only when a flag comes or goes.
         .Event(.Server(_)) => {
@@ -144,6 +147,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 if s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(refusal.clone()), ..f.clone() }) }
             } else if cmd is .Flags { .. } { if s.flags is .Some(f) { s.flags = .Some(Flags { server: f.server, failed: .Some(refusal.clone()) }) } }
             else if !(cmd is .Mine) { c.fault(lang.refused(refusal)) }
+            else if refusal is .TooOften { wait_ms } { c.fx.push(.After { tag: AGAIN, ms: wait_ms.to_i64() }) }
         }
         .Event(.Report(e)) => match e {
             .Open(o) => {

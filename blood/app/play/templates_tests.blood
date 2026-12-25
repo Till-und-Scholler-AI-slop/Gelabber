@@ -25,6 +25,18 @@ test "SRV-139 SRV-140 SRV-141 the owner makes, syncs and deletes the template li
     assert !q.has("Vorlagenlink erstellen") && !q.has("Servervorlage")
 }
 
+test "the owner's page of a template that was refused says why, and loads when it is tried again" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.refuse = .Some(.TooOften { wait_ms: 60_000 })
+    p.app.s.core.go(.Settings { of: .Server { server: s.sofa }, section: "template" })
+    p.tell(.Timer { tag: "" })
+    assert !p.says("Wird geladen") && !p.has("Vorlagenlink erstellen")
+    p.fake.refuse = .None
+    p.press("Erneut versuchen")
+    assert p.has("Vorlagenlink erstellen")
+}
+
 test "the limited channels that a template names stand as in the list, in whatever order they came to be known" {
     let s = sample()
     let path = "/s/${s.sofa.n}/settings/template"

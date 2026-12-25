@@ -110,10 +110,7 @@ fn enter(mut s: State, mut c: app.base.Core) {
             s.desk = Desk {}
             if section == "invites" { c.ask(.Invite(.List { server })) }
             if section == "stats" { load_numbers(mut s, server, mut c) }
-            if section == "template" {
-                s.templates.own = .None
-                c.ask(.Template(.Get { server }))
-            }
+            if section == "template" { load_template(mut s, server, mut c) }
             if section == "directory" && c.directory { c.ask(.Find(.Standing { server })) }
         }
         .Invite { code } => {

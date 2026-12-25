@@ -4,6 +4,8 @@ namespace app.servers
 struct Templates {
     /// Of the server whose settings are open. None while it is not known.
     own: Option<Option<model.Template>> = .None
+    /// Why the owner's page did not load.
+    own_refused: Option<model.Refusal> = .None
     busy: bool = false
     /// The code of the page that is open.
     code: str = ""
@@ -14,7 +16,7 @@ struct Templates {
 }
 
 @derive(Eq, Show)
-pub enum TemplateMsg { Keep, Drop, Copy, Pasted { text: str }, Create }
+pub enum TemplateMsg { Load, Keep, Drop, Copy, Pasted { text: str }, Create }
 
 fn TemplateMsg.with_text(move m: TemplateMsg, text: str) -> TemplateMsg { if m is .Pasted { .. } { .Pasted { text: text.clone() } } else { m } }
 
@@ -33,8 +35,16 @@ fn open_template(mut s: State, code: str, mut c: app.base.Core) {
     }
 }
 
+/// Asks for the link of the server whose settings are open.
+fn load_template(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core) {
+    s.templates.own = .None
+    s.templates.own_refused = .None
+    c.ask(.Template(.Get { server }))
+}
+
 fn on_template(mut s: State, move m: TemplateMsg, mut c: app.base.Core) {
     match move m {
+        .Load => { if open_server(c) is .Some(h) { load_template(mut s, h.id, mut c) } }
         .Keep => {
             if open_server(c) is .Some(h) && !s.templates.busy {
                 s.templates.busy = true
@@ -96,7 +106,11 @@ fn hear_template(mut s: State, cmd: model.Template.Command, reply: model.Reply, 
 
 fn hear_no_template(mut s: State, cmd: model.Template.Command, no: model.Refusal, mut c: app.base.Core) {
     s.templates.busy = false
-    if cmd is .Look { .. } { s.templates.refused = .Some(no.clone()) } else { c.fault(lang.refused(no)) }
+    match cmd {
+        .Look { .. } => s.templates.refused = .Some(no.clone())
+        .Get { .. } => s.templates.own_refused = .Some(no.clone())
+        _ => c.fault(lang.refused(no))
+    }
 }
 
 /// The owner's page.
@@ -104,7 +118,10 @@ fn draw_own_template(s: State, c: app.base.Core, h: model.Server, mut b: view.Bu
     b.el(.Col, "set-group") { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.templates.ABOUT))
         let .Some(own) = s.templates.own.clone() else {
-            b.words(.Status, "field-hint", c.t(lang.LOADING))
+            if s.templates.own_refused is .Some(no) {
+                b.words(.Status, "field-hint", c.why(no))
+                b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry" }, Msg.Template(.Load)) }
+            } else { b.words(.Status, "field-hint", c.t(lang.LOADING)) }
             return
         }
         let limited: Vec<str> = []

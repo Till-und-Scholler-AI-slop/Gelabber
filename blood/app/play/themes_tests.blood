@@ -56,6 +56,8 @@ test "APP-141 the text size holds for this device, and never leaves less than 32
     // Up to 125 % it is as large as the person said, however narrow it gets.
     p.tell(.Sized { width: 300, coarse: false, dark: true })
     assert p.dress().size == 1250
+    p.tell(.Sized { width: 700, coarse: false, dark: true })
+    assert p.dress().size == 2000
     let again = p.restart("/")
     assert again.dress().size == 2000 && again.looks().revision == 0
 }

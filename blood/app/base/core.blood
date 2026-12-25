@@ -690,7 +690,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Sized { width, coarse, dark, strong, still } => {
             let was = c.shape
             // How large everything may be depends on the width too.
-            if width != c.width && c.dress.size > 1250 || dark != c.system_dark || strong != c.system_strong || still != c.system_still { c.news.push(.Dress) }
+            if width != c.width && c.dress.size >= 1250 || dark != c.system_dark || strong != c.system_strong || still != c.system_still { c.news.push(.Dress) }
             c.system_dark = dark
             c.system_strong = strong
             c.system_still = still

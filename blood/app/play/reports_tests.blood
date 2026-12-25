@@ -191,6 +191,17 @@ test "SRV-193 whoever reported hears that it was handled, until they put it away
     assert p.says("Deine Meldung zu Marktplatz wurde bearbeitet.")
 }
 
+test "SRV-193 whoever reported hears of it later when the server had too many questions at the start" {
+    let s = sample()
+    let _ = s.reported()
+    s.fake.refuse = .Some(.TooOften { wait_ms: 60_000 })
+    let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
+    assert !p.says("wurde bearbeitet.")
+    p.fake.refuse = .None
+    p.wait(60_000)
+    assert p.says("Deine Meldung zu Kai wurde bearbeitet.")
+}
+
 fn has_message(c: app.base.Core, id: model.Id<model.Message>) -> bool {
     for h in c.histories.values_view() { if h.at(id).is_some() { return true } }
     false
