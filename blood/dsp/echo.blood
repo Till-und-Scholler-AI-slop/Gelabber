@@ -3,7 +3,7 @@
 /// A filter per 10 ms of the way from the loudspeaker to the microphone, in the frequency domain, learns that way. Each
 /// bin steps as far as it doubts itself against what else is heard (the Kalman filter of Enzner and Vary, 2006), so a
 /// voice in the room does not unlearn it, and nobody has to detect one. What the filter leaves is turned down where it
-/// follows the loudspeaker.
+/// follows the loudspeaker, and altogether where next to nothing is left.
 namespace dsp
 
 /// Blocks from the moment a sample is played to the end of its echo: the way through the system and the room.
@@ -14,6 +14,12 @@ priv const STAYS: f32 = 0.995
 priv const FRESH: f32 = 0.03
 /// The quietest a bin gets that holds nothing but echo.
 priv const FLOOR: f32 = 0.02
+/// The part of a block's power that is left: up to the first nearly all of it was echo, from the second on there is a voice.
+priv const ALL_ECHO: f32 = 0.06
+priv const A_VOICE: f32 = 0.2
+priv const LOUDER: f32 = 1.2
+/// How quiet a block gets that was nearly all echo.
+priv const HUSHED: f32 = 0.05
 
 pub struct Echo {
     priv fft: Rfft
@@ -55,6 +61,11 @@ priv struct Rest {
     both: f32
     alone: f32
     gains: Vec<f32>
+    /// Powers of the block before this one as it was recorded, and of the blocks that came in and went out.
+    last: f32
+    came: f32
+    went: f32
+    gain: f32
 }
 
 pub fn Echo.new() -> Echo {
@@ -67,7 +78,7 @@ pub fn Echo.new() -> Echo {
         sum_re: zeros(BINS), sum_im: zeros(BINS), left_re: zeros(BINS), left_im: zeros(BINS), wave: zeros(FFT_SIZE), still: 0, before: 0.0, after: 0.0
         rest: Rest {
             history: zeros(BLOCK), echo_history: zeros(BLOCK), tail: zeros(BLOCK), echo: zeros(BLOCK)
-            left_mean: zeros(BINS), echo_mean: zeros(BINS), both: 0.0, alone: 1e-12, gains: Vec.filled(BINS, 1.0f32)
+            left_mean: zeros(BINS), echo_mean: zeros(BINS), both: 0.0, alone: 1e-12, gains: Vec.filled(BINS, 1.0f32), last: 0.0, came: 0.0, went: 0.0, gain: 1.0
         }
     }
 }
@@ -88,8 +99,25 @@ pub fn Echo.process(mut e: Echo, played: [f32], mut mic: [f32]) requires played.
     e.at = (e.at + TAIL - 1) % TAIL
     let row = e.at * BINS
     e.fft.forward(e.far, mut e.far_re.items.slice_mut(row, row + BINS), mut e.far_im.items.slice_mut(row, row + BINS))
+    let power = dot(mic, mic, BLOCK)
     if silent { for i in 0..BLOCK { e.rest.echo[i] = 0.0 } } else { e.learn(mut mic) }
     e.finish(mut mic)
+    e.rest.hush(power, silent, mut mic)
+}
+
+/// Turns down a block that was nearly all echo. What is left of it sounds like a quiet voice, and whatever comes
+/// after this would let it through and make it louder. A voice opens it at once. A block that got louder holds an echo
+/// that is not there any more, as with headphones that were plugged in.
+@overflow(wrap)
+priv fn Rest.hush(mut r: Rest, power: f32, silent: bool, mut mic: [f32]) {
+    r.came = 0.7 * r.came + 0.3 * r.last
+    r.went = 0.7 * r.went + 0.3 * dot(mic, mic, BLOCK)
+    r.last = power
+    let left = (r.went + 1e-9) / (r.came + 1e-9)
+    let want = if silent { 1.0 } else { HUSHED + (1.0 - HUSHED) * std.num.clamp((left - ALL_ECHO) / (A_VOICE - ALL_ECHO), 0.0, 1.0) }
+    let now = if left > LOUDER { std.f32.min(r.gain, want / left) } else if want > r.gain { want } else { 0.8 * r.gain + 0.2 * want }
+    for i in 0..BLOCK { mic[i] = mic[i] * (r.gain + (now - r.gain) * (i + 1).to_f32() / BLOCK.to_f32()) }
+    r.gain = now
 }
 
 /// Takes the echo out and learns from what is left.
@@ -149,8 +177,9 @@ priv fn weigh(xr: [f32], xi: [f32], wr: [f32], wi: [f32], doubt: [f32], mut re: 
 priv fn correct(xr: [f32], xi: [f32], er: [f32], ei: [f32], step: [f32], mut wr: [f32], mut wi: [f32], mut doubt: [f32]) {
     for k in 0..BINS {
         let by = doubt[k] * step[k]
-        wr[k] = wr[k] + by * (xr[k] * er[k] + xi[k] * ei[k])
-        wi[k] = wi[k] + by * (xr[k] * ei[k] - xi[k] * er[k])
+        // What nothing confirms fades. A voice has little in most bins, and there the way would grow without end.
+        wr[k] = STAYS * (wr[k] + by * (xr[k] * er[k] + xi[k] * ei[k]))
+        wi[k] = STAYS * (wi[k] + by * (xr[k] * ei[k] - xi[k] * er[k]))
         let sure = 1.0 - 0.5 * by * (xr[k] * xr[k] + xi[k] * xi[k])
         doubt[k] = STAYS * STAYS * sure * doubt[k] + (1.0 - STAYS * STAYS) * (wr[k] * wr[k] + wi[k] * wi[k]) + 1e-12
     }

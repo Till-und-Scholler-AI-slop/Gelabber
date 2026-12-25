@@ -14,10 +14,12 @@ const text = new TextDecoder();
 const utf8 = new TextEncoder();
 
 export class Engine {
-  static async load(module) {
+  // `broke` hears it when the engine breaks. It has lost its call then, and would answer nothing for ever.
+  static async load(module, broke = () => {}) {
     const { exports } = await WebAssembly.instantiate(module, {});
     exports.__wasm_call_ctors?.();
-    return new Engine(exports);
+    const heard = (f) => (...a) => { try { return f(...a); } catch (e) { broke(e); throw e; } };
+    return new Engine(Object.fromEntries(Object.entries(exports).map(([name, x]) => [name, typeof x === "function" ? heard(x) : x])));
   }
 
   constructor(wasm) {

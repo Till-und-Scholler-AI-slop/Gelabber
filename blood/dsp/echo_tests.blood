@@ -55,6 +55,50 @@ test "the echo of the loudspeaker goes away, however late it comes" (late: u64) 
     assert gain > 20.0
 }
 
+/// Vowels: a pitch that wanders and its overtones. In most bins there is nothing to learn from.
+priv fn vowels(blocks: u64) -> Vec<f32> {
+    let turn: f64 = 0.0
+    let out: Vec<f32> = []
+    for i in 0..blocks * BLOCK {
+        let t = i.to_f64() / 48000.0
+        turn += 140.0 * (1.0 + 0.05 * std.f64.sin(4.0 * std.f64.PI * t)) / 48000.0
+        let x: f64 = 0.0
+        for k in 1u64..12 { x += std.f64.sin(2.0 * std.f64.PI * turn * k.to_f64()) / k.to_f64() }
+        out.push((0.1 * std.num.max(0.0, std.f64.sin(6.0 * std.f64.PI * t)) * x).to_f32())
+    }
+    out
+}
+
+test "the automatic gain does not take what is left of the echo for a quiet voice" {
+    let far = vowels(1_500)
+    let heard = through([(1_778, 1.0)], far)
+    let out = clean(far, heard)
+    let gain = Evener.new()
+    for b in 0..out.len() / BLOCK {
+        let block = out.items.slice_mut(b * BLOCK, (b + 1) * BLOCK)
+        gain.process(mut block, true, rms(block) > 0.003, 1.0)
+    }
+    assert loud(heard, 500, 1_500) - loud(out, 500, 1_500) > 30.0
+}
+
+test "an echo that ends is not heard the other way round" {
+    let far = vowels(600)
+    let heard = through(room(7, 1_778), far)
+    for i in 300 * BLOCK..heard.len() { heard[i] = 0.0 }
+    let out = clean(far, heard)
+    assert loud(out, 305, 600) < loud(heard, 100, 300) - 40.0
+}
+
+test "a quiet voice stays while others are four times as loud" {
+    let far = talk(1, 900)
+    let near: Vec<f32> = [x * 0.12 for x in talk(2, 900)]
+    let echo = through(room(3, 1200), far)
+    let heard: Vec<f32> = [echo[i] + (if i < 400 * BLOCK { 0.0 } else { near[i] }) for i in 0..echo.len()]
+    assert loud(echo, 450, 900) - loud(near, 450, 900) > 12.0
+    let kept = loud(clean(far, heard), 450, 900) - loud(near, 450, 900)
+    assert kept > -5.0 && kept < 3.0
+}
+
 test "a voice in the room stays, also while others speak" {
     let far = talk(1, 600)
     let near: Vec<f32> = [x * 0.7 for x in talk(2, 600)]

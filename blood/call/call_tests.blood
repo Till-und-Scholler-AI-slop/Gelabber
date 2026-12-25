@@ -45,6 +45,24 @@ test "a fast line gets the most within ten seconds" {
     assert rate == 20_000_000
 }
 
+test "a call in which nobody shows anything lasts for hours" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        // Three hours, looked at as often as a client does.
+        for n in 1u32..3 * 3_600 * 20 {
+            let now = n.to_i64() * 50 * SMS
+            if n % 80 == 0 {
+                e.receive(.Main, say(.Here, n / 80), now)?
+                e.receive(.Sound, say(.Here, n / 80 - 1), now)?
+            }
+            e.on_time(now)
+            let _ = e.take()
+        }
+        assert e.next_deadline() < std.i64.MAX
+    }
+}
+
 priv const CAM: media.wire.Offer = media.wire.Offer { width: 1280, height: 720 }
 priv const SCREEN: media.wire.Offer = media.wire.Offer { width: 1920, height: 1080, sound: true }
 

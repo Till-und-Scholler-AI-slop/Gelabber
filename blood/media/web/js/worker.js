@@ -145,6 +145,17 @@ function finish() {
   tell("Closed");
 }
 
+// Nobody would hear anything any more, and the page would show a call that goes on.
+function broke(e) {
+  if (!engine) return;
+  // Only Chromium's stack begins with the message.
+  tell("Trouble", { what: "engine", why: `${e}\n${e.stack}` });
+  engine.call = 0n;
+  for (const lane of ["Main", "Sound"]) { links[lane]?.link?.close(); links[lane] = null; }
+  tell("Ended", { why: "Lost" });
+  finish();
+}
+
 function turn() {
   if (!engine) return;
   obey(engine.onTime());
@@ -173,7 +184,7 @@ const HEAR = {
     url = join && urlOf(join);
     wsUrl = ws;
     blocked = forced = Boolean(detour);
-    engine = await Engine.load(module);
+    engine = await Engine.load(module, broke);
     if (how) synthetic = (await import("./synthetic.js")).pretend(how, { engine, obey, pictures, tell });
     obey(join ? engine.open(join.ticket) : engine.alone());
     timer = setInterval(turn, TURN);
