@@ -176,6 +176,8 @@ pub struct Desk {
     /// What stays because the pointer or the focus is on it.
     stays: u32 = 0
     pub tip: u32 = 0
+    /// The pointer came to rest and did nothing since, so the tooltip may still come.
+    tells: bool = false
     tip_at: ui.Rect = ui.Rect.zero()
     tip_text: Vec<Rich> = []
     /// What is being dragged.
@@ -257,6 +259,11 @@ pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
     d.left = d.away(a.screen.root)
     d.calling = d.beyond(a.screen.root)
     d.tidy_panes()
+    // A control that goes from under the pointer does not say that the pointer left it.
+    if d.rest != 0 && !d.shows(a.screen.root, d.rest) {
+        if d.tip == d.rest { d.tip = 0 }
+        d.rest = 0
+    }
     d.lay_tip(a.screen.root)
     d.take_shows()
     d.flow.tidy()
@@ -494,6 +501,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
     if d.covered && !(m is .Timer { .. } | .Bell | .Unrest { .. } | .Blur { .. }) { d.stir() }
     if m is .Next { .. } | .Panes { .. } | .Step { .. } | .Choose { .. } | .ChooseEnd { .. } | .Walk { .. } | .Into { .. } { d.ringed = true }
     if m is .Rest { .. } | .Over { .. } { d.ringed = false }
+    if m is .Press { .. } | .Edit { .. } | .Typed { .. } | .Escape | .Scroll { .. } { d.tells = false }
     match m {
         .Sized { w, h } => {
             if w <= 0.0 || h <= 0.0 { return }
@@ -521,8 +529,8 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.focus = id
             d.begin_edit(a.screen.root, id)
             d.reach(a, id, false)
-            // The keyboard came here and not the pointer.
-            d.tip = if d.rest == id { 0 } else { id }
+            // Only the keyboard shows it here: a dialog that is closed by the pointer gives the focus back too.
+            d.tip = if d.ringed && d.rest != id { id } else { 0 }
             d.stay(mut a, now)
         }
         .Blur { id } => {
@@ -550,6 +558,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Rest { id } => {
             d.rest = id
+            d.tells = true
             d.stay(mut a, now)
             d.asks.push(.After { tag: TIP.clone(), ms: if d.tip != 0 { 0 } else if a.screen.root.at(id) is .Some(n) && n.look.starts_with("rail-") { 200 } else { 500 } })
             return
@@ -673,7 +682,7 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Back => d.leave(mut a, now)
         .Files { id, json } => d.does(mut a, now, id, .Files, json)
         .Timer { tag } => {
-            if tag == TIP { d.tip = d.rest } else if tag == SEEN { d.seen = 0 } else if tag == REST { d.rests = d.covered } else { return }
+            if tag == TIP { if d.tells { d.tip = d.rest } } else if tag == SEEN { d.seen = 0 } else if tag == REST { d.rests = d.covered } else { return }
         }
         .Bell | .Closing => return
     }

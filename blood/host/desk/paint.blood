@@ -16,6 +16,8 @@ struct Ctx {
     near: bool = false
     /// The name of the control around it says the words already.
     mute: bool = false
+    /// Inside a button.
+    held: bool = false
     /// The pane or list around it that scrolls.
     pane: u32 = 0
     /// What somebody around it hears: the bits of `view.Event`, joined.
@@ -148,11 +150,21 @@ fn name_bit(n: view.Node) -> u32 {
 
 fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, w: r.w, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
 
+/// Whether the node waits until a list is away from its end, or until something calls beyond its edge.
+fn Desk.idle(d: Desk, n: view.Node) -> bool { n.look == "to-newest" && !d.left || n.edge().is_some() && !d.calling.contains(n.id) }
+
+/// Whether the control `id` is somewhere below `n` and does not wait.
+fn Desk.shows(d: Desk, n: view.Node, id: u32) -> bool {
+    if n.id == id { return true }
+    for k in n.kids { if !d.idle(k) && d.shows(k, id) { return true } }
+    false
+}
+
 /// Whether the node is out of sight for now: its row is not under the pointer, or the list is at its end.
 fn Desk.hidden(d: Desk, n: view.Node, s: kit.Style, c: Ctx) -> bool {
     if n.kind.is_layer() { return true }
-    if n.look == "to-newest" { return !d.left }
-    if n.edge().is_some() { return !d.calling.contains(n.id) }
+    if d.idle(n) { return true }
+    if n.edge().is_some() { return false }
     if c.w < s.roomy.to_f32() { return true }
     if s.rests && d.rests && !opened(n) && !(d.rest != 0 && n.at(d.rest).is_some()) && !(d.tip != 0 && n.at(d.tip).is_some()) { return true }
     if !s.reveal { return false }
@@ -251,6 +263,12 @@ fn Desk.nodes(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
     if n.kind is .Article { c.near = d.near(n, up) }
     let was = d.enter(s)
     d.nodes_inside(n, s, c, mut v)
+    if explains(n) && !c.held {
+        let r = d.flow.at[n.id.to_u64()]
+        let g = place_at(mut v, view.mix(n.id.to_u64(), 0), c.x, c.y, v.style(ui.Style {}))
+        d.rests(n.id, r.w, r.h, mut v)
+        v.end(g)
+    }
     d.beside.store(was, .Relaxed)
 }
 
@@ -327,7 +345,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
     }
 }
 
-/// An empty box over a word that has a tip.
+/// An empty box over a word, a sign or a bar that has a tip.
 fn Desk.rests(d: Desk, id: u32, w: f32, h: f32, mut v: ui.View<Msg>) {
     let g = v.open_stack("r", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: v.style(ui.Style {}) })
     let resting = d.rest == id

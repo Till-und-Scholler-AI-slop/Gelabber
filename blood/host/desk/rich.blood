@@ -195,6 +195,9 @@ fn Rich.gather(mut r: Rich, n: view.Node, e: Env, up: Mark, looks: Map<str, kit.
 /// A word in the text that says more when the pointer rests on it: a time, an emoji.
 fn tells(n: view.Node) -> bool { n.kind is .Time | .Span && !n.label.is_empty() }
 
+/// Whether something that is no control has a tooltip: a crown beside a name, a bar of a chart.
+fn explains(n: view.Node) -> bool { n.tip() is .Some(t) && !t.0.is_empty() }
+
 fn ink_tag(c: kit.Color) -> u32 { (kit.place(c).to_u32() + 1) << INK }
 
 /// What the look of an inline node adds to its text.
@@ -339,6 +342,8 @@ fn Rich.caret(r: Rich, at: u64) -> ui.Rect needs { TextHost } {
     let x: f32 = 0.0
     for k in line.run_start..line.run_start + line.run_len {
         let p = r.out.runs[k.to_u64()]
+        // The dots of a hint that is cut stand for no place in the text.
+        if p.is_ellipsis { continue }
         let a = p.byte_start.to_u64()
         let z = a + p.byte_len.to_u64()
         if at >= a && at <= z {

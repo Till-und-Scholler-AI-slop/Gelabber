@@ -52,7 +52,7 @@ fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         let ears = n.bits
         v.on_input() { move e => note_input(id, ears, e) }
     } else { d.reacts(n, c, mut v) }
-    let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, ..c }
+    let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, held: true, ..c }
     if !off && !noted { d.point(me, .Pointer, mut v) }
     let over = v.style(ui.Style { clip_children: !(s.radius is .Full) })
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: over })
@@ -73,15 +73,29 @@ fn why_off(n: view.Node) -> str {
 fn Desk.reacts(d: Desk, n: view.Node, c: Ctx, mut v: ui.View<Msg>) {
     let id = n.id
     let holds = n.bits & view.Event.Hold.bit() != 0
-    let resting = d.rest == id
+    let rest = d.rest
+    let signs: Vec<(u32, ui.Rect)> = []
+    d.signs(n, 0.0, 0.0, mut signs)
     let ears = c.ears | n.bits
     // The message around a button hears keys too, but not those that go through its buttons.
     let takes = n.hears(.Key)
     let folds: Fold = if n.has(view.SHUT) { .Shut } else if n.has(view.EXPANDED) { .Open } else { .No }
-    v.on_input() { move e => button_input(id, ears, takes, folds, c, holds, resting, move e) }
+    v.on_input() { move e => button_input(id, ears, takes, folds, c, holds, rest, signs, move e) }
     // A control with a drag handler gets no clicks from the pointer, so only those that can be dragged have one, and
     // `Desk.drop` makes the click.
     if ears & DRAGS != 0 { dragging(id, mut v) }
+}
+
+/// The signs in a button that have a tooltip of their own, and where in the button they are. A box over one of them
+/// would keep the click from the button.
+fn Desk.signs(d: Desk, n: view.Node, x: f32, y: f32, mut out: Vec<(u32, ui.Rect)>) {
+    // The words of a text and the strokes of a drawing have no place of their own.
+    if n.kind is .Art || is_text(n, d.flow.style(n)) { return }
+    for k in n.kids {
+        let r = d.flow.at[k.id.to_u64()]
+        if explains(k) { out.push((k.id, ui.Rect.new(x + r.x, y + r.y, r.w, r.h))) }
+        d.signs(k, x + r.x, y + r.y, mut out)
+    }
 }
 
 fn dragging(id: u32, mut v: ui.View<Msg>) {
@@ -100,15 +114,19 @@ const DRAGS: u32 = 2147483648
 @derive(Copy, Eq)
 enum Fold { No, Shut, Open }
 
-fn button_input(id: u32, ears: u32, takes: bool, folds: Fold, c: Ctx, holds: bool, resting: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+fn button_input(id: u32, ears: u32, takes: bool, folds: Fold, c: Ctx, holds: bool, rest: u32, signs: Vec<(u32, ui.Rect)>, move e: ui.InputEvent) -> ui.Reply<Msg> {
     match e.kind {
         .Down { button: .Right, .. } => if ears & view.Event.Context.bit() != 0 { .Send(.Context { id, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
         .Down { button: .Left, .. } if e.mods.shift && ears & view.Event.Again.bit() != 0 => .Send(.Does { id, event: .Again, text: "" })
         .Down { button: .Left, clicks } => if holds { .Send(.Does { id, event: .Hold, text: "" }) } else if clicks == 2 && ears & view.Event.Twice.bit() != 0 { .Send(.Does { id, event: .Twice, text: "" }) } else { .Pass }
         .Up { .. } | .Cancel => if holds { .Send(.Does { id, event: .Free, text: "" }) } else { .Pass }
         .Wheel { dy, .. } => if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass }
-        .Move => if resting { .Pass } else { .Send(.Rest { id }) }
-        .Leave => if resting { .Send(.Unrest { id }) } else { .Pass }
+        .Move => {
+            let on = id
+            for s in signs { if e.x >= s.1.x && e.x < s.1.x + s.1.w && e.y >= s.1.y && e.y < s.1.y + s.1.h { on = s.0 } }
+            if rest == on { .Pass } else { .Send(.Rest { id: on }) }
+        }
+        .Leave => if rest == id || signs.any({ s => s.0 == rest }) { .Send(.Unrest { id: rest }) } else { .Pass }
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })
         .Text { text } => if takes || text == " " { .Pass } else { .Send(.Typed { text: text.clone() }) }

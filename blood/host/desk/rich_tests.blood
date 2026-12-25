@@ -14,6 +14,17 @@ test "the caret of an empty field stands where the first letter will be" {
     }
 }
 
+test "the caret stands at the start of an empty field whose hint is cut" {
+    provide { TextHost.Fixed } {
+        let book = BookRef.open()
+        defer book.close()
+        let hint = Rich.words("Nachricht an Wie oft muss eine Uhr zur Wartung", Env { line: true, cut: true })
+        hint.layout(120.0, book)
+        assert hint.out.runs.any({ r => r.is_ellipsis })
+        assert hint.caret(0).x == 0.0
+    }
+}
+
 test "text gets a new layout when anything about its look changes" {
     let of: Vec<Env> = [Env {}, Env { strong: true }, Env { ink: .Muted }, Env { strong: true, ink: .Muted }, Env { over: .Muted }, Env { center: true }, Env { line: true }, Env { cut: true }, Env { apart: true }, Env { tint: .Some(0) }, Env { zoom: 500 }, Env { read: 1200 }, Env { grown: 1200 }]
     for t in [kit.Type.Label, .Body, .Small] {

@@ -748,3 +748,81 @@ test "the pointer says what lies under it, as in a browser" {
     }
     assert shapes == [.Pointer, .Text, .Text, .Default, .Default]
 }
+
+/// Puts the pointer on the middle of the control.
+fn Win.onto(mut t: Win, role: str, name: str) {
+    let r = t.find(role, name)
+    assert r is .Some(_)
+    let at = r ?? ui.Rect.zero()
+    t.feed(.Move { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 })
+}
+
+test "a tooltip does not come after a click any more, and goes with its button" {
+    let t = win("talk-old", 1280.0, 800.0)
+    let newest = "Zu den neuesten Nachrichten"
+    t.wheel(600.0, 300.0, -5000.0)
+    t.onto("button", newest)
+    t.ring("desk.tip")
+    assert t.s.desk.tip != 0
+    // The end comes in sight in another way, and the pointer never left the button.
+    t.tell(.ToEnd { id: t.s.list() })
+    assert t.find("button", newest) is .None && t.s.desk.tip == 0
+    t.wheel(600.0, 300.0, -5000.0)
+    t.click("button", newest)
+    t.ring("desk.tip")
+    assert t.find("button", newest) is .None && t.s.desk.tip == 0
+}
+
+test "a dialog that the pointer closes leaves no tooltip at its button, and one that a key closes does" {
+    let plus = "Kanal in „Projekte“ erstellen"
+    let t = win("rooms", 1280.0, 800.0)
+    t.click("button", plus)
+    t.click("button", "Abbrechen")
+    assert t.focused() == plus && t.s.desk.tip == 0
+    t.key(.Enter)
+    t.key(.Tab)
+    t.key(.Escape)
+    assert t.focused() == plus && t.s.desk.tip == t.s.desk.focus
+}
+
+/// The first node below `n` with this look.
+fn wearing(n: view.Node, look: str) -> Option<view.Node> {
+    if n.look == look { return .Some(n.clone()) }
+    for k in n.kids { if wearing(k, look) is .Some(x) { return .Some(x.clone()) } }
+    .None
+}
+
+/// The first node below `n` whose tooltip says `what`.
+fn telling(n: view.Node, what: str) -> Option<view.Node> {
+    if n.tip() is .Some(x) && x.0 == what { return .Some(n.clone()) }
+    for k in n.kids { if telling(k, what) is .Some(x) { return .Some(x.clone()) } }
+    .None
+}
+
+test "a sign beside a name says what it stands for, and a click on it is one on the person" {
+    let t = win("members", 1280.0, 800.0)
+    let crown = telling(t.s.play.app.screen.root, "Inhaber") ?? view.Node { kind: .Row }
+    assert crown.look == "members-mark"
+    let at = t.s.desk.rect_of(t.s.play.app.screen.root, crown.id) ?? ui.Rect.zero()
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0)
+    t.feed(.Move { x, y })
+    t.feed(.Move { x: x + 1.0, y })
+    t.ring("desk.tip")
+    assert t.s.desk.tip == crown.id && t.s.desk.tip_at.w > 0.0
+    assert wearing(t.s.play.app.screen.root, "card-name") is .None
+    t.click_at(x, y)
+    assert t.s.desk.tip == 0
+    assert wearing(t.s.play.app.screen.root, "card-name") is .Some(_)
+}
+
+test "a bar of a chart says its number to a pointer that rests on it" {
+    let t = win("server-stats", 1280.0, 1600.0)
+    let week = wearing(t.s.play.app.screen.root, "stat-week") ?? view.Node { kind: .Col }
+    assert (week.tip() ?? ("", "")).0.starts_with("Woche ab ")
+    let at = t.s.desk.rect_of(t.s.play.app.screen.root, week.id) ?? ui.Rect.zero()
+    for by in [0.0f32, 1.0] { t.feed(.Move { x: at.x + at.w / 2.0 + by, y: at.y + at.h / 2.0 }) }
+    t.ring("desk.tip")
+    assert t.s.desk.tip == week.id && t.s.desk.tip_at.w > 0.0
+    t.feed(.Move { x: 5.0, y: 5.0 })
+    assert t.s.desk.tip == 0
+}
