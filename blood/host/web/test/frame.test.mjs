@@ -138,5 +138,7 @@ everywhere(it => {
     await rooms.getByRole('button', { name: 'allgemein', exact: true }).click()
     await button(page, 'Verlassen').waitFor()
     await said()
+    // Nobody answers here for the calls, and some browsers report that.
+    page.problems = page.problems.filter(p => !p.includes('/media'))
   })
 })

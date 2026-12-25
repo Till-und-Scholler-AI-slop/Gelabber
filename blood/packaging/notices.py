@@ -22,6 +22,7 @@ PARTS = [
     ("OpenSSL", "The encryption of that connection.", [own / "openssl.txt"]),
     ("RNNoise", "The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.", [own / "rnnoise.txt"]),
     ("DeepFilterNet", "The strong noise filter: a port of libDF to Blood and the weights of DeepFilterNet3.", [own / "deepfilternet.txt"]),
+    ("Inter", "The typeface, cut to four weights and to the characters of European languages.", [own / "inter.txt"]),
     ("Unicode emoji and CLDR", "The list of emoji and their German and English names.", [own / "unicode.txt"]),
     ("wgpu-native", "libwgpu_native.so, in the packages for Linux only.", [own / "wgpu.txt"]),
 ]

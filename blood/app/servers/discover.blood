@@ -16,6 +16,8 @@ pub struct Finding {
     joining: Option<model.Id<model.Server>> = .None
     standing: Option<model.Delisted> = .None
     seen: Seen = Seen {}
+    /// When the open page asks again.
+    look_ms: i64 = 0
 }
 
 @derive(Eq, Show)
@@ -38,6 +40,9 @@ pub enum FindMsg {
 }
 
 const FIND: str = "servers.find"
+/// Nobody is told what others put into the directory, so the open page asks now and then.
+const AGAIN: str = "servers.find-again"
+const AGAIN_MS: i64 = 30_000
 
 fn FindMsg.with_text(move m: FindMsg, text: str) -> FindMsg {
     match move m { .Text { .. } => .Text { text: text.clone() }, .Tag { .. } => .Tag { text: text.clone() }, .Icon { .. } => .Icon { text: text.clone() }, other => other }
@@ -67,6 +72,16 @@ fn look_around(mut s: State, mut c: app.base.Core) {
     s.finding.busy = true
     s.finding.wrong = .None
     c.ask(.Find(wanted(c, 0)))
+    s.finding.look_ms = c.now_ms + AGAIN_MS
+    c.fx.push(.After { tag: AGAIN, ms: AGAIN_MS })
+}
+
+/// What is new comes in without a word. Whoever has loaded more than the first page reads there undisturbed.
+fn look_again(mut s: State, mut c: app.base.Core) {
+    if !(c.place is .Discover { .. }) || !c.directory || c.now_ms < s.finding.look_ms { return }
+    if !s.finding.busy && s.finding.servers.len() <= model.FOUND_PAGE { c.ask(.Find(wanted(c, 0))) }
+    s.finding.look_ms = c.now_ms + AGAIN_MS
+    c.fx.push(.After { tag: AGAIN, ms: AGAIN_MS })
 }
 
 fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
@@ -135,6 +150,8 @@ fn hear_find(mut s: State, cmd: model.Found.Command, reply: model.Reply, mut c: 
 fn hear_no_find(mut s: State, cmd: model.Found.Command, no: model.Refusal, mut c: app.base.Core) {
     match cmd {
         .Find { .. } => {
+            // The list on the screen stays when only its renewal failed.
+            if !s.finding.busy && s.finding.loaded { return }
             s.finding.busy = false
             s.finding.wrong = .Some(no.clone())
             // They count for the question before.

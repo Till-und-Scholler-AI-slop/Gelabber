@@ -66,6 +66,8 @@ void gab_desk_flash(void);
 uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
 // The shape of the pointer, `UI_CURSOR_*`, where the toolkit cannot set it.
+// `GAB_NO_POINTER` hides it, until it moves where the system or the toolkit brings it back.
+#define GAB_NO_POINTER 99
 void gab_desk_point(uint32_t kind);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);

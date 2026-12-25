@@ -197,6 +197,24 @@ test "MSG-136 a jump far back loads the messages around it, and more both ways" 
     assert p.messages().contains("Nachricht 400")
 }
 
+test "MSG-022 a plus and an emoji react to the newest message also while somebody reads far back" {
+    let s = sample()
+    s.fill(400)
+    let p = open(mut s)
+    p.press("pläne")
+    let all = p.fake.messages.clone()
+    let (old, last) = (all[all.len() - 300].clone(), all[all.len() - 1].id)
+    p.tell(.Went { path: "${p.app.s.core.room_path(old.room, .Some(old.id))}" })
+    assert !p.messages().contains("Nachricht 400")
+    let field = "Nachricht an #pläne"
+    p.type_into(field, "+👍")
+    p.press("Senden")
+    assert p.fake.reactions.len() == 1 && p.fake.reactions[0].1 == "👍"
+    let asked: Vec<model.Id<model.Message>> = []
+    for x in p.fake.asked { if x is .Message(.React { id, .. }) { asked.push(id) } }
+    assert asked == [last] && p.messages().contains("Nachricht 400") && p.field(field) == ""
+}
+
 test "MSG-119 pinning asks, and everybody finds the message in the list" {
     let s = sample()
     let mira = s.mira

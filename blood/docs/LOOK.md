@@ -104,8 +104,8 @@ surfaces for `ensure`. `look/derive.mjs` is this rule as a program; the Blood ve
 
 ### 1.3 Type
 
-One family: Inter (variable on the web; instances 400, 500, 600, 700 on the desktop). Code uses the system's monospace
-on the web and a shipped file on the desktop, at 0.9 of the size around it. The terminal style sets the monospace
+One family: Inter (variable on the web; the weights 400, 500, 600 and 700 inside of the desktop program, `host/faces`). Code
+uses the system's monospace, at 0.9 of the size around it. The terminal style sets the monospace
 everywhere. Line heights are multiples of 2 so both back ends put text on the same rows.
 
 | Token | Size / line | Weight | For |

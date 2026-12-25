@@ -24,10 +24,9 @@ fn Query.is_empty(q: Query) -> bool {
 }
 
 /// As the server is asked.
-fn Query.on(q: Query, move place: model.Search.Place, oldest_first: bool, zone_min: i64) -> model.Search {
-    let day = 24 * 60 * 60_000
-    let since_ms: Option<i64> = if q.first is .Some(d) { .Some(d * day - zone_min * 60_000) } else { .None }
-    let until_ms: Option<i64> = if q.last is .Some(d) { .Some((d + 1) * day - zone_min * 60_000) } else { .None }
+fn Query.on(q: Query, move place: model.Search.Place, oldest_first: bool, zone: lang.Zone) -> model.Search {
+    let since_ms: Option<i64> = if q.first is .Some(d) { .Some(zone.time_of(d, 0)) } else { .None }
+    let until_ms: Option<i64> = if q.last is .Some(d) { .Some(zone.time_of(d + 1, 0)) } else { .None }
     model.Search { place, text: q.text.trim(), from: q.from, mentions: q.mentions, has: q.has.clone(), since_ms, until_ms, oldest_first }
 }
 

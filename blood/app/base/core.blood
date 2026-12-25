@@ -164,6 +164,7 @@ pub struct Core {
     news: Vec<News> = []
     now_ms: i64 = 0
     zone_min: i64 = 0
+    turns: Vec<lang.Turn> = []
     saved: Vec<Saved> = []
 
     language: model.Language = .German
@@ -337,6 +338,7 @@ pub fn Core.new(b: Begin) -> Core {
         link: Link { alone: !b.browser, ..Link.new(b.seed.to_u64()) }
         now_ms: b.now_ms
         zone_min: b.zone_min
+        turns: b.turns.clone()
         system_dark: b.dark
         system_strong: b.strong
         system_still: b.still
@@ -400,7 +402,7 @@ pub fn Core.status_page(c: Core) -> str {
 pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
 /// The person's clock, which every time on the screen goes through.
-pub fn Core.zone(c: Core) -> lang.Zone { lang.Zone { min: c.zone_min, half: c.taste.clock is .Half } }
+pub fn Core.zone(c: Core) -> lang.Zone { lang.Zone { min: c.zone_min, turns: c.turns.clone(), half: c.taste.clock is .Half } }
 pub fn Core.moment(c: Core, ms: i64) -> lang.Moment { c.zone().at(ms) }
 
 /// Shows the app in this language, also the next time it starts.
@@ -951,6 +953,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Gone { server, user }) => {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
+            // A bot lives on one server only: it was deleted.
+            if c.is_bot(user) && c.side == .Some(.Profile(user)) { c.close_side() }
         }
         .Server(.PutOut { name, banned, .. }) => {
             // `Left` could only say that the server is gone from the list.

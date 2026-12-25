@@ -287,8 +287,8 @@ void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
 }
 void gab_desk_badge(const uint8_t *text, size_t len) { NSApp.dockTile.badgeLabel = len ? text_of(text, len) : nil; }
 void gab_desk_flash(void) { if (!NSApp.isActive) [NSApp requestUserAttention:NSInformationalRequest]; }
-// The toolkit does it here.
-void gab_desk_point(uint32_t kind) { (void)kind; }
+// The toolkit does the shapes here.
+void gab_desk_point(uint32_t kind) { if (kind == GAB_NO_POINTER) [NSCursor setHiddenUntilMouseMoves:YES]; }
 
 void gab_desk_raise(void) {
     NSWindow *w = window();

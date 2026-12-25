@@ -71,7 +71,7 @@ fn hosting(w: srv.live.World, l: model.Language, guide: str) -> str {
     let lines = plain(commands(w)).split("\n")
     let shown = ""
     for line in lines { shown.push("<span>$line</span>\n") }
-    "<section class=\"wide\" id=\"host\">\n<h2>${t(lang.landing.HOST_TITLE, l)}</h2>\n<p class=\"lead\">${t(lang.landing.HOST_BODY, l)}</p>\n<div class=\"terminal\"><button type=\"button\" class=\"button quiet copy needs-script\" data-done=\"${t(lang.landing.HOST_COPIED, l)}\">${t(lang.landing.HOST_COPY, l)}</button><pre><code>$shown</code></pre></div>\n<p class=\"choices\"><a class=\"button quiet\" href=\"${plain(guide)}\">${t(lang.landing.HOST_DOCS, l)}</a></p>\n</section>\n"
+    "<section class=\"wide\" id=\"host\">\n<h2>${t(lang.landing.HOST_TITLE, l)}</h2>\n<p class=\"lead\">${t(lang.landing.HOST_BODY, l)}</p>\n<p class=\"lead\">${t(lang.landing.HOST_MEMORY, l)}</p>\n<div class=\"terminal\"><button type=\"button\" class=\"button quiet copy needs-script\" data-done=\"${t(lang.landing.HOST_COPIED, l)}\">${t(lang.landing.HOST_COPY, l)}</button><pre><code>$shown</code></pre></div>\n<p class=\"choices\"><a class=\"button quiet\" href=\"${plain(guide)}\">${t(lang.landing.HOST_DOCS, l)}</a></p>\n</section>\n"
 }
 
 const STREAMING: str = "https://support.discord.com/hc/en-us/articles/360040816151-Go-Live-and-Screen-Share"

@@ -74,6 +74,7 @@ pub service Outside {
     /// Brings the window to the front, also out of the tray.
     fn raise();
     /// Gives the pointer over the window the shape `ui.PointerCursor.raw`, where the toolkit cannot: on X11.
+    /// `NO_POINTER` hides it.
     fn point(kind: u32);
     /// Whether the window fills the screen. `.None` where nobody can tell.
     fn is_full() -> Option<bool>;

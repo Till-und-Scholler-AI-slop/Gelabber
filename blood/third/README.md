@@ -7,7 +7,7 @@ something they do not do yet. Everything else comes from the Blood distribution 
 |---|---|---|
 | `quic` | `pkg/quic` | `patches/quic.patch`: media streams and datagrams, a datagram that is too large is refused. The native library comes from `tools/native.sh` |
 | `h3` | `pkg/http/h3` | `patches/h3.patch`: WebTransport. The name is `h3` and not `http.h3`, because Blood refuses a workspace that has a member `http.h3` and uses its own `http` |
-| `ui`, `abi` | `pkg/ui`, `pkg/abi` | `patches/ui.patch`: outside pictures on Linux, more pictures, our own text field role, quitting is not closing, the right mouse button on Linux and Windows, the X11 window, waiting for a descriptor on Windows, the name of the launcher entry, a title bar in the colour of the theme on Linux and a hook that sees every key by its place on the keyboard (Mac, Linux). Tests and the hosts we do not use are left out |
+| `ui`, `abi` | `pkg/ui`, `pkg/abi` | `patches/ui.patch`: outside pictures on Linux, more pictures, our own text field role, quitting is not closing, the right mouse button on Linux and Windows, the X11 window, waiting for a descriptor on Windows, the name of the launcher entry, a title bar in the colour of the theme on Linux and a hook that sees every key by its place on the keyboard (Mac, Linux). Tests and the hosts we do not use are left out, headings and the place of a row in a list that the app lays out itself (`describe_seat`) |
 
 Change a file here only for something the app cannot do without it. Then `tools/third.sh SOURCE SOURCE` writes the
 patches again. `tools/third.sh OLD NEW` carries our changes to a new Blood release; take a change out when the release has it.

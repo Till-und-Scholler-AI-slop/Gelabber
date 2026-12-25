@@ -89,6 +89,7 @@ pub fn what(w: model.Audit.What) -> lang.Text {
         .Owner => lang.Text { de: "Inhaber", en: "Owner" }
         .Channel => lang.Text { de: "Kanal", en: "Channel" }
         .MustAccept => lang.Text { de: "Regeln müssen angenommen werden", en: "Rules must be accepted" }
+        .MustTag => lang.Text { de: "Beiträge brauchen einen Tag", en: "Posts need a tag" }
         .Question => lang.Text { de: "Frage an neue Mitglieder", en: "Question to new members" }
     }
 }

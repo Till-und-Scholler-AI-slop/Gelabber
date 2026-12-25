@@ -58,6 +58,8 @@ pub enum Audit.What {
     MustAccept
     /// What people who ask to join are asked.
     Question
+    /// A new post needs a tag.
+    MustTag
 }
 
 @derive(Eq, Show, std.Json)

@@ -44,14 +44,20 @@ fn speeds(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     }
 }
 
+/// Our own window makes the first picture from the whole file, so only a small film has one before somebody starts it.
+const STILL_MOST: i64 = 16 * 1024 * 1024
+
 /// The same in our own window, which has no controls of a browser. Until it plays there is only a button in its place.
 fn draw_reel(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
     let press = verb(s, c, f)
     let whole = s.whole is .Some(x) && x.id == f.id
     b.enter(view.Node { kind: .Section, look: "film", key: f.id.n.to_u64(), label: f.name.clone() })
     if s.now is .Some(n) && n.file == f.id && !whole { b.leaf(view.Node { kind: .Stream, look: "film-picture", w, h, key: 1, label: f.name.clone(), href: address(f.id), on: [b.on(.Press, Msg.Toggle(f.clone())), b.on(.Twice, Msg.Whole(f.clone()))] }) } else {
-        b.enter(view.Node { kind: .Button, look: "film-cover", w, h, key: 2, label: press.clone(), on: [b.on(.Press, Msg.Toggle(f.clone()))] })
-        kit.icon(mut b, "play", 32)
+        b.enter(view.Node { kind: .Col, look: "film-picture", w, h, key: 2 })
+        if f.size <= STILL_MOST { b.leaf(view.Node { kind: .Image, look: "film-still", w, h, href: "${address(f.id)}${app.base.STILL}", flags: view.QUIET }) }
+        b.enter(view.Node { kind: .Button, look: "film-cover", label: press.clone(), on: [b.on(.Press, Msg.Toggle(f.clone()))] })
+        b.el(.Row, "film-start") { mut b => kit.icon(mut b, "play", 32) }
+        b.leave()
         b.leave()
     }
     b.el(.Row, "film-row") { mut b => timing(s, c, f, mut b) }
@@ -74,7 +80,11 @@ fn timing(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     let most = std.num.max(all / 1000, 1).to_i32()
     let jump = b.on(.Input, Msg.Jump { file: f.clone(), text: "" })
     b.leaf(view.Node { kind: .Slider, look: "sound-track", key: 4, label: "${c.t(lang.media.PLACE)}: ${f.name}", text: lang.media.clock(at), more: [.Range { least: 0, most, value: std.num.min((at / 1000).to_i32(), most), leap: JUMP_S }], on: [jump], flags: if all == 0 { view.DISABLED } else { 0 } })
-    if s.now is .Some(n) && n.file == f.id && n.comes { b.words(.Status, "sound-time", c.t(lang.media.LOADING)) } else { b.words(.Para, "sound-time", if all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.size(c.language, f.size) }) }
+    if s.now is .Some(n) && n.file == f.id && n.comes { 
+        b.words(.Status, "sound-time", c.t(lang.media.LOADING))
+        // Beside the notice, so that a screen reader does not read every step of it.
+        if n.percent > 0 { b.words(.Para, "sound-time", "${n.percent} %") }
+    } else { b.words(.Para, "sound-time", if all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.size(c.language, f.size) }) }
 }
 
 fn save(c: app.base.Core, name: str, f: model.File, mut b: view.Build<Msg>) {

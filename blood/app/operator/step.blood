@@ -143,7 +143,7 @@ fn Step.bar(x: Step, c: app.base.Core) -> Option<model.Bar> {
         .Week => .Some(c.now_ms + 7 * DAY_MS)
         .Month => .Some(c.now_ms + 30 * DAY_MS)
         // The day itself still counts.
-        .Date => match moment(x.day, "23:59", c.zone_min) { .Some(ms) => .Some(ms + 60_000), .None => return .None }
+        .Date => match moment(x.day, "23:59", c.zone()) { .Some(ms) => .Some(ms + 60_000), .None => return .None }
     }
     .Some(model.Bar { why: x.text.trim(), until_ms: until })
 }

@@ -32,10 +32,10 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     let sits = sitters(c, server)
     let feed = view.Node { kind: .Feed, look: "members", key: view.mix(server.n.to_u64(), 91) | 1, label: c.t(lang.servers.MEMBERS) }
-    b.feed(move feed, s.rows.len(), { i => key_of(s.rows[i]) }, { i => stamp(c, server, sits, s.rows[i]) }) { i, mut b =>
+    b.feed(move feed, s.rows.len(), { i => key_of(s.rows[i]) }, { i => stamp(c, server, sits, s.shown, s.rows[i]) }) { i, mut b =>
         match s.rows[i] {
             .Head { group, name, count, open } => head(group, name, count, open, mut b)
-            .Person(user) => person(c, server, user, sits.lookup(user), mut b)
+            .Person { user, at } => person(c, server, user, sits.lookup(user), .Seat { at, of: s.shown }, mut b)
         }
     }
 }
@@ -43,16 +43,16 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn key_of(r: Row) -> u64 {
     match r {
         .Head { group, .. } => match group { .Role(id) => view.mix(id.n.to_u64(), 2) | 1, .Online => 3, .Away => 5, .Bots => 7, .Offline => 9 }
-        .Person(user) => view.mix(user.n.to_u64(), 1) | 1
+        .Person { user, .. } => view.mix(user.n.to_u64(), 1) | 1
     }
 }
 
 /// Covers everything that `head` and `person` read.
-fn stamp(c: app.base.Core, server: model.Id<model.Server>, sits: Map<model.Id<model.User>, Sits>, r: Row) -> u64 {
+fn stamp(c: app.base.Core, server: model.Id<model.Server>, sits: Map<model.Id<model.User>, Sits>, shown: u32, r: Row) -> u64 {
     match r {
         .Head { name, count, open, .. } => view.mix(view.key_of(name), count * 2 + (if open { 1 } else { 0 }))
-        .Person(user) => {
-            let x = view.mix(c.rev, match c.social.presence(user) { .Online => 1, .Away => 2, .Busy => 3, .Offline => 4 })
+        .Person { user, at } => {
+            let x = view.mix(view.mix(c.rev, view.mix(at.to_u64(), shown.to_u64())), match c.social.presence(user) { .Online => 1, .Away => 2, .Busy => 3, .Offline => 4 })
             if c.social.status(user) is .Some(st) { x = view.mix(x, view.key_of(app.people.status_line(st))) }
             if sits.lookup(user) is .Some(p) { x = view.mix(x, view.mix(p.room.n.to_u64(), (if p.live { 1 } else { 0 }) + (if p.muted { 2 } else { 0 }) + (if p.deafened { 4 } else { 0 }))) }
             if c.timeout_of(server, user) is .Some(end) { x = view.mix(x, end.to_u64()) }
@@ -81,7 +81,7 @@ fn head(group: Group, name: str, count: u64, open: bool, mut b: view.Build<Msg>)
     }
 }
 
-fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, at: Option<Sits>, mut b: view.Build<Msg>) {
+fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, at: Option<Sits>, seat: view.More, mut b: view.Build<Msg>) {
     let .Some(u) = c.people.lookup(user) else { return b.leaf(view.Node { kind: .Row, look: "members-item" }) }
     let owner = c.server_at(server) is .Some(s) && s.owner == user
     let presence = c.social.presence(user)
@@ -107,7 +107,7 @@ fn person(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model
     if status is .Some(x) { label.push(", $x") }
 
     let menu = b.opens(.Context, app.base.person_menu(user))
-    b.enter(view.Node { kind: .Row, look: "members-item", on: [menu] })
+    b.enter(view.Node { kind: .Row, look: "members-item", more: [seat.clone()], on: [menu] })
     let card = b.opens(.Press, app.base.person_card(user))
     b.enter(view.Node { kind: .Button, look: "members-one", label, on: [card] })
     // A program is not there or away.

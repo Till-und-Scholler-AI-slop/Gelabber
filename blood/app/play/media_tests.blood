@@ -184,6 +184,8 @@ test "MSG-077 our own window plays a film in the message, with its place, its vo
     p.press("Abspielen: see.mp4")
     assert plays(p) == [app.base.PlayOrder.Film { path: "/api/files/71", at_ms: 0, speaker: "", rate: 100, volume: 100 }]
     assert p.says("Wird geladen") && p.app.screen.root.count(.Stream) == 1
+    p.tell(.Player { told: .Coming { path: "/api/files/71", percent: 40 } })
+    assert p.says("Wird geladen") && p.says("40 %")
     p.tell(.Player { told: .At { path: "/api/files/71", ms: 7_400, of_ms: 65_000 } })
     assert p.says("0:07 / 1:05") && !p.says("Wird geladen")
     p.at(p.control("Stelle: see.mp4"), .Input, "30")
