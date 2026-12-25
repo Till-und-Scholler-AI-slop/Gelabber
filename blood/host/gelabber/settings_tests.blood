@@ -145,3 +145,11 @@ test "the memory of the machine is read from the lines of the kernel" {
     assert kib_of("MemTotal:       24557280 kB\nMemFree:          100 kB\n", "MemTotal:") == 24_557_280
     assert kib_of("", "MemTotal:") == 0 && kib_of("MemTotal:", "MemTotal:") == 0
 }
+
+test "OPS-062 a misspelt name of a setting is named at the start, with the one that was meant" {
+    let all = unread(["PATH", "GELABBER_DATA", "GELABBER_IMAGE", "GELABBER_PUBLC", "GELABBER_BACKUP", "GELABBER_WEATHER_REPORT"])
+    assert all.len() == 3
+    assert all[0].starts_with("GELABBER_PUBLC:") && all[0].ends_with("Did you mean GELABBER_PUBLIC?")
+    assert all[1].ends_with("Did you mean GELABBER_BACKUPS?")
+    assert all[2] == "GELABBER_WEATHER_REPORT: there is no such setting, so it does nothing"
+}

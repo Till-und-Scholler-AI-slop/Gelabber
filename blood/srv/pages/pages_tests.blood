@@ -105,6 +105,7 @@ test "OPS-178 the first page says what there is, where to get it and how to host
         // The client to try is there only where its files are.
         assert !page.contains("<iframe")
         w.settings.demo = true
+        assert body(w, "/en/").contains("95 MB of memory") && body(w, "/de/").contains("95 MB Arbeitsspeicher")
         assert body(w, "/en/").contains("<iframe src=\"/demo/index.html?language=en\"")
     }
 }

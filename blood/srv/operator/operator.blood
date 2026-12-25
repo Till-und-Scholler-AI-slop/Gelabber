@@ -113,7 +113,9 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Operat
             .Yes(.Operator(card(w, id)?))
         }
         .Enable { id } => {
+            let was = need_ordinary(w, id)?.standing
             srv.accounts.unbar(id)?
+            if was is .Disabled { .. } { w.mail_with(.Person(id), lang.mail.account_open(w.settings.public, w.settings.instance()), reply_to(w), 0)? }
             did(mut w, me, "accounts.enable", id)?
         }
         .MailConfirm { id } => {

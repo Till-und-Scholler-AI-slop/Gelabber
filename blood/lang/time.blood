@@ -7,11 +7,45 @@ const DAY_MS: i64 = 86_400_000
 @derive(Copy, Eq, Show)
 pub struct Moment { year: i64, month: i64, day: i64, hour: i64, minute: i64, weekday: i64, day_number: i64, half: bool = false }
 
-/// How a person reads a time: how far their clock is ahead of UTC, and whether it goes to 12 twice a day.
-@derive(Copy, Eq, Show)
-pub struct Zone { min: i64, half: bool = false }
+/// From `from_ms` on the clock is `min` minutes ahead of UTC, until the next turn.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Turn { from_ms: i64, min: i64 }
 
-pub fn Zone.at(z: Zone, ms: i64) -> Moment { Moment { half: z.half, ..Moment.at(ms, z.min) } }
+/// How a person reads a time: how far their clock is ahead of UTC, and whether it goes to 12 twice a day.
+@derive(Eq, Show)
+pub struct Zone {
+    /// Before the first turn.
+    min: i64
+    /// When their clock is put forward or back, the oldest first.
+    turns: Vec<Turn> = []
+    half: bool = false
+}
+
+/// How many minutes the clock is ahead of UTC at a time.
+pub fn Zone.ahead(z: Zone, ms: i64) -> i64 {
+    let min = z.min
+    for t in z.turns { if t.from_ms <= ms { min = t.min } }
+    min
+}
+
+pub fn Zone.at(z: Zone, ms: i64) -> Moment { Moment { half: z.half, ..Moment.at(ms, z.ahead(ms)) } }
+
+/// When the clock of the person shows `minute` of the day `day`, both counted from 0. An hour that is left out in spring
+/// counts as the one after it, and of the two in autumn it is the first.
+pub fn Zone.time_of(z: Zone, day: i64, minute: i64) -> i64 {
+    let shown = day * DAY_MS + minute * 60_000
+    let late = shown - z.ahead(shown - DAY_MS) * 60_000
+    let early = shown - z.ahead(shown + DAY_MS) * 60_000
+    if z.ahead(late) == z.ahead(shown - DAY_MS) { late } else if z.ahead(early) == z.ahead(shown + DAY_MS) { early } else { late }
+}
+
+/// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
+/// them does not exist.
+pub fn Zone.read(z: Zone, day: str, clock: str) -> Option<i64> {
+    let .Some(d) = read_day(day) else { return .None }
+    let .Some(t) = read_clock(clock) else { return .None }
+    .Some(z.time_of(d, t))
+}
 
 /// The calendar of `ms`, after Howard Hinnant's `civil_from_days`.
 pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
@@ -187,14 +221,6 @@ pub fn span(l: model.Language, ms: i64) -> str {
 /// The day as a field for dates holds it. The browser's own field takes only the first form and shows it as the person is used to.
 pub fn Moment.day_field(m: Moment, l: model.Language, typed: bool) -> str {
     if typed && l is .German { "${two(m.day)}.${two(m.month)}.${m.year}" } else { "${m.year}-${two(m.month)}-${two(m.day)}" }
-}
-
-/// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
-/// them does not exist.
-pub fn Moment.read(day: str, clock: str, zone_min: i64) -> Option<i64> {
-    let .Some(d) = read_day(day) else { return .None }
-    let .Some(t) = read_clock(clock) else { return .None }
-    .Some(d * DAY_MS + (t - zone_min) * 60_000)
 }
 
 /// The day as days since 1970.

@@ -90,6 +90,13 @@ pub fn measure(instance: str, m: Measure, bar: model.Bar, contact: str) -> lang.
         "The operators of $instance have made a decision that concerns you: ${m.said().en}\n\nReason:\n$why\n\n${term(bar.until_ms).en}\n\nDo you disagree? Then contact: $contact")
 }
 
+/// The end of a disabling that an operator lifted before its time.
+pub fn account_open(base: str, instance: str) -> lang.Letter {
+    lang.Letter.new(lang.Text { de: "Dein Gelabber-Konto ist wieder offen", en: "Your Gelabber account is open again" }
+        "die Betreiber von $instance haben die Sperre deines Kontos aufgehoben. Du kannst dich wieder anmelden:\n\n$base"
+        "The operators of $instance have lifted the block on your account. You can sign in again:\n\n$base")
+}
+
 pub fn codes_off(base: str, instance: str, contact: str) -> lang.Letter {
     lang.Letter.new(lang.Text { de: "Zwei-Faktor-Anmeldung ausgeschaltet", en: "Two-factor sign-in switched off" }
         "ein Betreiber von $instance hat die Zwei-Faktor-Anmeldung deines Gelabber-Kontos ausgeschaltet. Zum Anmelden reicht jetzt dein Passwort. Du kannst sie unter Einstellungen → Sicherheit wieder einschalten:\n\n$base/settings/security\n\nHast du nicht darum gebeten? Dann ändere dein Passwort und wende dich an: $contact"

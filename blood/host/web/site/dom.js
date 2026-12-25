@@ -252,6 +252,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
         break
       }
       case 13: under(el, [i32(), i32(), i32(), i32(), i32()]); break
+      case 17: el.role = 'article'; el.ariaPosInSet = String(u32()); el.ariaSetSize = String(u32()); break
       case 15: el.dataset.calls = u32(); break
       // The arrow keys reach the row itself, so this is no stop of its own.
       case 16: el._edge = [!!u8(), u32()]; el.dataset.edge = ''; el.tabIndex = -1; break
@@ -1152,7 +1153,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   addEventListener('click', e => { if (Date.now() - late < 400) { e.preventDefault(); e.stopPropagation() } }, true)
   root.addEventListener('contextmenu', e => {
     if (late && Date.now() - late < 1000) { e.preventDefault(); return }
-    const finger = e.pointerType === 'touch', own = e.target.closest('a,input,textarea')
+    const finger = e.pointerType === 'touch', own = e.target.closest('a:not([class^=mention]),input,textarea')
     // On bars and lists a finger that stays means our menu or none, also on a link.
     if (finger && !e.target.closest('input,textarea') && e.target.closest(LISTS)) { e.preventDefault(); if (!wants(e.target, CONTEXT)) return }
     else if (own && !(own._on >> CONTEXT & 1) || (held || finger ? marked : !getSelection().isCollapsed) || !wants(e.target, CONTEXT)) return
@@ -1380,12 +1381,26 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     try { for (const shelf of [localStorage, sessionStorage]) for (const [key, value] of Object.entries(shelf)) if (key.startsWith('g.')) all.push({ key: key.slice(2), value }) } catch {}
     return all
   }
+  // How far this clock is ahead of UTC, and every time it was or will be put forward or back.
+  function clock() {
+    const ahead = ms => -new Date(ms).getTimezoneOffset(), month = 30 * 86_400_000, end = Date.now() + 36 * month
+    let at = Date.UTC(2015, 0), now = ahead(at)
+    const zone_min = now, turns = []
+    for (; at < end; at += month) {
+      if (ahead(at + month) === now) continue
+      let old = at, next = at + month
+      while (next - old > 60_000) { const mid = old + Math.floor((next - old) / 120_000) * 60_000; if (ahead(mid) === now) old = mid; else next = mid }
+      now = ahead(next)
+      turns.push({ from_ms: next, min: now })
+    }
+    return { zone_min, turns }
+  }
   function birth(crashed) {
     const [p, n] = put(JSON.stringify({
       // As far as a number goes in JSON.
       seed: Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 11n),
       now_ms: Date.now(),
-      zone_min: -new Date().getTimezoneOffset(),
+      ...clock(),
       width: wide(),
       ...wishes(),
       language: navigator.languages.find(l => /^(de|en)(-|$)/i.test(l)) ?? 'en',

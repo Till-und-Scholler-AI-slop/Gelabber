@@ -118,7 +118,7 @@ pub fn status_ends(c: app.base.Core) -> Vec<End> {
 fn end_ms(c: app.base.Core, e: End) -> Option<i64> {
     match e {
         .Kept(at) => .Some(at)
-        .Today => .Some(c.now_ms + (DAY_MS - (c.now_ms + c.zone_min * MINUTE_MS) % DAY_MS))
+        .Today => .Some(c.zone().time_of(c.moment(c.now_ms).day_number + 1, 0))
         .Minutes(n) => .Some(c.now_ms + n * MINUTE_MS)
         .Never => .None
     }

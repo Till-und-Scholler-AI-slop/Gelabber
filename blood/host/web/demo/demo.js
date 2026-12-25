@@ -11,5 +11,5 @@ new MutationObserver(all => all.forEach(m => {
   if (m.target.tagName === 'IMG') paint(m.target)
   m.addedNodes.forEach(n => { if (n.tagName === 'IMG') paint(n); n.querySelectorAll?.('img').forEach(paint) })
 })).observe(document.getElementById('app'), { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
-const begin = { scene: 'talk', language: german ? 'de-DE' : 'en-GB', saved: [] }
+const begin = { scene: 'visit', language: german ? 'de-DE' : 'en-GB', saved: [] }
 await start(document.getElementById('app'), '/demo/demo.wasm', { begin })

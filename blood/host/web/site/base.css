@@ -120,10 +120,10 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
 .chip-off { max-width: 100% }
-.toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }
-/* Above the field for a message, wherever that ends: under it may be the bar of a call, and it grows with its text. */
+.toasts { margin-block-end: 140px; max-width: calc(100% - 32px); z-index: 1 }
+/* Above the field for a message and the button to the newest one, wherever that ends: under it may be the bar of a call, and it grows with its text. */
 .composer { anchor-name: --composer }
-@supports (bottom: calc(anchor(--composer top, 0px) + 1px)) { :is(.toasts, #_) { bottom: max(96px, anchor(--composer top, 0px) + 8px); margin-block-end: 0 } }
+@supports (bottom: calc(anchor(--composer top, 0px) + 1px)) { :is(.toasts, #_) { bottom: max(140px, anchor(--composer top, 0px) + 52px); margin-block-end: 0 } }
 
 /* Sliders, bars, edges */
 input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }

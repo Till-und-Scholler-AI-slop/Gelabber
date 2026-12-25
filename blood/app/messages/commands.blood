@@ -139,6 +139,11 @@ fn last_waits(s: State, c: app.base.Core) -> bool { s.outgoing.any({ o => c.room
 
 fn react_last(mut s: State, emoji: str, mut c: app.base.Core) {
     if last_waits(s, c) { return c.fault(c.t(lang.messages.LAST_WAITS)) }
+    // Whoever looks at old messages does not have the newest one, so it comes first.
+    if c.room is .Some(r) && (match c.histories.get_view(r) { .Some(h) => h.newer, .None => false }) {
+        s.reacts = .Some((r, emoji.clone()))
+        return to_newest(mut s, mut c)
+    }
     let last: Option<model.Message> = .None
     // The newest that the person sees: what somebody wrote whom they block is folded away.
     if c.room is .Some(r) && c.histories.get_view(r) is .Some(h) { for x in h.rows { if !c.folds(r, x.message.author, x.message.id) { last = .Some(x.message.clone()) } } }

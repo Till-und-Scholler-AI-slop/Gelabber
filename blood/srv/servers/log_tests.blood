@@ -43,5 +43,7 @@ test "SRV-049 the log names the tags of a forum before and after a change" {
         let all = log(s)?
         assert all.len() == 3 && all[2].action == .RoomChanged
         assert all[2].changes == [model.Audit.Change { what: .Tags, old: .Text("💡 Idea"), new: .Text("💡 Idea, Done") }]
+        let _ = ask(mut s, till, .Server(.ChangeRoom { room: forum, changes: [.MustTag(true)] }))?
+        assert log(s)?[3].changes == [model.Audit.Change { what: .MustTag, old: .Is(false), new: .Is(true) }]
     }
 }

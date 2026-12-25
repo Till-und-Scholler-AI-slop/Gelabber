@@ -88,6 +88,8 @@ test "OPS-047 feedback takes one picture, of a kind and size that can be shown" 
     p.type_into("Deine Nachricht", "So sieht es aus")
     p.press("Senden")
     assert p.fake.feedback[0].picture is .Some(f) && f.name == "a.png"
+    // It also stands in the list of what was sent, before anybody opens it.
+    assert looks_in(p.app.screen.root, "contact-thumb") == 1
 }
 
 test "OPS-049 the form lists what goes along, and sends nothing else" {

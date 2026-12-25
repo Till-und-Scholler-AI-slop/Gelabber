@@ -10,7 +10,9 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "sound-wrong", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "film", is: kit.Style { max_w: 420, gap: 4 } }
     kit.Look { name: "film-picture", is: kit.Style { radius: .Lg, bg: .Media } }
-    kit.Look { name: "film-cover", is: kit.Style { row: true, align: .Center, justify: .Center, radius: .Lg, bg: .Media, ink: .OnMedia } }
+    kit.Look { name: "film-still", is: kit.Style { radius: .Lg } }
+    kit.Look { name: "film-cover", is: kit.Style { row: true, align: .Center, justify: .Center, pin: .Cover, radius: .Lg, ink: .OnMedia } }
+    kit.Look { name: "film-start", is: kit.Style { row: true, align: .Center, justify: .Center, w: .Px(56), h: .Px(56), radius: .Full, bg: .Scrim } }
     kit.Look { name: "film-volume", is: kit.Style { w: .Px(72), h: .Px(20) } }
     kit.Look { name: "film-whole", is: kit.Style { w: .Fill, h: .Fill, bg: .Media, ink: .OnMedia } }
     kit.Look { name: "film-all", is: kit.Style { w: .Fill, h: .Fill } }

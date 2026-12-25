@@ -51,7 +51,7 @@ fn draw_numbers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let measures: Vec<Measure> = [.Active, .Joined, .Left]
     if x.asks { measures.push(.Asked) }
     b.words(.Para, "dialog-text", c.t(lang.stats.TEXT))
-    b.words(.Para, "field-hint", "${lang.stats.since(c.language, lang.Moment.at(x.since_ms, c.zone_min).date(c.language))} ${c.t(lang.stats.FEW_TEXT)}")
+    b.words(.Para, "field-hint", "${lang.stats.since(c.language, c.moment(x.since_ms).date(c.language))} ${c.t(lang.stats.FEW_TEXT)}")
     for m in measures { chart(c, m, x.weeks, mut b) }
     busiest(c, c.t(lang.stats.TEXTS), c.t(lang.stats.NO_TEXTS), x.texts, false, mut b)
     busiest(c, c.t(lang.stats.VOICES), c.t(lang.stats.NO_VOICES), x.voices, true, mut b)

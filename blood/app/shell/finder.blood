@@ -50,6 +50,8 @@ fn server_name(c: app.base.Core, r: model.Room) -> str {
 fn post_hit(c: app.base.Core, p: model.Post) -> Hit {
     let forum = if c.room_at(p.forum) is .Some(f) { "${server_name(c, f)} › ${c.room_name(f)}" } else { "" }
     let r = p.as_room()
+    // Several of one person would read the same.
+    if p.title.is_empty() { forum.push(" · ${c.when(p.room.made_ms())}") }
     Hit { name: c.post_title(p), where: forum, icon: icon_of(r), to: .To(.Room { server: p.server, room: p.room }), badge: if c.is_followed(p.room) { c.badge(r) } else { notice.Badge {} } }
 }
 
@@ -264,7 +266,9 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
     }
     let all = hits(s, f)
     b.enter(view.Node { kind: .Group, look: if c.shape is .Phone { "finder-list-phone" } else { "finder-list" }, label: c.t(lang.shell.PLACES) })
-    if f.typed.trim().is_empty() && !all.is_empty() { b.words(.Heading, "set-caps", c.t(if all[0].badge.is_empty() { lang.shell.RECENT } else { lang.shell.UNREAD_FIRST })) }
+    let typed_none = f.typed.trim().is_empty()
+    b.words(.Status, if all.is_empty() { "menu-none" } else { "finder-count" }, if all.is_empty() { c.t(if typed_none { lang.shell.FINDER_EMPTY } else { lang.shell.FINDER_NONE }) } else if typed_none { "" } else { lang.search.found(c.language, all.len().to_i64()) })
+    if typed_none && !all.is_empty() { b.words(.Heading, "set-caps", c.t(if all[0].badge.is_empty() { lang.shell.RECENT } else { lang.shell.UNREAD_FIRST })) }
     for i in 0..all.len() {
         let on = b.on(.Press, Msg.FinderTake(i))
         let h: view Hit = all[i]
@@ -275,7 +279,6 @@ fn draw_finder(s: State, f: Finder, mut b: view.Build<Msg>) {
         if h.badge.count > 0 { kit.badge(mut b, h.badge.count.to_u64(), "") } else { kit.dot(mut b, h.badge.dot) }
         b.leave()
     }
-    if all.is_empty() { b.words(.Status, "menu-none", c.t(if f.typed.trim().is_empty() { lang.shell.FINDER_EMPTY } else { lang.shell.FINDER_NONE })) }
     b.leave()
     if !(c.shape is .Phone) { b.words(.Para, "finder-help", c.t(lang.shell.FINDER_HELP)) }
     b.leave()

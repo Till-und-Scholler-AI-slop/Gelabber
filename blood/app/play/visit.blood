@@ -1,0 +1,59 @@
+/// The made-up world of the page that visitors see first, in their language.
+namespace app.play
+
+struct Said { who: u64, ago: i64, text: lang.Text }
+
+const TALK: [Said; 7] = [
+    Said { who: 1, ago: 190, text: lang.Text { de: "Wer kommt am Samstag mit an den See?", en: "Who’s coming to the lake on Saturday?" } }
+    Said { who: 1, ago: 188, text: lang.Text { de: "Ich habe Platz für **drei Leute** im Auto.", en: "I have room for **three people** in the car." } }
+    Said { who: 2, ago: 171, text: lang.Text { de: "Ich bin dabei, wenn wir vor zehn losfahren.", en: "I’m in if we leave before ten." } }
+    Said { who: 3, ago: 95, text: lang.Text { de: "Zug ab Hauptbahnhof: 9:48 Uhr, Gleis 7.", en: "The train leaves the main station at 9:48, platform 7." } }
+    Said { who: 0, ago: 62, text: lang.Text { de: "Einkaufsliste:\n\n- Brot und Käse\n- Wasser, *viel* Wasser\n- Sonnencreme", en: "Shopping list:\n\n- bread and cheese\n- water, *lots* of water\n- sunscreen" } }
+    Said { who: 1, ago: 30, text: lang.Text { de: "So sah es dort letztes Jahr aus:", en: "This is what it looked like last year:" } }
+    Said { who: 0, ago: 4, text: lang.Text { de: "> vor zehn losfahren\n\nPasst mir auch. Dann um halb zehn bei Ada.", en: "> leave before ten\n\nWorks for me too. Half past nine at Ada’s, then." } }
+]
+
+const PLANS: [Said; 2] = [
+    Said { who: 2, ago: 340, text: lang.Text { de: "Wohin fahren wir im Herbst?", en: "Where are we going in autumn?" } }
+    Said { who: 3, ago: 335, text: lang.Text { de: "Berge oder Meer?", en: "Mountains or the sea?" } }
+]
+
+fn tour(b: app.base.Begin) -> Play {
+    let l: model.Language = if b.language.starts_with("de") { .German } else { .English }
+    let f = app.fake.Fake.new(NOW - 2 * DAY)
+    if !b.dark { f.look.active = "light" }
+    let people: Vec<model.Id<model.User>> = [f.add_person("Noor", "noor"), f.add_person("Ada", "ada"), f.add_person("Ben", "ben"), f.add_person("Kim", "kim")]
+    let friends = f.add_server(lang.Text { de: "Freunde", en: "Friends" }.to(l), people)
+    let general = f.add_room(friends, .Text, lang.Text { de: "allgemein", en: "general" }.to(l))
+    let plans = f.add_room(friends, .Text, lang.Text { de: "reisepläne", en: "travel-plans" }.to(l))
+    let _ = f.add_room(friends, .Voice, lang.Text { de: "Wohnzimmer", en: "Living room" }.to(l))
+    let _ = f.add_room(friends, .Voice, lang.Text { de: "Küche", en: "Kitchen" }.to(l))
+    f.me = .Some(people[0])
+    for x in PLANS {
+        f.now_ms = NOW - x.ago * MINUTE
+        let _ = f.write(people[x.who], plans, x.text.to(l))
+    }
+    for x in TALK {
+        f.now_ms = NOW - x.ago * MINUTE
+        let id = f.write(people[x.who], general, x.text.to(l))
+        if x.ago == 188 { for who in [people[2], people[3]] { f.react(who, id, "👍") } }
+        if x.ago == 30 {
+            let see = model.File { id: model.Id<model.File> { n: 9001 }, name: lang.Text { de: "see.png", en: "lake.png" }.to(l), mime: "image/png", size: 812_400, width: 960, height: 600 }
+            for m in mut f.messages { if m.id == id { m.files = [see.clone()] } }
+            f.files.push(move see)
+        }
+    }
+    f.now_ms = NOW
+    for r in [general, plans] { f.read(r, f.messages[f.messages.len() - 1].id) }
+    let p = Play.start(move f, app.base.Begin { path: "/s/${friends.n}/c/${general.n}", ..b.clone() })
+    if b.width < 720 && p.has(lang.Text { de: "allgemein", en: "general" }.to(l)) { p.press(lang.Text { de: "allgemein", en: "general" }.to(l)) }
+    p
+}
+
+test "OPS-178 the client on the page for visitors speaks their language, also what the made-up people wrote" {
+    let p = tour(app.base.Begin { language: "en-GB", ..begin_wide() })
+    assert p.says("Who’s coming to the lake on Saturday?") && p.has("travel-plans") && p.has("Kitchen")
+    for german in ["See", "Küche", "allgemein", "reisepläne", "Freunde", "Einkaufsliste"] { assert !p.says(german) }
+    let q = tour(app.base.Begin { language: "de-DE", ..begin_wide() })
+    assert q.says("Wer kommt am Samstag mit an den See?") && !q.says("Saturday")
+}

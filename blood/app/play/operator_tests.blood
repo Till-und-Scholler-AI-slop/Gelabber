@@ -42,6 +42,8 @@ test "OPS-019 OPS-045 the overview shows how much the instance is used, leaves o
     let p = office("/operator/overview", sample())
     for x in ["1.284", "38.204", "48 GB", "212 MB", "Leute in Anrufen", "ließ sich eine Mail nicht verschicken"] { assert p.says(x) }
     assert p.says("Aus dem Verzeichnis genommen") && !p.says("Gesperrt")
+    // Pictures of profiles, servers and feedback are not in the number.
+    assert p.says("Dateien in Nachrichten")
     let en = Play.start({
         let s = sample()
         s.fake.run_it()

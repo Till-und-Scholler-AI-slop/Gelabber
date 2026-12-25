@@ -311,6 +311,8 @@ test "a refused message stays with its reason and can be sent again or thrown aw
     p.fake.refuse = .Some(.TooOften { wait_ms: 3000 })
     send(mut p, "zu schnell")
     assert p.says("Nicht gesendet. Das war zu oft. Warte 3 s.")
+    p.wait(3000)
+    assert p.says("Nicht gesendet. Das war zu oft. Jetzt geht es wieder.") && !p.says("Warte")
     p.fake.refuse = .None
     p.press("Erneut senden")
     assert p.messages() == ["zu schnell"]

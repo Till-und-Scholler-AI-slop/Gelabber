@@ -122,10 +122,10 @@ fn has_end(f: Planning) -> bool { !f.end_day.trim().is_empty() || !f.end_time.tr
 
 /// None while a day or a time cannot be read. An end without a day is on the day of the start.
 fn plan_text(f: Planning, c: app.base.Core) -> Option<model.Plan.Text> {
-    let .Some(start_ms) = lang.Moment.read(f.start_day, f.start_time, c.zone_min) else { return .None }
+    let .Some(start_ms) = c.zone().read(f.start_day, f.start_time) else { return .None }
     let end_ms: Option<i64> = .None
     if has_end(f) {
-        let .Some(ms) = lang.Moment.read(if f.end_day.trim().is_empty() { f.start_day.clone() } else { f.end_day.clone() }, f.end_time, c.zone_min) else { return .None }
+        let .Some(ms) = c.zone().read(if f.end_day.trim().is_empty() { f.start_day.clone() } else { f.end_day.clone() }, f.end_time) else { return .None }
         end_ms = .Some(ms)
     }
     .Some(model.Plan.Text { title: f.title.clone(), about: f.about.clone(), start_ms, end_ms })

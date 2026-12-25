@@ -87,6 +87,7 @@ pub const OPEN_LICENCE_BODY: lang.Text = lang.Text { de: "Du darfst den Code ben
 
 pub const HOST_TITLE: lang.Text = lang.Text { de: "Auf deinem Server mit drei Befehlen.", en: "On your server with three commands." }
 pub const HOST_BODY: lang.Text = lang.Text { de: "Du brauchst Docker. Für andere erreichbar wird der Server mit deiner Adresse in der Datei .env.", en: "You need Docker. Others reach the server once your address is in the .env file." }
+pub const HOST_MEMORY: lang.Text = lang.Text { de: "Im Leerlauf belegt der Server 95 MB Arbeitsspeicher. Mit zwei Leuten, die Kamera und Bildschirm zeigen, waren es höchstens 102 MB. Gemessen am 25. Dezember 2026 unter Linux.", en: "Idle, the server takes 95 MB of memory. With two people showing camera and screen it took at most 102 MB. Measured on Linux on 25 December 2026." }
 pub const HOST_COPY: lang.Text = lang.Text { de: "Kopieren", en: "Copy" }
 pub const HOST_COPIED: lang.Text = lang.Text { de: "Kopiert", en: "Copied" }
 pub const HOST_DOCS: lang.Text = lang.Text { de: "Dokumentation", en: "Documentation" }

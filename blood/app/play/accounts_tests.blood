@@ -101,6 +101,18 @@ test "the way in with another device stays under the pointer when the other ways
     assert own < late
 }
 
+test "the way to a new account shows once nothing above it moves any more, also when the server does not answer" {
+    for up in [true, false] {
+        let f = app.fake.Fake.new(NOW)
+        f.up = up
+        let p = Play { app: app.shell.App.begin(begin_wide()), fake: move f, patch: std.bytes.Bytes.new() }
+        p.keep()
+        assert p.has("Anmelden") && !p.has("Konto erstellen")
+        p.settle()
+        assert p.has("Konto erstellen")
+    }
+}
+
 test "signing out shows the form and forgets the conversation" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())

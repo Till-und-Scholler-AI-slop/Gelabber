@@ -441,7 +441,7 @@ fn outgoing(c: app.base.Core, o: Outgoing, joins: bool, mut b: view.Build<Msg>) 
         }
         let key = o.key.clone()
         if o.failed is .Some(r) {
-            b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${c.why(r)}")
+            b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_SENT)}. ${if r is .TooOften { .. } && o.until_ms <= c.now_ms { c.t(lang.messages.NOW_AGAIN) } else { c.why(r) }}")
             b.el(.Row, "message-again") { mut b =>
                 if helps(r) && may_send(c, o) { kit.button(mut b, kit.Button { label: c.t(lang.messages.SEND_AGAIN), small: true, icon: "retry" }, Msg.Again { key: key.clone() }) }
                 kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.TakeBack { key: key.clone() })

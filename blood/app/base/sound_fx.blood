@@ -5,6 +5,9 @@ namespace app.base
 pub const SPEAKER: str = "speaker"
 pub const MICROPHONE: str = "microphone"
 
+/// Behind the address of a film: its first picture. Only our own window can show it.
+pub const STILL: str = "?still"
+
 /// The host plays one sound at a time. A new `Play` ends the one before without a word about it.
 @derive(Eq, Show, std.Json)
 pub enum PlayOrder {
@@ -28,6 +31,8 @@ pub enum PlayTold {
     Ended { path: str }
     /// The file does not load, or this host cannot play it.
     Failed { path: str }
+    /// So much of the file is here. Only our own window says it.
+    Coming { path: str, percent: i64 }
     /// The file did not come. Another try may do better.
     Lost { path: str }
 }

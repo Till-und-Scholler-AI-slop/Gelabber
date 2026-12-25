@@ -11,11 +11,11 @@ fn ask_time(mut s: State, mut c: app.base.Core) {
     s.time = .Some(TimeAsk { at: s.at, date: next.day_field(c.language, c.desk.is_some()), clock: next.clock_field() })
 }
 
-fn TimeAsk.moment(t: TimeAsk, zone_min: i64) -> Option<i64> { lang.Moment.read(t.date, t.clock, zone_min) }
+fn TimeAsk.moment(t: TimeAsk, zone: lang.Zone) -> Option<i64> { zone.read(t.date, t.clock) }
 
 fn put_time(mut s: State, mut c: app.base.Core) {
     let .Some(t) = std.mem.replace(mut s.time, .None) else { return }
-    let .Some(ms) = t.moment(c.zone_min) else {
+    let .Some(ms) = t.moment(c.zone()) else {
         s.time = .Some(move t)
         return
     }
@@ -32,7 +32,7 @@ fn put_time(mut s: State, mut c: app.base.Core) {
 }
 
 fn time_dialog(c: app.base.Core, t: TimeAsk, mut b: view.Build<Msg>) {
-    let ms = t.moment(c.zone_min)
+    let ms = t.moment(c.zone())
     kit.dialog(mut b, c.shape is .Phone, c.t(lang.messages.TIME_OFFER), Msg.NoTime) { mut b =>
         b.words(.Para, "dialog-text", c.t(lang.messages.TIME_HINT))
         kit.field(mut b, kit.Field { label: c.t(lang.messages.TIME_DATE), value: t.date.clone(), kind: "date", key: 1, flags: view.AUTOFOCUS, error: if ms is .None { .Some(c.t(lang.messages.TIME_WRONG)) } else { .None } }, Msg.TimeDate { text: "" })

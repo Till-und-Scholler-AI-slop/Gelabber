@@ -30,6 +30,8 @@ pub struct State {
     bots: Option<Vec<model.Bot>> = .None
     hooks: Option<Vec<model.Hook>> = .None
     failed: Option<model.Refusal> = .None
+    /// When the page asks for the bots again.
+    look_ms: i64 = 0
     form: Option<Form> = .None
     picture: Option<app.cut.Fresh> = .None
     shown: Option<Shown> = .None
@@ -112,7 +114,17 @@ fn come(mut s: State, mut c: app.base.Core) {
     if s.page != page || s.server != c.place.server() {
         s = State { server: c.place.server(), page }
         load(mut s, mut c)
+        if s.page is .Some(.Bot) { look_again(mut s, mut c) }
     }
+}
+
+/// Nobody is told when a program uses its token, so the open page asks now and then.
+const LOOK: str = "bots.look"
+const LOOK_MS: i64 = 15_000
+
+fn look_again(mut s: State, mut c: app.base.Core) {
+    s.look_ms = c.now_ms + LOOK_MS
+    c.fx.push(.After { tag: LOOK.clone(), ms: LOOK_MS })
 }
 
 fn load(mut s: State, mut c: app.base.Core) {
@@ -255,6 +267,11 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             come(mut s, mut c)
         }
         .Went => come(mut s, mut c)
+        // One of an earlier visit comes too early and ends there.
+        .Timer { tag } => if tag == LOOK && s.page is .Some(.Bot) && c.now_ms >= s.look_ms {
+            if s.server is .Some(server) && s.bots.is_some() { c.ask(.Bot(.List { server })) }
+            look_again(mut s, mut c)
+        }
         .SignedOut => s = State {}
         _ => {}
     }
@@ -268,5 +285,8 @@ fn told(mut s: State, x: Shown, mut c: app.base.Core) {
 }
 
 fn refused(mut s: State, list: bool, form: bool, picture: bool, no: model.Refusal, mut c: app.base.Core) {
-    if list { s.failed = .Some(no.clone()) } else if form && s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(no.clone()), ..f.clone() }) } else if !(picture && app.cut.refused(mut s.picture, no, shape())) { c.fault(c.why(no)) }
+    if list {
+        // The list on the screen stays when only its renewal failed.
+        if !(s.page is .Some(.Bot) && s.bots.is_some()) { s.failed = .Some(no.clone()) }
+    } else if form && s.form is .Some(f) { s.form = .Some(Form { busy: false, wrong: .Some(no.clone()), ..f.clone() }) } else if !(picture && app.cut.refused(mut s.picture, no, shape())) { c.fault(c.why(no)) }
 }

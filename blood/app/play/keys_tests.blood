@@ -35,8 +35,26 @@ test "the quick switcher finds places by the start, a word, the inside or single
     assert p.found()[0].contains("Mira Lang")
     p.type_into("Wohin?", "themes")
     assert p.found()[0].contains("Einstellungen")
+    // A screen reader hears how many there are.
+    p.type_into("Wohin?", "pläne")
+    assert p.app.screen.root.count(.Status) > 0 && p.says("${p.found().len()} Treffer")
     p.type_into("Wohin?", "gibt es nicht")
-    assert p.says("Nichts gefunden")
+    assert p.says("Nichts gefunden") && !p.says("Treffer")
+}
+
+test "the quick switcher tells posts without a title apart by their time" {
+    let s = sample()
+    let h = s.open_forums()
+    let first = s.fake.add_post(s.mira, h.media, "", "", [picture(9401, "a.jpg")], [])
+    s.fake.now_ms = NOW + 3 * DAY
+    let _ = s.fake.add_post(s.mira, h.media, "", "", [picture(9402, "b.jpg")], [])
+    let _ = first
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.key(ctrl("k"))
+    p.type_into("Wohin?", "Beitrag von Mira")
+    let all = p.found()
+    assert all.len() >= 2
+    for i in 0..all.len() { for k in 0..i { assert all[i] != all[k] } }
 }
 
 test "the quick switcher counts what calls the person in the chat of a voice channel, as for any other" {
