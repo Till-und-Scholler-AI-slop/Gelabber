@@ -4,7 +4,7 @@ namespace app.media
 pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     let runs = s.runs(f.id)
     let at = s.place(f.id)
-    let all = if s.now is .Some(n) && n.file == f.id { n.of_ms } else { length(f) }
+    let all = if s.now is .Some(n) && n.file == f.id { n.of_ms } else { s.length(f) }
     let name = if f.voice is .Some(v) { "${c.t(lang.media.VOICE)}, ${lang.media.clock(v.ms)}" } else { f.name.clone() }
     b.enter(view.Node { kind: .Section, look: "sound", key: f.id.n.to_u64(), label: name.clone() })
     kit.button(mut b, kit.Button { label: "${c.t(if runs { lang.media.PAUSE } else { lang.media.PLAY })}: $name", tone: .Main, icon: if runs { "pause" } else { "play" }, words: false }, Msg.Toggle(f.clone()))
@@ -18,24 +18,107 @@ pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<M
         b.leaf(view.Node { kind: .Slider, look: if f.voice.is_some() { "sound-wave" } else { "sound-track" }, label: "${c.t(lang.media.PLACE)}: $name", text: lang.media.clock(at), more, on: [on], flags: if all == 0 { view.DISABLED } else { 0 } })
     }
     b.words(.Para, "sound-time", if runs || at > 0 { if f.voice is .None && all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.media.clock(at) } } else if all > 0 { lang.media.clock(all) } else { lang.size(c.language, f.size) })
-    b.enter(view.Node { kind: .Link, look: "icon-button", label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
-    kit.icon(mut b, "download", 20)
-    b.leave()
+    save(c, name, f, mut b)
     b.leave()
 }
 
 /// A film that plays in the message, `w` by `h`.
 pub fn draw_film(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
-    let now = rate(c)
+    if !c.browser {
+        draw_reel(s, c, f, w, h, mut b)
+        return
+    }
     b.enter(view.Node { kind: .Col, look: "film", key: f.id.n.to_u64() })
-    b.leaf(view.Node { kind: .Video, look: "film-picture", w, h, label: f.name.clone(), href: address(f.id), more: [.Film { rate: now.to_i32() }] })
+    b.leaf(view.Node { kind: .Video, look: "film-picture", w, h, label: f.name.clone(), href: address(f.id), more: [.Film { rate: rate(c).to_i32() }] })
     b.el(.Row, "film-row") { mut b =>
         b.words(.Para, "film-name", f.name)
-        kit.menu_button(mut b, kit.Button { label: "${c.t(lang.media.RATE)} ${lang.media.rate(c.language, now)}", tone: .Bare, small: true }, view.mix(f.id.n.to_u64(), 31) | 1) { mut b =>
-            for r in RATES { kit.menu_row(mut b, kit.Item { label: lang.media.rate(c.language, r), on: .Some(r == now), one_of: true, key: r.to_u64() }, Msg.Rate(r)) }
-        }
+        speeds(c, f, mut b)
     }
     b.leave()
+}
+
+fn speeds(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let now = rate(c)
+    kit.menu_button(mut b, kit.Button { label: "${c.t(lang.media.RATE)} ${lang.media.rate(c.language, now)}", tone: .Bare, small: true }, view.mix(f.id.n.to_u64(), 31) | 1) { mut b =>
+        for r in RATES { kit.menu_row(mut b, kit.Item { label: lang.media.rate(c.language, r), on: .Some(r == now), one_of: true, key: r.to_u64() }, Msg.Rate(r)) }
+    }
+}
+
+/// The same in our own window, which has no controls of a browser. Until it plays there is only a button in its place.
+fn draw_reel(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut b: view.Build<Msg>) {
+    let press = verb(s, c, f)
+    let whole = s.whole is .Some(x) && x.id == f.id
+    b.enter(view.Node { kind: .Section, look: "film", key: f.id.n.to_u64(), label: f.name.clone() })
+    if s.now is .Some(n) && n.file == f.id && !whole { b.leaf(view.Node { kind: .Stream, look: "film-picture", w, h, key: 1, label: f.name.clone(), href: address(f.id), on: [b.on(.Press, Msg.Toggle(f.clone())), b.on(.Twice, Msg.Whole(f.clone()))] }) } else {
+        b.enter(view.Node { kind: .Button, look: "film-cover", w, h, key: 2, label: press.clone(), on: [b.on(.Press, Msg.Toggle(f.clone()))] })
+        kit.icon(mut b, "play", 32)
+        b.leave()
+    }
+    b.el(.Row, "film-row") { mut b => timing(s, c, f, mut b) }
+    b.el(.Row, "film-row") { mut b =>
+        loud(c, mut b)
+        if c.shape is .Phone { b.leaf(view.Node { kind: .Row, look: "grow" }) } else { b.words(.Para, "film-name", f.name) }
+        speeds(c, f, mut b)
+        kit.button(mut b, kit.Button { label: "${c.t(lang.watching.WHOLE)}: ${f.name}", tone: .Bare, icon: "full", words: false, small: true, key: 8 }, Msg.Whole(f.clone()))
+        save(c, f.name, f, mut b)
+    }
+    b.leave()
+}
+
+fn verb(s: State, c: app.base.Core, f: model.File) -> str { "${c.t(if s.runs(f.id) { lang.media.PAUSE } else { lang.media.PLAY })}: ${f.name}" }
+
+/// Starts and stops the film, and says where it is.
+fn timing(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    let (at, all) = (s.place(f.id), s.length(f))
+    kit.button(mut b, kit.Button { label: verb(s, c, f), tone: .Bare, icon: if s.runs(f.id) { "pause" } else { "play" }, words: false, small: true, key: 3 }, Msg.Toggle(f.clone()))
+    let most = std.num.max(all / 1000, 1).to_i32()
+    let jump = b.on(.Input, Msg.Jump { file: f.clone(), text: "" })
+    b.leaf(view.Node { kind: .Slider, look: "sound-track", key: 4, label: "${c.t(lang.media.PLACE)}: ${f.name}", text: lang.media.clock(at), more: [.Range { least: 0, most, value: std.num.min((at / 1000).to_i32(), most), leap: JUMP_S }], on: [jump], flags: if all == 0 { view.DISABLED } else { 0 } })
+    if s.now is .Some(n) && n.file == f.id && n.comes { b.words(.Status, "sound-time", c.t(lang.media.LOADING)) } else { b.words(.Para, "sound-time", if all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.size(c.language, f.size) }) }
+}
+
+fn save(c: app.base.Core, name: str, f: model.File, mut b: view.Build<Msg>) {
+    b.enter(view.Node { kind: .Link, look: "icon-button", key: 7, label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
+    kit.icon(mut b, "download", 20)
+    b.leave()
+}
+
+/// How loud all films are. A narrow window has no room for more than the button.
+fn loud(c: app.base.Core, mut b: view.Build<Msg>) {
+    let off = is_silent(c)
+    kit.button(mut b, kit.Button { label: c.t(if off { lang.media.UNMUTE } else { lang.media.MUTE }), tone: .Bare, icon: if off { "speaker-off" } else { "voice-room" }, words: false, small: true, key: 5 }, Msg.Silence)
+    if c.shape is .Phone { return }
+    let input = b.on(.Input, Msg.Volume { text: "" })
+    let level = if off { 0 } else { volume(c).to_i32() }
+    b.leaf(view.Node { kind: .Slider, look: "film-volume", key: 6, label: c.t(lang.media.VOLUME), text: "$level %", more: [.Range { least: 0, most: 100, value: level, leap: 10 }], on: [input] })
+}
+
+/// The film that has the whole screen, over everything else.
+pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
+    let .Some(f) = s.whole else { return }
+    let dismiss = b.on(.Dismiss, Msg.Small)
+    b.enter(view.Node { kind: .Dialog, look: "film-whole", key: 9, label: f.name.clone(), on: [dismiss] })
+    b.leaf(view.Node { kind: .Stream, look: "film-all", key: 1, label: f.name.clone(), href: address(f.id), on: [b.on(.Press, Msg.Toggle(f.clone())), b.on(.Twice, Msg.Small)] })
+    b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "film-strip-phone" } else { "film-strip" }, key: 2, label: c.t(lang.watching.CONTROLS) })
+    if c.shape is .Phone {
+        b.el(.Row, "film-row") { mut b => timing(s, c, f, mut b) }
+        b.el(.Row, "film-row") { mut b =>
+            loud(c, mut b)
+            b.leaf(view.Node { kind: .Row, look: "grow" })
+            whole_end(c, f, mut b)
+        }
+    } else {
+        timing(s, c, f, mut b)
+        loud(c, mut b)
+        whole_end(c, f, mut b)
+    }
+    b.leave()
+    b.leave()
+}
+
+fn whole_end(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    speeds(c, f, mut b)
+    kit.button(mut b, kit.Button { label: c.t(lang.watching.LEAVE_WHOLE), tone: .Bare, icon: "unfull", words: false, small: true, key: 8, keys: "Esc" }, Msg.Small)
 }
 
 /// The button in the composer. A finger holds it down, a mouse presses it. It keeps its place while

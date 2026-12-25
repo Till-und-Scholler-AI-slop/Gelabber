@@ -151,3 +151,16 @@ gab_picture_data *gab_picture_fit(const uint8_t *in, size_t row, uint32_t w, uin
     if (ok) return p;
     gab_picture_drop(p); return NULL;
 }
+gab_picture_data *gab_picture_turn(gab_picture_data *p, uint32_t degrees) {
+    uint32_t w = p->width & ~1u, h = p->height & ~1u; bool side = degrees == 90 || degrees == 270; if (!side && degrees != 180) return p;
+    gab_picture_data *q = gab_picture_new(side ? h : w, side ? w : h, GAB_NV12); if (!q) { gab_picture_drop(p); return NULL; }
+    const uint8_t *uv = p->data + p->height * p->row; uint8_t *to_uv = q->data + q->height * q->row;
+    /* Where a point of the new picture was: the same for the pairs, at half the size. */
+    for (uint32_t y = 0; y < q->height; y++) for (uint32_t x = 0; x < q->width; x++) {
+        uint32_t from_x = degrees == 90 ? y : degrees == 180 ? w - 1 - x : w - 1 - y, from_y = degrees == 90 ? h - 1 - x : degrees == 180 ? h - 1 - y : x; q->data[y * q->row + x] = p->data[from_y * p->row + from_x];
+    }
+    for (uint32_t y = 0; y < q->height / 2; y++) for (uint32_t x = 0; x < q->width / 2; x++) {
+        uint32_t cw = w / 2, ch = h / 2, from_x = degrees == 90 ? y : degrees == 180 ? cw - 1 - x : cw - 1 - y, from_y = degrees == 90 ? ch - 1 - x : degrees == 180 ? ch - 1 - y : x; memcpy(to_uv + y * q->row + 2 * x, uv + from_y * p->row + 2 * from_x, 2);
+    }
+    gab_picture_drop(p); return q;
+}

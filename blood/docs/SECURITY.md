@@ -82,6 +82,7 @@ belongs to a hole fails without the repair.
 - A running server. The review ended before the attempts from outside at a server with the repairs; what it found is
   repaired and tested in the simulation and with real sockets in the tests.
 - The ciphers and TLS of Blood, OpenSSL, ngtcp2, the codecs and SQLite.
+- The readers of films and music that the systems bring along. The desktop app gives them files of other people once somebody presses play.
 - The desktop app beyond the links it opens, its updates and its sound programs.
 - Most of the browser's own code in `host/web/site`. The page allows no scripts from texts: it never writes HTML, and
   its Content-Security-Policy forbids scripts in the page.

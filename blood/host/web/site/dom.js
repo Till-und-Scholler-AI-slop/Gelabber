@@ -485,6 +485,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     el._button = pressed ? opener : null
+    // A key opens it without a button, and then the focus goes back to where it was.
+    el._from = document.activeElement
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
@@ -530,7 +532,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const near = []
     for (let up = el; up && up !== root; up = up.parentNode) near.push(up.nextElementSibling, up.previousElementSibling, up.parentNode)
     const range = el.selectionStart === undefined || el.selectionStart === null ? null : [el.selectionStart, el.selectionEnd]
-    return { el, near, range, layer: el.closest(LAYERS) }
+    return { el, near, range, layer: el.closest(LAYERS), land: el.closest(`${LAYERS},nav,main,aside`) }
   }
   const usable = el => el?.isConnected && !el.disabled && el.getClientRects().length > 0
 
@@ -573,9 +575,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       if (was.range) was.el.setSelectionRange(...was.range)
       return
     }
-    if (was.layer && !was.layer.isConnected && usable(was.layer._opener)) { was.layer._opener.focus({ preventScroll: true }); return }
+    const back = was.layer && !was.layer.isConnected && [was.layer._from, was.layer._opener].find(el => usable(el) && el.matches(FOCUSABLE))
+    if (back) { back.focus({ preventScroll: true }); return }
+    // A neighbour takes over inside the same part of the window. Where a whole part is gone, the new page does.
     for (const el of was.near) {
-      if (!usable(el)) continue
+      if (!usable(el) || was.land && !was.land.contains(el)) continue
       const hit = el.matches(FOCUSABLE) ? el : el.querySelector(FOCUSABLE)
       // The link past the lists shows while it has the focus, and nobody asked for it.
       if (usable(hit) && !hit.classList.contains('skip')) { hit.focus({ preventScroll: true }); return }
@@ -950,7 +954,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     openedBy(el); pressed = true
     act(el, PRESS)
   })
-  root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
+  root.addEventListener('submit', e => {
+    e.preventDefault()
+    if (e.submitter && off(e.submitter)) return
+    use(e.target, SUBMIT)
+    // Whoever sends the same mistake again is led to it too.
+    const wrong = [...e.target.querySelectorAll('[aria-invalid=true]')].find(usable)
+    if (wrong && sent) wrong.focus()
+  })
   // The cursor moved by itself. After typing the client knows already where it is.
   document.addEventListener('selectionchange', () => {
     const el = document.activeElement

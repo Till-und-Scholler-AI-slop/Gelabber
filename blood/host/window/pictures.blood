@@ -17,6 +17,16 @@ const LARGE: f32 = 400.0
 /// Takes the new pictures from the wall. True when something has to be drawn again.
 pub fn Client.hang(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, Glass, host.call.Wall, media.host.Devices } {
     let fresh = false
+    for (name, frame) in std.mem.replace(mut c.shows, []) {
+        if frame is .Some(f) {
+            // One of a film that ended in the meantime.
+            if name == c.plays && c.show(mut win, name, f, false) { fresh = true }
+            media.host.Devices.frame_drop(f)
+        } else if c.desk.unslot(name) is .Some(slot) {
+            win.clear_external(slot)
+            fresh = true
+        }
+    }
     for h in host.call.Wall.take() {
         let name = h.shot.name()
         let .Some(frame) = h.frame else {

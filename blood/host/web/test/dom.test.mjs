@@ -126,8 +126,7 @@ everywhere(it => {
     await control(page, 'Servermenü').click()
     await page.getByRole('menuitem', { name: 'Servereinstellungen' }).click()
     await page.waitForFunction(() => location.pathname.includes('/settings'))
-    assert.notEqual(await focused(page), 'Zum Inhalt springen')
-    assert.equal(await page.locator('.skip').evaluate(e => getComputedStyle(e).clipPath), 'inset(50%)')
+    assert.ok(await page.evaluate(() => document.querySelector('main').contains(document.activeElement)))
   })
 
   it('APP-093 Escape closes the quick switcher that a key opened, and gives the focus back', {}, async page => {
@@ -628,6 +627,11 @@ everywhere(it => {
     await page.getByRole('button', { name: 'Konto erstellen' }).click()
     await page.locator('[aria-invalid=true]').first().waitFor()
     assert.equal(await here(), 'Benutzername')
+    await page.getByRole('textbox', { name: 'Benutzername' }).fill('ada')
+    await page.getByRole('textbox', { name: 'E-Mail-Adresse' }).fill('')
+    await page.getByRole('button', { name: 'Konto erstellen' }).click()
+    await page.locator('[aria-invalid=true]').first().waitFor()
+    assert.equal(await here(), 'E-Mail-Adresse')
   })
 
   it('nothing sticks out of the window at any width, also with text twice as large', {}, async page => {

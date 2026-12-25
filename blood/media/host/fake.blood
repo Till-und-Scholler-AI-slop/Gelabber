@@ -42,9 +42,17 @@ pub shareable service World {
     fn wake()
     /// Work between two looks at the clock takes this long from now on.
     fn toil(us: u64)
+    /// From now on there is such a file. Its sound is `FILM_HZ`, and the pictures count from 1 in `frame_step`.
+    fn film(file: str, what: Reel)
     /// Handles never closed.
     fn left_open() -> u64
 }
+
+/// A film that is only pretended. Without `fps` it has no pictures, and without `heard` no sound.
+@derive(Copy, Eq, Show)
+pub struct Reel { pub ms: i64, pub heard: bool = true, pub fps: i64 = 0, pub width: u32 = 640, pub height: u32 = 360 }
+
+pub const FILM_HZ: f64 = 440.0
 
 @derive(Copy, Eq, Show)
 pub enum Utterance {
@@ -107,6 +115,10 @@ priv struct FakeDecoder {
 
 priv struct FakeCapture { open: bool = true, ended: bool = false, c: CaptureConfig, next_us: i64, sound: Vec<f32> = [], hears: str = "", stats: CaptureStats = CaptureStats {} }
 
+/// `at` counts frames of sound or pictures.
+@derive(Copy)
+priv struct FakeFilm { open: bool = true, of: Reel, part: FilmPart, at: i64 = 0 }
+
 /// What a shown screen sounds like on each side, in Hz.
 pub const LIVE_LEFT: f64 = 1_000.0
 pub const LIVE_RIGHT: f64 = 1_500.0
@@ -132,6 +144,8 @@ priv struct Machine {
     encoders: Vec<FakeEncoder> = []
     decoders: Vec<FakeDecoder> = []
     captures: Vec<FakeCapture> = []
+    reels: Vec<(str, Reel)> = []
+    films: Vec<FakeFilm> = []
 }
 
 // A handle says what it stands for, so that one kind never passes for another.
@@ -140,6 +154,7 @@ priv const FRAME: u32 = 0x2000000
 priv const ENCODER: u32 = 0x3000000
 priv const DECODER: u32 = 0x4000000
 priv const SCREEN: u32 = 0x5000000
+priv const FILM: u32 = 0x6000000
 /// Bytes of a fake packet that mean something.
 priv const HEAD: u64 = 33
 /// The first byte of a packet.
@@ -173,6 +188,11 @@ priv fn Machine.decoder(m: Machine, id: u32) -> u64 fails { Trouble } {
 priv fn Machine.capture(m: Machine, id: u32) -> u64 fails { Trouble } {
     let i = place(id, SCREEN, m.captures.len())?
     if m.captures[i].open { i } else { fail .StaleHandle }
+}
+
+priv fn Machine.film(m: Machine, id: u32) -> u64 fails { Trouble } {
+    let i = place(id, FILM, m.films.len())?
+    if m.films[i].open { i } else { fail .StaleHandle }
 }
 
 priv const CAMERA_ID: u32 = 3
@@ -292,7 +312,7 @@ priv fn Machine.next_shot(mut m: Machine, screen: u32) -> Option<Picture> fails 
 }
 
 /// The machine behind both services. Every `provide` starts a new one.
-pub layer Fake: Devices, World {
+pub layer Fake: Devices, World, Films {
     let shop: std.sync.Shared<std.sync.Mutex<Machine>> = std.sync.Shared.new_mutex<Machine>(Machine {})
 
     fn list() -> Vec<Device> fails { Trouble } {
@@ -510,6 +530,48 @@ pub layer Fake: Devices, World {
         shop.with_mutex { mut m => if (try place(screen, SCREEN, m.captures.len())) is .Ok(i) { m.captures[i].open = false } }
     }
 
+    fn open(file: str, part: FilmPart) -> Film fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let found: Option<Reel> = .None
+            for x in m.reels { if x.0 == file { found = .Some(x.1) } }
+            let .Some(of) = found else { fail .Unsupported }
+            if part is .Sound && !of.heard || part is .Pictures && of.fps == 0 { fail .NoDevice }
+            m.films.push(FakeFilm { of, part })
+            let (width, height): (u32, u32) = if part is .Sound { (0, 0) } else { (of.width, of.height) }
+            Film { id: FILM + (m.films.len() - 1).to_u32(), length_us: of.ms * 1000, width, height }
+        }
+    }
+    fn sound(film: u32, mut stereo: [f32]) -> u64 fails { Trouble } {
+        let f = shop.with_mutex { mut m => m.films[m.film(film)?] }
+        let n = std.num.min(stereo.len() / 2, std.num.max(f.of.ms * 48 - f.at, 0).to_u64())
+        for i in 0..n {
+            let x = Utterance.Tone { hz: FILM_HZ, level: 0.5 }.at((f.at + i.to_i64()).to_f64() / RATE.to_f64())
+            stereo[2 * i] = x
+            stereo[2 * i + 1] = x
+        }
+        shop.with_mutex { mut m => m.films[m.film(film)?].at += n.to_i64() }
+        2 * n
+    }
+    fn picture(film: u32) -> Option<Picture> fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let i = m.film(film)?
+            let f = m.films[i]
+            let at_us = f.at * 1_000_000 / f.of.fps
+            if at_us >= f.of.ms * 1000 { return .None }
+            m.films[i].at += 1
+            .Some(Picture { pts_us: at_us, frame: m.draw(f.of.width, f.of.height, (f.at + 1).to_u32()), decode_us: 0 })
+        }
+    }
+    fn seek(film: u32, at_us: i64) fails { Trouble } {
+        shop.with_mutex { mut m =>
+            let i = m.film(film)?
+            let f = m.films[i]
+            m.films[i].at = if f.part is .Sound { at_us * 48 / 1000 } else { at_us * f.of.fps / 1_000_000 }
+        }
+    }
+    fn close(film: u32) { shop.with_mutex { mut m => if (try m.film(film)) is .Ok(i) { m.films[i].open = false } } }
+    fn film(file: str, what: Reel) { shop.with_mutex { mut m => m.reels.push((file.clone(), what)) } }
+
     fn sound_can() -> SoundCan { shop.with_mutex { mut m => m.can } }
     fn dialog(picks: Option<u32>) { shop.with_mutex { mut m => m.dialog = .Some(picks) } }
     fn hears(screen: u32) -> str { shop.with_mutex { mut m => if (try m.capture(screen)) is .Ok(s) { m.captures[s].hears.clone() } else { "" } } }
@@ -552,6 +614,7 @@ pub layer Fake: Devices, World {
             for x in m.encoders { if x.open { n += 1 } }
             for x in m.decoders { if x.open { n += 1 } }
             for x in m.captures { if x.open { n += 1 } }
+            for x in m.films { if x.open { n += 1 } }
             n
         }
     }

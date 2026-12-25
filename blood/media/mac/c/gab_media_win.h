@@ -15,7 +15,7 @@ typedef struct {
 #define X(name) __typeof__(&name) name;
     GAB_MF_CALLS(X)
 #undef X
-    __typeof__(&MFEnumDeviceSources) MFEnumDeviceSources; __typeof__(&MFCreateSourceReaderFromMediaSource) MFCreateSourceReaderFromMediaSource;
+    __typeof__(&MFEnumDeviceSources) MFEnumDeviceSources; __typeof__(&MFCreateSourceReaderFromMediaSource) MFCreateSourceReaderFromMediaSource; __typeof__(&MFCreateSourceReaderFromURL) MFCreateSourceReaderFromURL;
 } gab_mf_calls;
 extern gab_mf_calls gab_mf;
 bool gab_mf_ready(void);
