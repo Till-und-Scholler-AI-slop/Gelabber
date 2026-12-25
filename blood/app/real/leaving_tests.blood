@@ -1,9 +1,7 @@
 namespace app.real
 
-const DAY_MS: i64 = 86_400_000
-
 /// Anna with a server and a message in it, and Bert, who looks at both. A third account waits for nobody.
-fn Town.two(mut t: Town) -> (u64, u64) needs { std.sys.Clock.TestControl, sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error, std.sys.IoError, std.Malformed } {
+fn Town.two(mut t: Town) -> (u64, u64) needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { sql.Error, std.sys.IoError, std.Malformed } {
     let a = t.visit(browser("/"))
     t.join(a, "Anna")?
     t.found(a)

@@ -1,47 +1,9 @@
-/// The call with the real microphone, speaker, camera and screen of this Mac.
-///
-///     calls_mac check                    what every host has to keep: silent sound, pictures, devices
-///     calls_mac join [--http N] [--room N] [--camera] [--screen] [--seconds N]
-///
-/// `join` needs `calls serve`, and meets there whoever joined the same room in a browser. Microphone,
-/// camera and screen have to be allowed for the terminal in the system's settings; nothing here asks.
+/// What every host of real devices has to keep, tried on this Mac: its devices, sound without a noise, and pictures.
+/// The camera and the screen have to be allowed for the terminal in the system's settings; nothing here asks.
 namespace calls_mac
 
-priv const MS: u64 = 1_000_000
-priv const SECOND: u64 = 1_000_000_000
-
-/// What `/join` of `calls serve` answers.
-@derive(std.Json)
-priv struct Given { join: model.Call.Join }
-
-priv struct Args { http: u16 = 24_480, room: u64 = 1, camera: bool = false, screen: bool = false, seconds: u64 = 600 }
-
-priv fn read_args(argv: Vec<str>) -> Args {
-    let a = Args {}
-    for i in 1..argv.len() {
-        let n = if i + 1 < argv.len() { std.num.parse_u64(argv[i + 1]) ?? 0 } else { 0 }
-        match argv[i] {
-            "--http" => a.http = n.to_u16()
-            "--room" => a.room = n
-            "--seconds" => a.seconds = n
-            "--camera" => a.camera = true
-            "--screen" => a.screen = true
-            _ => {}
-        }
-    }
-    a
-}
-
-pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
-    fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
-    let argv = std.os.args()
-    provide { quic.Native, opus.Native, media.mac.Native, media.mac.Mac } {
-        match if argv.is_empty() { "" } else { argv[0].clone() } {
-            "check" => check()
-            "join" => join(read_args(argv))?
-            _ => std.sys.Stdio.eprintln("usage: calls_mac check | join [--http N] [--room N] [--camera] [--screen] [--seconds N]")
-        }
-    }
+pub fn main() needs { std.sys.Stdio } {
+    provide { media.mac.Native, media.mac.Mac } { check() }
 }
 
 priv fn tell(what: str, r: Result<Option<str>, media.host.Trouble>) needs { std.sys.Stdio } {
@@ -57,84 +19,4 @@ priv fn check() needs { media.host.Devices, std.sys.Stdio } {
     tell("sound", try media.host.check_loopback())
     tell("handles", try media.host.check_handles())
     tell("pictures", try media.host.check_video())
-}
-
-/// Asks the server over HTTP and answers the body.
-priv fn ask(http: u16, target: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(http), .None)?
-    defer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.send(fd, std.bytes.of_str("GET $target HTTP/1.1\r\nHost: localhost\r\n\r\n"))?
-    let all = std.bytes.Bytes.new()
-    while std.sys.Net.recv_upto(fd, mut all, 65_536)? > 0 {}
-    let text = std.bytes.to_str(all.view_of()) ?? ""
-    let from = text.find("\r\n\r\n") ?? return ""
-    text[from + 4..text.len()].clone()
-}
-
-priv fn join(args: Args) needs { quic.Native, opus.Native, media.host.Devices, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Random }
-    fails { quic.Error, opus.Error, std.sys.IoError, media.host.Trouble } {
-    let given = std.json.decode<Given>(ask(args.http, "/join?room=${args.room}")?) ?? {
-        std.sys.Stdio.eprintln("no `calls serve` answers on port ${args.http}")
-        return
-    }
-    let poller = std.sys.Poll.open()?
-    defer { let _ = try std.sys.Poll.close(mut poller) }
-    let main = quic.UdpSocket.bind(std.sys.SocketAddr.localhost(0))?
-    defer main.close()
-    let sound = quic.UdpSocket.bind(std.sys.SocketAddr.localhost(0))?
-    defer sound.close()
-    main.register(mut poller, 0)?
-    sound.register(mut poller, 1)?
-    let server = std.sys.SocketAddr.localhost(given.join.udp)
-    let address = media.client.Address { local_main: main.local_addr(), local_sound: sound.local_addr(), server }
-    let begin = std.sys.Clock.now()
-    let client = media.client.Client.join(given.join, move address, begin)?
-    defer client.close()
-    client.open_sound(media.host.SoundConfig {}, begin)
-    if args.camera { client.share(.Camera, media.host.CaptureConfig { what: .Camera(0), width: 1280, height: 720, fps: 30, sound: false })? }
-    if args.screen {
-        for s in media.host.Devices.screen_sources(false)? {
-            if !(s.kind is .Display) { continue }
-            client.share(.Live, media.host.CaptureConfig { what: .Display(s.id), fps: 30 })?
-            break
-        }
-    }
-    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(16)
-    let said = begin
-    loop {
-        let now = std.sys.Clock.now()
-        if now > begin + args.seconds * SECOND { break }
-        for e in events {
-            loop {
-                let got = if e.token.raw == 0 { main.recv_batch()? } else { sound.recv_batch()? }
-                for k in 0..got { if e.token.raw == 0 { client.on_udp(.Main, main.packet(k), now)? } else { client.on_udp(.Sound, sound.packet(k), now)? } }
-                if got < 32 { break }
-            }
-        }
-        client.tick(now)?
-        client.on_time(now)?
-        while client.write_udp(now) is .Some((lane, packets)) {
-            for p in packets {
-                let _ = if lane is .Main { main.send_batch(server, p.view_of(), [p.len().to_u32()])? } else { sound.send_batch(server, p.view_of(), [p.len().to_u32()])? }
-            }
-        }
-        if now > said + SECOND {
-            said = now
-            report(client)
-            if client.events().any({ e => e is .Ended { .. } }) { break }
-        }
-        events.clear()
-        // The devices have a clock of their own, and nothing wakes this thread when they have a block.
-        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(std.num.min(5 * MS, std.num.max(client.next_deadline(), now) - now)))?
-    }
-}
-
-priv fn report(c: media.client.Client) needs { opus.Native, std.sys.Stdio } {
-    let line = "seat ${c.engine.seat()}, microphone ${c.engine.mic_level()}, pictures ${c.engine.bits() / 1_000} kbit/s"
-    if c.trouble() is .Some(t) { line = "$line, trouble: $t" }
-    for p in c.engine.people() {
-        let way = (c.engine.sound_way(p.seat, .Voice) ?? 0) / 1_000
-        line = "$line | ${p.seat} speaks at ${c.engine.level(p.seat)}, $way ms"
-    }
-    std.sys.Stdio.eprintln(line)
 }

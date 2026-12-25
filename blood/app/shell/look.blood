@@ -30,7 +30,6 @@ pub fn own_looks() -> Vec<kit.Look> { [
     kit.Look { name: "chat-button", is: kit.Style { row: true, h: .Px(36), pad: kit.sides(8, 0), gap: 4, align: .Center, justify: .Center, radius: .Md, ink: .Muted, hover: kit.Paint { bg: .Hover, ink: .Text }, pressed: kit.DOWN, selected: kit.Paint { bg: .Hover, ink: .Text } } }
     kit.Look { name: "place-of", is: kit.Style { w: .Fill, pad: kit.Pad { l: 8, r: 8 }, gap: 8 } }
     kit.Look { name: "side-watch", is: kit.Style { w: .Fill, pad: kit.sides(16, 8), gap: 8 } }
-    kit.Look { name: "side-body", is: kit.Style { w: .Fill, h: .Fill, scroll: true } }
     kit.Look { name: "set-list", is: kit.Style { w: .Fill, h: .Fill, pad: kit.Pad { t: 8, r: 8, b: 16, l: 8 }, gap: 2, scroll: true } }
     kit.Look { name: "set-find", is: kit.Style { w: .Fill, pad: kit.sides(8, 8) } }
     kit.Look { name: "set-caps", is: kit.Style { w: .Fill, pad: kit.Pad { t: 16, r: 8, b: 4, l: 8 }, text: .Caps, ink: .Muted } }

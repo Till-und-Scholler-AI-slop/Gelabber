@@ -43,7 +43,6 @@ pub fn members(l: model.Language, n: i64) -> str { match l { .German => if n == 
 pub fn open_reports(l: model.Language, n: i64) -> str { match l { .German => if n == 1 { "1 offene Meldung" } else { "${lang.number(l, n)} offene Meldungen" }, .English => if n == 1 { "1 open report" } else { "${lang.number(l, n)} open reports" } } }
 pub fn owned_by(l: model.Language, name: str) -> str { match l { .German => "Gehört $name", .English => "Owned by $name" } }
 
-pub const ACCOUNT: lang.Text = lang.Text { de: "Konto", en: "Account" }
 pub const SERVER: lang.Text = lang.Text { de: "Server", en: "Server" }
 pub const ALL_ACCOUNTS: lang.Text = lang.Text { de: "Alle Konten", en: "All accounts" }
 pub const ALL_SERVERS: lang.Text = lang.Text { de: "Alle Server", en: "All servers" }
@@ -189,8 +188,6 @@ pub const REPORT_WHY: lang.Text = lang.Text { de: "Grund", en: "Reason" }
 pub const REPORT_SEEN: lang.Text = lang.Text { de: "Wie es bei der Meldung aussah", en: "How it looked when it was reported" }
 pub const REPORT_GONE: lang.Text = lang.Text { de: "Das gibt es inzwischen nicht mehr.", en: "This no longer exists." }
 pub const SERVER_NAME: lang.Text = lang.Text { de: "Name auf dem Server", en: "Name on the server" }
-pub const ABOUT_ME: lang.Text = lang.Text { de: "Über mich", en: "About me" }
-pub const WHERE: lang.Text = lang.Text { de: "Ort", en: "Place" }
 pub const DISMISS: lang.Text = lang.Text { de: "Ohne Maßnahme schließen", en: "Close without action" }
 pub const ACTED: lang.Text = lang.Text { de: "Als bearbeitet schließen", en: "Close as acted on" }
 pub const CLOSE_TEXT: lang.Text = lang.Text { de: "Wer gemeldet hat, erfährt nur, dass jemand hingesehen hat.", en: "The person who reported only learns that somebody has looked at it." }

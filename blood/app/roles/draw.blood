@@ -3,7 +3,6 @@ namespace app.roles
 
 /// A menu for each role, and one for its icon.
 const MENU: u64 = 7101
-const DROP: u64 = 7102
 const FILTER_FROM: u64 = 8
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {

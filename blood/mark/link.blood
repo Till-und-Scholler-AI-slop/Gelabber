@@ -1,9 +1,6 @@
 /// Addresses in text: where one ends, and which are safe to open.
 namespace mark
 
-/// A longer address is no link.
-priv const ADDRESS_MOST: u64 = 2048
-
 /// The one spelling of a web or mail address, or none if it is something else or leads nowhere.
 pub fn safe_address(raw: str) -> Option<str> {
     if !is_web(raw, 0, raw.len()) && !is_mail(raw, 0, raw.len()) { return .None }

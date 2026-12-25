@@ -4,8 +4,7 @@ namespace app.notify
 @derive(Copy, Eq, Show)
 pub enum InboxTab { Unread, Mentions }
 
-/// Rooms of one question, and the lines that the server sends of each.
-const PEEK_ROOMS: u64 = 20
+/// Lines that the server sends of each room.
 const LINES: u64 = 3
 
 pub struct Inbox {
@@ -81,7 +80,7 @@ fn load(mut s: Inbox, mut c: app.base.Core) {
             for r in listed(c, .None) { if !s.lines.contains(r.id) && !s.asked.contains(r.id) { need.push(r.id) } }
             let i: u64 = 0
             while i < need.len() {
-                let end = std.num.min(i + PEEK_ROOMS, need.len())
+                let end = std.num.min(i + model.PEEK_ROOMS_MOST, need.len())
                 c.ask(.Notify(.Peek { rooms: need.slice(i, end) }))
                 s.asked.append_cloned(need.slice(i, end))
                 i = end

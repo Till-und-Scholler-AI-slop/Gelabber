@@ -168,6 +168,6 @@ pub fn tabs<Msg: std.Storable>(mut b: view.Build<Msg>, label: str, of: Vec<Tab>,
         b.leave()
     }
     b.leave()
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    line(mut b)
     b.leave()
 }

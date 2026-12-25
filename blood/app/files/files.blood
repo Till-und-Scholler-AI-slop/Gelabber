@@ -362,9 +362,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
 
 const COPIED: str = "files.copied"
 
-/// The picture that the viewer shows.
-pub fn shown(s: State) -> Option<model.File> { match s.viewer { .Some(v) => .Some(v.all[v.at].file.clone()), .None => .None } }
-
 /// A message of the open room.
 fn find(c: app.base.Core, id: model.Id<model.Message>) -> Option<model.Message> {
     let .Some(r) = c.room else { return .None }

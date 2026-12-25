@@ -134,7 +134,7 @@ pub fn menu_open<Msg: std.Storable>(mut b: view.Build<Msg>, p: Item, key: u64) {
 /// Parts two groups of a menu.
 pub fn menu_line<Msg: std.Storable>(mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "menu-line", flags: view.QUIET })
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    line(mut b)
     b.leave()
 }
 

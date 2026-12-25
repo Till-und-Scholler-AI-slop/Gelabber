@@ -156,7 +156,7 @@ priv fn choose(mut w: srv.live.World, who: srv.live.Actor, choice: model.Notify.
     let kept = choice.clone()
     if choice.muted_ms is .Some(until) {
         let now = srv.live.now_ms()
-        if until <= now { kept.muted_ms = .None } else if until != model.FOREVER_MS && until > now + model.MUTE_MINUTES_MOST * 60_000 { fail .Bad { field: .Room, why: .Long } }
+        if until <= now { kept.muted_ms = .None } else if until != model.FOR_EVER && until > now + model.MUTE_MINUTES_MOST * 60_000 { fail .Bad { field: .Room, why: .Long } }
     }
     if kept.is_empty() {
         let _ = sql"DELETE FROM notify_choices WHERE user = ${who.user} AND place = $place".exec()?

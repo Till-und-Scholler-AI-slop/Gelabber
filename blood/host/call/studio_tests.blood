@@ -188,7 +188,7 @@ test "a source that was closed before it opened is thrown away, and in the end n
 }
 
 /// How large the capture of the Live was asked to be, and whose sound goes with it.
-fn Studio.sends(s: Studio) -> Option<(u32, u32, str)> needs { media.host.Devices, media.host.World } {
+fn Studio.sends(s: Studio) -> Option<(u32, u32, str)> needs { media.host.World } {
     let .Some(x) = s.live.open else { return .None }
     .Some((x.width, x.height, media.host.World.hears(x.id)))
 }

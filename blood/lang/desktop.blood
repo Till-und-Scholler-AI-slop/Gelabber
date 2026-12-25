@@ -48,7 +48,6 @@ pub const SWITCH: lang.Text = lang.Text { de: "Wechseln", en: "Switch" }
 pub const BROWSER_FAILED: lang.Text = lang.Text { de: "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage.", en: "The browser couldn’t be opened. The address is on the clipboard." }
 pub const MAIL_FAILED: lang.Text = lang.Text { de: "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage.", en: "The mail program couldn’t be opened. The address is on the clipboard." }
 pub fn saved(l: model.Language, name: str) -> str { match l { .German => "„$name“ ist gespeichert.", .English => "“$name” is saved." } }
-pub const SHOW_FOLDER: lang.Text = lang.Text { de: "Ordner öffnen", en: "Open folder" }
 pub const SAVE_FILE: lang.Text = lang.Text { de: "Datei speichern", en: "Save file" }
 pub const NO_CHOOSER: lang.Text = lang.Text { de: "Ein Dateidialog des Systems fehlt hier (xdg-desktop-portal, zenity oder kdialog).", en: "The system has no file dialog here (xdg-desktop-portal, zenity or kdialog)." }
 pub const CHOOSE_FILE: lang.Text = lang.Text { de: "Datei auswählen", en: "Choose a file" }

@@ -7,7 +7,6 @@ const CROWD: u64 = 8
 
 /// Where a person is drawn, so that each place opens a pane of its own.
 const ON_STAGE: u64 = 0xca11_0001
-const IN_BAR: u64 = 0xca11_0002
 const IN_LIST: u64 = 0xca11_0003
 
 fn key_of(p: app.base.Present) -> u64 { view.mix(p.user.n.to_u64(), 1) | 1 }
@@ -109,7 +108,7 @@ fn rows(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b
 }
 
 /// The lock and the places of a voice channel, at the end of its row.
-fn seats(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
+pub fn seats(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     if room.most > 0 { b.words(.Para, "room-seats", "${c.present(room.id).len()}/${room.most}") }
     if gate(c, room) is .Some(.Denied(.Lacks(_))) { kit.icon(mut b, "lock", 16) }
 }
@@ -123,8 +122,6 @@ pub fn row_label(c: app.base.Core, room: model.Room) -> str {
     if gate(c, room) is .Some(.Denied(.Lacks(_))) { out.push(", ${c.t(lang.calls.LOCKED)}") }
     out
 }
-
-pub fn draw_row_end(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) { seats(c, room, mut b) }
 
 /// What the menu of a voice channel offers for its call.
 pub fn menu_rows(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {

@@ -3,10 +3,10 @@ namespace model
 
 /// Counting stops here; a badge then says 99+.
 pub const UNREAD_MOST: i64 = 100
+/// Rooms of one question for unread lines.
+pub const PEEK_ROOMS_MOST: u64 = 20
 /// More places than this are not brought back by one `Restore`.
 pub const RESTORE_MOST: u64 = 500
-/// A mute without an end.
-pub const FOREVER_MS: i64 = 9_000_000_000_000_000
 pub const MUTE_MINUTES_MOST: i64 = 527_040
 
 /// What one room still has for one person. Everything up to `upto` is read.
@@ -34,7 +34,7 @@ pub enum Notify.Place { Server(Id<Server>), Room(Id<Room>) }
 pub struct Notify.Choice {
     place: Notify.Place
     level: Option<Notify.Level> = .None
-    /// Muted until then, `FOREVER_MS` when there is no end.
+    /// Muted until then, `FOR_EVER` when there is no end.
     muted_ms: Option<i64> = .None
     // The rest is for servers only.
     /// @everyone and @here do not count.

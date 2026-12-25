@@ -63,7 +63,7 @@ pub fn draw_list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             kit.menu_row(mut b, kit.Item { icon: "chat", label: c.t(lang.talks.PREVIEW), on: .Some(shows_preview(c)) }, Msg.Preview)
         }
     }
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.talks.TALKS) })
     b.el(.Col, "talks-places") { mut b =>
         place(c, .Friends, "people", c.t(lang.people.FRIENDS), c.social.waiting(), mut b)

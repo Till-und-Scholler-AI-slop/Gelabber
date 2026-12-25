@@ -102,7 +102,6 @@ pub const STATUS_SET: lang.Text = lang.Text { de: "Kanalstatus festlegen", en: "
 pub const STATUS_EDIT: lang.Text = lang.Text { de: "Kanalstatus ändern", en: "Change channel status" }
 pub const STATUS_CLEAR: lang.Text = lang.Text { de: "Kanalstatus entfernen", en: "Remove channel status" }
 pub const LOCKED: lang.Text = lang.Text { de: "gesperrt", en: "locked" }
-pub const MORE: lang.Text = lang.Text { de: "Mehr", en: "More" }
 
 pub const VOLUME: lang.Text = lang.Text { de: "Lautstärke", en: "Volume" }
 pub const VOICE_VOLUME: lang.Text = lang.Text { de: "Lautstärke der Stimme", en: "Volume of the voice" }

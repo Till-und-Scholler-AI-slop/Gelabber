@@ -235,7 +235,7 @@ test "MSG-125 a message with its answer is planned, leaves the field, and the se
 test "MSG-126 the list of planned messages changes, sends and deletes them" {
     let (p, _) = in_plans()
     for text in ["Eins", "Zwei", "Drei"] {
-        p.type_into("Nachricht an #pläne", text.clone())
+        p.type_into("Nachricht an #pläne", text)
         way(mut p, "Senden planen …")
         p.press("Planen")
     }

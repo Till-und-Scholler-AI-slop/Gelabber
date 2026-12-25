@@ -112,7 +112,6 @@ pub fn play_from(l: model.Language, site: str) -> str { match l { .German => "Ab
 pub fn play_at(l: model.Language, site: str) -> str { match l { .German => "Auf $site abspielen", .English => "Play on $site" } }
 pub fn uploading(l: model.Language, name: str) -> str { match l { .German => "$name wird hochgeladen", .English => "Uploading $name" } }
 pub fn edit(l: model.Language, name: str) -> str { match l { .German => "$name bearbeiten", .English => "Edit $name" } }
-pub fn remove(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }
 pub fn cancel(l: model.Language, name: str) -> str { match l { .German => "Hochladen von $name abbrechen", .English => "Cancel the upload of $name" } }
 pub fn part(l: model.Language, percent: i64, size: i64) -> str { match l { .German => "$percent % von ${lang.size(l, size)}", .English => "$percent % of ${lang.size(l, size)}" } }
 

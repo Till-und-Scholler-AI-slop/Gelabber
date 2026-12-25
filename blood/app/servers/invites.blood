@@ -19,7 +19,6 @@ pub enum InviteMsg {
     Pasted { text: str }
     Check
     /// A link that somebody opened or pressed.
-    Follow { code: str }
     Take
 }
 
@@ -34,11 +33,6 @@ fn on_invite(mut s: State, move m: InviteMsg, mut c: app.base.Core) {
         }
         .Pasted { text } => s.into = Coming { typed: move text }
         .Check => check_pasted(mut s, mut c)
-        .Follow { code } => {
-            s.form = .Join
-            s.into = Coming { typed: move code }
-            check_pasted(mut s, mut c)
-        }
         .Take => {
             if s.into.card is .Some(card) && !s.into.busy {
                 s.into.busy = true

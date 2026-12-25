@@ -6,7 +6,7 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
     if c.shut_out() is .Some((server, bar)) {
         if c.shape is .Phone {
             b.el(.Row, "bar") { mut b => back(c, mut b) }
-            line(mut b)
+            kit.line(mut b)
         }
         notices(s, mut b)
         b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_blocked(c, server, bar, mut b) }
@@ -59,7 +59,7 @@ fn top(c: app.base.Core, icon: str, title: str, mut b: view.Build<Msg>) {
         kit.icon(mut b, icon, 20)
         b.words(.Heading, "bar-title", title)
     }
-    line(mut b)
+    kit.line(mut b)
 }
 
 /// A page of the servers' subject under its own title.
@@ -72,7 +72,7 @@ fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Bui
         fold_button(s.core, mut b)
         b.words(.Heading, "bar-title", s.core.t(title))
     }
-    line(mut b)
+    kit.line(mut b)
     notices(s, mut b)
     b.el(.Col, "page-scroll") { mut b => b.part({ move x => Msg.Servers(move x) }) { mut b => body(mut b) } }
 }
@@ -84,7 +84,7 @@ fn shared(s: State, mut b: view.Build<Msg>) {
         fold_button(s.core, mut b)
         b.words(.Heading, "bar-title", s.core.t(lang.messages.SHARE_TO))
     }
-    line(mut b)
+    kit.line(mut b)
     notices(s, mut b)
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_share(s.messages, s.core, mut b) }
 }
@@ -94,7 +94,7 @@ fn nothing(s: State, icon: str, title: lang.Text, text: lang.Text, mut b: view.B
     let c = s.core
     if c.shape is .Phone {
         b.el(.Row, "bar") { mut b => lists_button(c, mut b) }
-        line(mut b)
+        kit.line(mut b)
     }
     notices(s, mut b)
     b.el(.Col, "state") { mut b =>
@@ -111,7 +111,7 @@ fn broken(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     if c.shape is .Phone {
         b.el(.Row, "bar") { mut b => lists_button(c, mut b) }
-        line(mut b)
+        kit.line(mut b)
     }
     notices(s, mut b)
     b.el(.Col, "state") { mut b =>
@@ -143,7 +143,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         if room.kind is .Voice && room.server is .Some(server) && !is_packed(c) && !is_full(c) { kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), tone: .Bare, icon: "whiteboard", words: false }, Msg.Go(.Board(server))) }
         room_tools(s, mut b)
     }
-    line(mut b)
+    kit.line(mut b)
     if room.server.is_some() && room.kind is .Text && !room.topic.is_empty() && c.veil(id) is .None { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_topic(c, room, mut b) } }
     if c.shape is .Phone {
         airing(s, mut b)
@@ -189,7 +189,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
         b.words(.Heading, "bar-title", lang.forums.new_in(c.language, c.room_name(room)))
         if !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.Up) }
     }
-    line(mut b)
+    kit.line(mut b)
     notices(s, mut b)
     if app.forums.barred(c, id) is .Some(r) {
         b.el(.Col, "state") { mut b => kit.message(mut b, "lock", c.t(lang.shell.DENIED), c.why(r)) }
@@ -200,7 +200,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_new(s.forums, c, room, mut b) }
         b.el(.Col, "forum-text") { mut b =>
             b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_text_label(c, room, mut b) }
-            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_text(s.messages, c, room, mut b) }
+            b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.composer(s.messages, c, room, mut b) }
         }
         b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), app.messages.has_nothing(s.messages, id, room.gallery), mut b) }
     }
@@ -249,7 +249,7 @@ fn official(s: State, mut b: view.Build<Msg>) {
         b.words(.Heading, "bar-title", lang.contact.operators_of(c.language, c.contact.instance))
         kit.chip(mut b, c.t(lang.contact.OFFICIAL))
     }
-    line(mut b)
+    kit.line(mut b)
     notices(s, mut b)
     b.part({ move x => Msg.Contact(move x) }) { mut b => app.contact.draw_official(s.contact, c, mut b) }
 }
@@ -265,7 +265,7 @@ fn board(s: State, mut b: view.Build<Msg>) {
         b.part({ move x => Msg.Whiteboard(move x) }) { mut b => app.whiteboard.draw_actions(s.whiteboard, c, mut b) }
         if !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.Up) }
     }
-    line(mut b)
+    kit.line(mut b)
     notices(s, mut b)
     b.part({ move x => Msg.Whiteboard(move x) }) { mut b => app.whiteboard.draw(s.whiteboard, c, mut b) }
 }
@@ -368,7 +368,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
         if is_full(c) && c.side == .Some(.Chat) { chat_tools(s, mut b) }
         if !phone { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.CloseSide) }
     }
-    line(mut b)
+    kit.line(mut b)
     match c.side ?? app.base.Side.Members {
         .Members if c.server.is_none() => b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_members(c, mut b) }
         .Members => b.part({ move x => Msg.Members(move x) }) { mut b => app.members.draw(s.members, c, mut b) }

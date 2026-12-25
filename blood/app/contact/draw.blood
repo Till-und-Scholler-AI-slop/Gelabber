@@ -40,7 +40,7 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
     }
     b.leave()
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
     b.el(.Row, "contact-foot") { mut b =>
         b.words(.Para, "grow", c.t(lang.contact.NO_REPLY))
         reach(c, mut b)

@@ -85,8 +85,6 @@ pub fn what(w: model.Audit.What) -> lang.Text {
         .Approval => lang.Text { de: "Neue Mitglieder brauchen eine Freigabe", en: "New members need approval" }
         .Tags => lang.Text { de: "Tags", en: "Tags" }
         .Quality => lang.Text { de: "Tonqualität", en: "Sound quality" }
-        .Region => lang.Text { de: "Region", en: "Region" }
-        .Expires => lang.Text { de: "Gültig bis", en: "Valid until" }
         .Uses => lang.Text { de: "Verwendungen", en: "Uses" }
         .Owner => lang.Text { de: "Inhaber", en: "Owner" }
         .Channel => lang.Text { de: "Kanal", en: "Channel" }

@@ -36,7 +36,7 @@ linear struct Reel {
 }
 
 /// `file` lies on this disk. `.None`: the system can read neither sound nor pictures in it.
-fn Reel.open(path: str, file: str, speaker: str, rate: u32, volume: u32) -> Option<Reel> needs { media.host.Devices, media.host.Films } {
+fn Reel.open(path: str, file: str, speaker: str, rate: u32, volume: u32) -> Option<Reel> needs { media.host.Films } {
     let sound = try media.host.Films.open(file, .Sound)
     let pictures = try media.host.Films.open(file, .Pictures)
     let of_us: i64 = 0
@@ -66,7 +66,7 @@ fn Reel.end(move r: Reel) needs { media.host.Devices, media.host.Films } {
     for x in [sound, pictures] { if x is .Some(id) { media.host.Films.close(id) } }
 }
 
-fn Reel.place_us(r: Reel, now_ms: i64) -> i64 needs { media.host.Devices, media.host.Films } {
+fn Reel.place_us(r: Reel, now_ms: i64) -> i64 needs { media.host.Devices } {
     if !r.runs { return r.began_us }
     let gone_us = if r.out is .Some(id) {
         let stats = try media.host.Devices.sound_stats(id)
@@ -91,13 +91,13 @@ fn Reel.seek(mut r: Reel, to_us: i64) needs { media.host.Devices, media.host.Fil
     if r.pictures is .Some(id) && (try media.host.Films.seek(id, r.began_us)) is .Err(_) { r.dark = true }
 }
 
-fn Reel.quiet(mut r: Reel) needs { media.host.Devices, media.host.Films } {
+fn Reel.quiet(mut r: Reel) needs { media.host.Devices } {
     if r.out is .Some(id) { media.host.Devices.sound_close(id) }
     r.out = .None
     r.given = 0
 }
 
-fn Reel.drop_next(mut r: Reel) needs { media.host.Devices, media.host.Films } {
+fn Reel.drop_next(mut r: Reel) needs { media.host.Devices } {
     if r.next is .Some(p) { media.host.Devices.frame_drop(p.frame) }
     r.next = .None
 }

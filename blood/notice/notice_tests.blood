@@ -43,7 +43,7 @@ test "in a direct conversation every message counts, on a server only mentions; 
     assert r.badge(unread(5, 0)) == Badge { count: 0, dot: true } && r.announces(true) && !r.announces(false)
     s.put(model.Notify.Choice { place: .Room(room_id(3)), level: .Some(.Nothing) })
     assert s.rule(channel(), 0).badge(unread(5, 5)).is_empty() && !s.rule(channel(), 0).announces(true)
-    s.put(model.Notify.Choice { place: .Room(room_id(9)), muted_ms: .Some(model.FOREVER_MS) })
+    s.put(model.Notify.Choice { place: .Room(room_id(9)), muted_ms: .Some(model.FOR_EVER) })
     assert s.rule(direct(), HOUR).badge(unread(5, 1)) == Badge { count: 1 }
 }
 

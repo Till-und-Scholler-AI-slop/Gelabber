@@ -171,7 +171,7 @@ fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
         }
         if !hidden {
             let begins = c.plain(p.text, .Some(p.server))
-            b.words(.Para, "post-text", if !begins.is_empty() { begins } else if !p.files.is_empty() { lang.forums.files(c.language, p.files.len()) } else { "" })
+            b.words(.Para, "post-text", if !begins.is_empty() { begins } else if !p.files.is_empty() { lang.messages.files(c.language, p.files.len()) } else { "" })
             let tags = c.tags_of(p)
             if !tags.is_empty() { b.el(.Row, "post-tags") { mut b => for t in tags { kit.chip(mut b, tag_words(t)) } } }
         }

@@ -100,10 +100,6 @@ pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, si
     b.leave()
 }
 
-pub fn presence_word<Msg: std.Storable>(b: view.Build<Msg>, p: Presence) -> str {
-    say(b, match p { .Online => lang.kit.ONLINE, .Away => lang.kit.AWAY, .Busy => lang.kit.BUSY, .Offline => lang.kit.OFFLINE, .Hidden => lang.people.INVISIBLE })
-}
-
 pub fn initial(name: str) -> str {
     let s = name.trim()
     if s.is_empty() { return "?" }

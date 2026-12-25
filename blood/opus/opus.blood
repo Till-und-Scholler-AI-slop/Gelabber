@@ -12,13 +12,10 @@ pub const MAX_PACKET: u64 = 1275
 priv const APPLICATION_VOIP: i32 = 2048
 priv const APPLICATION_AUDIO: i32 = 2049
 priv const SET_BITRATE: i32 = 4002
-priv const GET_BITRATE: i32 = 4003
 priv const SET_INBAND_FEC: i32 = 4012
 priv const SET_PACKET_LOSS_PERC: i32 = 4014
 priv const SET_DTX: i32 = 4016
 priv const SET_COMPLEXITY: i32 = 4010
-priv const GET_IN_DTX: i32 = 4049
-priv const RESET_STATE: i32 = 4028
 
 @derive(Copy, Eq, Show)
 pub enum Use {
@@ -99,11 +96,6 @@ pub fn Encoder.close(move e: Encoder) needs { Native } {
 /// Applies from the next frame on.
 pub fn Encoder.set_bitrate(mut e: Encoder, bits_per_second: i32) needs { Native } fails { Error } {
     let _ = checked(Native.encoder_set(e.ptr, SET_BITRATE, bits_per_second))?
-}
-
-/// Expected loss in percent: how much of the bitrate goes into in-band FEC.
-pub fn Encoder.set_loss(mut e: Encoder, percent: i32) needs { Native } fails { Error } {
-    let _ = checked(Native.encoder_set(e.ptr, SET_PACKET_LOSS_PERC, percent))?
 }
 
 /// Encodes one interleaved frame into `out` and returns its length. A packet of 1 or 2 bytes means

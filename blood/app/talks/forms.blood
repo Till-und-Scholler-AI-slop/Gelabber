@@ -95,7 +95,7 @@ fn group(s: State, c: app.base.Core, phone: bool, room: Option<model.Id<model.Ro
     }
     form(s, c, phone, title, if room is .None { c.t(lang.CREATE) } else { c.t(lang.talks.ADD_YES) }, mut b) { mut b =>
         if !s.picked.is_empty() {
-            b.el(.Row, "pick-chips") { mut b => for id in s.picked { kit.chip_off(mut b, c.person(id), lang.talks.unpick(c.language, c.person(id)), Msg.Pick(id)) } }
+            b.el(.Row, "pick-chips") { mut b => for id in s.picked { kit.chip_off(mut b, c.person(id), lang.remove(c.language, c.person(id)), Msg.Pick(id)) } }
         }
         kit.search(mut b, kit.Search { label: c.t(lang.people.SEARCH), value: s.search.clone(), flags: view.AUTOFOCUS, key: 1 }, Msg.Search { text: "" })
         b.enter(view.Node { kind: .List, look: "choose-list", label: c.t(lang.talks.GROUP_WHO), key: 2 })

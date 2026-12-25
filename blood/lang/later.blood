@@ -49,7 +49,6 @@ pub const DATE: lang.Text = lang.Text { de: "Tag", en: "Day" }
 pub const CLOCK: lang.Text = lang.Text { de: "Uhrzeit", en: "Time of day" }
 pub const NO_TIME: lang.Text = lang.Text { de: "Diesen Zeitpunkt gibt es nicht.", en: "There is no such time." }
 
-pub const POLL: lang.Text = lang.Text { de: "Umfrage", en: "Poll" }
 pub const START_POLL: lang.Text = lang.Text { de: "Umfrage starten", en: "Start a poll" }
 pub const START: lang.Text = lang.Text { de: "Starten", en: "Start" }
 pub const QUESTION: lang.Text = lang.Text { de: "Frage", en: "Question" }

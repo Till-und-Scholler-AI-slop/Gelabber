@@ -54,7 +54,7 @@ struct Painter {
 priv fn Painter.add(mut p: Painter, s: str, from: u64, found: Scanned) -> u64 {
     if found.end == from { return from }
     let last = p.out.len()
-    if last > 0 && (p.out[last - 1].colour == found.colour || blank_end(s, from) >= found.end) {
+    if last > 0 && (p.out[last - 1].colour == found.colour || after_space(s, from) >= found.end) {
         p.out[last - 1].at.to = found.end
     } else {
         p.out.push(Tint { at: Span { from, to: found.end }, colour: found.colour })
@@ -62,13 +62,10 @@ priv fn Painter.add(mut p: Painter, s: str, from: u64, found: Scanned) -> u64 {
     found.end
 }
 
-/// The end of the white space at `i`.
-priv fn blank_end(s: str, from: u64) -> u64 { after_space(s, from) }
-
 /// The run that begins at `i`.
 priv fn Painter.scan(mut p: Painter, l: Language, s: str, i: u64) -> Scanned {
     let to = s.len()
-    let blank = blank_end(s, i)
+    let blank = after_space(s, i)
     if blank > i { return Scanned { colour: .Plain, end: blank } }
     let spaced = !l.spaced_comment || i == 0 || std.text.is_whitespace(char_before(s, i))
     if !l.line_comment.is_empty() && spaced && stands(s, i, to, l.line_comment) {

@@ -93,6 +93,6 @@ test "turns names and smileys into emoji, and leaves code, addresses and escapes
 
 test "a reaction is exactly one emoji of the list" {
     let t = table()
-    for s in ["👍", "👍🏽", "❤️", "👩🏻‍🤝‍👨🏿", "🇩🇪", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"] { assert(t.has(s)) }
-    for s in ["", "a", "👍👍", "🙂🏽", "🇦🇦", "👍 ", "👩‍🙂", "❤"] { assert(!t.has(s)) }
+    for s in ["👍", "👍🏽", "❤️", "👩🏻‍🤝‍👨🏿", "🇩🇪", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"] { assert(t.name(s, .English) is .Some(_)) }
+    for s in ["", "a", "👍👍", "🙂🏽", "🇦🇦", "👍 ", "👩‍🙂", "❤"] { assert(t.name(s, .English) is .None) }
 }

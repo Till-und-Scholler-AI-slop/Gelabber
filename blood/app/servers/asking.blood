@@ -243,7 +243,7 @@ fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
                 kit.button(mut b, kit.Button { label: c.t(lang.joining.DECLINE), small: true }, Msg.Ask(.Decline(j.id)))
                 kit.button(mut b, kit.Button { label: c.t(lang.joining.ACCEPT), tone: .Main, small: true }, Msg.Ask(.Accept(j.id)))
                 kit.button(mut b, kit.Button { label: c.t(lang.joining.ASK_BACK), small: true }, Msg.Write(j.person.id))
-                if app.moderation.may(c, j.server, j.person.id, .Ban) { kit.button(mut b, kit.Button { label: "${c.t(lang.moderation.BAN)} …", small: true }, Msg.Moderate(.Act { deed: .Ban, users: [j.person.id] })) }
+                if c.may_moderate(j.server, j.person.id, .Ban) { kit.button(mut b, kit.Button { label: "${c.t(lang.moderation.BAN)} …", small: true }, Msg.Moderate(.Act { deed: .Ban, users: [j.person.id] })) }
             }
         }
     }

@@ -165,12 +165,6 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
     }
 }
 
-/// Whether the first word of a typed command opens the dialog for a poll.
-pub fn ask_poll(mut s: State, move question: str, mut c: app.base.Core) {
-    let .Some(r) = c.room else { return }
-    s.asking = .Some(Asking { room: r, key: c.key(), question: move question })
-}
-
 fn with_when(mut s: State, change: (mut When) -> ()) {
     let .Some(w) = std.mem.replace(mut s.when, .None) else { return }
     change(mut w)

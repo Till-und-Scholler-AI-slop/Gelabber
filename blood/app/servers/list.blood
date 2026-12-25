@@ -218,7 +218,7 @@ pub fn draw_topic(c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Button, look: "topic", flags: if b.is_open(key) { view.EXPANDED } else { 0 }, key: 73, label: c.t(lang.rooms.TOPIC), on: [on] })
     b.words(.Para, "topic-line", mark.plain_text(r.topic, c))
     b.leave()
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
     b.layer(key, view.Node { kind: .Popover, look: "popover", label: c.t(lang.rooms.TOPIC) }) { mut b =>
         b.el(.Col, "topic-all") { mut b =>
             b.words(.Heading, "overview-title", c.t(lang.rooms.TOPIC))
@@ -233,13 +233,13 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let manage = c.can(id, .ManageRooms)
     if c.blocked.lookup(id) is .Some(bar) {
         b.el(.Row, "head") { mut b => b.words(.Heading, "head-title", here.name) }
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        kit.line(mut b)
         // On a phone the list is all there is to see; elsewhere the page beside it says why.
         if c.shape is .Phone { draw_blocked(c, here, bar, mut b) }
         return
     }
     draw_head(c, here, mut b)
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
     b.enter(view.Node { kind: .Col, look: "rooms-frame" })
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
     let pins: Vec<model.Room> = []
@@ -433,7 +433,7 @@ fn draw_room(c: app.base.Core, r: model.Room, of: Spot, manage: bool, mut b: vie
     if muted { kit.icon(mut b, "bell-off", 14) }
     if r.seen_by.is_some() { kit.icon(mut b, "lock", 16) }
     if badge.count > 0 { kit.badge(mut b, badge.count.to_u64(), "") }
-    if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_row_end(c, r, mut b) } }
+    if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.seats(c, r, mut b) } }
     b.leave()
     b.el(.Row, "room-more") { mut b => kit.menu_button(mut b, kit.Button { label: lang.rooms.menu_of(c.language, name), tone: .Bare, icon: "more", words: false, small: true }, key) { mut b => room_menu(c, r, of, manage, mut b) } }
     if voice { b.part({ move x => Msg.Call(move x) }) { mut b => app.calls.draw_below(c, r, faces, mut b) } }

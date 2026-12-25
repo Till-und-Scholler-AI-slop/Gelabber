@@ -334,7 +334,7 @@ priv fn reset(mut w: srv.live.World, r: srv.live.Request, link: str, password: s
 /// Whoever reads the mailbox is the owner, whatever others guessed before.
 priv fn forgive_all(mut w: srv.live.World, email: str) { w.clear_limit("password everywhere", email) }
 
-priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> srv.live.Response needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+priv fn move_address(mut w: srv.live.World, r: srv.live.Request, link: str) -> srv.live.Response needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     knock(mut w, r)?
     let l = follow("move", link)?
     let a = if l.user is .Some(user) { account(user)? ?? fail .Account(.Old) } else { fail .Account(.Old) }

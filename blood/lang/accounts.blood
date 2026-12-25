@@ -137,7 +137,6 @@ pub fn blocked_because(l: model.Language, reason: str) -> str { match l { .Germa
 
 // Several accounts, and signing out
 
-pub const SWITCH: lang.Text = lang.Text { de: "Konten auf diesem Gerät", en: "Accounts on this device" }
 pub const ADD: lang.Text = lang.Text { de: "Konto hinzufügen", en: "Add an account" }
 pub const FULL: lang.Text = lang.Text { de: "Mehr als fünf Konten gehen nicht.", en: "Five accounts are the most." }
 pub const SIGN_OUT_ALL: lang.Text = lang.Text { de: "Alle Konten abmelden", en: "Sign out all accounts" }

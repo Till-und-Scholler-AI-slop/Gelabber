@@ -18,7 +18,7 @@ fn setting_list(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
         back(c, mut b)
         b.words(.Heading, "bar-title", setting_title(c, of))
     }
-    line(mut b)
+    kit.line(mut b)
     b.el(.Col, "set-find") { mut b => kit.search(mut b, kit.Search { label: c.t(lang.settings.FIND), value: s.find.clone() }, Msg.Find { text: "" }) }
     let all = sections(s, of)
     let find = std.text.lower(s.find.trim())
@@ -68,7 +68,7 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
             back(c, mut b)
             b.words(.Heading, "bar-title", c.t(f.it.title))
         }
-        line(mut b)
+        kit.line(mut b)
     }
     notices(s, mut b)
     b.enter(view.Node { kind: .Col, look: if phone { "set-page-phone" } else { "set-page" }, key: view.mix(view.key_of(f.it.key), if app.settings.is_editing(s.settings) { 1 } else { 0 }) })

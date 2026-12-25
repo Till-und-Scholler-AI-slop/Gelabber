@@ -158,7 +158,7 @@ test "what a spoiler holds is in no excerpt" {
             if n.kind is .Spoiler || n.kind is .SpoilerBlock { to = std.num.max(to, n.next) }
             if n.kind is .Text && i < to && src[n.at.from..n.at.to].contains("SECRET") { hidden = true }
         }
-        let all = "${plain_text(src, AsTyped {})} ${mask_spoilers(src)} ${excerpt(src, POST_MOST)}"
+        let all = "${plain_text(src, AsTyped {})} ${mask_spoilers(src)} ${excerpt(src, REPLY_MOST)}"
         !hidden || !all.contains("SECRET")
     }
 }

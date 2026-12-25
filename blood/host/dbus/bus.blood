@@ -53,9 +53,6 @@ pub fn Bus.close(move b: Bus) needs { std.sys.Net } {
     std.sys.Net.close_quiet(move fd)
 }
 
-/// The descriptor that becomes readable when something comes.
-pub fn Bus.raw(b: Bus) -> i32 { b.fd.borrow().raw_fd() }
-
 /// Sends it and answers the number it got.
 pub fn Bus.send(mut b: Bus, move m: Message) -> u32 needs { std.sys.Net, std.sys.Poll } {
     b.serial += 1

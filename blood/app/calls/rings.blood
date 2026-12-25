@@ -161,7 +161,7 @@ pub fn draw_talk(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
         callees(c, room.id, mut b)
         b.leave()
         if phone { sheet(c, mut b) }
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        kit.line(mut b)
         return
     }
     let failed = s.over is .Some(o) && o.room == room.id
@@ -175,5 +175,5 @@ pub fn draw_talk(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
     if no.is_none() { kit.button(mut b, kit.Button { label: c.t(if people.is_empty() { lang.calls.CALL_AGAIN } else { lang.calls.JOIN }), icon: "call", tone: .Main, small: true }, Msg.Join(room.id)) }
     if failed { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutOver) }
     b.leave()
-    b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+    kit.line(mut b)
 }

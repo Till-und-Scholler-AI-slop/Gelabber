@@ -29,11 +29,11 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Drawin
     match cmd {
         .Open { server, after } => {
             let _ = seat(w, who, server)?
-            w.open_board(server)
+            w.watch(.Some(server))
             page(server, after)?
         }
         .Close { server } => {
-            w.close_board()
+            w.watch(.None)
             point(mut w, who, server, .None)
             .Yes(.Done)
         }

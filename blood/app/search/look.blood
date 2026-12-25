@@ -10,7 +10,6 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "find-offer", is: OFFER }
     kit.Look { name: "find-offer-on", is: kit.Style { bg: .Selected, ..OFFER } }
     kit.Look { name: "find-days", is: kit.Style { w: .Fill, gap: 12 } }
-    kit.Look { name: "find-empty", is: kit.Style { w: .Fill, pad: kit.sides(8, 8), gap: 4 } }
     kit.Look { name: "find-how", is: kit.Style { w: .Fill, pad: kit.sides(8, 0), text: .Small, ink: .Muted } }
 ] }
 

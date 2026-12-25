@@ -61,20 +61,6 @@ pub fn Opens.place(o: Opens, key: u64) -> Option<u64> {
 
 pub fn Opens.any(o: Opens) -> bool { !o.stack.is_empty() }
 
-/// Closes the topmost layer, for a key or a button of the host that goes one step back.
-pub fn Opens.pop(mut o: Opens) -> bool {
-    if o.stack.is_empty() { return false }
-    o.stack.truncate(o.stack.len() - 1)
-    o.changed = true
-    true
-}
-
-pub fn Opens.clear(mut o: Opens) {
-    if o.stack.is_empty() { return }
-    o.stack.clear()
-    o.changed = true
-}
-
 /// Carries out an act that is not for the subject.
 pub fn Opens.act<Msg>(mut o: Opens, a: Act<Msg>, text: str) {
     match a {

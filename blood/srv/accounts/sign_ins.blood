@@ -107,7 +107,7 @@ pub fn beat(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fai
 }
 
 /// An open connection is use. Everything unused for too long goes.
-priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+priv fn tick_sign_ins(mut w: srv.live.World, now: i64) needs { sql.Db } fails { sql.Error } {
     for id in w.connected() {
         let .Some(s) = sql"SELECT id, user, made_ms, seen_ms, ended, held_ms FROM sign_ins WHERE id = $id".query_opt<SignedIn>()? else { continue }
         if now - s.seen_ms > SEEN_EVERY_MS { note_use(id, s.user, now)? }

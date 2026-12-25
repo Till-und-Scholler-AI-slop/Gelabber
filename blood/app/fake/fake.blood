@@ -745,7 +745,7 @@ fn Fake.act(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal 
         .Member(x) => f.member(me, x)?
         .Safety(x) => f.safety(me, x)?
         .Report(x) => f.report(me, x)?
-        .Notify(x) => f.notify(me, x)?
+        .Notify(x) => f.notify(me, x)
         .Search(.Find(q)) => .Search(f.find(q)?)
         .Message(.Forward { key, id, room }) => {
             let .Some(m) = f.message(id) else { fail .Missing }

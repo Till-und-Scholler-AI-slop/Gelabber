@@ -116,7 +116,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
         else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }
         }
         b.leave()
-        b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET })
+        kit.line(mut b)
         b.el(.Row, "me") { mut b =>
             b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_me(s.core, mut b) }
             b.part({ move x => Msg.Accounts(move x) }) { mut b => app.accounts.draw_menu_button(s.accounts, s.core, mut b) }
@@ -165,8 +165,6 @@ fn server_face(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(id) = c.place.server() else { return }
     if c.server_at(id) is .Some(x) { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.small_tile(c, x, mut b) } }
 }
-
-fn line(mut b: view.Build<Msg>) { b.leaf(view.Node { kind: .Col, look: "line-across", flags: view.QUIET }) }
 
 /// While files are over the window.
 fn drop_hint(c: app.base.Core, mut b: view.Build<Msg>) {

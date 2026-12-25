@@ -29,6 +29,9 @@ pub const NOT_COPIED: Text = Text { de: "Kopieren hat nicht geklappt.", en: "Cop
 pub const LOADING: Text = Text { de: "Wird geladen …", en: "Loading…" }
 pub const TRY_AGAIN: Text = Text { de: "Erneut versuchen", en: "Try again" }
 
+/// The button that takes somebody or something out of what was chosen.
+pub fn remove(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }
+
 /// For a person whose name we do not have.
 pub const SOMEBODY: Text = Text { de: "Unbekannt", en: "Unknown" }
 pub const RECONNECTING: Text = Text { de: "Keine Verbindung. Gelabber versucht es weiter.", en: "No connection. Gelabber keeps trying." }
