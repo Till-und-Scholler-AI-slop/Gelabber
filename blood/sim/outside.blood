@@ -13,7 +13,7 @@ layer Crew(): jobs.Jobs needs { std.sys.Fs } {
         let next: Option<(u64, jobs.Job)> = queue.with { mut q => q.try_remove(0) }
         let .Some((ticket, job)) = next else { return .None }
         // Real password hashes would take most of the time of a town.
-        provide { Neighbours, std.sys.Random.Fixed } { .Some((ticket, jobs.run(job, 64))) }
+        provide { jobs.Memory.Plenty, Neighbours, std.sys.Random.Fixed } { .Some((ticket, jobs.run(job, 64))) }
     }
 }
 
