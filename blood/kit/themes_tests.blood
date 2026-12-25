@@ -39,3 +39,50 @@ test "APP-168 a run on an accent that had to move for its text is mended from wh
     grey.runs = [model.Theme.Run { of: .Accent, to: 0x303030, angle: 90 }]
     assert !issues(grey).is_empty() && issues(mended(grey)).is_empty()
 }
+
+test "ACC-144 every colour of a name can be read on every surface of every theme" {
+    for t in presets() {
+        let d = dress(t, .None, 100)
+        let all: Vec<Theme> = [Theme { dark: d.main.dark, colors: d.main.colors.clone() }]
+        if d.side is .Some(x) { all.push(Theme { dark: x.dark, colors: x.colors.clone() }) }
+        for x in all {
+            for on in [Color.Bg, .Panel, .Rail, .Field, .Raised, .Hover, .Selected] {
+                for n in 0..model.INKS.to_u64() { assert contrast(x.get(ROLES[n]), x.get(on)) >= 4.5 }
+            }
+        }
+    }
+}
+
+test "ACC-143 a card takes on at most a fifth of any colour, its text can be read, and themes with high contrast stay as they are" {
+    let some: u64 = 0
+    for t in presets() {
+        let colors = dress(t, .None, 100).main.colors.clone()
+        let raised = colors[place(.Raised)]
+        for accent in [0xC2453Du32, 0xC9762B, 0xC2A02E, 0x4C8F4F, 0x2F8F8B, 0x3F72C4, 0x7E57C2, 0xBF4F8F, 0xffffff, 0x000000, 0xffff00, 0x00ff00] {
+            for name in [Color.Text, .Role1, .Role5, .Role8] {
+                let .Some(ground) = soaked(colors, accent, name) else { continue }
+                assert !is_strong(t)
+                some += 1
+                for c in [Color.Text, .Muted, .AccentText, name] { assert contrast(colors[place(c)], ground) >= 4.5 }
+                for shift in [0u32, 8, 16] {
+                    let (from, to, now) = (channel(raised, shift), channel(accent, shift), channel(ground, shift))
+                    let (way, all) = (if now > from { now - from } else { from - now }, if to > from { to - from } else { from - to })
+                    assert way <= all * 0.2 + 0.5
+                }
+            }
+        }
+    }
+    assert some > 100
+}
+
+test "ACC-141 an effect is over in time and ends where it rests, in the window as in the browser" {
+    for a in [Art.Stars, .Confetti] {
+        for x in a.bits() {
+            let (first, last) = (x.at(a, 0), x.at(a, ART_MS))
+            assert first.clear == 0.0 && last.clear == 1.0 && last.up == 0.0 && std.f32.abs(last.scale - 1.0) < 0.001
+            // The lower left corner belongs to the picture.
+            assert x.x >= 32 || x.y <= 30
+        }
+    }
+    assert sweep(ART_MS) == sweep(ART_MS * 2)
+}

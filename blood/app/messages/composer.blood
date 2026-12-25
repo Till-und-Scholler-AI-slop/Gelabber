@@ -10,6 +10,11 @@ pub fn draw_text(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
 /// Whether a new post goes as soon as its files are there.
 pub fn is_waiting(s: State, room: model.Id<model.Room>) -> bool { s.drafts.get_view(room) is .Some(d) && d.waits }
 
+/// Whether a new post has no file yet, and, unless it needs one, no text either.
+pub fn has_nothing(s: State, room: model.Id<model.Room>, needs_file: bool) -> bool {
+    app.files.pile(s.files, room).is_empty() && (needs_file || !(s.drafts.get_view(room) is .Some(d) && !d.text.is_empty()))
+}
+
 fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
     let forum = room.kind is .Forum
     let failed: u64 = 0
@@ -43,8 +48,8 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
         if none && d.is_empty() && !forum { field.push(b.on(.Key, Msg.EditLast)) }
-        // Beside a call the field is narrow, and the channel's name stands right there.
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if forum || d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        // Beside a call and on a phone the field is narrow, and the name stands right there.
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice || phone { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if forum || d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
         if !phone { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats) }
         emoji_button(s, c, .Draft, mut b)
         more_button(s, c, room, d, mut b)
@@ -54,7 +59,9 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     }
     b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     count(c, d.text, mut b)
-    if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && takes_files { kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
+    if kit.count(d.text.source()) > model.MESSAGE_TEXT_MOST && takes_files {
+        b.el(.Row, "composer-under") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.messages.AS_FILE), icon: "file", small: true }, Msg.AsFile) }
+    }
     if !forum && command_note(s, c, d) is .Some(note) { b.words(.Status, "field-error", note) }
     if d.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
     b.leave()
@@ -74,7 +81,7 @@ fn to_plan(s: State, c: app.base.Core, room: model.Room, d: Draft) -> Option<app
     let pile = app.files.pile(s.files, room.id)
     if !ready(s, room.id) || app.files.busy(pile) { return .None }
     let .Say(words) = plan(converted(c, server_of(c, room.id), d.text.source()), !pile.is_empty(), ways(c)) else { return .None }
-    let .Ok(text) = try model.Message.clean(words, pile.len()) else { return .None }
+    let .Ok(text) = try model.Message.clean(called(c, room.id, words), pile.len()) else { return .None }
     let files: Vec<model.Id<model.File>> = []
     for f in pile { if f.made is .Some(x) { files.push(x.id) } }
     .Some(app.later.Plan { room: room.id, text: move text, files: move files, answers: d.answers.clone() })
@@ -108,7 +115,7 @@ fn extras(c: app.base.Core, w: app.text.Written, name: str, crowd: bool) -> Vec<
 /// Every format with its icon, its name and its key.
 const FORMATS: [(mark.Format, str, lang.Text, str); 7] = [
     (.Bold, "bold", lang.messages.BOLD, "b"), (.Italic, "italic", lang.messages.ITALIC, "i"), (.Underline, "underline", lang.messages.UNDERLINE, "u")
-    (.Strike, "strike", lang.messages.STRIKE, ""), (.Spoiler, "eye-off", lang.messages.SPOILER, ""), (.Code, "code", lang.messages.CODE, ""), (.Quote, "quote", lang.messages.QUOTE, "")
+    (.Strike, "strike", lang.messages.STRIKE, ""), (.Spoiler, "eye-off", lang.messages.SPOILER_FORMAT, ""), (.Code, "code", lang.messages.CODE, ""), (.Quote, "quote", lang.messages.QUOTE, "")
 ]
 
 fn format_bar(c: app.base.Core, at: Where, w: app.text.Written, mut b: view.Build<Msg>) {

@@ -1,0 +1,71 @@
+/// Sound faster or slower at the same pitch: pieces of 40 ms are taken from places that lie closer together or further
+/// apart, each from where it fits the end of the one before best (WSOLA).
+namespace host.player
+
+/// Frames of one piece, of the part where two pieces overlap, and of the search for the best place.
+const PIECE: u64 = 1920
+const OVERLAP: u64 = 480
+const SEARCH: u64 = 720
+
+/// Left and right in turn, at 48 kHz.
+pub struct Pace {
+    waits: Vec<f32> = []
+    /// The end of the last piece, which the next one fades into.
+    tail: Vec<f32> = []
+    /// The first frame in `waits` that counts, in hundredths: speeds do not divide evenly.
+    at: u64 = 0
+}
+
+/// Takes `pcm` and hands out what is ready at `percent` of its speed. With `last` nothing stays behind.
+pub fn Pace.through(mut p: Pace, pcm: [f32], percent: u32, last: bool, mut out: Vec<f32>) {
+    for x in pcm { p.waits.push(x) }
+    while p.at / 100 + SEARCH + PIECE <= p.waits.len() / 2 {
+        let from = p.at / 100 + if p.tail.is_empty() { 0 } else { p.fits(p.at / 100) }
+        if !p.tail.is_empty() {
+            for i in 0..OVERLAP {
+                let w = (i.to_f32() + 0.5) / OVERLAP.to_f32()
+                for c in 0u64..2 { out.push(p.tail[2 * i + c] * (1.0 - w) + p.waits[2 * (from + i) + c] * w) }
+            }
+        }
+        for i in 2 * (from + if p.tail.is_empty() { 0 } else { OVERLAP })..2 * (from + PIECE - OVERLAP) { out.push(p.waits[i]) }
+        p.tail = p.waits.slice(2 * (from + PIECE - OVERLAP), 2 * (from + PIECE))
+        p.at += (PIECE - OVERLAP) * percent.to_u64()
+    }
+    let gone = std.num.min(p.at / 100, p.waits.len() / 2)
+    if gone >= RATE / 4 || last {
+        p.waits = p.waits.slice(2 * gone, p.waits.len())
+        p.at -= gone * 100
+    }
+    if !last { return }
+    for x in p.tail { out.push(x) }
+    for i in 2 * std.num.min(OVERLAP, p.waits.len() / 2)..p.waits.len() { out.push(p.waits[i]) }
+    p = Pace {}
+}
+
+/// How far behind `from` the sound goes on most like the end of the last piece.
+fn Pace.fits(p: Pace, from: u64) -> u64 {
+    let (best, likeness): (u64, f32) = (0, -1000.0)
+    let step: u64 = 8
+    let (least, most): (u64, u64) = (0, SEARCH)
+    while step > 0 {
+        let at = least
+        while at < most {
+            let (same, loud): (f32, f32) = (0.0, 0.000001)
+            for k in 0..OVERLAP / 4 {
+                let x = p.waits[2 * (from + at + 4 * k)] + p.waits[2 * (from + at + 4 * k) + 1]
+                same += x * (p.tail[8 * k] + p.tail[8 * k + 1])
+                loud += x * x
+            }
+            let l = same / std.f32.sqrt(loud)
+            if l > likeness {
+                likeness = l
+                best = at
+            }
+            at += step
+        }
+        least = if best > step { best - step } else { 0 }
+        most = std.num.min(SEARCH, best + step)
+        step = if step == 8 { 1 } else { 0 }
+    }
+    best
+}

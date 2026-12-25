@@ -1,0 +1,165 @@
+/// How people look: the frame and the name that others see everywhere, and what is on their card.
+namespace app.play
+
+/// Whether something of this look is in there.
+fn wears(n: view.Node, look: str) -> bool { part_of(n, look).is_some() }
+
+/// The first colour of a drawing in there.
+fn drawn_in(n: view.Node, look: str) -> Option<u32> { if part_of(n, look) is .Some(x) { x.tint().0 } else { .None } }
+
+/// Rafi reads the channel of a server where Mira wears `w` and has this card.
+fn beside_mira(w: model.Wear, card: model.Profile, change: (mut Sample) -> ()) -> (Play, Sample) {
+    let s = sample()
+    s.befriend()
+    s.introduce()
+    let mira = s.mira
+    s.fake.write_card(mira, w, card)
+    change(mut s)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${s.sofa.n}/c/${s.general.n}", ..begin_wide() })
+    (move p, move s)
+}
+
+fn at_id(p: Play, id: u32) -> view.Node {
+    let .Some(n) = p.app.screen.root.at(id) else { return view.Node { kind: .Col } }
+    n.to_owned()
+}
+
+fn hers(p: Play) -> view.Node { at_id(p, row_of(node_in(p, .Feed, "Mitglieder"), "Mira Lang")) }
+
+fn her_card(mut p: Play) -> view.Node {
+    let row = hers(p).id
+    p.at(row, .Press, "")
+    node_in(p, .Popover, "Mira Lang")
+}
+
+test "ACC-140 a frame is chosen, shows on the preview at once, is stored, and stands around the picture everywhere" {
+    let (p, s) = friendly("/settings/profile", 1280)
+    let before = node_in(p, .Group, "Rahmen um dein Bild")
+    for look in ["art-ring", "art-glow", "art-rainbow", "art-spark"] { assert wears(before, look) }
+    for (name, look, ring) in [("Ring", "art-ring", model.Ring.Plain), ("Leuchten", "art-glow", .Glow), ("Regenbogen", "art-rainbow", .Rainbow), ("Sterne", "art-spark", .Stars), ("Keiner", "", .None)] {
+        p.press("Rahmen um dein Bild: $name")
+        let card = part_of(p.app.screen.root, "profile-card") ?? view.Node { kind: .Col }
+        assert look.is_empty() && !wears(card, "framed") || wears(card, look)
+        // Nobody else sees it before it is stored.
+        assert !(p.fake.user(s.rafi).wear is .Some(w) && w.ring == ring && ring != .None)
+        if p.has("Speichern") { p.press("Speichern") }
+        assert (p.fake.user(s.rafi).wear ?? model.Wear {}).ring == ring
+        let me = part_of(p.app.screen.root, "me-who")
+        assert me is .None || wears(me ?? before, "framed") == (ring != .None)
+    }
+}
+
+test "ACC-140 the frame of somebody shows in messages, lists and on the card, and small pictures have a plain ring" {
+    let accent: u32 = 0x4488cc
+    for (ring, look) in [(model.Ring.Plain, "art-ring"), (.Glow, "art-glow"), (.Rainbow, "art-rainbow"), (.Stars, "art-spark")] {
+        let (p, s) = beside_mira(model.Wear { ring, accent: .Some(accent) }, model.Profile {}, { mut s => { let (mira, lounge) = (s.mira, s.lounge); s.fake.sit(mira, lounge, model.Call.State {}) } })
+        let row = at_id(p, article(p.app.screen.root, "Wer kommt am Samstag"))
+        assert wears(row, look) && wears(hers(p), look) && wears(her_card(mut p), look)
+        let seat = part_of(p.app.screen.root, "sitter") ?? view.Node { kind: .Col }
+        assert wears(seat, "art-ring")
+        // The accent colour is that of a ring and of a glow only.
+        if ring is .Plain | .Glow { assert drawn_in(hers(p), look) == .Some(p.app.s.core.shown(accent)) }
+        assert s.mira != s.rafi
+    }
+}
+
+test "ACC-140 a frame takes no room, so rows stand as they did" {
+    let (plain, _) = beside_mira(model.Wear {}, model.Profile {}, { _ => })
+    let (framed, _) = beside_mira(model.Wear { ring: .Rainbow }, model.Profile {}, { _ => })
+    let (a, b) = (part_of(hers(plain), "seat") ?? view.Node { kind: .Col }, part_of(hers(framed), "seat") ?? view.Node { kind: .Col })
+    assert a.w == 32 && a.w == b.w && a.h == b.h
+}
+
+test "ACC-141 the chosen effect lies over the top of the card and tells nothing to a screen reader" {
+    for (effect, look) in [(model.Effect.Shimmer, "art-shimmer"), (.Stars, "art-stars"), (.Confetti, "art-confetti")] {
+        let (p, _) = beside_mira(model.Wear {}, model.Profile { effect }, { _ => })
+        assert !wears(p.app.screen.root, look)
+        let card = her_card(mut p)
+        let crown = part_of(card, "card-crown") ?? view.Node { kind: .Col }
+        let art = part_of(crown, look) ?? view.Node { kind: .Col }
+        assert art.has(view.QUIET) && art.kids.all({ k => k.has(view.QUIET) }) && !wears(crown, "card-name")
+        // It has something to play over also where nobody chose a banner or a colour.
+        assert wears(crown, "card-ground")
+    }
+    let (p, _) = beside_mira(model.Wear {}, model.Profile {}, { _ => })
+    assert !wears(her_card(mut p), "card-crown")
+}
+
+test "ACC-141 whoever sees only the small card sees no effect, no frame of the card and no tint" {
+    let (p, _) = beside_mira(model.Wear { ring: .Plain, accent: .Some(0xC2453D) }, model.Profile { effect: .Confetti, edge: .Double, tint: true }, { mut s => s.fake.shy.push(s.mira) })
+    let card = her_card(mut p)
+    assert !wears(card, "art-confetti") && !wears(card, "art-double") && (part_of(card, "card-sheet") ?? card).tint().0 is .None
+    assert wears(card, "art-ring")
+}
+
+test "ACC-141 ACC-142 ACC-143 ACC-147 the preview shows effect, frame and tint while somebody chooses, and one save keeps them" {
+    let (p, s) = friendly("/settings/profile", 1280)
+    for (press, look) in [("Effekt der Karte: Konfetti", "art-confetti"), ("Effekt der Karte: Schimmer", "art-shimmer"), ("Effekt der Karte: Sterne", "art-stars"), ("Rahmen der Karte: Linie", "art-line"), ("Rahmen der Karte: Doppelt", "art-double"), ("Rahmen der Karte: Verlauf", "art-gradient")] {
+        p.press(press)
+        assert wears(part_of(p.app.screen.root, "profile-card") ?? view.Node { kind: .Col }, look)
+    }
+    p.press("Karte in der Akzentfarbe tönen")
+    assert (part_of(p.app.screen.root, "profile-card") ?? view.Node { kind: .Col }).tint().0 is .None
+    p.press("Akzentfarbe: Blau")
+    assert (part_of(p.app.screen.root, "profile-card") ?? view.Node { kind: .Col }).tint().0 is .Some(_)
+    assert !p.fake.asked.any({ x => x is .Profile(.Save { .. }) })
+    p.press("Speichern")
+    let kept = p.fake.cards.get_cloned(s.rafi) ?? model.Profile {}
+    assert kept.effect == .Stars && kept.edge == .Gradient && kept.tint
+}
+
+test "ACC-142 the frame lies around the whole card, in the accent colour" {
+    for (edge, look) in [(model.Edge.Line, "art-line"), (.Double, "art-double"), (.Gradient, "art-gradient")] {
+        let (p, _) = beside_mira(model.Wear { accent: .Some(0x4488cc) }, model.Profile { edge }, { _ => })
+        let card = her_card(mut p)
+        let sheet = part_of(card, "card-sheet") ?? view.Node { kind: .Col }
+        assert sheet.kids.any({ k => k.look == look }) && drawn_in(sheet, look) == .Some(p.app.s.core.shown(0x4488cc))
+    }
+}
+
+test "ACC-143 the card takes on some of the accent colour, and the hole around the mark of presence with it" {
+    let (p, _) = beside_mira(model.Wear { accent: .Some(0x3F72C4) }, model.Profile { tint: true }, { _ => })
+    let card = her_card(mut p)
+    let .Some(ground) = (part_of(card, "card-sheet") ?? card).tint().0 else { assert false; return }
+    let colors = p.app.s.core.dress.colors.clone()
+    assert ground != colors[kit.place(.Raised)] && drawn_in(card, "on-raised-end") == .Some(ground)
+    // Without an accent colour there is nothing to take on.
+    let (q, _) = beside_mira(model.Wear {}, model.Profile { tint: true }, { _ => })
+    assert (part_of(her_card(mut q), "card-sheet") ?? card).tint().0 is .None
+}
+
+test "ACC-144 font and colour of a name show on the preview, are stored, and stand in messages, lists and on the card" {
+    let (p, s) = friendly("/settings/profile", 1280)
+    p.press("Schrift deines Namens: Kursiv")
+    p.press("Farbe deines Namens: Violett")
+    assert wears(part_of(p.app.screen.root, "profile-card") ?? view.Node { kind: .Col }, "name-italic-5")
+    p.press("Speichern")
+    let kept = p.fake.user(s.rafi).wear ?? model.Wear {}
+    assert kept.font == .Italic && kept.ink == 5
+
+    for (font, name) in [(model.Font.Italic, "italic"), (.Bold, "bold"), (.Light, "light")] {
+        let (q, _) = beside_mira(model.Wear { font, ink: 3 }, model.Profile {}, { mut s => { let (mira, lounge) = (s.mira, s.lounge); s.fake.sit(mira, lounge, model.Call.State {}) } })
+        let row = at_id(q, article(q.app.screen.root, "Wer kommt am Samstag"))
+        // Where the colour of a role would stand, the own one takes its place.
+        for n in [row, hers(q)] { assert wears(n, "tint-3") && wears(n, "name-$name") }
+        assert wears(her_card(mut q), "name-$name-3") && wears(part_of(q.app.screen.root, "sitter") ?? view.Node { kind: .Col }, "name-$name-3")
+    }
+}
+
+test "ACC-144 on a server the colour of the highest role comes before the own one, the font stays" {
+    let (p, _) = beside_mira(model.Wear { font: .Bold, ink: 3 }, model.Profile {}, { mut s => { let mira = s.mira; let _ = s.role("Leitung", [.Colour { first: 7, second: 0 }], [mira]) } })
+    assert p.app.s.core.hand(p.fake.person("mira")) == kit.Hand { font: .Bold, colour: 7 }
+    assert wears(hers(p), "tint-7") && wears(hers(p), "name-bold") && !wears(hers(p), "tint-3")
+    let card = her_card(mut p)
+    assert wears(card, "name-bold-7")
+    p.press_away()
+    p.tell(.Went { path: "/d/friends" })
+    assert p.app.s.core.hand(p.fake.person("mira")) == kit.Hand { font: .Bold, colour: 3 }
+}
+
+test "a name like any other text is drawn as it always was" {
+    let (p, _) = beside_mira(model.Wear {}, model.Profile {}, { _ => })
+    let row = hers(p)
+    let tint = part_of(row, "tint") ?? view.Node { kind: .Col }
+    assert tint.kids.len() == 1 && tint.kids[0].kind is .Run && !wears(row, "framed")
+}

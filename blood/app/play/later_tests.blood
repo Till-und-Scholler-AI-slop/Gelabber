@@ -78,6 +78,21 @@ test "MSG-114 MSG-115 a vote counts at once, can be changed and taken back, and 
     p.press_disabled("See, 2 Stimmen, 67 %, Gewonnen")
 }
 
+test "MSG-118 a poll with several best answers ends in a tie, and its message is not offered to be forwarded" {
+    let (p, s) = in_plans()
+    write_poll(mut p, "Wohin?", ["See", "Berge"])
+    p.press("Starten")
+    assert p.fake.done.contains(app.base.Fx.Newest)
+    let id = p.fake.messages[p.fake.messages.len() - 1].id
+    let _ = try p.fake.vote(s.mira, id, [0])
+    let _ = try p.fake.vote(s.till, id, [1])
+    let _ = try p.fake.end_poll(id)
+    p.settle()
+    assert p.has("See, 1 Stimme, 50 %, Unentschieden") && p.says("Unentschieden: See, Berge.") && !p.says("Gewonnen")
+    p.context("Wohin?")
+    assert p.has("Antworten") && !p.has("Weiterleiten")
+}
+
 test "MSG-114 a vote that the server refuses is taken back and says why" {
     let (p, _) = in_plans()
     write_poll(mut p, "Wohin?", ["See", "Berge"])
@@ -250,4 +265,36 @@ test "MSG-127 a planned message that did not go out stays in the list and says w
         assert p.says(text)
     }
     assert p.has("Jetzt senden") && p.has("Bearbeiten")
+}
+
+test "MSG-122 MSG-136 a saved message in a post that was never opened here tells its place and leads there, or says that it is gone" {
+    for there in [true, false] {
+        let s = sample()
+        let h = s.open_forums()
+        let id = s.fake.write(s.mira, h.tent, "Ich habe eins.")
+        s.fake.later.saved.push(model.Saved { message: id, room: h.tent, saved_ms: NOW })
+        let p = Play.start(move s.fake, begin_wide())
+        assert p.app.s.core.post(h.tent) is .None
+        if there {
+            p.press("Für später")
+            assert p.says("Hat jemand ein Zelt übrig?") && p.says("Ich habe eins.")
+            p.press("Anzeigen")
+            assert p.app.s.core.room == .Some(h.tent) && p.has("Nachricht an Hat jemand ein Zelt übrig?")
+        } else {
+            let nowhere = model.Id<model.Room> { n: 4242 }
+            p.app.s.core.open_message(nowhere, id)
+            p.settle()
+            assert p.says("Diese Nachricht gibt es nicht mehr, oder du darfst sie nicht lesen.") && p.app.s.core.room != .Some(nowhere)
+        }
+    }
+}
+
+test "MSG-122 a saved message of a webhook stands under the name that it was sent with" {
+    let s = sample()
+    s.programs()
+    let p = Play.start(move s.fake, begin_wide())
+    take_row(mut p, "Fertig um 14 Uhr", "Für später speichern")
+    p.press("Für später")
+    let pane = p.app.screen.root.at(p.app.screen.root.find(.Aside, "Für später"))
+    assert pane is .Some(n) && n.words().contains("Kran 3")
 }

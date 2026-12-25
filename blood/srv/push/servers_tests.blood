@@ -58,7 +58,7 @@ test "SRV-054 a push from a post names its forum in place of a title that waits 
         assert got.len() == 1 && says(got[0])? is .Show { title, .. } && !title.contains("butler") && title.contains("#books")
         srv.live.confirm(rafi.user, model.Confirmed { server, room: .Some(forum), warning: .Spoiler })?
         let (_, open) = post(mut s, till, "Really?", calls)?
-        assert open.len() == 1 && says(open[0])? is .Show { title, .. } && title.contains("#The butler did it")
+        assert open.len() == 1 && says(open[0])? is .Show { title, .. } && title.contains("The butler did it · #books")
         s.text = silent
         let (_, bare) = post(mut s, till, "Really?", calls)?
         assert bare.len() == 1 && says(bare[0])? is .Show { title, .. } && title.contains("#books")

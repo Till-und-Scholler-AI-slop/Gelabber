@@ -163,6 +163,7 @@ pub enum Msg {
     KeepUnread(model.Id<model.Message>)
     /// To the operator, or with `flag` to the moderators.
     Report { id: model.Id<model.Message>, flag: bool }
+    Ban { server: model.Id<model.Server>, user: model.Id<model.User> }
     Edit(model.Id<model.Message>)
     EditText { id: model.Id<model.Message>, text: str }
     EditFile(model.Id<model.Message>, model.Id<model.File>)

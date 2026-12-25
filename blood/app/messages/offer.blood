@@ -85,9 +85,8 @@ fn offer(s: State, c: app.base.Core) -> Option<Offer> {
         if !starts_with_letter(find) { return .None }
         let first: Vec<Offered> = []
         let later: Vec<Offered> = []
-        for x in c.rooms {
-            if x.server != r.server || x.server.is_none() || x.kind is .Post { continue }
-            let name = std.text.lower(x.name)
+        for x in linkable(c, r) {
+            let name = std.text.lower(c.room_name(x))
             if name.starts_with(find) { first.push(.Room(x.id)) } else if name.contains(find) { later.push(.Room(x.id)) }
         }
         let rows = cut(move first, later)
@@ -150,7 +149,33 @@ fn callable(c: app.base.Core, room: model.Room, find: str) -> Vec<Offered> {
     cut(move first, later)
 }
 
-/// Every name by which this person may look for somebody.
+/// The text of a message as it goes out: whoever is typed out with `@`, and a channel with `#`, is named as if
+/// chosen from the suggestions.
+fn called(c: app.base.Core, room: model.Id<model.Room>, text: str) -> str {
+    if !text.contains("@") && !text.contains("#") { return text.clone() }
+    let .Some(r) = c.room_at(room) else { return text.clone() }
+    let people: Vec<mark.Called> = []
+    for id in c.readers(room) {
+        let names = names_of(c, r, id)
+        for i in 0..names.len() { people.push(mark.Called { name: names[i].clone(), token: "<@${id.n}>", shown: i == 0 }) }
+    }
+    if r.server is .Some(server) && c.realms.get_view(server) is .Some(realm) {
+        let crowd = c.may(room, .MentionCrowd)
+        for x in realm.board.roles { if x.id.n != server.n && (x.mentionable || crowd) { people.push(mark.Called { name: x.name.clone(), token: "<@&${x.id.n}>" }) } }
+    }
+    // Those two words are for everybody, whoever has them as a name.
+    people.retain { x => x.name != "everyone" && x.name != "here" }
+    mark.call(text, people, [mark.Called { name: c.room_name(x), token: "<#${x.id.n}>" } for x in linkable(c, r)])
+}
+
+/// The channels that a message in this room can lead to.
+fn linkable(c: app.base.Core, from: model.Room) -> Vec<model.Room> {
+    let out: Vec<model.Room> = []
+    for x in c.rooms { if x.server == from.server && x.server.is_some() && !(x.kind is .Post | .Category) { out.push(x.clone()) } }
+    out
+}
+
+/// Every name by which this person may look for somebody. The first one is what the person sees.
 fn names_of(c: app.base.Core, room: model.Room, id: model.Id<model.User>) -> Vec<str> {
     let out = [c.person(id)]
     if c.people.get_view(id) is .Some(u) {
@@ -225,9 +250,9 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let row = o.rows[i].clone()
         match row {
             .Person(id) => {
-                kit.avatar(mut b, c.person(id), id.n, 24)
-                b.words(.Para, "suggestion-name", c.person(id))
-                if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", "@${u.username}") }
+                kit.face(mut b, c.face(id, 24))
+                c.sign(id, "suggestion-name", mut b)
+                if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", c.handle(u)) }
             }
             .Role(id) => {
                 kit.icon(mut b, "shield", 16)

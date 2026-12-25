@@ -27,8 +27,9 @@ pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Requ
 /// Whether this person may still take in so many bytes now.
 priv fn check_room(w: srv.live.World, me: srv.live.Actor, bytes: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let now = srv.live.now_ms()
-    let (often, day) = (w.number(.UploadsPerHour).to_u64(), w.upload_day_most())
-    if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
+    let (often, day) = (w.number(.UploadsPerHour), w.upload_day_most())
+    // There is room again when the oldest of the last `often` uploads is an hour old.
+    if often > 0 && store.nth_upload(me.user, now - HOUR_MS, often)? is .Some(at) { fail .TooOften { wait_ms: (at + HOUR_MS - now).to_u64() } }
     if day > 0 && store.used_today(me.user, now)?.to_u64() + bytes > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
 }
 

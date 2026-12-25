@@ -128,8 +128,67 @@ pub fn Desk.upload_picture(mut d: Desk, mut win: ui.Window, n: Need, file: image
         (std.num.max(1u32, (file.w.to_f64() * by).to_u32()), std.num.max(1u32, (file.h.to_f64() * by).to_u32()))
     }
     if fit_image(file, w, h, n.cover) is .Some(i) {
-        d.pictures.insert(picture_key(n.href, n.w, n.h), win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()))
+        d.keep_picture(picture_key(n.href, n.w, n.h), win.upload_image(i.pixels, i.w.to_u64(), i.h.to_u64()), i.pixels.len())
     }
+}
+
+/// A picture in the window: how many bytes it takes, and at which look at the screen it was last there.
+@derive(Copy)
+pub struct Painted { pub id: ui.ImageId, bytes: u64, seen: u64 }
+
+/// Memory for the pictures of the window. A screen full of photos needs about 40 MB.
+pub const PAINTED_BYTES: u64 = 192 * 1024 * 1024
+/// The window holds 2048 pictures, and icons and emoji are among them.
+const PAINTED_MOST: u64 = 900
+
+pub fn Desk.keep_picture(mut d: Desk, key: u64, id: ui.ImageId, bytes: u64) { d.pictures.insert(key, Painted { id, bytes, seen: d.sights }) }
+
+/// Notes which pictures are on the screen now.
+pub fn Desk.sight(mut d: Desk, root: view.Node) {
+    d.sights += 1
+    let keys: Vec<u64> = []
+    d.gather_keys(root, mut keys)
+    // Emoji of a server stand in the middle of a text.
+    for id in d.flow.texts.keys_view() {
+        let .Some(p) = d.flow.texts.get_view(id) else { continue }
+        for run in p.out.runs {
+            let .Some(href) = p.picture(run) else { continue }
+            let w = ui.engine.points(run.width)
+            keys.push(picture_key(href, w, w))
+        }
+    }
+    for k in keys { if d.pictures.lookup(k) is .Some(p) { d.pictures.insert(k, Painted { seen: d.sights, ..p }) } }
+}
+
+fn Desk.gather_keys(d: Desk, n: view.Node, mut out: Vec<u64>) {
+    if n.kind is .Cutter && whole_size(n) is .Some((w, h)) { out.push(picture_key(n.href, w, h)) }
+    if n.kind is .Image && n.id.to_u64() < d.flow.at.len() {
+        let r = if n.spot().is_some() { ui.Rect.zero() } else { d.flow.at[n.id.to_u64()] }
+        out.push(picture_key(n.href, r.w, r.h))
+    }
+    for k in n.kids { d.gather_keys(k, mut out) }
+}
+
+/// Forgets pictures until the others need no more than `most` bytes, first those that were out of sight longest, and
+/// answers them. What is on the screen stays.
+pub fn Desk.fade(mut d: Desk, most: u64) -> Vec<ui.ImageId> {
+    let all: u64 = 0
+    let hidden: Vec<(u64, u64)> = []
+    for k in d.pictures.keys_view() {
+        let .Some(p) = d.pictures.lookup(k) else { continue }
+        all += p.bytes
+        if p.seen < d.sights { hidden.push((p.seen, k)) }
+    }
+    let gone: Vec<ui.ImageId> = []
+    if all <= most && d.pictures.len() <= PAINTED_MOST { return gone }
+    hidden.sort()
+    for (_, k) in hidden {
+        if all <= most && d.pictures.len() <= PAINTED_MOST { break }
+        let .Some(p) = d.pictures.remove(k) else { continue }
+        all -= p.bytes
+        gone.push(p.id)
+    }
+    gone
 }
 
 /// An emoji on the screen that nobody has drawn yet, and how many pixels it is high and wide.

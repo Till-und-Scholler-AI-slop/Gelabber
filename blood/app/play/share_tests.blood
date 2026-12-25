@@ -3,6 +3,7 @@ namespace app.play
 
 fn shared(what: Option<app.messages.Handed>, on: bool) -> Play {
     let s = sample()
+    s.befriend()
     if what is .Some(w) { s.fake.shared = .Some(std.json.encode<app.messages.Handed>(w)) }
     let host = app.base.Begin { path: "/share", ..begin_wide() }
     if !on { s.fake.me = .None }
@@ -22,6 +23,14 @@ test "APP-251 MSG-218 what another app shares goes into the message field of the
     p.press("Senden")
     let m = p.fake.messages[p.fake.messages.len() - 1].clone()
     assert m.text == "Schau mal\nhttps://example.org" && m.files.len() == 1
+}
+
+test "the places to share into show at a glance what is a channel, a person or a group" {
+    let p = shared(.Some(app.messages.Handed { at_ms: NOW, text: "Hallo" }), true)
+    let .Some(places) = p.app.screen.root.at(p.app.screen.root.find(.List, "Unterhaltungen, höchstens fünf")) else { assert false }
+    for (name, icon) in [("#pläne · Sofa", "text-room"), ("Mira Lang", "chat"), ("Wochenende am See", "people")] {
+        assert places.kids.any({ n => n.label == name && icons_of(n) == [icon.clone()] })
+    }
 }
 
 test "a shared text that is too long for a message becomes a file" {

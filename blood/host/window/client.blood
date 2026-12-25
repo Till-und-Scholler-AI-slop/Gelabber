@@ -79,6 +79,12 @@ pub struct Client {
     /// The sound that thread has, by its address, and the one that is on its way to it.
     plays: str = ""
     comes: Option<Coming> = .None
+    /// Films that lie on this disk, by their address. When one is gone, the one that began from there is loaded again.
+    films: Map<str, str> = Map.new()
+    loads: Set<str> = Set.new()
+    again: Option<Coming> = .None
+    /// What films show, for the window. Without a frame there is nothing more to see.
+    shows: Vec<(str, Option<u32>)> = []
     /// Loaded files lie here, and only this person can read them.
     loaded: str
     /// Counts the live connections. News of an older one is dropped.
@@ -110,11 +116,15 @@ pub struct Client {
     fill: Fill = .No
 }
 
-/// A sound that starts at `at_ms` once its file is here.
-struct Coming { path: str, at_ms: i64, speaker: str }
+/// A sound or a film that starts at `at_ms` once its file is here.
+struct Coming { path: str, at_ms: i64, speaker: str, film: Option<Shown> = .None }
 
-/// Large pictures in memory; a picture that is needed in another size later is loaded again.
-const PICTURES_MOST: u64 = 24
+/// How a film plays, in percent.
+@derive(Copy)
+struct Shown { rate: u32, volume: u32 }
+
+/// Memory for pictures in their own size; one that is needed in another size later is loaded again.
+const PICTURES_MOST: u64 = 128 * 1024 * 1024
 /// The picture of a notice, and how long the notice waits for it.
 const FACE: u32 = 96
 const FACE_MS: i64 = 400
@@ -174,17 +184,21 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
         }
         .Picture { href, picture } => {
             if move picture is .Some(p) {
-                if c.pictures.len() >= PICTURES_MOST { c.pictures.clear() }
                 for x in c.faceless { if x.banner.picture == href { c.tasks.push(.Notice { banner: x.banner.clone(), face: face_of(p) }) } }
                 c.faceless.retain { x => x.banner.picture != href }
                 c.pictures.insert(move href, move p)
+                c.make_room(PICTURES_MOST)
             } else {
                 c.missed.push(href.clone())
                 c.app.input(now, .Lost { path: move href })
             }
         }
         .Sound { href, bytes } => c.loaded_sound(href, move bytes, now)
-        .Downloaded { path, goal } => {
+        .Downloaded { path, goal, href } => {
+            if goal is .Play {
+                c.loaded_film(href, move path, now)
+                return
+            }
             let .Some(p) = move path else {
                 c.app.say(lang.messages.NOT_DOWNLOADED)
                 return
@@ -221,14 +235,61 @@ fn Client.loaded_sound(mut c: Client, href: str, move bytes: Option<Vec<u8>>, no
     c.sound.push(.Loaded { path: href.clone(), at_ms: next.at_ms, speaker: next.speaker.clone(), bytes: move b })
 }
 
+/// Loads a film, and only once however often somebody starts and stops it meanwhile.
+fn Client.load(mut c: Client, href: str) { if c.loads.insert(href.clone()) { c.orders.push(.Download { href: href.clone(), token: c.token.clone(), folder: c.loaded.clone(), goal: .Play }) } }
+
+fn Client.loaded_film(mut c: Client, href: str, move file: Option<str>, now: i64) {
+    let _ = c.loads.remove(href)
+    if file is .Some(f) { c.films.insert(href.clone(), f.clone()) }
+    let .Some(next) = std.mem.replace(mut c.comes, .None) else { return }
+    if next.path != href {
+        c.comes = .Some(next)
+        return
+    }
+    if file is .None { return c.app.input(now, .Player { told: .Lost { path: href.clone() } }) }
+    c.roll(next)
+}
+
+/// Lets the film play from its file on this disk.
+fn Client.roll(mut c: Client, x: Coming) {
+    let .Some(file) = c.films.lookup(x.path) else { return }
+    let how = x.film ?? Shown { rate: 100, volume: 100 }
+    c.plays = x.path.clone()
+    c.sound.push(.Filmed { path: x.path.clone(), file, at_ms: x.at_ms, speaker: x.speaker.clone(), rate: how.rate, volume: how.volume })
+}
+
+/// Forgets the oldest pictures until the rest needs no more than `most` bytes.
+fn Client.make_room(mut c: Client, most: u64) {
+    let all: u64 = 0
+    for k in c.pictures.keys() { if c.pictures.get_view(k) is .Some(p) { all += p.pixels.len() } }
+    for k in c.pictures.keys() {
+        if all <= most || c.pictures.len() == 1 { return }
+        if c.pictures.get_view(k) is .Some(p) { all -= p.pixels.len() }
+        let _ = c.pictures.shift_remove(k)
+        // It may not have been shown yet.
+        let _ = c.asked.remove(k)
+    }
+}
+
 /// News from the thread that plays and records.
 pub fn Client.hear_sound(mut c: Client, move n: Heard, now: i64) {
     match move n {
         .Player(told) => {
             // The thread has thrown it away, so another try begins with the file.
-            if told is .Failed { path } && path == c.plays { c.plays = "" }
+            if told is .Failed { path } && path == c.plays {
+                c.ends()
+                // The file that was there is not any more: somebody made room on the disk.
+                if move std.mem.replace(mut c.again, .None) is .Some(x) && x.path == path {
+                    let _ = c.films.remove(path)
+                    c.load(path)
+                    c.comes = .Some(move x)
+                    return
+                }
+            }
+            if told is .At { .. } { c.again = .None }
             c.app.input(now, .Player { told: told.clone() })
         }
+        .Picture { path, frame } => c.shows.push((move path, .Some(frame)))
         .Recorder(told) => c.app.input(now, .Recorder { told: told.clone() })
         .Taped { path, size, ms } => {
             let one = c.name_file(path, size)
@@ -237,8 +298,40 @@ pub fn Client.hear_sound(mut c: Client, move n: Heard, now: i64) {
     }
 }
 
+/// What played is over, and nothing of it is to be seen any more.
+fn Client.ends(mut c: Client) {
+    if !c.plays.is_empty() { c.shows.push((c.plays.clone(), .None)) }
+    c.plays = ""
+}
+
 fn Client.play(mut c: Client, move o: app.base.PlayOrder) {
     match o {
+        .Film { path, at_ms, speaker, rate, volume } => {
+            if path == c.plays {
+                c.comes = .None
+                c.sound.push(.Player(move o))
+                return
+            }
+            if !c.plays.is_empty() { c.sound.push(.Player(.End)) }
+            c.ends()
+            let next = Coming { path: path.clone(), at_ms, speaker: speaker.clone(), film: .Some(Shown { rate, volume }) }
+            if c.films.contains(path) {
+                c.comes = .None
+                c.again = .Some(next.clone())
+                c.roll(next)
+                return
+            }
+            c.comes = .Some(move next)
+            c.load(path)
+        }
+        .Rate { percent } => {
+            if c.comes is .Some(x) && x.film is .Some(how) { c.comes = .Some(Coming { film: .Some(Shown { rate: percent, ..how }), ..x.clone() }) }
+            c.sound.push(.Player(move o))
+        }
+        .Volume { percent } => {
+            if c.comes is .Some(x) && x.film is .Some(how) { c.comes = .Some(Coming { film: .Some(Shown { volume: percent, ..how }), ..x.clone() }) }
+            c.sound.push(.Player(move o))
+        }
         .Play { path, at_ms, speaker } => {
             if path == c.plays {
                 c.comes = .None
@@ -247,7 +340,7 @@ fn Client.play(mut c: Client, move o: app.base.PlayOrder) {
             }
             // What sounds now stops at once, and not when the next one is here.
             if !c.plays.is_empty() { c.sound.push(.Player(.End)) }
-            c.plays = ""
+            c.ends()
             let asked = c.comes is .Some(x) && x.path == path
             c.comes = .Some(Coming { path: path.clone(), at_ms, speaker: speaker.clone() })
             if !asked { c.orders.push(.Sound { href: path.clone(), token: c.token.clone() }) }
@@ -259,7 +352,7 @@ fn Client.play(mut c: Client, move o: app.base.PlayOrder) {
         }
         .End => {
             c.comes = .None
-            c.plays = ""
+            c.ends()
             c.sound.push(.Player(move o))
         }
     }
@@ -452,6 +545,7 @@ fn Client.name_file(mut c: Client, path: str, size: i64) -> app.base.Picked {
 /// Uploads to the window what it lacks. True if something was new.
 pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, host.system.Outside } {
     let fresh = c.desk.upload_icons(mut win)
+    c.desk.sight(c.app.screen.root)
     for f in c.desk.faces() {
         let drawn = host.system.Outside.emoji(f.text, f.px)
         if drawn.is_some() { fresh = true }
@@ -464,5 +558,6 @@ pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.Window
             let _ = c.asked.remove(n.href)
         }
     }
+    for id in c.desk.fade(host.desk.PAINTED_BYTES) { win.release_image(id) }
     fresh
 }

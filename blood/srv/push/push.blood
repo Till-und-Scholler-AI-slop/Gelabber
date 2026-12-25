@@ -169,21 +169,23 @@ priv fn said(mut w: srv.live.World, m: model.Message, only: Option<Vec<model.Id<
             if ordinary == .Some(false) { continue }
         }
         let class: srv.live.PushClass = if rule.direct { .Direct } else if called { .Called } else { .Ordinary }
+        // Whoever follows a post or is in a group hears of everything there, without being named.
+        let named = if room.server.is_none() || room.kind is .Post { calls.people.contains(user) } else { called }
         if !w.pushes.out.any({ x => x.class == class && x.about == m.id.n }) && !w.takes_push(class) { continue }
         let hides = srv.notify.prefs(user)?.hide
         for t in targets(w, user)? {
             if !kinds_of(t.kinds).contains(if rule.direct { .Direct } else { .Server }) { continue }
-            put(mut w, t, message_push(w, t, m, room, called, hides)?, About { class, number: m.id.n })
+            put(mut w, t, message_push(w, t, m, room, named, hides)?, About { class, number: m.id.n })
             let _ = sql"INSERT INTO push_receipts(user, room, message, device, made_ms) VALUES($user, ${m.room}, ${m.id}, ${t.id}, ${srv.live.now_ms()}) ON CONFLICT DO NOTHING".exec()?
         }
     }
 }
 
-priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push needs { sql.Db } fails { sql.Error } {
+priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, named: bool, hides: bool) -> model.Notify.Push needs { sql.Db } fails { sql.Error } {
     let l = model.Language.read(t.language)
     let name = writer(w, m, room.server, l)
-    let place = place_for(w, room, t.user)?
-    let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
+    let place = place_for(w, room, t.user, l)?
+    let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if named { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
     .Show {
         tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)?) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
         picture: if hides { "" } else { picture_of(w, m.author) }
@@ -208,18 +210,21 @@ priv fn short(text: str) -> str { if text.len() <= TEXT_MOST { text.clone() } el
 
 priv fn path_of(room: model.Room) -> str { match room.server { .Some(s) => "/s/${s.n}/c/${room.id.n}", .None => "/d/${room.id.n}" } }
 
-/// `#pläne · Sofa`, or the name of a group. Nothing for a conversation of two.
-priv fn place_of(w: srv.live.World, room: model.Room) -> str {
-    if room.server is .Some(s) { return "#${room.name} · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}" }
-    room.name.clone()
+/// `#pläne · Sofa`, `Brot · #fragen · Sofa` for a post, or the name of a group. Nothing for a conversation of two.
+priv fn place_of(w: srv.live.World, room: model.Room, l: model.Language) -> str {
+    let .Some(s) = room.server else { return room.name.clone() }
+    let own = if room.kind is .Post { room.name.clone() } else { "#${room_name(room, l)}" }
+    if room.kind is .Post && room.parent is .Some(id) && w.rooms.get_view(id) is .Some(f) { own = if own.is_empty() { "#${room_name(f, l)}" } else { "$own · #${room_name(f, l)}" } }
+    "$own · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}"
 }
 
-/// The same for one person. The title of a post waits for the warning of its forum, and some have none: then the
-/// forum stands for it.
-priv fn place_for(w: srv.live.World, room: model.Room, to: model.Id<model.User>) -> str needs { sql.Db } fails { sql.Error } {
-    if room.kind is .Post && room.parent is .Some(p) && w.rooms.get_view(p) is .Some(forum) && (room.name.is_empty() || w.is_veiled(to, room.id)?) { return place_of(w, forum) }
-    place_of(w, room)
+/// The same for one person. The title of a post waits for the warning of its forum.
+priv fn place_for(w: srv.live.World, room: model.Room, to: model.Id<model.User>, l: model.Language) -> str needs { sql.Db } fails { sql.Error } {
+    place_of(w, if room.kind is .Post && w.is_veiled(to, room.id)? { model.Room { name: "", ..room.clone() } } else { room.clone() }, l)
 }
+
+/// A channel that a new server came with is named in the reader's language.
+priv fn room_name(r: model.Room, l: model.Language) -> str { if r.starter is .Some(s) { lang.layouts.starter(l, s) } else { r.name.clone() } }
 
 /// Behind "Bot" stands a program and not a person.
 priv fn writer(w: srv.live.World, m: model.Message, server: Option<model.Id<model.Server>>, l: model.Language) -> str {
@@ -253,7 +258,7 @@ priv fn plain(w: srv.live.World, text: str, server: Option<model.Id<model.Server
                 .Person(n) => k.names.insert(n, name_in(w, model.Id<model.User> { n }, server))
                 .Role(n) => if server is .Some(s) && w.servers.get_view(s) is .Some(c) { for role in c.board.roles { if role.id.n == n { k.names.insert(n, role.name.clone()) } } }
                 // The reader may not see every channel, and its name would tell them of it.
-                .Room(n) => if w.rooms.get_view(model.Id<model.Room> { n }) is .Some(r) && srv.live.sees(w, to, r.id) { k.names.insert(n, r.name.clone()) }
+                .Room(n) => if w.rooms.get_view(model.Id<model.Room> { n }) is .Some(r) && srv.live.sees(w, to, r.id) { k.names.insert(n, room_name(r, l)) }
                 .Emoji { id, .. } => if server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.server.emoji.find(id) is .Some(e) { k.names.insert(id, e.name.clone()) }
                 _ => {}
             }
@@ -295,10 +300,10 @@ priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<mo
     let hides = srv.notify.prefs(to)?.hide
     let kind: model.Notify.Kind = if room.server is .None { .Direct } else { .Server }
     let name = name_in(w, by.id, room.server)
-    let place = place_for(w, room, to)?
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(kind) { continue }
         let l = model.Language.read(t.language)
+        let place = place_for(w, room, to, l)?
         let title = if hides { lang.notify.new_reaction(l, name) } else if place.is_empty() { name.clone() } else { "$name · $place" }
         put(mut w, t, .Show { tag: "reaction.${message.n}", title, body: if hides { "" } else { lang.notify.reaction(l, plain(w, emoji, room.server, to, l), others) }, path: "${path_of(room)}?m=${message.n}" }, About { class: .Other, number: message.n })
     }

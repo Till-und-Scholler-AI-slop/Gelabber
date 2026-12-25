@@ -182,6 +182,21 @@ test "VOX-227 a note is written where the press was, and only its author changes
     assert p.notes() == ["-300 -200 Von Mira"]
 }
 
+test "a second finger moves the view and leaves no empty note behind" {
+    let s = sample()
+    let p = board(s)
+    assert p.key(letter("n"))
+    p.pen("down 40 30 0 ")
+    assert p.has("Notiz schreiben")
+    p.pen("stop")
+    assert !p.has("Notiz schreiben")
+    // What was begun already stays.
+    p.pen("down 40 30 0 ")
+    p.type_into("Notiz schreiben", "Holz")
+    p.pen("stop")
+    assert p.field("Notiz schreiben") == "Holz"
+}
+
 test "VOX-228 own notes follow the pointer and the arrow keys, those of others do not" {
     let s = sample()
     let mine = s.draws(s.rafi, a_note(0, 0, "Meine"))

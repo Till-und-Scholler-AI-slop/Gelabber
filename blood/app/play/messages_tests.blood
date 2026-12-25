@@ -205,7 +205,19 @@ test "MSG-139 the menu of a message has only what this person may do" {
     assert p.says("Kopiert.")
     p.context("drei Leute")
     let mine = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
-    assert mine is .Some(m) && m.words().contains("Bearbeiten") && m.words().contains("Löschen")
+    assert mine is .Some(m) && m.words().contains("Bearbeiten") && m.words().contains("Löschen") && !m.words().contains("Sperren")
+}
+
+test "MSG-139 whoever may ban finds that in the menu of a message, and the dialog names its author" {
+    let s = sample()
+    let till = s.till
+    let p = Play.start(move s.fake, begin_wide())
+    p.context("Ich bin dabei")
+    p.press("Sperren …")
+    let dialog = p.app.screen.root.at(p.app.screen.root.find(.Dialog, "Sperren"))
+    assert dialog is .Some(d) && d.words().contains("Till")
+    p.press("Sperren")
+    assert p.fake.asked.any { x => x is .Member(.Ban { users, .. }) && users == [till] }
 }
 
 test "a long history loads page by page and mounts a few hundred rows at most" {
@@ -366,4 +378,16 @@ test "a message that left the loaded pages and comes back otherwise is drawn ane
     assert h.rows[0].rev != before
     h.put(old.clone())
     assert h.rows[0].rev == before
+}
+
+test "MSG-023 while a message is changed its tools do not lie over the field" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    let tools = p.app.screen.root.count(.Article)
+    let before = looks_in(p.app.screen.root, "message-tools")
+    p.context("drei Leute")
+    p.press("Bearbeiten")
+    assert before == tools && looks_in(p.app.screen.root, "message-tools") == before - 1
+    p.press("Abbrechen")
+    assert looks_in(p.app.screen.root, "message-tools") == before
 }

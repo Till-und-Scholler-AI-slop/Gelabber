@@ -7,6 +7,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.cut is .Some(k) { draw_cut(c, k, mut b) }
     b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_layers(s.gifs, c, mut b) }
     if s.viewer is .Some(v) { viewer(s, c, v, mut b) }
+    b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_layers(s.media, c, mut b) }
     if s.reader is .Some(r) { reader(s, c, r, mut b) }
 }
 
@@ -38,7 +39,7 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
     }
     b.el(.Row, "files-stage") { mut b =>
         if many && !phone { tool(mut b, c.t(lang.files.BEFORE), "previous", v.at == 0, "←", Msg.Step(-1)) }
-        if f.spoiler && !is_open(s, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else if s.lost.contains(address(f, 9)) { b.el(.Col, "files-middle") { mut b => lost(c, f, address(f, 9), 320, 240, mut b) } } else { large(s, c, v, f, mut b) }
+        if f.spoiler && !is_open(s, c, c.room, key_of(f)) { b.el(.Col, "files-middle") { mut b => cover(c, key_of(f), 320, 240, mut b) } } else if s.lost.contains(address(f, 9)) { b.el(.Col, "files-middle") { mut b => lost(c, f, address(f, 9), 320, 240, mut b) } } else { large(s, c, v, f, mut b) }
         if many && !phone { tool(mut b, c.t(lang.files.AFTER), "next", v.at + 1 == v.all.len(), "→", Msg.Step(1)) }
     }
     if !f.alt.is_empty() { b.words(.Para, "files-caption", f.alt) }
@@ -60,8 +61,19 @@ fn large(s: State, c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build
     b.leave()
 }
 
+/// Shows the picture alone in a tab, or in the program that the computer has for it.
+fn original_row(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
+    if !c.browser { kit.menu_item(mut b, "window", c.t(lang.files.ORIGINAL), false, Msg.Open(f.clone())); return }
+    let shut = b.shuts(.Press)
+    b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.ORIGINAL), on: [shut] })
+    kit.icon(mut b, "window", 16)
+    b.words(.Para, "grow", c.t(lang.files.ORIGINAL))
+    b.leave()
+}
+
 /// What can be done with a picture, wherever it stands. The own program has no way yet to give a picture to another one.
 fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.User>>, mut b: view.Build<Msg>) {
+    original_row(c, f, mut b)
     if c.browser { kit.menu_item(mut b, "copy", c.t(lang.files.COPY_PICTURE), false, Msg.CopyPicture(f.clone())) }
     kit.menu_item(mut b, "link", c.t(lang.files.COPY_LINK), false, Msg.CopyLink(f.clone()))
     if c.browser && c.coarse { kit.menu_item(mut b, "send", c.t(lang.files.SHARE), false, Msg.Share(f.clone())) }
@@ -70,7 +82,7 @@ fn picture_rows(c: app.base.Core, f: model.File, author: Option<model.Id<model.U
 
 fn save_row(c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     let shut = b.shuts(.Press)
-    b.enter(view.Node { kind: .Link, look: "menu-item", href: address(f, 9), label: c.t(lang.files.SAVE_AS), on: [shut] })
+    b.enter(view.Node { kind: .Link, look: "menu-item", href: save_at(f), label: c.t(lang.files.SAVE_AS), on: [shut] })
     kit.icon(mut b, "download", 16)
     b.words(.Para, "grow", c.t(lang.files.SAVE_AS))
     b.leave()
@@ -101,7 +113,7 @@ fn picture_menu(c: app.base.Core, f: model.File, m: model.Message, at: u64, key:
 /// The tools beside the picture in the large view.
 fn actions(c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build<Msg>) {
     let key: u64 = 0xF11E5
-    b.enter(view.Node { kind: .Link, look: "files-tool", href: address(f, 9), label: c.t(lang.files.SAVE_AS), more: kit.extras("", "", "") })
+    b.enter(view.Node { kind: .Link, look: "files-tool", href: save_at(f), label: c.t(lang.files.SAVE_AS), more: kit.extras("", "", "") })
     kit.icon(mut b, "download", 20)
     b.leave()
     let open = b.opens(.Press, key)

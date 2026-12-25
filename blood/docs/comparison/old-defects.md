@@ -56,10 +56,10 @@ The worst first. All are repaired, each with a test that failed before.
 
 ## Found on the way
 
-Not among the hundred, but found while looking for them. Both are repaired.
+Not among the hundred, but found while looking for them. Both are repaired now.
 
 - **A post in a forum with a warning could not be opened from a notice or a link.** The button confirmed the warning for the post, the warning belongs to the forum, and the server refused. The pretend server that the app's tests talk to accepted it, so no test could notice. It refuses now like the real one.
-- **In Safari on a Mac a right click on a name or on a server opened no menu.** Safari marks the word under the press first, and the page took that for text that somebody had marked. Two tests in WebKit had failed because of it.
+- **In Safari on a Mac a right click on a name or on a server opened no menu.** Safari marks the word under the press first, and the page took that for text that somebody had marked. Two tests in WebKit had failed because of it. Somebody who tried the app found it at the same time, and their repair is the one that stayed.
 
 Missing without a decision about it in [decisions.tsv](../functions/decisions.tsv):
 

@@ -189,7 +189,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
             b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_text_label(c, room, mut b) }
             b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_text(s.messages, c, room, mut b) }
         }
-        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), mut b) }
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), app.messages.has_nothing(s.messages, id, room.gallery), mut b) }
     }
     b.leave()
 }
@@ -262,7 +262,7 @@ fn is_full(c: app.base.Core) -> bool { c.shape is .Phone && c.room is .Some(id) 
 /// The panes with what the messages hold. During a call a phone has them over the chat of the voice channel.
 fn chat_tools(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
-    b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) } }
 }
 
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
@@ -271,8 +271,8 @@ fn room_tools(s: State, mut b: view.Build<Msg>) {
     let phone = s.core.shape is .Phone
     // During a call its own buttons need the room.
     let full = is_full(s.core)
-    // A forum has no messages of its own to pin or to list files from. On a phone a post has both in its menu.
-    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && s.core.post(id).is_some())
+    // A forum has no messages of its own to pin or to list files from. On a phone a post and a group have both in their menus.
+    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && (s.core.post(id).is_some() || s.core.open_talk() is .Some(t) && t.room.kind is .Group))
     if !full && !without { chat_tools(s, mut b) }
     // On a phone it stands under the list of channels, and here the name needs the room.
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }

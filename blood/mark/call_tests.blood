@@ -1,0 +1,26 @@
+namespace mark
+
+priv fn sent(src: str) -> str {
+    let people: Vec<Called> = [
+        Called { name: "Ida", token: "<@1>" }, Called { name: "ida.b", token: "<@1>", shown: false }
+        Called { name: "Ida Berg", token: "<@2>" }
+        Called { name: "Max", token: "<@3>" }, Called { name: "Max", token: "<@4>" }
+        Called { name: "Jörg", token: "<@5>" }, Called { name: "Ida", token: "<@6>", shown: false }
+        Called { name: "Küche", token: "<@&7>" }
+    ]
+    let rooms: Vec<Called> = [Called { name: "allgemein", token: "<#8>" }, Called { name: "pläne", token: "<#9>" }]
+    call(src, people, rooms)
+}
+
+test "a typed name is the person, the role or the channel that has it" {
+    assert sent("Hey @Ida kommst du nach #allgemein mit?") == "Hey <@1> kommst du nach <#8> mit?"
+    assert sent("@Ida, @Ida Berg und @Jörg! (@Küche)") == "<@1>, <@2> und <@5>! (<@&7>)"
+    assert sent("**@Ida** #pläne.") == "**<@1>** <#9>."
+    assert sent("@ida.b") == "<@1>"
+}
+
+test "a name that two have, a part of a word and a name in code stay as they were typed" {
+    for same in ["@Max", "@Idas", "@Ida-Marie", "mail@Ida", "@@Ida", "`@Ida`", "\\@Ida", "```\n@Ida #pläne\n```", "https://example.org/x#allgemein", "a/#allgemein", "[@Ida](https://example.org)", "##allgemein", "<@1> <#8>", "@", "#"] {
+        assert sent(same) == same
+    }
+}

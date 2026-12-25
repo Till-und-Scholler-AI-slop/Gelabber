@@ -53,6 +53,8 @@ pub struct Telling {
     lag_ms: Option<i64> = .None
     /// What the server knows of this window.
     window: Option<model.Notify.Window> = .None
+    /// They name the person in posts that this client does not know yet. The server was asked what those are.
+    strange: Vec<model.Message> = []
     lives: Vec<Live> = []
 }
 
@@ -63,6 +65,30 @@ fn is_elsewhere(c: app.base.Core, tag: str) -> bool {
     false
 }
 
+/// Tells of a new message, or of an old one that calls this person only since an edit.
+fn tell_message(mut s: State, m: model.Message, named: bool, mut c: app.base.Core) {
+    if c.room_at(m.room).is_none() && m.calls is .Some(x) && x.people.contains(c.me) {
+        s.telling.strange.push(m.clone())
+        c.seek([m.room])
+        return
+    }
+    if named && !c.is_called(m) { return }
+    let .Some(t) = of_message(c, m) else { return }
+    if named { t.made_ms = m.edited_ms ?? m.made_ms }
+    // Where nothing is unread, reading would take the card away at once.
+    if !c.unread.contains(m.room) { t.tag = "$NAMED${m.id.n}" }
+    if t.direct && !named { offer(mut s, mut c) }
+    tell(mut s.telling, t, mut c)
+}
+
+/// The server said which posts these are, or could not say it.
+fn tell_strange(mut s: State, posts: Vec<model.Id<model.Room>>, mut c: app.base.Core) {
+    let all = std.mem.replace(mut s.telling.strange, [])
+    for m in all {
+        if !posts.contains(m.room) { s.telling.strange.push(m.clone()) } else if c.room_at(m.room).is_some() { tell_message(mut s, m, m.edited_ms.is_some(), mut c) }
+    }
+}
+
 /// A new message as something to tell, unless the person wants to hear nothing there. A line that the
 /// server wrote only counts as unread.
 fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
@@ -70,6 +96,7 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     // In a post somebody who follows it is called by every reply, and nobody else but by name.
     let called = if room.kind is .Post { c.is_followed(m.room) || m.calls is .Some(x) && x.people.contains(c.me) } else { c.is_called(m) }
     if room.kind is .Post && !called { return .None }
+    let named = if room.kind is .Post { m.calls is .Some(x) && x.people.contains(c.me) } else { called }
     // Of a request only its beginning is told, without a word of what a stranger wrote.
     if room.server.is_none() && c.talk(m.room) is .Some(t) && t.request is .ToMe { return .None }
     if m.author == c.me || m.line.is_some() || !c.rule(room).announces(called) { return .None }
@@ -80,8 +107,9 @@ fn of_message(c: app.base.Core, m: model.Message) -> Option<app.base.Tell> {
     .Some(app.base.Tell {
         kind: if direct { .Direct } else { .Server }
         tag: "$ROOM${room.id.n}"
-        title: if called && !direct { lang.notify.mentioned(c.language, name) } else { name.clone() }
-        place: if direct { "" } else { c.place_of(room.id) }
+        by: writer.clone()
+        title: if named && !direct { lang.notify.mentioned(c.language, name) } else { name.clone() }
+        place: if room.kind is .Direct { "" } else { c.place_of(room.id) }
         text: if line.is_empty() { c.t(lang.notify.A_MESSAGE) } else { line }
         hidden: lang.notify.new_from(c.language, name)
         path: "${c.path_of(room)}?m=${m.id.n}"

@@ -25,14 +25,19 @@ void gab_chain_close(gab_chain *c) {
     GstElement *parts[4] = { c->in, c->out, c->coder, c->all }; for (int i = 0; i < 4; i++) if (parts[i]) gab_gst.gst_object_unref(parts[i]);
     *c = (gab_chain){ 0 };
 }
-bool gab_chain_open(gab_chain *c, const char *text) {
+bool gab_chain_make(gab_chain *c, const char *text) {
     *c = (gab_chain){ 0 }; if (!gab_gst_load()) return false;
     /* With a text that is half right it still answers with what it understood, and then a named part is missing. */
     c->all = gab_gst.gst_parse_launch(text, NULL); if (!c->all) return false;
     c->in = gab_gst.gst_bin_get_by_name(GST_BIN(c->all), "in"); c->out = gab_gst.gst_bin_get_by_name(GST_BIN(c->all), "out"); c->coder = gab_gst.gst_bin_get_by_name(GST_BIN(c->all), "coder");
-    if (!c->out || gab_gst.gst_element_set_state(c->all, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) { gab_chain_close(c); return false; }
-    return true;
+    if (!c->out) gab_chain_close(c);
+    return c->out != NULL;
 }
+bool gab_chain_run(gab_chain *c) {
+    if (gab_gst.gst_element_set_state(c->all, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE) return true;
+    gab_chain_close(c); return false;
+}
+bool gab_chain_open(gab_chain *c, const char *text) { return gab_chain_make(c, text) && gab_chain_run(c); }
 bool gab_chain_broke(gab_chain *c) {
     GstBus *b = gab_gst.gst_element_get_bus(c->all); GstMessage *m = gab_gst.gst_bus_timed_pop_filtered(b, 0, GST_MESSAGE_ERROR | GST_MESSAGE_EOS);
     if (m) gab_gst.gst_mini_object_unref(GST_MINI_OBJECT_CAST(m));

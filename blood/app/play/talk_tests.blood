@@ -482,6 +482,19 @@ test "MSG-008 without a connection messages wait, can be cancelled and go out in
     assert !p.says("Wartet auf die Verbindung")
 }
 
+test "MSG-008 a message waits and can be cancelled as soon as the device says that it has no network" {
+    let s = sample()
+    let p = open(mut s)
+    p.fake.cut(false)
+    p.tell(.Network { up: false })
+    draft(mut p, "gleich")
+    p.press("Senden")
+    p.wait(500)
+    assert p.says("Wartet auf die Verbindung") && !p.says("Wird gesendet")
+    p.press("Verwerfen")
+    assert !p.says("gleich")
+}
+
 test "MSG-009 unsent messages and drafts are there after a restart, and go with the account" {
     let s = sample()
     let p = open(mut s)
@@ -629,6 +642,13 @@ test "MSG-020 /msg opens the search for somebody to write to, with the name fill
     assert p.typed("Name, Benutzername oder Spitzname") == "Mira" && p.field(FIELD) == ""
     p.submit("Name, Benutzername oder Spitzname")
     assert p.fake.asked.any({ x => x is .Talk(.Open { user }) && user == mira })
+    // The same with a name that was taken from the suggestions.
+    let t = sample()
+    let q = open(mut t)
+    q.type_into(FIELD, "/msg @Mir")
+    q.at(q.control(FIELD), .Take, "")
+    q.press("Senden")
+    assert q.typed("Name, Benutzername oder Spitzname") == "Mira Lang"
 }
 
 test "MSG-019 /spoiler, /me and /shrug change the text on its way" {
@@ -656,6 +676,12 @@ test "MSG-021 s/old/new changes the last own message and says why it cannot" {
     p.type_into(FIELD, "s/Samstg/Samstag")
     p.press("Senden")
     assert last_sent(p) == "Bis Samstag" && p.field(FIELD) == ""
+    // Many end it with a slash.
+    p.type_into(FIELD, "s/Samstag/Sonntag/")
+    p.press("Senden")
+    assert last_sent(p) == "Bis Sonntag" && p.field(FIELD) == ""
+    p.type_into(FIELD, "s/Sonntag/Samstag")
+    p.press("Senden")
     p.type_into(FIELD, "s/Montag/Dienstag")
     p.press("Senden")
     assert p.says("„Montag“ steht nicht in deiner letzten Nachricht.") && last_sent(p) == "Bis Samstag"
@@ -743,6 +769,18 @@ test "MSG-045 a hash and the first letters link a channel" {
     assert last_sent(p) == "siehe <#${plans.n}>"
 }
 
+test "MSG-045 a channel that the server came with is found by the name that the reader sees" {
+    let s = sample()
+    let general = s.general
+    s.alter_room(general) { mut r => r.name = "general"; r.starter = .Some(.General) }
+    let p = open(mut s)
+    p.type_into(FIELD, "siehe #allg")
+    p.at(p.control(FIELD), .Take, "")
+    assert p.field(FIELD) == "siehe #allgemein "
+    p.press("Senden")
+    assert last_sent(p) == "siehe <#${general.n}>"
+}
+
 test "MSG-048 @ and the first letters name a person, by any of their names" {
     let s = sample()
     let till = s.till
@@ -757,6 +795,37 @@ test "MSG-048 @ and the first letters name a person, by any of their names" {
     assert suggests(p)
     p.press_away()
     assert !suggests(p) && p.field(FIELD) == "Hallo @til"
+}
+
+test "MSG-023 MSG-048 in an edit the suggestions close and the bar for the formats opens without a change of the text" {
+    let s = sample()
+    let p = open(mut s)
+    p.type_into(FIELD, "Bis morgen")
+    p.press("Senden")
+    p.at(p.control(FIELD), .Key, "ArrowUp")
+    let edit = "Nachricht bearbeiten"
+    p.type_into(edit, "Bis morgen @til")
+    assert p.app.screen.root.at(p.control(edit)) is .Some(open) && open.hears(.Take)
+    p.press_away()
+    assert p.app.screen.root.at(p.control(edit)) is .Some(shut) && !shut.hears(.Take) && !shut.hears(.Walk)
+    assert !p.has("Fett")
+    p.at(p.control(edit), .Caret, "0 3")
+    assert p.has("Fett")
+    p.at(p.control(edit), .Caret, "3 3")
+    assert !p.has("Fett")
+}
+
+test "MSG-045 MSG-048 a person or a channel that is typed out is named as if chosen, also in an edit" {
+    let s = sample()
+    let (till, plans) = (s.till, s.plans)
+    let p = open(mut s)
+    p.type_into(FIELD, "Hey @Till, kommst du nach #pläne mit? `@Till`")
+    p.press("Senden")
+    assert last_sent(p) == "Hey <@${till.n}>, kommst du nach <#${plans.n}> mit? `@Till`"
+    p.at(p.control(FIELD), .Key, "ArrowUp")
+    p.type_into("Nachricht bearbeiten", "@Till und niemand sonst, @Tilly")
+    p.press("Speichern")
+    assert p.fake.messages[p.fake.messages.len() - 1].text == "<@${till.n}> und niemand sonst, @Tilly"
 }
 
 test "MSG-095 a colon and two letters find up to eight emoji by their names in both languages" {
@@ -888,4 +957,66 @@ test "the pins come back with their pane when the window gets wide again" {
     assert !p.says("Nichts angeheftet")
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
     assert p.says("Nichts angeheftet")
+}
+
+test "MSG-092 Enter in the search of the picker takes the first emoji, and the list is as wide as its popover" {
+    let s = sample()
+    let p = open(mut s)
+    p.press("Emoji")
+    p.type_into("Emoji suchen", "pizza")
+    p.at(p.control("Emoji suchen"), .Take, "")
+    assert p.field(FIELD) == "🍕" && !p.has("Emoji suchen")
+}
+
+test "MSG-041 the format that covers a text is not called like the button that uncovers one" {
+    let s = sample()
+    let p = open(mut s)
+    p.press("Formatierung")
+    assert p.has("Spoiler") && !p.has("Spoiler anzeigen")
+}
+
+test "MSG-119 MSG-105 on a phone one button leads to the pins and the files, so that the name of the channel has its room" {
+    let s = sample()
+    let (sofa, plans, mira) = (s.sofa, s.plans, s.mira)
+    let id = s.fake.write(mira, plans, "Um acht am Bahnhof")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${plans.n}", width: 390, coarse: true, ..begin_wide() })
+    assert !p.has("Angeheftete Nachrichten") && !p.has("Dateien anzeigen")
+    p.fake.pin(mira, id)
+    p.settle()
+    p.press("Angeheftetes und Dateien, neu angeheftet")
+    p.press("Angeheftete Nachrichten, eine neue")
+    assert p.app.s.core.side == .Some(.Pins)
+    p.tell(.Went { path: "/s/${sofa.n}/c/${plans.n}" })
+    p.press("Angeheftetes und Dateien")
+    p.press("Dateien anzeigen")
+    assert p.app.s.core.side == .Some(.Files)
+}
+
+test "whoever has a picture is shown with it in an answer, in the suggestions for @ and among those who reacted" {
+    let s = sample()
+    let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
+    for u in mut s.fake.people { if u.user.id == mira { u.user.picture = .Some(model.Id<model.File> { n: 4711 }) } }
+    let first = s.fake.write(rafi, plans, "Um acht?")
+    let asked = s.fake.write(mira, plans, "Passt")
+    let _ = s.fake.answer(rafi, asked, "Gut")
+    s.fake.react(mira, first, "👍")
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("pläne")
+    let mark = "/api/files/4711?small=0"
+    assert pictures_at(p, "answers", mark) == 1
+    p.type_into("Nachricht an #pläne", "@mira")
+    assert pictures_at(p, "suggestion-here", mark) == 1
+    p.context("Um acht?")
+    p.press("Reaktionen ansehen")
+    assert pictures_at(p, "reactor", mark) == 1
+}
+
+/// How many nodes with this look hold the picture.
+fn pictures_at(p: Play, look: str, href: str) -> u64 { pictures_in(p.app.screen.root, look, href, false) }
+
+fn pictures_in(n: view.Node, look: str, href: str, inside: bool) -> u64 {
+    let here = inside || n.look == look
+    let sum: u64 = if here && n.kind is .Image && n.href == href { 1 } else { 0 }
+    for k in n.kids { sum += pictures_in(k, look, href, here) }
+    sum
 }

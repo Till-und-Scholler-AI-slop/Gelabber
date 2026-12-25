@@ -89,8 +89,8 @@ pub fn call(l: model.Language, name: str, ms: i64) -> str {
 pub fn poll_ended(l: model.Language, question: str, won: Vec<str>) -> str {
     let best = std.text.join(won, ", ")
     match l {
-        .German => if won.is_empty() { "Umfrage beendet: „$question“. Niemand hat abgestimmt." } else { "Umfrage beendet: „$question“. Gewonnen: $best." }
-        .English => if won.is_empty() { "Poll ended: “$question”. Nobody voted." } else { "Poll ended: “$question”. Winner: $best." }
+        .German => if won.is_empty() { "Umfrage beendet: „$question“. Niemand hat abgestimmt." } else if won.len() > 1 { "Umfrage beendet: „$question“. Unentschieden: $best." } else { "Umfrage beendet: „$question“. Gewonnen: $best." }
+        .English => if won.is_empty() { "Poll ended: “$question”. Nobody voted." } else if won.len() > 1 { "Poll ended: “$question”. Tie: $best." } else { "Poll ended: “$question”. Winner: $best." }
     }
 }
 /// An empty title: the group goes by the names of its members again.
