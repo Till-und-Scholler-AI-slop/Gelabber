@@ -444,3 +444,41 @@ test "APP-019 one account has 16 live connections, the next window is told so, a
         assert std.json.decode<model.FromServer>(heard(mut a, 21)[0])? is .Welcome { .. }
     }
 }
+
+/// Sends an upload as the edge does: its bytes lie in the folder before the request arrives.
+priv fn upload(mut a: App, token: str, query: str, text: str) -> u16 needs { sql.Db, jobs.Jobs, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { model.Refusal, std.sys.IoError } {
+    let r = srv.live.Request { method: .Post, path: "/api/files", query: query.clone(), token: token.clone(), length: 8, kind: "text/plain" }
+    let .Store { id, .. } = a.expect(r)? else { fail .Broken }
+    if !text.is_empty() { std.sys.write_text(a.world.settings.part_path(id), text)? }
+    a.receive(1, srv.live.Request { stored: .Some(id), ..r.clone() })
+    a.work_off()
+    for (_, answer) in a.take_answers() { if answer is .Json { status } { return status } }
+    0
+}
+
+test "bytes that no row of the database names are gone a minute later" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        assert upload(mut a, token, "name=a.txt", "a letter")? == 201
+        // Only a look into the bytes shows that this is no voice message.
+        assert upload(mut a, token, "name=b.txt&voice=900&bars=${"5".repeat(model.VOICE_BARS)}", "no sound")? == 422
+        sql.exec_script("CREATE TRIGGER full BEFORE INSERT ON files BEGIN SELECT RAISE(FAIL, 'full'); END")?
+        assert upload(mut a, token, "name=c.txt", "too much")? == 500
+        a.clear_up()
+        let left: Vec<str> = []
+        for e in std.sys.Fs.list(a.world.settings.files)? { if !e.name.ends_with(".part") { left.push(e.name.clone()) } }
+        assert left.len() == 1
+    }
+}
+
+test "OPS-074 the log says why the disk did not take an upload" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let token = register(mut a, "anna")
+        let _ = a.world.take_notes()
+        assert upload(mut a, token, "name=a.txt", "")? == 500
+        let lines = a.world.take_notes()
+        assert lines.len() == 1 && lines[0].contains("\"request\":\"/api/files\"") && lines[0].contains("\"why\":\"no such file: ")
+    }
+}

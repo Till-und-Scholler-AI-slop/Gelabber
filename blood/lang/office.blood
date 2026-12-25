@@ -6,6 +6,8 @@ pub const SEARCH_SERVERS: lang.Text = lang.Text { de: "Server durchsuchen", en: 
 pub const SHOW: lang.Text = lang.Text { de: "Anzeigen", en: "Show" }
 pub const NOBODY: lang.Text = lang.Text { de: "Kein Konto gefunden", en: "No account found" }
 pub const NOBODY_TEXT: lang.Text = lang.Text { de: "Gesucht wird in Namen, Benutzernamen, Adressen und IDs.", en: "The search covers names, usernames, addresses and IDs." }
+pub const NO_SERVERS: lang.Text = lang.Text { de: "Noch kein Server", en: "No server yet" }
+pub const NO_SERVERS_TEXT: lang.Text = lang.Text { de: "Hier stehen alle Server, sobald jemand einen erstellt.", en: "All servers appear here once somebody creates one." }
 pub const NO_SERVER: lang.Text = lang.Text { de: "Kein Server gefunden", en: "No server found" }
 pub const NO_SERVER_TEXT: lang.Text = lang.Text { de: "Gesucht wird in den Namen der Server und ihrer Besitzer und in IDs.", en: "The search covers the names of servers and their owners, and IDs." }
 

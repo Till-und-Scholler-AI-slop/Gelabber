@@ -9,6 +9,8 @@ fn office(path: str, move s: Sample) -> Play {
 test "an operator gets to the operator area from the menu, sees what waits, and nobody else finds it" {
     let none = visit("/operator/overview", sample())
     assert none.says("Kein Zugriff") && !none.says("Insgesamt")
+    // The frame of the area does not show either.
+    assert !none.says("Diese Fassung von Gelabber kann das noch nicht.") && !none.has("Einstellung suchen")
     none.press("Dein Konto")
     assert !none.has("Betrieb")
     let s = sample()
@@ -30,9 +32,9 @@ test "an operator gets to the operator area from the menu, sees what waits, and 
 test "OPS-005 every section of the operator area shows what is wrong with the installation" {
     for section in ["", "/notice", "/config", "/feedback"] {
         let s = sample()
-        s.fake.warnings = [.NoMail, .ProxySilent]
+        s.fake.warnings = [.NoMail, .FilesBroken, .ProxySilent]
         let p = office("/operator$section", move s)
-        assert p.says("Es ist kein Mailserver eingerichtet.") && p.says("Der Proxy davor") && p.has("Anleitung")
+        assert p.says("Es ist kein Mailserver eingerichtet.") && p.says("Der Proxy davor") && p.says("Meist ist die Festplatte voll") && p.has("Anleitung")
     }
 }
 
@@ -103,6 +105,15 @@ test "OPS-055 an operator reads feedback in pages, by state and kind, with every
     assert p.says("Noch nichts erledigt")
 }
 
+test "feedback from the public form says so, and which browser it came from" {
+    let s = sample()
+    let id = s.fake.add_feedback(.Idea, "Mehr Emojis", false, "gast@example.test")
+    let agent = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    for e in mut s.fake.feedback { if e.inside is .Some(i) { e.inside = .Some(model.Feedback.Inside { about: model.Feedback.About { program: "form", system: agent.clone() }, ..i.clone() }) } }
+    let p = office("/operator/feedback-${id.n}", move s)
+    assert p.says("Formular auf der Website") && p.says("Firefox unter Linux") && !p.says("Mozilla")
+}
+
 test "OPS-058 an operator downloads the numbers of a call that came with a problem" {
     let s = sample()
     let bug = s.fake.add_feedback(.Problem, "Der Ton bricht ab", false, "gast@example.test")
@@ -152,6 +163,8 @@ test "OPS-057 an operator marks feedback as done, opens it again, and deletes it
 test "the configuration is stored together, says what is wrong, and asks before it is lost" {
     let p = office("/operator/config", sample())
     assert p.says("GELABBER_PUBLIC") && !p.says("Ungespeicherte Änderungen")
+    // One secret is set and the other is not.
+    assert p.says("gesetzt, wird nicht angezeigt") && p.says("nicht gesetzt")
     p.type_into("Kontakt", "kein kontakt")
     p.type_into("Änderungen pro Minute", "0")
     p.press("Speichern")

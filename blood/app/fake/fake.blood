@@ -540,6 +540,8 @@ fn Fake.http(mut f: Fake, path: str, body: str) -> (i64, str) {
     if path.starts_with("/api/door") { return if look { (200, std.json.encode(model.Door.Reply.Sight(f.door.clone()))) } else { no(400, .Broken) } }
     if path == "/api/sign-out" {
         f.me = .None
+        // As the real server does it: the connection hears of the end before the request has its answer.
+        if f.connected { f.push(.No { id: 0, refusal: .Account(.Ended(.SignedOut)) }) }
         f.cut(true)
         return (200, "{}")
     }

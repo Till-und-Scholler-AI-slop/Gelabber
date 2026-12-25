@@ -37,7 +37,7 @@ priv fn providers(vars: Map<str, str>) -> Vec<srv.live.Provider> fails { Wrong }
 
 /// Plain http lets everybody on the way read passwords. Only somebody who says so gets it.
 priv fn may_be_plain(vars: Map<str, str>) -> bool fails { Wrong } {
-    match of(vars, "GELABBER_PLAIN_HTTP") { .None | .Some("no") => false, .Some("yes") => true, _ => fail Wrong { name: "GELABBER_PLAIN_HTTP", advice: "write yes or no" } }
+    yes_or_no(vars, "GELABBER_PLAIN_HTTP")? ?? false
 }
 
 /// The key of a server whose operator set none. It is made at the first start and stays in the data

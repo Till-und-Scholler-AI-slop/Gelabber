@@ -56,11 +56,32 @@ pub fn World.mail_with(mut w: World, to: Recipient, letter: lang.Letter, reply_t
 
 pub fn World.sends_mail(w: World) -> bool { w.settings.mail is .Some(_) }
 
-/// How a mail names whoever runs the server: the contact they chose, or else their imprint.
-pub fn World.whom_to_ask(w: World, l: model.Language) -> str {
+/// Where people reach whoever runs the server: the contact they chose, or else the path of their imprint. Empty
+/// when there is neither.
+pub fn World.reach(w: World) -> str {
     let line = w.line(.Contact)
     if !line.is_empty() { return line }
-    "${w.settings.public}${match l { .German => "/de/impressum", .English => "/en/imprint" }}"
+    if w.has_imprint() { "/imprint" } else { "" }
+}
+
+/// The same for a mail. That goes to one person, who may answer it, so without anything else it names the
+/// operator's own address.
+pub fn World.whom_to_ask(w: World, l: model.Language) -> str {
+    match w.reach() {
+        "" => w.settings.operators.get_cloned(0) ?? w.settings.public
+        "/imprint" => "${w.settings.public}${match l { .German => "/de/impressum", .English => "/en/imprint" }}"
+        line => line
+    }
+}
+
+/// The law wants a name, an address and a way to write.
+pub fn World.names_operator(w: World) -> bool {
+    [model.Setting.OperatorName, .OperatorStreet, .OperatorCity, .OperatorEmail].to_vec().all({ s => !w.line(s).is_empty() })
+}
+
+/// Whether the page of the imprint is there, made of the settings or of the operator's own text.
+pub fn World.has_imprint(w: World) -> bool {
+    w.is_on(.PublicPages) && (w.names_operator() || w.legal.contains("imprint.de.html") || w.legal.contains("imprint.en.html"))
 }
 
 /// The name of the instance in a mail.

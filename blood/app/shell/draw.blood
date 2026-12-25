@@ -110,7 +110,7 @@ fn lists(s: State, mut b: view.Build<Msg>) {
     b.node(view.Node { kind: .Col, look: if phone { "rooms-pane-phone" } else { "rooms-pane" }, w: if phone { 0 } else { s.core.rooms_width().to_u32() } }) { mut b =>
         if phone { notices(s, mut b) }
         b.enter(view.Node { kind: .Col, look: "rooms-top" })
-        if s.core.place is .Settings { of, section } && s.core.shut_out() is .None { setting_list(s, of, section, mut b) }
+        if s.core.place is .Settings { of, section } && s.core.shut_out() is .None && !sections(s, of).is_empty() { setting_list(s, of, section, mut b) }
         else if phone && s.core.place is .Start { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_empty(s.core, mut b) } }
         else if s.core.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_list(s.talks, s.core, mut b) } }
         else { b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_rooms(s.servers, s.core, mut b) }

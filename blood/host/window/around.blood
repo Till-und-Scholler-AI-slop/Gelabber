@@ -200,6 +200,10 @@ fn Around.sign(mut a: Around, mut c: Client, move s: host.system.Sign, now: i64)
             a.chosen(mut c, move paths)
         }
         .Looked(l) => .Some(.Looked(move l))
+        .Unopened { path } => {
+            c.tasks.push(.Unopened { path: move path })
+            .None
+        }
         .Dark => {
             if a.lit { a.again(mut c, now) }
             .None
