@@ -22,7 +22,8 @@ same files a second time, packed, because Docker 29 keeps both and counts both.
 
 ## Build
 
-4 minutes 43 seconds from nothing, with up to 4.7 GB of memory (`memory.peak` of the build's containers).
+4 minutes 43 seconds from nothing, with up to 4.7 GB of memory (`memory.peak` of the build's containers). From a fresh clone with
+`docker compose build`, BuildKit and a busy computer it took 7 minutes 54 seconds.
 
 ## Start
 
@@ -30,7 +31,7 @@ From `docker run` until `/ready` answers, asked every 20 ms, with 512 MB and one
 
 | | Quiet moment | Computer busy |
 |---|---|---|
-| First start: it makes the database with all tables | 1.9 to 2.1 s | 3.0 s |
+| First start: it makes the database with all tables | 1.9 to 2.1 s | 3.0 s, and once 21 s while four other heavy programs began |
 | Later starts | 0.8 s | 1.2 s |
 | After `docker kill`, with 700 messages | | 6.0 s |
 
@@ -42,7 +43,19 @@ messages after the stop and 694 after the kill, written by six people while it h
 Read from the container: `anon` in `memory.stat` is what the program holds itself, `memory.current` counts the files that Linux
 keeps in memory for it as well and gives back when somebody else needs the room, `memory.peak` is the most there ever was.
 
-HOUR
+Six people were connected with 512 MB and one processor. Each wrote a message every five seconds and marked it as read, and once a
+minute uploaded a picture of 4000 × 3000 points and connected anew:
+
+| | Held by the program | With files | Most until then |
+|---|---|---|---|
+| At rest after the first start, nobody there | 92 MB | 95 MB | 97 MB |
+| Six people, a server and a channel | 130 MB | 134 MB | 136 MB |
+| After 10 minutes: 698 messages, 59 pictures | 130 MB | 150 MB | 196 MB |
+| After 30 minutes: 2,075 messages, 173 pictures | 130 MB | 161 MB | 208 MB |
+| After 60 minutes: 4,166 messages, 347 pictures | 130 MB | 201 MB | 293 MB |
+
+What the program holds did not grow in that hour. The rest is files that Linux keeps while there is room, and pictures while they
+are opened. The data folder had 80 MB in the end. This hour has no calls in it, and all of the pictures were the same PNG.
 
 ## With 512 MB and one processor
 
@@ -63,3 +76,9 @@ of 66 million points then takes, on top of the 95 MB at rest:
 
 `node tools/image-use.mjs 512m 1` for start, stop and pictures; the same with `MINUTES=60` in front for the memory in use;
 `tools/image-live.sh udp` for the call.
+
+## x64
+
+All of this is arm64. The same server built for x64 started under emulation (QEMU 10, `-cpu max`), took an account, commands
+and a picture of 27 million points, and stopped cleanly. Its speed and its memory on a real x64 processor are not measured, and
+the image was never built on one.
