@@ -106,6 +106,10 @@ pub fn handle_join(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.J
             for r in rows { joins.push(join_of(w, r)) }
             .Yes(.Join(.Decided { joins, more }))
         }
+        .Open { server } => {
+            let _ = srv.live.need_server(w, who, server, .ManageJoins)?
+            .Yes(.Join(.Open(open_joins(w, server)?)))
+        }
     }
 }
 
@@ -229,13 +233,17 @@ priv fn settle(mut w: srv.live.World, who: srv.live.Actor, r: JoinRow, state: st
     w.tell(.User(r.person), .Join(.Mine(asked_of(w, JoinRow { state: state.clone(), decided_ms: now, ..r.clone() }))))
 }
 
+priv fn open_joins(w: srv.live.World, server: model.Id<model.Server>) -> Vec<model.Join> needs { sql.Db } fails { sql.Error } {
+    [ join_of(w, r) for r in sql"SELECT ${columns_of_join()} FROM joins WHERE server = $server AND state = $OPEN ORDER BY id".query_as<JoinRow>()? ]
+}
+
 /// What a client shows of requests from the start.
 pub fn start_joins(w: srv.live.World, who: srv.live.Actor) -> model.Join.Start needs { sql.Db } fails { sql.Error } {
     let out = model.Join.Start {}
     for s in w.servers_of(who.user) {
         let .Some(me) = (try srv.live.seat_of(w, who.user, s.id)).ok() else { continue }
-        if !me.held.has(.ModerateMembers) { continue }
-        for r in sql"SELECT ${columns_of_join()} FROM joins WHERE server = ${s.id} AND state = $OPEN ORDER BY id".query_as<JoinRow>()? { out.open.push(join_of(w, r)) }
+        if !me.held.has(.ModerateMembers) || me.server_closed { continue }
+        out.open.append_cloned(open_joins(w, s.id)?)
     }
     for r in sql"SELECT ${columns_of_join()} FROM joins WHERE person = ${who.user} AND state <> $ACCEPTED".query_as<JoinRow>()? { out.asked.push(asked_of(w, r)) }
     out

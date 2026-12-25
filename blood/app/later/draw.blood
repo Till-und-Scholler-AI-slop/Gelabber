@@ -134,9 +134,11 @@ fn planned_row(c: app.base.Core, x: model.Scheduled, mut b: view.Build<Msg>) {
     }
     if !x.text.is_empty() { b.words(.Para, "later-text", mark.short_lines(x.text, c)) }
     if !x.files.is_empty() { b.words(.Para, "later-time", lang.talks.files(c.language, x.files.len())) }
-    if x.failed is .Some(r) { b.words(.Alert, "field-error", "${c.t(lang.later.NOT_SENT)} ${unsent(c, r)}") }
+    // A post that this client has not heard of yet may well be open.
+    let lost = c.room_at(x.room) is .None && !c.is_sought(x.room)
+    if x.failed is .Some(r) { b.words(.Alert, "field-error", "${c.t(lang.later.NOT_SENT)} ${unsent(c, r)}") } else if lost { b.words(.Para, "field-error", c.t(lang.later.NO_ACCESS)) }
     b.el(.Row, "later-buttons") { mut b =>
-        kit.button(mut b, kit.Button { label: c.t(lang.later.SEND_NOW), small: true }, Msg.SendNow(id))
+        if !lost { kit.button(mut b, kit.Button { label: c.t(lang.later.SEND_NOW), small: true }, Msg.SendNow(id)) }
         kit.button(mut b, kit.Button { label: c.t(lang.messages.EDIT), small: true, tone: .Bare, icon: "edit" }, Msg.Move(id))
         let key = view.mix(0x64726f70, id.n.to_u64()) | 1
         kit.button_on(mut b, kit.Button { label: c.t(lang.DELETE), small: true, tone: .Bare, icon: "delete", words: false }, [b.opens(.Press, key)])

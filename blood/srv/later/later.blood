@@ -147,6 +147,7 @@ priv fn tell_scheduled(mut w: srv.live.World, me: model.Id<model.User>, id: mode
 priv fn schedule(mut w: srv.live.World, who: srv.live.Actor, key: str, room: model.Id<model.Room>, text: str, files: Vec<model.Id<model.File>>, answers: Option<model.Message.Answer>, at_ms: i64, now: i64) -> model.Id<model.Scheduled> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     if store.made_before(who.user, key)? is .Some(made) { return model.Id<model.Scheduled> { n: made } }
     let _ = srv.live.need_room(w, who, room, .Write(srv.post.weigh(srv.post.Letter { text: text.clone(), files: files.clone() })))?
+    if answers is .Some(a) { srv.post.check_answer(w, who.user, room, a)? }
     model.check_later(at_ms, now, model.SCHEDULE_MOST_MS)?
     let clean = model.Message.clean(text, files.len())?
     if sql"SELECT count(*) FROM scheduled WHERE user = ${who.user} AND waits = 1".scalar<i64>()?.to_u64() >= model.SCHEDULED_MOST { fail .Denied(.TooMany) }

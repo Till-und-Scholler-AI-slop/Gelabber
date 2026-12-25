@@ -461,9 +461,13 @@ const EMOJI: str = "messages.emoji"
 /// Of these the host says which it cannot draw.
 const UNDRAWN: str = "messages.undrawn"
 
+/// The server names only some posts by itself, and the way back to the original shows the title.
+fn seek_origins(all: Vec<model.Message>, mut c: app.base.Core) { c.seek([ room for m in all if m.forwarded is .Some(.From { room, .. }) ]) }
+
 fn happened(mut s: State, e: model.Message.Event, mut c: app.base.Core) {
     match e {
         .New { message: m, key } => {
+            if c.histories.contains(m.room) { seek_origins([m.clone()], mut c) }
             if !key.is_empty() { s.outgoing.retain { o => o.key != key } }
             s.writers.retain { w => w.room != m.room || w.user != m.author }
             if m.author == c.me && !key.is_empty() { pump(mut s, mut c) }
@@ -543,6 +547,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                 h.page(part, messages.clone(), older, newer)
                 h.new_pin = new_pin
                 c.histories.insert(room, move h)
+                seek_origins(messages, mut c)
                 c.copy_soon(room)
                 if c.aim is .Some(_) && c.room == .Some(room) && !show_aim(room, mut c) && side_of(part) is .Newest {
                     // Behind the place nothing is left.

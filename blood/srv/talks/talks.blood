@@ -156,6 +156,8 @@ pub fn start(w: srv.live.World, who: srv.live.Actor, move last: Vec<model.Messag
             out.talks.push(t.clone())
         }
     }
+    // Somebody who left the group still stands in its last line.
+    for u in srv.post.people_in(w, out.last) { ids.push(u.id) }
     out.people = w.people_of(ids)
     out
 }

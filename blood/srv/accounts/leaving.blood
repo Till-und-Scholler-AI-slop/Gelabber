@@ -43,7 +43,7 @@ priv fn remove(mut w: srv.live.World, a: Holder) needs { sql.Db, std.sys.Clock }
     w.mail(.Address { address: a.email.clone(), language: model.Language.read(a.language) }, lang.mail.gone(w.settings.instance(), a.keep))?
     hand_over(mut w, user)?
     // Nobody is near any more when this goes out, and whoever read a message knows the name.
-    w.tell(.Everyone, .Account(.Changed(model.User { id: user, name: "", username: "", state: .Gone })))
+    w.tell(.Everyone, .Account(.Changed(srv.live.nobody(user, false))))
     end_all(mut w, user, .None, .Deleted)?
     w.end_person(user)?
     let _ = sql"INSERT INTO forgetting(user, keep) VALUES($user, ${a.keep}) ON CONFLICT(user) DO UPDATE SET keep = excluded.keep".exec()?

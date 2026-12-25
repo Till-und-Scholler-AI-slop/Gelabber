@@ -300,3 +300,17 @@ test "SRV-049 a forum has twenty tags with names of their own, and a deleted one
         assert (try manage(mut s, till, forum, .Tag(model.Tag { n: 0, name: "more" }))) == .Err(.Denied(.TooMany))
     }
 }
+
+test "whoever sees a forum again learns which of its posts they follow, and nobody learns of a forum they do not see" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let forum = a_forum(mut s, false)?
+        let room = opened(mut s, till, forum, "tent", [])?.room
+        let _ = opened(mut s, till, forum, "food", [])?
+        let _ = reply(mut s, rafi, room, "a")?
+        let .Yes(.Post(.Page { posts, follows, .. })) = ask(mut s, rafi, .Followed { forum })? else { assert false }
+        assert follows == [room] && posts.len() == 1 && posts[0].title == "tent"
+        assert (try ask(mut s, eva, .Followed { forum })).is_err()
+    }
+}

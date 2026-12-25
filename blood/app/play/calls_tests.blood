@@ -299,3 +299,16 @@ test "on a phone the call has a page of its own, and a small bar everywhere else
     p.press("Verlassen")
     assert !p.has("Verlassen")
 }
+
+test "with a server that somebody left go its calls and what rang there" {
+    let s = sample()
+    let (sofa, lounge, mira) = (s.sofa, s.lounge, s.mira)
+    s.fake.sit(mira, lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.tell(.Call(.Rings(model.Call.Ring { room: lounge, by: mira, at_ms: NOW })))
+    p.settle()
+    assert p.app.s.core.calls.running.len() == 1 && p.app.s.core.calls.rings.len() == 1
+    p.fake.tell(.Server(.Left(sofa)))
+    p.settle()
+    assert p.app.s.core.calls.running.is_empty() && p.app.s.core.calls.rings.is_empty()
+}

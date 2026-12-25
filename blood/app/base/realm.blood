@@ -98,7 +98,7 @@ pub fn Core.shows(c: Core, r: model.Room) -> bool {
 }
 
 /// Whether a command leaves everything as others see it.
-fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) | .Post(.Read { .. } | .Know { .. }) | .Plan(.List { .. }) | .File(.Newest { .. }) }
+fn only_reads(c: model.Command) -> bool { c is .Message(.Read { .. } | .Reactors { .. } | .Pins { .. } | .Crowd { .. }) | .Notify(.Seen { .. } | .Count { .. } | .Window(_)) | .Search(_) | .Post(.Read { .. } | .Know { .. } | .Followed { .. }) | .Plan(.List { .. }) | .Join(.Open { .. }) | .File(.Newest { .. }) }
 
 pub fn Core.seat(c: Core, server: model.Id<model.Server>, user: model.Id<model.User>) -> Option<rights.Member> {
     let .Some(r) = c.realms.get_view(server) else { return .None }

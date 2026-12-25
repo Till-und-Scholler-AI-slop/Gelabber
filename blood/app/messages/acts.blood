@@ -60,7 +60,7 @@ struct May { write: bool, react: bool, edit: bool, delete: bool, pin: bool, forw
 fn may(c: app.base.Core, m: model.Message) -> May {
     let yours = m.author == c.me && m.line.is_none()
     May {
-        write: may_write(c, m.room), react: c.may(m.room, .React), pin: c.may(m.room, .Pin), forward: m.line.is_none()
+        write: may_write(c, m.room), react: c.may(m.room, .React), pin: c.may(m.room, .Pin), forward: m.line.is_none() && m.poll.is_none()
         edit: c.may(m.room, .Edit { yours, fixed: m.is_fixed() }), delete: c.may(m.room, .Delete { yours })
     }
 }

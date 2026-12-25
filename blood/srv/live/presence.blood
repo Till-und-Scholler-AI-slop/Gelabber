@@ -39,6 +39,7 @@ pub fn World.all_shown_to(w: World, viewer: model.Id<model.User>, others: Vec<mo
     for id in others { let _ = near.insert(id) }
     let _ = near.insert(viewer)
     for s in w.servers_of(viewer) { if w.servers.get_view(s.id) is .Some(c) { for id in c.members.keys_view() { let _ = near.insert(id) } } }
+    for room in w.talks_of(viewer) { for id in w.circle(room) { let _ = near.insert(id) } }
     let devices = w.devices()
     let out: Vec<model.Shown> = []
     for id in near.items_view() {

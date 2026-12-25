@@ -51,7 +51,10 @@ test "a server without another member ends with its owner, and the number of a p
         let _ = sql"INSERT INTO invitations(id, code, email, note, made_ms, used_by) VALUES(1, 'a', '', '', 0, $till)".exec()?
         end_till(mut s)?
         assert owner(s).is_none() && s.world.rooms.is_empty() && s.world.people.len() == 3
-        assert s.world.people.lookup(till) == .Some(model.User { id: till, name: "", username: "~${till.n}", state: .Gone })
+        let left = model.User { id: till, name: "", username: "~${till.n}", state: .Gone }
+        assert s.world.people.lookup(till) == .Some(left.clone())
+        // Whoever is there hears the same as whoever comes later.
+        assert s.heard(s.rafi)?.contains(.Account(.Changed(left)))
         for q in [sql"SELECT count(*) FROM accounts WHERE user = $till", sql"SELECT count(*) FROM sign_ins", sql"SELECT count(*) FROM links", sql"SELECT count(*) FROM passkeys", sql"SELECT count(*) FROM identities", sql"SELECT count(*) FROM homes", sql"SELECT count(*) FROM invitations WHERE used_by IS NOT NULL"] {
             assert q.scalar<i64>()? == 0
         }

@@ -41,6 +41,7 @@ pub fn circle_tables() -> store.Tables {
 priv fn load_circles(mut w: World) needs { sql.Db } fails { sql.Error } {
     w.circles = Map.new()
     w.pairs = Map.new()
+    w.tables = Map.new()
     for c in sql"SELECT room, user, added_ms, pinned_ms, closed, unseen FROM chairs".query_as<Chair>()? { note_chair(mut w, c) }
     for k in sql"SELECT room, asker, sent, declined FROM knocks".query_as<Knock>()? { note_knock(mut w, k.room, .Some(k.clone())) }
 }
@@ -49,6 +50,11 @@ priv fn note_chair(mut w: World, c: Chair) {
     if !w.circles.contains(c.room) { w.circles.insert(c.room, Circle { people: Map.new(), knock: .None }) }
     let .Some(i) = w.circles.index_of_opt(c.room) else { return }
     w.circles.with_value_mut(i, { mut x => x.people.insert(c.user, c.clone()) })
+    let rooms = w.tables.lookup(c.user) ?? []
+    if !rooms.contains(c.room) {
+        rooms.push(c.room)
+        w.tables.insert(c.user, rooms)
+    }
     if w.rooms.get_view(c.room) is .Some(r) && r.kind is .Direct {
         for other in w.circles.values_view()[i].people.keys_view().to_vec() { if other != c.user { w.pairs.insert(pair(c.user, other), c.room) } }
     }
@@ -85,9 +91,18 @@ pub fn World.partner(w: World, room: model.Id<model.Room>, me: model.Id<model.Us
 
 /// All conversations of a person.
 pub fn World.talks_of(w: World, user: model.Id<model.User>) -> Vec<model.Id<model.Room>> {
-    let out: Vec<model.Id<model.Room>> = []
-    w.circles.for_each { room, c => if c.people.contains(user) { out.push(room) } }
-    out
+    w.tables.lookup(user) ?? []
+}
+
+/// Whether two people are in one conversation, just the two of them or in a group.
+fn World.talk_together(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
+    match w.tables.get_view(a) { .Some(rooms) => rooms.any({ r => w.chair(r, b) is .Some(_) }), .None => false }
+}
+
+priv fn World.leave_table(mut w: World, room: model.Id<model.Room>, user: model.Id<model.User>) {
+    let rooms = w.tables.lookup(user) ?? []
+    rooms.retain { r => r != room }
+    w.tables.insert(user, rooms)
 }
 
 pub fn World.put_chair(mut w: World, c: Chair) needs { sql.Db } fails { sql.Error } {
@@ -100,6 +115,7 @@ pub fn World.drop_chair(mut w: World, room: model.Id<model.Room>, user: model.Id
     let _ = sql"DELETE FROM chairs WHERE room = $room AND user = $user".exec()?
     w.touched = true
     if w.circles.index_of_opt(room) is .Some(i) { w.circles.with_value_mut(i, { mut x => { let _ = x.people.remove(user) } }) }
+    w.leave_table(room, user)
 }
 
 pub fn World.put_knock(mut w: World, k: Knock) needs { sql.Db } fails { sql.Error } {
@@ -139,7 +155,10 @@ pub fn World.drop_talk(mut w: World, room: model.Id<model.Room>) needs { sql.Db 
     if people.len() == 2 && w.direct(people[0], people[1]) == .Some(room) { let _ = w.pairs.remove(pair(people[0], people[1])) }
     let _ = w.circles.remove(room)
     let _ = w.rooms.remove(room)
-    for id in people { w.tell(.User(id), .Talk(.Gone(room))) }
+    for id in people {
+        w.leave_table(room, id)
+        w.tell(.User(id), .Talk(.Gone(room)))
+    }
 }
 
 /// Takes somebody out of all conversations before their account ends. The others keep what was said, but not

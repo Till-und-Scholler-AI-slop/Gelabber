@@ -191,6 +191,11 @@ test "SRV-175 a pause is ended from the strip above the conversation" {
     p.press("Beitritte pausieren …")
     p.press("Beitritte pausieren")
     p.press("Zurück")
+    // It belongs to the server and not to the settings of the person, which stand over it.
+    let was = p.address()
+    p.tell(.Follow { href: "https://chat.example/settings/language" })
+    assert p.says("Sprache und Zeit") && !p.has("Wieder öffnen")
+    p.tell(.Follow { href: "https://chat.example$was" })
     p.press("Wieder öffnen")
     assert !app.moderation.safety_of(p.app.s.core, p.sofa()).is_paused(p.fake.now_ms)
 }

@@ -120,6 +120,8 @@ pub enum Post.Command {
     Read { forum: Id<Room>, sort: Post.Sort, tags: Vec<i64> = [], after: Option<Post.Edge> = .None }
     /// The posts behind these addresses, as far as they are there for the reader.
     Know { posts: Vec<Id<Room>> }
+    /// Those of a forum that the person follows, for a client that sees the forum again.
+    Followed { forum: Id<Room> }
     Open { key: str, forum: Id<Room>, title: str, text: str, files: Vec<Id<File>> = [], tags: Vec<i64> = [] }
     Change { post: Id<Room>, change: Post.Change }
     /// Who follows hears of every reply. Authors and whoever replies follow until they stop.

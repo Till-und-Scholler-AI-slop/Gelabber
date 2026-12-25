@@ -237,3 +237,27 @@ test "nothing stays unread in a server that the person has left" {
     p.settle()
     assert !p.app.s.core.unread.contains(trips)
 }
+
+test "an address that the system hands over leaves the list of members open, like a link in the app" {
+    let s = sample()
+    let (sofa, general, plans) = (s.sofa, s.general, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+    assert p.has("Mitglieder ausblenden")
+    p.tell(.Visit { path: "/s/${sofa.n}/c/${plans.n}" })
+    assert p.app.s.core.room == .Some(plans) && p.has("Mitglieder ausblenden")
+}
+
+test "only a voice channel has its chat in a pane, whatever the address says" {
+    let s = sample()
+    let (sofa, general) = (s.sofa, s.general)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}?side=chat", ..begin_wide() })
+    assert p.address() == "/s/${sofa.n}/c/${general.n}?side=members"
+    p.tell(.Visit { path: "/s/${sofa.n}" })
+    p.tell(.Visit { path: "/s/${sofa.n}/c/${general.n}?side=chat" })
+    assert p.address() == "/s/${sofa.n}/c/${general.n}?side=members"
+    for x in p.app.s.core.rooms.clone() {
+        if !(x.kind is .Voice) || x.server != .Some(sofa) { continue }
+        p.tell(.Visit { path: "/s/${sofa.n}/c/${x.id.n}?side=chat" })
+        assert p.address().ends_with("?side=chat")
+    }
+}

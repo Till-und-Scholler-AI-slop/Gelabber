@@ -48,6 +48,7 @@ pub const BLOCK_TEXT: lang.Text = lang.Text {
 pub const BLOCKED: lang.Text = lang.Text { de: "Blockierte Personen", en: "Blocked people" }
 pub const NOBODY_BLOCKED: lang.Text = lang.Text { de: "Du blockierst niemanden.", en: "You are not blocking anyone." }
 pub const NICK: lang.Text = lang.Text { de: "Spitzname", en: "Nickname" }
+pub const NICK_DROP: lang.Text = lang.Text { de: "Spitznamen entfernen", en: "Remove nickname" }
 pub const NICK_HINT: lang.Text = lang.Text { de: "Nur du siehst ihn. Leer gilt wieder der richtige Name.", en: "Only you see it. Leave it empty to use the real name again." }
 pub const ONLINE: lang.Text = lang.Text { de: "Online", en: "Online" }
 pub const AWAY: lang.Text = lang.Text { de: "Abwesend", en: "Away" }
