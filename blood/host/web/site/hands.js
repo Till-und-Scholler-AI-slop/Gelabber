@@ -18,7 +18,8 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     for (; el && el !== root; el = el.parentElement) {
       const name = el.getAttribute('aria-label'), silent = name && !el.textContent.trim()
       const [text, keys] = el._tip ?? ['', '']
-      if (el.matches('button,a,label,[role=separator]') && (text || keys || silent)) return [el, silent ? name : '', text, keys]
+      // A crown or a bar is no control, and has something to say all the same.
+      if (text || el.matches('button,a,label,[role=separator]') && (keys || silent)) return [el, silent && name !== text ? name : '', text, keys]
       if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis' && el.textContent) return [el, '', el.textContent, '']
       if (el.matches('button,a')) return null
     }
@@ -309,6 +310,8 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     if (!flown) return
     const dx = e.clientX - flown.x, dy = e.clientY - flown.y
     if (!flown.goes && Math.hypot(dx, dy) < 4) return
+    // What still moves by itself would win over the hand.
+    if (!flown.goes) for (const a of flown.el.getAnimations()) a.cancel()
     flown.goes = true
     flown.el.style.translate = `${dx}px ${dy}px`
   })
@@ -320,21 +323,23 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     setTimeout(() => removeEventListener('click', eat, true))
     const b = f.el.getBoundingClientRect(), pane = f.el.parentElement.getBoundingClientRect()
     f.el.style.translate = ''
-    stood = { el: f.el, box: b }
+    const home = f.el.offsetParent.getBoundingClientRect()
+    stood = { el: f.el, x: b.left - home.left, y: b.top - home.top }
     const at = `${b.top + b.height / 2 < pane.top + pane.height / 2 ? 'Top' : 'Bottom'}${b.left + b.width / 2 < pane.left + pane.width / 2 ? 'Left' : 'Right'}`
     if (done) act(f.el, CORNER, at)
     glide()
   }
   addEventListener('pointerup', () => land(true))
   addEventListener('pointercancel', () => land(false))
-  /** From where the view stood to where it stands now. */
+  /** From where the view stood to where it stands now. Its place is the one in the layout: while it glides it is
+   * seen somewhere else, and that must not count as one. */
   function glide() {
     const el = root.querySelector('[data-corner]')
     if (!el || flown?.goes) return
-    const box = el.getBoundingClientRect(), was = stood
-    stood = { el, box }
+    const was = stood, x = el.offsetLeft, y = el.offsetTop
+    stood = { el, x, y }
     if (was?.el !== el || document.documentElement.hasAttribute('data-still')) return
-    const dx = was.box.left - box.left, dy = was.box.top - box.top
+    const dx = was.x - x, dy = was.y - y
     if (Math.hypot(dx, dy) > 1) el.animate([{ translate: `${dx}px ${dy}px` }, { translate: '0px' }], { duration: GLIDE, easing: 'ease-out' })
   }
 

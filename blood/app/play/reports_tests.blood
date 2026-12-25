@@ -8,7 +8,7 @@ test "OPS-032 a message is reported to the operator with a reason, and other nee
         let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", width)
         p.context("Zug ab Hauptbahnhof")
         p.press("Melden …")
-        assert p.says("Meldung zur Nachricht von Ada.")
+        assert p.says("Deine Meldung zur Nachricht von Ada geht an den Betreiber.")
         p.press("Melden")
         assert p.says("Bitte einen Grund wählen.")
         p.press("Sonstiges")
@@ -63,7 +63,7 @@ test "OPS-031 a member reports a server from its menu, and its owner cannot" {
     let p = open_report(mut s, "/s/${s.sofa.n}/c/${s.general.n}", 1280)
     p.press("Servermenü")
     p.press("Server melden …")
-    assert p.says("Meldung zu Sofa. Sie geht an den Betreiber.")
+    assert p.says("Deine Meldung zu Sofa geht an den Betreiber.")
     p.press("Rechtswidrige Inhalte")
     p.press("Melden")
     assert p.fake.reports.len() == 1 && p.fake.reports[0] is .Send { about: .Server(_), .. }
@@ -90,8 +90,12 @@ test "SRV-190 the moderators see open flags as they came, and the menu of the se
     for width in [1280i64, 390i64] {
         let s = sample()
         let _ = s.reported()
+        // The channel was renamed since, or its first name shows in the language of the reader.
+        for r in mut s.fake.rooms { if r.kind is .Text { r.name = "umbenannt" } }
         let p = open_report(mut s, "/s/${s.sofa.n}/settings/flags", width)
-        assert p.says("2 offene Meldungen")
+        assert p.says("2 offene Meldungen") && p.says("in #umbenannt, ")
+        // On a phone the list of sections is a page of its own.
+        if width == 1280 { assert p.has("Meldungen, 2 offen") }
         for text in ["Verkaufe zwei Karten", "Spam", "Gemeldet von Mira Lang", "Der Link führt auf eine andere Seite."] { assert p.says(text) }
         assert p.app.screen.root.unnamed() == []
         assert strange_icons(p.app.screen.root) == []
@@ -111,17 +115,34 @@ test "SRV-190 whoever moderates nothing sees no flags" {
     assert !p.has("2 offene Meldungen")
 }
 
+test "whoever begins or ceases to moderate sees at once how many flags are open, or no longer" {
+    let s = sample()
+    let _ = s.reported()
+    s.fake.me = .Some(s.till)
+    let sofa = s.sofa
+    let p = open_report(mut s, "/s/${sofa.n}/c/${s.general.n}", 1280)
+    for on in [true, false] {
+        let b = p.fake.boards.find({ x => x.server == sofa }) ?? return
+        b.base = b.base.with(.ModerateMembers, on)
+        p.fake.put_board(b)
+        p.settle()
+        p.press("Servermenü")
+        assert p.has("2 offene Meldungen") == on
+        p.press_away()
+    }
+}
+
 test "a server that the operator closed offers no flags" {
     let s = sample()
     let _ = s.reported()
     let sofa = s.sofa
     let p = open_report(mut s, "/s/${sofa.n}/settings/flags", 1280)
-    assert p.has("Meldungen")
+    assert p.has("Meldungen, 2 offen")
     let b = p.fake.boards.find({ x => x.server == sofa }) ?? return
     b.safety.closed = true
     p.fake.put_board(b)
     p.settle()
-    assert !p.has("Meldungen")
+    assert !p.has("Meldungen, 2 offen") && !p.has("Meldungen")
 }
 
 test "SRV-191 a moderator marks a flag as done, deletes the message or goes to it" {

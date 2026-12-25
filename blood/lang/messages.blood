@@ -124,6 +124,7 @@ pub const WHO_REACTED: lang.Text = lang.Text { de: "Reaktionen ansehen", en: "Se
 pub const CLEAR_REACTION: lang.Text = lang.Text { de: "Diese Reaktion bei allen entfernen", en: "Remove this reaction for everyone" }
 pub const FIND_EMOJI: lang.Text = lang.Text { de: "Emoji suchen", en: "Find an emoji" }
 pub const EMOJI: lang.Text = lang.Text { de: "Emoji", en: "Emoji" }
+pub const CHOOSE_EMOJI: lang.Text = lang.Text { de: "Emoji wählen", en: "Choose an emoji" }
 pub const OPEN_EMOJI: lang.Text = lang.Text { de: "Emoji einfügen", en: "Insert an emoji" }
 pub const OFTEN: lang.Text = lang.Text { de: "Oft benutzt", en: "Used often" }
 pub const A_PICTURE: lang.Text = lang.Text { de: "Bild", en: "Picture" }
@@ -209,4 +210,6 @@ pub fn calls(l: model.Language, n: u64, at_most: bool) -> str {
 pub const LOSE_UNSENT: lang.Text = lang.Text { de: "Nachrichten, die noch nicht angekommen sind", en: "Messages that have not arrived yet" }
 pub const LOSE_DRAFTS: lang.Text = lang.Text { de: "Angefangene Nachrichten", en: "Messages you have started" }
 pub const LOSE_EDIT: lang.Text = lang.Text { de: "Eine offene Bearbeitung", en: "An open edit" }
+/// In place of a conversation that this device does not have while there is no connection.
+pub const NOT_YET: lang.Text = lang.Text { de: "Die Nachrichten kommen, sobald du wieder verbunden bist.", en: "The messages come as soon as you are connected again." }
 pub const COPY: lang.Text = lang.Text { de: "Gespeicherte Kopie. Schreiben kannst du wieder, sobald du verbunden bist.", en: "Saved copy. You can write again as soon as you are connected." }

@@ -32,30 +32,30 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     if d.answers is .Some(a) { answer_bar(c, a, mut b) }
     b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_waiting(s.files, c, mut b) }
     if s.formats || d.text.from != d.text.to { format_bar(c, .Draft, d.text, mut b) }
-    b.el(.Row, "composer-row") { mut b =>
+    // The key keeps the field, and with it the cursor, when the answer above it goes with the message.
+    b.node(view.Node { kind: .Row, look: "composer-row", key: 1 }) { mut b =>
         if s.files.media.records(c) {
             b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_recorder(s.files.media, c, mut b) }
             return
         }
         b.part({ move x => Msg.Files(move x) }) { mut b => app.files.draw_button(c, c.t(lang.messages.ATTACH), takes_files, app.later.may_start(c, room.id), mut b) }
-        // A phone has no room for all of them beside the field, so some stand in the menu.
-        let phone = c.shape is .Phone
+        let tight = is_tight(c, room)
         let none = app.files.pile(s.files, room.id).is_empty()
         let speaks = !forum && takes_files && none && d.text.is_empty() && !d.waits
-        if !phone { b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) } }
+        if !tight { b.part({ move x => Msg.Files(.Gifs(move x)) }) { mut b => app.gifs.draw_button(s.files.gifs, c, mut b) } }
         let field: Vec<view.On> = [b.on(.Input, Msg.Write { text: "" })]
         hears(s, c, .Draft, mut b, mut field)
         // Escape leaves what is being answered.
         if d.answers.is_some() { field.push(b.on(.Cancel, Msg.StopReply)) }
         if none && d.is_empty() && !forum { field.push(b.on(.Key, Msg.EditLast)) }
-        // Beside a call and on a phone the field is narrow, and the name stands right there.
-        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if room.kind is .Voice || phone { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if forum || d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
-        if !phone { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats) }
+        // Where the field is narrow, the name stands right there.
+        b.leaf(view.Node { kind: .Area, look: "composer-text", text: d.text.text.clone(), label: label.clone(), hint: if tight { c.t(lang.messages.MESSAGE) } else { label.clone() }, flags: if forum || d.text.in_code() { view.BREAKS } else { 0 }, more: extras(c, d.text, "composer", c.may(room.id, .MentionCrowd)), on: move field })
+        if !tight { kit.button(mut b, kit.Button { label: c.t(lang.messages.FORMATS), tone: .Bare, icon: "format", words: false, flags: if s.formats { view.SELECTED } else { 0 } }, Msg.Formats) }
         emoji_button(s, c, .Draft, mut b)
         more_button(s, c, room, d, mut b)
         // A voice message stands alone, so its button gives way to the one that sends.
         if speaks { b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_button(s.files.media, c, mut b) } }
-        if !forum && (!phone || !speaks) { kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send) }
+        if !forum && (!tight || !speaks) { kit.button(mut b, kit.Button { label: c.t(if d.waits { lang.messages.SENDS_LATER } else { lang.messages.SEND }), tone: if go { .Main } else { .Bare }, icon: "send", words: false, flags: view.SENDS | (if d.waits { view.BUSY } else if go { 0 } else { view.DISABLED }) }, Msg.Send) }
     }
     b.part({ move x => Msg.Files(.Media(move x)) }) { mut b => app.media.draw_hint(s.files.media, c, mut b) }
     count(c, d.text, mut b)
@@ -67,11 +67,15 @@ fn composer(s: State, c: app.base.Core, room: model.Room, mut b: view.Build<Msg>
     b.leave()
 }
 
+/// Whether there is no room for all buttons beside the field, so that some stand in the menu: on a phone
+/// and in the chat beside a call.
+fn is_tight(c: app.base.Core, room: model.Room) -> bool { c.shape is .Phone || room.kind is .Voice }
+
 /// What else can be done with a message that is written here: a poll in its place, or another time.
 fn more_button(s: State, c: app.base.Core, room: model.Room, d: Draft, mut b: view.Build<Msg>) {
     kit.wide_menu_button(mut b, kit.Button { label: c.t(lang.messages.MORE_WAYS), tone: .Bare, icon: "more", words: false }, view.mix(room.id.n.to_u64(), 0x3e10) | 1) { mut b =>
-        if c.shape is .Phone && c.gifs { kit.menu_item(mut b, "gif", c.t(lang.gifs.OPEN), false, Msg.Files(.Gifs(.Open))) }
-        if c.shape is .Phone { kit.menu_row(mut b, kit.Item { icon: "format", label: c.t(lang.messages.FORMATS), on: .Some(s.formats) }, Msg.Formats) }
+        if is_tight(c, room) && c.gifs { kit.menu_item(mut b, "gif", c.t(lang.gifs.OPEN), false, Msg.Files(.Gifs(.Open))) }
+        if is_tight(c, room) { kit.menu_row(mut b, kit.Item { icon: "format", label: c.t(lang.messages.FORMATS), on: .Some(s.formats) }, Msg.Formats) }
         b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_more(c, room.id, to_plan(s, c, room, d), mut b) }
     }
 }

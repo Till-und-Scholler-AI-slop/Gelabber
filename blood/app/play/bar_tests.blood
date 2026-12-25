@@ -113,6 +113,18 @@ test "APP-055 a tile says that people talk there, that the person does, or that 
     let _ = rafi
 }
 
+test "APP-055 the tile of a server that was blocked shows no call any more" {
+    let s = sample()
+    let (mira, lounge, sofa) = (s.mira, s.lounge, s.sofa)
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.sit(mira, lounge, model.Call.State { live: true })
+    p.settle()
+    assert tile_marks(p, "Sofa") == ["live"]
+    p.fake.block(sofa, .Some(model.Bar { why: "Werbung" }))
+    p.settle()
+    assert tile_marks(p, "Sofa").is_empty()
+}
+
 test "APP-056 VOX-198 the words beside a tile say who talks where, who is live, what waits and where a press leads" {
     let s = sample()
     let (mira, till, rafi, plans) = (s.mira, s.till, s.rafi, s.plans)
@@ -132,7 +144,7 @@ test "APP-056 VOX-198 the words beside a tile say who talks where, who is live, 
     let noa = p.fake.add_person("Noa", "noa")
     let _ = p.fake.add_join(sofa, noa, "")
     p.settle()
-    let name = "Sofa, 1 ungelesene Benachrichtigung"
+    let name = "Sofa, 1 ungelesene Benachrichtigung, ${lang.rail.joins(.German, 1)}"
     let said = tip_of(p, name)
     assert said[0] == "Sofa" && said.contains("Wohnzimmer: Ada, Kim, Lea und 1 weitere") && said.contains("Küche: Till")
     assert said.contains("2 weitere Sprachkanäle mit Anruf") && said.contains("Live: Lea")
@@ -159,13 +171,13 @@ test "APP-057 a tile counts who waits to be let in, up to 9+, for those who may 
         let _ = p.fake.add_join(sofa, who, "")
     }
     p.settle()
-    assert tile_marks(p, "Sofa") == ["3"]
+    assert tile_marks(p, "Sofa, ${lang.rail.joins(.German, 3)}") == ["3"]
     for i in 3..10 {
         let who = p.fake.add_person("Gast $i", "gast$i")
         let _ = p.fake.add_join(sofa, who, "")
     }
     p.settle()
-    assert tile_marks(p, "Sofa") == ["9+"]
+    assert tile_marks(p, "Sofa, ${lang.rail.joins(.German, 10)}") == ["9+"]
 }
 
 test "APP-057 somebody who may not answer hears of nobody who waits" {
@@ -265,6 +277,12 @@ test "APP-058 a mention or somebody live on a server out of sight is announced a
     assert all.contains("up 1 Erwähnung oder Live anzeigen") && all.contains("down 1 Erwähnung oder Live anzeigen")
 }
 
+/// The tiles of the bar that say that one is there.
+priv fn chosen_in(n: view.Node, mut out: Vec<str>) {
+    if n.look == "rail-here" { out.push(n.label.clone()) }
+    for k in n.kids { chosen_in(k, mut out) }
+}
+
 test "APP-063 the buttons under the servers make or join one, and lead to the directory where there is one" {
     let s = sample()
     let p = Play.start(move s.fake, begin_wide())
@@ -276,6 +294,10 @@ test "APP-063 the buttons under the servers make or join one, and lead to the di
     let q = Play.start(move t.fake, begin_wide())
     q.press("Entdecken")
     assert q.address() == "/discover"
+    // One place at a time.
+    let here: Vec<str> = []
+    chosen_in(q.app.screen.root, mut here)
+    assert here == ["Entdecken"]
 }
 
 test "APP-068 MSG-151 unread channels out of sight are announced at that end of the list, mentions before messages" {

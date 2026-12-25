@@ -139,7 +139,7 @@ priv fn react(mut w: srv.live.World, me: srv.live.Actor, id: model.Id<model.Mess
 priv fn pins(mut w: srv.live.World, me: srv.live.Actor, room: model.Id<model.Room>) -> srv.live.Response needs { sql.Db } fails { sql.Error, model.Refusal } {
     let .Pins { messages, .. } = srv.post.pins(mut w, me.user, room)? else { fail .Broken }
     let all: Vec<Pinned> = []
-    for m in messages { all.push(Pinned { message: written(w, srv.post.name_all(m)?, ""), pinned_at: time_of(m.pinned_ms ?? 0) }) }
+    for m in messages { all.push(Pinned { message: written(w, srv.post.name_all(m, me.user)?, ""), pinned_at: time_of(m.pinned_ms ?? 0) }) }
     json(200, PinList { pins: all, unseen: false })
 }
 

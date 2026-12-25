@@ -16,6 +16,10 @@ pub enum Deed {
     Reload { device: u64 }
     /// The browser's back and forward.
     Walk { device: u64, back: bool }
+    /// Opens an address: a bookmark, a link in a mail, a notice of the system.
+    Visit { device: u64, which: u64 }
+    /// Uses a program of their own that knows every command.
+    Send { device: u64, which: u64 }
     Resize { device: u64, width: u64 }
     /// The network of everybody: 0 is good.
     Weather { kind: u64 }
@@ -38,7 +42,7 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
     let out: Vec<Deed> = []
     for _ in 0..length {
         let device = r.below(devices)
-        let k = r.below(220)
+        let k = r.below(280)
         out.push(
             if k < 60 { .Write { device, how: r.below(1_000_000) } }
             else if k < 150 { .Use { device, which: r.below(1_000_000), how: r.below(1_000_000) } }
@@ -54,7 +58,9 @@ pub fn plan(seed: u64, length: u64, devices: u64) -> Vec<Deed> {
             else if k < 199 { .PowerCut }
             else if k < 200 { .Wait { ms: 90_000_000 } }
             else if k < 208 { .Walk { device, back: r.below(3) > 0 } }
-            else { .Rule { which: r.below(1_000_000) } }
+            else if k < 220 { .Rule { which: r.below(1_000_000) } }
+            else if k < 242 { .Visit { device, which: r.below(1_000_000) } }
+            else { .Send { device, which: r.below(1_000_000_000) } }
         )
     }
     out
@@ -128,29 +134,148 @@ priv fn writes_into(n: view.Node, kind: view.Kind) -> u32 {
     0
 }
 
-/// Types into a node what fits it.
-priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, mark: str, clips: Vec<str>) -> str needs { Air } {
-    let .Some(n) = d.app.screen.root.at(id) else { return "" }
+/// What a person has at hand while they type.
+pub struct Pocket {
+    /// Goes into every text of theirs.
+    mark: str
+    /// What people copied. They send each other links.
+    clips: Vec<str> = []
+    /// What the app for codes shows now. Empty without a second factor.
+    code: str = ""
+    /// Their own address, and the names of what they see: some questions want one of them typed.
+    names: Vec<str> = []
+}
+
+/// What a field is for, as its look says it.
+priv fn typing_of(n: view.Node) -> str {
+    for m in n.more { if m is .Typing { kind } { return kind.clone() } }
+    ""
+}
+
+/// What somebody types into this node, or where they move it.
+priv fn text_for(n: view.Node, how: u64, p: Pocket, owner: str) -> str {
+    if n.range() is .Some((least, most, _, step)) {
+        let steps = ((most - least) / std.num.max(step.abs(), 1)).to_i64().to_u64() + 1
+        return "${least.to_i64() + (how % steps).to_i64() * std.num.max(step.abs(), 1).to_i64()}"
+    }
+    if n.kind is .Cutter { return if how % 2 == 0 { "move ${how % 40} -${how % 30}" } else { "zoom ${900 + how % 400}" } }
+    if n.fill == "one-time-code" && !p.code.is_empty() && how % 4 > 0 { return p.code.clone() }
+    if n.has(view.SECRET) { return if how % 4 == 0 { "wrong ${p.mark}" } else { PASSWORD.clone() } }
+    match typing_of(n) {
+        "date" => return DATES[how % DATES.len].clone()
+        "time" => return TIMES[how % TIMES.len].clone()
+        "number" => return "${NUMBERS[how % NUMBERS.len]}"
+        "search" => return if how % 3 == 0 { p.mark.clone() } else { SOUGHT[how % SOUGHT.len].clone() }
+        _ => {}
+    }
     let long = n.kind is .Area
-    // Often it is what somebody copied: people send each other links.
-    let pastes = !clips.is_empty() && !n.has(view.SECRET) && how / 24 % (if long { 6u64 } else { 2 }) == 0
-    let text = if pastes { clips[how / 144 % clips.len()].clone() } else if long { long_text(how, mark, d.owner) } else { short_text(how, mark, n) }
+    if !p.clips.is_empty() && how / 24 % (if long { 6u64 } else { 3 }) == 0 { return p.clips[how / 144 % p.clips.len()].clone() }
+    if long { return long_text(how, p.mark, owner) }
+    if !p.names.is_empty() && (n.fill == "email" || how / 24 % 3 == 1) { return if n.fill == "email" && how % 3 > 0 { p.names[0].clone() } else { p.names[how / 144 % p.names.len()].clone() } }
+    short_text(how, p.mark, n)
+}
+
+priv const DATES: [str; 6] = ["2026-12-24", "2026-12-23", "2027-01-05", "24.12.2026", "2026-02-31", "2027-12-31"]
+priv const TIMES: [str; 5] = ["18:30", "14:25", "00:00", "9", "25:00"]
+priv const NUMBERS: [i64; 7] = [0, 1, 5, 20, 100, 5000, -1]
+priv const SOUGHT: [str; 8] = ["hello", "a", "", "from:till", "till", "allgemein", "has:file", "Home"]
+priv const KEYS: [str; 10] = ["e", "r", "Delete", "p", "f", "Backspace", "ArrowUp", "ArrowLeft", "s", "Enter"]
+priv const CORNERS: [str; 4] = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]
+
+/// The names of everything below `n` that can be dragged.
+priv fn dragged(n: view.Node, mut out: Vec<str>) {
+    for m in n.more { if m is .Drag { name } { out.push(name.clone()) } }
+    for kid in n.kids { dragged(kid, mut out) }
+}
+
+/// What the host says with an event besides that it happened. None when there is nothing to do it with.
+priv fn gesture(root: view.Node, n: view.Node, e: view.Event, how: u64) -> Option<str> {
+    match e {
+        .Drop => {
+            let all: Vec<str> = []
+            dragged(root, mut all)
+            for m in n.more {
+                let .Takes { kinds, into } = m else { continue }
+                let fits = all.filter({ x => kinds.split(" ").contains(x.split(":")[0]) })
+                if fits.is_empty() { return .None }
+                return .Some("${fits[how % fits.len()]} ${if into && how / 7 % 3 == 0 { "into" } else if how / 7 % 2 == 0 { "before" } else { "after" }}")
+            }
+            .None
+        }
+        .Nudge | .Walk | .SwipeEdge => .Some(if how % 2 == 0 { "1" } else { "-1" })
+        .Stay => .Some(if how % 2 == 0 { "1" } else { "0" })
+        .Key => .Some(KEYS[how % KEYS.len].clone())
+        .Caret => .Some("${how % 5} ${how % 5 + how / 5 % 9}")
+        .Zoom => .Some("${(how % 90).to_i64() - 40} ${how % 10_000} 5000")
+        .Pan => .Some("${(how % 900).to_i64() - 400} 40")
+        .Corner => .Some(CORNERS[how % 4].clone())
+        // What stands in a field or on a slider when the hand leaves it.
+        .Settle => .Some(if n.range() is .Some((_, _, value, _)) { "$value" } else { n.text.clone() })
+        _ => .Some("")
+    }
+}
+
+/// The names that a `Pen` can meet below `n`.
+priv fn spots(n: view.Node, mut out: Vec<str>) {
+    for m in n.more { if m is .Spot { name, .. } { out.push(name.clone()) } }
+    for kid in n.kids { spots(kid, mut out) }
+}
+
+const CANVAS: view.Pen = view.Pen.Size { w: 1000, h: 700 }
+
+/// One stroke over a canvas, or another thing that a pointer does there.
+priv fn draw(mut d: Device, now: i64, id: u32, how: u64) -> str needs { Air } {
+    let .Some(n) = d.app.screen.root.at(id) else { return "" }
+    let there: Vec<str> = []
+    spots(n, mut there)
+    let name = if there.is_empty() || how % 2 == 0 { "" } else { there[how / 2 % there.len()].clone() }
+    let (x, y) = ((how / 16 % 900).to_i32() + 40, (how / 128 % 600).to_i32() + 40)
+    let all: Vec<view.Pen> = [CANVAS]
+    match how / 4 % 6 {
+        0 => all.append_cloned([.Wheel { x, y, by_x: 10, by_y: -30 }, .Over { x, y }])
+        1 => all.append_cloned([.Zoom { x, y, permille: 1200 }, .Drift { x: 14, y: 9 }, .Out])
+        // A press without a move: a note is written there, or what lies there is taken.
+        2 => all.append_cloned([.Down { x, y, pan: false, name: name.clone() }, .Up])
+        3 => all.append_cloned([.Down { x, y, pan: false, name: name.clone() }, .Move { points: [x + 9, y + 9], name: name.clone() }, .Stop])
+        _ => all.append_cloned([.Down { x, y, pan: how % 11 == 0, name: name.clone() }, .Move { points: [x + 20, y + 5, x + 60, y + 40], name: name.clone() }, .Move { points: [x + 90, y + 70], name: name.clone() }, .Up])
+    }
+    for p in all { let _ = d.act(now, id, .Pen, p.text()) }
+    "draws ${std.text.join([p.text() for p in all], ", ")}"
+}
+
+/// Types into a node what fits it, and mostly leaves it then.
+priv fn type_into(mut d: Device, now: i64, id: u32, how: u64, p: Pocket) -> str needs { Air } {
+    let .Some(n) = d.app.screen.root.at(id) else { return "" }
+    let text = text_for(n, how, p, d.owner)
+    let settles = n.hears(.Settle) && how % 5 > 0
     let _ = d.act(now, id, .Input, text)
+    if settles { let _ = d.act(now, id, .Settle, text) }
     text
 }
 
+/// Every field below `n` that somebody can type into, in reading order.
+priv fn fields(n: view.Node, mut out: Vec<u32>) {
+    if n.kind is .Field | .Area && !n.has(view.DISABLED) && n.hears(.Input) { out.push(n.id) }
+    for kid in n.kids { fields(kid, mut out) }
+}
+
 /// What the person does, and in words what it was.
-pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, mark: str, clips: Vec<str>) -> str needs { Air } {
+pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, p: Pocket) -> str needs { Air } {
     match deed {
         .Write { how, .. } => {
             let area = writes_into(front(d.app.screen.root), .Area)
             let id = if area != 0 { area } else { writes_into(front(d.app.screen.root), .Field) }
             if id == 0 { return "finds nothing to write into" }
-            let text = type_into(mut d, now, id, how, mark, clips)
+            let text = type_into(mut d, now, id, how, p)
             let form = d.app.screen.root.hearer(id, .Submit)
             if form == 0 { return "types ${std.json.encode(text)}" }
+            // Whoever fills a form fills all of it.
+            let more: Vec<u32> = []
+            if d.app.screen.root.at(form) is .Some(f) { fields(f, mut more) }
+            let others = ""
+            for k in 0..more.len() { if more[k] != id { others.push(" and ${std.json.encode(type_into(mut d, now, more[k], how / 5 + k * 13, p))}") } }
             let _ = d.act(now, form, .Submit, "")
-            "writes ${std.json.encode(text)}"
+            "writes ${std.json.encode(text)}$others"
         }
         .Use { which, how, .. } => {
             let all: Vec<Chance> = []
@@ -158,15 +283,18 @@ pub fn use_hands(mut d: Device, mut tried: Map<str, u64>, now: i64, deed: Deed, 
             if all.is_empty() { return "finds nothing to do" }
             let c = choose(all, mut tried, which)
             match c.event {
-                .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, mark, clips))} into ${c.name}"
+                .Input => "types ${std.json.encode(type_into(mut d, now, c.id, how, p))} into ${c.name}"
+                .Pen => draw(mut d, now, c.id, how)
                 .Files => {
-                    let json = d.pick([some_file(how, mark)])
+                    let json = d.pick([some_file(how, p.mark)])
                     let _ = d.act(now, c.id, .Files, json)
                     "picks a file for ${c.name}"
                 }
                 _ => {
-                    let _ = d.act(now, c.id, c.event, "")
-                    "does ${c.event} on ${c.name}"
+                    let .Some(n) = d.app.screen.root.at(c.id) else { return "" }
+                    let .Some(text) = gesture(d.app.screen.root, n, c.event, how) else { return "has nothing to drop on ${c.name}" }
+                    let _ = d.act(now, c.id, c.event, text)
+                    "does ${c.event}${if text.is_empty() { "" } else { " ($text)" }} on ${c.name}"
                 }
             }
         }

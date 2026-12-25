@@ -105,12 +105,12 @@ fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000
 fn title_bar(c: Client) -> ui.tokens.Theme { if c.desk.dark { .Dark } else { .Light } }
 
 /// Waits for the next thing to happen, a key or news, and deals with it. False when the window is closed.
-pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard_of: std.sync.Channel<Heard>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
-    let handle = r.window_handle(ui.app.MAIN)
+pub fn turn(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, mut a: Around, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard_of: std.sync.Channel<Heard>, bells: Bells) -> bool needs { ui.WindowHost, System, Glass, host.call.Wall, media.host.Devices, host.net.Pipes, host.system.Outside, std.sys.Clock } {
+    let handle = r.window_handle(host.desk.MAIN)
     if handle != 0 && !c.shown {
         c.shown = true
         c.out = !a.hidden
-        let info = r.window(ui.app.MAIN) ?? ui.WindowInfo { w: c.desk.w, h: c.desk.h }
+        let info = r.window(host.desk.MAIN) ?? ui.WindowInfo { w: c.desk.w, h: c.desk.h }
         tell(mut r, mut c, .Sized { w: info.w, h: info.h })
         host.system.Outside.attach(handle)
         put_back(c)
@@ -126,15 +126,24 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     let open = provide { host.desk.TextHost.Live(handle) } {
         r.next(mut c,
             { c, mut sh =>
-                sh.window_with(ui.app.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: title_bar(c), kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h), min: .Some(ui.app.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
+                sh.window_with(host.desk.MAIN, if c.title.is_empty() { "Gelabber" } else { c.title }, ui.app.WindowSpec { theme: title_bar(c), kind: .Standard { initial_size: ui.app.Size.new(c.desk.w, c.desk.h), min: .Some(ui.app.Size.new(host.system.LEAST_W, host.system.LEAST_H)), close: .Ask, visible: !hidden } })
                 sh.on_close(.Closing)
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.fd(bells.news.hears, .Bell)
                 for l in c.alarms { sh.at(l.tag, l.at.to_u64() * 1_000_000, .Timer { tag: l.tag.clone() }) }
                 // Beside an effect on a card nothing moves by itself, so a frame is only due when something came in.
                 if moves { sh.frame() }
+                for a in c.aparts {
+                    let win = a.win
+                    sh.window_with(win, a.want.title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(640.0, 360.0), min: .Some(ui.app.Size.new(240.0, 135.0)), close: .Ask } })
+                    sh.on_close(.Apart { win, what: .Shut })
+                    sh.on_change { info => .Apart { win, what: .Sized { w: info.w, h: info.h } } }
+                }
             },
-            { _w, c, mut v => c.desk.draw(c.app, mut v) },
+            { w, c, mut v =>
+                if w == host.desk.MAIN { c.desk.draw(c.app, mut v) }
+                for a in c.aparts { if a.win == w { a.draw(mut v) } }
+            },
             { mut c, move m, mut cmds =>
                 // Before the window exists there is nothing to measure with.
                 if handle == 0 { return }
@@ -166,9 +175,9 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
             }
         )
     }
-    if handle == 0 && r.has_open_error(ui.app.MAIN) { a.no_window() }
+    if handle == 0 && r.has_open_error(host.desk.MAIN) { a.no_window() }
     let clock = (r.now_ns() / 1_000_000).to_i64()
-    let info = r.window(ui.app.MAIN)
+    let info = r.window(host.desk.MAIN)
     // What the client orders changes the desktop, and that is news again.
     for _ in 0..8 {
         if a.tend(mut c, now_ms(), clock, info is .Some(i) && i.focused) { tell(mut r, mut c, .Bell) }
@@ -212,12 +221,13 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     let played = std.mem.replace(mut c.sound, [])
     for o in move played { let _ = sound.try_send(move o) }
     let fresh = false
-    let _ = r.with_window(ui.app.MAIN) { mut win => {
+    let _ = r.with_window(host.desk.MAIN) { mut win => {
         if c.desk.size != c.desk.scale && win.set_ui_scale(c.desk.size.to_u64()) { c.desk.scale = std.f32.round(win.ui_scale() * 1000.0).to_i64() }
         fresh = c.dress(mut win)
-        if c.hang(mut win) { fresh = true }
     } }
-    if fresh { r.invalidate(ui.app.MAIN) }
+    if fresh { r.invalidate(host.desk.MAIN) }
+    c.hang(mut r)
+    c.lift(mut r, now_ms())
     if a.ends is .Some(how) {
         c.kept.quit(how)
         System.keep(std.json.encode<Kept>(c.kept))
@@ -226,9 +236,9 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
 }
 
 /// Gives the window a message from outside of a turn.
-pub fn tell(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, move m: host.desk.Msg) needs { ui.WindowHost, std.sys.Clock } {
-    provide { host.desk.TextHost.Live(r.window_handle(ui.app.MAIN)) } {
-        let _ = r.send(mut c, ui.app.MAIN, move m) { mut c, move m, mut cmds => c.on(move m, now_ms(), mut cmds) }
+pub fn tell(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, move m: host.desk.Msg) needs { ui.WindowHost, std.sys.Clock } {
+    provide { host.desk.TextHost.Live(r.window_handle(host.desk.MAIN)) } {
+        let _ = r.send(mut c, host.desk.MAIN, move m) { mut c, move m, mut cmds => c.on(move m, now_ms(), mut cmds) }
     }
 }
 
@@ -247,7 +257,7 @@ pub fn settle(mut c: Client) needs { host.system.Outside, System } {
 /// Only what a browser or a mail program is made for is handed to the system.
 fn may_browse(href: str) -> bool { href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:") }
 
-fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a: Around) needs { ui.WindowHost, System, host.system.Outside, std.sys.Clock } {
+fn serve(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, mut a: Around) needs { ui.WindowHost, System, host.system.Outside, std.sys.Clock } {
     let tasks = std.mem.replace(mut c.tasks, [])
     let keep = false
     for t in move tasks {
@@ -263,7 +273,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
             .NoNotice { tag } => host.system.Outside.hide(tag)
             .AskNotices => host.system.Outside.ask_notices()
             .Named { card } => host.system.Outside.name_call(card)
-            .Say { text, now } => { let _ = ui.WindowHost.a11y_announce(r.window_handle(ui.app.MAIN), std.bytes.of_str(text), if now { 0 } else { 1 }) }
+            .Say { text, now } => { let _ = ui.WindowHost.a11y_announce(r.window_handle(host.desk.MAIN), std.bytes.of_str(text), if now { 0 } else { 1 }) }
             .Call(call) => a.called(mut c, move call, now_ms())
             .Session => {
                 sign_in(mut c.kept, c.token)
@@ -288,7 +298,7 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
     if keep { System.keep(std.json.encode<Kept>(c.kept)) }
 }
 
-fn attach(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, id: u32, paths: Vec<str>) needs { ui.WindowHost, System, std.sys.Clock } {
+fn attach(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: Client, id: u32, paths: Vec<str>) needs { ui.WindowHost, System, std.sys.Clock } {
     let files: Vec<Chosen> = []
     for path in paths { files.push(Chosen { path: path.clone(), size: System.size(path) }) }
     if files.is_empty() { return }

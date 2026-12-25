@@ -14,7 +14,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 // What the server sends too: nothing inline, nothing from elsewhere.
 const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' https: blob: data:; frame-src https://www.youtube-nocookie.com; font-src 'self'; connect-src 'self' wss://gelabber.test; manifest-src 'self'; base-uri 'none'; form-action 'self'"
 
-export const launch = (name, more = []) => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio', ...more] : [] })
+export const launch = (name, more = []) => engines[name].launch({ headless: true, args: name === 'chromium' ? ['--mute-audio', ...(process.env.GELABBER_AT ? ['--ignore-certificate-errors'] : []), ...more] : [] })
 
 /** A page in a context of its own. `problems` collects everything the browser complains about. */
 export async function open(browser, { width = 1280, height = 800, dark = true, touch = false, language = 'de-DE', scale = 1 } = {}) {
@@ -128,7 +128,7 @@ export function everywhere(body) {
 }
 
 /** What has the focus, by its name. */
-export const focused = page => page.evaluate(() => { const e = document.activeElement; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
+export const focused = page => page.evaluate(() => { const e = document.activeElement; if (e === document.body) return 'BODY'; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
 
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })

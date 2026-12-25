@@ -290,7 +290,7 @@ test "ACC-074 ACC-075 the address is hidden until it is asked for, and a new pas
         t.type_into(a, "Neues Passwort", "a new horse")
         t.type_into(a, PASSWORD_NOW, "wrong horse")
         t.press(a, "Speichern")
-        assert !t.hint(a, PASSWORD_NOW).is_empty() && t.says(b, "@anna")
+        assert t.hint(a, PASSWORD_NOW) == "Das Passwort stimmt nicht." && t.says(b, "@anna")
         t.type_into(a, PASSWORD_NOW, "right horse")
         t.press(a, "Speichern")
         assert t.says(a, "Dein neues Passwort gilt.") && t.says(a, "@anna")
@@ -347,6 +347,21 @@ test "ACC-079 without mail a new address is shown once more and then counts at o
         assert t.says(a, "Stimmt die Adresse?") && t.says(a, "new@example.org")
         t.press(a, "Speichern")
         assert t.says(a, "n•••@example.org")
+        // What the server refuses in the second step stands at its field in the first.
+        let b = t.visit(browser("/register"))
+        t.type_into(b, "Anzeigename", "Bert")
+        t.type_into(b, "E-Mail-Adresse", "bert@example.org")
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Konto erstellen")
+        for (address, password, field) in [("bert@example.org", "right horse", "Neue E-Mail-Adresse"), ("other@example.org", "wrong horse", PASSWORD_NOW)] {
+            t.press(a, "Ändern")
+            t.type_into(a, "Neue E-Mail-Adresse", address)
+            t.type_into(a, PASSWORD_NOW, password)
+            t.press(a, "Weiter")
+            t.press(a, "Speichern")
+            assert !t.says(a, "Stimmt die Adresse?") && t.hint(a, field) != ""
+            t.press(a, "Abbrechen")
+        }
     }
 }
 
@@ -356,8 +371,16 @@ test "ACC-087 ACC-089 ACC-090 ACC-091 ACC-092 the devices stand on the page, and
         advance(NOW)
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?
+        t.load(a, "/settings/security")
         t.wait(1000)
         let b = t.visit(app.base.Begin { browser: false, ..browser("/login") })
+        t.sign_in(b, "Anna")
+        // The open page shows a device that comes and one that goes, without a reload.
+        assert t.says(a, "Gelabber für Linux (0.4)")
+        t.press(b, "Dein Konto")
+        t.press(b, "Abmelden")
+        t.press(b, "Abmelden")
+        assert !t.says(a, "Gelabber für Linux (0.4)") && !t.says(b, "auf einem anderen Gerät")
         t.sign_in(b, "Anna")
         t.wait(1000)
         let c = t.visit(browser("/login"))

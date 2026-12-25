@@ -34,6 +34,12 @@ priv fn tell_waiting(mut w: srv.live.World) needs { sql.Db } fails { sql.Error }
     for id in srv.accounts.operators(w)? { w.tell(.User(id), .Operator(.Reports(n))) }
 }
 
+/// What an account reported and wrote to the operators goes with it.
+pub fn tell_work(mut w: srv.live.World) needs { sql.Db } fails { sql.Error } {
+    tell_waiting(mut w)?
+    srv.contact.tell_waiting(mut w)?
+}
+
 pub fn report_came(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     tell_waiting(mut w)?
     mail_reports(mut w)?

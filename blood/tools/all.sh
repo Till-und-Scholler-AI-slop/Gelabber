@@ -12,48 +12,57 @@ mkdir -p .out/all; rm -f .out/all/*
 tools/native.sh
 tools/trim.sh .blood/*
 # Two parts run at the same time, because one takes several GB of memory: nine at once took the whole computer down.
+# GELABBER_PARTS=1 is for a computer or a container with less than 20 GB, as in tools/full.sh.
 started=0
+# GELABBER_ONCE=1, for a container that goes away afterwards, deletes the database of each part that is done: together they take 16 GB.
 # A part with several commands joins them with &&: `set -e` does not work in here.
 part() {
     name=$1; shift
-    while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge 2 ]; do sleep 1; done
+    while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge "${GELABBER_PARTS:-2}" ]; do sleep 1; done
     started=$((started + 1))
     if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
         if [ "$(uname)" = Darwin ]; then cp -c -R .blood/store-main ".blood/$name"; else cp --reflink=auto -R .blood/store-main ".blood/$name"; fi
     fi
-    ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
+    ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; took=$(($(date +%s) - start))
+      [ -z "${GELABBER_ONCE:-}" ] || rm -rf ".blood/$name"
+      echo "$code $took" > ".out/all/$name.code" ) &
 }
 plain() { name=$1; shift; blood --db ".blood/$name" test --timeout 120 "$@"; }
 
 # One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
-part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
+server() { tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv; c=$?; [ -z "${GELABBER_ONCE:-}" ] || rm -rf .blood/one-srv; return $c; }
+part server server
 # Each test here starts a server, which makes its 250 tables and indexes first. That takes 7 s in a plain program and 0.7 s
 # with --release, but optimising everything after each change takes longer than it saves: 754 s and not 603 s in a full run.
 part edge plain edge edge
 # Whole towns of people, a server and their devices.
 part town plain town sim
-part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage tools/shot tools/site tools/ride tools/demo
+part hosts plain hosts host/net host/dbus host/outside host/system host/window host/stage host/desk host/lower host/player tools/shot tools/site tools/ride tools/demo
 part app plain app app
-# What people start. The tests never link these two, so a function that is missing in C shows only here.
-programs() { GELABBER_DB="$PWD/.blood/programs" tools/build.sh gelabber.main --dev && GELABBER_DB="$PWD/.blood/programs" tools/build.sh host.window.main --dev; }
+# What people start. The tests never link the first two, so a function that is missing in C shows only here.
+programs() { for p in gelabber host.window tools.ride; do GELABBER_DB="$PWD/.blood/programs" tools/build.sh $p.main --dev || return 1; done; }
 part programs programs
 client() { blood --db .blood/client check && plain client lang view kit tools/progress tools/testkit; }
 part client client
 # The page in a real browser, with a server inside the page. It takes the optimised build: tools/web-test.sh says why.
 web() { GELABBER_DB="$PWD/.blood/web" tools/web.sh demo && BROWSERS=chromium tools/web-test.sh; }
-part web web
-part calls plain calls sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood media/sim/day_tests.blood
+# A container has no browser: tools/full.sh runs this part in one that has.
+if command -v node > /dev/null; then part web web; else echo "web: left out, there is no node here"; fi
+part calls plain calls sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood media/sim/day_tests.blood host/call third/quic third/h3
 # These two run on a clock of their own, so a busy computer only makes them slower.
 bad_network="media.sim.five people on a bad network hear and see each other while they come, go and lose rights"
 part sim-a blood --db .blood/sim-a test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 4:4
-part deps sh -c 'python3 tools/deploy-env.py && BLOOD_DB=.blood/deps python3 tools/deps.py'
+part deps sh -c 'python3 tools/parts.py && python3 tools/deploy-env.py && BLOOD_DB=.blood/deps python3 tools/deps.py'
 # mark/ colours 16,000 letters in every language: 42 s in a plain program, 3 s in an optimised one.
 rest() {
-    plain rest store jobs host/gelabber model rights notice &&
+    plain rest store jobs upload cards push host/gelabber model rights notice &&
         blood --db .blood/rest test --release --timeout 120 mark
 }
 part rest rest
+wait
+# The programs and the page from above at a real server. It was broken for hours while everything else passed.
+part live tools/live.sh
 wait
 bad=0
 for l in .out/all/*.log; do

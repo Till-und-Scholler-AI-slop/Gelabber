@@ -1,0 +1,82 @@
+/// Services and bots: programs that are nobody's, with a secret that somebody gave them. They come over HTTP, and what
+/// they write everybody reads.
+namespace sim
+
+pub struct Robot {
+    id: model.Id<model.User>
+    /// The address of a hook with its secret, and empty for a bot.
+    path: str
+    /// What a bot shows.
+    token: str
+}
+
+/// A secret that a program or an app was just given. An older one of the same robot is worth nothing from now on.
+fn note_robot(mut t: Town, reply: model.Reply) {
+    let r = match reply {
+        .Hook(.Address { hook, path }) => Robot { id: hook, path: path.clone(), token: "" }
+        .Bot(.Token { bot, token }) => Robot { id: bot, path: "", token: token.clone() }
+        _ => return
+    }
+    t.robots.retain { x => x.id != r.id }
+    t.robots.push(r)
+}
+
+/// One request of a robot. What it reads has to be something that it may read.
+fn run_robot(mut t: Town, mut e: edge.Edge, which: u64) -> str needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let r = std.rand.seeded(which)
+    if t.robots.is_empty() { return "no robot is there" }
+    let (id, path, token) = {
+        let x = t.robots[r.below(t.robots.len())]
+        (x.id, x.path.clone(), x.token.clone())
+    }
+    let home = if e.app.world.programs.lookup(id) is .Some(p) { p.server } else { model.Id<model.Server> { n: 0 } }
+    let rooms = e.app.world.rooms_of(home).filter({ x => x.kind is .Text | .Voice | .Post })
+    let room = if e.app.world.programs.lookup(id) is .Some(p) && p.room is .Some(x) { x } else if rooms.is_empty() { model.Id<model.Room> { n: 0 } } else { rooms[r.below(rooms.len())].id }
+    t.marks += 1
+    let text = "a robot says ${mark(t.marks)}"
+    let says = "{\"content\":${std.json.encode(text)},\"username\":\"Builder\"}"
+    let ids = store.ids<model.Message>(sql"SELECT id FROM messages WHERE room = $room ORDER BY id DESC LIMIT 8")?
+    let own = store.ids<model.Message>(sql"SELECT id FROM messages WHERE author = $id ORDER BY id DESC LIMIT 4")?
+    let some = if ids.is_empty() { 1 } else { ids[r.below(ids.len())].n }
+    let mine = if own.is_empty() { some } else { own[r.below(own.len())].n }
+    let (method, to, body): (str, str, str) = if !path.is_empty() { ("POST", path.clone(), says.clone()) } else {
+        match r.below(12) {
+            0 => ("GET", "/api/servers", "")
+            1 => ("GET", "/api/servers/${home.n}", "")
+            2 | 3 => ("GET", "/api/channels/${room.n}/messages?limit=20", "")
+            4 => ("GET", "/api/channels/${room.n}/pins", "")
+            5 => ("PUT", "/api/channels/${room.n}/pins/$some", "")
+            6 => ("DELETE", "/api/channels/${room.n}/pins/$some", "")
+            7 => ("PATCH", "/api/messages/$mine", says.clone())
+            8 => ("DELETE", "/api/messages/$mine", "")
+            9 => ("PUT", "/api/messages/$some/reactions/%F0%9F%91%8D", "")
+            10 => ("DELETE", "/api/messages/$some/reactions/%F0%9F%91%8D", "")
+            _ => ("POST", "/api/channels/${room.n}/messages", says.clone())
+        }
+    }
+    let what = "${if path.is_empty() { "bot" } else { "hook" }} $method ${if path.is_empty() { std.text.join([ if p.is_empty() || p.byte(0) < 'a' { "-" } else { p.clone() } for p in to.split("?")[0].split("/") ], "/") } else { "" }}"
+    if !body.is_empty() {
+        let at: Vec<Spot> = store.ids<model.Room>(sql"SELECT room AS id FROM messages WHERE id = $mine")?.map({ x => Spot.Room(x) })
+        put_marks(mut t, 0, text, if method == "PATCH" { at } else { [.Room(room)] })
+        t.secrets.wrote(mark(t.marks), "a robot")
+    }
+    let w = edge.client.Wire.connect(PORT)?
+    defer w.close()
+    w.talk.request(method, to, "", if token.is_empty() { "" } else { "Authorization: Bot $token\r\n" }, std.bytes.of_str(body))
+    for _ in 0..4000 {
+        w.pump()
+        if w.talk.answer() is .Some(a) {
+            count(mut t.report.seen, if a.status < 300 { "robots: $what" } else { "robots refused: $what ${a.status}" })
+            if a.status >= 500 { t.report.bad.push("the server broke at $method $to of a robot: ${a.status} ${a.text()}") }
+            for m in marks_in(a.text()) {
+                let there = t.secrets.spots.lookup(m) ?? []
+                for s in store.ids<model.Room>(sql"SELECT DISTINCT room AS id FROM messages WHERE instr(text, $m) > 0")? { there.push(.Room(s)) }
+                if !there.is_empty() && !there.any({ s => sees(e, id, s) }) { t.report.bad.push("a robot was told $m of $there by $method $to") }
+            }
+            return "a robot: $method $to, ${a.status}"
+        }
+        e.turn(5)?
+    }
+    if t.sky == 0 { t.report.bad.push("a robot gets no answer to $method $to") }
+    "a robot: $method $to, no answer"
+}

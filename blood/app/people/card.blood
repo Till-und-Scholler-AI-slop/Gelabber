@@ -16,7 +16,8 @@ pub fn draw_menu(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<M
     if !user.bot && !blocked { kit.menu_item(mut b, "chat", c.t(lang.people.MESSAGE), false, Msg.Write(id)) }
     if c.server.is_some() && c.room is .Some(r) && c.may(r, .Write(rights.Letter {})) { kit.menu_item(mut b, "at", c.t(lang.people.MENTION), false, Msg.Mention(id)) }
     if !user.bot && !blocked { friendship(c, id, friend, mut b) }
-    if friend || c.social.nicks.contains(id) { kit.menu_item(mut b, "edit", c.t(lang.people.NICK), false, open_nick(c, id)) }
+    // The nickname outlives the friendship, but only friends get another one.
+    if friend { kit.menu_item(mut b, "edit", c.t(lang.people.NICK), false, open_nick(c, id)) } else if c.social.nicks.contains(id) { kit.menu_item(mut b, "close", c.t(lang.people.NICK_DROP), false, Msg.Unnick(id)) }
     kit.menu_line(mut b)
     if blocked { kit.menu_item(mut b, "check", c.t(lang.people.UNBLOCK), false, Msg.Unblock(id)) } else {
         kit.menu_ask(mut b, "warning", c.t(lang.people.BLOCK), view.mix(id.n.to_u64(), 12) | 1, kit.Ask { title: lang.people.block_title(c.language, name), text: c.t(lang.people.BLOCK_TEXT), yes: c.t(lang.people.BLOCK) }, Msg.Block(id))
@@ -76,10 +77,11 @@ pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: vi
         top(c, Face { user: user.clone(), name: name.clone(), picture: whole(c, id), profile: profile.clone(), card: card.clone(), server, badge: s.badge.clone() }, true, mut b)
         if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
         if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
+        // Two buttons and the menu just fit beside each other, without a second icon.
         b.el(.Row, "friends-buttons") { mut b =>
             if c.social.blocks(id) { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(id)) } else {
                 kit.button(mut b, kit.Button { label: c.t(lang.people.MESSAGE), tone: .Main, icon: "chat" }, Msg.Write(id))
-                if c.social.friend(id) is .None && c.social.ask(id) is .None && c.social.takes_ask(id) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus" }, Msg.AskUser(id)) }
+                if c.social.friend(id) is .None && c.social.ask(id) is .None && c.social.takes_ask(id) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AskUser(id)) }
             }
             more_button(c, id, mut b)
         }
@@ -151,7 +153,7 @@ fn crown(c: app.base.Core, f: Face, p: model.Profile, face: kit.Face, live: bool
     }
     if live && !f.picture.is_empty() {
         let on = b.on(.Press, Msg.Enlarge(f.user.id))
-        b.enter(view.Node { kind: .Button, look: "card-face", label: c.t(lang.profile.ENLARGE), on: [on] })
+        b.enter(view.Node { kind: .Button, look: "card-portrait", label: c.t(lang.profile.ENLARGE), on: [on] })
         kit.face(mut b, face)
         b.leave()
     } else { kit.face(mut b, face) }
@@ -248,8 +250,12 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
 /// The picture of a card over everything else.
 fn draw_large(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.dialog(mut b, c.shape is .Phone, c.person(id), Msg.Unlarge) { mut b =>
-        b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
-        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: true }, Msg.Unlarge)
+        b.el(.Row, "card-large-row") { mut b =>
+            b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
+        }
+        b.el(.Row, if c.shape is .Phone { "sheet-end" } else { "dialog-end" }) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: c.shape is .Phone }, Msg.Unlarge)
+        }
     }
 }
 

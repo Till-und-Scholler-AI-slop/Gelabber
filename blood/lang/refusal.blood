@@ -17,13 +17,13 @@ const BROKEN: Text = Text { de: "Der Server hatte einen Fehler. Versuch es noch 
 pub fn refusal(l: model.Language, r: model.Refusal) -> str {
     match r {
         .SignedOut => SIGNED_OUT.to(l)
-        .Disabled { reason, .. } => if reason.is_empty() { DISABLED.to(l) } else { "${DISABLED.to(l)} $reason" }
+        .Disabled { reason, .. } => if reason.is_empty() { DISABLED.to(l) } else { "${DISABLED.to(l)} ${why(l, reason)}" }
         .Missing => MISSING.to(l)
         .Forbidden => FORBIDDEN.to(l)
-        .Banned { reason } => if reason.is_empty() { denial(l, .Banned) } else { "${denial(l, .Banned)} $reason" }
+        .Banned { reason } => if reason.is_empty() { denial(l, .Banned) } else { "${denial(l, .Banned)} ${why(l, reason)}" }
         .Denied(d) => denial(l, d)
         .Person { why, .. } => denial(l, why)
-        .TooOften { wait_ms } => match l { .German => "Das war zu oft. Warte ${wait(wait_ms)}.", .English => "That was too often. Wait ${wait(wait_ms)}." }
+        .TooOften { wait_ms } => match l { .German => "Das war zu oft. Warte ${still(l, wait_ms.to_i64())}.", .English => "That was too often. Wait ${still(l, wait_ms.to_i64())}." }
         .Account(no) => account(l, no)
         .Bad { field, why } => bad(field, why).to(l)
         .File(p) => lang.files.problem(l, p)
@@ -36,6 +36,16 @@ pub fn refusal(l: model.Language, r: model.Refusal) -> str {
     }
 }
 
+/// How long to wait, rounded up to the unit that people would say.
+fn still(l: model.Language, ms: i64) -> str {
+    let s = (ms + 999) / 1000
+    if s <= 90 { return "$s s" }
+    let unit: i64 = if s <= 90 * 60 { 60 } else if s <= 36 * 3600 { 3600 } else { 86_400 }
+    span(l, (s + unit - 1) / unit * unit * 1000)
+}
+
+fn why(l: model.Language, reason: str) -> str { match l { .German => "Grund: $reason", .English => "Reason: $reason" } }
+
 /// Every field names what it wants, not only that it is wrong.
 fn bad(field: model.Field, why: model.Why) -> Text {
     match (field, why) {
@@ -46,7 +56,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Password, .Short) => Text { de: "Das Passwort braucht mindestens 8 Zeichen.", en: "The password needs at least 8 characters." }
         (.Password, .Long) => Text { de: "Das Passwort darf höchstens 128 Zeichen haben.", en: "The password may have at most 128 characters." }
         (.Password, .Common) => Text { de: "Dieses Passwort ist zu bekannt. Nimm ein anderes.", en: "This password is too common. Choose another one." }
-        (.Password, _) => Text { de: "Adresse oder Passwort stimmt nicht.", en: "The address or the password is wrong." }
+        (.Password, _) => Text { de: "Das Passwort stimmt nicht.", en: "The password is wrong." }
         (.Name, .Empty) => Text { de: "Gib einen Namen ein.", en: "Enter a name." }
         (.Name, .Long) => Text { de: "Der Name ist zu lang.", en: "The name is too long." }
         (.Name, .Taken) => Text { de: "Diesen Namen kannst du nicht verwenden.", en: "You cannot use this name." }
@@ -111,6 +121,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Title, .Empty) => Text { de: "Gib dem Beitrag einen Titel.", en: "Give the post a title." }
         (.Title, .Long) => Text { de: "Der Titel darf höchstens 100 Zeichen haben.", en: "The title may have at most 100 characters." }
         (.Title, _) => Text { de: "Der Titel enthält Zeichen, die nicht erlaubt sind.", en: "The title contains characters that are not allowed." }
+        (.Tag, _) => Text { de: "Ein Kürzel hat 2 bis 4 Buchstaben oder Ziffern.", en: "A tag has 2 to 4 letters or digits." }
         (.Tags, .Empty) => Text { de: "Wähle mindestens einen Tag.", en: "Choose at least one tag." }
         (.Tags, _) => Text { de: "Ein gewählter Tag wurde inzwischen gelöscht.", en: "A chosen tag has been deleted in the meantime." }
         (.Setting(s), _) => bad_setting(s, why)

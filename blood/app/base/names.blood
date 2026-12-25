@@ -25,11 +25,13 @@ pub fn Core.role_at(c: Core, id: model.Id<model.Role>) -> Option<model.Role> {
 /// Why something was refused, with the moment from which it works again.
 pub fn Core.why(c: Core, r: model.Refusal) -> str {
     let says = lang.refusal(c.language, r)
-    let until: i64 = match r { .Denied(.TimedOut { until_ms }) | .Denied(.Waiting { until_ms }) => until_ms, _ => 0 }
+    let (until, again): (i64, bool) = match r {
+        .Denied(.TimedOut { until_ms }) | .Denied(.Waiting { until_ms }) => (until_ms, false)
+        .Denied(.AskedLately { until_ms }) => (until_ms, true)
+        _ => (0, false)
+    }
     if until <= c.now_ms || until >= model.FOR_EVER { return says }
-    let at = c.moment(until)
-    let today = c.moment(c.now_ms)
-    "$says ${lang.places.until(c.language, if at.day_number == today.day_number { at.clock() } else { at.full(c.language) })}"
+    "$says ${if again { lang.places.again(c.language, c.when(until)) } else { lang.places.until(c.language, c.when(until)) }}"
 }
 
 /// The address of a conversation, or of one message in it.

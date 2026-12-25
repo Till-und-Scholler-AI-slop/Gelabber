@@ -11,9 +11,9 @@ pub fn small_path(path: str, n: u8) -> str { "$path.$n" }
 
 /// The file has its final name only once all of it is on the disk, so a crash leaves a `part` or a
 /// smaller version without its file. The next start clears both.
-priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs } fails { model.Refusal, std.sys.IoError } {
+priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs, Memory } fails { model.Refusal, std.sys.IoError } {
     let bytes = std.sys.Fs.read(part)?
-    let got = upload.take(bytes, claimed)?
+    let got = taken_in(bytes, claimed)?
     // Most files are as they were. Those are not written a second time.
     if got.bytes == bytes { sync(part)? } else { write(part, got.bytes)? }
     finish(part, path, got)?
@@ -26,8 +26,10 @@ priv enum Remake {
 }
 
 /// Keeps what becomes of the file at `from`.
-priv fn remade(from: str, to: str, how: Remake) -> Kept needs { std.sys.Fs } fails { model.Refusal, std.sys.IoError } {
+priv fn remade(from: str, to: str, how: Remake) -> Kept needs { std.sys.Fs, Memory } fails { model.Refusal, std.sys.IoError } {
     let bytes = std.sys.Fs.read(from)?
+    let need = room_for(bytes)?
+    defer Memory.give(need)
     let got = match how {
         .Cut { part, cut } => upload.cut(bytes, part, cut)?
         .Shrink => upload.shrink(bytes)?
@@ -59,8 +61,11 @@ priv fn sync(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 @derive(Eq, Show)
 pub struct CropOut { files: str, from: i64, id: i64, how: model.File.Cut }
 
-priv fn crop_out(p: CropOut) -> Kept needs { std.sys.Fs } fails { model.Refusal, std.sys.IoError } {
-    let got = upload.crop(std.sys.Fs.read(std.path.join(p.files, "${p.from}"))?, p.how)?
+priv fn crop_out(p: CropOut) -> Kept needs { std.sys.Fs, Memory } fails { model.Refusal, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(std.path.join(p.files, "${p.from}"))?
+    let need = room_for(bytes)?
+    defer Memory.give(need)
+    let got = upload.crop(bytes, p.how)?
     let part = std.path.join(p.files, "${p.id}.part")
     write(part, got.bytes)?
     finish(part, std.path.join(p.files, "${p.id}"), got)?

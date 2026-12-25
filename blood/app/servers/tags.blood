@@ -31,7 +31,7 @@ pub fn draw_seen(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Row, "found-head") { mut b =>
             draw_face(x.name, x.server, x.picture, 40, mut b)
             b.words(.Heading, "found-name", x.name)
-            if !x.listing.tag.is_empty() { kit.chip(mut b, "${x.listing.tag_icon}${x.listing.tag}") }
+            if !x.listing.tag.is_empty() { app.text.tag_chip(mut b, x.listing.tag_icon, x.listing.tag) }
         }
         b.words(.Para, "join-text", x.about)
         b.words(.Para, "field-hint", facts(c, x))

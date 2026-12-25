@@ -97,7 +97,8 @@ fn Desk.step(mut d: Desk, mut a: app.shell.App, now: i64, id: u32, key: ui.KeyIn
     let to = match key { .Home => 0, .End => n - 1, .Up | .Left => at - 1, _ => at + 1 }
     to = if group != 0 { (to + n) % n } else { std.num.clamp<i64>(to, 0, n - 1) }
     d.want = all[to.to_u64()]
-    if group != 0 && to != at { d.does(mut a, now, d.want, .Press, "") }
+    // An arrow chooses among choices and tabs. A button that does something waits for Enter.
+    if group != 0 && to != at && a.screen.root.at(d.want) is .Some(x) && x.kind is .Radio | .Tab { d.does(mut a, now, d.want, .Press, "") }
 }
 
 /// The same inside a list: through the buttons of a message and out of it, or in a grid such as that of the

@@ -43,7 +43,7 @@ projects run here too.
   `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 - Before each commit `tools/gate.sh YOUR_PACKAGES` passes. Programs are built with `tools/build.sh` only.
 - **The whole app must keep running.** `tools/live.sh` plays it at the real server, in two browsers and in the desktop
-  program, and the landing does not run it. When you change something it uses (signing in and out, writing, editing, calls, a
+  program, and is the last part of a landing. When you change something it uses (signing in and out, writing, editing, calls, a
   dialog in between), change `host/web/test/live.mjs` and `tools/ride/main.blood` in the same commit and run it before you land.
 - **Land after every group of functions that works,** with `python3 tools/land.py` in the background. It is the only way onto
   the shared branch. It takes half an hour or more and tests everybody who waits together, so land a group and not each

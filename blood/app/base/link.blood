@@ -26,6 +26,8 @@ pub struct Link {
     asked: Vec<Asked> = []
     /// Attempts since the last time the connection stood.
     tries: u64 = 0
+    /// Whose session it was when it stood last.
+    priv whose: Option<model.Id<model.User>> = .None
     /// The version of the server, empty before its first answer.
     release: str = ""
     /// The server has no place for one more window of this person.
@@ -36,6 +38,10 @@ pub struct Link {
     /// said something. 0 for never.
     priv gone_ms: i64 = 0
     priv back_ms: i64 = 0
+    /// So many times in a row it broke soon after it stood.
+    priv brief: u64 = 0
+    /// Since when it stands.
+    priv stood_ms: i64 = 0
     priv heard_ms: i64 = 0
     /// When the client asked whether anybody is there, without an answer yet.
     priv beat_ms: i64 = 0
@@ -53,6 +59,8 @@ const BEAT_MS: i64 = 15_000
 /// The first attempt after a break starts at once, and each later one after twice the time.
 const PAUSE_FIRST: i64 = 200
 const PAUSE_MOST: i64 = 2000
+/// A connection that breaks earlier did not really stand.
+const BRIEF_MS: i64 = 3000
 /// Another window has to be closed first.
 const FULL_MS: i64 = 30_000
 /// Before the server ever answered. The person sees how long it takes.
@@ -156,7 +164,9 @@ pub fn Link.leave(mut l: Link, mut fx: Vec<Fx>) {
     l = Link { phase: .SignedOut, up: l.up, next: l.next, random: l.random }
 }
 
+/// Without anybody signed in there is nobody to ask for, and whoever signs in next must not send it.
 pub fn Link.ask(mut l: Link, now: i64, move command: model.Command, mut fx: Vec<Fx>) {
+    if l.phase is .SignedOut { return }
     let a = Asked { id: l.next, command: move command }
     l.next += 1
     if l.phase is .Live {
@@ -184,6 +194,11 @@ pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 }
 
 fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
+    // A server that greets and hangs up at once must not be asked again and again without a pause.
+    if l.phase is .Live {
+        l.brief = if now - l.stood_ms >= BRIEF_MS { 0 } else { l.brief + 1 }
+        l.tries = if l.brief > 1 { l.brief - 1 } else { 0 }
+    }
     let tries = l.tries
     l.tries += 1
     l.full = false
@@ -247,6 +262,10 @@ pub fn Link.text(mut l: Link, now: i64, text: str, mut fx: Vec<Fx>, mut out: Vec
         .Welcome { session, seq, release, start } => {
             l.release = move release
             l.seen = .Some(model.Seen { session: move session, seq })
+            // Another tab may have signed somebody else in. What the one before asked for must not be done in their name.
+            let me = start.accounts.me
+            if l.whose is .Some(was) && was != me { l.asked.clear() }
+            l.whose = .Some(me)
             out.push(.Start(move start))
             l.live(now, mut fx)
         }
@@ -301,6 +320,7 @@ fn Link.live(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     }
     l.phase = .Live
     l.tries = 0
+    l.stood_ms = now
     l.full = false
     l.gone_ms = 0
     for a in mut l.asked {

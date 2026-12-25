@@ -91,7 +91,12 @@ priv fn is_known(mime: str) -> bool {
 
 /// Refuses a file that is not what it claims, and pictures no browser could open. What it takes in
 /// carries no place, no camera and no history any more.
-pub fn take(b: [u8], claimed: str) -> Taken fails { model.Refusal } {
+pub fn take(b: [u8], claimed: str) -> Taken fails { model.Refusal } { look_into(b, claimed, true)? }
+
+/// The same without opening a picture: it gets no smaller versions and no colour.
+pub fn take_shut(b: [u8], claimed: str) -> Taken fails { model.Refusal } { look_into(b, claimed, false)? }
+
+priv fn look_into(b: [u8], claimed: str, opens: bool) -> Taken fails { model.Refusal } {
     if b.is_empty() { fail no(.Empty) }
     let mime = mime_of(b)
     let said = claimed.split(";")[0].trim().clone()
@@ -103,7 +108,7 @@ pub fn take(b: [u8], claimed: str) -> Taken fails { model.Refusal } {
         is = was.clone()
         mime = "$was/${mime.split("/")[1]}"
     }
-    if is == "image" { return take_picture(b, mime)? }
+    if is == "image" { return take_picture(b, mime, opens)? }
     if is == "video" || is == "audio" { return take_film(b, mime) }
     Taken { look: Look { mime }, bytes: b.to_vec(), small: [] }
 }
@@ -143,14 +148,14 @@ priv fn shot(b: [u8], mime: str) -> Shot fails { Odd } {
 }
 
 /// A picture that nobody can read is refused, because nobody could say what else is in it.
-priv fn take_picture(b: [u8], mime: str) -> Taken fails { model.Refusal } {
+priv fn take_picture(b: [u8], mime: str, opens: bool) -> Taken fails { model.Refusal } {
     let got: Option<Shot> = try shot(b, mime)
     let .Some(s) = got else { fail no(.NotWhatItSays) }
     if s.w == 0 || s.h == 0 { fail no(.NotWhatItSays) }
     if s.w > PICTURE_SIDE_MOST || s.h > PICTURE_SIDE_MOST || s.w * s.h > PICTURE_PIXELS_MOST { fail no(.TooManyPoints) }
     let (w, h) = if s.turn >= 5 { (s.h, s.w) } else { (s.w, s.h) }
     let look = Look { mime: mime.clone(), width: w.to_i64(), height: h.to_i64(), moves: s.moves }
-    let made: Option<Made> = if mime == "image/avif" || mime == "image/heic" { .None } else { try smaller(b, mime, s.w, s.h, s.turn) }
+    let made: Option<Made> = if !opens || mime == "image/avif" || mime == "image/heic" { .None } else { try smaller(b, mime, s.w, s.h, s.turn) }
     match move made {
         .Some(m) => Taken { look: Look { colour: m.colour, ..look }, bytes: s.clean.clone(), small: m.all.clone() }
         // Its head is fine but its body is not. A browser shows what there is of it.

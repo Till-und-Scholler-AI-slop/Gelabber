@@ -6,7 +6,7 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let worn = s.worn(c)
     if c.system_strong && !c.chose(NO_HINT, false) && !kit.is_strong(worn) {
         let id = if worn.dark { "high-contrast-dark" } else { "high-contrast-light" }
-        kit.notice(mut b, kit.Notice { text: c.t(lang.themes.HINT), icon: "eye", inside: true }) { mut b =>
+        kit.notice(mut b, kit.Notice { text: lang.themes.more_contrast(c.language, c.t(lang.themes.name(id))), icon: "eye", inside: true }) { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.themes.NOT_NOW), tone: .Bare, small: true }, Msg.HideHint)
             kit.button(mut b, kit.Button { label: c.t(lang.themes.TRY), small: true }, Msg.Try(id.clone()))
         }
@@ -15,7 +15,7 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.themes.GALLERY), text: c.t(lang.themes.GALLERY_TEXT), everywhere: true, mark: "gallery" }) { mut b =>
         b.enter(view.Node { kind: .Group, look: "theme-chips", label: c.t(lang.themes.GALLERY) })
         let names: [lang.Text; 4] = [lang.themes.ALL, lang.themes.LIGHT, lang.themes.DARK, lang.themes.MINE]
-        for i in 0..4 { kit.chip_choice(mut b, c.t(names[i]), s.shown == i, Msg.Shown(i)) }
+        for i in 0..4 { kit.chip_one(mut b, c.t(names[i]), s.shown == i, Msg.Shown(i)) }
         b.leave()
         let show: Vec<(model.Theme, bool)> = []
         for t in d.own { if s.shown == 0 || s.shown == 3 || (s.shown == 2) == t.dark { show.push((t.clone(), true)) } }
@@ -28,7 +28,7 @@ fn themes(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Row, "theme-chips") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.themes.NEW), icon: "plus" }, Msg.New)
             let on = b.on(.Files, Msg.Import { files: "" })
-            b.enter(view.Node { kind: .FilePick, look: "button", label: c.t(lang.themes.OPEN), fill: ".json,application/json", on: [on] })
+            b.enter(view.Node { kind: .FilePick, look: "quiet", label: c.t(lang.themes.OPEN), fill: ".json,application/json", on: [on] })
             kit.icon(mut b, "upload", 16)
             b.run(c.t(lang.themes.OPEN))
             b.leave()

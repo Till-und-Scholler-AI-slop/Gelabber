@@ -52,6 +52,18 @@ test "ACC-181 a friend request is accepted or declined" {
     }
 }
 
+test "ACC-181 whoever was declined reads from when they can ask again" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "ada.b")
+    for (until, says) in [(NOW + 3_600_000, "Wieder möglich: 15:20."), (NOW + 86_400_000, "Wieder möglich: 24. Dezember 2026, 14:20 Uhr.")] {
+        p.fake.refuse = .Some(.Denied(.AskedLately { until_ms: until }))
+        p.press("Anfrage senden")
+        assert p.hint("Benutzername oder Freundescode").starts_with("Du hast vor Kurzem schon gefragt. Wieder möglich: ")
+        assert p.hint("Benutzername oder Freundescode").contains(says)
+    }
+}
+
 test "ACC-182 an own friend request is taken back" {
     let (p, _) = friendly("/d/friends", 1280)
     p.press("Hinzufügen")
@@ -120,14 +132,23 @@ test "ACC-167 an empty nickname is none, also when the friendship is over" {
     p.type_into("Spitzname", "Mirabelle")
     p.press("Speichern")
     p.press("Mehr: Mirabelle")
+    p.press("Spitzname")
+    p.type_into("Spitzname", "")
+    p.press("Speichern")
+    assert !p.says("Mirabelle")
+    p.press("Mehr: Mira Lang")
+    p.press("Spitzname")
+    p.type_into("Spitzname", "Mirabelle")
+    p.press("Speichern")
+    p.press("Mehr: Mirabelle")
     p.press("Freundschaft beenden")
     p.press("Freundschaft beenden")
     p.press("Mirabelle")
     p.press("Profil")
     p.press("Mehr: Mirabelle")
-    p.press("Spitzname")
-    p.type_into("Spitzname", "")
-    p.press("Speichern")
+    // Another one is for friends only.
+    assert !p.has("Spitzname")
+    p.press("Spitznamen entfernen")
     assert !p.says("Mirabelle") && p.says("Mira Lang")
 }
 
@@ -136,7 +157,9 @@ test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that 
     p.press("Rafi, 🎬 Im Kino")
     p.press("Status setzen")
     p.type_into("Was machst du gerade?", "Beim Bäcker")
-    p.type_into("Emoji", "🥐")
+    // The emoji comes from the list as well as from the keyboard.
+    p.press("Emoji wählen")
+    p.press("Croissant")
     p.press("Endet: Heute")
     p.press("1 Stunde")
     p.press("Speichern")
@@ -152,6 +175,16 @@ test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that 
     p.press("Rafi, 🥐 Noch beim Bäcker")
     p.press("Status entfernen")
     assert p.has("Rafi, @rafi")
+    // A word is no emoji: said at its field, and nothing typed is lost.
+    p.press("Rafi, @rafi")
+    p.press("Status setzen")
+    p.type_into("Was machst du gerade?", "Müde")
+    p.type_into("Emoji", "schläft")
+    p.press("Speichern")
+    assert p.hint("Emoji") == "Das Zeichen muss ein einzelnes Emoji sein." && p.hint("Was machst du gerade?") == ""
+    p.type_into("Emoji", "😴")
+    p.press("Speichern")
+    assert p.has("Rafi, 😴 Müde")
 }
 
 test "ACC-172 a presence set by hand says until when it holds" {
@@ -231,4 +264,14 @@ test "ACC-116 a friend whose account is deleted leaves the list of friends at on
     p.fake.tell(.Account(.Changed(model.User { id: s.mira, name: "", username: "", state: .Gone })))
     p.settle()
     assert !p.has("Mehr: Mira Lang") && !p.has("Mehr: Gelöschter Nutzer")
+}
+
+test "ACC-177 a sentence that ends with a name has one full stop, whatever the name ends in" {
+    let s = sample()
+    let _ = s.fake.add_person("Kim R.", "kim.r")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d/friends", language: "en-GB", ..begin_wide() })
+    p.press("Add")
+    p.type_into("Username or friend code", "kim.r")
+    p.press("Send request")
+    assert p.app.s.core.toasts.any({ t => t.text == "Request sent to Kim R." })
 }

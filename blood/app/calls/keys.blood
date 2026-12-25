@@ -49,8 +49,8 @@ fn refusal(c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> Option<s
     let writes = c.mac() && k.alt && !k.meta && k.types() && (k.key == "Dead" || k.key.len() > 1 && k.key.byte(0) >= 128)
     if k.code == "AltGraph" || writes { return .Some(c.t(lang.callkeys.ALT_GR)) }
     if !(act is .Talk) {
-        if k.is_mod() { return .Some(c.t(lang.callkeys.ALONE)) }
-        if k.types() && !(k.ctrl || k.alt || k.meta) { return .Some(c.t(lang.callkeys.TYPES)) }
+        if k.is_mod() { return .Some(c.t(if c.mac() { lang.callkeys.ALONE_MAC } else { lang.callkeys.ALONE })) }
+        if k.types() && !(k.ctrl || k.alt || k.meta) { return .Some(c.t(if c.mac() { lang.callkeys.TYPES_MAC } else { lang.callkeys.TYPES })) }
     }
     if !k.is_mod() && c.use_of(k.plain()) is .Some(what) { return .Some(lang.callkeys.ours(c.language, c.t(what))) }
     let combo = k.combo()
@@ -167,6 +167,8 @@ fn reach(s: State, c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> 
 
 pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     let out = view_keys(s, c)
+    // The key to talk stays the key to talk, whatever lies over the page.
+    if by_key(c) && c.bind(.Talk) is .Some(k) { out.retain { x => !x.key.hit(k) } }
     if c.calls.place() is .None { return out }
     for act in app.base.CALL_ACTS {
         // The window of the program tells what somebody assigned with `Held`: by its place, which a letter does not have.
@@ -175,6 +177,13 @@ pub fn shortcuts(s: State, c: app.base.Core) -> Vec<app.base.Short<Msg>> {
     }
     out
 }
+
+/// Whether the key to talk counts, also while we are muted. Some channels allow nothing else.
+fn by_key(c: app.base.Core) -> bool { c.calls.setup.settings.by_key || c.calls.here is .Some(h) && !h.rights.open_mic }
+
+/// Whether a picture may have this key now, because it is the one to talk and we talk by voice. Whoever watches a
+/// key takes it from the page.
+fn is_free(s: State, c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> bool { act is .Talk && !by_key(c) && view_keys(s, c).any({ x => x.key.hit(k) }) }
 
 /// Tells the host which keys it has to watch while a call runs.
 fn watch_keys(mut s: State, mut c: app.base.Core) {
@@ -189,7 +198,7 @@ fn watch_keys(mut s: State, mut c: app.base.Core) {
         }
     }
     let want: Vec<str> = []
-    if on { for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && (act is .Talk || k.code.starts_with("Mouse") || c.desk.is_some() && c.has_bound(act)) && !is_everywhere(s, act) { want.push(k.combo()) } } }
+    if on { for act in app.base.CALL_ACTS { if c.bind(act) is .Some(k) && (act is .Talk || k.code.starts_with("Mouse") || c.desk.is_some() && c.has_bound(act)) && !is_everywhere(s, act) && !is_free(s, c, act, k) { want.push(k.combo()) } } }
     if want == s.keys.watched { return }
     s.keys.watched = want.clone()
     c.fx.push(.Watch { keys: move want })

@@ -23,6 +23,8 @@ pub struct State {
     flags: Option<Flags> = .None
     /// The newest first.
     notices: Vec<model.Report.Notice> = []
+    /// The servers whose flags this person looks at, and how many channels they see there.
+    looks: Vec<(model.Id<model.Server>, u64)> = []
 }
 
 @derive(Eq, Show)
@@ -104,9 +106,11 @@ pub fn moderates(c: app.base.Core, server: model.Id<model.Server>) -> bool {
 }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
-    if of is .Server { server } && moderates(c, server) { return [app.base.Section { key: "flags", title: lang.reports.FLAGS, icon: "flag", group: lang.settings.GROUP_SAFETY, rank: 220 }] }
+    if of is .Server { server } && moderates(c, server) { return [app.base.Section { key: "flags", title: lang.reports.FLAGS, icon: "flag", group: lang.settings.GROUP_SAFETY, rank: 220, count: c.flags.lookup(server) ?? 0 }] }
     []
 }
+
+fn looks_at(c: app.base.Core) -> Vec<(model.Id<model.Server>, u64)> { [ (s.id, c.rooms.filter({ r => r.server == .Some(s.id) }).len()) for s in c.servers if c.mine(s.id) is .Some(m) && m.reads_flags() ] }
 
 /// Loads the page of flags when somebody comes to it, and forgets it when they leave.
 fn come(mut s: State, mut c: app.base.Core) {
@@ -122,10 +126,18 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Report { about, flag } => s.form = .Some(Form { about: about.clone(), flag })
         .Started => {
             c.ask(.Report(.Mine))
+            s.looks = looks_at(c)
             s.flags = .None
             come(mut s, mut c)
         }
         .Went => come(mut s, mut c)
+        // The server counts what this person may look at, and says a number only when a flag comes or goes.
+        .Event(.Server(_)) => {
+            let now = looks_at(c)
+            if now == s.looks { return }
+            s.looks = move now
+            c.ask(.Report(.Mine))
+        }
         .Yes { command: .Report(cmd), reply } => done(mut s, cmd, reply, mut c)
         .No { command: .Report(cmd), refusal } => {
             if cmd is .Send { .. } | .Flag { .. } {

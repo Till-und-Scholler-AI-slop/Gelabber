@@ -840,7 +840,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "server-stats" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }]
         "server-stats-table" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }, .Press { name: "Wochenzahlen als Tabelle" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
-        "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung" }]
+        "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung, 1 Beitrittsanfrage" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
         "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
         "new-plan" => [.Press { name: "Event planen" }, .Type { into: "Titel", text: "Spieleabend" }, .Type { into: "Beginnt um", text: "10:00" }, .Press { name: "Planen" }]
@@ -882,7 +882,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
-        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
+        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen …" }]
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
         "search" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "see" }, .Press { name: "Server" }]
         "search-filters" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "hat:bild von:m" }]
@@ -1288,6 +1288,10 @@ pub fn Play.step(mut p: Play, s: Step) {
 }
 
 test "every scene can be played on a wide screen and on a phone" {
+    let known: Set<str> = Set.new()
+    for l in app.shell.looks() { known.insert(l.name.clone()) }
+    // The pieces of an effect are styled where they are drawn, in `kit/art.blood`.
+    known.insert("art-bit")
     for name in scenes() {
         for width in [1280i64, 390i64] {
             let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })
@@ -1297,6 +1301,9 @@ test "every scene can be played on a wide screen and on a phone" {
             assert p.app.screen.root.unnamed() == []
             assert strange_icons(p.app.screen.root) == []
             assert careless(p.app.screen.root) == []
+            let used: Set<str> = Set.new()
+            p.app.screen.root.looks(mut used)
+            for l in used.items_view() { if !known.contains(l) { assert "$name: $l" == "" } }
         }
     }
 }

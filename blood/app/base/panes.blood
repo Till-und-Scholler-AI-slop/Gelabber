@@ -51,9 +51,18 @@ pub fn Core.widen(mut c: Core, p: Pane, to: str) {
     c.save("width.${p.name}", "${std.num.clamp<i64>(n, p.least, p.most)}")
 }
 
-/// Whether the list of channels is folded away. Only beside a conversation, whose header can bring it back.
+/// Whether the list of channels is folded away.
 pub fn Core.is_folded(c: Core) -> bool { c.can_fold() && c.chose("folded", false) }
-pub fn Core.can_fold(c: Core) -> bool { !(c.shape is .Phone) && c.place is .Room { .. } }
+
+/// Only beside a page whose header can bring the list back. The settings have their sections in its place.
+pub fn Core.can_fold(c: Core) -> bool {
+    if c.shape is .Phone || c.shut_out() is .Some(_) || !c.is_there(c.place) { return false }
+    match c.place {
+        .Room { .. } | .NewPost { .. } | .Board(_) | .Overview(_) | .Talk(_) | .Home | .Friends | .Friend { .. } | .Requests | .Official | .Discover { .. } | .JoinRequests | .Invite { .. } | .Template { .. } | .Share => true
+        .Start | .Server(_) | .Settings { .. } | .Door(_) | .Parts | .Lost { .. } => false
+    }
+}
+
 pub fn Core.fold(mut c: Core) { if c.can_fold() { c.choose("folded", !c.chose("folded", false)) } }
 
 /// The places that were open last, the newest first.

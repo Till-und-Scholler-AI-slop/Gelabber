@@ -1,0 +1,40 @@
+namespace host.window
+
+fn asks(key: str, shot: str) -> app.base.ApartWindow { app.base.ApartWindow { key: key.clone(), shot: shot.clone(), title: "Mira – Live – Gelabber", name: "Mira – Live", back: "Zurückholen" } }
+
+fn renewed(mut c: Client) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for o in std.mem.replace(mut c.call, []) { if o is .Do { what: .Reload { seat, .. }, .. } { out.push(seat) } }
+    out
+}
+
+test "VOX-116 pictures of a call have a window each, with a picture and a zoom of their own" {
+    let c = start(Kept {})
+    c.call.clear()
+    c.perform(.Apart { windows: [asks("7 Live", "2 Live"), asks("8 Camera", "3 Camera")] }, 0)
+    assert c.aparts.len() == 2 && renewed(mut c) == [2, 3]
+    let (a, b) = (c.aparts[0].win, c.aparts[1].win)
+    assert a != b && a != host.desk.MAIN && b != host.desk.MAIN
+    assert c.window_of("2 Live") == a && c.window_of("3 Camera") == b && c.window_of("3 Live") == host.desk.MAIN
+    c.step(.Apart { win: a, what: .Sized { w: 800.0, h: 450.0 } })
+    c.step(.Apart { win: a, what: .Zoom { by: 100, u: 5000, v: 5000 } })
+    assert c.aparts[0].there && c.aparts[0].zoom.percent == 200 && c.aparts[1].zoom.percent == 100
+    // A window as wide as this gets the large picture, the other one the small.
+    c.step(.Apart { win: b, what: .Sized { w: 300.0, h: 200.0 } })
+    c.measure()
+    let sizes: Vec<(u16, media.wire.Size)> = []
+    for o in c.call { if o is .Boxes { boxes } { sizes = [(x.shot.seat, x.size) for x in boxes] } }
+    assert sizes == [(2, .Large), (3, .Small)]
+}
+
+test "VOX-117 a window goes on with its picture when that comes back from another seat, and closes when the client says so" {
+    let c = start(Kept {})
+    c.perform(.Apart { windows: [asks("7 Live", "2 Live")] }, 0)
+    let win = c.aparts[0].win
+    c.perform(.Apart { windows: [asks("7 Live", "5 Live")] }, 0)
+    assert c.aparts[0].win == win && c.window_of("5 Live") == win
+    c.call.clear()
+    c.perform(.Apart { windows: [] }, 0)
+    // The stage gets a whole picture and not the rest of one.
+    assert c.aparts.is_empty() && renewed(mut c) == [5]
+}

@@ -19,6 +19,8 @@ pub struct Invite {
     terms: Invite.Terms
     ends_ms: Option<i64>
     uses: i64
+    /// Lets people in at once, also where others have to ask.
+    direct: bool = false
 }
 
 /// None means without end, and as often as people like.

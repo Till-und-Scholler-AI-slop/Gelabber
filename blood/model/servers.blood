@@ -37,6 +37,8 @@ pub struct Server {
     must_answer: bool = false
     /// None: it does not stand in the directory.
     listing: Option<Listing> = .None
+    /// What the listing held when it was taken out, for whoever puts it in again.
+    was_listed: Option<Listing> = .None
     /// Its own, for messages and reactions on it.
     emoji: Emoji.Shelf = Emoji.Shelf {}
 }

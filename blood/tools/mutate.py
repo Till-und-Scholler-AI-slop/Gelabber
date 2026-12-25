@@ -107,4 +107,4 @@ def main():
         print(f"{name}: found {sum(r[2 + i] == 'found' for r in rows)} of {len(rows)}")
     if len(suites) > 1: print(f"together: found {sum('found' in r[2:2 + len(suites)] for r in rows)} of {len(rows)}")
 
-main()
+if __name__ == "__main__": main()

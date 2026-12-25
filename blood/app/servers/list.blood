@@ -89,8 +89,12 @@ fn on_list(mut s: State, move m: ListMsg, mut c: app.base.Core) {
         .Into { room, parent } => {
             c.ask(.Server(.MoveRoom { room, parent, before: .None }))
             c.focus("room:${room.n}")
+            if c.room_at(room) is .Some(r) { c.announce(lang.rooms.moved_into(c.language, c.room_name(r), match parent { .Some(id) => match c.room_at(id) { .Some(x) => c.room_name(x), .None => "" }, .None => c.t(lang.rooms.NO_CATEGORY) })) }
         }
-        .Delete(room) => c.ask(.Server(.DeleteRoom { room }))
+        .Delete(room) => {
+            c.drops = .Some(room)
+            c.ask(.Server(.DeleteRoom { room }))
+        }
         .Turn(what) => { if c.server is .Some(id) { c.save(own(c, what, id), if chose(c, what, id) { "" } else { "yes" }) } }
     }
 }
@@ -103,6 +107,11 @@ fn behind(row: Vec<model.Id<model.Room>>, on: model.Id<model.Room>, moving: mode
         if x == on { seen = true }
     }
     .None
+}
+
+fn comes_first(row: Vec<model.Id<model.Room>>, a: model.Id<model.Room>, b: model.Id<model.Room>) -> bool {
+    for x in row { if x == a || x == b { return x == a } }
+    false
 }
 
 fn ids(rooms: Vec<model.Room>) -> Vec<model.Id<model.Room>> {
@@ -126,7 +135,10 @@ fn drop(mut c: app.base.Core, d: view.Dropped, on: Spot) {
             if m.kind is .Category {
                 if id == moving { return }
                 let .Some(server) = m.server else { return }
-                let before: Option<model.Id<model.Room>> = if d.at is .Before { .Some(id) } else { behind(ids(c.categories(server)), id, moving) }
+                let row = ids(c.categories(server))
+                // On the middle of a heading it takes that place: the others make room the way it came from.
+                let first = d.at is .Before || d.at is .Into && comes_first(row, id, moving)
+                let before: Option<model.Id<model.Room>> = if first { .Some(id) } else { behind(row, id, moving) }
                 c.ask(.Server(.MoveRoom { room: moving, parent: .None, before }))
             } else { c.ask(.Server(.MoveRoom { room: moving, parent: .Some(id), before: .None })) }
         }
@@ -232,18 +244,7 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Nav, look: "rooms", label: c.t(lang.servers.ROOMS) })
     let pins: Vec<model.Room> = []
     for p in marked(c, PINS, id) { if c.room_at(p) is .Some(r) && r.server == .Some(id) && c.shows(r) { pins.push(r) } }
-    let folds = marked(c, FOLDS, id)
-    let bald = chose(c, HIDE_MUTED, id)
-    let texts = c.row_of(id, .None, false).filter({ r => !bald || !is_put_away(c, r) })
-    let voices = c.row_of(id, .None, true).filter({ r => !bald || !is_put_away(c, r) })
-    let categories: Vec<Group> = []
-    for x in c.categories(id) {
-        let all = c.row_of(id, .Some(x.id), false)
-        let rooms = all.filter({ r => !bald || !is_put_away(c, r) })
-        // One that is empty anyway stays, or nobody could fill it.
-        if rooms.is_empty() && !all.is_empty() { continue }
-        categories.push(Group { of: x.clone(), rooms: rooms.clone() })
-    }
+    let (texts, voices, categories) = groups(c, id)
     b.enter(view.Node { kind: .List, look: "room-list" })
     draw_way(c, id, mut b)
     if !pins.is_empty() {
@@ -254,14 +255,13 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     // Without any category the headings are where a manager begins.
     let bare = manage && categories.is_empty()
-    if bare || !texts.is_empty() { draw_loose(c, .Text, manage, mut b) }
+    if bare || !texts.is_empty() && !(pins.is_empty() && is_taken(c, categories, lang.servers.TEXT_ROOMS)) { draw_loose(c, .Text, manage, mut b) }
     for r in texts { draw_room(c, r, .Room(r.id), manage, mut b) }
-    if bare || !voices.is_empty() { draw_loose(c, .Voice, manage, mut b) }
+    if bare || !voices.is_empty() && !(pins.is_empty() && is_taken(c, categories, lang.servers.VOICE_ROOMS)) { draw_loose(c, .Voice, manage, mut b) }
     for r in voices { draw_room(c, r, .Room(r.id), manage, mut b) }
     for g in categories {
-        let shut = folds.contains(g.of.id)
-        draw_category(c, g.of, shut, manage, mut b)
-        for r in g.rooms { if !shut || stays(c, r) { draw_room(c, r, .Room(r.id), manage, mut b) } }
+        draw_category(c, g.of, g.shut, manage, mut b)
+        for r in g.rooms { draw_room(c, r, .Room(r.id), manage, mut b) }
     }
     b.leave()
     if texts.is_empty() && voices.is_empty() && categories.is_empty() {
@@ -278,7 +278,33 @@ pub fn draw_rooms(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 /// A category with those of its channels that the list shows.
-struct Group { of: model.Room, rooms: Vec<model.Room> }
+struct Group { of: model.Room, shut: bool, rooms: Vec<model.Room> }
+
+/// What the list of a server shows: text and voice channels outside of all categories, and the categories.
+fn groups(c: app.base.Core, id: model.Id<model.Server>) -> (Vec<model.Room>, Vec<model.Room>, Vec<Group>) {
+    let folds = marked(c, FOLDS, id)
+    let bald = chose(c, HIDE_MUTED, id)
+    let texts = c.row_of(id, .None, false).filter({ r => !bald || !is_put_away(c, r) })
+    let voices = c.row_of(id, .None, true).filter({ r => !bald || !is_put_away(c, r) })
+    let categories: Vec<Group> = []
+    for x in c.categories(id) {
+        let all = c.row_of(id, .Some(x.id), false)
+        let rooms = all.filter({ r => !bald || !is_put_away(c, r) })
+        // One that is empty anyway stays, or nobody could fill it.
+        if rooms.is_empty() && !all.is_empty() { continue }
+        let shut = folds.contains(x.id)
+        categories.push(Group { of: x.clone(), shut, rooms: rooms.filter({ r => !shut || stays(c, r) }) })
+    }
+    (move texts, move voices, move categories)
+}
+
+/// The channels of the list from top to bottom, each once.
+pub fn listed(c: app.base.Core, id: model.Id<model.Server>) -> Vec<model.Room> {
+    let (out, voices, categories) = groups(c, id)
+    for r in voices { out.push(r.clone()) }
+    for g in categories { for r in g.rooms { out.push(r.clone()) } }
+    out
+}
 
 fn chose(c: app.base.Core, what: str, server: model.Id<model.Server>) -> bool { c.kept(own(c, what, server)) == .Some("yes") }
 
@@ -301,6 +327,15 @@ fn draw_way(c: app.base.Core, id: model.Id<model.Server>, mut b: view.Build<Msg>
 
 /// Whether a channel shows although its category is folded.
 fn stays(c: app.base.Core, r: model.Room) -> bool { c.room == .Some(r.id) || !c.badge(r).is_empty() || !c.present(r.id).is_empty() }
+
+/// Whether a category has this name, as those of a new server do. The channels outside of all categories then
+/// go without a heading, so that not two in a row read the same.
+fn is_taken(c: app.base.Core, all: Vec<Group>, name: lang.Text) -> bool {
+    all.any { g =>
+        let own = c.room_name(g.of)
+        own == name.de || own == name.en
+    }
+}
 
 fn draw_loose(c: app.base.Core, kind: model.RoomKind, manage: bool, mut b: view.Build<Msg>) {
     let voice = kind is .Voice

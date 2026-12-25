@@ -133,6 +133,9 @@ fn draw_coming(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
 }
 
 /// The server behind a link, and why it cannot be joined.
+/// Somebody may have been let in since the card was loaded.
+fn is_inside(c: app.base.Core, card: model.Invite.Card) -> bool { card.inside || c.server_at(card.server).is_some() }
+
 fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view.Build<Msg>) {
     draw_banner(card.banner, "banner-card", mut b)
     b.el(.Row, "invite-card") { mut b =>
@@ -145,7 +148,7 @@ fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view
     }
     if !card.about.is_empty() { b.words(.Para, "dialog-text", card.about) }
     if card.ends_ms is .Some(ms) { b.words(.Para, "field-hint", lang.invites.until(c.language, ms, c.zone())) }
-    if card.inside { return }
+    if is_inside(c, card) { return }
     if asked_at(c, card.server) is .Some(a) {
         b.words(.Status, "join-text", if a.state is .Open { c.t(lang.joining.WAITS) } else { "${c.t(lang.joining.DECLINED)}. ${lang.joining.again(c.language, a.again_ms, c.zone())}" })
     } else if card.asks { b.words(.Para, "join-text", c.t(lang.joining.ASKS_HINT)) }
@@ -154,10 +157,11 @@ fn draw_invited(s: State, c: app.base.Core, card: model.Invite.Card, mut b: view
 
 /// The one button under it: go there, join or ask.
 fn invite_step(s: State, c: app.base.Core, card: model.Invite.Card) -> (kit.Button, Msg) {
+    let inside = is_inside(c, card)
     let busy: u32 = if s.into.busy { view.BUSY } else { view.AUTOFOCUS }
     let waits = match asked_at(c, card.server) { .Some(a) => a.state is .Open || a.again_ms > c.now_ms, .None => false }
-    if !card.inside && card.asks { return (kit.Button { label: c.t(lang.joining.ASK), tone: .Main, flags: if waits { view.DISABLED } else { view.AUTOFOCUS } }, Msg.Ask(.Card)) }
-    (kit.Button { label: c.t(if card.inside { lang.invites.OPEN } else { lang.servers.JOIN }), tone: .Main, flags: busy }, Msg.Invite(.Take))
+    if !inside && card.asks { return (kit.Button { label: c.t(lang.joining.ASK), tone: .Main, flags: if waits { view.DISABLED } else { view.AUTOFOCUS } }, Msg.Ask(.Card)) }
+    (kit.Button { label: c.t(if inside { lang.invites.OPEN } else { lang.servers.JOIN }), tone: .Main, flags: busy }, Msg.Invite(.Take))
 }
 
 /// The page of a link that somebody opened.

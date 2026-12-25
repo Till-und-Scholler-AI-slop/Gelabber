@@ -22,5 +22,16 @@ pub fn hues<Msg: std.Storable>(mut b: view.Build<Msg>, p: Hues, pick: (Option<u3
     field(mut b, Field { label: "${p.label}: ${p.own}", value: p.typed.clone(), hint: p.hint.clone(), error: p.error.clone(), key: p.key }, move wrote)
 }
 
+/// Whether this cannot become a colour any more, however somebody types on.
+pub fn is_no_color(text: str) -> bool {
+    let bare = text.trim().replace("#", "")
+    if bare.len() >= 6 { return whole_color(bare) is .None }
+    for i in 0..bare.len() {
+        let x = bare.byte(i)
+        if !(x >= '0' && x <= '9' || x >= 'a' && x <= 'f' || x >= 'A' && x <= 'F') { return true }
+    }
+    false
+}
+
 /// Six characters, with or without a `#` before them. What is still being typed is none.
 pub fn whole_color(text: str) -> Option<u32> { if text.trim().replace("#", "").len() == 6 { color_of(text) } else { .None } }

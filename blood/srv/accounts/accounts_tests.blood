@@ -386,6 +386,17 @@ test "ACC-025 OPS-225 wrong passwords block one place, and the owner's own place
     }
 }
 
+test "half ACC-025 one household is one place, however many IPv6 networks it has" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        s.world.set(.WrongPasswords, "3")?
+        let _ = anna(mut s)
+        for i in 1..=3 { assert send_from(mut s, "2001:db8:1:a0$i::7", FIREFOX, "/api/sign-in", "", anna_with("wrong horse")).status == 401 }
+        assert send_from(mut s, "2001:db8:1:a04::7", FIREFOX, "/api/sign-in", "", anna_with("right horse")).status == 429
+        assert send_from(mut s, "2001:db8:1:b01::7", FIREFOX, "/api/sign-in", "", anna_with("right horse")).status == 200
+    }
+}
+
 test "ACC-025 OPS-226 many places together are blocked too, except where the owner signed in before" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?

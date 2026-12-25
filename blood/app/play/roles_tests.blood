@@ -189,12 +189,17 @@ test "SRV-112 several members get a role at once and lose it again" {
 
 test "SRV-113 the page of a role says what its holders see, write and speak in" {
     let (p, _) = open_roles(1280)
+    let server = p.fake.servers[0].id
+    let _ = p.fake.add_room(server, .Forum, "ideen")
+    p.settle()
     p.press("Spielleitung, 2 Mitglieder")
     p.press("Sichtbarkeit")
     let words = p.app.screen.root.words()
     assert words.contains("leitungSchaltet freiLiest nur")
     assert words.contains("pläneSiehtDarf schreiben")
     assert words.contains("BühneSiehtHört nur zu")
+    // A forum takes posts, not messages.
+    assert words.contains("ideenSiehtDarf schreiben")
     p.press("Musik, 0 Mitglieder")
     let other = p.app.screen.root.words()
     assert !other.contains("leitungSchaltet frei")

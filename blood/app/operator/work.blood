@@ -64,8 +64,8 @@ fn draw_list(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
     let waiting: u64 = match c.operator { .Some(o) => o.waiting.feedback.to_u64(), .None => 0 }
     kit.tabs(mut b, c.t(lang.operator.STATE), [kit.Tab { label: c.t(lang.contact.OPEN), count: waiting }, kit.Tab { label: c.t(lang.contact.DONE) }], if w.done { 1 } else { 0 }) { i => Msg.Done(i == 1) }
     b.enter(view.Node { kind: .Group, look: "op-row", label: c.t(lang.operator.KIND), key: 2 })
-    kit.chip_choice(mut b, c.t(lang.operator.EVERY_KIND), w.kind is .None, Msg.Filter(.None))
-    for k in KINDS { kit.chip_choice(mut b, c.t(app.contact.kind_name(k)), w.kind == .Some(k), Msg.Filter(.Some(k))) }
+    kit.chip_one(mut b, c.t(lang.operator.EVERY_KIND), w.kind is .None, Msg.Filter(.None))
+    for k in KINDS { kit.chip_one(mut b, c.t(app.contact.kind_name(k)), w.kind == .Some(k), Msg.Filter(.Some(k))) }
     b.leave()
     let .Some(page) = w.page else {
         if !failed { kit.skeleton(mut b, 4, false) }

@@ -111,6 +111,56 @@ test "a server that stays silent is given up and tried again" {
     assert stored(f) == "hello;"
 }
 
+test "a server that greets and hangs up at once is not asked without a pause" {
+    let f = Fake.new(begin().now_ms)
+    let _ = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    f.pass(mut c, 60_000)
+    let before = f.attempts
+    for _ in 0..20 {
+        f.cut(true)
+        f.settle(mut c)
+    }
+    // One break soon after another is still mended at once, and from then on the client waits.
+    assert f.attempts == before + 2
+    f.pass(mut c, 2000)
+    assert c.link.phase == .Live
+}
+
+test "what one account asked for never goes out under another" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    f.cut(false)
+    f.settle(mut c)
+    send(mut c, p.room, "from Rafi")
+    // Another tab of the browser has signed Mira in, and its word has not come here yet.
+    f.restart()
+    f.me = .Some(p.other)
+    f.pass(mut c, 5000)
+    assert c.link.phase == .Live && c.me == p.other
+    assert stored(f) == ""
+}
+
+test "an event that never came is noticed at the next one and fetched" {
+    let f = Fake.new(begin().now_ms)
+    let p = place(mut f)
+    let c = app.base.Core.new(begin())
+    c.link.open(f.now_ms, mut c.fx)
+    f.settle(mut c)
+    read(mut c, p.room)
+    f.lose_event = true
+    let _ = f.write(p.other, p.room, "one")
+    let _ = f.write(p.other, p.room, "two")
+    f.settle(mut c)
+    f.pass(mut c, 15_000)
+    assert texts(c, p.room) == "one;two;"
+}
+
 test "on any bad line nothing is lost, doubled or out of order" {
     verify.property(seed: 9, trials: 50) { mut t =>
         let f = Fake.new(begin().now_ms)

@@ -142,6 +142,8 @@ priv fn look(w: srv.live.World, who: Option<srv.live.Actor>, code: str) -> model
     let .Some(c) = w.servers.get_view(r.server) else { fail .Missing }
     let inside = match who { .Some(me) => c.members.contains(me.user), .None => false }
     if !inside && (c.blocked.is_some() || !r.works(srv.live.now_ms())) { fail .Missing }
+    // Nobody new comes in, so the card offers no way.
+    if !inside && c.board.safety.closed { fail .Denied(.ServerClosed) }
     model.Invite.Card {
         code: r.code.clone(), server: r.server, name: c.server.name.clone(), picture: c.server.picture, members: people_in(c), ends_ms: r.ends_ms
         about: c.server.about.clone(), banner: c.server.banner, accent: c.server.accent, asks: c.server.asks && !admits_directly(w, r), question: c.server.question.clone(), must_answer: c.server.must_answer
@@ -216,5 +218,5 @@ priv fn drop_invite(code: str) needs { sql.Db } fails { sql.Error } {
 
 priv fn invite_of(w: srv.live.World, r: InviteRow) -> model.Invite fails { sql.Error } {
     let maker = w.people.get_cloned(r.maker) ?? model.User { id: r.maker, name: "", username: "" }
-    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most, roles: r.role_ids()? }, ends_ms: r.ends_ms, uses: r.uses }
+    model.Invite { code: r.code.clone(), server: r.server, maker, made_ms: r.made_ms, terms: model.Invite.Terms { hours: r.hours, uses: r.uses_most, roles: r.role_ids()? }, ends_ms: r.ends_ms, uses: r.uses, direct: admits_directly(w, r) }
 }

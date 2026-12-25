@@ -1,0 +1,84 @@
+/// What a blocked person does to messages that the other one has seen before. It works as ever for them, and nobody
+/// else learns of it, also after the block. What they do later is everybody's again.
+namespace srv.post
+
+@derive(sql.Row)
+priv struct OwnWords { message: model.Id<model.Message>, text: str, edited_ms: Option<i64>, files: str }
+
+/// The wordings that only their authors read, of messages of one page.
+priv fn own_words(first: model.Id<model.Message>, last: model.Id<model.Message>) -> Vec<OwnWords> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT message, text, edited_ms, files FROM own_words WHERE message >= $first AND message <= $last".query_as<OwnWords>()?
+}
+
+/// This reader's own wording of the message, if there is one.
+priv fn own_of(r: Row, reader: Option<model.Id<model.User>>) -> Option<OwnWords> needs { sql.Db } fails { sql.Error } {
+    if reader != .Some(r.author) { return .None }
+    let got = own_words(r.id, r.id)?
+    if got.is_empty() { .None } else { .Some(got[0].clone()) }
+}
+
+priv fn put_own(o: OwnWords, mut m: model.Message) fails { sql.Error } {
+    m.text = o.text.clone()
+    m.edited_ms = o.edited_ms
+    m.files = decoded<Vec<model.File>>(o.files)?
+}
+
+/// Whether only this person may see what they do to the message now.
+priv fn is_apart(w: srv.live.World, m: model.Message, who: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } {
+    w.writes_alone(m.room, who) && readers(m)? is .Readers { .. }
+}
+
+priv fn keep_own(m: model.Message) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO own_words(message, text, edited_ms, files) VALUES(${m.id}, ${m.text}, ${m.edited_ms}, ${std.json.encode(m.files)}) ON CONFLICT(message) DO UPDATE SET text = excluded.text, edited_ms = excluded.edited_ms, files = excluded.files".exec()?
+}
+
+/// Keeps an edit for its author. The files stay, because the other one still sees them.
+priv fn change_alone(mut w: srv.live.World, old: model.Message, text: str, files: Vec<model.File>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let m = model.Message { text: text.clone(), edited_ms: .Some(srv.live.now_ms()), files: files.clone(), ..old.clone() }
+    keep_own(m)?
+    for (_, card) in srv.links.between(old.room, old.id, old.id)? { m.cards.push(card.clone()) }
+    w.tell(.User(old.author), .Message(.Edited(m)))
+}
+
+/// The author gives a file of a message other words or a cover. `.None`: everybody is to see it, and the caller
+/// goes on. Otherwise the file as only the author has it now.
+pub fn change_file_alone(mut w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.Room>, id: model.Id<model.Message>, file: model.Id<model.File>, alt: Option<str>, spoiler: Option<bool>) -> Option<model.File> needs { sql.Db } fails { sql.Error } {
+    if !(w.rooms.get_view(room) is .Some(r) && r.kind is .Direct) { return .None }
+    let .Some(r) = row_at(id)? else { return .None }
+    let m = whole(r, .Some(who))?
+    let apart = is_apart(w, m, who)?
+    if !apart && own_of(r, .Some(who))? is .None { return .None }
+    let .Some(i) = m.files.find_index({ f => f.id == file }) else { return .None }
+    let new = model.File { alt: alt.clone() ?? m.files[i].alt.clone(), spoiler: spoiler ?? m.files[i].spoiler, ..m.files[i].clone() }
+    m.files[i] = new.clone()
+    keep_own(m)?
+    if !apart { return .None }
+    w.tell(.User(who), .File(.Changed { room, message: id, file: new.clone() }))
+    .Some(new)
+}
+
+/// What this person picked while they were blocked. Everybody else goes by the votes from before.
+priv fn own_picks(message: model.Id<model.Message>, who: model.Id<model.User>) -> Option<Vec<u64>> needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT picks FROM own_picks WHERE user = $who AND message = $message".scalar_opt<str>()? { .Some(t) => .Some(decoded<Vec<u64>>(t)?), .None => .None }
+}
+
+/// The counts after somebody picked `new` in place of `old`, and how many voted.
+priv fn recount(counts: Vec<i64>, voters: i64, old: Vec<u64>, new: Vec<u64>) -> (Vec<i64>, i64) {
+    let out = counts.clone()
+    for n in old { out[n] -= 1 }
+    for n in new { out[n] += 1 }
+    (out, voters + (if new.is_empty() { 0 } else { 1 }) - (if old.is_empty() { 0 } else { 1 }))
+}
+
+/// Tells how a poll stands. Whoever picked alone hears it with their own pick.
+priv fn tell_counts(mut w: srv.live.World, m: model.Message, p: model.Poll) needs { sql.Db } fails { sql.Error } {
+    let apart = store.ids<model.User>(sql"SELECT user AS id FROM own_picks WHERE message = ${m.id}")?
+    if apart.is_empty() {
+        w.tell(readers(m)?, .Poll(.Counted { room: m.room, id: m.id, counts: p.counts.clone(), voters: p.voters, ended: p.ended }))
+        return
+    }
+    for id in w.circle(m.room) {
+        let .Some(own) = poll_of(m.id, .Some(id))? else { continue }
+        w.tell(.User(id), .Poll(.Counted { room: m.room, id: m.id, counts: own.counts, voters: own.voters, ended: own.ended }))
+    }
+}

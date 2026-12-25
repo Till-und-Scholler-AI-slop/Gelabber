@@ -63,6 +63,24 @@ test "a person's change reaches everybody who shares a server with them" {
     }
 }
 
+test "a person's change reaches everybody who is in a group with them, until one of the two leaves it" {
+    provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
+        let s = Stage.open([])?
+        let (rafi, eva) = (s.rafi.user, s.eva.user)
+        let id: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id, kind: .Group, name: "Trio", server: .None })?
+            for user in [rafi, eva] { w.put_chair(Chair { room: id, user, added_ms: 1 })? }
+        }?
+        assert s.world.are_near(rafi, eva) && World.open(Settings {})?.are_near(eva, rafi)
+        let seen = renamed(s, "Seen")
+        tell(mut s.world, .Near(rafi), seen)?
+        assert s.heard(s.eva.clone())?.len() == 1
+        s.world.act<()>(.None) { mut w => w.drop_chair(id, rafi)? }?
+        assert !s.world.are_near(rafi, eva) && s.world.talks_of(rafi).is_empty()
+    }
+}
+
 test "a command that fails leaves nothing in the database, in memory or with others" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?

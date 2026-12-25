@@ -139,6 +139,8 @@ test "SRV-078 without the right to see channels none is there, and they come bac
     assert p.has("allgemein") && p.has("pläne")
     let_all(mut p, s, .ViewChannels, false)
     assert !p.has("allgemein") && !p.has("pläne")
+    // Whoever has no channel to stand in stands on the overview.
+    assert p.app.s.core.place == .Overview(s.sofa)
     let_all(mut p, s, .ViewChannels, true)
     assert p.has("allgemein") && p.has("pläne")
 }
@@ -234,6 +236,23 @@ test "SRV-088 without the right to the history a channel says that it starts for
         assert p.says("Nachrichten seit deinem Beitritt am") != may && p.says("nur mit der Berechtigung „Verlauf lesen“") != may
         assert p.has(old[0].text) == may || p.says(old[0].text) == may
         assert p.says("Passt mir auch.")
+    }
+}
+
+test "a conversation that is open loses its past with the right to the history, and has it again with it" {
+    let s = sample()
+    let (sofa, general, till) = (s.sofa, s.general, s.till)
+    let old = s.fake.messages.filter { m => m.room == general }
+    let joined = old[old.len() - 1].made_ms
+    for r in mut s.fake.members { if r.server == sofa { for m in mut r.members { if m.user == till { m.joined_ms = joined } } } }
+    s.fake.me = .Some(till)
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+    assert p.says(old[0].text) && p.says("Passt mir auch.")
+    for may in [false, true] {
+        for b in mut p.fake.boards { if b.server == sofa { b.base = b.base.with(.ReadHistory, may) } }
+        for b in p.fake.boards.clone() { if b.server == sofa { p.fake.tell(.Server(.Board(b.clone()))) } }
+        p.settle()
+        assert p.says(old[0].text) == may && p.says("Passt mir auch.")
     }
 }
 

@@ -41,7 +41,7 @@ fn setting_list(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
         }
         let on = b.on(.Press, Msg.Section(f.it.key.clone()))
         let mine = f.it.key == here
-        b.enter(view.Node { kind: .Button, look: if mine { "set-item-here" } else { "set-item" }, flags: if mine { view.SELECTED } else { 0 }, key: view.key_of(f.it.key), label: if f.it.count > 0 { "$named, ${f.it.count} ${c.t(lang.settings.WAITING)}" } else { "" }, on: [on] })
+        b.enter(view.Node { kind: .Button, look: if mine { "set-item-here" } else { "set-item" }, flags: if mine { view.SELECTED } else { 0 }, key: view.key_of(f.it.key), more: if mine { [.Mark { name: app.base.SECTION_HERE }] } else { [] }, label: if f.it.count > 0 { "$named, ${f.it.count} ${c.t(lang.settings.WAITING)}" } else { "" }, on: [on] })
         kit.icon(mut b, f.it.icon, 16)
         b.words(.Para, "menu-words", if inside.is_empty() { named } else { "$named: ${std.text.join(inside, ", ")}" })
         kit.badge(mut b, f.it.count.to_u64(), c.t(lang.settings.WAITING))
@@ -71,7 +71,7 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
         line(mut b)
     }
     notices(s, mut b)
-    b.enter(view.Node { kind: .Col, look: if phone { "set-page-phone" } else { "set-page" }, key: view.key_of(f.it.key) })
+    b.enter(view.Node { kind: .Col, look: if phone { "set-page-phone" } else { "set-page" }, key: view.mix(view.key_of(f.it.key), if app.settings.is_editing(s.settings) { 1 } else { 0 }) })
     b.el(.Col, "set-body") { mut b =>
         if !phone { b.words(.Heading, "set-name", c.t(f.it.title)) }
         draw_section(s, f.of, of, f.it.key, mut b)
@@ -80,9 +80,11 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
     let d = draft(s)
     if d is .None { return }
     let busy: u32 = if d is .Storing { view.BUSY } else { 0 }
-    b.el(.Row, "set-draft") { mut b =>
+    b.enter(view.Node { kind: .Col, look: "set-draft" })
+    b.el(.Row, if phone { "set-draft-phone" } else { "set-draft-row" }) { mut b =>
         b.words(.Status, "grow", c.t(lang.settings.UNSAVED))
         kit.button(mut b, kit.Button { label: c.t(lang.settings.RESET), flags: if busy != 0 { view.DISABLED } else { 0 } }, Msg.Reset)
         kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: busy }, Msg.Store)
     }
+    b.leave()
 }

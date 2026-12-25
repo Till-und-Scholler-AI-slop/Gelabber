@@ -17,11 +17,12 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "enter-or", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, ink: .Muted, text: .Small } }
     kit.Look { name: "enter-code", is: kit.Style { w: .Fill, gap: 12, align: .Center, center: true } }
     kit.Look { name: "enter-letters", is: kit.Style { text: .Display, center: true } }
-    kit.Look { name: "enter-terms", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, ink: .Muted, text: .Small } }
+    kit.Look { name: "enter-terms", is: kit.Style { w: .Fill, ink: .Muted, text: .Small } }
+    kit.Look { name: "enter-pages", is: kit.Style { row: true, wrap: true, gap: 16 } }
     kit.Look { name: "enter-note", is: kit.Style { pad: kit.sides(0, 4) } }
-    kit.Look { name: "enter-link", is: kit.Style { ink: .AccentText, text: .Small, pad: kit.sides(4, 4) } }
+    kit.Look { name: "enter-link", is: kit.Style { ink: .AccentText, text: .Small, pad: kit.sides(0, 4) } }
     kit.Look { name: "enter-other", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center, ink: .Muted } }
-    kit.Look { name: "enter-end", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center, justify: .Center, pad: kit.Pad { t: 16, b: 32 } } }
+    kit.Look { name: "enter-end", is: kit.Style { row: true, wrap: true, gap: 16, align: .Center, justify: .Center, pad: kit.Pad { t: 16, b: 32 } } }
     kit.Look { name: "me", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 8, align: .Center } }
     kit.Look { name: "me-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "me-user", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }

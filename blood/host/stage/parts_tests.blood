@@ -121,8 +121,9 @@ test "a long select is searched, and Enter takes the first hit" {
 
 test "a page longer than the window scrolls, and Tab brings what it reaches into sight" {
     let t = parts(600.0)
+    let .Some(before) = t.find("button", "Land: Auswählen") else { assert false; return }
     t.wheel(640.0, 300.0, 300.0)
-    assert t.find("button", "Land: Auswählen") is .Some(r) && std.f32.abs(r.y - 508.0) < 1.0
+    assert t.find("button", "Land: Auswählen") is .Some(r) && std.f32.abs(before.y - r.y - 300.0) < 1.0
     t.wheel(640.0, 300.0, -5000.0)
     t.click("button", "Mira")
     t.key(.Escape)

@@ -56,6 +56,22 @@ test "a channel that comes back, because its server is open again, still shows w
     assert p.has("pläne, 1 ungelesene Benachrichtigung")
 }
 
+test "a conversation that goes takes what was unread with it, and the server says it anew when it comes back" {
+    let s = sample()
+    let jo = s.fake.add_person("Jo Lind", "jo")
+    let group = s.fake.add_group("Wochenende", [s.mira, s.rafi, jo])
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, group, jo, "Kommt ihr?", .None)
+    assert p.app.s.core.unread.contains(group)
+    let .Some(talk) = p.fake.talk(group) else { assert false }
+    p.fake.tell(.Talk(.Gone(group)))
+    p.settle()
+    assert !p.app.s.core.unread.contains(group)
+    p.fake.tell(.Talk(.Changed { talk, people: [] }))
+    p.settle()
+    assert p.app.s.core.unread.get_cloned(group) is .Some(u) && u.count == 1
+}
+
 test "MSG-147 a room is read only while its newest message is on the screen and the window in front, and on all devices" {
     let s = sample()
     let (mira, general, plans) = (s.mira, s.general, s.plans)
@@ -104,6 +120,26 @@ test "APP-267 the title names the unread, the room and its server" {
     assert title(p) == "(3) #allgemein · Sofa – Gelabber"
     for _ in 0..100 { says(mut p, plans, mira, "Rafi", .Some(model.Message.Calls { people: [rafi] })) }
     assert title(p) == "(99+) #allgemein · Sofa – Gelabber"
+}
+
+test "APP-267 the title names every page and not only the conversations" {
+    let s = sample()
+    let (sofa, plans) = (s.sofa.n, s.plans.n)
+    let p = Play.start(move s.fake, begin_wide())
+    let pages: [(str, str); 6] = [
+        ("/s/$sofa/overview", "Übersicht · Sofa"),
+        ("/s/$sofa/whiteboard", "Whiteboard · Sofa"),
+        ("/s/$sofa/settings", "Einstellungen · Sofa"),
+        ("/s/$sofa/c/$plans/settings", "Einstellungen · #pläne · Sofa"),
+        ("/settings/look", "Einstellungen"),
+        ("/d/friends", "Freunde")
+    ]
+    for (path, name) in pages {
+        p.tell(.Went { path: path.clone() })
+        assert title(p) == "$name – Gelabber"
+    }
+    p.tell(.Went { path: "/gibt/es/nicht" })
+    assert title(p) == "Gelabber"
 }
 
 fn title(p: Play) -> str {
@@ -169,4 +205,16 @@ test "APP-252 APP-268 a program of its own is not asked for a browser's icons" {
     let p = Play.start(move s.fake, begin_wide())
     says(mut p, plans, mira, "Hallo", .None)
     assert marks(p).is_empty()
+}
+
+test "a voice channel with something new in its chat opens with the chat, and without it with the call alone" {
+    let s = sample()
+    let (mira, voice) = (s.mira, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    assert p.app.s.core.room == .Some(voice) && !p.app.s.core.shows_talk()
+    p.press("allgemein")
+    says(mut p, voice, mira, "Kommt ihr?", .None)
+    p.press("Wohnzimmer, ungelesen")
+    assert p.app.s.core.shows_talk() && p.says("Kommt ihr?")
 }

@@ -137,6 +137,15 @@ test "MSG-117 whoever started a poll ends it, after a question" {
     assert p.says("Beendet") && !p.has("Umfrage beenden")
 }
 
+test "a poll cannot be forwarded, because its votes stay where it is" {
+    let (p, _) = in_plans()
+    write_poll(mut p, "Wohin?", ["See", "Berge"])
+    p.press("Starten")
+    p.context("Wohin?")
+    let menu = p.app.screen.root.at(p.app.screen.root.find(.Menu, "Aktionen zur Nachricht"))
+    assert menu is .Some(m) && m.words().contains("Löschen") && !m.words().contains("Weiterleiten")
+}
+
 test "MSG-121 MSG-122 a message is saved from its menu, marked, listed with its place, and goes out of the list" {
     let s = sample()
     let mira = s.mira
@@ -265,6 +274,18 @@ test "MSG-127 a planned message that did not go out stays in the list and says w
         assert p.says(text)
     }
     assert p.has("Jetzt senden") && p.has("Bearbeiten")
+}
+
+test "a planned message for a channel that is gone cannot be sent now, and says why" {
+    let (p, s) = in_plans()
+    p.type_into("Nachricht an #pläne", "Eins")
+    way(mut p, "Senden planen …")
+    p.press("Planen")
+    p.press("1 Nachricht geplant")
+    assert p.has("Jetzt senden")
+    p.fake.tell(.Server(.RoomGone(s.plans)))
+    p.settle()
+    assert !p.has("Jetzt senden") && p.says("Du hast keinen Zugang mehr zu dieser Unterhaltung.") && p.has("Löschen")
 }
 
 test "MSG-122 MSG-136 a saved message in a post that was never opened here tells its place and leads there, or says that it is gone" {

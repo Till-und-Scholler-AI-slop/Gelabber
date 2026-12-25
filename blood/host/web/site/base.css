@@ -22,6 +22,7 @@ button, label { white-space: nowrap }
 /* Words in a row that is a control as a whole break like any others. */
 :is([role=switch], [role=checkbox], [role=radio]) p { white-space: normal }
 button:is(:disabled, [aria-disabled=true]) { cursor: default; color: var(--lr-disabled) }
+button:is(:disabled, [aria-disabled=true]) > :is(.track, .track-on) { opacity: .45 }
 button, a, label, li, article { transition: background-color .1s, color .1s }
 textarea { resize: none; field-sizing: content; white-space: pre-wrap; overflow-wrap: anywhere }
 input::placeholder, textarea::placeholder { color: var(--lr-muted); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -64,8 +65,6 @@ blockquote { display: flex; flex-direction: column; border-inline-start: 3px sol
 .spoiler { background: var(--lr-field); border-radius: 4px }
 .spoiler:not([data-shown]) { background: var(--lr-muted); color: transparent; cursor: pointer }
 .spoiler:not([data-shown]) * { visibility: hidden }
-article ul { display: block; list-style: disc }
-article li { display: list-item }
 
 /* The list of messages. The script keeps the place of the reader itself. */
 [role=feed] { overflow-anchor: none; user-select: text; outline: none }
@@ -108,9 +107,8 @@ html:lang(de) :is(#splash, #app) .en, html:not(:lang(de)) :is(#splash, #app) .de
 dialog { border: 0; margin: auto; max-height: calc(100dvh - 32px); max-width: calc(100vw - 32px); overflow: auto }
 dialog::backdrop { background: var(--lr-veil) }
 dialog.sheet { margin: auto 0 0; max-width: 100vw; border-end-start-radius: 0; border-end-end-radius: 0; padding-block-end: max(16px, env(safe-area-inset-bottom)) }
-dialog.people-over { margin: 0 0 0 auto; height: 100dvh; max-height: none }
+dialog:is(.side-over, .side-over-chat) { margin: 0 0 0 auto; height: 100dvh; max-height: none; max-width: 100vw }
 dialog.files-viewer { margin: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; overflow: hidden }
-.files-large > .files-whole { object-fit: scale-down }
 dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw; height: 100dvh; padding-block: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-bottom)) }
 [data-over] { position: fixed; inset: auto; margin: 0; max-height: calc(100dvh - 16px); max-width: calc(100vw - 16px) }
 [data-over]::backdrop { background: none }
@@ -121,15 +119,23 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 .popover-card[data-sheet] > .card-sheet { padding-block-end: max(16px, env(safe-area-inset-bottom)) }
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
-.toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }
+.chip-off { max-width: 100% }
+.toasts { margin-block-end: 96px }
+.toasts, .toasts-call { max-width: calc(100% - 32px); z-index: 1 }
+/* Above the field for a message, wherever that ends: under it may be the bar of a call, and it grows with its text. */
+.composer { anchor-name: --composer }
+@supports (bottom: calc(anchor(--composer top, 0px) + 1px)) {
+    :is(.toasts, #_) { bottom: max(96px, anchor(--composer top, 0px) + 8px); margin-block-end: 0 }
+    :is(.toasts-call, #_) { bottom: max(152px, anchor(--composer top, 0px) + 8px) }
+}
 
 /* Sliders, bars, edges */
-input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-field) var(--at)) }
+input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track) }
 input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track) }
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--lr-text) }
 input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--lr-text) }
-input[type=range][data-wave] { height: 32px; -webkit-mask: var(--wave) center / 100% 100%; mask: var(--wave) center / 100% 100%; background: var(--track); --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }
+input[type=range][data-wave] { height: 32px; -webkit-mask: var(--wave) center / 100% 100%; mask: var(--wave) center / 100% 100%; background: var(--track) }
 input[type=range][data-wave]::-webkit-slider-runnable-track { height: 32px; background: none }
 input[type=range][data-wave]::-moz-range-track { height: 32px; background: none }
 input[type=range][data-wave]::-webkit-slider-thumb { opacity: 0; margin: 0; width: 2px; height: 32px }
@@ -144,12 +150,15 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 [role=application] img { display: block; max-width: none; user-select: none; -webkit-user-drag: none }
 [role=separator] { cursor: col-resize; touch-action: none; margin-inline: -2px; z-index: 1; transition: background-color .1s }
 [role=separator]:is(:hover, :active, :focus-visible) { background: var(--lr-accent-text); outline: none }
+/* Where the system paints with a few colours of its own, it takes the background away and shows this line. */
+[role=separator]:focus-visible { outline: 2px solid transparent; outline-offset: -2px }
 [data-resizing] * { cursor: col-resize !important; user-select: none }
 [role=tablist] { overflow-x: auto; scrollbar-width: none }
 [role=tablist] > :focus-visible { outline-offset: -2px }
 
 /* The surface that people draw on. */
 [data-canvas] { overflow: hidden; touch-action: none; user-select: none; outline: none; cursor: grab }
+[data-canvas]:focus-visible { outline: 2px solid var(--lr-focus); outline-offset: -2px }
 [data-canvas] > div:first-child:not([data-stands]) { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
 [data-ink] { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
 [data-stands] { position: absolute; inset: 0 auto auto 0 }
@@ -204,8 +213,8 @@ button[aria-busy=true] { pointer-events: none }
 /* The grips between the panes stand above the page, and these above the grips. */
 .cards, .cards-phone, [data-corner] { z-index: 2 }
 /* Around the cards and the notices the window can still be pressed. */
-.cards, .cards-phone, .toasts { pointer-events: none }
-.cards > *, .cards-phone > *, .toasts > * { pointer-events: auto }
+.cards, .cards-phone, .toasts, .toasts-call { pointer-events: none }
+.cards > *, .cards-phone > *, .toasts > *, .toasts-call > * { pointer-events: auto }
 button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-inline-start-color: transparent; animation: turn .8s linear infinite }
 @keyframes turn { to { rotate: 1turn } }
 
@@ -215,7 +224,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   /* The box around a field without a line of its own. */
   :is(:has(> .field-bare), #_) { min-height: 46px }
   :is(.chip-x, .chip-choice, .server-tag, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
-  :is(.spoiler, .mention, #_) { min-height: 0 }
+  :is(.spoiler, .mention, [class^=mention-], #_) { min-height: 0 }
   :is(.tabs, #_) { height: 44px }
   :is(.tab-words, #_) { height: 42px }
   input[type=range] { height: 44px !important }
@@ -257,6 +266,15 @@ dialog[open], dialog:popover-open, .toast, .toast-bad { animation: rise .16s cub
 @media (forced-colors: active) { [aria-current], [aria-checked=true], [aria-selected=true] { outline: 2px solid Highlight } }
 [data-stream] { position: relative; min-height: 0; overflow: hidden }
 [data-stream] > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
+/* A picture in a window of its own, which is a page with nothing else, and the video that stands in for one. */
+.apart { background: #000; color: #fff }
+.apart-shot { position: fixed; inset: 0 }
+.apart-name, .apart-back { position: fixed; bottom: 8px; padding: 4px 8px; border-radius: 6px; background: rgb(0 0 0 / .6) }
+.apart-name { left: 8px; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.apart-back { right: 8px; opacity: 0 }
+.apart:hover .apart-back, .apart-back:focus-visible { opacity: 1 }
+.apart-back:focus-visible { outline-color: #fff }
+.apart-room { position: fixed; right: 0; bottom: 0; width: 640px; height: 360px; opacity: 0; pointer-events: none }
 [data-zooms] { touch-action: pan-x pan-y }
 main[class^=cover] [data-zooms] { touch-action: none }
 [data-zoom] { cursor: grab }

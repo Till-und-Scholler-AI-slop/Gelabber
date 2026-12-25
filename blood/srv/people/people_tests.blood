@@ -2,7 +2,7 @@ namespace srv.people
 
 /// Runs a command as the server does: all of it or nothing.
 priv fn ask_for(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.People.Command) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
-    s.world.conn = who.user.n.to_u64()
+    s.world.asked_on(who.user.n.to_u64())
     s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, who, cmd.clone())? } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }
@@ -354,7 +354,7 @@ test "ACC-168 ACC-176 somebody is away when all of their devices are, and offlin
         assert sight(mut s, till, rafi)? is .Some(x) && x.presence == .Online
         done(mut s, rafi, .Idle { away: true })?
         assert sight(mut s, till, rafi)? is .None
-        s.world.conn = 77
+        s.world.asked_on(77)
         let _ = s.world.act<srv.live.Answer>(.None) { mut w => handle(mut w, rafi, .Idle { away: true })? }?
         assert sight(mut s, till, rafi)? is .Some(x) && x.presence == .Away
         s.world.leave(first)

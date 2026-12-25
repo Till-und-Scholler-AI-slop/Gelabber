@@ -54,6 +54,28 @@ test "APP-004 the start address leads to where the person was last, and past wha
     assert Play.start(move t.fake, app.base.Begin { saved, ..begin_wide() }).has("Nachricht an #pläne")
 }
 
+test "APP-012 from a page that is not there the way back leads to where the person came from, if they came from the app" {
+    let s = sample()
+    let sofa = s.sofa.n
+    let path = "/s/$sofa/c/${s.plans.n}"
+    let p = Play.start(move s.fake, app.base.Begin { path: path.clone(), ..begin_wide() })
+    // A channel that was deleted, or that this person may not see.
+    p.tell(.Follow { href: "/s/$sofa/c/99999" })
+    assert p.says("Kein Zugriff")
+    p.press("Zurück")
+    assert p.where().starts_with(path) && p.fake.done.any({ x => x is .Leave { to } && to.starts_with(path) })
+    let other = sample()
+    let q = Play.start(move other.fake, app.base.Begin { path: "/gibt/es/nicht", ..begin_wide() })
+    assert q.has("Zur Startseite") && !q.has("Zurück")
+}
+
+test "an address of the settings brings its row in the list into sight, also when the server answers later" {
+    let p = start("/settings/about", 1280)
+    assert p.fake.done.any({ x => x is .Near { node } && node == p.control("Über Gelabber") })
+    p.press("Erweitert")
+    assert p.fake.done.any({ x => x is .Near { node } && node == p.control("Erweitert") })
+}
+
 test "APP-012 an unknown address says so and leads to the start page" {
     let p = start("/quatsch", 1280)
     assert p.says("Seite nicht gefunden")
@@ -199,17 +221,18 @@ test "APP-029 a notice stands for five seconds, at most three at once, and the s
     assert !p.says("Das ging nicht.")
 }
 
-test "a server that had no channel to show opens the first one that comes" {
+test "SRV-078 whoever loses the last channel of a server stands on its overview, and a new one is there to open" {
     let p = start("/", 1280)
-    let was = p.address()
     let server = p.app.s.core.server ?? model.Id<model.Server> { n: 0 }
     let rooms = p.app.s.core.rooms_of(server, .Text)
     for r in rooms { p.fake.tell(.Server(.RoomGone(r.id))) }
     p.settle()
-    assert p.address() == "/s/${server.n}"
+    assert p.address() == "/s/${server.n}/overview" && !p.has("allgemein")
     p.fake.tell(.Server(.Room(rooms[0].clone())))
     p.settle()
-    assert p.address() == was
+    assert p.address() == "/s/${server.n}/overview"
+    p.press("allgemein")
+    assert p.has("Nachricht an #allgemein")
 }
 
 test "a channel whose address was opened while it was hidden is there as soon as it comes back" {
@@ -256,4 +279,37 @@ test "a header without room for all its tools keeps the lesser ones in a menu, a
     let q = Play.start(move s.fake, begin_wide())
     q.press("allgemein")
     assert q.has("Zuschauen") && q.has("Weitere Werkzeuge") && !q.has("Dateien anzeigen")
+}
+
+test "an address that the system hands over leaves the list of members open, like a link in the app" {
+    let s = sample()
+    let (sofa, general, plans) = (s.sofa, s.general, s.plans)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+    assert p.has("Mitglieder ausblenden")
+    p.tell(.Visit { path: "/s/${sofa.n}/c/${plans.n}" })
+    assert p.app.s.core.room == .Some(plans) && p.has("Mitglieder ausblenden")
+}
+
+test "only a voice channel has its chat in a pane, whatever the address says" {
+    let s = sample()
+    let (sofa, general) = (s.sofa, s.general)
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}?side=chat", ..begin_wide() })
+    assert p.address() == "/s/${sofa.n}/c/${general.n}?side=members"
+    p.tell(.Visit { path: "/s/${sofa.n}" })
+    p.tell(.Visit { path: "/s/${sofa.n}/c/${general.n}?side=chat" })
+    assert p.address() == "/s/${sofa.n}/c/${general.n}?side=members"
+    for x in p.app.s.core.rooms.clone() {
+        if !(x.kind is .Voice) || x.server != .Some(sofa) { continue }
+        p.tell(.Visit { path: "/s/${sofa.n}/c/${x.id.n}?side=chat" })
+        assert p.address().ends_with("?side=chat")
+    }
+}
+
+test "SRV-253 a phone says it too when the server of an address is not there" {
+    for path in ["/s/999", "/s/999/settings"] {
+        let p = start(path, 390)
+        assert p.says("Kein Zugriff")
+        p.press("Zur Startseite")
+        assert !p.says("Kein Zugriff") && p.says("pläne")
+    }
 }

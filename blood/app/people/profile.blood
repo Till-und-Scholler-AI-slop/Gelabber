@@ -132,6 +132,8 @@ pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
         .Where(n) => {
             e.server = if n == 0 { .None } else { .Some(c.servers[n - 1].id) }
             e.wrong = []
+            e.address = ""
+            e.address_wrong = .None
             ask_mine(e, mut c)
         }
         .Cut { part, what } => {
@@ -258,7 +260,7 @@ fn store(mut e: Edit, mut c: app.base.Core) {
 
 /// Puts what the server does not like under the field it is about. False when it is about none.
 fn blame(mut e: Edit, no: model.Refusal, c: app.base.Core) -> bool {
-    let .Bad { field, .. } = no else { return false }
+    let field: model.Field = match no { .Bad { field, .. } => field, .Denied(.NameBlocked) => .Name, _ => return false }
     clear(mut e, field)
     e.wrong.push((field, lang.refusal(c.language, no)))
     true

@@ -1,0 +1,108 @@
+/// A picture of a call in a window of its own: the picture on black, its name, and the way back.
+namespace host.desk
+
+/// The windows of the program: the one of the client, and one for each picture that stands apart.
+@derive(Copy, Eq, Show)
+pub struct Win { pub n: u32 = 0 }
+
+pub const MAIN: Win = Win {}
+
+pub struct Apart {
+    pub win: Win
+    pub want: app.base.ApartWindow
+    pub w: f32 = 640.0
+    pub h: f32 = 360.0
+    /// The system told its size, so it is on the screen.
+    pub there: bool = false
+    /// It was asked to stay over other programs.
+    pub above: bool = false
+    pub stream: Option<Stream> = .None
+    pub zoom: view.Zoom = view.Zoom {}
+    near: bool = false
+    /// Where the hand that moves the picture was last.
+    hand: Option<(f32, f32)> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum ApartDoes {
+    Sized { w: f32, h: f32 }
+    /// The person closes it, or wants the picture back.
+    Shut
+    Near { on: bool }
+    Zoom { by: i64, u: i64, v: i64 }
+    Entire
+    Pan { x: f32, y: f32 }
+    Free
+}
+
+/// The place of the picture in this window. It has only one.
+pub fn Apart.slot(mut a: Apart, w: f32, h: f32) -> Option<ui.ExternalSlot> {
+    let .Some(slot) = ui.ExternalSlot.new(1) else { return .None }
+    a.stream = .Some(Stream { name: a.want.shot.clone(), slot, w, h })
+    .Some(slot)
+}
+
+pub fn Apart.on(mut a: Apart, what: ApartDoes) {
+    match what {
+        .Sized { w, h } => {
+            a.w = w
+            a.h = h
+            a.there = true
+        }
+        .Near { on } => a.near = on
+        .Zoom { by, u, v } => a.zoom = a.zoom.by(by, u, v)
+        .Entire => a.zoom = view.Zoom {}
+        .Pan { x, y } => {
+            if a.hand is .Some((was_x, was_y)) { a.zoom = a.zoom.pan(parts(x - was_x, a.w), parts(y - was_y, a.h)) }
+            a.hand = .Some((x, y))
+        }
+        .Free => a.hand = .None
+        .Shut => {}
+    }
+}
+
+const WHITE: ui.Color = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+
+pub fn Apart.draw(a: Apart, mut v: ui.View<Msg>) {
+    let win = a.win
+    // On some keyboards the plus needs Shift.
+    for shift in [false, true] { v.key(.Char { ch: '+' }, ui.Mods { shift }, .Apart { win, what: .Zoom { by: ZOOM_STEP.to_i64(), u: 5000, v: 5000 } }) }
+    v.key(.Char { ch: '-' }, ui.Mods {}, .Apart { win, what: .Zoom { by: -ZOOM_STEP.to_i64(), u: 5000, v: 5000 } })
+    v.key(.Char { ch: '0' }, ui.Mods {}, .Apart { win, what: .Entire })
+    let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)), clip_children: true, transition: .Snap })
+    let g = v.open_stack("root", ui.Box { w: .Fill, h: .Fill, style: black })
+    let all = v.open_stack("picture", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h } })
+    if a.stream is .Some(x) { standing(x, a.want.name, ui.Rect.new(0.0, 0.0, a.w, a.h), (a.zoom.percent.to_i32(), a.zoom.x.to_i32(), a.zoom.y.to_i32()), mut v) }
+    v.end(all)
+    let percent = a.zoom.percent.to_i32()
+    let near = a.near
+    let (w, h) = (a.w, a.h)
+    v.on_input() { move e => match e.kind {
+        .Down { button: .Left, clicks: 2 } => .Send(.Apart { win, what: .Entire })
+        .Move => if near { .Pass } else { .Send(.Apart { win, what: .Near { on: true } }) }
+        .Leave => .Send(.Apart { win, what: .Near { on: false } })
+        .Wheel { dy, precise, .. } if e.mods.ctrl || e.mods.cmd => .Send(.Apart { win, what: .Zoom { by: turned(percent, dy, precise).to_i64(), u: parts(e.x, w), v: parts(e.y, h) } })
+        _ => .Pass
+    } }
+    if percent > 100 { v.on_drag() { e => match e.kind {
+        .Start | .Move => .Some(.Apart { win, what: .Pan { x: e.x, y: e.y } })
+        .End | .Cancel => .Some(.Apart { win, what: .Free })
+    } } }
+    let foot = v.open_col("foot", ui.Box { w: .Fixed { pt: a.w }, h: .Fixed { pt: a.h }, justify: .End, pad: ui.Insets.all(8.0) })
+    let row = v.open_row("row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center })
+    chip("name", a.want.name, 1.0, mut v)
+    if percent > 100 { chip("zoom", "$percent %", 1.0, mut v) }
+    chip("back", a.want.back, if near { 1.0 } else { 0.0 }, mut v)
+    v.on_click(.Apart { win, what: .Shut })
+    v.describe(0, a.want.back)
+    v.end(row)
+    v.end(foot)
+    v.end(g)
+}
+
+/// Words on a picture, readable on a bright one too.
+fn chip(key: str, words: str, opacity: f32, mut v: ui.View<Msg>) {
+    let box = v.open_row(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.7)), radius: 6.0, opacity }) })
+    v.text("words", words, v.style(ui.Style { color: .Some(WHITE), font: ui.Font { size_pt: 13.0 } }))
+    v.end(box)
+}

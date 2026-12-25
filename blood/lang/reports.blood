@@ -44,14 +44,14 @@ pub fn person(l: model.Language, name: str) -> str { match l { .German => "$name
 /// Says who gets the report and what they see of it.
 pub fn lead(l: model.Language, about: model.Report.Kind, name: str) -> str {
     match about {
-        .Server => match l { .German => "Meldung zu $name. Sie geht an den Betreiber.", .English => "Report about $name. It goes to the operator." }
+        .Server => match l { .German => "Deine Meldung zu $name geht an den Betreiber.", .English => "Your report about $name goes to the operator." }
         .Message => match l {
-            .German => "Meldung zur Nachricht von $name. Sie geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird."
-            .English => "Report about a message from $name. It goes to the operator, who sees the message as it is now, even if it is edited or deleted later."
+            .German => "Deine Meldung zur Nachricht von $name geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird."
+            .English => "Your report about a message from $name goes to the operator, who sees the message as it is now, even if it is edited or deleted later."
         }
         .Person => match l {
-            .German => "Meldung zu $name. Sie geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist."
-            .English => "Report about $name. It goes to the operator, who sees the profile as it is now."
+            .German => "Deine Meldung zu $name geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist."
+            .English => "Your report about $name goes to the operator, who sees the profile as it is now."
         }
     }
 }

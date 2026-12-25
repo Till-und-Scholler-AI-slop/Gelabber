@@ -44,7 +44,10 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let free = held(e, c) is .None
     kit.group(mut b, kit.Group { title: c.t(lang.profile.PICTURES) }) { mut b =>
         b.el(.Row, "profile-row") { mut b =>
-            let mine = kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if face is .Some(f) { picture_at(f, false) } else { "" } }
+            // Without one of its own the server shows the usual picture.
+            let shown = face
+            if shown.is_none() && c.people.get_view(c.me) is .Some(u) { shown = u.picture }
+            let mine = kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if shown is .Some(f) { picture_at(f, false) } else { "" } }
             c.frame(e.now.wear, mut mine)
             kit.face(mut b, mine)
             b.el(.Col, "profile-words") { mut b =>

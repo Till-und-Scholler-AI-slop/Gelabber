@@ -20,6 +20,12 @@ test "ACC-127 the display name is changed on the page of the profile, and an emp
     p.type_into("Anzeigename", "  ")
     p.press("Speichern")
     assert p.hint("Anzeigename") != "" && p.fake.user(s.rafi).name == "Rafi"
+    // A word that the operators do not allow is named at the field.
+    p.type_into("Anzeigename", "Rafi vom Moor")
+    p.fake.refuse = .Some(.Denied(.NameBlocked))
+    p.press("Speichern")
+    assert p.hint("Anzeigename") == lang.refusal(.German, .Denied(.NameBlocked)) && p.app.s.core.toasts.is_empty()
+    p.fake.refuse = .None
     p.type_into("Anzeigename", "Rafi vom See")
     p.press("Speichern")
     assert p.fake.user(s.rafi).name == "Rafi vom See" && !p.has("Speichern")
@@ -128,6 +134,25 @@ test "ACC-151 a server can have its own name, pronouns and text" {
     p.press("Profil für: Sofa")
     p.press("Überall")
     assert !p.says("Nur hier.")
+}
+
+test "ACC-151 on a server without a picture of its own the usual one is shown, and an address typed for one profile does not go to another" {
+    let s = sample()
+    for x in mut s.fake.people { if x.user.id == s.rafi { x.user.picture = .Some(model.Id<model.File> { n: 78 }) } }
+    let p = Play.start(move s.fake, app.base.Begin { path: "/settings/profile", ..begin_wide() })
+    p.type_into("Profilbild von einer Webadresse", "http://see.example/ich.jpg")
+    p.press("Bild laden")
+    p.press("Profil für: Überall")
+    p.press("Sofa")
+    assert p.field("Profilbild von einer Webadresse") == "" && !p.says("Gib eine Adresse an")
+    // Large on the page and on the card beside it.
+    assert large_pictures(p.app.screen.root, "/api/files/78") == 2
+}
+
+priv fn large_pictures(n: view.Node, href: str) -> u64 {
+    let out: u64 = if n.kind is .Image && n.w == 80 && n.href.starts_with(href) { 1 } else { 0 }
+    for k in n.kids { out += large_pictures(k, href) }
+    out
 }
 
 test "ACC-153 ACC-161 badges stand on the card and say what they mean" {
@@ -354,4 +379,27 @@ test "VOX-200 the channel somebody is live in comes first, and that of a blocked
     q.press("Blockieren")
     q.press("Blockieren")
     assert q.says("Du blockierst diese Person.") && !q.says("Live in Wohnzimmer · Sofa")
+}
+
+test "a picture stands beside the name on every page that lists people, not only in conversations" {
+    for page in ["/settings/members", "/c/PLANS/settings/access"] {
+        let s = sample()
+        for x in mut s.fake.people { if x.user.id == s.mira { x.user.picture = .Some(model.Id<model.File> { n: 9001 }) } }
+        let plans = "${s.plans.n}"
+        let rest = page.replace("PLANS", plans)
+        let path = "/s/${s.sofa.n}$rest"
+        let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path, ..begin_wide() })
+        assert p.says("Mira Lang") && shows(p.app.screen.root, "/api/files/9001?small=0")
+    }
+}
+
+test "the own settings name a person as their account does, whatever they are called on the server behind them" {
+    let s = sample()
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, begin_wide())
+    p.app.s.core.ask(.Member(.Name { server: sofa, name: "Kapitän" }))
+    p.tell(.Timer { tag: "test" })
+    assert p.says("Kapitän")
+    p.tell(.Follow { href: "https://chat.example/settings/language" })
+    assert !p.says("Kapitän")
 }

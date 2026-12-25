@@ -1,0 +1,76 @@
+/// Pictures of a call in windows of their own.
+namespace host.window
+
+/// Opens and closes windows until there are the ones that the client wants.
+fn Client.arrange(mut c: Client, windows: Vec<app.base.ApartWindow>) {
+    let gone: Vec<str> = []
+    for a in mut c.aparts {
+        let there = false
+        for w in windows {
+            if w.key != a.want.key { continue }
+            there = true
+            if w.shot != a.want.shot { a.stream = .None }
+            a.want = w.clone()
+        }
+        if !there { gone.push(a.want.shot.clone()) }
+    }
+    c.aparts.retain { a => windows.any({ w => w.key == a.want.key }) }
+    for shot in gone { c.anew(shot) }
+    for w in windows {
+        if c.aparts.any({ a => a.want.key == w.key }) { continue }
+        c.aparted += 1
+        // The stage shows it no more.
+        let _ = c.desk.unslot(w.shot)
+        c.anew(w.shot)
+        c.aparts.push(host.desk.Apart { win: host.desk.Win { n: c.aparted }, want: w.clone() })
+    }
+}
+
+/// Asks for a picture from its beginning. What lies still would otherwise stay black in another window.
+fn Client.anew(mut c: Client, name: str) {
+    let .Some(shot) = app.base.Shot.read(name) else { return }
+    c.call.push(host.call.Order.Do { turn: c.called, what: .Reload { seat: shot.seat, source: shot.source } })
+}
+
+/// The window is gone, and the client hears of it.
+fn Client.shut(mut c: Client, win: host.desk.Win, failed: bool, now: i64) {
+    let gone: Option<str> = .None
+    for a in c.aparts {
+        if a.win != win { continue }
+        gone = .Some(a.want.key.clone())
+        c.anew(a.want.shot)
+    }
+    c.aparts.retain { a => a.win != win }
+    if move gone is .Some(key) { c.app.input(now, .Apart { gone: move key, failed }) }
+}
+
+/// The window that a picture belongs into.
+fn Client.window_of(c: Client, name: str) -> host.desk.Win {
+    for a in c.aparts { if a.want.shot == name { return a.win } }
+    host.desk.MAIN
+}
+
+fn Client.slot(mut c: Client, at: host.desk.Win, name: str, w: f32, h: f32) -> Option<ui.ExternalSlot> {
+    if at == host.desk.MAIN { return c.desk.slot(name, w, h) }
+    for a in mut c.aparts { if a.win == at { return a.slot(w, h) } }
+    .None
+}
+
+fn Client.unslot(mut c: Client, at: host.desk.Win, name: str) -> Option<ui.ExternalSlot> {
+    if at == host.desk.MAIN { return c.desk.unslot(name) }
+    for a in mut c.aparts { if a.win == at && std.mem.replace(mut a.stream, .None) is .Some(x) { return .Some(x.slot) } }
+    .None
+}
+
+/// Puts new windows over other programs, and gives those up that did not open.
+fn Client.lift(mut c: Client, mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, now: i64) needs { ui.WindowHost } {
+    let lost: Vec<host.desk.Win> = []
+    for a in mut c.aparts {
+        if r.has_open_error(a.win) { lost.push(a.win) }
+        if !a.there || a.above { continue }
+        a.above = true
+        // A desktop on Wayland leaves that to the person.
+        let _ = r.with_window(a.win) { mut win => { let _ = win.set_window_level(.Floating) } }
+    }
+    for win in lost { c.shut(win, true, now) }
+}

@@ -8,7 +8,15 @@ priv fn decoded<T: std.Json>(s: str) -> T fails { sql.Error } { std.json.decode<
 
 priv fn poll_from(r: PollRow, reader: Option<model.Id<model.User>>) -> model.Poll needs { sql.Db } fails { sql.Error } {
     let mine = if reader is .Some(who) { picks_of(r.message, who)? } else { [] }
-    model.Poll { question: r.question.clone(), options: decoded<Vec<str>>(r.options)?, many: r.many, ends_ms: r.ends_ms, ended: r.ended, counts: decoded<Vec<i64>>(r.counts)?, voters: r.voters, mine }
+    let counts = decoded<Vec<i64>>(r.counts)?
+    let voters = r.voters
+    if reader is .Some(who) && own_picks(r.message, who)? is .Some(own) {
+        let mended = recount(counts, voters, mine, own)
+        counts = mended.0.clone()
+        voters = mended.1
+        mine = own.clone()
+    }
+    model.Poll { question: r.question.clone(), options: decoded<Vec<str>>(r.options)?, many: r.many, ends_ms: r.ends_ms, ended: r.ended, counts, voters, mine }
 }
 
 priv fn poll_of(message: model.Id<model.Message>, reader: Option<model.Id<model.User>>) -> Option<model.Poll> needs { sql.Db } fails { sql.Error } {
@@ -51,34 +59,43 @@ pub fn vote(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, 
     }
     if new.len() > 1 && !p.many { fail .Bad { field: .Option, why: .Long } }
     new.sort()
+    if is_apart(w, m, who)? {
+        if new == p.mine { return }
+        let _ = sql"INSERT INTO own_picks(user, message, picks) VALUES($who, ${m.id}, ${std.json.encode(new)}) ON CONFLICT(user, message) DO UPDATE SET picks = excluded.picks".exec()?
+        let (counts, voters) = recount(p.counts, p.voters, p.mine, new)
+        w.tell(.User(who), .Poll(.Counted { room: m.room, id: m.id, counts, voters, ended: false }))
+        w.tell(.User(who), .Poll(.Picked { room: m.room, id: m.id, picks: new }))
+        return
+    }
     let old = picks_of(m.id, who)?
-    if new == old { return }
-    let counts = p.counts.clone()
+    let had = own_picks(m.id, who)? is .Some(_)
+    if had { let _ = sql"DELETE FROM own_picks WHERE user = $who AND message = ${m.id}".exec()? }
+    if new == old && !had { return }
+    let .Some(all) = poll_of(m.id, .None)? else { fail .Missing }
+    let (counts, voters) = recount(all.counts, all.voters, old, new)
     for n in old {
         if new.contains(n) { continue }
         for v in store.ids<Voter>(sql"SELECT id FROM votes WHERE message = ${m.id} AND user = $who AND option = ${n.to_i64()}")? { let _ = sql"DELETE FROM votes WHERE id = $v".exec()? }
-        counts[n] -= 1
     }
     for n in new {
         if old.contains(n) { continue }
         let _ = sql"INSERT INTO votes(message, user, option) VALUES(${m.id}, $who, ${n.to_i64()})".exec()?
-        counts[n] += 1
     }
-    let voters = p.voters + (if old.is_empty() { 1 } else if new.is_empty() { -1 } else { 0 })
     let _ = sql"UPDATE polls SET counts = ${std.json.encode(counts)}, voters = $voters WHERE message = ${m.id}".exec()?
-    w.tell(readers(m)?, .Poll(.Counted { room: m.room, id: m.id, counts, voters, ended: false }))
+    tell_counts(mut w, m, model.Poll { counts, voters, ..all })?
     w.tell(.User(who), .Poll(.Picked { room: m.room, id: m.id, picks: new }))
 }
 
 /// Takes the votes of somebody back who is gone, also out of a poll that has ended.
 priv fn unvote(mut w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.Message>) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM own_picks WHERE user = $who AND message = $id".exec()?
     let picks = picks_of(id, who)?
+    if picks.is_empty() { return }
     for v in store.ids<Voter>(sql"SELECT id FROM votes WHERE message = $id AND user = $who")? { let _ = sql"DELETE FROM votes WHERE id = $v".exec()? }
     let .Some(p) = poll_of(id, .None)? else { return }
-    let counts = p.counts.clone()
-    for n in picks { counts[n] -= 1 }
-    let _ = sql"UPDATE polls SET counts = ${std.json.encode(counts)}, voters = ${p.voters - 1} WHERE message = $id".exec()?
-    if row_at(id)? is .Some(r) { w.tell(readers(whole(r, .None)?)?, .Poll(.Counted { room: r.room, id, counts, voters: p.voters - 1, ended: p.ended })) }
+    let (counts, voters) = recount(p.counts, p.voters, picks, [])
+    let _ = sql"UPDATE polls SET counts = ${std.json.encode(counts)}, voters = $voters WHERE message = $id".exec()?
+    if row_at(id)? is .Some(r) { tell_counts(mut w, whole(r, .None)?, model.Poll { counts, voters, ..p })? }
 }
 
 @derive(sql.Row)
@@ -90,7 +107,8 @@ pub fn voters(w: srv.live.World, reader: model.Id<model.User>, m: model.Message,
     let .Some(p) = m.poll else { fail .Missing }
     if option >= p.options.len() { fail .Bad { field: .Option, why: .Wrong } }
     let ids: Vec<model.Id<model.User>> = []
-    for v in sql"SELECT user FROM votes WHERE message = ${m.id} AND option = ${option.to_i64()} ORDER BY id LIMIT $VOTERS_MOST".query_as<Voter>()? { if !w.blocks(reader, v.user) { ids.push(v.user) } }
+    for v in sql"SELECT user FROM votes WHERE message = ${m.id} AND option = ${option.to_i64()} ORDER BY id LIMIT $VOTERS_MOST".query_as<Voter>()? { if if v.user == reader { p.mine.contains(option) } else { !w.blocks(reader, v.user) } { ids.push(v.user) } }
+    if p.mine.contains(option) && !ids.contains(reader) { ids.push(reader) }
     .Voters { people: w.people_of(ids), blocked: p.counts[option] - ids.len().to_i64() }
 }
 
@@ -99,7 +117,8 @@ pub fn end_poll(mut w: srv.live.World, m: model.Message) needs { sql.Db, std.sys
     let .Some(p) = m.poll else { return }
     if p.ended { return }
     let _ = sql"UPDATE polls SET ended = 1 WHERE message = ${m.id}".exec()?
-    w.tell(readers(m)?, .Poll(.Counted { room: m.room, id: m.id, counts: p.counts.clone(), voters: p.voters, ended: true }))
+    let .Some(all) = poll_of(m.id, .None)? else { return }
+    tell_counts(mut w, m, all)?
     let won: Vec<str> = []
     for n in p.winners() { won.push(p.options[n].clone()) }
     let _ = note(mut w, m.author, m.room, .PollEnded { poll: m.id, question: p.question.clone(), won })?

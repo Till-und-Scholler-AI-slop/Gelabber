@@ -175,6 +175,7 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
         let line = sql"SELECT id, room, author, text, made_ms, hook FROM messages WHERE id = $id AND (alone = 0 OR author = $user)".query_as<Line>()?
         if line.is_empty() { continue }
         let l = line[0].clone()
+        if l.author == user { if sql"SELECT text FROM own_words WHERE message = $id".scalar_opt<str>()? is .Some(own) { l.text = own.clone() } }
         if !words.is_empty() && !words.finds(mark.search_text(l.text)) { continue }
         let holds = true
         for f in filters { if holds && !has_entry(l, f)? { holds = false } }

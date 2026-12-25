@@ -120,6 +120,8 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             c.language = match c.language { .German => .English, .English => .German }
             c.save("language", match c.language { .German => "de", .English => "en" })
             c.look()
+            // Whoever adds an account is still signed in, and their language is that of the account.
+            if s.adding { c.ask(.Account(.Speak { language: c.language })) }
         }
         .Settings => {
             s.menu = false
@@ -204,6 +206,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             s.menu = false
             s.adding = false
             c.save(ACCOUNT, "${c.me.n}")
+            // The menu has all accounts of this browser from its first moment, so that no row moves under the pointer.
+            look_here(mut c)
             if entered && c.place is .Door(w) && !(w is .Device) { leave_door(mut c) } else { come_to_rest(mut s, mut c) }
             if !(c.place is .Door(_)) { c.save(TARGET, "") }
             s.safe.went(mut c)

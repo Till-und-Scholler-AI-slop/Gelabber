@@ -20,7 +20,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 if !s.back.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.messages.BACK_THERE), icon: "back", small: true, look: "to-newest-button", key: 2 }, Msg.Back) }
                 kit.button(mut b, kit.Button { label: lang.messages.to_newest(c.language, arrived(c, id)), icon: "down", small: true, look: "to-newest-button", key: 1, keys: c.key_name(NEWEST_KEY) }, Msg.ToNewest)
             }
-        } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(lang.LOADING)) } }
+        } else { b.el(.Col, "state") { mut b => b.words(.Status, "state-text", c.t(if c.link.trouble(c.now_ms) is .Offline | .Broken { lang.messages.NOT_YET } else { lang.LOADING })) } }
     }
 }
 
@@ -88,7 +88,7 @@ fn read_since(c: app.base.Core, room: model.Room) -> i64 {
 /// What a channel is for, and what to do in it next.
 fn start_of_channel(c: app.base.Core, server: model.Id<model.Server>, room: model.Room, empty: bool, mut b: view.Build<Msg>) {
     if read_since(c, room) > 0 { b.words(.Para, "feed-text", c.t(lang.messages.NO_OLDER)) }
-    if !room.topic.is_empty() { b.words(.Para, "feed-text", room.topic) }
+    if !room.topic.is_empty() { b.el(.Col, "feed-text") { mut b => app.text.draw(mut b, c, room.topic, app.text.Reading { key: view.mix(room.id.n.to_u64(), 75), big: false }) } }
     if room.seen_by is .Some(a) { b.words(.Para, "feed-text", lang.messages.only_for(c.language, admitted(c, server, a))) }
     if room.used_by is .Some(a) { b.words(.Para, "feed-text", lang.messages.only_used_by(c.language, admitted(c, server, a), room.kind is .Voice)) }
     let edits = c.can(server, .ManageRooms)
@@ -385,9 +385,9 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
 fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
-    if is_compact(c) { return b.el(.Col, "message-clock") { mut b => time(c, ms, "message-time", mut b) } }
+    if is_compact(c) { return b.el(.Col, if c.moment(ms).half { "message-clock-half" } else { "message-clock" }) { mut b => time(c, ms, "message-time", mut b) } }
     b.el(.Col, "message-side") { mut b =>
-        if joins { return time(c, ms, "message-late", mut b) }
+        if joins { return time(c, ms, "message-late", mut b, true) }
         let face = kit.Face { name: c.writer(author, hook), ..c.face(author, 40) }
         if hook.is_some() { return kit.face(mut b, face) }
         let menu = b.opens(.Context, app.base.person_menu(author))
@@ -397,10 +397,12 @@ fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i
     }
 }
 
-fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
+/// `narrow` leaves no room for the AM or PM; the whole time is the label.
+fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>, narrow: bool = false) {
     let at = c.moment(ms)
     b.enter(view.Node { kind: .Time, look: look.clone(), label: at.full(c.language) })
-    b.run(at.clock())
+    let clock = at.clock()
+    b.run(if narrow && at.half { clock[..clock.len() - 3].clone() } else { clock })
     b.leave()
 }
 

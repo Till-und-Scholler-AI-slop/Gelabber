@@ -60,6 +60,20 @@ everywhere(it => {
     assert.equal(await focused(page), 'Nachricht an #pläne')
   })
 
+  it('whoever answered a message goes on writing without a click', {}, async page => {
+    await scene(page, 'write')
+    const box = control(page, 'Nachricht an #allgemein')
+    await box.fill('')
+    await page.locator('article').last().click({ button: 'right', position: { x: 200, y: 12 } })
+    await page.getByRole('menuitem', { name: 'Antworten' }).click()
+    await page.keyboard.type('Ich')
+    await page.keyboard.press('Enter')
+    await page.locator('article', { hasText: 'Ich' }).last().waitFor()
+    assert.equal(await focused(page), 'Nachricht an #allgemein')
+    await page.keyboard.type('auch')
+    assert.equal(await box.inputValue(), 'auch')
+  })
+
   it('typing in the middle of a text does not move the cursor', {}, async page => {
     await scene(page, 'write')
     const box = control(page, 'Nachricht an #allgemein')
@@ -120,12 +134,106 @@ everywhere(it => {
     assert.equal(await page.locator('article').count(), 8)
   })
 
+  it('APP-315 a page that takes the place of another gets the focus itself, and the link past the lists stays away', {}, async page => {
+    await scene(page, 'delete')
+    await page.keyboard.press('Escape')
+    await control(page, 'Servermenü').click()
+    await page.getByRole('menuitem', { name: 'Servereinstellungen' }).click()
+    await page.waitForFunction(() => location.pathname.includes('/settings'))
+    assert.ok(await page.evaluate(() => document.querySelector('main').contains(document.activeElement)))
+  })
+
+  it('APP-093 Escape closes the quick switcher that a key opened, and gives the focus back', {}, async page => {
+    await scene(page, 'empty-room')
+    const box = control(page, 'Nachricht an #pläne')
+    await box.click()
+    for (const typed of ['', 'allg']) {
+      await page.keyboard.press('Control+k')
+      await page.locator('dialog').waitFor()
+      if (typed) await page.keyboard.type(typed)
+      assert.equal(await page.locator('dialog [role=radiogroup]').count(), 0)
+      await page.keyboard.press('Escape')
+      await page.locator('dialog').waitFor({ state: 'detached' })
+      assert.equal(await focused(page), 'Nachricht an #pläne')
+    }
+  })
+
+  it('APP-315 an arrow key walks along buttons that stand together and presses none of them', {}, async page => {
+    await scene(page, 'empty-room')
+    await page.keyboard.press('Control+k')
+    await page.keyboard.type('a')
+    const hits = page.locator('dialog [role=group] button')
+    await hits.nth(1).waitFor()
+    await hits.first().focus()
+    await page.keyboard.press('ArrowDown')
+    assert.ok(await hits.nth(1).evaluate(e => e === document.activeElement))
+    assert.equal(await page.locator('dialog').count(), 1)
+  })
+
+  it('SRV-015 in a field for a longer text Enter begins a new line', {}, async page => {
+    await scene(page, 'delete')
+    await page.keyboard.press('Escape')
+    await control(page, 'Servermenü').click()
+    await page.getByRole('menuitem', { name: 'Servereinstellungen' }).click()
+    const field = control(page, 'Willkommenstext')
+    await field.fill('eins')
+    await field.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('zwei')
+    assert.equal(await field.inputValue(), 'eins\nzwei')
+  })
+
+  it('a dangerous dialog that needs the password has the cursor in its field, any other one on its way out', {}, async page => {
+    await scene(page, 'security-delete')
+    assert.equal(await focused(page), 'Aktuelles Passwort')
+    await scene(page, 'delete')
+    assert.equal(await focused(page), 'Abbrechen')
+  })
+
+  it('a menu that grows while it is open stays inside the window', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('button', { name: 'Dein Konto' }).click()
+    const menu = page.getByRole('menu')
+    await menu.waitFor()
+    await menu.evaluate(m => { for (let i = 0; i < 3; i++) m.append(m.lastElementChild.cloneNode(true)) })
+    await page.waitForFunction(() => document.querySelector('[role=menu]').getBoundingClientRect().bottom <= innerHeight - 8)
+  })
+
+  it('the editor of a theme begins at its top, and the button that saves stands under the page', {}, async page => {
+    await scene(page, 'themes')
+    await page.getByRole('button', { name: 'Neues Theme' }).click()
+    const name = page.getByRole('textbox', { name: 'Name', exact: true })
+    await name.waitFor()
+    const field = await name.boundingBox(), save = await page.getByRole('button', { name: 'Speichern' }).boundingBox()
+    assert.ok(field.y > 0 && field.y < 300, `the name stands at ${field.y}`)
+    assert.ok(Math.abs(save.x + save.width - field.x - field.width) < 24, `${save.x + save.width} and ${field.x + field.width}`)
+  })
+
   it('deleting a message leaves the focus near it', {}, async page => {
     await scene(page, 'delete')
     await control(page, 'Löschen').click()
     await page.locator('dialog').waitFor({ state: 'detached' })
     assert.equal(await page.locator('article').count(), 7)
     assert.notEqual(await focused(page), 'BODY')
+  })
+
+  it('a pane that its own button closes leaves the focus on the page', {}, async page => {
+    await scene(page, 'talk')
+    await control(page, 'Schließen').focus()
+    await page.keyboard.press('Enter')
+    await control(page, 'Schließen').waitFor({ state: 'hidden' })
+    assert.notEqual(await focused(page), 'BODY')
+  })
+
+  it('a row that grows later, as with a picture or a font that comes late, keeps the reader at the end', {}, async page => {
+    await scene(page, 'talk')
+    assert.ok((await place(page)).end < 2)
+    await list(page).evaluate(f => new Promise(done => {
+      const row = f.querySelector('article p')
+      new ResizeObserver((_, o) => { if (row.offsetHeight > 300) { o.disconnect(); requestAnimationFrame(() => requestAnimationFrame(done)) } }).observe(row)
+      row.style.paddingBottom = '300px'
+    }))
+    assert.ok((await place(page)).end < 2)
   })
 
   it('a new message keeps the reader at the end, or where he reads', {}, async page => {
@@ -144,6 +252,19 @@ everywhere(it => {
     assert.ok(Math.abs(await row.evaluate(e => e.getBoundingClientRect().top) - was) < 1)
     await page.locator('.to-newest-button').click()
     await page.getByText('Noch eine', { exact: true }).waitFor()
+    assert.ok((await place(page)).end < 2)
+  })
+
+  it('whom deletions below bring to the end is at the end, and follows what is new', {}, async page => {
+    await scene(page, 'talk')
+    await list(page).evaluate(f => { f.scrollTop -= 45 })
+    await page.locator('.to-newest-button').waitFor()
+    await page.locator('article', { hasText: 'Passt mir auch' }).last().dispatchEvent('contextmenu', { clientX: 600, clientY: 400, bubbles: true })
+    await control(page, 'Löschen').click()
+    await control(page, 'Löschen').click()
+    await page.locator('.to-newest-button').waitFor({ state: 'hidden' })
+    await other(page, 'Neu am Ende')
+    await page.getByText('Neu am Ende', { exact: true }).waitFor()
     assert.ok((await place(page)).end < 2)
   })
 
@@ -318,11 +439,30 @@ everywhere(it => {
     assert.equal(await page.evaluate(() => window.ours), false)
   })
 
+  it('in the chat beside a call everything for a message stands in one row', {}, async page => {
+    await scene(page, 'call-chat')
+    const chat = page.getByRole('form', { name: /^Nachricht an/ })
+    const rows = () => chat.locator('.composer-row').evaluate(el => new Set([...el.children].map(x => Math.round(x.getBoundingClientRect().bottom))).size)
+    assert.equal(await rows(), 1)
+    await chat.getByRole('textbox').fill('Bis gleich')
+    await chat.getByRole('button', { name: 'Senden' }).waitFor()
+    assert.equal(await rows(), 1)
+    await chat.getByRole('button', { name: 'Mehr zur Nachricht' }).click()
+    await page.getByRole('menu').getByText('Formatierung').waitFor()
+  })
+
   it('a link that leaves the app asks first', {}, async page => {
     await scene(page, 'talk')
     await page.locator('article a[href^="https://bahn.example"]').click()
     await page.getByRole('dialog').getByText('Gelabber verlassen?').waitFor()
     assert.equal(page.context().pages().length, 1)
+  })
+
+  it('SRV-200 the faces of those who go to an event stand without the bullets of a list', {}, async page => {
+    await scene(page, 'plans')
+    const faces = page.locator('article li')
+    await faces.first().waitFor()
+    assert.deepEqual([...new Set(await faces.evaluateAll(all => all.map(e => getComputedStyle(e).display)))], ['flex'])
   })
 
   it('a hidden spoiler is not read until it is pressed', {}, async page => {
@@ -475,9 +615,11 @@ everywhere(it => {
     assert.deepEqual(await page.evaluate(() => told), [{ Notices: { may: 'Yes' } }])
     const show = (p, text, tag = 'room.4') => p.evaluate(([text, tag]) => mine.orders.Show([{ tag, title: 'Mira', text, path: '/d/4?m=7', picture: '', percent: 40, quiet: true }]), [text, tag])
     const texts = p => p.evaluate(() => shown.map(n => n.body))
+    // `waitForFunction` takes the promise of an async function for a yes, so this asks itself.
+    const front = (p, is) => p.evaluate(async is => { while ((await navigator.locks.query()).held.some(l => l.name === 'gelabber-front') !== is) await new Promise(r => setTimeout(r, 5)) }, is)
     // The page itself is a window in front until now.
     await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')) })
-    await page.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(page, false)
     const both = [show(page, 'Hallo'), show(other, 'Hallo')]
     await Promise.all(both)
     assert.equal((await texts(page)).length + (await texts(other)).length, 1)
@@ -488,14 +630,21 @@ everywhere(it => {
     await teller.evaluate(() => mine.orders.Hide({ tag: '' }))
     assert.equal((await texts(teller)).length, 0)
     await other.evaluate(() => mine.front(true))
-    await other.waitForFunction(async () => (await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(other, true)
     await show(page, 'Noch da?', 'room.6')
     assert.deepEqual(await texts(page), [])
     // What a push showed already is not shown again.
     await other.evaluate(() => { shown = [{ tag: 'room.7', body: 'schon da', data: { message: 7 } }]; mine.front(false) })
-    await other.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(other, false)
     await show(other, 'Hallo', 'room.7')
     assert.deepEqual(await texts(other), ['schon da'])
+    // A browser may never say that a notice stands. The next message of the conversation still finds a window that tells it.
+    await page.evaluate(() => { navigator.serviceWorker.ready.then(w => { w.showNotification = () => { window.stuck = true; return new Promise(() => {}) } }) })
+    void show(page, 'Hallo', 'room.8').catch(() => {})
+    await page.waitForFunction(() => window.stuck)
+    await other.evaluate(() => navigator.locks.request('gelabber-notice room.8', { signal: AbortSignal.timeout(15_000) }, () => {}))
+    await show(other, 'Bist du da?', 'room.8')
+    assert.ok((await texts(other)).includes('Bist du da?'))
     const follow = key => other.evaluate(async key => { await mine.orders.Follow({ key }); return told.at(-1) }, key)
     // Another key of the server needs another subscription.
     for (const key of ['AQ-_', 'AQ-_', 'BQ-_']) assert.deepEqual(await follow(key), { Following: { endpoint: `https://push.example.org/${key}`, p256dh: 'p', auth: 'a' } })
@@ -613,6 +762,40 @@ everywhere(it => {
     assert.equal(await page.getByRole('alert').innerText(), 'Adresse oder Passwort stimmt nicht.')
   })
 
+  it('APP-315 F6 leads out of the message to the next area and Shift+F6 back, and Tab out of the search', {}, async page => {
+    await scene(page, 'talk')
+    const area = () => page.evaluate(() => { const e = document.activeElement.closest('nav,main,aside,[role=region]'); return e && `${e.tagName} ${e.ariaLabel ?? ''}` })
+    await page.locator('textarea').first().focus()
+    const first = await area(), seen = new Set([first])
+    for (let i = 0; i < 8; i++) { await page.keyboard.press('F6'); seen.add(await area()) }
+    for (const name of ['NAV Server', 'NAV Kanäle', 'ASIDE Mitglieder']) assert.ok(seen.has(name), `${name} in ${[...seen]}`)
+    const here = await area()
+    await page.keyboard.press('F6')
+    await page.keyboard.press('Shift+F6')
+    assert.equal(await area(), here)
+    await scene(page, 'search')
+    const box = control(page, 'Nachrichten suchen')
+    await box.focus()
+    await page.keyboard.press('Tab')
+    assert.ok(!await box.evaluate(el => el === document.activeElement))
+  })
+
+  it('after sending, the cursor stands in the first field that is wrong', {}, async page => {
+    const here = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'))
+    await scene(page, 'sign-in-wrong')
+    assert.equal(await here(), 'Passwort')
+    await scene(page, 'register')
+    await page.getByRole('textbox', { name: 'Anzeigename' }).fill('Ada')
+    await page.getByRole('button', { name: 'Konto erstellen' }).click()
+    await page.locator('[aria-invalid=true]').first().waitFor()
+    assert.equal(await here(), 'Benutzername')
+    await page.getByRole('textbox', { name: 'Benutzername' }).fill('ada')
+    await page.getByRole('textbox', { name: 'E-Mail-Adresse' }).fill('')
+    await page.getByRole('button', { name: 'Konto erstellen' }).click()
+    await page.locator('[aria-invalid=true]').first().waitFor()
+    assert.equal(await here(), 'E-Mail-Adresse')
+  })
+
   it('on a phone each way to go on with a refused message can be reached', { width: 360, touch: true }, async page => {
     await scene(page, 'sending')
     for (const name of ['Erneut senden', 'Bearbeiten', 'Verwerfen']) {
@@ -684,6 +867,35 @@ everywhere(it => {
     }
   })
 
+  it('SRV-104 on glass a role that is mentioned stands in the line like a person does', { width: 390, touch: true }, async page => {
+    await scene(page, 'talk', true)
+    // The class has the colour of the role in it.
+    const high = await page.evaluate(() => [1, 12].map(n => {
+      const el = document.createElement('button')
+      el.className = `mention-${n}`
+      el.textContent = '@Koch'
+      document.querySelector('[role=feed] article p').append(el)
+      return el.getBoundingClientRect().height
+    }))
+    for (const h of high) assert.ok(h > 10 && h < 26, String(h))
+  })
+
+  it('MSG-160 the message that a hit leads to stands in line with the others, and a long filter stays inside of the pane', {}, async page => {
+    await scene(page, 'search')
+    const pane = page.locator('aside')
+    await pane.locator('button').filter({ hasText: /see/i }).last().click()
+    const lit = page.locator('[data-seen] article')
+    await lit.waitFor()
+    const left = await page.locator('[role=feed] article').evaluateAll(all => [...new Set(all.map(a => a.getBoundingClientRect().x))])
+    assert.equal(left.length, 1)
+    const box = control(page, 'Nachrichten suchen')
+    await box.fill('after:2026-01-01 before:2026-12-24')
+    await page.keyboard.press('Enter')
+    const off = pane.getByRole('button', { name: / entfernen$/ })
+    await off.waitFor()
+    assert.ok(await off.evaluate(b => b.getBoundingClientRect().right <= document.querySelector('aside').getBoundingClientRect().right))
+  })
+
   it('MSG-054 a right click on the name or the picture of an author opens the menu of the person, and Tab passes the picture', {}, async page => {
     await scene(page, 'talk')
     const row = page.locator('article', { hasText: 'Wer kommt am Samstag' })
@@ -730,5 +942,34 @@ everywhere(it => {
     assert.equal(menu.width, 390)
     assert.ok(Math.abs(menu.y + menu.height - 800) < 5)
     for (const b of await page.getByRole('menuitem').all()) assert.ok(Math.round((await b.boundingBox()).height) >= 44, await b.innerText())
+  })
+
+  it('MSG-092 the last emoji of the list is reached by scrolling, and never more than 240 rows are there at once', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('button', { name: /^Emoji/ }).last().click()
+    const list = page.locator('.emoji-list').last()
+    await list.getByRole('button').first().waitFor()
+    const first = await list.getByRole('button').first().getAttribute('aria-label')
+    const names = async end => {
+      await list.evaluate((l, end) => { l.scrollTop = end ? l.scrollHeight : 0 }, end)
+      assert.ok(await list.evaluate(l => l.childElementCount) <= 240)
+      return list.getByRole('button')[end ? 'last' : 'first']().getAttribute('aria-label')
+    }
+    const until = async (end, name) => { for (let i = 0; i < 50; i++) if (await names(end) === name) return true; return false }
+    assert.ok(await until(true, 'Flagge: Wales'), await names(true))
+    assert.ok(await until(false, first), await names(false))
+  })
+
+  it('SRV-074 a role with a long name leaves the menu of the member inside the row', {}, async page => {
+    await scene(page, 'mod-members')
+    const role = page.locator('.mod-role-name').first()
+    await role.waitFor()
+    const [row, role_right, menu] = await role.evaluate(el => {
+      el.textContent = 'Eine Rolle mit einem wirklich sehr langen Namen '.repeat(3)
+      const row = el.closest('.mod-row'), right = x => x.getBoundingClientRect().right
+      return [right(row), right(el.parentElement), right([...row.querySelectorAll('button')].at(-1))]
+    })
+    assert.ok(menu <= row + 0.5, `${menu} > ${row}`)
+    assert.ok(role_right < menu - 20, `${role_right} covers ${menu}`)
   })
 })

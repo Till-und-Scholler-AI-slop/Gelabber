@@ -99,3 +99,12 @@ pub fn network_of(address: str) -> str {
     }
     out
 }
+
+/// Who guesses from an address. Providers give a home a /56 of IPv6, so whoever guesses there has 256 networks.
+pub fn household_of(address: str) -> str {
+    let network = network_of(address)
+    if !network.contains(":") { return network }
+    let parts = network.split(":")
+    let last = parts[3].len()
+    "${parts[0]}:${parts[1]}:${parts[2]}:${if last > 2 { parts[3][0..last - 2].clone() } else { "0" }}"
+}

@@ -11,7 +11,7 @@ fn draw_rail_end(c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
     if c.directory || !c.joins.asked.is_empty() {
         let here = c.place is .Discover { .. } | .JoinRequests
-        let go = b.on(.Press, Msg.Find(.Tab(if c.directory { 0 } else { 1 })))
+        let go = b.on(.Press, Msg.Go(if c.directory { .Discover {} } else { .JoinRequests }))
         b.enter(view.Node { kind: .Row, look: "rail-row" })
         b.leaf(view.Node { kind: .Col, look: if here { "rail-mark-on" } else { "rail-mark" }, flags: view.QUIET })
         b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else { "rail-add" }, flags: if here { view.SELECTED } else { 0 }, label: c.t(if c.directory { lang.joining.DISCOVER } else { lang.joining.MINE }), on: [go] })
@@ -99,17 +99,13 @@ fn server_menu(c: app.base.Core, here: model.Server, mut b: view.Build<Msg>) {
 /// What the main pane says while no conversation is open.
 pub fn draw_empty(c: app.base.Core, mut b: view.Build<Msg>) {
     b.el(.Col, "state") { mut b =>
-        if c.server.is_some() {
-            kit.message(mut b, "text-room", c.t(lang.servers.NO_ROOM), "")
-        } else {
-            kit.message(mut b, "chat", lang.servers.welcome(c.language, c.person(c.me)), "${c.t(lang.servers.NO_SERVER_TITLE)}. ${c.t(lang.servers.NO_SERVER)}")
-            b.el(.Row, "overview-ways") { mut b =>
-                kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
-                kit.button(mut b, kit.Button { label: c.t(lang.servers.WITH_INVITE), icon: "link" }, Msg.New(.Join))
-            }
-            if c.picture(c.me).is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.servers.SET_PICTURE), tone: .Bare, icon: "person", small: true }, Msg.Go(.Settings { of: .You, section: "profile" })) }
-            if c.web is .Some(w) && !w.installed && (w.can_ask || w.ios) { kit.button(mut b, kit.Button { label: c.t(lang.servers.INSTALL), tone: .Bare, icon: "download", small: true }, Msg.Go(.Settings { of: .You, section: "app" })) }
+        kit.message(mut b, "chat", lang.servers.welcome(c.language, c.person(c.me)), "${c.t(lang.servers.NO_SERVER_TITLE)}. ${c.t(lang.servers.NO_SERVER)}")
+        b.el(.Row, "empty-ways") { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.servers.NEW_SERVER), tone: .Main, icon: "plus" }, Msg.New(.NewServer))
+            kit.button(mut b, kit.Button { label: c.t(lang.servers.WITH_INVITE), icon: "link" }, Msg.New(.Join))
         }
+        if c.picture(c.me).is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.servers.SET_PICTURE), tone: .Bare, icon: "person", small: true }, Msg.Go(.Settings { of: .You, section: "profile" })) }
+        if c.web is .Some(w) && !w.installed && (w.can_ask || w.ios) { kit.button(mut b, kit.Button { label: c.t(lang.servers.INSTALL), tone: .Bare, icon: "download", small: true }, Msg.Go(.Settings { of: .You, section: "app" })) }
     }
 }
 
@@ -134,8 +130,9 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                         choice(mut b, c.t(lang.servers.JOIN), join, Msg.New(.Join))
                     }
                 }
-                if !join {
-                    draw_first(s, c, mut b)
+                if join { return draw_coming(s, c, phone, mut b) }
+                draw_first(s, c, mut b)
+                form(s, c, phone, c.t(lang.servers.SERVER_NAME), "", c.t(lang.CREATE), mut b) { mut b =>
                     let of: Vec<kit.Choice> = []
                     let at: u64 = 0
                     for i in 0..model.OUTLINES.len() {
@@ -146,7 +143,6 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                     let odd = s.wrong is .Some(.Bad { field: .Code, .. })
                     kit.field(mut b, kit.Field { label: c.t(lang.templates.USE), value: s.templates.pasted.clone(), hint: c.t(lang.templates.USE_HINT), error: if odd { .Some(c.t(lang.templates.NOT_ONE)) } else { .None }, key: 84 }, Msg.Template(.Pasted { text: "" }))
                 }
-                if join { draw_coming(s, c, phone, mut b) } else { form(s, c, phone, c.t(lang.servers.SERVER_NAME), "", c.t(lang.CREATE), mut b) }
             }
         }
         .Invite => draw_giving(s, c, phone, mut b)
@@ -161,8 +157,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         .NewRoom { kind, parent, from, gallery } => draw_new_room(s, c, phone, kind, gallery, parent, from, mut b)
         .NewCategory => {
             kit.dialog(mut b, phone, c.t(lang.rooms.NEW_CATEGORY), Msg.Shut) { mut b =>
-                draw_limit(s, c, mut b)
-                form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b)
+                form(s, c, phone, c.t(lang.rooms.CATEGORY_NAME), "", c.t(lang.CREATE), mut b) { mut b => draw_limit(s, c, lang.roles.WHO_SEES_CATEGORY, mut b) }
             }
         }
         .Ask => draw_asking(s, c, phone, mut b)
@@ -194,14 +189,14 @@ fn draw_new_room(s: State, c: app.base.Core, phone: bool, kind: model.RoomKind, 
         let same = false
         if (try model.Room.clean_name(kind, s.name)).ok() is .Some(clean) { for r in c.rooms_of(server, kind) { if c.room_name(r) == clean { same = true } } }
         let hint = if same { c.t(lang.rooms.SAME_NAME) } else if kind is .Voice { "" } else { c.t(lang.servers.ROOM_NAME_HINT) }
-        form(s, c, phone, c.t(lang.servers.ROOM_NAME), hint, c.t(lang.CREATE), mut b)
+        // A copy is seen by whoever sees its original.
+        form(s, c, phone, c.t(lang.servers.ROOM_NAME), hint, c.t(lang.CREATE), mut b) { mut b => if from.is_none() { draw_limit(s, c, lang.roles.WHO_SEES, mut b) } }
     }
 }
 
-/// Who sees the channels of a new category.
-fn draw_limit(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
-    let title = c.t(lang.roles.WHO_SEES_CATEGORY)
-    kit.radios(mut b, kit.Radios { label: title, of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if s.only.is_some() { 1 } else { 0 }) }) { i => Msg.Limit(i == 1) }
+/// Who sees a new channel, or the channels of a new category.
+fn draw_limit(s: State, c: app.base.Core, title: lang.Text, mut b: view.Build<Msg>) {
+    kit.radios(mut b, kit.Radios { label: c.t(title), of: [kit.Choice { label: c.t(lang.roles.ALL) }, kit.Choice { label: c.t(lang.roles.ONLY_SOME) }], at: .Some(if s.only.is_some() { 1 } else { 0 }) }) { i => Msg.Limit(i == 1) }
     let .Some(only) = s.only.clone() else { return }
     if c.server is .Some(id) && c.realms.get_view(id) is .Some(r) {
         for x in r.board.roles { kit.check(mut b, kit.Check { label: x.name.clone(), on: only.contains(x.id), key: x.id.n.to_u64() }, Msg.LimitTo(x.id)) }
@@ -216,7 +211,8 @@ fn choice(mut b: view.Build<Msg>, label: str, on: bool, move m: Msg) {
     b.leave()
 }
 
-fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str, mut b: view.Build<Msg>) {
+/// The form with a name. `rest` stands between the name and the buttons.
+fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str, mut b: view.Build<Msg>, rest: (mut view.Build<Msg>) -> ()) {
     let on = b.on(.Submit, Msg.Create)
     b.enter(view.Node { kind: .Form, look: "form", label: label.clone(), on: [on] })
     let error: Option<str> = match s.wrong {
@@ -226,6 +222,7 @@ fn form(s: State, c: app.base.Core, phone: bool, label: str, hint: str, yes: str
         .None => .None
     }
     kit.field(mut b, kit.Field { label: label.clone(), value: s.name.clone(), hint: hint.clone(), error: move error, flags: view.AUTOFOCUS, key: view.key_of(label) }, Msg.Name { text: "" })
+    rest(mut b)
     kit.dialog_end(mut b, phone, c.t(lang.CANCEL), Msg.Shut, kit.Button { label: yes.clone(), tone: .Main, flags: view.SENDS | (if s.busy { view.BUSY } else { 0 }) }, Msg.Create)
     b.leave()
 }

@@ -101,7 +101,7 @@ priv fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Comma
 priv fn only_reads(cmd: model.Command) -> bool {
     match cmd {
         .Message(.Read { .. }) => true
-        .Post(.Read { .. } | .Know { .. }) => true
+        .Post(.Read { .. } | .Know { .. } | .Followed { .. }) => true
         .File(.Shared { .. } | .Links { .. } | .Newest { .. } | .Allowance) => true
         .Gif(.Trending { .. } | .Search { .. } | .Kept) => true
         .Notify(.Seen { .. } | .Count { .. } | .Peek { .. } | .Mentions { .. } | .Window(_)) => true
@@ -196,7 +196,10 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     srv.accounts.tick_archives(mut w)?
-    for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
+    for l in srv.accounts.leftovers()? {
+        srv.operator.tell_work(mut w)?
+        if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? }
+    }
     srv.people.tick(mut w)?
     srv.profile.tick()?
     srv.later.tick(mut w)?

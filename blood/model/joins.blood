@@ -47,10 +47,12 @@ pub enum Join.Command {
     Decline { ids: Vec<Id<Join>> }
     /// What was decided, the newest first.
     Decided { server: Id<Server>, before: Option<Id<Join>> }
+    /// What waits on one server, for whoever may decide about it from now on.
+    Open { server: Id<Server> }
 }
 
 @derive(Eq, Show, std.Json)
-pub enum Join.Reply { Asked(Asked), Decided { joins: Vec<Join>, more: bool }, Declined { count: i64 } }
+pub enum Join.Reply { Asked(Asked), Decided { joins: Vec<Join>, more: bool }, Declined { count: i64 }, Open(Vec<Join>) }
 
 @derive(Eq, Show, std.Json)
 pub enum Join.Event {
@@ -152,7 +154,7 @@ pub enum Found.Reply {
 
 /// Two to four letters or digits.
 pub fn check_tag(tag: str) fails { Refusal } {
-    if length(tag) < 2 { fail .Bad { field: .Name, why: .Short } }
-    if length(tag) > 4 { fail .Bad { field: .Name, why: .Long } }
-    for c in tag.chars() { if !std.text.is_alphanumeric(c) { fail .Bad { field: .Name, why: .Letters } } }
+    if length(tag) < 2 { fail .Bad { field: .Tag, why: .Short } }
+    if length(tag) > 4 { fail .Bad { field: .Tag, why: .Long } }
+    for c in tag.chars() { if !std.text.is_alphanumeric(c) { fail .Bad { field: .Tag, why: .Letters } } }
 }

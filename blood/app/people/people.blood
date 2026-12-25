@@ -52,11 +52,14 @@ pub enum Msg {
     Part(model.Id<model.User>)
     Block(model.Id<model.User>)
     Unblock(model.Id<model.User>)
+    Unnick(model.Id<model.User>)
     Write(model.Id<model.User>)
     Open(Form)
     Shut
     Text { text: str }
     Emoji { text: str }
+    /// The emoji that was picked from the list. What a press sends has no `text`, because the page fills that in.
+    Picked(str)
     End(u64)
     Save
     ClearStatus
@@ -121,10 +124,11 @@ fn end_ms(c: app.base.Core, e: End) -> Option<i64> {
     }
 }
 
-/// The tab that is open. Without a choice it is the one with somebody in it.
+/// The tab that is open. Without a choice it is the one with somebody in it, also when that is only
+/// somebody who waits for an answer.
 pub fn State.shown_tab(s: State, c: app.base.Core) -> Tab {
     if s.tab is .Some(t) { return t }
-    if c.social.friends.any({ f => c.social.presence(f.user) != .Offline }) { .Online } else { .All }
+    if c.social.friends.any({ f => c.social.presence(f.user) != .Offline }) { .Online } else if c.social.friends.is_empty() && c.social.waiting() > 0 { .Pending } else { .All }
 }
 
 pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
@@ -156,6 +160,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Part(user) => c.ask(.People(.Part { user }))
         .Block(user) => c.ask(.People(.Block { user }))
         .Unblock(user) => c.ask(.People(.Unblock { user }))
+        .Unnick(user) => c.ask(.People(.Nick { user, name: "" }))
         .Write(user) => c.ask(.Talk(.Open { user }))
         .Open(f) => {
             s.wrong = .None
@@ -170,6 +175,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
                 .None => {}
             }
         }
+        .Picked(emoji) => update(mut s, .Emoji { text: move emoji }, mut c)
         .Emoji { text } => { if s.form is .Status { text: words, end, .. } { s.form = .Status { emoji: move text, text: words.clone(), end } } }
         .End(n) => { if s.form is .Status { emoji, text, .. } { s.form = .Status { emoji: emoji.clone(), text: text.clone(), end: n } } }
         .Save => save(mut s, mut c)
@@ -232,7 +238,9 @@ fn save(mut s: State, mut c: app.base.Core) {
         .Status { emoji, text, end } => {
             let status = model.Status { emoji: emoji.clone(), text: text.clone(), until_ms: end_ms(c, status_ends(c)[end]) }
             let checked = try status.clean(c.now_ms)
+            let sign = emoji.trim()
             match checked {
+                _ if !sign.is_empty() && mark.emoji_end(sign, 0) != sign.len() => .Some(.Bad { field: .Icon, why: .Wrong })
                 .Err(no) => .Some(no.clone())
                 .Ok(clean) => {
                     c.ask(.People(.Status(clean.clone())))
@@ -280,7 +288,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             let code: Option<str> = if whom is .Name(typed) && refusal is .Missing { model.clean_code(typed) } else { .None }
             if code is .Some(x) { return c.ask(.People(.Ask(.Code(x)))) }
             s.busy = false
-            if whom is .User(_) { c.fault(lang.refusal(c.language, refusal)) } else { s.wrong = .Some(refusal.clone()) }
+            if whom is .User(_) { c.fault(c.why(refusal)) } else { s.wrong = .Some(refusal.clone()) }
         }
         // Somebody else was faster; the event says how it stands now.
         .No { command: .People(cmd), refusal } => { if !(refusal is .Missing) || !(cmd is .Answer { .. } | .Withdraw { .. } | .Part { .. } | .Unblock { .. }) { c.fault(lang.refusal(c.language, refusal)) } }

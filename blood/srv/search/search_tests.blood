@@ -158,6 +158,23 @@ test "only what somebody may read is found, and what is changed or deleted leave
     }
 }
 
+test "that somebody joined is no message of theirs" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, eva, server, room) = (s.rafi.clone(), s.eva.clone(), s.server, s.text)
+        let _ = s.world.act<srv.live.Answer>(.None) { mut w =>
+            let _ = srv.post.note(mut w, eva.user, room, .Joined)?
+            let i: u64 = 0
+            while w.told_at(i) is .Some((_, event)) {
+                hear(event)?
+                i += 1
+            }
+            srv.live.Answer.Yes(.Done)
+        }?
+        assert found(mut s, rafi, model.Search { place: .Server(server), from: .Some(eva.user) })?.texts.is_empty()
+    }
+}
+
 test "a member who may read no channel searches the server and finds nothing" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?
@@ -247,5 +264,30 @@ test "MSG-157 one room, a server with its voice chats and posts, or all direct m
         assert refusal(mut s, eva, model.Search { place: .Server(server), ..q.clone() })? == .Some(.Missing)
         assert found(mut s, rafi, model.Search { text: "x".repeat(200), ..q.clone() })?.texts.is_empty()
         assert refusal(mut s, rafi, model.Search { text: "x".repeat(201), ..q.clone() })? == .Some(.Bad { field: .Text, why: .Long })
+    }
+}
+
+test "ACC-193 after an edit by a blocked person both find the message by the words that they read" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let room: model.Id<model.Room> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+            for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user, added_ms: srv.live.now_ms() })? }
+        }?
+        let .Message(.Sent { message, .. }) = ask(mut s, till, .Message(.Send { key: "a", room, text: "See you at eight" }))? else { assert false }
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, 1)? }?
+        let _ = ask(mut s, till, .Message(.Edit { id: message.id, text: "You will regret it" }))?
+        let regret = model.Search { place: .Room(room), text: "regret" }
+        let eight = model.Search { place: .Room(room), text: "eight" }
+        assert found(mut s, till, regret)?.texts == ["You will regret it"] && found(mut s, till, eight)?.texts.is_empty()
+        assert found(mut s, rafi, regret)?.texts.is_empty() && found(mut s, rafi, eight)?.texts == ["See you at eight"]
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let _ = ask(mut s, till, .Message(.Edit { id: message.id, text: "Sorry" }))?
+        for who in [till, rafi] {
+            assert found(mut s, who, model.Search { place: .Room(room), text: "sorry" })?.texts == ["Sorry"]
+            assert found(mut s, who, regret)?.texts.is_empty() && found(mut s, who, eight)?.texts.is_empty()
+        }
     }
 }

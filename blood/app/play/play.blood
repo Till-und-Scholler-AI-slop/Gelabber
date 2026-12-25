@@ -73,6 +73,7 @@ pub fn Play.key(mut p: Play, k: app.base.Key) -> bool {
 /// reacts gets it. Stops the test if there is none.
 pub fn Play.at(mut p: Play, id: u32, e: view.Event, text: str) {
     let hit = p.app.screen.root.hearer(id, e)
+    if hit == 0 { let _ = dbg("nobody hears $e at $id in: ${p.app.screen.root.words()}") }
     assert hit != 0
     assert p.act(hit, e, text)
 }

@@ -68,7 +68,27 @@ everywhere(it => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.locator('#splash .start-name').waitFor()
     assert.deepEqual(await root(page), { lang: 'de', theme: 'light', icon: '/icons/icon-light-192.png' })
+    // Android opens a page from the home screen without the bar of the browser only with this one.
+    assert.equal(await page.locator('meta[name=mobile-web-app-capable]').getAttribute('content'), 'yes')
     assert.deepEqual(await page.locator('#splash use:visible').evaluateAll(all => all.map(u => u.getAttribute('href'))), ['#i-logo-light'])
+  })
+
+  it('APP-162 whoever chose System begins in the theme that fits the device now, before the client runs', {}, async page => {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await enter(page)
+    await page.goto(`${ORIGIN}/settings/appearance`)
+    await page.getByRole('radiogroup', { name: 'Farbschema' }).or(page.getByRole('group', { name: 'Farbschema' })).getByRole('radio', { name: 'Wie das System', exact: true }).click()
+    await page.waitForFunction(() => JSON.parse(localStorage.dress)[2]?.length === 2)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+    await page.route('**/app.wasm', () => {})
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme })
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme)
+    }
+    // A reload breaks off the client that is still on its way, and some browsers report that.
+    page.problems = []
   })
 
   it('APP-002 when a file of the client is missing, the page says so and loads itself again', {}, async page => {
@@ -90,6 +110,8 @@ everywhere(it => {
   })
 
   it('a client that stops says so in place of its last picture, and a new one goes on at the same place', {}, async page => {
+    // Only a client that breaks within its first 5 s is not replaced at once, and a busy computer needs longer to get there.
+    await page.clock.setFixedTime(Date.now())
     await brittle(page)
     await enter(page)
     await page.getByRole('button', { name: 'pläne', exact: true }).click()
@@ -109,7 +131,10 @@ everywhere(it => {
     await enter(page)
     await page.evaluate(() => broken(true, () => sessionStorage.setItem('hung-up', 'yes')))
     await card(page).getByText('Dein Anruf läuft noch. Neu laden beendet ihn.').waitFor()
+    // The old page has the field too.
+    const loaded = page.waitForEvent('load')
     await card(page).getByRole('button', { name: 'Neu laden' }).click()
+    await loaded
     await control(page, 'Nachricht an #allgemein').waitFor()
     assert.equal(await page.evaluate(() => sessionStorage.getItem('hung-up')), 'yes')
   })
@@ -173,6 +198,12 @@ everywhere(it => {
       assert.equal(mine.url(), `${web.at}/s/7/c/9`)
       assert.equal(await mine.title(), 'No connection right now')
       assert.equal(await mine.evaluate(() => document.documentElement.dataset.theme), 'light')
+      // Whoever leaves the choice to the device sees it follow.
+      await mine.evaluate(() => { const [d, l] = JSON.parse(localStorage.dress); localStorage.dress = JSON.stringify([d, l, [{ ...d, dark: false }, { ...d, dark: true }]]) })
+      for (const theme of ['dark', 'light']) {
+        await mine.emulateMedia({ colorScheme: theme })
+        await mine.waitForFunction(t => document.documentElement.dataset.theme === t, theme)
+      }
       // A press before the network is back shows the same page.
       await Promise.all([mine.waitForEvent('domcontentloaded'), mine.getByRole('button', { name: 'Reconnect' }).click()])
       await mine.getByRole('heading', { name: 'No connection right now' }).waitFor()
@@ -237,6 +268,21 @@ everywhere(it => {
       assert.equal(await seen('2'), null)
       assert.equal(await seen('1'), null)
     } finally { await close(); await web.off() }
+  })
+
+  it('APP-020 the page that stands in for a server that does not answer asks again by itself and says when', {}, async page => {
+    await serve(page)
+    let down = true
+    await page.route(`${ORIGIN}/`, route => down ? route.abort() : route.fallback())
+    await page.clock.install()
+    await page.goto(`${ORIGIN}/offline.html`)
+    await page.getByText('Nächster Versuch in 2 s').waitFor()
+    await page.clock.runFor(2000)
+    await page.getByText('Nächster Versuch in 5 s').waitFor()
+    down = false
+    await page.clock.runFor(5000)
+    await control(page, 'Passwort').waitFor()
+    page.problems = page.problems.filter(p => !p.includes('Failed to load resource') && !p.includes('NetworkError') && !p.includes('access control') && !p.includes('Load failed'))
   })
 
   it('APP-003 the page speaks the first German or English of the list that the browser has, else English, and then what was shown last', {}, async page => {

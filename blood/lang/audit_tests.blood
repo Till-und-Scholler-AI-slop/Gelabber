@@ -24,6 +24,11 @@ test "an entry about a member names who did it and to whom, each kind in words o
     }
 }
 
+test "what all members may do has no name, and its entry says whose rights changed" {
+    assert sentence(.German, .RoleChanged, "Mira", "", "") == "Mira hat die Rechte aller Mitglieder geändert"
+    assert sentence(.English, .RoleChanged, "Mira", "", "") == "Mira changed the permissions of all members"
+}
+
 test "an entry about a thing names it, also when its name looks like a gap" {
     for l in [model.Language.German, .English] {
         let seen: Set<str> = Set.new()

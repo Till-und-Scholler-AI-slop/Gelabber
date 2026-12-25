@@ -13,7 +13,8 @@ everywhere(it => {
     const from = await feed.evaluate(f => f.scrollTop), b = await lines.boundingBox()
     assert.ok(from > 0)
     await page.mouse.move(b.x + 60, Math.max(b.y + 20, 120))
-    await page.mouse.wheel(0, -30)
+    // Within 40 points of its end the list goes back there by itself.
+    await page.mouse.wheel(0, -200)
     await page.waitForFunction(from => document.querySelector('[role=feed]').scrollTop < from, from)
   })
 
@@ -73,12 +74,14 @@ everywhere(it => {
     const play = control(page, 'Abspielen (lädt von YouTube)')
     await play.scrollIntoViewIfNeeded()
     assert.deepEqual(asked, [])
-    await play.click()
+    // The browser asks some time after the player stands there, on a busy computer much later.
+    const loads = host => page.waitForRequest(r => new URL(r.url()).hostname === host)
     const frame = page.locator('iframe')
+    await Promise.all([loads('www.youtube-nocookie.com'), play.click()])
     await frame.waitFor()
     const box = await frame.boundingBox()
     assert.ok(Math.abs(box.width / box.height - 16 / 9) < .02, JSON.stringify(box))
-    await control(page, 'Abspielen (lädt von lieder.example)').click()
+    await Promise.all([loads('lieder.example'), control(page, 'Abspielen (lädt von lieder.example)').click()])
     const film = page.locator('video')
     await film.waitFor()
     assert.deepEqual(await film.evaluate(v => [v.autoplay, v.controls]), [true, true])

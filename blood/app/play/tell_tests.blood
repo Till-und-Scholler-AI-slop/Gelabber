@@ -387,7 +387,7 @@ test "APP-258 MSG-208 the first direct message offers the browser's notices, at 
     let q = Play.start(move again.fake, app.base.Begin { saved: kept.clone(), ..begin.clone() })
     says(mut q, again.plans, again.mira, "Rafi?", mentions(again.rafi))
     q.press("Einschalten")
-    assert q.fake.done.any({ x => x is .AskNotices }) && q.says("Warte auf den Browser…")
+    assert q.fake.done.any({ x => x is .AskNotices }) && q.says("Warte auf den Browser …")
     q.tell(.Notices { may: .Yes })
     assert q.says("Benachrichtigungen sind an.") && q.app.s.core.kept("notify.banners") == .Some("yes")
     q.wait(4000)
@@ -494,6 +494,17 @@ test "MSG-207 a reminder is told for 12 s, also over the conversation it is from
     p.wait(2000)
     let got = banners(p)
     assert got.len() == 1 && got[0].title == "Erinnerung an eine gespeicherte Nachricht" && got[0].text.is_empty() && got[0].path.ends_with("?m=${old.id.n}")
+}
+
+test "a window that starts leaves the notices of the other windows alone, and signing out takes them away" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_telling())
+    assert hidden(p).is_empty()
+    p.fake.me = .None
+    p.fake.restart()
+    p.settle()
+    p.wait(60_000)
+    assert hidden(p) == [""]
 }
 
 test "MSG-048 MSG-202 whoever is named in a post that they never opened hears of it, and nobody else" {

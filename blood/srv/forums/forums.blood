@@ -10,6 +10,11 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Post.C
             let there = posts.filter({ id => srv.live.reads(w, who.user, id, id.made_ms()) })
             return .Yes(.Post(page(w, who.user, there, false)?))
         }
+        .Followed { forum } => {
+            let _ = srv.live.need_room(w, who, forum, .See)?
+            let there = srv.live.followed(w, who.user, srv.live.now_ms())?.filter({ id => w.rooms.get_view(id) is .Some(r) && r.parent == .Some(forum) })
+            return .Yes(.Post(page(w, who.user, there, false)?))
+        }
         .Open { key, forum, title, text, files, tags } => return .Yes(.Post(open(mut w, who, key, forum, title, srv.post.Letter { text, files }, tags)?))
         .Change { post, change: c } => change(mut w, who, post, c)?
         .Follow { post, on } => {

@@ -183,6 +183,9 @@ test "nobody new comes in while joins are paused or the server is closed" {
         for (safety, why) in [(model.Safety { paused_until_ms: until }, model.Denial.JoinsPaused), (model.Safety { closed: true }, .ServerClosed)] {
             s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: safety.clone() })? }?
             assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(why))
+            // A card offers a way in, so there is none where the operator closed the server.
+            let card = try ask(mut s, eva, .Invite(.Look { code: code.clone() }))
+            assert if safety.closed { card == .Err(.Denied(why)) } else { card is .Ok(.Yes(.Invite(.Card(_)))) }
         }
         s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: until } })? }?
         wait(HOUR)

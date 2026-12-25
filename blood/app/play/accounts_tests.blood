@@ -35,6 +35,44 @@ test "a form names the wrong field before anything is sent, and keeps what was t
     assert mail is .Some(n) && n.text == "neu@example.test"
 }
 
+test "ACC-001 every field that is refused says so itself, all of them after one press" {
+    let p = empty()
+    p.press("Konto erstellen")
+    p.press("Konto erstellen")
+    let mail = p.hint("E-Mail-Adresse")
+    let word = p.hint("Passwort")
+    assert mail != word && word == "Das Passwort braucht mindestens 8 Zeichen." && p.hint("Anzeigename") == "Gib einen Namen ein."
+    assert p.app.screen.root.at(p.control("Benutzername")) is .Some(n) && n.has(view.INVALID)
+    p.type_into("Passwort", "lang genug")
+    p.press("Konto erstellen")
+    assert p.hint("Passwort") != word && p.hint("E-Mail-Adresse") == mail
+}
+
+/// The name of the field that got the focus last.
+priv fn focused(p: Play) -> str {
+    let id: u32 = 0
+    for f in p.fake.done { if f is .Focus { node } { id = node } }
+    match p.app.screen.root.at(id) { .Some(n) => n.name(), .None => "" }
+}
+
+test "a refused form puts the focus on the first field that was refused, and typing is never interrupted" {
+    let p = empty()
+    p.press("Konto erstellen")
+    p.type_into("E-Mail-Adresse", "neu@example.test")
+    p.type_into("Passwort", "kurz")
+    assert focused(p) == ""
+    p.press("Konto erstellen")
+    assert focused(p) == "Anzeigename"
+    p.type_into("Anzeigename", "Neu")
+    p.type_into("Benutzername", "neu.hier")
+    p.press("Konto erstellen")
+    assert focused(p) == "Passwort"
+    p.type_into("Passwort", "lang genug")
+    p.type_into("Benutzername", "Neu Hier")
+    p.press("Konto erstellen")
+    assert focused(p) == "Benutzername"
+}
+
 test "a wrong password and a server that is away are told apart" {
     let s = sample()
     s.fake.me = .None
@@ -42,7 +80,7 @@ test "a wrong password and a server that is away are told apart" {
     p.type_into("E-Mail-Adresse", "mira@example.test")
     p.type_into("Passwort", "falsch")
     p.press("Anmelden")
-    assert p.hint("Passwort") == "Adresse oder Passwort stimmt nicht."
+    assert p.hint("Passwort") == "Adresse oder Passwort stimmt nicht." && focused(p) == "Passwort"
     p.fake.up = false
     p.press("Anmelden")
     assert p.says("Der Server antwortet nicht.")
@@ -74,6 +112,9 @@ test "signing out shows the form and forgets the conversation" {
     assert p.has("Anmelden")
     assert p.app.s.core.histories.len() == 0
     assert !p.says("Du wurdest auf einem anderen Gerät abgemeldet.")
+    // An address opened now asks for nothing in the name of whoever signs in next.
+    p.tell(.Visit { path: "/settings/feedback" })
+    assert p.app.s.core.link.asked.is_empty()
 }
 
 test "whoever was signed out from another device reads so" {
@@ -114,6 +155,17 @@ test "APP-137 the language is the account's, a device that starts or listens tak
     assert other.says("Language and time") && !other.says("Sprache und Zeit")
 }
 
+test "a language chosen while adding an account is that of the account which is still signed in" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Dein Konto")
+    p.press("Konto hinzufügen")
+    p.press("English")
+    assert p.fake.asked[p.fake.asked.len() - 1] is .Account(.Speak { language: .English })
+    p.press("Back")
+    assert p.fake.language == .Some(.English)
+}
+
 test "APP-137 a language that the server does not take goes back, with a notice" {
     let s = sample()
     let p = Play.start(move s.fake, app.base.Begin { path: "/settings/language", ..begin_wide() })
@@ -133,6 +185,10 @@ test "ACC-205 the clock goes to twelve or to twenty-four on all devices of the a
     assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Like(t)) && t.clock is .Half && t.reactions
     p.tell(.Follow { href: "https://chat.example$path" })
     assert p.says(" PM") || p.says(" AM")
+    // The margin beside a message is too narrow for more than the digits.
+    let beside: Vec<str> = []
+    for n in with_look(p.app.screen.root, "message-late") { beside.push(n.trim().clone()) }
+    assert !beside.is_empty() && !beside.any({ x => x.contains("M") || x.starts_with("0") || x.starts_with("13") })
     p.fake.tell(.Message(.Likes(model.Message.Taste { clock: .Whole })))
     p.settle()
     assert !p.says(" PM") && !p.says(" AM")

@@ -107,7 +107,8 @@ fn hear_face(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
             true
         }
         .Went => {
-            s.face = Faces { making: s.face.making }
+            // The page of a server that was just made comes before the answer that it is there.
+            s.face = Faces { making: s.face.making, first: std.mem.take(mut s.face.first) }
             false
         }
         _ => false
@@ -156,7 +157,7 @@ fn draw_looks(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg
         }
         let typed = if !s.edit.accent.is_empty() || known { s.edit.accent.clone() } else { kit.hex(h.accent ?? 0) }
         let why = s.edit.why(c, "server.accent")
-        let error: Option<str> = if !why.is_empty() { .Some(why) } else if s.edit.accent.trim().replace("#", "").len() >= 6 && kit.whole_color(s.edit.accent) is .None { .Some(c.t(lang.themes.HEX_WRONG)) } else { .None }
+        let error: Option<str> = if !why.is_empty() { .Some(why) } else if kit.is_no_color(s.edit.accent) { .Some(c.t(lang.themes.HEX_WRONG)) } else { .None }
         kit.hues(mut b, kit.Hues { label: c.t(lang.community.ACCENT), usual: c.t(lang.community.ACCENT_THEME), own: c.t(lang.profile.OWN), hint: c.t(lang.server_look.ACCENT_HINT), of: move of, now: h.accent, typed, error, key: view.key_of("server.accent") }, { to => Msg.Face(.Hue(to)) }, Msg.Face(.OwnHue { text: "" }))
     }
 }

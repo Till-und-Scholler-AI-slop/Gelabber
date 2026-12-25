@@ -43,6 +43,8 @@ pub enum News {
     Held { key: str, down: bool }
     /// The window fills the screen now, or no longer.
     Whole { on: bool }
+    /// A picture has no window of its own any more, or got none.
+    Apart { gone: str, failed: bool }
     /// The window is wider or narrower now.
     Width
     /// The window came to the front or left it; `Core.front` has it already.
@@ -169,6 +171,8 @@ pub struct Core {
     looks: model.Look.Doc = model.Look.Doc {}
     /// How everything looks now.
     dress: Dress = Dress {}
+    /// The light and the dark ones, if the device decides which it is.
+    pair: Vec<Dress> = []
     dragged: Dragged = .No
     /// See `Begin.bright`.
     bright: bool = false
@@ -180,6 +184,8 @@ pub struct Core {
     system_still: bool = false
     /// Of the window, in the points of the system.
     width: i64 = 1280
+    /// The address before this one, if the step from there is the last in the history.
+    came_from: str = ""
     shape: Shape = .Wide
     coarse: bool = false
 
@@ -192,8 +198,10 @@ pub struct Core {
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
-    /// The server that the person is leaving right now, which needs no words.
+    /// The server that the person is leaving or deleting right now, which needs no words.
     quits: Option<model.Id<model.Server>> = .None
+    /// The channel that the person is deleting right now, which needs none either.
+    drops: Option<model.Id<model.Room>> = .None
 
     /// The browser around the client. In a program of its own there is none.
     web: Option<Web> = .None
@@ -303,6 +311,8 @@ pub struct Core {
     screens: bool = true
     /// The host can fill the screen.
     fills: bool = true
+    /// How many windows of their own pictures of a call can have.
+    apart: u32 = 0
     dropper: bool = false
     toasts: Vec<Toast> = []
     /// The notices whose button copies something right now, 0 for a copy from anywhere else.
@@ -344,6 +354,7 @@ pub fn Core.new(b: Begin) -> Core {
         bright: b.bright
         screens: b.screens
         fills: b.fills
+        apart: b.apart
         may: b.may
     }
     c.shape = shape_of(b.width)
@@ -485,8 +496,12 @@ pub fn Core.put_flags(mut c: Core, server: model.Id<model.Server>, n: i64) {
     c.rev += 1
 }
 
+/// The server for which people chose the names and pictures that show here. The settings stand over the page that was
+/// open, and only those of a server belong to one.
+fn Core.scene(c: Core) -> Option<model.Id<model.Server>> { if c.place.is_settings() { c.place.server() } else { c.server } }
+
 /// The name under which people see somebody here: on a server the one they chose for it.
-pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.server, id) }
+pub fn Core.person(c: Core, id: model.Id<model.User>) -> str { c.person_in(c.scene(), id) }
 
 pub fn Core.person_in(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>) -> str {
     if c.is_gone(id) { return c.t(lang.security.GONE_PERSON) }
@@ -507,7 +522,7 @@ pub fn Core.unfold(mut c: Core, all: Vec<model.Id<model.Message>>) {
 }
 
 /// Who wrote a message. A webhook can give itself a name for every one.
-pub fn Core.writer(c: Core, author: model.Id<model.User>, hook: Option<str>) -> str { c.writer_in(c.server, author, hook) }
+pub fn Core.writer(c: Core, author: model.Id<model.User>, hook: Option<str>) -> str { c.writer_in(c.scene(), author, hook) }
 
 pub fn Core.writer_in(c: Core, server: Option<model.Id<model.Server>>, author: model.Id<model.User>, hook: Option<str>) -> str {
     match hook { .Some(own) if !own.is_empty() => own.clone(), _ => c.person_in(server, author) }
@@ -526,7 +541,7 @@ pub fn Core.handle(c: Core, u: model.User) -> str {
 
 /// The picture of a person as others see it here, or nothing. A `small` one stands still.
 pub fn Core.picture(c: Core, id: model.Id<model.User>, small: bool = true) -> str {
-    let here: Option<model.Id<model.File>> = if c.server is .Some(s) && c.member(s, id) is .Some(m) { m.picture } else { .None }
+    let here: Option<model.Id<model.File>> = if c.scene() is .Some(s) && c.member(s, id) is .Some(m) { m.picture } else { .None }
     let own: Option<model.Id<model.File>> = match c.people.get_view(id) { .Some(u) => u.picture, .None => .None }
     let .Some(f) = (if here.is_some() { here } else { own }) else { return "" }
     if small { "/api/files/${f.n}?small=0" } else { "/api/files/${f.n}" }
@@ -536,6 +551,14 @@ pub fn Core.picture(c: Core, id: model.Id<model.User>, small: bool = true) -> st
 pub fn Core.face(c: Core, id: model.Id<model.User>, size: u32) -> kit.Face {
     let out = kit.Face { name: c.person(id), id: id.n, size, picture: c.picture(id) }
     if c.wear(id) is .Some(w) { c.frame(w, mut out) }
+    out
+}
+
+/// The face of somebody who may be a stranger here, so that all that is known of them came with the answer.
+pub fn Core.face_of(c: Core, u: model.User, size: u32) -> kit.Face {
+    if c.people.contains(u.id) { return c.face(u.id, size) }
+    let out = kit.Face { name: u.name.clone(), id: u.id.n, size, picture: if u.picture is .Some(f) { "/api/files/${f.n}?small=0" } else { "" } }
+    if u.wear is .Some(w) { c.frame(w, mut out) }
     out
 }
 
@@ -563,7 +586,7 @@ pub fn Core.shown(c: Core, rgb: u32) -> u32 {
 }
 
 /// How the name of somebody is written here. The colour of their highest role comes before their own.
-pub fn Core.hand(c: Core, id: model.Id<model.User>) -> kit.Hand { c.hand_on(c.server, id, c.wear(id) ?? model.Wear {}) }
+pub fn Core.hand(c: Core, id: model.Id<model.User>) -> kit.Hand { c.hand_on(c.scene(), id, c.wear(id) ?? model.Wear {}) }
 
 /// The same on some server, for somebody who wears `w`.
 pub fn Core.hand_on(c: Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>, w: model.Wear) -> kit.Hand {
@@ -576,7 +599,7 @@ pub fn Core.sign<Msg: std.Storable>(c: Core, id: model.Id<model.User>, look: str
 
 /// The colours and the icon of somebody's roles on the open server, and what they wear themselves.
 pub fn Core.tint(c: Core, id: model.Id<model.User>) -> kit.Tint {
-    let out = c.role_tint(c.server, id)
+    let out = c.role_tint(c.scene(), id)
     let .Some(w) = c.wear(id) else { return out }
     out.font = w.font
     if out.first == 0 { out.first = std.num.min(w.ink, model.INKS).to_u32() }
@@ -610,12 +633,20 @@ pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
     if c.posts.all.get_view(id) is .Some(p) { .Some(p.as_room()) } else { .None }
 }
 
-/// The channels of a server in the order of its owner.
+/// The channels of a server in the order of the list: those outside of all categories, then category by category.
+/// A channel's place counts only among those beside it.
 pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKind) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
     for r in c.rooms { if r.server == .Some(server) && r.kind == kind && c.shows(r) { out.push(r.clone()) } }
-    out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
+    if out.len() < 2 { return out }
+    let groups: Vec<model.Id<model.Room>> = [x.id for x in c.categories(server)]
+    out.sort_by { a, b => group_rank(groups, a).cmp(group_rank(groups, b)).then(a.place.cmp(b.place)).then(a.id.n.cmp(b.id.n)) }
     out
+}
+
+fn group_rank(groups: Vec<model.Id<model.Room>>, r: model.Room) -> u64 {
+    if r.parent is .Some(p) { for i in 0..groups.len() { if groups[i] == p { return i + 1 } } }
+    0
 }
 
 /// Takes the news from the host. Subjects hear of it through `Core.news`.
@@ -716,6 +747,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Unfollowed { endpoint } => c.ask(.Notify(.Unfollow { endpoint: move endpoint }))
         .Hushed { on } => c.hushed = on
         .Whole { on } => c.news.push(.Whole { on })
+        .Apart { gone, failed } => c.news.push(.Apart { gone: move gone, failed })
         .Visit { path } => c.visit(path)
         .Desk(n) => {
             if n is .Is(d) {
@@ -729,6 +761,29 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
     for h in heard { c.take(h.clone()) }
 }
 
+/// The servers on which the person decides who comes in.
+fn Core.decides(c: Core) -> Vec<model.Id<model.Server>> { [ s.id for s in c.servers if c.seat(s.id, c.me) is .Some(m) && (try m.check(.ManageJoins, c.now_ms)).is_ok() ] }
+
+/// Since when the person may read each conversation that is loaded.
+fn Core.pasts(c: Core) -> Vec<(model.Id<model.Room>, i64)> { [ (room, c.read_from(room)) for room in c.histories.keys_view() ] }
+
+fn Core.read_from(c: Core, room: model.Id<model.Room>) -> i64 { match (try c.access(room)) { .Ok(a) => a.history_from_ms, .Err(_) => 0 } }
+
+/// Loads those anew where the person may read less of the past than before, or more.
+fn Core.reread(mut c: Core, was: Vec<(model.Id<model.Room>, i64)>) {
+    for (room, old) in was {
+        let from = c.read_from(room)
+        if from == old { continue }
+        let .Some(h) = c.histories.remove(room) else { continue }
+        // The others load when somebody opens them.
+        if c.room != .Some(room) { continue }
+        h.rows.retain { r => r.message.made_ms >= from }
+        h.fresh = false
+        c.histories.insert(room, move h)
+        c.ask(.Message(.Read { room, part: .Newest }))
+    }
+}
+
 /// Sets the time. A new day changes what the rows of a conversation say.
 pub fn Core.clock(mut c: Core, now: i64) {
     if c.moment(now).day_number != c.moment(c.now_ms).day_number { c.rev += 1 }
@@ -738,19 +793,32 @@ pub fn Core.clock(mut c: Core, now: i64) {
 fn Core.take(mut c: Core, move h: Heard) {
     match move h {
         .Start(s) => {
+            // The browser holds the session of somebody else now.
+            if c.session is .In && c.me != s.accounts.me { c.forget() }
             c.begin(move s)
             c.tidy_copies()
             c.news.push(.Started)
             c.stand()
         }
         .Event(e) => {
+            let was = if e is .Server(_) { c.pasts() } else { [] }
+            let deciding = if e is .Server(_) { c.decides() } else { [] }
             c.apply(e)
+            c.reread(was)
+            // Requests that came before the person could decide about them are only on the server.
+            if e is .Server(_) { for id in c.decides() { if !deciding.contains(id) { c.ask(.Join(.Open { server: id })) } } }
             if e is .Server(_) | .Talk(_) { c.tidy_copies() }
             c.news.push(.Event(move e))
         }
         .Yes { command, reply } => {
             if c.take_copy(command, reply) { return }
             if reply is .Notify(.Counted(u)) { c.note_unread(u) }
+            if command is .Join(.Open { server }) && reply is .Join(.Open(joins)) {
+                c.joins.open.retain { x => x.server != server }
+                for j in joins { c.meet(j.person.clone()) }
+                c.joins.open.append_cloned(joins)
+                c.rev += 1
+            }
             c.take_posts(command, reply)
             c.news.push(.Yes { command: move command, reply: move reply })
         }
@@ -896,6 +964,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             c.quits = .None
             c.servers.retain { s => s.id != id }
             c.put_rail(c.rail.clone())
+            for r in c.rooms { if r.server == .Some(id) { c.calls.forget(r.id) } }
             c.rooms.retain { r => r.server != .Some(id) }
             c.lose_posts() { p => p.server == id }
             let _ = c.realms.remove(id)
@@ -915,7 +984,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         // `app.servers` knows whether a change of our own is still on its way.
         .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
-            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() && c.drops != .Some(id) { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
+            if c.drops == .Some(id) { c.drops = .None }
             // Of an open post only the forum is known to be gone.
             if c.room is .Some(open) && c.post(open) is .Some(p) && p.forum == id {
                 c.room = .None
@@ -924,7 +994,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
             }
             c.lose_posts() { p => p.forum == id }
             c.rooms.retain { r => r.id != id }
-            c.calls.running.retain { x => x.room != id }
+            c.calls.forget(id)
             let _ = c.histories.remove(id)
             c.rev += 1
             if c.room == .Some(id) {
@@ -992,6 +1062,7 @@ fn Core.apply(mut c: Core, e: model.Event) {
                 .Reports(n) => now.waiting.reports = n
                 .Feedback(n) => now.waiting.feedback = n
                 .Choices(y) => now.choices = y
+                .InvitedOnly(on) => now.invited_only = on
             }
             c.operator = .Some(move now)
         }

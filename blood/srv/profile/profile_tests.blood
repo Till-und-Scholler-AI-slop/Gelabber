@@ -1,7 +1,7 @@
 namespace srv.profile
 
 priv fn tried(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Profile.Command, done: Option<jobs.Done> = .None) -> Result<srv.live.Answer, model.Refusal> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
-    s.world.conn = who.user.n.to_u64()
+    s.world.asked_on(who.user.n.to_u64())
     try { Result.Ok(s.world.act<srv.live.Answer>(done) { mut w => handle(mut w, who, cmd.clone())? }?) } catch {
         sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation | sql.Error.ForeignKeyViolation | sql.Error.Constraint
         | sql.Error.Syntax { .. } | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction | sql.Error.MigrationMismatch { .. }

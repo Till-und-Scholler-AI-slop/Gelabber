@@ -82,9 +82,9 @@ fn open_room(c: app.base.Core) -> Option<model.Room> { if c.place is .Settings {
 
 /// How the text stands on the server.
 fn stored(c: app.base.Core, w: Write) -> str {
-    if open_room(c) is .Some(r) { match w { .RoomName => return c.room_name(r), .Topic => return r.topic.clone(), _ => {} } }
+    if open_room(c) is .Some(r) { match w { .RoomName => return c.room_name(r), .Topic => return match r.server { .Some(id) => as_typed(c, id, r.topic), .None => r.topic.clone() }, _ => {} } }
     let .Some(s) = open_server(c) else { return "" }
-    match w { .Name => s.name.clone(), .About => s.about.clone(), .Welcome => s.welcome.clone(), .Rules => s.rules.clone(), .Question => s.question.clone(), .RoomName | .Topic => "" }
+    match w { .Name => s.name.clone(), .About => s.about.clone(), .Welcome => as_typed(c, s.id, s.welcome), .Rules => as_typed(c, s.id, s.rules), .Question => s.question.clone(), .RoomName | .Topic => "" }
 }
 
 fn Edit.text(e: Edit, c: app.base.Core, w: Write) -> str {
@@ -158,6 +158,7 @@ fn on_edit(mut s: State, move m: EditMsg, mut c: app.base.Core) {
             let .Some(h) = open_server(c) else { return }
             if !s.busy && s.name.trim() == h.name {
                 s.busy = true
+                c.quits = .Some(h.id)
                 c.ask(.Server(.Delete { server: h.id }))
             }
         }
@@ -169,7 +170,8 @@ fn store(mut s: State, mut c: app.base.Core) {
     if draft(s) is .None || s.edit.storing { return }
     let of_server: Vec<model.Server.Change> = []
     let of_room: Vec<model.Room.Change> = []
-    for (what, text) in s.edit.texts {
+    for (what, typed) in s.edit.texts {
+        let text = if what.is_formatted() && c.place.server() is .Some(id) { as_stored(c, id, typed) } else { typed.clone() }
         match what {
             .Name => of_server.push(.Name(text.clone()))
             .About => of_server.push(.About(text.clone()))
@@ -214,6 +216,7 @@ fn refused(mut s: State, cmd: model.Server.Command, no: model.Refusal) {
         .Change { changes, .. } => {
             let out = if changes.is_empty() { "" } else { key_of(changes[0]) }
             for x in changes { if field == .Some(.Name) && x is .Name(_) { out = key_of(x) } else if field == .Some(.Text) && !(x is .Name(_)) { out = key_of(x) } }
+            if field == .Some(.Tag) { out = "server.tag" } else if field == .Some(.Icon) { out = "server.tag-icon" }
             out
         }
         .ChangeRoom { changes, .. } => {
@@ -252,8 +255,8 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
                 out.push(app.base.Section { key: "rules", title: lang.community.RULES, icon: "check", group: lang.community.GROUP_SERVER, rank: 20, holds: [lang.community.MUST_ACCEPT, lang.community.ASK_AGAIN] })
                 out.push(app.base.Section { key: "stats", title: lang.stats.TITLE, icon: "chart", group: lang.community.GROUP_SERVER, rank: 90, holds: [lang.stats.ACTIVE, lang.stats.JOINED, lang.stats.LEFT, lang.stats.ASKED, lang.stats.TEXTS, lang.stats.VOICES] })
             }
-            if c.can(server, .Manage) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: [lang.joining.REVOKE_ALL] }) }
-            if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320 }) }
+            if c.can(server, .Invite) { out.push(app.base.Section { key: "invites", title: lang.joining.INVITES, icon: "link", group: lang.community.GROUP_JOINING, rank: 300, holds: if c.can(server, .Manage) { [lang.joining.REVOKE_ALL] } else { [] } }) }
+            if c.can(server, .ManageJoins) { out.push(app.base.Section { key: "requests", title: lang.joining.REQUESTS, icon: "inbox", group: lang.community.GROUP_JOINING, rank: 320, count: waiting(c, server).len().to_i64() }) }
             if c.can(server, .ManageAsOwner) {
                 out.push(app.base.Section { key: "approval", title: lang.community.APPROVAL, icon: "people", group: lang.community.GROUP_JOINING, rank: 310, holds: [lang.community.ASKS, lang.community.QUESTION, lang.community.MUST_ANSWER] })
                 if c.directory { out.push(app.base.Section { key: "directory", title: lang.joining.LISTING, icon: "compass", group: lang.community.GROUP_JOINING, rank: 330, holds: [lang.joining.LISTED, lang.joining.DOOR, lang.joining.TAG] }) }
@@ -262,14 +265,14 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
             if c.mine(server).is_some() {
                 out.push(app.base.Section { key: "emoji", title: lang.emoji.TITLE, icon: "react", group: lang.community.GROUP_SERVER, rank: 30, holds: [lang.emoji.ADD] })
                 let owner = c.can(server, .Delete)
-                out.push(app.base.Section { key: "danger", title: if owner { lang.community.DANGER } else { lang.community.LEAVING }, icon: if owner { "warning" } else { "sign-out" }, group: if owner { lang.community.GROUP_OWNER } else { lang.community.GROUP_SERVER }, rank: 900, holds: if owner { [lang.community.TRANSFER, lang.community.DELETE] } else { [] } })
+                out.push(app.base.Section { key: "danger", title: if owner { lang.community.DANGER } else { lang.community.LEAVING }, icon: if owner { "warning" } else { "sign-out" }, group: if owner { lang.community.GROUP_OWNER } else { lang.community.GROUP_SERVER }, rank: if owner { 900 } else { 95 }, holds: if owner { [lang.community.TRANSFER, lang.community.DELETE] } else { [] } })
             }
         }
         .Room { room, .. } => {
             if c.may(room, .ManageRoom) {
                 let holds: Vec<lang.Text> = [lang.rooms.NAME, lang.rooms.TOPIC, lang.rooms.WARNING, lang.rooms.MOST, lang.rooms.QUALITY]
-                out.push(app.base.Section { key: "general", title: lang.rooms.GENERAL, icon: "settings", group: lang.rooms.GENERAL, rank: 10, holds })
-                out.push(app.base.Section { key: "danger", title: lang.community.DANGER, icon: "warning", group: lang.rooms.GENERAL, rank: 900 })
+                out.push(app.base.Section { key: "general", title: lang.rooms.GENERAL, icon: "settings", group: lang.settings.GROUP_ROOM, rank: 10, holds })
+                out.push(app.base.Section { key: "danger", title: lang.community.DANGER, icon: "warning", group: lang.settings.GROUP_ROOM, rank: 900 })
             }
         }
         _ => {}
@@ -289,7 +292,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
         "emoji" => draw_emojis(s, c, h, mut b)
         "approval" => approval(s, c, h, mut b)
         "requests" => draw_requests(s, c, h, mut b)
-        "invites" => draw_links(s, c, mut b)
+        "invites" => draw_links(s, c, h, mut b)
         "directory" => draw_listing(s, c, h, mut b)
         "template" => draw_own_template(s, c, h, mut b)
         "stats" => draw_numbers(s, c, mut b)
@@ -309,6 +312,7 @@ fn general(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) 
         write(s, c, .Name, kit.Field { label: c.t(lang.community.NAME), value: "", limit: model.SERVER_NAME_MOST }, mut b)
         write(s, c, .About, kit.Field { label: c.t(lang.community.ABOUT), value: "", hint: c.t(lang.community.ABOUT_HINT), limit: model.SERVER_ABOUT_MOST }, mut b)
         write(s, c, .Welcome, kit.Field { label: c.t(lang.community.WELCOME), value: "", hint: c.t(lang.community.WELCOME_HINT), limit: model.WELCOME_MOST, lines: true }, mut b)
+        draw_reading(s, c, h.id, .Welcome, mut b)
     }
     draw_looks(s, c, h, mut b)
     kit.group(mut b, kit.Group { title: c.t(lang.community.ARRIVING) }) { mut b =>
@@ -351,7 +355,8 @@ fn away_of(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) 
 
 fn rules_of(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.community.RULES), text: c.t(lang.community.RULES_TEXT) }) { mut b =>
-        write(s, c, .Rules, kit.Field { label: c.t(lang.community.RULES_FIELD), value: "", limit: model.RULES_MOST, lines: true }, mut b)
+        write(s, c, .Rules, kit.Field { label: c.t(lang.community.RULES_FIELD), value: "", hint: c.t(lang.community.RULES_HINT), limit: model.RULES_MOST, lines: true }, mut b)
+        draw_reading(s, c, h.id, .Rules, mut b)
     }
     if h.rules.is_empty() { return }
     let must = match c.realms.get_view(h.id) { .Some(r) => r.board.safety.has_rules, .None => false }
@@ -393,7 +398,7 @@ fn danger(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
         let to: Vec<model.Id<model.User>> = []
         for u in people_of(c, h.id) {
             if u.id == c.me || u.bot { continue }
-            of.push(kit.Choice { label: "${u.name} (@${u.username})", icon: "person" })
+            of.push(kit.Choice { label: "${c.person_in(.Some(h.id), u.id)} (@${u.username})", icon: "person" })
             to.push(u.id)
         }
         let at: Option<u64> = .None

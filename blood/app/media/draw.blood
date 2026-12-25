@@ -78,7 +78,7 @@ fn timing(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
 }
 
 fn save(c: app.base.Core, name: str, f: model.File, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Link, look: "icon-link", key: 7, label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
+    b.enter(view.Node { kind: .Link, look: "icon-button", key: 7, label: "${c.t(lang.media.SAVE_IT)}: $name", href: "${address(f.id)}?save" })
     kit.icon(mut b, "download", 20)
     b.leave()
 }

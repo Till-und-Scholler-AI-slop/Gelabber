@@ -67,6 +67,8 @@ pub enum Msg {
     Name { text: str }
     About { text: str }
     Icon { text: str }
+    /// The emoji that was picked from the list.
+    Picked(str)
     Save
     /// A choice that saves at once. `at` is the number of its control.
     Set { edit: model.Role.Edit, at: u64 }
@@ -327,6 +329,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Filter { text } => s.filter = move text
         .Name { text } => typed(mut s.name, text, match current(s, c) { .Some(r) => r.name.clone(), .None => "" })
         .About { text } => typed(mut s.about, text, match current(s, c) { .Some(r) => r.about.clone(), .None => "" })
+        .Picked(icon) => typed(mut s.icon, icon, match current(s, c) { .Some(r) => r.icon.clone(), .None => "" })
         .Icon { text } => typed(mut s.icon, text, match current(s, c) { .Some(r) => r.icon.clone(), .None => "" })
         .Save => save(mut s, server, mut c)
         .Set { edit, at } => {

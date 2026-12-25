@@ -1,9 +1,10 @@
 namespace srv.polls
 
-/// The polls the person made, and what they voted for: the place of the answer, counted from zero.
+/// The polls the person made, and what they voted for: the places of the answers, counted from zero.
 pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
     [
         .Rows { path: "polls.json", of: sql"SELECT m.id, NULL AS room, json_object('channel', m.room, 'message', m.id, 'question', p.question, 'answers', json(p.options), 'votes', json(p.counts), 'ends_at', ${srv.live.stamp_of(sql"p.ends_ms")}) AS text FROM messages m JOIN polls p ON p.message = m.id WHERE m.author = $user", by: sql"m.id" }
-        .Rows { path: "poll_votes.json", of: sql"SELECT v.id, NULL AS room, json_object('channel', p.room, 'message', v.message, 'answer', v.option) AS text FROM votes v JOIN polls p ON p.message = v.message WHERE v.user = $user", by: sql"v.id" }
+        // Whoever voted while they were blocked finds the answer that they see themselves.
+        .Rows { path: "poll_votes.json", of: sql"SELECT v.id, NULL AS room, json_object('channel', v.room, 'message', v.id, 'answers', json(v.picks)) AS text FROM (SELECT p.message AS id, p.room, coalesce((SELECT o.picks FROM own_picks o WHERE o.user = $user AND o.message = p.message), (SELECT '[' || group_concat(x.option) || ']' FROM votes x WHERE x.user = $user AND x.message = p.message)) AS picks FROM polls p WHERE p.message IN (SELECT message FROM votes WHERE user = $user UNION SELECT message FROM own_picks WHERE user = $user)) v WHERE v.picks != '[]'", by: sql"v.id" }
     ]
 }

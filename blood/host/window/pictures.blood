@@ -14,40 +14,35 @@ pub layer Glass.Plain: Glass { fn bind(mut _win: ui.Window, _slot: ui.ExternalSl
 /// From this width on a box gets the large picture.
 const LARGE: f32 = 400.0
 
-/// Takes the new pictures from the wall. True when something has to be drawn again.
-pub fn Client.hang(mut c: Client, mut win: ui.Window) -> bool needs { ui.WindowHost, Glass, host.call.Wall, media.host.Devices } {
-    let fresh = false
+/// Takes the new pictures of films and from the wall, each into the window that shows it.
+pub fn Client.hang(mut c: Client, mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>) needs { ui.WindowHost, Glass, host.call.Wall, media.host.Devices } {
     for (name, frame) in std.mem.replace(mut c.shows, []) {
-        if frame is .Some(f) {
-            // One of a film that ended in the meantime.
-            if name == c.plays && c.show(mut win, name, f, false) { fresh = true }
-            media.host.Devices.frame_drop(f)
-        } else if c.desk.unslot(name) is .Some(slot) {
+        // One of a film that ended in the meantime.
+        if frame is .Some(f) && name != c.plays { media.host.Devices.frame_drop(f) } else { c.put(mut r, name, frame, false) }
+    }
+    for h in host.call.Wall.take() { c.put(mut r, h.shot.name(), h.frame, is_mirror(h.shot)) }
+}
+
+/// Without a frame the box is empty again.
+fn Client.put(mut c: Client, mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, name: str, frame: Option<u32>, mirrored: bool) needs { ui.WindowHost, Glass, media.host.Devices } {
+    let at = c.window_of(name)
+    let fresh = false
+    let _ = r.with_window(at) { mut win => {
+        if frame is .Some(f) { fresh = c.show(mut win, at, name, f, mirrored) } else if c.unslot(at, name) is .Some(slot) {
             win.clear_external(slot)
             fresh = true
         }
-    }
-    for h in host.call.Wall.take() {
-        let name = h.shot.name()
-        let .Some(frame) = h.frame else {
-            if c.desk.unslot(name) is .Some(slot) {
-                win.clear_external(slot)
-                fresh = true
-            }
-            continue
-        }
-        if c.show(mut win, name, frame, is_mirror(h.shot)) { fresh = true }
-        media.host.Devices.frame_drop(frame)
-    }
-    fresh
+    } }
+    if frame is .Some(f) { media.host.Devices.frame_drop(f) }
+    if fresh { r.invalidate(at) }
 }
 
 /// Whoever sees themselves expects a mirror; the others get the picture as it is.
 fn is_mirror(s: app.base.Shot) -> bool { s.seat == 0 && s.source is .Camera }
 
-fn Client.show(mut c: Client, mut win: ui.Window, name: str, frame: u32, mirrored: bool) -> bool needs { ui.WindowHost, Glass, media.host.Devices } {
+fn Client.show(mut c: Client, mut win: ui.Window, at: host.desk.Win, name: str, frame: u32, mirrored: bool) -> bool needs { ui.WindowHost, Glass, media.host.Devices } {
     let (w, h) = (try media.host.Devices.frame_size(frame)).ok() ?? (0, 0)
-    let .Some(slot) = c.desk.slot(name, w.to_f32(), h.to_f32()) else { return false }
+    let .Some(slot) = c.slot(at, name, w.to_f32(), h.to_f32()) else { return false }
     let object = if mirrored { 0 } else { media.host.Devices.frame_native(frame) }
     if object != 0 && Glass.bind(mut win, slot, object) { return true }
     let size = w.to_u64() * h.to_u64() * 4
@@ -60,7 +55,9 @@ fn Client.show(mut c: Client, mut win: ui.Window, name: str, frame: u32, mirrore
 pub fn Client.measure(mut c: Client) {
     c.listen()
     let now: Vec<host.call.Box> = []
-    for (name, w) in c.desk.boxes(c.app.screen.root) {
+    let all = c.desk.boxes(c.app.screen.root)
+    for a in c.aparts { all.push((a.want.shot.clone(), a.w)) }
+    for (name, w) in all {
         let .Some(shot) = app.base.Shot.read(name) else { continue }
         if shot.seat != 0 { now.push(host.call.Box { shot, size: if w >= LARGE { .Large } else { .Small } }) }
     }

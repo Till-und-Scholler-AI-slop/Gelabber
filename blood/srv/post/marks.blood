@@ -23,14 +23,29 @@ priv fn tally_of(m: model.Message, emoji: str) -> Option<Counted> needs { sql.Db
     sql"SELECT id, count FROM tallies WHERE room = ${m.room} AND message = ${m.id} AND emoji = $emoji".query_opt<Counted>()?
 }
 
-priv fn reaction_of(m: model.Message, who: model.Id<model.User>, emoji: str) -> Option<i64> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id FROM reactions WHERE user = $who AND room = ${m.room} AND message = ${m.id} AND emoji = $emoji".scalar_opt<i64>()?
+@derive(sql.Row)
+priv struct Given { id: i64, alone: bool }
+
+priv fn reaction_of(m: model.Message, who: model.Id<model.User>, emoji: str) -> Option<Given> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, alone FROM reactions WHERE user = $who AND room = ${m.room} AND message = ${m.id} AND emoji = $emoji".query_opt<Given>()?
 }
 
 /// Adds a reaction. A second one with the same emoji changes nothing.
 pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, wanted: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let emoji = as_there(m, checked(w, m, wanted)?)?
-    if reaction_of(m, who, emoji)? is .Some(_) { return }
+    let apart = is_apart(w, m, who)?
+    if reaction_of(m, who, emoji)? is .Some(old) {
+        if apart || !old.alone { return }
+        // They are no longer blocked, and give it to everybody.
+        let _ = sql"DELETE FROM reactions WHERE id = ${old.id}".exec()?
+    }
+    if apart {
+        let kinds = sql"SELECT count(DISTINCT emoji) FROM reactions WHERE room = ${m.room} AND message = ${m.id}".scalar<i64>()?
+        if kinds.to_u64() >= model.REACTIONS_MOST { fail .Denied(.TooMany) }
+        let _ = sql"INSERT INTO reactions(room, message, emoji, user, at_ms, alone) VALUES(${m.room}, ${m.id}, $emoji, $who, ${srv.live.now_ms()}, 1)".exec()?
+        w.tell(.User(who), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: true }))
+        return
+    }
     if tally_of(m, emoji)? is .Some(t) {
         let _ = sql"UPDATE tallies SET count = ${t.count + 1} WHERE id = ${t.id}".exec()?
     } else {
@@ -46,8 +61,12 @@ pub fn react(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message,
 /// Takes one person's reaction back. One that is not there is no failure.
 pub fn unreact(mut w: srv.live.World, who: model.Id<model.User>, m: model.Message, wanted: str) -> bool needs { sql.Db } fails { sql.Error } {
     let emoji = as_there(m, wanted)?
-    let .Some(id) = reaction_of(m, who, emoji)? else { return false }
-    let _ = sql"DELETE FROM reactions WHERE id = $id".exec()?
+    let .Some(given) = reaction_of(m, who, emoji)? else { return false }
+    let _ = sql"DELETE FROM reactions WHERE id = ${given.id}".exec()?
+    if given.alone {
+        w.tell(.User(who), .Message(.Reacted { room: m.room, id: m.id, emoji: emoji.clone(), user: who, on: false }))
+        return true
+    }
     if tally_of(m, emoji)? is .Some(t) {
         let _ = if t.count > 1 { sql"UPDATE tallies SET count = ${t.count - 1} WHERE id = ${t.id}".exec()? } else { sql"DELETE FROM tallies WHERE id = ${t.id}".exec()? }
     }
@@ -94,7 +113,7 @@ priv fn drop_pin(room: model.Id<model.Room>, id: model.Id<model.Message>) -> boo
 }
 
 /// Everybody who used the emoji, the first ones first.
-pub fn reactors(w: srv.live.World, m: model.Message, emoji: str) -> Vec<model.User> needs { sql.Db } fails { sql.Error } { w.people_of(names(m.room, m.id, as_there(m, emoji)?, REACTORS_MOST)?) }
+pub fn reactors(w: srv.live.World, reader: model.Id<model.User>, m: model.Message, emoji: str) -> Vec<model.User> needs { sql.Db } fails { sql.Error } { w.people_of(names(m.room, m.id, as_there(m, emoji)?, REACTORS_MOST, .Some(reader))?) }
 
 priv const REACTORS_MOST: i64 = 1000
 

@@ -45,6 +45,8 @@ pub struct Door {
     busy: bool = false
     /// What the server or the form itself did not like.
     wrong: Option<model.Refusal> = .None
+    /// Everything that is wrong with the fields, `wrong` among it.
+    also: Vec<model.Refusal> = []
     offline: bool = false
     /// No attempt before this time.
     until_ms: i64 = 0
@@ -233,9 +235,17 @@ pub fn Door.update(mut s: Door, move m: DoorMsg, mut c: app.base.Core) {
     }
 }
 
+/// Everything that is wrong with the form, so that nobody learns it one press at a time.
+fn refused(f: model.Account.Register) -> Vec<model.Refusal> {
+    let out: Vec<model.Refusal> = []
+    for x in [try model.Account.check_email(f.email), try model.Account.check_password(f.password), try model.Account.check_name(f.name), try model.Account.check_username(f.username)] { if x is .Err(r) { out.push(r.clone()) } }
+    out
+}
+
 fn Door.enter(mut s: Door, mut c: app.base.Core) {
     if s.busy || c.now_ms < s.until_ms { return }
     s.offline = false
+    s.also = []
     let email = s.email.trim().clone()
     match s.stage.clone() {
         .Second { step } => {
@@ -253,7 +263,8 @@ fn Door.enter(mut s: Door, mut c: app.base.Core) {
     match way(c) {
         .Register => {
             let form = model.Account.Register { email, password: s.password.clone(), name: s.name.clone(), username: tidy(s.username), language: c.language, invite: s.invite.trim().clone(), adult: s.adult }
-            s.wrong = (try model.Account.check(form)).err()
+            s.also = refused(form)
+            s.wrong = s.also.get_cloned(0)
             if s.wrong.is_none() { s.wrong = s.unready() }
             if s.wrong.is_none() { post(mut s, mut c, ENTER, "/api/register", std.json.encode(form)) }
         }

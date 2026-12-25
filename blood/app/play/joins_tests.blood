@@ -39,6 +39,32 @@ test "the page of an invitation is as before after somebody looked into the dial
     assert p.says("Mira Lang lädt dich ein.") && p.has("Beitreten")
 }
 
+test "whoever joined through a link and goes back to its page finds the way in there" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Beitreten")
+    p.tell(.Went { path: "/invite/$code" })
+    assert p.says("Mira Lang lädt dich ein.")
+    p.press("Zum Server")
+    assert p.address().starts_with("/s/")
+}
+
+test "whoever becomes a moderator learns of the requests that wait already" {
+    let s = sample()
+    let sofa = s.sofa
+    let kim = s.fake.add_person("Kim", "kim")
+    let _ = s.fake.add_join(sofa, kim, "Lasst mich rein")
+    s.fake.me = .Some(s.mira)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.app.s.core.joins.open.is_empty()
+    for b in mut p.fake.boards { if b.server == sofa { b.base = b.base.with(.ModerateMembers, true) } }
+    for b in p.fake.boards.clone() { if b.server == sofa { p.fake.tell(.Server(.Board(b.clone()))) } }
+    p.settle()
+    assert p.app.s.core.joins.open.len() == 1 && p.app.s.core.joins.open[0].person.name == "Kim"
+}
+
 test "SRV-134 a link that never worked and one that was revoked say the same" {
     let s = sample()
     let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
@@ -147,10 +173,11 @@ test "SRV-161 all on the screen are declined after a question, and those that ca
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
     p.press("Beitrittsanfragen (3)")
+    assert p.has("Beitrittsanfragen, 3 offen")
     p.press("Alle ablehnen")
     assert p.says("3 Anfragen ablehnen?")
     p.press("Alle ablehnen")
-    assert p.says("Gerade wartet niemand auf eine Antwort.")
+    assert p.says("Gerade wartet niemand auf eine Antwort.") && p.has("Beitrittsanfragen")
     for j in p.fake.joins { assert j.state is .Declined && j.server == sofa }
 }
 
@@ -212,6 +239,17 @@ test "SRV-151 language and topic narrow it down, with the number behind each" {
     assert p.says("1 Server") && p.says("Kernel Kitchen")
 }
 
+test "a search that is refused leaves no numbers of the one before behind the languages and topics" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover")
+    p.press("Sprache: Alle")
+    assert p.has("English (2)")
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9_000 })
+    p.press("English (2)")
+    assert p.has("Sprache: English") && !p.has("Sprache: English (2)")
+}
+
 test "SRV-152 an open server is joined from its card, another one is asked, and one's own opens" {
     let s = sample()
     s.publish()
@@ -261,6 +299,9 @@ test "SRV-144 SRV-145 SRV-146 the owner lists the server, says how strangers get
     assert p.says("5 Mitglieder · Français · Musik")
     p.press("Im Verzeichnis zeigen")
     assert p.sofa_kept().listing is .None && p.sofa_kept().about == "Wir und unser Sofa."
+    // Whoever changes their mind does not fill the form in again.
+    p.press("Im Verzeichnis zeigen")
+    assert p.sofa_kept().listing == .Some(model.Listing { tongue: "fr", theme: .Music, open: true })
 }
 
 test "SRV-149 a server for adults and one that the operator took out cannot be listed" {
@@ -294,10 +335,16 @@ test "SRV-154 the owner of a listed server gives it a tag with an emoji, which w
     p.press("Speichern")
     assert p.sofa_kept().listing is .Some(l) && l.tag == "SEE" && l.tag_icon == "🌊" && l.open
     assert !p.says("Ungespeicherte Änderungen")
+    // It can also be picked from the list.
+    p.press("Emoji wählen")
+    p.press("Croissant")
+    assert p.says("🥐SEE")
+    p.press("Zurücksetzen")
     // An emoji alone is none, and without a place in the directory there is nothing to fill in.
     p.type_into("2 bis 4 Buchstaben oder Ziffern", "")
     p.press("Speichern")
     assert p.says("Ungespeicherte Änderungen") && p.sofa_kept().listing is .Some(l) && l.tag == "SEE"
+    assert p.hint("2 bis 4 Buchstaben oder Ziffern") == "Ein Kürzel hat 2 bis 4 Buchstaben oder Ziffern."
     p.press("Zurücksetzen")
     p.press("Im Verzeichnis zeigen")
     assert !p.has("2 bis 4 Buchstaben oder Ziffern")
@@ -358,4 +405,30 @@ test "SRV-162 a moderator looks at whoever asks, writes to them, and bans them f
     let next = p.app.s.core.joins.open[0].person.clone()
     p.press("Rückfrage stellen")
     assert p.app.s.core.place.path().starts_with("/d/") && p.has("Nachricht an ${next.name}")
+}
+
+test "SRV-159 the page of a link leads into the server as soon as a moderator has let the person in" {
+    let s = sample()
+    let sofa = s.sofa
+    let code = s.fake.add_invite(sofa, s.mira, model.Invite.Terms {}).code
+    for x in mut s.fake.servers { if x.id == sofa { x.asks = true } }
+    let kim = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    assert p.has("Beitritt anfragen") && !p.has("Zum Server")
+    p.fake.join(kim, sofa)
+    p.settle()
+    p.tell(.Went { path: "/invite/$code" })
+    assert p.has("Zum Server") && !p.has("Beitritt anfragen")
+}
+
+test "SRV-157 from the page of one's own requests the way back leads to where one was" {
+    let s = sample()
+    let code = s.fake.add_invite(s.sofa, s.mira, model.Invite.Terms {}).code
+    for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true } }
+    let _ = stranger(mut s)
+    let p = at(move s.fake, "/invite/$code")
+    p.press("Beitritt anfragen")
+    p.press("Anfrage senden")
+    p.press("Meine Anfragen")
+    assert p.fake.done.contains(app.base.Fx.Go { path: "/join-requests", replace: false })
 }

@@ -72,6 +72,7 @@ priv fn files_of(r: Row) -> Vec<model.File> needs { sql.Db } fails { sql.Error }
 
 priv fn whole(r: Row, reader: Option<model.Id<model.User>>) -> model.Message needs { sql.Db } fails { sql.Error } {
     let m = plain(r, files_of(r)?)
+    if own_of(r, reader)? is .Some(o) { put_own(o, mut m)? }
     m.poll = poll_of(r.id, reader)?
     m
 }
@@ -91,14 +92,17 @@ pub fn seen(w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.Mes
 }
 
 /// What an answer shows of the message it answers, for a reader who may read that.
-priv fn original(r: Row) -> model.Message.Original needs { sql.Db } fails { sql.Error } {
+priv fn original(r: Row, reader: Option<model.Id<model.User>>) -> model.Message.Original needs { sql.Db } fails { sql.Error } {
     let what: model.Message.Shape = .Text
-    let text = mark.excerpt(r.text, mark.REPLY_MOST)
+    let own = own_of(r, reader)?
+    let words = if own is .Some(o) { o.text.clone() } else { r.text.clone() }
+    let text = mark.excerpt(words, mark.REPLY_MOST)
     if r.line.is_some() { what = .Line } else if poll_of(r.id, .None)? is .Some(p) {
         what = .Poll
         text = p.question.clone()
-    } else if r.text.is_empty() {
+    } else if words.is_empty() {
         let files = files_of(r)?
+        if own is .Some(o) { files = decoded<Vec<model.File>>(o.files)? }
         what = .File
         if !files.is_empty() {
             if files[0].spoiler { what = .Covered } else {
@@ -116,7 +120,7 @@ priv fn hidden(id: model.Id<model.Message>) -> model.Message.Original { model.Me
 priv struct Tally { message: model.Id<model.Message>, emoji: str, count: i64 }
 
 @derive(sql.Row)
-priv struct Mine { message: model.Id<model.Message>, emoji: str }
+priv struct Mine { message: model.Id<model.Message>, emoji: str, alone: bool }
 
 @derive(sql.Row)
 priv struct Pin { message: model.Id<model.Message>, at_ms: i64 }
@@ -129,10 +133,12 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
     let last = rows[rows.len() - 1].id
     let files = store.files_between(room, first, last)?
     let tallies = sql"SELECT message, emoji, count FROM tallies WHERE room = $room AND message >= $first AND message <= $last ORDER BY message, id".query_as<Tally>()?
-    let mine = if tallies.is_empty() { [] } else { sql"SELECT message, emoji FROM reactions WHERE user = $reader AND room = $room AND message >= $first AND message <= $last".query_as<Mine>()? }
+    let direct = w.rooms.get_view(room) is .Some(x) && x.kind is .Direct
+    let mine = if tallies.is_empty() && !direct { [] } else { sql"SELECT message, emoji, alone FROM reactions WHERE user = $reader AND room = $room AND message >= $first AND message <= $last".query_as<Mine>()? }
     let pins = sql"SELECT message, at_ms FROM pins WHERE room = $room".query_as<Pin>()?
     let polls = polls_between(room, first, last)?
     let cards = srv.links.between(room, first, last)?
+    let words = if direct { own_words(first, last)? } else { [] }
     let next: u64 = 0
     let tally: u64 = 0
     let card: u64 = 0
@@ -143,11 +149,23 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
             next += 1
         }
         let m = plain(r, move own)
+        for o in words { if o.message == r.id && r.author == reader { put_own(o, mut m)? } }
         while tally < tallies.len() && tallies[tally].message.n <= r.id.n {
             let t = tallies[tally].clone()
             tally += 1
             if t.message != r.id { continue }
-            m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: mine.any({ x => x.message == t.message && x.emoji == t.emoji }), first: names(room, t.message, t.emoji, model.REACTION_NAMES)? })
+            m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: mine.any({ x => x.message == t.message && x.emoji == t.emoji }), first: names(room, t.message, t.emoji, model.REACTION_NAMES, .Some(reader))? })
+        }
+        for x in mine {
+            if !x.alone || x.message != r.id { continue }
+            let known = false
+            for i in 0..m.reactions.len() {
+                if m.reactions[i].emoji == x.emoji {
+                    m.reactions[i].count += 1
+                    known = true
+                }
+            }
+            if !known { m.reactions.push(model.Message.Reaction { emoji: x.emoji.clone(), count: 1, mine: true, first: [reader] }) }
         }
         for p in polls { if p.message == r.id { m.poll = .Some(poll_from(p, .Some(reader))?) } }
         while card < cards.len() && cards[card].0.n <= r.id.n {
@@ -157,7 +175,7 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
         for p in pins { if p.message == r.id { m.pinned_ms = .Some(p.at_ms) } }
         if r.answers is .Some(id) {
             m.answers = .Some(match row_at(id)? {
-                .Some(o) => if is_for(o, reader) && srv.live.reads(w, reader, o.room, o.made_ms) { original(o)? } else { hidden(id) }
+                .Some(o) => if is_for(o, reader) && srv.live.reads(w, reader, o.room, o.made_ms) { original(o, .Some(reader))? } else { hidden(id) }
                 .None => model.Message.Original { id, what: .Deleted }
             })
         }
@@ -174,13 +192,14 @@ pub fn shown(w: srv.live.World, reader: model.Id<model.User>, id: model.Id<model
     .Some(dress(w, reader, room, [r])?[0].clone())
 }
 
-/// Who used an emoji, the first ones first.
-priv fn names(room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, most: i64) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
-    store.ids<model.User>(sql"SELECT user AS id FROM reactions WHERE room = $room AND message = $message AND emoji = $emoji ORDER BY at_ms LIMIT $most")?
+/// Who used an emoji, the first ones first, as far as this reader learns of it.
+priv fn names(room: model.Id<model.Room>, message: model.Id<model.Message>, emoji: str, most: i64, reader: Option<model.Id<model.User>>) -> Vec<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    let me = match reader { .Some(id) => id.n, .None => 0 }
+    store.ids<model.User>(sql"SELECT user AS id FROM reactions WHERE room = $room AND message = $message AND emoji = $emoji AND (alone = 0 OR user = $me) ORDER BY at_ms LIMIT $most")?
 }
 
 /// Everybody that these messages show, for a reader who may not know them.
-priv fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
+pub fn people_in(w: srv.live.World, messages: Vec<model.Message>) -> Vec<model.User> {
     let ids: Vec<model.Id<model.User>> = []
     for m in messages {
         ids.push(m.author)

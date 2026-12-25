@@ -29,7 +29,7 @@ const FIND_MS: i64 = 300
 
 fn filters(at: u64, of: Vec<lang.Text>, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Group, look: "op-row", label: c.t(lang.operator.SHOW), key: 2 })
-    for i in 0..of.len() { kit.chip_choice(mut b, c.t(of[i]), i == at, Msg.Which(i)) }
+    for i in 0..of.len() { kit.chip_one(mut b, c.t(of[i]), i == at, Msg.Which(i)) }
     b.leave()
 }
 

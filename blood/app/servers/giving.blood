@@ -154,17 +154,26 @@ fn delivered(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.
     }
 }
 
+/// What happens to somebody who opens the link.
+fn what_it_does(s: State, c: app.base.Core) -> lang.Text {
+    let asks = s.giving.server is .Some(id) && c.server_at(id) is .Some(x) && x.asks
+    if !asks { return lang.invites.HINT }
+    if s.giving.invite is .Some(i) && i.direct { lang.invites.HINT_DIRECT } else { lang.invites.HINT_ASKS }
+}
+
 fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) {
     let name = match s.giving.server { .Some(id) => match c.server_at(id) { .Some(x) => x.name, .None => "" }, .None => "" }
     let there = s.giving.invite is .Some(_)
     kit.dialog(mut b, phone, lang.invites.title(c.language, name), Msg.Shut) { mut b =>
-        b.words(.Para, "dialog-text", c.t(lang.invites.HINT))
+        b.words(.Para, "dialog-text", c.t(what_it_does(s, c)))
         b.el(.Row, "link-row") { mut b =>
             let link = match s.giving.invite { .Some(i) => model.Invite.link(c.public, i.code).replace("https://", ""), .None => c.t(lang.LOADING) }
-            b.enter(view.Node { kind: .Para, look: "link-box", label: c.t(lang.invites.LINK) })
-            b.run(link)
+            // Whoever takes the link from here has it, too: `take_back` must hear of it.
+            let on = b.on(.Press, Msg.Give(.Copy))
+            b.enter(view.Node { kind: .Button, look: "link-press", label: "${c.t(lang.invites.LINK)}: $link", flags: if there { 0 } else { view.DISABLED }, on: [on] })
+            b.words(.Para, "link-words", link)
             b.leave()
-            kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), word: c.t(lang.invites.COPY_WORD), tone: .Main, icon: "copy", flags: if there { view.AUTOFOCUS } else { view.DISABLED } }, Msg.Give(.Copy))
+            kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), word: c.t(lang.invites.COPY_WORD), tone: .Main, icon: "copy", flags: view.AUTOFOCUS | (if there { 0 } else { view.BUSY }) }, Msg.Give(.Copy))
             if c.shares { kit.button(mut b, kit.Button { label: c.t(lang.invites.SHARE), icon: "upload", words: false, flags: if there { 0 } else { view.DISABLED } }, Msg.Give(.Share)) }
         }
         if s.giving.wrong is .Some(r) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) }

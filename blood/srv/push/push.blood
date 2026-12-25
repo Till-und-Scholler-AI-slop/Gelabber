@@ -184,7 +184,7 @@ priv fn said(mut w: srv.live.World, m: model.Message, only: Option<Vec<model.Id<
 priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, named: bool, hides: bool) -> model.Notify.Push needs { sql.Db } fails { sql.Error } {
     let l = model.Language.read(t.language)
     let name = writer(w, m, room.server, l)
-    let place = place_of(w, room, l)
+    let place = place_for(w, room, t.user, l)?
     let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if named { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
     .Show {
         tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)?) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
@@ -216,6 +216,11 @@ priv fn place_of(w: srv.live.World, room: model.Room, l: model.Language) -> str 
     let own = if room.kind is .Post { room.name.clone() } else { "#${room_name(room, l)}" }
     if room.kind is .Post && room.parent is .Some(id) && w.rooms.get_view(id) is .Some(f) { own = if own.is_empty() { "#${room_name(f, l)}" } else { "$own · #${room_name(f, l)}" } }
     "$own · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}"
+}
+
+/// The same for one person. The title of a post waits for the warning of its forum.
+priv fn place_for(w: srv.live.World, room: model.Room, to: model.Id<model.User>, l: model.Language) -> str needs { sql.Db } fails { sql.Error } {
+    place_of(w, if room.kind is .Post && w.is_veiled(to, room.id)? { model.Room { name: "", ..room.clone() } } else { room.clone() }, l)
 }
 
 /// A channel that a new server came with is named in the reader's language.
@@ -298,7 +303,7 @@ priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<mo
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(kind) { continue }
         let l = model.Language.read(t.language)
-        let place = place_of(w, room, l)
+        let place = place_for(w, room, to, l)?
         let title = if hides { lang.notify.new_reaction(l, name) } else if place.is_empty() { name.clone() } else { "$name · $place" }
         put(mut w, t, .Show { tag: "reaction.${message.n}", title, body: if hides { "" } else { lang.notify.reaction(l, plain(w, emoji, room.server, to, l), others) }, path: "${path_of(room)}?m=${message.n}" }, About { class: .Other, number: message.n })
     }

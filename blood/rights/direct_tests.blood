@@ -43,6 +43,8 @@ test "who blocks cannot write or call, and the blocked one is not told" {
     assert talks(mine, .Write(Letter {})) == "Blocked" && talks(mine, .Ring) == "Blocked"
     assert talks(mine, .See) == "yes" && talks(mine, .Delete { yours: true }) == "yes"
     assert talks(theirs, .Write(Letter {})) == "yes" && theirs.access().is_alone()
+    // Both see the same pins, so one of theirs would show.
+    assert talks(theirs, .Pin) == "NotTaken" && talks(theirs, .React) == "yes"
     assert talks(theirs, .Ring) == "NotTaken" && talks(Talk { peer: .Away }, .Ring) == "NotTaken"
     assert !mine.access().is_alone() && !Talk {}.access().is_alone()
 }

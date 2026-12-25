@@ -19,6 +19,16 @@ test "SRV-125 a link is there when the dialog opens, and one that nobody copied 
     p.press("Schließen")
     assert p.fake.invites.is_empty()
 
+    // The link itself copies as well, so nobody takes one along that is taken back.
+    p.press("Servermenü")
+    p.press("Leute einladen")
+    let taken = p.fake.invites[0].code.clone()
+    p.press("Einladungslink: chat.example/invite/$taken")
+    p.press("Schließen")
+    assert copied(p) == ["https://chat.example/invite/$taken"] && p.fake.invites.len() == 1
+    p.fake.invites.clear()
+    p.fake.done.clear()
+
     p.press("Servermenü")
     p.press("Leute einladen")
     p.press("Link kopieren")

@@ -39,6 +39,16 @@ test "the quick switcher finds places by the start, a word, the inside or single
     assert p.says("Nichts gefunden")
 }
 
+test "the quick switcher counts what calls the person in the chat of a voice channel, as for any other" {
+    let s = sample()
+    let (mira, rafi, voice) = (s.mira, s.rafi, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, voice, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert p.key(ctrl("k"))
+    p.type_into("Wohin?", "wzr")
+    assert p.found()[0].contains("Wohnzimmer") && p.found()[0].contains("1")
+}
+
 test "the first character narrows the quick switcher, and Enter opens the marked row" {
     let p = wide("/")
     let _ = p.key(ctrl("k"))
@@ -183,8 +193,13 @@ test "Alt and an arrow go through the channels and stop at the ends" {
     let _ = p.key(down)
     assert p.has("Nachricht an #pläne")
     let _ = p.key(down)
-    let _ = p.key(down)
     assert p.has("Nachricht an #fotos-vom-letzten-ausflug-ans-meer")
+    // The voice channels stand below.
+    for _ in 0..5 { let _ = p.key(down) }
+    let last = p.app.s.core.room
+    assert last is .Some(id) && p.app.s.core.is_voice(id)
+    let _ = p.key(down)
+    assert p.app.s.core.room == last
 }
 
 test "APP-109 Ctrl, Alt and an arrow go to the next and the previous server" {
@@ -231,6 +246,14 @@ test "APP-036 the list of channels folds away by key, button and edge, and the s
     let s = sample()
     let again = Play.start(move s.fake, app.base.Begin { saved: p.app.s.core.saved.clone(), ..begin_wide() })
     assert !again.has("pläne")
+    // It stays away on the other pages too, and each of them can bring it back.
+    for to in ["/s/${s.sofa.n}/overview", "/s/${s.sofa.n}/whiteboard", "/d/friends"] {
+        again.tell(.Went { path: to.clone() })
+        assert !again.has("pläne") && again.has("Kanalliste ausklappen")
+    }
+    again.tell(.Went { path: "/d/friends" })
+    again.press("Kanalliste ausklappen")
+    assert again.has("Anfragen")
     p.press("Kanalliste ausklappen")
     assert p.has("pläne")
     let edge = p.control("Breite der Kanalliste")
@@ -303,6 +326,48 @@ test "APP-107 Alt and an arrow go through the channels, with Shift from one unre
     // Nothing is left.
     let _ = p.key(next)
     assert p.has("Nachricht an #pläne")
+}
+
+test "APP-107 the keys follow the list: category by category, with forums and voice channels, without what is folded" {
+    let s = sample()
+    let sofa = s.sofa
+    let (house, yard) = (s.fake.add_room(sofa, .Category, "Haus"), s.fake.add_room(sofa, .Category, "Hof"))
+    // Places count within a category, so that they repeat.
+    let rows: [(str, model.Id<model.Room>, model.RoomKind, i64); 4] = [("keller", house, .Text, 0), ("dach", house, .Forum, 1), ("tor", yard, .Text, 0), ("Laube", yard, .Voice, 1)]
+    for (name, parent, kind, place) in rows {
+        let id = s.fake.add_room(sofa, kind, name)
+        for r in mut s.fake.rooms { if r.id == id { r.parent = .Some(parent); r.place = place } }
+    }
+    let p = Play.start(move s.fake, begin_wide())
+    let down = app.base.Key { key: "ArrowDown", alt: true }
+    p.press("keller")
+    let seen: Vec<str> = []
+    for _ in 0..4 {
+        let _ = p.key(down)
+        seen.push(open_name(p))
+    }
+    assert seen == ["dach", "tor", "Laube", "Laube"]
+    p.press("keller")
+    p.press("Hof")
+    let _ = p.key(down)
+    let _ = p.key(down)
+    assert open_name(p) == "dach"
+}
+
+fn open_name(p: Play) -> str {
+    let c = p.app.s.core
+    match c.room { .Some(id) => match c.room_at(id) { .Some(r) => c.room_name(r), .None => "" }, .None => "" }
+}
+
+test "APP-107 among conversations the keys go through these" {
+    let (p, _) = friendly("/d", 1280)
+    let down = app.base.Key { key: "ArrowDown", alt: true }
+    let _ = p.key(down)
+    let first = p.app.s.core.room
+    let _ = p.key(down)
+    assert first.is_some() && p.app.s.core.room != first
+    let _ = p.key(app.base.Key { key: "ArrowUp", ..down.clone() })
+    assert p.app.s.core.room == first
 }
 
 test "APP-108 Ctrl, Alt, Shift and an arrow go to the next channel with a mention" {

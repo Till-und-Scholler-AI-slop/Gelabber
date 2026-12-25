@@ -384,3 +384,16 @@ test "a dead engine that gets no seat for another one does not look like a call 
     for _ in 0..200 { p.wait(1_000) }
     assert revivals(p) == 0 && !p.has("Verlassen") && p.has("Erneut beitreten")
 }
+
+test "with a server that somebody left go its calls and what rang there" {
+    let s = sample()
+    let (sofa, lounge, mira) = (s.sofa, s.lounge, s.mira)
+    s.fake.sit(mira, lounge, model.Call.State {})
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.tell(.Call(.Rings(model.Call.Ring { room: lounge, by: mira, at_ms: NOW })))
+    p.settle()
+    assert p.app.s.core.calls.running.len() == 1 && p.app.s.core.calls.rings.len() == 1
+    p.fake.tell(.Server(.Left(sofa)))
+    p.settle()
+    assert p.app.s.core.calls.running.is_empty() && p.app.s.core.calls.rings.is_empty()
+}

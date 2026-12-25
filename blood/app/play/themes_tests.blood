@@ -144,6 +144,11 @@ test "APP-162 the system switches between two themes of the person's choice" {
     assert p.color(.Bg) == 0x2e3440
     p.tell(.Sized { width: 1280, coarse: false, dark: false })
     assert p.color(.Bg) == 0xfffcf0
+    // The host keeps both, for a page that shows before the client runs.
+    let both = p.app.s.core.pair.clone()
+    assert both.len() == 2 && !both[0].dark && both[1].dark && both[0] == p.app.s.core.dress
+    p.press("Dunkel")
+    assert p.app.s.core.pair.is_empty()
 }
 
 test "APP-164 a theme that another device chose shows here at once" {
@@ -182,7 +187,7 @@ test "APP-164 of two devices the later one is asked" {
         p.fake.up = true
         for _ in 0..3 { p.wait(20_000) }
         assert p.says("Ein anderes Gerät war schneller") && p.looks().active == "nord"
-        p.press(if keep { "Meine Änderung anwenden" } else { "Gespeicherte Version laden" })
+        p.press(if keep { "Erneut anwenden" } else { "Gespeicherte Version laden" })
         assert !p.says("Ein anderes Gerät war schneller")
         assert p.looks().active == (if keep { "light" } else { "nord" }) && p.color(.Bg) == (if keep { 0xf8f5f0 } else { 0x2e3440 })
     }
@@ -323,6 +328,9 @@ test "APP-171 a theme goes into a file and comes back the same, and other files 
     for t in kit.presets() { if t.id == "catppuccin-latte" { assert got == model.Theme { id: got.id.clone(), ..t.clone() } } }
     p.pick_text("x.json", "{}")
     assert p.says("Diese Datei ist kein Theme von Gelabber.")
+    // One colour that is none is enough.
+    p.pick_text("y.json", text.replace("\"accent\": \"#", "\"accent\": \"!"))
+    assert p.looks().own.len() == 1 && !p.has("Speichern")
     let long = ""
     for _ in 0..7000 { long.push("0123456789") }
     p.pick_text("x.json", long)
@@ -334,6 +342,7 @@ test "APP-174 a system that asks for more contrast gets a theme offered, once" {
     let ask = app.base.Input.Sized { width: 1280, coarse: false, dark: true, strong: true }
     assert !p.says("mehr Kontrast")
     p.tell(ask.clone())
+    assert p.says("Das Theme „Hoher Kontrast, dunkel“ hat ihn.")
     p.press("Nicht jetzt")
     assert !p.says("bittet um mehr Kontrast")
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
@@ -450,9 +459,11 @@ test "APP-172 MSG-081 a theme goes into a conversation, where others look at it,
     assert !q.says("Du probierst Catppuccin Latte an.") && q.looks().active == worn
     q.press("Behalten")
     assert q.looks().own.len() == 1 && q.looks().active == worn && q.looks().own[0].colors == latte.colors
+    q.press("Behalten")
+    assert q.says("Catppuccin Latte ist schon bei deinen Themes.") && q.looks().own.len() == 1
     q.press("Anprobieren")
     q.press("Verwenden")
-    assert q.looks().own.len() == 2 && q.looks().active == q.looks().own[1].id
+    assert q.looks().own.len() == 1 && q.looks().active == q.looks().own[0].id
 }
 
 test "MSG-081 a file that only calls itself a theme, or is too large for one, stays a text file" {

@@ -16,7 +16,7 @@ pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
     }
     b.leave()
     b.layer(MY_MENU, view.Node { kind: .Menu, look: "menu", label: c.t(lang.people.PRESENCE) }) { mut b =>
-        kit.menu_row(mut b, kit.Item { icon: "check", label: c.t(lang.people.AUTOMATIC), on: .Some(c.social.mine.mode is .Automatic), one_of: true }, Msg.Mode { mode: .Automatic, minutes: 0 })
+        kit.menu_row(mut b, kit.Item { icon: "person", label: c.t(lang.people.AUTOMATIC), on: .Some(c.social.mine.mode is .Automatic), one_of: true }, Msg.Mode { mode: .Automatic, minutes: 0 })
         for (mode, icon) in [(model.Mode.Away, "clock"), (model.Mode.Busy, "bell-off"), (model.Mode.Invisible, "eye-off")] {
             kit.menu_more(mut b, icon, c.t(lang.people.mode(mode)), view.mix(MY_MENU, view.key_of(icon)) | 1) { mut b =>
                 for n in MODE_ENDS { kit.menu_item(mut b, "", if n == 0 { c.t(lang.people.UNTIL_CHANGED) } else { lang.people.span(c.language, n) }, false, Msg.Mode { mode, minutes: n }) }
@@ -55,9 +55,11 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             }
         }
         .Status { emoji, text, end } => {
+            let at_sign = s.wrong is .Some(.Bad { field: .Icon, .. })
             form(c, phone, c.t(lang.people.SET_STATUS), mut b) { mut b =>
-                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_TEXT), value: text.clone(), error: error(s, c), limit: model.STATUS_TEXT_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Text { text: "" })
-                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_EMOJI), value: emoji.clone(), key: 2 }, Msg.Emoji { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_TEXT), value: text.clone(), error: if at_sign { .None } else { error(s, c) }, limit: model.STATUS_TEXT_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Text { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_EMOJI), value: emoji.clone(), error: if at_sign { error(s, c) } else { .None }, key: 2 }, Msg.Emoji { text: "" })
+                app.text.choose_button(mut b, c, view.key_of("status.emoji") | 1) { x => Msg.Picked(x.clone()) }
                 let ends: Vec<kit.Choice> = []
                 for e in status_ends(c) { ends.push(kit.Choice { label: end_name(c, e) }) }
                 kit.select(mut b, kit.Select { label: c.t(lang.people.ENDS), of: ends, at: .Some(end), key: 3 }) { n => Msg.End(n) }

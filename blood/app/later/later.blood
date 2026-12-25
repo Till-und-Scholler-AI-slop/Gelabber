@@ -248,6 +248,7 @@ fn vote(id: model.Id<model.Message>, option: u64, mut c: app.base.Core) {
 fn load(mut s: State, mut c: app.base.Core) {
     s.failed = .None
     c.ask(.Later(.Read))
+    c.seek([ x.room for x in c.later.scheduled ])
 }
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {

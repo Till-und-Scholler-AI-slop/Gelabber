@@ -48,7 +48,7 @@ fn log_server(mut w: srv.live.World, who: srv.live.Actor, old: model.Server, new
         let changes = srv.live.changed([(.Listed, .Is(old.listing.is_some()), .Is(new.listing.is_some()))])
         w.audit(who, new.id, .ListingChanged, srv.live.Entry { changes })?
     }
-    if (model.Server { listing: .None, ..old.clone() }) == (model.Server { listing: .None, ..new.clone() }) && accept.0 == accept.1 { return }
+    if (model.Server { listing: .None, was_listed: .None, ..old.clone() }) == (model.Server { listing: .None, was_listed: .None, ..new.clone() }) && accept.0 == accept.1 { return }
     let changes = srv.live.changed([
         (.Name, .Text(old.name.clone()), .Text(new.name.clone()))
         (.Adult, .Is(old.adult), .Is(new.adult))

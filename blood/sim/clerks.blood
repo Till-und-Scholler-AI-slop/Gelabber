@@ -1,0 +1,435 @@
+/// A person with a program of their own, which sends any command there is with whatever fits into it. The compiler
+/// writes the list of commands, so a new one is sent from the day it exists. What comes of it reaches the real clients
+/// like anything that another device of that person does.
+namespace sim
+
+/// These end something for good or lock somebody out. A town where they happened early would have little left to show.
+priv const GRAVE: [str; 13] = [
+    "Account.Delete"
+    "Account.Rest"
+    "Account.SignOutOthers"
+    "Account.SignOutDevice"
+    "Operator.Delete"
+    "Operator.Disable"
+    "Operator.Block"
+    "Operator.HandOver"
+    "Operator.Set"
+    "Server.Delete"
+    "Server.Leave"
+    "Server.Transfer"
+    "Member.Prune"
+]
+priv const GRAVE_ONE_IN: u64 = 5
+
+/// What mostly comes next once the first has worked, because it needs what the first has made.
+priv const NEXT: [(str, str); 23] = [
+    ("Account.CodesStart", "Account.CodesOn")
+    ("Account.CodesOn", "Account.CodesAfresh")
+    ("Account.CodesAfresh", "Account.CodesOff")
+    ("Account.PasskeyAdd", "Account.PasskeyDrop")
+    ("Account.Connect", "Account.Disconnect")
+    ("Notify.Follow", "Notify.Unfollow")
+    ("Account.Stranger", "Account.LetIn")
+    ("People.Block", "People.Unblock")
+    ("People.Ask", "People.Withdraw")
+    ("Member.Ban", "Member.LiftBan")
+    ("Member.Name", "Member.ResetName")
+    ("Drawing.Draw", "Drawing.Change")
+    ("Drawing.Change", "Drawing.Erase")
+    ("Drawing.Erase", "Drawing.Back")
+    ("Talk.Group", "Talk.Leave")
+    ("Profile.Picture", "Profile.Again")
+    ("Profile.Again", "Profile.Forget")
+    ("Join.Ask", "Join.Withdraw")
+    ("Poll.Start", "Poll.Voters")
+    ("Template.Get", "Template.Look")
+    ("Operator.Disable", "Operator.Enable")
+    ("Operator.Block", "Operator.Unblock")
+    ("Report.Handled", "Report.Dismiss")
+]
+
+/// What a person's program knows while it writes a command. `home` is the server it mostly speaks of, `picture` what it
+/// has just uploaded, `code` the one that this command asks for, and `last` the id that it names already.
+priv struct Desk { all: Map<str, model.forms.Kind>, r: std.rand.Rng, now: i64, email: str, p: Pocket, name: str, me: i64, home: i64, picture: i64, code: str, last: i64 = 0 }
+
+/// The ids that this command can do something with.
+priv fn fitting(k: Desk, e: edge.Edge, kind: str, field: str) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let (me, home) = (k.me, k.home)
+    if k.name == "Server.RenameEmoji" || k.name == "Server.DropEmoji" { return if kind == "model.File" { if e.app.world.servers.get_view(model.Id<model.Server> { n: home }) is .Some(x) { [ y.id.n for y in x.server.emoji.all ] } else { [] } } else { [home] } }
+    if kind == "model.File" && k.picture != 0 { return [k.picture] }
+    let special: Option<sql.Query> = match k.name {
+        "People.Unblock" => .Some(sql"SELECT blocked AS id FROM blocks WHERE user = $me")
+        "People.Withdraw" => .Some(sql"SELECT asked AS id FROM friend_asks WHERE asker = $me")
+        "People.Answer" => .Some(sql"SELECT asker AS id FROM friend_asks WHERE asked = $me")
+        "People.Part" => .Some(sql"SELECT friend AS id FROM friends WHERE user = $me")
+        "Join.Withdraw" => .Some(sql"SELECT id FROM joins WHERE person = $me ORDER BY id DESC LIMIT 1")
+        "Join.Accept" | "Join.Decline" => .Some(sql"SELECT id FROM joins WHERE state = 'open' ORDER BY id DESC LIMIT 5")
+        "Join.Ask" | "Find.Look" | "Find.Join" => .Some(sql"SELECT id FROM servers WHERE id NOT IN (SELECT server FROM members WHERE user = $me)")
+        "Report.Dismiss" => .Some(sql"SELECT id FROM report_notices WHERE user = $me")
+        "Report.Handled" => .Some(sql"SELECT id FROM flags WHERE server = $home")
+        "Account.SignOutDevice" => .Some(sql"SELECT id FROM sign_ins WHERE user = $me AND ended_ms IS NULL ORDER BY id DESC LIMIT 1")
+        // Whoever is not there can be banned as well, and the town stays together.
+        "Member.Ban" => .Some(sql"SELECT id FROM people WHERE id NOT IN (SELECT user FROM members WHERE server = $home)")
+        "Account.PasskeyDrop" => .Some(sql"SELECT id FROM passkeys WHERE user = $me")
+        "Profile.Again" | "Profile.Forget" => .Some(sql"SELECT file AS id FROM faces WHERE user = $me")
+        "Poll.Vote" | "Poll.Voters" | "Poll.End" => .Some(sql"SELECT message AS id FROM polls ORDER BY message DESC LIMIT 5")
+        "Drawing.Back" => .Some(sql"SELECT id FROM drawings WHERE server = $home AND by = $me AND erased_ms IS NOT NULL ORDER BY id DESC LIMIT 3")
+        "Drawing.Change" | "Drawing.Erase" => .Some(sql"SELECT id FROM drawings WHERE server = $home AND by = $me AND erased_ms IS NULL ORDER BY id DESC LIMIT 3")
+        "Talk.Leave" | "Talk.Add" | "Talk.Rename" => .Some(sql"SELECT c.room AS id FROM chairs c JOIN rooms r ON r.id = c.room WHERE c.user = $me AND r.kind = 'group'")
+        "Talk.Answer" => .Some(sql"SELECT k.room AS id FROM knocks k JOIN chairs c ON c.room = k.room WHERE c.user = $me AND k.asker <> $me")
+        "Role.ShareAccess" if field == "rooms" => .Some(sql"SELECT id FROM rooms WHERE parent = ${k.last}")
+        "Role.ShareAccess" => .Some(sql"SELECT DISTINCT parent AS id FROM rooms WHERE server = $home AND kind = 'text' AND parent IS NOT NULL")
+        "Plan.Make" => .Some(sql"SELECT id FROM rooms WHERE server = $home AND kind = 'voice'")
+        "Message.Edit" => .Some(sql"SELECT id FROM messages WHERE author = $me ORDER BY id DESC LIMIT 5")
+        "Operator.Delete" | "Operator.Disable" if field == "id" => .Some(sql"SELECT user AS id FROM accounts WHERE user <> $me")
+        "Server.Leave" => .Some(sql"SELECT m.server AS id FROM members m JOIN servers s ON s.id = m.server WHERE m.user = $me AND s.owner <> $me")
+        "Operator.MailConfirm" => .Some(sql"SELECT id FROM waiting")
+        "Server.Confirm" => .Some(sql"SELECT id FROM rooms WHERE server = $home AND warning NOT IN ('', 'none')")
+        "Role.Pick" => .Some(sql"SELECT id FROM roles WHERE server = $home AND self_assignable = 1")
+        "Call.Join" | "Call.Arrange" | "Call.Fetch" | "Call.Ring" => .Some(sql"SELECT id FROM rooms WHERE server = $home AND kind = 'voice'")
+        _ => .None
+    }
+    let is_call = k.name.starts_with("Call.")
+    if special is .Some(q) && !(kind == "model.Server" && !(k.name == "Join.Ask" || k.name == "Server.Leave" || k.name.starts_with("Find."))) && !(is_call && kind == "model.User") && !(k.name == "Talk.Add" && kind == "model.User") {
+        return [ x.n for x in store.ids<model.User>(q)? ]
+    }
+    // Only the server knows who sits where.
+    if is_call && kind == "model.User" && k.name != "Call.Ring" {
+        let others = [ s.seat.user.n for s in e.app.world.sittings() if s.seat.user.n != me ]
+        return if others.is_empty() { [me] } else { others }
+    }
+    if is_call && kind == "model.Room" { return [ s.seat.room.n for s in e.app.world.sittings() if s.seat.user.n == me ] }
+    let q = match kind {
+        "model.Server" => return [home]
+        "model.User" => if k.name == "Member.LiftBan" { sql"SELECT user AS id FROM bans WHERE server = $home" } else if field == "bot" || field == "hook" { sql"SELECT user AS id FROM programs WHERE server = $home AND ended = 0 AND room IS NULL = (${field} = 'bot') ORDER BY user DESC" } else { sql"SELECT user AS id FROM members WHERE server = $home" }
+        "model.Room" => if field == "forum" { sql"SELECT id FROM rooms WHERE server = $home AND kind = 'forum'" } else if field == "post" || field == "posts" { sql"SELECT id FROM rooms WHERE server = $home AND kind = 'post'" } else if field == "category" { sql"SELECT id FROM rooms WHERE server = $home AND kind = 'category'" } else { sql"SELECT id FROM rooms WHERE server = $home AND kind = 'text'" }
+        "model.Role" => sql"SELECT id FROM roles WHERE server = $home ORDER BY place"
+        "model.Plan" => sql"SELECT id FROM plans WHERE server = $home"
+        "model.Message" => sql"SELECT m.id AS id FROM messages m JOIN rooms r ON r.id = m.room WHERE r.server = $home ORDER BY m.id DESC LIMIT 12"
+        "model.Audit" => sql"SELECT id FROM server_log WHERE server = $home ORDER BY id DESC LIMIT 5"
+        _ => return []
+    }
+    [ x.n for x in store.ids<model.User>(q)? ]
+}
+
+/// Where the ids of a kind stand, the newest first.
+priv fn ids_of(e: edge.Edge, kind: str, field: str) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let q = match kind {
+        "model.User" => if field == "bot" || field == "hook" { sql"SELECT user AS id FROM programs WHERE ended = 0 ORDER BY user DESC LIMIT 20" } else { sql"SELECT id FROM people ORDER BY id LIMIT 20" }
+        "model.Server" => sql"SELECT id FROM servers ORDER BY id LIMIT 20"
+        "model.Room" => if field == "forum" { sql"SELECT id FROM rooms WHERE kind = 'forum' LIMIT 20" } else if field == "post" || field == "posts" { sql"SELECT id FROM rooms WHERE kind = 'post' LIMIT 20" } else { sql"SELECT id FROM rooms ORDER BY id LIMIT 40" }
+        "model.Message" => sql"SELECT id FROM messages ORDER BY id DESC LIMIT 25"
+        "model.File" => sql"SELECT id FROM files ORDER BY id DESC LIMIT 20"
+        "model.Role" => sql"SELECT id FROM roles ORDER BY id DESC LIMIT 20"
+        "model.Join" => sql"SELECT id FROM joins ORDER BY id DESC LIMIT 20"
+        "model.Drawing" => sql"SELECT id FROM drawings ORDER BY id DESC LIMIT 20"
+        "model.Plan" => sql"SELECT id FROM plans ORDER BY id DESC LIMIT 20"
+        "model.Scheduled" => sql"SELECT id FROM scheduled ORDER BY id DESC LIMIT 20"
+        "model.Audit" => sql"SELECT id FROM server_log ORDER BY id DESC LIMIT 20"
+        "model.Report" => if field == "flag" { sql"SELECT id FROM flags LIMIT 20" } else if field == "notice" { sql"SELECT id FROM report_notices LIMIT 20" } else { sql"SELECT id FROM reports LIMIT 20" }
+        "model.Invitation" => sql"SELECT id FROM invitations LIMIT 20"
+        "model.Feedback" => sql"SELECT id FROM feedback LIMIT 20"
+        "model.Passkey" => sql"SELECT id FROM passkeys LIMIT 20"
+        "model.Account.SignIn" => sql"SELECT id FROM sign_ins WHERE ended_ms IS NULL ORDER BY id DESC LIMIT 20"
+        _ => return [ s.seat.id.n for s in e.app.world.sittings() ]
+    }
+    [ x.n for x in store.ids<model.User>(q)? ]
+}
+
+priv fn number_for(mut k: Desk, field: str) -> str {
+    let spans: [i64; 6] = [0, 60_000, 3_600_000, 7_200_000, 86_400_000, 2_592_000_000]
+    match field {
+        "at_ms" | "until_ms" | "ends_ms" | "start_ms" => "${k.now + spans[k.r.below(6)]}"
+        "end_ms" => "${k.now + 90_000_000}"
+        "wait_ms" => "${model.WAITS[k.r.below(model.WAITS.len)]}"
+        "account_age_ms" => "${model.ACCOUNT_AGES[k.r.below(model.ACCOUNT_AGES.len)]}"
+        "mentions_most" => "${[0i64, model.MENTIONS_LEAST, model.MENTIONS_MOST][k.r.below(3)]}"
+        "idle_ms" => "${model.PRUNES[k.r.below(model.PRUNES.len)]}"
+        "after_min" => "${model.CALL_AWAY_AFTER[k.r.below(model.CALL_AWAY_AFTER.len)]}"
+        "for_ms" if k.name == "Member.TimeOut" => "${model.TIMEOUTS[k.r.below(model.TIMEOUTS.len)]}"
+        "for_ms" if k.name == "Safety.Pause" => "${model.PAUSES[k.r.below(model.PAUSES.len)]}"
+        "wipe_ms" if k.name == "Member.Ban" => "${model.WIPES[k.r.below(model.WIPES.len)]}"
+        "wipe_ms" | "since_ms" | "for_ms" => "${spans[k.r.below(6)]}"
+        "hours" => "${[1i64, 24, 168][k.r.below(3)]}"
+        "days" | "uses" => "${1 + k.r.below(9)}"
+        "page" => "${1 + k.r.below(2)}"
+        "skip" | "option" | "picks" | "after" | "spot" => "${k.r.below(3)}"
+        "tags" | "DropTag" | "n" => "${k.r.below(3)}"
+        "turns" => "${k.r.below(4)}"
+        "x" | "y" if is_cut(k.name) => "0"
+        "ink" => "${k.r.below(9)}"
+        "w" | "h" if is_cut(k.name) => "1"
+        "colour" | "first" | "second" | "accent" | "Accent" => "${k.r.below(0x1000000)}"
+        "x" | "y" | "w" | "h" | "to_x" | "to_y" | "points" => "${20 + k.r.below(400)}"
+        _ => "${k.r.below(12)}"
+    }
+}
+
+/// These cut a piece out of a picture, and the one that programs have is a single point.
+priv fn is_cut(name: str) -> bool { name == "File.Cut" || name.ends_with(".Picture") }
+
+priv fn word_for(mut k: Desk, field: str) -> str {
+    match field {
+        "key" => "own ${k.p.mark}"
+        "password" | "new" => if k.r.below(8) == 0 { "wrong" } else { PASSWORD.clone() }
+        "code" if k.name == "Template.Look" => k.code.clone()
+        "code" if k.name == "Account.Stranger" || k.name == "Account.LetIn" => k.code.clone()
+        "code" => if !k.p.code.is_empty() && k.r.below(8) < (if k.name.starts_with("Account.Codes") { 7 } else { 4 }) { k.p.code.clone() } else if k.p.clips.is_empty() { "123456" } else { k.p.clips[k.r.below(k.p.clips.len())].clone() }
+        "name" if k.name == "Server.RenameEmoji" => "own_${k.p.mark}"
+        "emoji" | "icon" | "tag_icon" => ["👍", "🎉", "😀"][k.r.below(3)].clone()
+        "email" => if k.name == "Account.ChangeEmail" { "${k.p.mark}@example.org" } else { k.email.clone() }
+        "provider" => "pretend"
+        "address" => "https://example.org/${k.p.mark}.png"
+        "endpoint" => "https://push.example.org/${k.r.below(4)}"
+        "p256dh" => "BIPUL12DLfytvTajnryr2PRdAgXS3HGKiLqndGcJGabyhHheJYlNGCeXl1dn18gSJ1WAkAPIxr4gK0_dQds4yiI"
+        "auth" => "FPssNDTKnInHVndSTdbKFw"
+        "slug" => "hi-1"
+        "tongue" => "de"
+        "tag" => "TAG"
+        "username" | "Username" => "name${k.r.below(1000)}"
+        "bars" => ""
+        "options" => "choice ${k.r.below(1000)}"
+        "text" | "about" | "details" | "topic" | "Topic" | "Rules" | "rules" => long_text(k.r.below(24), k.p.mark, "rafi")
+        _ => if k.r.below(9) == 0 { "" } else { "own ${k.p.mark}" }
+    }
+}
+
+/// Any value of a type, as JSON.
+priv fn value(mut k: Desk, e: edge.Edge, kind: str, field: str, depth: u64) -> str needs { sql.Db } fails { sql.Error } {
+    let rest: str = kind[1..].clone()
+    match kind.byte(0) {
+        's' => std.json.encode(word_for(mut k, field))
+        'b' => if k.r.below(2) == 0 { "true" } else { "false" }
+        'n' => number_for(mut k, field)
+        // Without a cut a picture has to move, and nearly all that programs have stand still.
+        '?' => if rest == "@model.Profile.Cut" && k.r.below(12) > 0 { value(mut k, e, rest, field, depth + 1)? } else if depth > 9 || rest == "@model.Passkey.Answer" && k.r.below(8) > 0 || k.r.below(2) == 0 { "null" } else { value(mut k, e, rest, field, depth + 1)? }
+        '*' => {
+            // An order names all of them.
+            if k.name == "Role.Order" {
+                let all = fitting(k, e, rest[1..], field)?
+                if all.len() > 1 { {
+                    let (a, b) = (k.r.below(all.len()), k.r.below(all.len()))
+                    let x = all[a]
+                    all[a] = all[b]
+                    all[b] = x
+                } }
+                return "[${std.text.join([ "$x" for x in all ], ",")}]"
+            }
+            let n = if depth > 9 { 0 } else if field == "options" { 2 + k.r.below(3) } else if field == "points" { 4 } else { k.r.below(3) }
+            let out: Vec<str> = []
+            for _ in 0..n { out.push(value(mut k, e, rest, field, depth + 1)?) }
+            "[${std.text.join(out, ",")}]"
+        }
+        '#' => {
+            let some = if kind == "#model.File" && k.picture != 0 || k.r.below(4) > 0 { fitting(k, e, rest, field)? } else { [] }
+            if some.is_empty() { some = ids_of(e, rest, field)? }
+            k.last = if some.is_empty() || k.r.below(25) == 0 { 987654300123 } else { some[k.r.below(some.len())] }
+            if k.name == "Operator.Delete" && kind == "#model.User" { k.email = sql"SELECT email FROM accounts WHERE user = ${k.last}".scalar_opt<str>()? ?? "" }
+            "${k.last}"
+        }
+        _ => {
+            // In JSON a number.
+            if rest == "model.Flags" { return "${k.r.below(1 << 19)}" }
+            let .Some(shape) = k.all.get_cloned(rest) else { return "null" }
+            if shape.arms.is_empty() { return "null" }
+            let a = shape.arms[k.r.below(shape.arms.len())].clone()
+            if !shape.is_enum { return record(mut k, e, a, field, depth)? }
+            if a.fields.is_empty() { "\"${a.name}\"" } else { "{\"${a.name}\":${record(mut k, e, a, a.name, depth)?}}" }
+        }
+    }
+}
+
+/// `name` stands for a field without one of its own.
+priv fn record(mut k: Desk, e: edge.Edge, a: model.forms.Arm, name: str, depth: u64) -> str needs { sql.Db } fails { sql.Error } {
+    let parts: Vec<str> = []
+    for (field, kind) in a.fields { parts.push("\"$field\":${value(mut k, e, kind, if field == "0" { name } else { field }, depth + 1)?}") }
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// A setting with a value that it takes, or nobody would ever change one.
+priv fn some_setting(mut r: std.rand.Rng) -> model.Command {
+    let of = model.SETTINGS[r.below(model.SETTINGS.len)]
+    let value = match of.kind() {
+        .Switch { .. } => if r.below(2) == 0 { "yes" } else { "no" }
+        .Number { least, usual, most } => "${[usual, least, most, std.num.min(usual * 2 + 1, most)][r.below(4)]}"
+        .Line { shape, .. } => match shape { .Link | .Contact => "https://example.org/about", .Email => "office@example.org", .Hosts => "closed.example.org", .Filter => "low", .Any => "Somebody" }
+    }
+    .Operator(.Set { values: [model.Setting.Value { of, value }] })
+}
+
+/// Where a random value says next to nothing: only a note is ever changed, and all looks are sent as a whole.
+priv fn mended(t: Town, e: edge.Edge, d: u64, mut k: Desk, c: model.Command) -> model.Command {
+    match c {
+        .Operator(.Set { .. }) => some_setting(mut k.r)
+        .Drawing(.Change { id, .. }) => .Drawing(.Change { id, shape: .Note { colour: .Blue, x: 60, y: 60, text: "own ${k.p.mark}" } })
+        .Server(.Confirm { server, room: .Some(room), .. }) => {
+            let warning = match e.app.world.rooms.get_view(room) { .Some(x) => x.warning, .None => model.Warning.Spoiler }
+            .Server(.Confirm { server, room: .Some(room), warning })
+        }
+        // Only faces are kept for another time.
+        .Profile(.Picture { file, cut, .. }) if k.now % 2 == 0 => .Profile(.Picture { part: .Face, file, cut })
+        .Look(.Put { .. }) => {
+            let doc = t.devices[d].app.s.core.looks.clone()
+            .Look(.Put { doc: model.Look.Doc { light: "high-contrast-light", server_accents: !doc.server_accents, ..doc } })
+        }
+        .Operator(.Delete { id, email, note, .. }) => {
+            let fates: Vec<model.Operator.Fate> = []
+            for s in e.app.world.servers_of(id) { if s.owner == id { fates.push(model.Operator.Fate { server: s.id, to: .None }) } }
+            .Operator(.Delete { id, email: email.clone(), note: note.clone(), fates })
+        }
+        _ => c.clone()
+    }
+}
+
+/// Goes to the provider of accounts and comes back, as the browser does.
+priv fn visit_provider(mut t: Town, mut e: edge.Edge, d: u64, address: str, wait: str) needs { Works } fails { std.sys.IoError } {
+    let owner = t.devices[d].owner.clone()
+    let query = srv.pretend.Person { subject: "$owner-1", email: "$owner@example.org" }.signs_in(address)
+    let to = request(mut e, "GET", "/api/auth/oidc/pretend/callback?$query", t.devices[d].token, "")?.field("Location")
+    let at = to.find("#") catch { std.NotFound {} => return }
+    let _ = request(mut e, "POST", "/api/door", t.devices[d].token, std.json.encode(model.Door.Ask.Back { wait: wait.clone(), theirs: to[at + 1..].clone() }))?
+}
+
+/// Most of what there is to say about a call needs one.
+priv fn begin_call(mut t: Town, mut e: edge.Edge, d: u64, home: i64) needs { Works, Fate } fails { std.sys.IoError } {
+    if !e.app.world.sittings().is_empty() || !(t.devices[d].app.s.core.session is .In) { return }
+    for r in e.app.world.rooms_of(model.Id<model.Server> { n: home }) {
+        if !(r.kind is .Voice) { continue }
+        for x in [d, if d == 2 { 0 } else { 2 }] {
+            if !(t.devices[x].app.s.core.session is .In) { continue }
+            app.calls.update(mut t.devices[x].app.s.calls, .Join(r.id), mut t.devices[x].app.s.core)
+            t.devices[x].tell(.Timer { tag: "sim" })
+        }
+        pass(mut t, mut e, 1500)?
+        return
+    }
+}
+
+/// Sends one command, and often the one that comes after it.
+fn send_any(mut t: Town, mut e: edge.Edge, i: u64, which: u64) -> str needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    let r = std.rand.seeded(which)
+    let all = model.forms.commands(t.forms)
+    let one = r.below(all.len())
+    // One of three, the one that this town knows least.
+    for _ in 0..2 {
+        let other = r.below(all.len())
+        if (t.tried.lookup("send ${all[other].0}") ?? 0) < (t.tried.lookup("send ${all[one].0}") ?? 0) { one = other }
+    }
+    if GRAVE.to_vec().contains(all[one].0) && r.below(GRAVE_ONE_IN) > 0 { one = r.below(all.len()) }
+    let at: Vec<i64> = [ s.id.n for s in t.devices[i].app.s.core.servers ]
+    let home = if at.is_empty() { 0 } else { at[r.below(at.len())] }
+    let told: Vec<str> = []
+    let goal = all[one].0.clone()
+    // What a command works on is mostly made by another one, so it begins there.
+    let name = goal.clone()
+    for _ in 0..NEXT.len {
+        let .Some(before) = NEXT.to_vec().find({ x => x.1 == name }) else { break }
+        if r.below(GRAVE_ONE_IN) == 0 || GRAVE.to_vec().contains(before.0) && r.below(GRAVE_ONE_IN) > 0 { break }
+        name = before.0.clone()
+    }
+    let reached = false
+    loop {
+        if name == goal { reached = true }
+        // A code counts only once, and the next one comes after half a minute.
+        if name.starts_with("Account.Codes") && !told.is_empty() { pass(mut t, mut e, 31_000)? }
+        let (worked, what) = send_one(mut t, mut e, i, name, home, which + told.len() * 7919)?
+        told.push(what)
+        if !worked && !reached {
+            // It may be there already.
+            name = goal.clone()
+            continue
+        }
+        if !worked || r.below(4) == 0 && reached { break }
+        let .Some(next) = NEXT.to_vec().find({ x => x.0 == name }) else { break }
+        name = next.1.clone()
+    }
+    std.text.join(told, ", then ")
+}
+
+/// Sends the command of this name. Whoever may not do it tries, and then those do who run something here.
+priv fn send_one(mut t: Town, mut e: edge.Edge, i: u64, name: str, home: i64, which: u64) -> (bool, str) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
+    count(mut t.tried, "send $name")
+    let .Some((_, arm)) = model.forms.commands(t.forms).find({ x => x.0 == name }) else { return (false, "") }
+    let parts = name.split(".")
+    t.marks += 1
+    let last = ""
+    let who_tried: Vec<str> = []
+    let vain: Vec<str> = []
+    // An account that goes may not have a server any more, and only Eva has none.
+    let order = if name == "Account.Rest" || name == "Account.Delete" { [3u64].to_vec() } else { [i, 0u64, 2].to_vec() }
+    // Whoever sits in a call can do the most there.
+    if name.starts_with("Call.") { for d in 0..t.devices.len() { if t.devices[d].app.s.core.calls.here is .Some(_) { order.insert(0, d) ?? {} } } }
+    if name.starts_with("Call.") && which % 4 > 0 { begin_call(mut t, mut e, i, home)? }
+    // Till runs the server and one community, Rafi the other.
+    for d in order {
+        let owner = t.devices[d].owner.clone()
+        if who_tried.contains(owner) || !(t.devices[d].app.s.core.session is .In) { continue }
+        who_tried.push(owner.clone())
+        let k = Desk {
+            all: t.forms.clone(), r: std.rand.seeded(which + 1), now: srv.live.now_ms(), email: "$owner@example.org", p: pocket(t, d), name: name.clone()
+            me: t.devices[d].app.s.core.me.n, home, picture: 0, code: ""
+        }
+        if arm.fields.any({ f => f.1 == "#model.File" }) && which % 4 > 0 { k.picture = upload(mut t, mut e, d, Pick { name: "face.png", mime: "image/png", bytes: tiny_png() })?.n }
+        if name == "Account.Stranger" { k.code = stranger(mut t, mut e)? }
+        if name == "Account.LetIn" { k.code = t.stranger.clone() }
+        // Another browser, so that there is one to sign out.
+        if name == "Account.SignOutDevice" { let _ = request(mut e, "POST", "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: k.email.clone(), password: PASSWORD.clone() }))? }
+        if name == "Template.Look" { k.code = sql"SELECT code FROM templates LIMIT 1".scalar_opt<str>()? ?? "" }
+        let json = "{\"${parts[0]}\":{\"0\":{\"${parts[1]}\":${record(mut k, e, arm, parts[1], 0)?}}}}"
+        if arm.fields.is_empty() { json = "{\"${parts[0]}\":{\"0\":\"${parts[1]}\"}}" }
+        let got: Option<model.Command> = (try std.json.decode<model.Command>(json)).ok()
+        let .Some(command) = got else {
+            t.report.bad.push("a program cannot write $name: $json")
+            return (false, "")
+        }
+        command = mended(t, e, d, mut k, command)
+        if name == "Account.PasskeyAdd" && new_key(mut t, mut e, d, mut k)? is .Some(x) { command = x }
+        match say_alone(mut t, mut e, d, command)? {
+            .Some(.Ok(reply)) => {
+                if reply is .Account(.Go { address, wait }) { visit_provider(mut t, mut e, d, address, wait)? }
+                return (true, "$owner sends $command")
+            }
+            .Some(.Err(no)) => last = "$no"
+            .None => last = "no answer"
+        }
+        vain.push("$owner $last")
+        // Only a right or a sight could differ for somebody else.
+        if !last.contains("Forbidden") && !last.contains("Missing") && !last.contains("Denied") { break }
+    }
+    (false, "$name in vain: ${std.text.join(vain, "; ")}")
+}
+
+/// A new passkey, as the hardware of this person would make it.
+priv fn new_key(mut t: Town, mut e: edge.Edge, i: u64, mut k: Desk) -> Option<model.Command> needs { Works, Fate } fails { std.sys.IoError } {
+    let .Some(.Ok(.Account(.Passkey(ask)))) = say_alone(mut t, mut e, i, .Account(.PasskeyStart { proof: model.Account.Proof { password: PASSWORD.clone(), code: k.p.code.clone() } }))? else { return .None }
+    let made: Option<model.Passkey.New> = (try t.devices[i].pass.make(ask)).ok()
+    match made { .Some(new) => .Some(.Account(.PasskeyAdd { name: "key ${k.p.mark}", new })), .None => .None }
+}
+
+/// Somebody at a new device shows its code.
+priv fn stranger(mut t: Town, mut e: edge.Edge) -> str needs { Works } fails { std.sys.IoError } {
+    let a = request(mut e, "POST", "/api/door", "", std.json.encode(model.Door.Ask.NewDevice { app: false }))?
+    if (try std.json.decode<model.Door.Reply>(a.text())) is .Ok(.Shown { code, .. }) { t.stranger = code.clone() }
+    t.stranger.clone()
+}
+
+/// One command from a program of the owner of device `i`, noted and checked like one of the app.
+fn say_alone(mut t: Town, mut e: edge.Edge, i: u64, command: model.Command) -> Option<Result<model.Reply, model.Refusal>> needs { Works, Fate } fails { std.sys.IoError } {
+    let owner = t.devices[i].owner.clone()
+    let now = srv.live.now_ms()
+    put_marks(mut t, i, freight(t, i, command), spot_of(t, i, command))
+    t.ledger.remember(owner, command)
+    t.ledger.doom(command, now)
+    count(mut t.report.seen, "sends ${wish(command)}")
+    let got = ask_alone(mut e, t.devices[i].token, command)?
+    match got {
+        .Some(.Ok(reply)) => {
+            count(mut t.report.seen, "gets ${wish(command)}")
+            note_reply(mut t, i, command, reply)
+            guard(mut t, i, std.json.encode(reply), now)
+        }
+        .Some(.Err(no)) => if no is .Broken { t.report.bad.push("the server broke at a command of $owner: $command") }
+        .None => count(mut t.report.seen, "commands without an answer")
+    }
+    got
+}

@@ -153,6 +153,8 @@ pub struct Fake {
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
     lose_answers: bool = false
+    /// The next event does not reach the client, although the connection holds.
+    lose_event: bool = false
     /// Uploads stay on their way until `finish_uploads`.
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
@@ -393,6 +395,10 @@ pub fn Fake.delete(mut f: Fake, id: model.Id<model.Message>) -> bool {
 pub fn Fake.tell(mut f: Fake, move e: model.Event) {
     f.seq += 1
     f.log.push((f.seq, e.clone()))
+    if f.lose_event {
+        f.lose_event = false
+        return
+    }
     if f.greeted { f.push(model.FromServer.Event { seq: f.seq, event: move e }) }
 }
 
@@ -671,7 +677,7 @@ fn Fake.obey(mut f: Fake, c: model.Command) -> model.Reply fails { model.Refusal
         .Post(.Open { key, .. }) => key.clone()
         _ => ""
     }
-    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Post(.Read { .. } | .Know { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
+    if f.refuse is .Some(r) && !(c is .Message(.Read { .. }) | .Post(.Read { .. } | .Know { .. } | .Followed { .. }) | .Notify(.Seen { .. } | .Window(_))) { fail r.clone() }
     if f.refuse_texts is .Some(r) && c is .Message(.Send { .. }) { fail r.clone() }
     if f.refuse_reads && c is .Message(.Read { .. }) { fail .Broken }
     if !key.is_empty() && f.keys.lookup(key) is .Some(r) { return r }
@@ -829,13 +835,18 @@ fn Fake.page(f: Fake, room: model.Id<model.Room>, part: model.Message.Part) -> m
     .Page { messages: page, people, older: first > 0, newer: end < all.len(), new_pin: false }
 }
 
+fn Fake.holds(f: Fake, server: model.Id<model.Server>, me: model.Id<model.User>, right: model.Flag) -> bool {
+    let m: Option<rights.Member> = try { f.seat(f.place(server)?, me)? }
+    m is .Some(s) && s.held.has(right)
+}
+
 /// Makes a link of this person.
 pub fn Fake.add_invite(mut f: Fake, server: model.Id<model.Server>, maker: model.Id<model.User>, terms: model.Invite.Terms) -> model.Invite {
     let code = ""
     let n = f.id().to_u64()
     for i in 0..model.INVITE_LENGTH { code.push(model.INVITE_LETTERS[(n + i) % 31..(n + i) % 31 + 1]) }
     let ends: Option<i64> = match terms.hours { .Some(h) => .Some(f.now_ms + h * 3_600_000), .None => .None }
-    let i = model.Invite { code, server, maker: f.user(maker), made_ms: f.now_ms, terms: terms.clone(), ends_ms: ends, uses: 0 }
+    let i = model.Invite { code, server, maker: f.user(maker), made_ms: f.now_ms, terms: terms.clone(), ends_ms: ends, uses: 0, direct: f.holds(server, maker, .ModerateMembers) }
     f.invites.push(i.clone())
     i
 }
@@ -856,7 +867,8 @@ fn Fake.invite(mut f: Fake, me: model.Id<model.User>, c: model.Invite.Command) -
         }
         .List { server } => {
             let out: Vec<model.Invite> = []
-            for i in f.invites { if i.server == server { out.push(i.clone()) } }
+            let all = f.holds(server, me, .ManageServer)
+            for i in f.invites { if i.server == server && (all || i.maker.id == me) { out.push(i.clone()) } }
             out.reverse()
             .Invite(.List(out))
         }

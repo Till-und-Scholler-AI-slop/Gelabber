@@ -1,12 +1,12 @@
 #!/bin/sh
 # usage: tools/deploy-test.sh : runs the image `gelabber:latest` with our Compose file under a name of its own and
 # uses it as deploy/ and docs/HOSTING.md say: HTTPS, health, a crash, both kinds of backup, both restores.
-# Needs Docker, age and the image (tools/image.sh), and a folder that Docker can see: with
-# colima one in your home. Leaves nothing behind.
+# Needs Docker and the image (tools/image.sh). Without age on this computer it takes the one of an image of its own.
+# Leaves nothing behind but that image, `blood-age`.
 set -eu
-command -v age-keygen >/dev/null || { echo "age is missing, see https://github.com/FiloSottile/age"; exit 2; }
 cd "$(dirname "$0")/../deploy"
-dir=$(mktemp -d); port=${PORT:-28443}
+# In your home, because Docker in a virtual machine sees no other folder.
+dir=$(mktemp -d "$HOME/.gelabber-test-XXXXXX"); port=${PORT:-28443}
 cat > "$dir/ports.yaml" <<YAML
 services:
   caddy:
@@ -15,6 +15,15 @@ YAML
 export COMPOSE_PROJECT_NAME="gelabber-test-$$" COMPOSE_FILE="$PWD/compose.yaml:$dir/ports.yaml" COMPOSE_ENV_FILES=/dev/null
 export GELABBER_PUBLIC="https://localhost:$port" GELABBER_OPERATORS=till@example.org GELABBER_MAIL=folder:/data/mail GELABBER_CALLS_PORT=$((port + 1))
 trap 'docker compose down -v --timeout 6 >/dev/null 2>&1 || :; rm -rf "$dir"' EXIT
+if ! command -v age-keygen >/dev/null; then
+    docker image inspect blood-age >/dev/null 2>&1 || printf 'FROM alpine:3.25\nRUN apk add --no-cache age\n' | docker build -q -t blood-age - >/dev/null
+    mkdir "$dir/bin"
+    for tool in age age-keygen; do
+        printf '#!/bin/sh\nexec docker run --rm -i --network none --memory 256m --user "%s" -v "%s:%s" blood-age %s "$@"\n' "$(id -u):$(id -g)" "$dir" "$dir" $tool > "$dir/bin/$tool"
+        chmod +x "$dir/bin/$tool"
+    done
+    PATH="$dir/bin:$PATH"
+fi
 url=$GELABBER_PUBLIC
 get() { curl -sk --max-time 10 "$@"; }
 # expect WHAT WANTED GOT

@@ -46,10 +46,16 @@ fn place_page(s: State, mut b: view.Build<Msg>) {
     }
 }
 
+/// Folds the list beside the page away and brings it back. Every page that `can_fold` names has it in its header.
+fn fold_button(c: app.base.Core, mut b: view.Build<Msg>) {
+    if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
+}
+
 /// The header of a page that is no conversation.
 fn top(c: app.base.Core, icon: str, title: str, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
+        fold_button(c, mut b)
         kit.icon(mut b, icon, 20)
         b.words(.Heading, "bar-title", title)
     }
@@ -63,6 +69,7 @@ fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Bui
             lists_button(s.core, mut b)
             server_face(s.core, mut b)
         }
+        fold_button(s.core, mut b)
         b.words(.Heading, "bar-title", s.core.t(title))
     }
     line(mut b)
@@ -74,6 +81,7 @@ fn plain(s: State, title: lang.Text, mut b: view.Build<Msg>, body: (mut view.Bui
 fn shared(s: State, mut b: view.Build<Msg>) {
     b.el(.Row, "bar") { mut b =>
         if s.core.shape is .Phone { back(s.core, mut b) }
+        fold_button(s.core, mut b)
         b.words(.Heading, "bar-title", s.core.t(lang.messages.SHARE_TO))
     }
     line(mut b)
@@ -91,7 +99,10 @@ fn nothing(s: State, icon: str, title: lang.Text, text: lang.Text, mut b: view.B
     notices(s, mut b)
     b.el(.Col, "state") { mut b =>
         kit.message(mut b, icon, c.t(title), c.t(text))
-        kit.button(mut b, kit.Button { label: c.t(lang.shell.HOME), tone: .Main }, Msg.Go(.Start))
+        b.el(.Row, "nothing-ways") { mut b =>
+            if !c.came_from.is_empty() { kit.button(mut b, kit.Button { label: c.t(lang.BACK) }, Msg.Back) }
+            kit.button(mut b, kit.Button { label: c.t(lang.shell.HOME), tone: .Main }, Msg.Go(.Start))
+        }
     }
 }
 
@@ -123,7 +134,7 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
             // During a call its own buttons need the room.
             if !is_full(c) { server_face(c, mut b) }
         }
-        if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
+        fold_button(c, mut b)
         if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else if c.post(id) is .Some(p) { b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_bar(c, p, mut b) } } else {
             if !is_full(c) { kit.icon(mut b, app.base.room_icon(room), 20) }
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_name(c, room, mut b) }
@@ -173,6 +184,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let .Some(room) = c.room_at(id) else { return }
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
+        fold_button(c, mut b)
         kit.icon(mut b, app.base.room_icon(room), 20)
         b.words(.Heading, "bar-title", lang.forums.new_in(c.language, c.room_name(room)))
         if !(c.shape is .Phone) { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false }, Msg.Up) }
@@ -232,6 +244,7 @@ fn official(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { lists_button(c, mut b) }
+        fold_button(c, mut b)
         kit.icon(mut b, "shield", 20)
         b.words(.Heading, "bar-title", lang.contact.operators_of(c.language, c.contact.instance))
         kit.chip(mut b, c.t(lang.contact.OFFICIAL))
@@ -246,6 +259,7 @@ fn board(s: State, mut b: view.Build<Msg>) {
     let c = s.core
     b.el(.Row, "bar") { mut b =>
         if c.shape is .Phone { back(c, mut b) }
+        fold_button(c, mut b)
         kit.icon(mut b, "whiteboard", 20)
         b.words(.Heading, "bar-title", c.t(lang.whiteboard.TITLE))
         b.part({ move x => Msg.Whiteboard(move x) }) { mut b => app.whiteboard.draw_actions(s.whiteboard, c, mut b) }
@@ -308,9 +322,9 @@ fn more_tools(s: State, room: model.Room, chat: bool, mut b: view.Build<Msg>) {
             if room.kind is .Voice && room.server is .Some(server) { kit.menu_item(mut b, "whiteboard", c.t(lang.whiteboard.TITLE), false, Msg.Go(.Board(server))) }
             if chat {
                 kit.menu_item(mut b, "pin", c.t(if pinned { lang.messages.PINS_NEW } else { lang.messages.PINS }), false, Msg.Messages(.Pins))
-                kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Messages(.Files(.Pane)))
+                kit.menu_item(mut b, "file", c.t(if c.side == .Some(.Files) { lang.files.HIDE_ALL } else { lang.files.SHOW_ALL }), false, Msg.Messages(.Files(.Pane)))
             }
-            kit.menu_item(mut b, "inbox", c.t(lang.notify.OPEN_INBOX), false, Msg.Notify(.Inbox(.Flip)))
+            kit.menu_item(mut b, "inbox", c.t(if c.side == .Some(.Inbox) { lang.notify.CLOSE_INBOX } else { lang.notify.OPEN_INBOX }), false, Msg.Notify(.Inbox(.Flip)))
             kit.menu_item(mut b, "bookmark", lang.later.button(c.language, due), false, Msg.Later(.Flip))
             kit.menu_item(mut b, if muted { "bell-off" } else { "bell" }, c.t(if muted { lang.notify.BELL_MUTED } else { lang.notify.BELL }), false, Msg.Notify(.In { place: .Room(room.id), a: .More }))
         }

@@ -4,7 +4,7 @@ namespace srv.post
 /// others appear only as a number.
 pub fn share(user: model.Id<model.User>) -> Vec<srv.live.Share> {
     [
-        .Rows { path: "messages", of: sql"SELECT m.id, m.room, json_object('id', m.id, 'at', ${srv.live.stamp_of(sql"m.made_ms")}, 'edited_at', ${srv.live.stamp_of(sql"m.edited_ms")}, 'text', m.text, 'answers_message', m.answers, 'forwarded_message', m.origin) AS text FROM messages m WHERE m.author = $user", by: sql"m.id" }
+        .Rows { path: "messages", of: sql"SELECT m.id, m.room, json_object('id', m.id, 'at', ${srv.live.stamp_of(sql"m.made_ms")}, 'edited_at', ${srv.live.stamp_of(sql"coalesce(o.edited_ms, m.edited_ms)")}, 'text', coalesce(o.text, m.text), 'answers_message', m.answers, 'forwarded_message', m.origin) AS text FROM messages m LEFT JOIN own_words o ON o.message = m.id WHERE m.author = $user", by: sql"m.id" }
         .Rows { path: "reactions.json", of: sql"SELECT id, NULL AS room, json_object('at', ${srv.live.stamp_of(sql"at_ms")}, 'emoji', emoji, 'channel', room, 'message', message) AS text FROM reactions WHERE user = $user", by: sql"id" }
         .Rows { path: "pins.json", of: sql"SELECT id, NULL AS room, json_object('at', ${srv.live.stamp_of(sql"at_ms")}, 'channel', room, 'message', message) AS text FROM pins WHERE by_user = $user", by: sql"id" }
     ]

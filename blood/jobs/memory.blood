@@ -1,0 +1,57 @@
+/// The memory that jobs may take at the same time. Ten threads open pictures, also those of link previews that a stranger's
+/// website sends, and one picture can take 600 MB while it is open. Together they would end the server.
+namespace jobs
+
+pub service Memory {
+    /// What a single job may take, in bytes.
+    fn most() -> u64
+    /// Waits until the others have left that much.
+    fn take(bytes: u64)
+    fn give(bytes: u64)
+}
+
+/// For tests, which do one job after the other.
+pub layer Memory.Plenty(): Memory {
+    fn most() -> u64 { std.u64.MAX }
+    fn take(bytes: u64) {}
+    fn give(bytes: u64) {}
+}
+
+/// `all` bytes for all threads together.
+pub layer Memory.Shared(all: u64): Memory {
+    let free: std.sync.Semaphore = std.sync.Semaphore.new(all)
+    fn most() -> u64 { all }
+    fn take(bytes: u64) { free.acquire(std.num.min(bytes, all)) }
+    fn give(bytes: u64) { free.release(std.num.min(bytes, all)) }
+}
+
+/// Everything else of the server: people, histories, the web client, password hashes.
+priv const REST: u64 = 224 * 1_048_576
+priv const LEAST: u64 = 48 * 1_048_576
+priv const MOST: u64 = 2_048 * 1_048_576
+
+/// How much of the memory jobs may take: `box` is the limit of the container, which holds only the server, and `machine` what
+/// the computer has for everybody. Zero stands for unknown.
+pub fn share_of(box: u64, machine: u64) -> u64 {
+    let all = MOST
+    if machine > 0 { all = std.num.min(all, machine / 2) }
+    if box > 0 { all = std.num.min(all, if box > REST { box - REST } else { 0 }) }
+    std.num.max(all, LEAST)
+}
+
+/// Takes in an upload or a picture from another site. One that needs more than there is stays as it came, without smaller versions.
+priv fn taken_in(bytes: Vec<u8>, claimed: str) -> upload.Taken needs { Memory } fails { model.Refusal } {
+    // Beside the open picture lie the file and its clean copy.
+    let need = upload.need_to_take(bytes) + bytes.len() * 2
+    Memory.take(need)
+    defer Memory.give(need)
+    if upload.need_to_take(bytes) <= Memory.most() { upload.take(bytes, claimed)? } else { upload.take_shut(bytes, claimed)? }
+}
+
+/// Waits for the memory that a whole picture needs, or refuses it. The caller gives it back.
+priv fn room_for(bytes: Vec<u8>) -> u64 needs { Memory } fails { model.Refusal } {
+    let need = upload.need_to_open(bytes)
+    if need > Memory.most() { fail .File(.NoMemory) }
+    Memory.take(need)
+    need
+}

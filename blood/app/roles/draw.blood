@@ -151,6 +151,7 @@ fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     kit.field(mut b, kit.Field { label: c.t(lang.roles.NAME), value: name, limit: model.ROLE_NAME_MOST, flags: off, mark: "role-name", error: if s.wrong is .Some(.Bad { field: .Name, .. }) { wrong.clone() } else { .None } }, .Name { text: "" })
     kit.field(mut b, kit.Field { label: c.t(lang.roles.ABOUT), value: s.about.clone() ?? r.about.clone(), hint: c.t(lang.roles.ABOUT_HINT), limit: model.ROLE_ABOUT_MOST, flags: off, error: if s.wrong is .Some(.Bad { field: .Line, .. }) { wrong.clone() } else { .None } }, .About { text: "" })
     kit.field(mut b, kit.Field { label: c.t(lang.roles.ICON), value: s.icon.clone() ?? r.icon.clone(), hint: c.t(lang.roles.ICON_HINT), flags: off, error: if s.wrong is .Some(.Bad { field: .Icon, .. }) { wrong.clone() } else { .None } }, .Icon { text: "" })
+    if no.is_none() { app.text.choose_button(mut b, c, view.key_of("role.icon") | 1) { x => Msg.Picked(x.clone()) } }
     b.leave()
     colours(c, c.t(lang.roles.COLOUR), r.colour, 0, off, mut b) { n => Msg.Set { edit: .Colour { first: n, second: if n == 0 || n == r.second { 0 } else { r.second } }, at: 1 } }
     if r.colour != 0 { colours(c, c.t(lang.roles.SECOND), r.second, r.colour, off, mut b) { n => Msg.Set { edit: .Colour { first: r.colour, second: n }, at: 1 } } }
@@ -274,10 +275,10 @@ fn rooms(c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
             n += 1
             let named = room.seen_by is .Some(l) && l.roles.contains(r.id)
             let voice = kind is .Voice
-            let uses = if voice { (try a.check_speaks(c.now_ms)).is_ok() } else { a.may(.Write(rights.Letter {}), c.now_ms) }
+            let uses = if voice { (try a.check_speaks(c.now_ms)).is_ok() } else { a.may(if kind is .Forum { rights.Action.StartPost(rights.Letter {}) } else { .Write(rights.Letter {}) }, c.now_ms) }
             let joins = !voice || a.may(.Join { inside: 0, moved: false, back: false }, c.now_ms)
             b.enter(view.Node { kind: .Item, look: "roles-room", key: view.mix(room.id.n.to_u64(), 1) | 1 })
-            kit.icon(mut b, if voice { "voice-room" } else { "text-room" }, 16)
+            kit.icon(mut b, app.base.room_icon(room), 16)
             b.words(.Para, "roles-person", c.room_name(room))
             b.words(.Para, "field-hint", c.t(if named { lang.roles.UNLOCKS } else { lang.roles.SEES }))
             b.words(.Para, "field-hint", c.t(if !joins { lang.roles.STAYS_OUT } else if voice { if uses { lang.roles.SPEAKS } else { lang.roles.ONLY_LISTENS } } else if uses { lang.roles.WRITES } else { lang.roles.ONLY_READS }))

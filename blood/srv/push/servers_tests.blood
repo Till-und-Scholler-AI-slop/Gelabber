@@ -40,3 +40,27 @@ test "SRV-054 a push of a channel with a warning says nothing of its text or its
         assert open.len() == 1 && says(open[0])? is .Show { body, .. } && body == "The butler did it"
     }
 }
+
+test "SRV-054 a push from a post names its forum in place of a title that waits for a warning or is missing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server, forum) = (s.till.clone(), s.rafi.clone(), s.server, s.text)
+        follows(mut s, rafi, device("push.example.org/1"))?
+        let calls = for_rafi(s)
+        let (told, silent): (model.Id<model.Room>, model.Id<model.Room>) = (s.world.new_id(), s.world.new_id())
+        s.world.act<()>(.None) { mut w =>
+            w.put_room(model.Room { kind: .Forum, name: "books", warning: .Spoiler, ..w.rooms.get_cloned(forum) ?? model.Room { id: forum, kind: .Forum, name: "" } })?
+            w.put_room(model.Room { id: told, server: .Some(server), parent: .Some(forum), kind: .Post, name: "The butler did it" })?
+            w.put_room(model.Room { id: silent, server: .Some(server), parent: .Some(forum), kind: .Post, name: "" })?
+        }?
+        s.text = told
+        let (_, got) = post(mut s, till, "Really?", calls)?
+        assert got.len() == 1 && says(got[0])? is .Show { title, .. } && !title.contains("butler") && title.contains("#books")
+        srv.live.confirm(rafi.user, model.Confirmed { server, room: .Some(forum), warning: .Spoiler })?
+        let (_, open) = post(mut s, till, "Really?", calls)?
+        assert open.len() == 1 && says(open[0])? is .Show { title, .. } && title.contains("The butler did it · #books")
+        s.text = silent
+        let (_, bare) = post(mut s, till, "Really?", calls)?
+        assert bare.len() == 1 && says(bare[0])? is .Show { title, .. } && title.contains("#books")
+    }
+}

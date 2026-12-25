@@ -151,6 +151,24 @@ test "SRV-048 a forum that wants a tag says so before a post goes out" {
     assert p.fake.posts.len() == before + 1
 }
 
+test "MSG-051 a post for @everyone in a large server asks first too" {
+    let s = sample()
+    let h = s.open_forums()
+    for i in 0..24 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(s.sofa, id)
+    }
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}/new", ..begin_wide() })
+    let before = p.fake.posts.len()
+    p.type_into("Titel", "Essen")
+    p.type_into("Text", "@everyone ist fertig")
+    p.press("Veröffentlichen")
+    assert p.fake.posts.len() == before && p.says("Personen bekommen eine Benachrichtigung.")
+    p.press("Senden")
+    assert p.fake.posts.len() == before + 1
+}
+
 test "MSG-185 a post is a conversation under its title, and replies come in live" {
     let (p, h, mira) = enter()
     open_post(mut p, TENT)
@@ -322,7 +340,7 @@ test "MSG-161 the search names posts by their title above the messages" {
     p.press("Nachrichten suchen")
     p.type_into("Nachrichten suchen", "Zelt")
     p.wait(1_000)
-    assert p.says("Beiträge") && p.has(TENT)
+    assert p.says("Beiträge") && p.has(TENT) && !p.says("0 Treffer")
     p.press(TENT)
     assert p.has("Nachricht an $TENT")
 }
@@ -366,4 +384,55 @@ test "SRV-047 guidelines written in the settings stand at the top of the forum a
     assert p.says("Nur eigene Bilder.")
     p.press("Neuer Beitrag")
     assert p.says("Nur eigene Bilder.")
+}
+
+test "SRV-054 the title of a post waits like its text for the warning of its forum" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    s.alter_room(h.forum) { mut r => r.warning = .Spoiler }
+    let begin = app.base.Begin { path: "/s/${sofa.n}/c/${h.tent.n}", ..begin_wide() }
+    let finder = Play.start(s.fake.clone(), begin.clone())
+    assert finder.key(app.base.Key { key: "k", ctrl: true }) && finder.says("Beitrag von Till") && !finder.says(TENT)
+    let p = Play.start(move s.fake, begin)
+    assert p.has("Kanal anzeigen") && !p.says(TENT) && p.says("Beitrag von Till")
+    p.press("Kanal anzeigen")
+    assert p.says(TENT) && p.says("Meins hat ein Loch")
+}
+
+test "a forum that comes back brings the unread replies of the posts one follows" {
+    let (p, h, mira) = enter()
+    p.fake.follow_post(h.tent, true)
+    p.press("pläne")
+    let _ = p.fake.write_to(mira, h.tent, "Gut.", .None)
+    p.settle()
+    assert p.has("fragen, 1 ungelesene Benachrichtigung")
+    let .Some(forum) = p.app.s.core.room_at(h.forum) else { assert false }
+    p.fake.tell(.Server(.RoomGone(h.forum)))
+    p.settle()
+    assert !p.app.s.core.unread.contains(h.tent)
+    p.fake.tell(.Server(.Room(forum)))
+    p.settle()
+    assert p.has("fragen, 1 ungelesene Benachrichtigung")
+}
+
+fn copy_of_parking(mut f: app.fake.Fake, room: model.Id<model.Room>, by: model.Id<model.User>, post: model.Id<model.Room>) {
+    let .Some(first) = f.messages.find({ m => m.room == post }) else { assert false }
+    let id = model.Id<model.Message> { n: f.id() }
+    let _ = f.put(model.Message { id, room, author: by, text: "Weitergesagt", made_ms: NOW, forwarded: .Some(.From { room: post, message: first.id }) }, "")
+}
+
+test "a message forwarded from a post names the post, also to whoever has never opened it" {
+    // It is there already when the channel loads, or it comes later.
+    for early in [true, false] {
+        let s = sample()
+        let h = s.open_forums()
+        let (sofa, mira, general, parking) = (s.sofa, s.mira, s.general, h.parking)
+        if early { copy_of_parking(mut s.fake, general, mira, parking) }
+        let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+        if !early { assert p.app.s.core.post(parking) is .None }
+        if !early { copy_of_parking(mut p.fake, general, mira, parking) }
+        p.settle()
+        assert p.has(PARKING)
+    }
 }

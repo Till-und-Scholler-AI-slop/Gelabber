@@ -224,5 +224,5 @@ pub fn World.share_server(w: World, a: model.Id<model.User>, b: model.Id<model.U
 
 /// Whether `a` can know of `b` at all.
 pub fn World.are_near(w: World, a: model.Id<model.User>, b: model.Id<model.User>) -> bool {
-    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.direct(a, b) is .Some(_) || w.share_server(a, b) || !w.answers(a, b).is_empty()
+    a == b || w.are_friends(a, b) || w.has_asked(a, b) || w.has_asked(b, a) || w.talk_together(a, b) || w.share_server(a, b) || !w.answers(a, b).is_empty()
 }

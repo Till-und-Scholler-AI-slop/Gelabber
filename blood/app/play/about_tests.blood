@@ -89,7 +89,7 @@ test "APP-014 a channel or server that goes away while it is open is named, with
     p.fake.tell(.Server(.Left(sofa)))
     p.settle()
     assert p.says("Du bist nicht mehr auf Sofa") && !p.address().starts_with("/s/${sofa.n}")
-    for (banned, text) in [(false, "Du wurdest von Sofa entfernt."), (true, "Du wurdest von Sofa gebannt.")] {
+    for (banned, text) in [(false, "Du wurdest von Sofa entfernt."), (true, "Du wurdest auf Sofa gesperrt.")] {
         let q = start("/", 1280)
         q.fake.tell(.Server(.Left(sofa)))
         q.fake.tell(.Server(.PutOut { server: sofa, name: "Sofa", banned }))
