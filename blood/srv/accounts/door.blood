@@ -233,13 +233,13 @@ priv const GUESSES_MS: i64 = 900_000
 priv fn count_guess(mut w: srv.live.World, email: str, user: Option<model.Id<model.User>>, from: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let here = w.number(.WrongPasswords).to_u64()
     let everywhere = w.number(.WrongPasswordsAll).to_u64()
-    w.limit("password", "$email ${srv.live.network_of(from)}", srv.live.Rate { most: here, per_ms: GUESSES_MS })?
+    w.limit("password", "$email ${srv.live.household_of(from)}", srv.live.Rate { most: here, per_ms: GUESSES_MS })?
     if user is .Some(u) && is_home(u, from, srv.live.now_ms())? { return }
     w.limit("password everywhere", email, srv.live.Rate { most: everywhere, per_ms: GUESSES_MS })?
 }
 
 priv fn forgive(mut w: srv.live.World, email: str, from: str) {
-    w.unlimit("password", "$email ${srv.live.network_of(from)}")
+    w.unlimit("password", "$email ${srv.live.household_of(from)}")
     w.unlimit("password everywhere", email)
 }
 

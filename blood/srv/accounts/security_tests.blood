@@ -201,13 +201,16 @@ test "half ACC-074 a new password ends every other sign-in, and the wrong old on
     }
 }
 
-test "half ACC-025 wrong passwords inside a sign-in are counted for that sign-in alone" {
+test "half ACC-025 wrong passwords of all sign-ins count together, and signing in stays open" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([tables()])?
         let .Some(me) = who(s.world, anna(mut s))? else { assert false }
-        let .Some(other) = who(s.world, log_in(mut s, "anna@example.org", "right horse").cookie)? else { assert false }
         for _ in 0..10 { assert command(mut s, me, .SignOutOthers { proof: proof("wrong horse") }) == .Err(WRONG) }
         assert command(mut s, me, .SignOutOthers { proof: proof("right horse") }) is .Err(.TooOften { .. })
+        let again = log_in(mut s, "anna@example.org", "right horse")
+        let .Some(other) = who(s.world, again.cookie)? else { assert false }
+        assert again.status == 200 && command(mut s, other, .SignOutOthers { proof: proof("right horse") }) is .Err(.TooOften { .. })
+        std.sys.Clock.Test.advance(after(GUESSES_MS))
         assert command(mut s, other, .SignOutOthers { proof: proof("right horse") }) == .Ok(.Done)
     }
 }

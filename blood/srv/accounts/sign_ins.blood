@@ -138,7 +138,7 @@ priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, us
     let own = cookie.split(".")[0].clone()
     let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms, program, system, version) VALUES($id, $user, ${stamp(own)}, $now, $now, ${word(program)}, ${word(system)}, $version)".exec()?
     if !r.from.is_empty() {
-        let _ = sql"INSERT INTO homes(user, network, seen_ms) VALUES($user, ${stamp(srv.live.network_of(r.from))}, $now) ON CONFLICT(user, network) DO UPDATE SET seen_ms = excluded.seen_ms".exec()?
+        let _ = sql"INSERT INTO homes(user, network, seen_ms) VALUES($user, ${stamp(srv.live.household_of(r.from))}, $now) ON CONFLICT(user, network) DO UPDATE SET seen_ms = excluded.seen_ms".exec()?
     }
     answer(status, if lost.is_empty() { .In { id: user } } else { .InWithout { id: user, providers: lost.clone() } }, .Some(cookie))
 }
@@ -147,7 +147,7 @@ priv fn sign_in_here(mut w: srv.live.World, r: srv.live.Request, status: u16, us
 priv fn word<T: std.Json>(x: T) -> str { std.json.encode(x).replace("\"", "") }
 
 priv fn is_home(user: model.Id<model.User>, from: str, now: i64) -> bool needs { sql.Db } fails { sql.Error } {
-    let seen = sql"SELECT seen_ms FROM homes WHERE user = $user AND network = ${stamp(srv.live.network_of(from))}".scalar_opt<i64>()?
+    let seen = sql"SELECT seen_ms FROM homes WHERE user = $user AND network = ${stamp(srv.live.household_of(from))}".scalar_opt<i64>()?
     seen is .Some(at) && now - at < HOME_KEPT_MS
 }
 
