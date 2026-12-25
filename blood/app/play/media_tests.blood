@@ -201,6 +201,16 @@ test "MSG-077 our own window plays a film in the message, with its place, its vo
     assert plays(p)[7] == app.base.PlayOrder.Film { path: "/api/files/71", at_ms: 30_000, speaker: "", rate: 150, volume: 40 }
 }
 
+fn has_still(n: view.Node) -> bool { n.href == "/api/files/71?still" || n.kids.any({ k => has_still(k) }) }
+
+test "a film of our own window has a first picture before it starts, unless the whole of it is too much for that" {
+    for (size, there) in [(16_777_216i64, true), (16_777_217, false)] {
+        let p = with_files([model.File { size, ..see() }], [], "")
+        assert p.has("Abspielen: see.mp4")
+        assert has_still(p.app.screen.root) == there
+    }
+}
+
 test "MSG-077 MSG-079 what cannot be played is said under the file, and a file that did not come can be tried again" {
     let p = with_files([see(), song(72)], [], "")
     p.press("Abspielen: lied72.mp3")

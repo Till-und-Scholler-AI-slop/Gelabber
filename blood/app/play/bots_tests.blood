@@ -73,6 +73,18 @@ test "SRV-214 the open page notices that a token was used" {
     assert p.says("Token zuletzt benutzt: ") && !p.says("Token noch nicht benutzt")
 }
 
+test "the bots on the open page stay when only their renewal is refused" {
+    let s = sample()
+    let (sofa, mira) = (s.sofa, s.mira)
+    let _ = s.fake.add_bot(sofa, mira, "Wetterfrosch")
+    let p = at_bots(move s, 1280)
+    p.fake.refuse = .Some(.Broken)
+    let asked = p.fake.asked.len()
+    p.wait(16_000)
+    assert p.fake.asked.slice(asked, p.fake.asked.len()).any({ c => c is .Bot(.List { .. }) })
+    assert p.says("Wetterfrosch") && !p.has("Erneut versuchen")
+}
+
 test "SRV-218 the open profile of a bot closes when the bot is deleted" {
     let s = sample()
     let (sofa, mira) = (s.sofa, s.mira)
