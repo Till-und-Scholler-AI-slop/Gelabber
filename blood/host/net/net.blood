@@ -22,7 +22,7 @@ pub enum Order {
 
 /// What a loaded file is for.
 @derive(Copy, Eq, Show)
-pub enum Goal { Open, Save }
+pub enum Goal { Open, Save, Play }
 
 pub enum LineOrder {
     /// Opens the live connection. All news about it carries `turn`.
@@ -47,7 +47,7 @@ pub enum News {
     Picture { href: str, picture: Option<image.Image> }
     Sound { href: str, bytes: Option<Vec<u8>> }
     /// Where it lies now, or that it failed.
-    Downloaded { path: Option<str>, goal: Goal }
+    Downloaded { path: Option<str>, goal: Goal, href: str = "" }
     /// Another copy of the program was started.
     Called(host.system.Call)
     Probed { address: str, found: app.base.Found }

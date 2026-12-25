@@ -169,7 +169,9 @@ pub struct Desk {
     past: Vec<str> = []
     /// Uploaded pictures by `picture_key`.
     pub icons: Map<u64, ui.ImageId> = Map.new()
-    pub pictures: Map<u64, ui.ImageId> = Map.new()
+    pub pictures: Map<u64, Painted> = Map.new()
+    /// Counts how often the screen was searched for pictures.
+    sights: u64 = 0
     /// Emoji by `emoji_key`, `.None` for those that the toolkit has to draw.
     emoji: Map<u64, Option<ui.ImageId>> = Map.new()
     pub streams: Vec<Stream> = []

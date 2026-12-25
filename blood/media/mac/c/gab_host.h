@@ -71,6 +71,16 @@ int32_t  gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pt
 int32_t  gab_decoder_next(uint32_t id, gab_picture *p, uint32_t timeout_ms);
 int32_t  gab_decoder_close(uint32_t id);
 
+/* ---- films and sound files, as far as the system reads them ---- */
+/* One handle reads either the sound or the pictures of a file. All calls about it come from one thread and work there. */
+enum { GAB_FILM_SOUND = 0, GAB_FILM_PICTURES = 1 };
+typedef struct { int64_t length_us; uint32_t width, height; } gab_film_info;     /* upright; 0 for sound */
+uint32_t gab_film_open(const char *path, size_t n, uint32_t part, gab_film_info *info, int32_t *error);   /* GAB_NO_DEVICE: the file has no such part; GAB_NOT_SUPPORTED: the system cannot read it */
+int32_t  gab_film_sound(uint32_t id, float *stereo, size_t n);     /* samples given at 48 kHz, left and right in turn; 0 at the end */
+int32_t  gab_film_picture(uint32_t id, gab_picture *p);            /* the next one, upright, with its place in the film; frame 0 at the end */
+int32_t  gab_film_seek(uint32_t id, int64_t at_us);                /* what comes next begins there */
+int32_t  gab_film_close(uint32_t id);
+
 /* ---- screens, windows and cameras ---- */
 enum { GAB_LIST_ALL = 0, GAB_LIST_OWN = 1 };
 enum { GAB_FROM_DISPLAY = 0, GAB_FROM_WINDOW = 1, GAB_FROM_OWN_WINDOW = 2, GAB_FROM_CAMERA = 3 };

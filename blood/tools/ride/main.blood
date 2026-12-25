@@ -7,7 +7,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn keep(text: str) { let _ = try std.sys.write_text("$folder/state.json", text) }
     fn copy(text: str) -> bool { (try std.sys.write_text("$folder/clipboard", text)).is_ok() }
     fn paste() -> Option<str> { try std.sys.Fs.read_text("$folder/clipboard") }
-    fn choose() -> Option<Vec<str>> { .Some(["$folder/bild.png"]) }
+    fn choose() -> Option<Vec<str>> { .Some(["$folder/${(try std.sys.Fs.read_text("$folder/pick")).ok() ?? "bild.png"}"]) }
     fn look(path: str) -> app.base.Looked { host.system.look(path, folder) }
     fn size(path: str) -> i64 { if (try std.sys.Fs.stat(path)) is .Ok(s) { s.len.to_i64() } else { 0 } }
     fn read(path: str) -> str { (try std.sys.Fs.read_text(path)).ok() ?? "" }
@@ -31,7 +31,7 @@ layer Pretend(folder: str): host.window.System needs { std.sys.Fs } {
     fn install(path: str) -> bool { false }
 }
 
-bundle Needs = { ui.WindowHost, host.window.System, host.net.Pipes, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+bundle Needs = { ui.WindowHost, host.window.System, host.net.Pipes, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio }
 
 /// A thing to do or to wait for. It is tried after each turn until it works, for `PATIENCE_MS` at most.
 @derive(Show)
@@ -53,6 +53,8 @@ enum Do {
     Lists { name: str }
     /// Until every picture in sight is loaded.
     Pictures
+    /// The person will choose this file.
+    Pick { file: str }
     /// Until so many pictures of the call are in the window.
     Streams { count: u64 }
     /// Until our camera shows its background: the sea is bright at the top left, where the camera itself is dark.
@@ -67,6 +69,7 @@ enum Do {
     Server { what: str }
 }
 
+const FILM: str = "see.mp4"
 const PATIENCE_MS: u64 = 10_000
 /// A line of a call is silent for ten seconds before it counts as cut.
 const CUT_MS: u64 = 20_000
@@ -94,6 +97,9 @@ fn first_life() -> Vec<Do> {
         .Write { text: "Hallo **zusammen**" }, .Says { text: "zusammen" }
         .Write { text: "Zweite" }, .Menu { on: "Zweite" }, .Press { name: "Löschen" }, .Press { name: "Löschen" }, .Silent { text: "Zweite" }
         .Press { name: "Datei anhängen" }, .Says { text: "bild.png" }, .Type { into: BOX.clone(), text: "Mit Bild" }, .Press { name: "Senden" }, .Pictures, .Shot { name: "picture" }
+        // The film is a real one for the server. The machine that reads it here is pretended, like all others.
+        .Pick { file: FILM }, .Press { name: "Datei anhängen" }, .Says { text: FILM }, .Press { name: "Senden" }, .Press { name: "Abspielen: $FILM" }, .Streams { count: 1 }, .Says { text: "0:01 / 0:08" }, .Shot { name: "film" }
+        .Press { name: "Pausieren: $FILM" }, .Has { name: "Abspielen: $FILM" }
         .Press { name: "Kanal in „Textkanäle“ erstellen" }, .Press { name: "Forum" }, .Type { into: "Name des Kanals", text: "Fragen" }, .Press { name: "Erstellen" }, .Press { name: "Neuer Beitrag" }
         .Type { into: "Titel", text: "Wer bringt den Grill?" }, .Type { into: "Text", text: "Meiner ist kaputt." }, .Press { name: "Veröffentlichen" }, .Says { text: "Meiner ist kaputt." }
         .Type { into: "Nachricht an Wer bringt den Grill?", text: "Ich." }, .Press { name: "Senden" }, .Says { text: "Ich." }, .Shot { name: "post" }, .Press { name: "Zurück zu fragen" }, .Says { text: "1 Antwort" }, .Shot { name: "forum" }
@@ -173,6 +179,7 @@ fn done(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.C
         .Lists { name } => return root.find(.Item, name) != 0
         .Streams { count } => return c.desk.streams.len() == count && c.desk.boxes(root).len() == count
         .Dressed => return c.pixels.len() > 3 && c.pixels[1] > 100 && c.pixels[1] < 255
+        .Pick { file } => return (try std.sys.write_text("$folder/pick", file)).is_ok()
         .Pictures => return c.desk.needs(root).is_empty() && root.count(.Image) > 0
         .Server { what } => {
             let ran = try std.sys.run_bytes(std.sys.command("$folder/$what"), 1024)
@@ -227,12 +234,13 @@ fn done(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.C
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: 1280, coarse: false, dark: true, language: "de-DE", apart: 2 }
     let kept = host.window.read_kept("$folder/state.json")
     kept.address = at.address()
     let _ = try std.sys.Fs.make_dir_all("$folder/loaded")
+    for i in 0..4 { media.host.World.film("$folder/loaded/$i/$FILM", media.host.Reel { ms: 8000, fps: 25 }) }
     let a = host.window.Around { desk: app.base.Desk { system: .Linux, setup: .Archive, version: model.RELEASE.clone(), address: at.address(), can_hide: true } }
     // Without a password store the session lies in the state file, where the second life finds it.
     let token = ""
