@@ -238,7 +238,6 @@ test "MSG-190 a moderator deletes a post with its replies and the log keeps its 
         let _ = ask(mut s, till, .Delete { post: room })?
         assert s.heard(rafi)?.contains(.Post(.Gone { forum, post: room })) && listed(mut s, rafi, forum, .Active, [])? == []
         assert (try say(mut s, rafi, .Read { room, part: .Newest })) == .Err(.Missing)
-        let server = s.server
         let entries = s.log(.Some(.Rooms))?
         assert entries.any({ e => e.action is .PostDeleted && e.name == "tent" && e.user == .Some(rafi.user) })
         // What somebody who was banned wrote goes, and with it a post in which nothing else stands.

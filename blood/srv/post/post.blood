@@ -34,7 +34,7 @@ priv fn answered_row(w: srv.live.World, author: model.Id<model.User>, room: mode
 }
 
 /// Refuses an answer that `send` would refuse too.
-pub fn check_answer(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, a: model.Message.Answer) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } { let _ = answered_row(w, author, room, a)? }
+pub fn check_answer(w: srv.live.World, author: model.Id<model.User>, room: model.Id<model.Room>, a: model.Message.Answer) needs { sql.Db } fails { sql.Error, model.Refusal } { let _ = answered_row(w, author, room, a)? }
 
 /// Puts a letter into a room for its author. The caller has asked whether they may write there.
 /// `key` lets the device that sent it know its own.

@@ -102,7 +102,7 @@ fn Reel.drop_next(mut r: Reel) needs { media.host.Devices } {
     r.next = .None
 }
 
-fn Reel.start(mut r: Reel, now_ms: i64) needs { media.host.Devices, media.host.Films } {
+fn Reel.start(mut r: Reel, now_ms: i64) needs { media.host.Devices } {
     r.quiet()
     // Without a loudspeaker the pictures play all the same.
     if r.sound is .Some(_) { r.out = (try open(.Output, .Speaker, r.speaker)).ok() }
@@ -197,7 +197,7 @@ fn Reel.feed(mut r: Reel) needs { media.host.Devices, media.host.Films } fails {
 }
 
 /// How long nothing has to be done, in milliseconds.
-fn Reel.rests(r: Reel, now_ms: i64) -> u64 needs { media.host.Devices, media.host.Films } {
+fn Reel.rests(r: Reel, now_ms: i64) -> u64 needs { media.host.Devices } {
     let .Some(p) = r.next else { return TURN_MS }
     let left = (p.pts_us - r.place_us(now_ms)) * 100 / r.rate.to_i64() / 1000
     std.num.clamp<i64>(left, 1, TURN_MS.to_i64()).to_u64()

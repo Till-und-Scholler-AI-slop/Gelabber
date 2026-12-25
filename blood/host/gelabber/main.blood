@@ -153,7 +153,7 @@ priv fn write_log(mut e: edge.Edge) needs { std.sys.Stdio } {
 }
 
 /// A backup is done in small pieces between two turns, so nobody notices it.
-priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, media.edge.Crypto, Machine } fails { sql.Error, std.sys.IoError, NoCalls } {
+priv fn loop_until_stopped(mut e: edge.Edge, mut calls: media.edge.Calls, s: Settings, signals: std.sys.SignalWatcher) needs { sql.Db, sql.sqlite.Sqlite, jobs.Jobs, edge.Callers, media.edge.Crypto, Machine } fails { std.sys.IoError, NoCalls } {
     let desk = new_desk(s)?
     defer close_desk(move desk)
     e.app.world.seats.door = .Some(calls.door())
