@@ -208,9 +208,19 @@ everywhere(it => {
       for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], JSON.stringify([a, b]))
       assert.ok(seats[0][3] <= table[1] && seats[6][1] >= table[3] && seats[3][0] >= table[2] && seats[9][2] <= table[0], JSON.stringify(all))
     }
+    // On a busy computer the click comes back after the glide is over, so each one is noted when it begins.
+    await places.evaluate(el => {
+      window.glides = []
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (...how) {
+        const a = animate.apply(this, how)
+        if (el.contains(this)) window.glides.push(a.effect.getTiming().duration)
+        return a
+      }
+    })
     await control(page, 'Platz 10 nehmen').click()
-    assert.deepEqual(await places.evaluate(el => [...new Set(el.getAnimations({ subtree: true }).map(a => a.effect.getTiming().duration))]), [240])
     await control(page, 'Platz 7 nehmen').waitFor()
+    assert.deepEqual(await page.evaluate(() => window.glides), [240])
   })
 
   it('VOX-123 a browser that plays nothing before a press is told of, and the press starts the pictures', {}, async page => {
