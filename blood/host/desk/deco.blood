@@ -14,7 +14,7 @@ pub fn Desk.tick(mut d: Desk, clock: i64) -> bool {
         x.since = .Some(from)
         if clock - from < kit.ART_MS { busy = true }
     }
-    busy && !d.still
+    d.go_on(clock) || busy && !d.still
 }
 
 /// Takes up the effects that the last layout found. One that is there already goes on.

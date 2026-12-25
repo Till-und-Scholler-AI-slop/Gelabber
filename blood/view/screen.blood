@@ -192,6 +192,10 @@ fn Screen.more<Msg: std.Storable + std.Clone>(mut s: Screen<Msg>, n: Node) {
                 s.out.push_byte(if up { 1 } else { 0 })
                 s.out.push_u32_le(rank)
             }
+            .Seat { at, of } => {
+                s.out.push_byte(17)
+                for n in [at, of] { s.out.push_u32_le(n) }
+            }
             .Tint { fill, ink, to, angle } => {
                 s.out.push_byte(6)
                 for x in [fill, ink, to] { s.out.push_u32_le(x ?? 0xffffffff) }

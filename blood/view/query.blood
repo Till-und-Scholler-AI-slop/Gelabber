@@ -107,6 +107,17 @@ pub fn Node.count(n: Node, kind: Kind) -> u64 {
     c
 }
 
+/// The status lines and alerts below `n`: all of them in `now`, and in `said` those with other words than in `was`.
+pub fn Node.lines(n: Node, mut now: Map<u32, str>, mut said: Vec<(str, bool)>, was: Map<u32, str>) {
+    if n.kind is .Status | .Alert {
+        let words = n.name().trim()
+        if !words.is_empty() && was.get_view(n.id) != .Some(words) { said.push((words.clone(), n.kind is .Alert)) }
+        now.insert(n.id, words)
+        return
+    }
+    for kid in n.kids { kid.lines(mut now, mut said, was) }
+}
+
 /// Every node that a keyboard or a screen reader cannot use because it has no name. Decoration needs none.
 pub fn Node.unnamed(n: Node) -> Vec<str> {
     let out: Vec<str> = []

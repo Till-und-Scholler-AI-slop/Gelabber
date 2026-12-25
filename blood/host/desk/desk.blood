@@ -192,6 +192,7 @@ pub struct Desk {
     marking: Marking = Marking {}
     /// A node with controls that rest is there, they do so now, and when the pointer moved last.
     covered: bool = false
+    glides: Vec<Glide> = []
     rests: bool = false
     stirred: u64 = 0
     /// Where the pointer went down on something that can be dragged.
@@ -218,6 +219,7 @@ pub struct Desk {
 const TIP: str = "desk.tip"
 const SEEN: str = "desk.seen"
 const REST: str = "desk.rest"
+const PULL: str = "desk.pull"
 /// Controls over a picture go when nobody did anything for so long.
 const REST_MS: i64 = 3000
 
@@ -229,6 +231,9 @@ pub fn Desk.pointer(d: Desk) -> ui.PointerCursor {
     let asked = ui.PointerCursor.from_raw(d.asks_point.load(.Relaxed)) ?? .Default
     if asked is .Default && d.on_text { .Text } else { asked }
 }
+
+/// Whether the pointer goes with the controls over a picture. It comes back when it moves.
+pub fn Desk.hides_pointer(d: Desk) -> bool { d.rests && d.covered }
 
 fn Desk.point(d: Desk, id: ui.Id, shape: ui.PointerCursor, mut v: ui.View<Msg>) { if v.is_hovered(id) { d.asks_point.store(shape.raw(), .Relaxed) } }
 
@@ -271,6 +276,7 @@ pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
     }
     d.lay_tip(a.screen.root)
     d.take_shows()
+    d.take_glides(a.screen.root)
     d.flow.tidy()
 }
 
@@ -663,6 +669,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         }
         .Mark { id, did, x, y } => {
             d.mark(a.screen.root, id, did, x, y)
+            // A hand that rests beyond the edge sends nothing more, so a timer goes on.
+            if d.marking.pulled == 0 && d.pull(a.screen.root) != 0.0 {
+                d.marking.pulled = now
+                d.asks.push(.After { tag: PULL.clone(), ms: PULL_MS })
+            }
             return
         }
         .CopyMarked => {
@@ -700,7 +711,10 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .Back => d.leave(mut a, now)
         .Files { id, json } => d.does(mut a, now, id, .Files, json)
         .Timer { tag } => {
-            if tag == TIP { if d.tells { d.tip = d.rest } } else if tag == SEEN { d.seen = 0 } else if tag == REST { d.rests = d.covered } else { return }
+            if tag == PULL {
+                d.pull_on(mut a, now)
+                if d.marking.pulled != 0 { d.asks.push(.After { tag: PULL.clone(), ms: PULL_MS }) }
+            } else if tag == TIP { if d.tells { d.tip = d.rest } } else if tag == SEEN { d.seen = 0 } else if tag == REST { d.rests = d.covered } else { return }
         }
         .Bell | .Closing | .Apart { .. } => return
     }

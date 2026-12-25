@@ -1,0 +1,97 @@
+/// The seats around a table and the floating view of a call go to a new place instead of jumping there, as in a browser.
+namespace host.desk
+
+const SEAT_MS: i64 = 240
+const CORNER_MS: i64 = 180
+
+/// One of them, with its place in the last layout and how far from there it stood when that became its place.
+@derive(Copy)
+struct Glide {
+    id: u32
+    x: f32
+    y: f32
+    /// How large the box around it is. In a box of another size everything stands elsewhere at once.
+    room_w: f32
+    room_h: f32
+    ms: i64
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    since: Option<i64> = .None
+}
+
+/// How much of the way is left, from 1 to 0: fast first, then slower.
+fn Glide.left(g: Glide, clock: i64) -> f32 {
+    let from = g.since ?? clock
+    if clock - from >= g.ms { return 0.0 }
+    let k = 1.0 - (clock - from).to_f32() / g.ms.to_f32()
+    k * k * k
+}
+
+fn Glide.moves(g: Glide) -> bool { g.dx != 0.0 || g.dy != 0.0 }
+
+fn Desk.find_glides(d: Desk, n: view.Node, mut out: Vec<Glide>) {
+    let round = d.flow.style(n).round
+    for k in n.kids {
+        if (round || k.hears(.Corner)) && k.id.to_u64() < d.flow.at.len() {
+            let (at, room) = (d.flow.at[k.id.to_u64()], d.flow.at[n.id.to_u64()])
+            out.push(Glide { id: k.id, x: at.x, y: at.y, room_w: room.w, room_h: room.h, ms: if round { SEAT_MS } else { CORNER_MS } })
+        }
+        d.find_glides(k, mut out)
+    }
+}
+
+/// Compares the new layout with the last one. Without a clock, as in a picture of the window, everything stands at its place.
+fn Desk.take_glides(mut d: Desk, root: view.Node) {
+    let next: Vec<Glide> = []
+    d.find_glides(root, mut next)
+    if d.clock is .Some(clock) && !d.still {
+        for g in mut next {
+            for old in d.glides {
+                if old.id != g.id || old.room_w != g.room_w || old.room_h != g.room_h { continue }
+                let same = std.f32.abs(old.x - g.x) <= 1.0 && std.f32.abs(old.y - g.y) <= 1.0
+                let left = if same { 1.0 } else { old.left(clock) }
+                g.dx = old.dx * left + if same { 0.0 } else { old.x - g.x }
+                g.dy = old.dy * left + if same { 0.0 } else { old.y - g.y }
+                if same { g.since = old.since }
+            }
+        }
+    }
+    d.glides = move next
+    // One that begins now waits for the next time, because the last one may be long ago.
+    for g in d.glides.clone() { if g.moves() { d.put_glide(g, g.left(d.clock ?? 0)) } }
+}
+
+/// Puts everything that glides where it is by now. True while something does, and once more for its last step.
+fn Desk.go_on(mut d: Desk, clock: i64) -> bool {
+    let busy = false
+    let all = std.mem.take(mut d.glides)
+    for g in mut all {
+        if !g.moves() { continue }
+        busy = true
+        g.since = .Some(g.since ?? clock)
+        let left = if d.still { 0.0 } else { g.left(clock) }
+        d.put_glide(g, left)
+        if left == 0.0 {
+            g.dx = 0.0
+            g.dy = 0.0
+        }
+    }
+    d.glides = move all
+    busy
+}
+
+fn Desk.put_glide(mut d: Desk, g: Glide, left: f32) {
+    let at = d.flow.at[g.id.to_u64()]
+    d.flow.at[g.id.to_u64()] = ui.Rect.new(g.x + g.dx * left, g.y + g.dy * left, at.w, at.h)
+}
+
+/// The hand lets go of a view, which goes on from there.
+fn Desk.glide_from(mut d: Desk, h: Held) {
+    if d.clock is .None || d.still { return }
+    for g in mut d.glides {
+        if g.id != h.id { continue }
+        g.dx = h.x - h.dx - h.x0
+        g.dy = h.y - h.dy - h.y0
+        g.since = .None
+    }
+}

@@ -187,6 +187,58 @@ test "ACC-141 an effect asks for frames while it plays, once, and none for whoev
     assert !still.s.desk.tick(1000)
 }
 
+fn float_in(n: view.Node) -> u32 {
+    if n.look.starts_with("float-") && n.hears(.Corner) { return n.id }
+    for k in n.kids {
+        let hit = float_in(k)
+        if hit != 0 { return hit }
+    }
+    0
+}
+
+/// Where the floating view of a call is seen.
+fn Win.float(t: Win) -> ui.Rect { t.s.desk.rect_of(t.s.play.app.screen.root, float_in(t.s.play.app.screen.root)) ?? ui.Rect.zero() }
+
+test "VOX-119 the floating view goes from the hand to its corner without a jump, and at once for whoever wants no motion" {
+    for still in [false, true] {
+        let t = win("call-float", 1280.0, 800.0)
+        t.s.desk.wear(app.base.Dress { still, ..t.s.play.app.s.core.dress.clone() })
+        t.tell(.Bell)
+        let _ = t.s.desk.tick(1000)
+        let was = t.float()
+        assert was.w > 0.0 && was.x > 640.0 && was.y < 300.0
+        let (x, y) = (was.x + was.w / 2.0, was.y + was.h / 2.0)
+        t.pull(x, y, x - 30.0, y + 400.0)
+        let after = t.float()
+        // The clock stood still for a long time before the hand let go.
+        let moves = t.s.desk.tick(90_000)
+        assert moves != still
+        if !still {
+            assert near(after.x.to_i64(), was.x.to_i64() - 30) && near(after.y.to_i64(), was.y.to_i64() + 400)
+            assert t.s.desk.tick(90_060)
+            let way = t.float()
+            assert way.x > after.x && way.x < was.x
+            assert t.s.desk.tick(90_500) && !t.s.desk.tick(90_501)
+        }
+        let end = t.float()
+        assert near(end.x.to_i64(), was.x.to_i64()) && end.y > was.y + 200.0
+    }
+}
+
+test "the pointer goes with the controls over a large picture, and comes back with the first move" {
+    let t = win("call-float", 1280.0, 800.0)
+    t.click("button", "Zurück zu Wohnzimmer")
+    t.feed(.Key { key: .Char { ch: 'k' }, mods: ui.Mods {} })
+    assert t.find("button", "Kino verlassen").is_some() && !t.s.desk.hides_pointer()
+    t.ring("desk.rest")
+    assert t.s.desk.hides_pointer()
+    t.feed(.Move { x: 700.0, y: 300.0 })
+    assert !t.s.desk.hides_pointer()
+    let talk = win("talk", 1280.0, 800.0)
+    talk.ring("desk.rest")
+    assert !talk.s.desk.hides_pointer()
+}
+
 test "ACC-140 lists ask for no frames, whoever stands in them" {
     let t = win("styled-talk", 1280.0, 900.0)
     assert !t.s.desk.tick(1000)

@@ -208,6 +208,8 @@ pub enum More {
     /// A button over one end of the box around it. It shows only while something in there with this `rank`,
     /// and nothing more urgent, calls from beyond that end. Pressed, it brings the nearest of those into sight.
     Edge { up: bool, rank: u32 }
+    /// The row `at` of `of` in a list of which only a part is there, for a screen reader. Counted from 1.
+    Seat { at: u32, of: u32 }
     /// How far a picture is enlarged, 100 for the whole of it, and where the middle of the visible part lies,
     /// in ten-thousandths of the picture.
     Zoom { percent: i32, x: i32, y: i32 }
@@ -216,6 +218,12 @@ pub enum More {
 /// What `More.Edge` says.
 pub fn Node.edge(n: Node) -> Option<(bool, u32)> {
     for m in n.more { if m is .Edge { up, rank } { return .Some((up, rank)) } }
+    .None
+}
+
+/// What `More.Seat` says.
+pub fn Node.seat(n: Node) -> Option<(u32, u32)> {
+    for m in n.more { if m is .Seat { at, of } { return .Some((at, of)) } }
     .None
 }
 

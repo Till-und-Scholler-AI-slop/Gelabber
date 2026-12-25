@@ -103,6 +103,6 @@ pub fn Apart.draw(a: Apart, mut v: ui.View<Msg>) {
 /// Words on a picture, readable on a bright one too.
 fn chip(key: str, words: str, opacity: f32, mut v: ui.View<Msg>) {
     let box = v.open_row(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.7)), radius: 6.0, opacity }) })
-    v.text("words", words, v.style(ui.Style { color: .Some(WHITE), font: ui.Font { size_pt: 13.0 } }))
+    v.text("words", words, v.style(ui.Style { color: .Some(WHITE), font: ui.Font.sized(13.0, slot(.Medium)) }))
     v.end(box)
 }

@@ -379,8 +379,8 @@ void gab_desk_flash(void) {
     if (w) FlashWindowEx(&(FLASHWINFO){.cbSize = sizeof(FLASHWINFO), .hwnd = w, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG, .uCount = 3});
 }
 
-// The toolkit does it here.
-void gab_desk_point(uint32_t kind) { (void)kind; }
+// The toolkit does the shapes here, and sets one again with every move.
+void gab_desk_point(uint32_t kind) { if (kind == GAB_NO_POINTER) SetCursor(NULL); }
 
 void gab_desk_raise(void) {
     HWND w = window();

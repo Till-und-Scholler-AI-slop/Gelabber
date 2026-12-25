@@ -1,0 +1,26 @@
+namespace host.player
+
+/// The first picture of a film, without playing it.
+fn still(file: str) -> Option<Still> needs { media.host.Devices, media.host.Films } {
+    let film = try media.host.Films.open(file, .Pictures)
+    let .Ok(f) = film else { return .None }
+    let first = try media.host.Films.picture(f.id)
+    media.host.Films.close(f.id)
+    let .Ok(.Some(p)) = first else { return .None }
+    let out = copy_of(p.frame)
+    media.host.Devices.frame_drop(p.frame)
+    out
+}
+
+fn copy_of(frame: u32) -> Option<Still> needs { media.host.Devices } {
+    let size = try media.host.Devices.frame_size(frame)
+    let .Ok((w, h)) = size else { return .None }
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    if (try media.host.Devices.frame_read(frame, false, mut pixels)) is .Err(_) { return .None }
+    for i in 0..pixels.len() / 4 {
+        let blue = pixels[i * 4]
+        pixels[i * 4] = pixels[i * 4 + 2]
+        pixels[i * 4 + 2] = blue
+    }
+    .Some(Still { w, h, pixels: move pixels })
+}

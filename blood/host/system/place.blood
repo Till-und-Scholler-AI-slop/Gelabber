@@ -7,6 +7,9 @@ pub struct Place { x: f32, y: f32, w: f32, h: f32, maximised: bool = false }
 @derive(Copy, Eq, Show)
 pub struct Rect { x: f32, y: f32, w: f32, h: f32 }
 
+/// What `Outside.point` takes for no pointer at all.
+pub const NO_POINTER: u32 = 99
+
 pub const FIRST_W: f32 = 1280.0
 pub const FIRST_H: f32 = 800.0
 pub const LEAST_W: f32 = 360.0

@@ -6,6 +6,7 @@ pub enum Heard {
     Player(app.base.PlayTold)
     /// What a film shows now. The window drops it.
     Picture { path: str, frame: u32 }
+    Still { path: str, picture: Option<image.Image> }
     /// Everything but `Done`, which `Taped` stands for.
     Recorder(app.base.RecordTold)
     /// The voice message lies at `path`.
@@ -38,6 +39,10 @@ pub fn hold_sound(folder: str, orders: std.sync.Channel<host.player.Order>, news
             let _ = news.try_send(match move t {
                 .Player(x) => .Player(move x)
                 .Picture { path, frame } => .Picture { path: move path, frame }
+                .Still { path, picture } => {
+                    let shown: Option<image.Image> = if move picture is .Some(s) { .Some(image.Image { w: s.w, h: s.h, pixels: move s.pixels }) } else { .None }
+                    .Still { path: move path, picture: move shown }
+                }
                 .Runs => .Recorder(.Runs)
                 .Loud { level } => .Recorder(.Loud { level })
                 .No { why } => .Recorder(.No { why })

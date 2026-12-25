@@ -402,8 +402,8 @@ the scenes `parts`, `parts-menu`, `parts-select`, `parts-ask` and `parts-card`.
   to the top, `c.reveal(list, row)` brings a row of a feed into the middle, `c.announce(text)` tells a screen reader.
 - **Shortcuts:** `pub fn shortcuts(s, c) -> Vec<app.base.Short<Msg>>` in your subject and a line in `app/shell/subjects.blood`.
   `c.combo("k")` is Ctrl or ⌘ with K. They rest while a layer is open.
-- **What the window cannot do yet:** a screen reader hears nothing from `c.announce` and takes a slider for a button, and
-  there are no swipes. A row needs a menu entry for whatever a swipe does.
+- **What the window cannot do:** a screen reader takes a slider for a button, and there are no swipes. A row needs a menu
+  entry for whatever a swipe does.
 
 - **People and their roles:** write a name as `kit.tinted(mut b, c.person(id), c.tint(id))`, with the colour and icon of their role. Ask `c.may(room, action)`
   before drawing what needs a right. While somebody looks at the server as a role, `c.ask` refuses every change by itself.

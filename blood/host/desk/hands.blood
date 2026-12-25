@@ -265,6 +265,7 @@ fn Desk.corner(mut d: Desk, mut a: app.shell.App, now: i64, h: Held) {
     if way.len() < 2 { return }
     let .Some(pane) = d.rect_of(a.screen.root, way[way.len() - 2]) else { return }
     let (x, y) = (h.x - h.dx + r.w / 2.0, h.y - h.dy + r.h / 2.0)
+    d.glide_from(h)
     let _ = a.act(now, h.id, .Corner, "${if y < pane.y + pane.h / 2.0 { "Top" } else { "Bottom" }}${if x < pane.x + pane.w / 2.0 { "Left" } else { "Right" }}")
 }
 

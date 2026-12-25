@@ -24,6 +24,8 @@ struct Ctx {
     ears: u32 = 0
     /// Inside a list, tabs or a group of choices, where the arrow keys walk.
     walks: bool = false
+    /// Inside a heading.
+    title: bool = false
 }
 
 fn Desk.ink(d: Desk, c: kit.Color) -> ui.Color {
@@ -148,7 +150,7 @@ fn name_bit(n: view.Node) -> u32 {
     0
 }
 
-fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, room: if s.gauge { r.w } else { c.room }, mute: c.mute || n.has(view.QUIET), ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
+fn Ctx.into(c: Ctx, n: view.Node, s: kit.Style, r: ui.Rect) -> Ctx { Ctx { e: c.e.enter(n, s), x: c.x + r.x, y: c.y + r.y, room: if s.gauge { r.w } else { c.room }, mute: c.mute || n.has(view.QUIET), title: c.title || n.kind is .Heading, ears: c.ears | n.bits | name_bit(n), walks: c.walks || n.kind is .Nav | .Group | .Tabs | .Article | .Feed || n.kind is .List && !n.label.is_empty(), ..c } }
 
 /// Whether the node waits until a list is away from its end, or until something calls beyond its edge.
 fn Desk.idle(d: Desk, n: view.Node) -> bool { n.look == "to-newest" && !d.left || n.edge().is_some() && !d.calling.contains(n.id) }
@@ -300,6 +302,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         let words = if n.kind is .Time && !n.label.is_empty() { n.label.clone() } else { n.words() }
         let g = place_at(mut v, n.id.to_u64(), x, y, none)
         v.text_box("t", words, .Fixed { pt: std.num.max<f32>(p.w, 1.0) }, .Fixed { pt: p.h() }, ghost(mut v))
+        if c.title { v.describe_seat(.Header) }
         if tells(n) { d.rests(n.id, std.num.max<f32>(p.w, 1.0), p.h(), mut v) }
         v.end(g)
     }
