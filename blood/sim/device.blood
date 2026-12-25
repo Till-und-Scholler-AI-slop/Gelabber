@@ -10,6 +10,9 @@ priv struct Alarm { tag: str, at_ms: i64 }
 /// A request on its way. `file` names the picked file that it sends.
 priv linear struct Errand { tag: str, file: str, wire: edge.client.Wire }
 
+/// What the server did not do, and what it was asked for.
+struct No { why: model.Refusal, to: Option<model.Command> }
+
 pub struct Pick { name: str, mime: str, bytes: Vec<u8> }
 
 /// Every text between a device and the server, for those who check what goes over the line.
@@ -48,7 +51,7 @@ pub linear struct Device {
     returns: str
     said: Vec<Said>
     /// What the server refused since somebody asked.
-    refused: Vec<model.Refusal>
+    refused: Vec<No>
     /// Commands that were carried out since somebody asked.
     granted: Vec<model.Command>
     /// Commands without an answer.
@@ -335,6 +338,9 @@ priv fn Device.perform(mut d: Device, now: i64, move f: app.base.Fx) needs { Air
 
 /// What stands in the bar of the browser.
 pub fn Device.path(d: Device) -> str { d.trail[d.at].clone() }
+
+/// The same without the secret of a link from a mail or a provider, which names no other page.
+pub fn Device.page(d: Device) -> str { if d.path().starts_with("/sign-in/") { d.path().split("#")[0].clone() } else { d.path() } }
 
 fn Device.stride(mut d: Device, move path: str) {
     d.trail = d.trail.slice(0, d.at + 1)

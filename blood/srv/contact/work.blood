@@ -10,7 +10,7 @@ priv const FAILED: i64 = 3
 priv const NOTICES: srv.live.Rate = srv.live.Rate { most: 30, per_ms: model.HOUR_MS }
 
 /// Not more than `WAITING_MOST`: a count reads every row that it counts.
-pub fn open_feedback() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM (SELECT active_ms FROM feedback WHERE state = $OPEN ORDER BY active_ms DESC LIMIT ${model.WAITING_MOST}) x".scalar<i64>()? }
+pub fn open_feedback() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT COUNT(*) FROM (SELECT 1 FROM feedback WHERE state = $OPEN LIMIT ${model.WAITING_MOST}) x".scalar<i64>()? }
 
 /// `by` is the address of the operator who asks. Its reply is the page, the entry or nothing.
 pub fn work(mut w: srv.live.World, by: str, cmd: model.Feedback.Work) -> model.Operator.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {

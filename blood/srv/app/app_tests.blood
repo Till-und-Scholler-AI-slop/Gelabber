@@ -305,6 +305,19 @@ test "OPS-129 an open connection closes within ten seconds after its sign-in is 
     }
 }
 
+test "a connection that greets only after its account was closed gets nothing" {
+    provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
+        let a = open()?
+        let who = a.who(register(mut a, "anna"))?
+        a.connect(7, who.clone())
+        a.world.act<()>(.None) { mut w => srv.accounts.bar(mut w, who.user, "Spam", .None)? }?
+        a.hear(7, hello(.None))
+        let got = heard(mut a, 7)
+        assert got.len() == 2 && got[1] == "closed" && std.json.decode<model.FromServer>(got[0])? == .No { id: 0, refusal: .Account(.Ended(.Disabled)) }
+        assert a.world.connections() == 0
+    }
+}
+
 test "ACC-082 a sign-in does not end while its device sits in a call, and ends two minutes after it" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?

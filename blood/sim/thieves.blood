@@ -67,6 +67,8 @@ fn is_foreign(e: edge.Edge, user: model.Id<model.User>, c: model.Command) -> boo
     if c is .Notify(.Restore { marks }) { for m in marks { if sees(e, user, .Room(m.room)) { return false } } }
     // Which message a page lies around or somebody has read up to is only a moment, and the answer has nothing of it.
     let ids: Vec<i64> = match c {
+        // Of the files it names only those of the message count.
+        .Message(.Edit { id, .. }) => [id.n]
         .Message(.Read { room, .. }) | .Notify(.Seen { room, .. }) => [room.n]
         .Notify(.Mentions { .. }) => []
         // Only one's own seat is left, and leaving any other is no fault.
@@ -182,7 +184,7 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
         if c is .Call(.Decline { .. }) { continue }
         t.report.bad.push("$owner may not see it and still gets an answer: $c")
     }
-    if t.devices[at].refused.contains(.Forbidden) { t.report.bad.push("$owner learns that something is there that $owner may not see") }
+    if t.devices[at].refused.any({ no => no.why is .Forbidden }) { t.report.bad.push("$owner learns that something is there that $owner may not see") }
     for id in t.secrets.files.keys_view().to_vec() {
         let .Some(spot) = place_of(e, id.n)? else { continue }
         if sees(e, me, spot) { continue }

@@ -315,6 +315,10 @@ test "MSG-119 MSG-120 pins stand newest first, at most fifty, and are new until 
         assert (try ask(mut s, rafi, .Pin { id: ids[0] })) == .Err(.Denied(.Lacks(.PinMessages)))
         for n in 0..50 { let _ = ask(mut s, till, .Pin { id: ids[n] })? }
         assert (try ask(mut s, till, .Pin { id: ids[50] })) == .Err(.Denied(.TooMany))
+        // Pinned a second time it stays in its place, and nobody hears of it.
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Pin { id: ids[0] })?
+        assert s.heard(rafi)?.is_empty()
         assert ask(mut s, rafi, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && new_pin
         // Whoever pinned it knows it.
         assert ask(mut s, till, .Read { room, part: .Newest })? is .Yes(.Message(.Page { new_pin, .. })) && !new_pin

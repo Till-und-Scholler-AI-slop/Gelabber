@@ -27,6 +27,17 @@ test "SRV-153 the tag of a server that left the directory says that the server i
     assert p.says("Dieser Server ist nicht verfügbar") && !p.has("Beitreten")
 }
 
+test "a server that was asked for too often is asked for again" {
+    let (p, _) = with_tags()
+    let to = p.link(ZUG)
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9_000 })
+    go(mut p, to)
+    assert p.says("Das war zu oft") && !p.says("Dieser Server ist nicht verfügbar")
+    p.fake.refuse = .None
+    p.press("Erneut versuchen")
+    assert p.says("Jeden Donnerstag neue Spiele") && !p.says("Das war zu oft")
+}
+
 test "SRV-155 APP-040 the tag stands behind the name in messages, in the row of a member and on the card" {
     let (p, s) = with_tags()
     assert p.count("ZUG") >= 2 && p.count("SOFA") >= 2

@@ -29,6 +29,8 @@ pub enum FindMsg {
     More
     /// The page was refused.
     Again
+    /// The pane with one server was refused.
+    LookAgain
     Join(model.Id<model.Server>)
     Open(model.Id<model.Server>)
     Tab(u64)
@@ -100,6 +102,10 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
             c.ask(.Find(wanted(c, s.finding.servers.len())))
         }
         .Again => look_around(mut s, mut c)
+        .LookAgain => {
+            s.finding.seen = Seen {}
+            enter_seen(mut s, mut c)
+        }
         .Join(id) => {
             if s.finding.joining.is_some() { return }
             s.finding.joining = .Some(id)

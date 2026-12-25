@@ -136,6 +136,13 @@ priv fn App.greet(mut a: App, conn: u64, who: srv.live.Actor, version: u32, afte
         a.world.close(conn)
         return
     }
+    // Nobody finds a connection that has not greeted yet when its sign-in ends.
+    let over: Option<Option<model.Refusal>> = try a.world.act<Option<model.Refusal>>(.None) { mut w => srv.accounts.out_since(w, who.sign_in)? }
+    if !(over is .Some(.None)) {
+        if over is .Some(.Some(no)) { a.world.send(conn, .No { id: 0, refusal: no.clone() }) }
+        a.world.close(conn)
+        return
+    }
     let _ = a.conns.modify(conn, { mut c => c.greeted = true })
     if after is .Some(seen) && a.world.come_back(conn, who, seen) {
         a.world.announce(who.user)

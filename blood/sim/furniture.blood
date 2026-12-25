@@ -25,6 +25,8 @@ priv fn upload(mut t: Town, mut e: edge.Edge, i: u64, p: Pick) -> model.Id<model
         w.pump()
         if w.talk.answer() is .Some(a) {
             if (try std.json.decode<model.File>(a.text())) is .Ok(f) { return f.id }
+            // The account may have just been deleted or closed.
+            if a.status == 401 { return model.Id<model.File> { n: 0 } }
             break
         }
         e.turn(5)?

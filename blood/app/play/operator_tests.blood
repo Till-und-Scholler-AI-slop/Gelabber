@@ -158,8 +158,11 @@ test "OPS-057 an operator marks feedback as done, opens it again, and deletes it
     assert !p.fake.feedback[0].done
     p.press("Löschen")
     assert p.says("Feedback löschen?") && p.fake.feedback.len() == 1
+    let before = p.fake.asked.len()
     p.press("Löschen")
     assert p.fake.feedback.is_empty() && p.app.s.core.place.path() == "/operator/feedback" && p.says("Kein offenes Feedback")
+    // The news that less is waiting comes before the answer, and what was just deleted is not asked for again.
+    assert !p.fake.asked.slice(before, p.fake.asked.len()).any({ c => c is .Operator(.Feedback(.Open { .. })) })
 }
 
 test "the configuration is stored together, says what is wrong, and asks before it is lost" {
