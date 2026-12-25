@@ -5,7 +5,8 @@ pub fn draw_door(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     b.el(.Col, "enter-card") { mut b =>
         b.el(.Row, "enter-mark") { mut b => kit.icon(mut b, "logo-${c.dress.icon}", 64) }
         b.words(.Heading, "enter-title", lang.APP)
-        if c.ended is .Some(why) && s.stage is .Form && s.wrong.is_none() { said(mut b, "info", c.t(lang.ended(why))) }
+        let elsewhere = c.place is .Door(w) && !(w is .SignIn)
+        if c.ended is .Some(why) && s.stage is .Form && s.wrong.is_none() && !elsewhere { said(mut b, "info", c.t(lang.ended(why))) }
         match s.stage {
             .Form => form_page(s, c, mut b)
             .Inbox => inbox(s, c, mut b)
@@ -148,7 +149,7 @@ fn sign_in(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     }
     form(s, c, mut b, 1, "", c.t(lang.accounts.SIGN_IN)) { mut b =>
         kit.field(mut b, kit.Field { label: c.t(lang.accounts.EMAIL), value: s.email.clone(), fill: "username", error: wrong(s, c, .Email), flags: view.AUTOFOCUS, key: 10 }, DoorMsg.Email { text: "" })
-        kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "current-password", error: wrong(s, c, .Password), flags: view.SECRET, key: 13 }, DoorMsg.Password { text: "" })
+        kit.field(mut b, kit.Field { label: c.t(lang.accounts.PASSWORD), value: s.password.clone(), fill: "current-password", error: no_match(s, c), flags: view.SECRET, key: 13 }, DoorMsg.Password { text: "" })
     }
     kit.button(mut b, kit.Button { label: c.t(lang.accounts.FORGOT), tone: .Bare, small: true }, DoorMsg.To(.Forgot))
     // All at once: a button that moves when another one appears above it gets clicked by mistake.
@@ -175,6 +176,7 @@ fn form(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>, key: u64, title: 
     body(mut b)
     note(s, c, mut b)
     let left = (s.until_ms - c.now_ms + 999) / 1000
+    if left > 0 { alert(mut b, c.t(lang.accounts.TOO_OFTEN)) }
     let words = if left > 0 { lang.accounts.wait(label, left) } else { label.clone() }
     kit.button(mut b, kit.Button { label: words, tone: .Main, wide: true, flags: view.SENDS | (if s.busy { view.BUSY } else if left > 0 { view.DISABLED } else { 0 }) }, DoorMsg.Enter)
     b.leave()
@@ -228,9 +230,15 @@ fn providers(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     for p in x.providers { kit.button(mut b, kit.Button { label: lang.accounts.with_provider(c.language, p.name), icon: "globe", wide: true, flags: resting(s) }, DoorMsg.Provider(p.id.clone())) }
 }
 
+/// Signing in does not tell which of the two was wrong, or whether there is such an account.
+fn no_match(s: Door, c: app.base.Core) -> Option<str> { if s.wrong is .Some(.Bad { field: .Password, why: .Wrong }) { .Some(c.t(lang.accounts.NO_MATCH)) } else { wrong(s, c, .Password) } }
+
 /// The sentence under `field`, if it is the one that is wrong.
 fn wrong(s: Door, c: app.base.Core, field: model.Field) -> Option<str> {
-    if s.wrong is .Some(r) && r is .Bad { field: f, .. } && f == field { .Some(lang.refusal(c.language, r)) } else { .None }
+    let .Some(first) = s.wrong else { return .None }
+    if first is .Bad { field: f, .. } && f == field { return .Some(lang.refusal(c.language, first)) }
+    for r in s.also { if r is .Bad { field: f, .. } && f == field { return .Some(lang.refusal(c.language, r)) } }
+    .None
 }
 
 /// What is wrong with no single field.
@@ -238,10 +246,7 @@ fn note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     let text = if s.offline { c.why_lost() } else {
         match s.wrong { .None | .Some(.Bad { field: .Email | .Password | .Name | .Username | .Code, .. }) | .Some(.Account(.InviteNeeded | .InviteBad)) => return, .Some(r) => lang.refusal(c.language, r) }
     }
-    b.enter(view.Node { kind: .Alert, look: "error", key: 20 })
-    kit.icon(mut b, "warning", 16)
-    b.words(.Para, "grow", text)
-    b.leave()
+    alert(mut b, text)
 }
 
 fn said(mut b: view.Build<DoorMsg>, icon: str, text: str) { kit.notice(mut b, kit.Notice { icon: icon.clone(), text: text.clone(), inside: true }) { mut _ => } }

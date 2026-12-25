@@ -14,13 +14,16 @@ pub const GONE: lang.Text = lang.Text { de: "Gelöschtes Konto", en: "Deleted ac
 pub const ON: lang.Text = lang.Text { de: "an", en: "on" }
 pub const OFF: lang.Text = lang.Text { de: "aus", en: "off" }
 pub const UNLIMITED: lang.Text = lang.Text { de: "unbegrenzt", en: "unlimited" }
+/// What all members may do is a role without a name.
+priv const OF_ALL: lang.Text = lang.Text { de: "{a} hat die Rechte aller Mitglieder geändert", en: "{a} changed the permissions of all members" }
 pub const NOTHING: lang.Text = lang.Text { de: "nichts", en: "nothing" }
 
 /// What happened, with the names already put in.
 pub fn sentence(l: model.Language, a: model.Audit.Action, by: str, user: str, name: str) -> str {
     // The names come last and one after the other, so that nothing in them is taken for a gap.
+    let words = if a == .RoleChanged && name.is_empty() { OF_ALL } else { template(a) }
     let out = ""
-    for part in template(a).to(l).split("{") {
+    for part in words.to(l).split("{") {
         if out.is_empty() && !part.contains("}") {
             out.push(part)
             continue

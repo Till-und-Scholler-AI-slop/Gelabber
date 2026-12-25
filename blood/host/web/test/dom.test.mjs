@@ -120,6 +120,81 @@ everywhere(it => {
     assert.equal(await page.locator('article').count(), 8)
   })
 
+  it('APP-315 a page that takes the place of another gets the focus itself, and the link past the lists stays away', {}, async page => {
+    await scene(page, 'delete')
+    await page.keyboard.press('Escape')
+    await control(page, 'Servermenü').click()
+    await page.getByRole('menuitem', { name: 'Servereinstellungen' }).click()
+    await page.waitForFunction(() => location.pathname.includes('/settings'))
+    assert.ok(await page.evaluate(() => document.querySelector('main').contains(document.activeElement)))
+  })
+
+  it('APP-093 Escape closes the quick switcher that a key opened, and gives the focus back', {}, async page => {
+    await scene(page, 'empty-room')
+    const box = control(page, 'Nachricht an #pläne')
+    await box.click()
+    for (const typed of ['', 'allg']) {
+      await page.keyboard.press('Control+k')
+      await page.locator('dialog').waitFor()
+      if (typed) await page.keyboard.type(typed)
+      assert.equal(await page.locator('dialog [role=radiogroup]').count(), 0)
+      await page.keyboard.press('Escape')
+      await page.locator('dialog').waitFor({ state: 'detached' })
+      assert.equal(await focused(page), 'Nachricht an #pläne')
+    }
+  })
+
+  it('APP-315 an arrow key walks along buttons that stand together and presses none of them', {}, async page => {
+    await scene(page, 'empty-room')
+    await page.keyboard.press('Control+k')
+    await page.keyboard.type('a')
+    const hits = page.locator('dialog [role=group] button')
+    await hits.nth(1).waitFor()
+    await hits.first().focus()
+    await page.keyboard.press('ArrowDown')
+    assert.ok(await hits.nth(1).evaluate(e => e === document.activeElement))
+    assert.equal(await page.locator('dialog').count(), 1)
+  })
+
+  it('SRV-015 in a field for a longer text Enter begins a new line', {}, async page => {
+    await scene(page, 'delete')
+    await page.keyboard.press('Escape')
+    await control(page, 'Servermenü').click()
+    await page.getByRole('menuitem', { name: 'Servereinstellungen' }).click()
+    const field = control(page, 'Willkommenstext')
+    await field.fill('eins')
+    await field.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('zwei')
+    assert.equal(await field.inputValue(), 'eins\nzwei')
+  })
+
+  it('a dangerous dialog that needs the password has the cursor in its field, any other one on its way out', {}, async page => {
+    await scene(page, 'security-delete')
+    assert.equal(await focused(page), 'Aktuelles Passwort')
+    await scene(page, 'delete')
+    assert.equal(await focused(page), 'Abbrechen')
+  })
+
+  it('a menu that grows while it is open stays inside the window', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('button', { name: 'Dein Konto' }).click()
+    const menu = page.getByRole('menu')
+    await menu.waitFor()
+    await menu.evaluate(m => { for (let i = 0; i < 3; i++) m.append(m.lastElementChild.cloneNode(true)) })
+    await page.waitForFunction(() => document.querySelector('[role=menu]').getBoundingClientRect().bottom <= innerHeight - 8)
+  })
+
+  it('the editor of a theme begins at its top, and the button that saves stands under the page', {}, async page => {
+    await scene(page, 'themes')
+    await page.getByRole('button', { name: 'Neues Theme' }).click()
+    const name = page.getByRole('textbox', { name: 'Name', exact: true })
+    await name.waitFor()
+    const field = await name.boundingBox(), save = await page.getByRole('button', { name: 'Speichern' }).boundingBox()
+    assert.ok(field.y > 0 && field.y < 300, `the name stands at ${field.y}`)
+    assert.ok(Math.abs(save.x + save.width - field.x - field.width) < 24, `${save.x + save.width} and ${field.x + field.width}`)
+  })
+
   it('deleting a message leaves the focus near it', {}, async page => {
     await scene(page, 'delete')
     await control(page, 'Löschen').click()
@@ -335,6 +410,13 @@ everywhere(it => {
     await page.locator('article a[href^="https://bahn.example"]').click()
     await page.getByRole('dialog').getByText('Gelabber verlassen?').waitFor()
     assert.equal(page.context().pages().length, 1)
+  })
+
+  it('SRV-200 the faces of those who go to an event stand without the bullets of a list', {}, async page => {
+    await scene(page, 'plans')
+    const faces = page.locator('article li')
+    await faces.first().waitFor()
+    assert.deepEqual([...new Set(await faces.evaluateAll(all => all.map(e => getComputedStyle(e).display)))], ['flex'])
   })
 
   it('a hidden spoiler is not read until it is pressed', {}, async page => {
@@ -625,6 +707,40 @@ everywhere(it => {
     assert.equal(await page.getByRole('alert').innerText(), 'Adresse oder Passwort stimmt nicht.')
   })
 
+  it('APP-315 F6 leads out of the message to the next area and Shift+F6 back, and Tab out of the search', {}, async page => {
+    await scene(page, 'talk')
+    const area = () => page.evaluate(() => { const e = document.activeElement.closest('nav,main,aside,[role=region]'); return e && `${e.tagName} ${e.ariaLabel ?? ''}` })
+    await page.locator('textarea').first().focus()
+    const first = await area(), seen = new Set([first])
+    for (let i = 0; i < 8; i++) { await page.keyboard.press('F6'); seen.add(await area()) }
+    for (const name of ['NAV Server', 'NAV Kanäle', 'ASIDE Mitglieder']) assert.ok(seen.has(name), `${name} in ${[...seen]}`)
+    const here = await area()
+    await page.keyboard.press('F6')
+    await page.keyboard.press('Shift+F6')
+    assert.equal(await area(), here)
+    await scene(page, 'search')
+    const box = control(page, 'Nachrichten suchen')
+    await box.focus()
+    await page.keyboard.press('Tab')
+    assert.ok(!await box.evaluate(el => el === document.activeElement))
+  })
+
+  it('after sending, the cursor stands in the first field that is wrong', {}, async page => {
+    const here = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'))
+    await scene(page, 'sign-in-wrong')
+    assert.equal(await here(), 'Passwort')
+    await scene(page, 'register')
+    await page.getByRole('textbox', { name: 'Anzeigename' }).fill('Ada')
+    await page.getByRole('button', { name: 'Konto erstellen' }).click()
+    await page.locator('[aria-invalid=true]').first().waitFor()
+    assert.equal(await here(), 'Benutzername')
+    await page.getByRole('textbox', { name: 'Benutzername' }).fill('ada')
+    await page.getByRole('textbox', { name: 'E-Mail-Adresse' }).fill('')
+    await page.getByRole('button', { name: 'Konto erstellen' }).click()
+    await page.locator('[aria-invalid=true]').first().waitFor()
+    assert.equal(await here(), 'E-Mail-Adresse')
+  })
+
   it('on a phone each way to go on with a refused message can be reached', { width: 360, touch: true }, async page => {
     await scene(page, 'sending')
     for (const name of ['Erneut senden', 'Bearbeiten', 'Verwerfen']) {
@@ -657,6 +773,35 @@ everywhere(it => {
       }).map(e => `${e.className} ${e.ariaLabel ?? e.textContent} ${e.getBoundingClientRect().height}`))
       assert.deepEqual(low, [], name)
     }
+  })
+
+  it('SRV-104 on glass a role that is mentioned stands in the line like a person does', { width: 390, touch: true }, async page => {
+    await scene(page, 'talk', true)
+    // The class has the colour of the role in it.
+    const high = await page.evaluate(() => [1, 12].map(n => {
+      const el = document.createElement('button')
+      el.className = `mention-${n}`
+      el.textContent = '@Koch'
+      document.querySelector('[role=feed] article p').append(el)
+      return el.getBoundingClientRect().height
+    }))
+    for (const h of high) assert.ok(h > 10 && h < 26, String(h))
+  })
+
+  it('MSG-160 the message that a hit leads to stands in line with the others, and a long filter stays inside of the pane', {}, async page => {
+    await scene(page, 'search')
+    const pane = page.locator('aside')
+    await pane.locator('button').filter({ hasText: /see/i }).last().click()
+    const lit = page.locator('[data-seen] article')
+    await lit.waitFor()
+    const left = await page.locator('[role=feed] article').evaluateAll(all => [...new Set(all.map(a => a.getBoundingClientRect().x))])
+    assert.equal(left.length, 1)
+    const box = control(page, 'Nachrichten suchen')
+    await box.fill('after:2026-01-01 before:2026-12-24')
+    await page.keyboard.press('Enter')
+    const off = pane.getByRole('button', { name: / entfernen$/ })
+    await off.waitFor()
+    assert.ok(await off.evaluate(b => b.getBoundingClientRect().right <= document.querySelector('aside').getBoundingClientRect().right))
   })
 
   it('MSG-054 a right click on the name or the picture of an author opens the menu of the person, and Tab passes the picture', {}, async page => {

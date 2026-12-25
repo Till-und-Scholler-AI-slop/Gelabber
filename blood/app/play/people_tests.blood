@@ -52,6 +52,18 @@ test "ACC-181 a friend request is accepted or declined" {
     }
 }
 
+test "ACC-181 whoever was declined reads from when they can ask again" {
+    let (p, _) = friendly("/d/friends", 1280)
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "ada.b")
+    for (until, says) in [(NOW + 3_600_000, "Wieder möglich: 15:20."), (NOW + 86_400_000, "Wieder möglich: 24. Dezember 2026, 14:20 Uhr.")] {
+        p.fake.refuse = .Some(.Denied(.AskedLately { until_ms: until }))
+        p.press("Anfrage senden")
+        assert p.hint("Benutzername oder Freundescode").starts_with("Du hast vor Kurzem schon gefragt. Wieder möglich: ")
+        assert p.hint("Benutzername oder Freundescode").contains(says)
+    }
+}
+
 test "ACC-182 an own friend request is taken back" {
     let (p, _) = friendly("/d/friends", 1280)
     p.press("Hinzufügen")
@@ -136,7 +148,9 @@ test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that 
     p.press("Rafi, 🎬 Im Kino")
     p.press("Status setzen")
     p.type_into("Was machst du gerade?", "Beim Bäcker")
-    p.type_into("Emoji", "🥐")
+    // The emoji comes from the list as well as from the keyboard.
+    p.press("Emoji wählen")
+    p.press("Croissant")
     p.press("Endet: Heute")
     p.press("1 Stunde")
     p.press("Speichern")
@@ -231,4 +245,14 @@ test "ACC-116 a friend whose account is deleted leaves the list of friends at on
     p.fake.tell(.Account(.Changed(model.User { id: s.mira, name: "", username: "", state: .Gone })))
     p.settle()
     assert !p.has("Mehr: Mira Lang") && !p.has("Mehr: Gelöschter Nutzer")
+}
+
+test "ACC-177 a sentence that ends with a name has one full stop, whatever the name ends in" {
+    let s = sample()
+    let _ = s.fake.add_person("Kim R.", "kim.r")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d/friends", language: "en-GB", ..begin_wide() })
+    p.press("Add")
+    p.type_into("Username or friend code", "kim.r")
+    p.press("Send request")
+    assert p.app.s.core.toasts.any({ t => t.text == "Request sent to Kim R." })
 }

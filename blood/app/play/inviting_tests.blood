@@ -195,3 +195,32 @@ test "MSG-047 a dead link says so, and where members are let in one by one the c
     p.press("Beitritt anfragen: Chor am Hafen")
     assert p.app.s.core.place == .Invite { code } && p.has("Beitritt anfragen")
 }
+
+test "SRV-138 where people have to ask, the dialog and the list say which links let them in at once" {
+    for (direct, says) in [(false, "Wer diesen Link öffnet, kann um Aufnahme bitten."), (true, "Wer diesen Link öffnet, kann ohne Anfrage beitreten.")] {
+        let s = sample()
+        let mira = s.mira
+        for x in mut s.fake.servers { if x.id == s.sofa { x.asks = true } }
+        if !direct { s.fake.me = .Some(mira) }
+        let p = open_dialog(move s, begin_wide())
+        assert p.says(says)
+        p.press("Link kopieren")
+        p.press("Schließen")
+        p.settings("Einladungen")
+        assert p.says("Lässt ohne Anfrage herein") == direct
+    }
+    assert open_dialog(sample(), begin_wide()).says("Wer diesen Link öffnet, kann beitreten.")
+}
+
+test "SRV-130 SRV-095 a member sees their own links and revokes them, and not all at once" {
+    let s = sample()
+    let (sofa, till) = (s.sofa, s.till)
+    let theirs = s.fake.add_invite(sofa, s.mira, model.Invite.Terms {}).code
+    let own = s.fake.add_invite(sofa, till, model.Invite.Terms {}).code
+    s.fake.me = .Some(till)
+    let p = Play.start(move s.fake, begin_wide())
+    p.settings("Einladungen")
+    assert p.says(own) && !p.says(theirs) && !p.has("Alle widerrufen")
+    p.press("Widerrufen")
+    assert p.fake.invites.len() == 1 && p.says("Keiner deiner Einladungslinks ist gültig.")
+}

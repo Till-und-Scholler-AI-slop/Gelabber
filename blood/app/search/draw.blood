@@ -17,9 +17,10 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "find-top", key: 1 })
     kit.tabs(mut b, c.t(lang.search.WHERE), names, at) { i => Msg.Scope(all[i]) }
     let type_ = b.on(.Input, Msg.Type { text: "" })
-    let walk = b.on(.Walk, Msg.Walk { by: "" })
-    let take = b.on(.Take, Msg.Take)
-    kit.search_on(mut b, kit.Search { label: c.t(lang.search.OPEN), value: s.query.text.clone(), mark: FIELD, flags: view.AUTOFOCUS }, [type_, walk, take], [view.On { event: .Press, act: type_.act }])
+    let on: Vec<view.On> = [type_, b.on(.Take, Msg.Take)]
+    // The arrows and Tab belong to the suggestions only while there are some.
+    if !offers(s, c).is_empty() { on.push(b.on(.Walk, Msg.Walk { by: "" })) }
+    kit.search_on(mut b, kit.Search { label: c.t(lang.search.OPEN), value: s.query.text.clone(), mark: FIELD, flags: view.AUTOFOCUS }, on, [view.On { event: .Press, act: type_.act }])
     draw_offers(s, c, mut b)
     filters(s, c, mut b)
     b.leave()
@@ -153,6 +154,17 @@ fn words(q: Query, c: app.base.Core) -> str {
     std.text.join(out, " · ")
 }
 
+/// How many messages were found, and which stand first.
+fn order(s: State, c: app.base.Core, first: bool, mut b: view.Build<Msg>) {
+    b.el(.Row, "find-head") { mut b =>
+        b.words(.Status, "find-count", if first { c.t(lang.LOADING) } else { lang.search.found(c.language, s.count) })
+        kit.menu_button(mut b, kit.Button { label: c.t(if s.oldest_first { lang.search.OLDEST } else { lang.search.NEWEST }), tone: .Bare, small: true, icon: "chevron" }, view.key_of("find-order")) { mut b =>
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.NEWEST), on: .Some(!s.oldest_first), one_of: true, key: 1 }, Msg.Oldest(false))
+            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.OLDEST), on: .Some(s.oldest_first), one_of: true, key: 2 }, Msg.Oldest(true))
+        }
+    }
+}
+
 fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.wrong is .Some(r) {
         b.el(.Col, "state") { mut b =>
@@ -172,13 +184,7 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         return
     }
-    b.el(.Row, "find-head") { mut b =>
-        b.words(.Status, "find-count", if first { c.t(lang.LOADING) } else { lang.search.found(c.language, s.count) })
-        kit.menu_button(mut b, kit.Button { label: c.t(if s.oldest_first { lang.search.OLDEST } else { lang.search.NEWEST }), tone: .Bare, small: true, icon: "chevron" }, view.key_of("find-order")) { mut b =>
-            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.NEWEST), on: .Some(!s.oldest_first), one_of: true, key: 1 }, Msg.Oldest(false))
-            kit.menu_row(mut b, kit.Item { label: c.t(lang.search.OLDEST), on: .Some(s.oldest_first), one_of: true, key: 2 }, Msg.Oldest(true))
-        }
-    }
+    if s.posts.is_empty() { order(s, c, first, mut b) }
     b.enter(view.Node { kind: .Col, look: "find-list", key: 5 })
     if !s.posts.is_empty() {
         b.words(.Heading, "set-caps", c.t(lang.search.POSTS))
@@ -190,6 +196,7 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             b.words(.Para, "menu-words", c.room_name(r))
             b.leave()
         }
+        if first || !s.hits.is_empty() { order(s, c, first, mut b) }
     }
     let at: u64 = 0
     while at < s.hits.len() {

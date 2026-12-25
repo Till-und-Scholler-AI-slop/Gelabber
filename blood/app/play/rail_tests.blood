@@ -88,6 +88,8 @@ test "SRV-036 the menu of a server makes a folder with others that are picked th
     p.press("Zu Ordner hinzufügen")
     p.press("Neuer Ordner …")
     assert p.says("Zusammen mit Sofa")
+    p.press("Ordner erstellen")
+    assert p.says("Wähle mindestens einen weiteren Server aus.") && p.has("Name (optional)")
     let long = ""
     for _ in 0..40 { long.push("x") }
     p.type_into("Name (optional)", long)

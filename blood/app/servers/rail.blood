@@ -134,7 +134,7 @@ fn save_folder(mut s: State, mut c: app.base.Core) {
         .NewFolder(first) => {
             let servers: Vec<model.Id<model.Server>> = [first]
             for id in c.rail.order() { if id != first && s.ticked.contains(id) { servers.push(id) } }
-            if servers.len() < 2 { return }
+            if servers.len() < 2 { return c.fault(c.t(lang.rail.NEEDS_ANOTHER)) }
             arrange(mut s, mut c, c.rail.grouped(name, servers))
             if c.rail.folder_of(first) is .Some(f) { close(mut c, f.id, false) }
         }
@@ -211,7 +211,7 @@ fn draw_tile(c: app.base.Core, x: model.Server, mut b: view.Build<Msg>) {
     let more = grip(of)
     more.push(.Tip { text: "${x.name}\n${std.text.join(lines, "\n")}" })
     if badge.count > 0 || stir is .Live { more.push(.Calls { rank: 1 }) }
-    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else if is_silenced(c, x.id) { "rail-dim" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: named(c, x.name, badge), more, on: [on] })
+    b.enter(view.Node { kind: .Button, look: if here { "rail-here" } else if is_silenced(c, x.id) { "rail-dim" } else { "rail-tile" }, flags: if here { view.SELECTED } else { 0 }, label: told_of(c, x, badge), more, on: [on] })
     if x.picture is .Some(f) { b.leaf(view.Node { kind: .Image, look: "face-square", href: app.people.picture_at(f, false), w: 44, h: 44, flags: view.QUIET }) } else { b.run(kit.initials(x.name)) }
     draw_stir(stir, mut b)
     draw_joins(asks_for(c, x.id), mut b)
@@ -328,6 +328,6 @@ fn draw_folder_form(s: State, c: app.base.Core, phone: bool, mut b: view.Build<M
                 if c.server_at(id) is .Some(o) { kit.check(mut b, kit.Check { label: o.name.clone(), on: s.ticked.contains(id), key: id.n.to_u64() }, Msg.Rail(.Tick(id))) }
             }
         }
-        form(s, c, phone, c.t(lang.rail.NAME), c.t(lang.rail.NAME_HINT), c.t(if making { lang.rail.CREATE } else { lang.SAVE }), mut b)
+        form(s, c, phone, c.t(lang.rail.NAME), c.t(lang.rail.NAME_HINT), c.t(if making { lang.rail.CREATE } else { lang.SAVE }), mut b) { mut _ => }
     }
 }

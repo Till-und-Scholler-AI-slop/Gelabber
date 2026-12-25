@@ -69,8 +69,9 @@ fn App.want(mut a: App) {
         if w is .Focus { mark } && a.screen.root.at(top) is .Some(l) && l.marked(mark) == 0 { continue }
         // The page that an address leads to is drawn only for somebody who is signed in, and some of it only
         // once the server has answered.
-        if w is .Sight { mark } && (!(a.s.core.session is .In) || !a.s.core.link.asked.is_empty()) && a.screen.root.marked(mark) == 0 {
-            a.s.core.sight(mark)
+        let awaited: Option<str> = match w { .Sight { mark } | .Near { mark } => .Some(mark.clone()), _ => .None }
+        if awaited is .Some(mark) && (!(a.s.core.session is .In) || !a.s.core.link.asked.is_empty()) && a.screen.root.marked(mark) == 0 {
+            a.s.core.wants.push(w.clone())
             continue
         }
         let fx: app.base.Fx = match w {
@@ -106,12 +107,34 @@ fn name(c: app.base.Core) -> str {
         .Some => out.push("• ")
         .None => {}
     }
-    if c.room is .Some(id) && c.room_at(id) is .Some(r) {
-        out.push("${c.place_name(.Room(id))} · ")
-        if r.server is .Some(s) && c.server_at(s) is .Some(x) { out.push("${x.name} – ") }
-    }
+    let here = here_name(c)
+    if !here.is_empty() { out.push("$here – ") }
     out.push(lang.APP)
     out
+}
+
+/// What the open page is, with the server it is in. Empty on a page that is no place, such as an unknown address.
+fn here_name(c: app.base.Core) -> str {
+    if !(c.session is .In) || c.shut_out().is_some() || !c.is_there(c.place) { return "" }
+    let name = match c.place {
+        .Room { room, .. } | .Talk(room) => c.place_name(.Room(room))
+        .NewPost { room, .. } => c.place_name(.Room(room))
+        .Board(_) => c.t(lang.whiteboard.TITLE)
+        .Overview(_) => c.t(lang.overview.TITLE)
+        .Settings { of, .. } => match of { .Operator => c.t(lang.settings.OPERATOR), .Room { room, .. } => "${c.t(lang.settings.TITLE)} · ${c.place_name(.Room(room))}", _ => c.t(lang.settings.TITLE) }
+        .Home | .Friends | .Friend { .. } => c.t(lang.people.FRIENDS)
+        .Requests => c.t(lang.talks.REQUESTS)
+        .Official => lang.contact.operators_of(c.language, c.contact.instance)
+        .Discover { .. } => c.t(lang.joining.DISCOVER)
+        .JoinRequests => c.t(lang.joining.MINE)
+        .Invite { .. } => c.t(lang.invites.LINK)
+        .Template { .. } => c.t(lang.templates.TITLE)
+        .Share => c.t(lang.messages.SHARE_TO)
+        .Start | .Server(_) | .Door(_) | .Parts | .Lost { .. } => ""
+    }
+    let .Some(id) = c.place.server() else { return name }
+    let .Some(server) = c.server_at(id) else { return name }
+    if name.is_empty() { server.name.clone() } else { "$name · ${server.name}" }
 }
 
 /// Our call for a locked screen, which anybody can read.

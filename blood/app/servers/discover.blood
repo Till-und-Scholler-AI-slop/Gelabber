@@ -33,6 +33,8 @@ pub enum FindMsg {
     Unlist
     Tag { text: str }
     Icon { text: str }
+    /// The emoji that was picked from the list.
+    Picked(str)
 }
 
 const FIND: str = "servers.find"
@@ -90,7 +92,7 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
         .List(x) => on_edit(mut s, .Set(.Listing(.Some(move x))), mut c)
         .Unlist => on_edit(mut s, .Set(.Listing(.None)), mut c)
         .Tag { text } => s.edit.tag = .Some((move text, s.edit.icon_of(c)))
-        .Icon { text } => s.edit.tag = .Some((s.edit.tag_of(c), move text))
+        .Icon { text } | .Picked(text) => s.edit.tag = .Some((s.edit.tag_of(c), move text))
     }
 }
 
@@ -221,7 +223,8 @@ fn draw_entry(s: State, c: app.base.Core, x: model.Found, mut b: view.Build<Msg>
 /// The section where the owner puts the server into the directory.
 fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     let on = h.listing.is_some()
-    let now = h.listing.clone() ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
+    let kept: Option<model.Listing> = if on { h.listing.clone() } else { h.was_listed.clone() }
+    let now = kept ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
     let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
     if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; app.contact.reach(c, mut b) }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
@@ -250,6 +253,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     kit.group(mut b, kit.Group { title: c.t(lang.joining.TAG), text: c.t(lang.joining.TAG_TEXT) }) { mut b =>
         kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_FIELD), value: s.edit.tag_of(c), key: 90 }, Msg.Find(.Tag { text: "" }))
         kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_ICON), value: s.edit.icon_of(c), key: 91 }, Msg.Find(.Icon { text: "" }))
+        app.text.choose_button(mut b, c, view.key_of("tag.icon") | 1) { x => Msg.Find(.Picked(x.clone())) }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.PREVIEW) }) { mut b =>
         b.el(.Row, "found") { mut b =>

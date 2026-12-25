@@ -133,7 +133,7 @@ fn draw_add(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Form, look: "friends-add", label: c.t(lang.people.ADD_FRIEND), on: [send] })
     let error: Option<str> = match s.wrong {
         .Some(.Missing) => .Some(c.t(lang.people.NOBODY_LIKE_THIS))
-        .Some(r) => .Some(lang.refusal(c.language, r))
+        .Some(r) => .Some(c.why(r))
         .None => .None
     }
     kit.field(mut b, kit.Field { label: c.t(lang.people.WHO), value: s.whom.clone(), hint: c.t(lang.people.WHO_HINT), error: move error, flags: view.AUTOFOCUS }, Msg.Whom { text: "" })

@@ -4,6 +4,7 @@ pub const SIGN_IN: lang.Text = lang.Text { de: "Anmelden", en: "Sign in" }
 pub const REGISTER: lang.Text = lang.Text { de: "Konto erstellen", en: "Create account" }
 pub const EMAIL: lang.Text = lang.Text { de: "E-Mail-Adresse", en: "Email address" }
 pub const PASSWORD: lang.Text = lang.Text { de: "Passwort", en: "Password" }
+pub const NO_MATCH: lang.Text = lang.Text { de: "Adresse oder Passwort stimmt nicht.", en: "The address or the password is wrong." }
 pub const PASSWORD_HINT: lang.Text = lang.Text { de: "Mindestens 8 Zeichen", en: "At least 8 characters" }
 pub const NAME: lang.Text = lang.Text { de: "Anzeigename", en: "Display name" }
 pub const NAME_HINT: lang.Text = lang.Text { de: "So sehen dich andere. Du kannst ihn später ändern.", en: "This is how others see you. You can change it later." }
@@ -39,7 +40,8 @@ pub const WITH_PASSKEY: lang.Text = lang.Text { de: "Mit Passkey anmelden", en: 
 pub const WITH_DEVICE: lang.Text = lang.Text { de: "Mit einem anderen Gerät anmelden", en: "Sign in with another device" }
 pub fn with_provider(l: model.Language, name: str) -> str { match l { .German => "Mit $name anmelden", .English => "Sign in with $name" } }
 /// The label of a button while a limit runs.
-pub fn wait(label: str, seconds: i64) -> str { "$label ($seconds s)" }
+pub fn wait(label: str, seconds: i64) -> str { if seconds <= 60 { "$label ($seconds s)" } else { "$label (${lang.media.clock(seconds * 1000)})" } }
+pub const TOO_OFTEN: lang.Text = lang.Text { de: "Das waren zu viele Versuche. Warte, bis die Zeit unten abgelaufen ist.", en: "Those were too many attempts. Wait until the time below is over." }
 
 pub const YOU_ARE_INVITED: lang.Text = lang.Text { de: "Du wurdest auf einen Server eingeladen. Melde dich an oder erstelle ein Konto, dann geht es dort weiter.", en: "You were invited to a server. Sign in or create an account to go on there." }
 pub fn also_here(l: model.Language, name: str) -> str { match l { .German => "Weiter als $name", .English => "Continue as $name" } }

@@ -27,7 +27,7 @@ test "ACC-002 ACC-014 ACC-018 a new person sees where to look for the mail, asks
         t.load(b, second[0].2)
         t.type_into(b, "Passwort", "wrong horse")
         t.press(b, "Bestätigen")
-        assert t.hint(b, "Passwort") == "Adresse oder Passwort stimmt nicht."
+        assert t.hint(b, "Passwort") == "Das Passwort stimmt nicht."
         t.type_into(b, "Passwort", "right horse")
         t.press(b, "Bestätigen")
         assert t.says(b, "@anna") && t.says(b, "Du bist noch auf keinem Server")
@@ -178,6 +178,10 @@ test "ACC-028 ACC-031 whoever signs in again is told why the last session ended 
         t.type_into(b, "Aktuelles Passwort", "right horse")
         t.press(b, "Alle anderen abmelden")
         assert t.says(a, "abgemeldet") && t.has(a, "Anmelden") && !t.says(a, "@anna")
+        // The reason is no concern of somebody who makes another account.
+        t.press(a, "Konto erstellen")
+        assert !t.says(a, "auf einem anderen Gerät abgemeldet")
+        t.press(a, "Anmelden")
         t.sign_in(a, "Anna")
         assert t.on[a].app.s.core.place == .Settings { of: .You, section: "language" }
         // The pages for signing in lead somebody who is signed in into the app.
@@ -202,10 +206,13 @@ test "ACC-027 a form at a limit counts down and then works again" {
             t.type_into(a, "Passwort", "wrong horse")
             t.press(a, "Anmelden")
         }
-        assert t.is_off(a, "Anmelden (900 s)")
+        assert t.is_off(a, "Anmelden (15:00)") && t.says(a, "Das waren zu viele Versuche.")
         t.wait(10_000)
-        assert t.is_off(a, "Anmelden (890 s)")
-        t.wait(890_500)
+        assert t.is_off(a, "Anmelden (14:50)")
+        t.wait(840_000)
+        assert t.is_off(a, "Anmelden (50 s)")
+        t.wait(50_500)
+        assert !t.says(a, "Das waren zu viele Versuche.")
         t.sign_in(a, "Anna")
         assert t.says(a, "@anna")
     }

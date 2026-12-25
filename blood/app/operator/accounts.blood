@@ -30,7 +30,7 @@ fn draw_accounts(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg
         b.enter(view.Node { kind: .Item, look: "op-item", key: a.user.id.n.to_u64() })
         let on = b.on(.Press, Msg.Entry(a.user.id.n))
         b.enter(view.Node { kind: .Button, look: "op-line", label: "${a.user.name} (@${a.user.username}), ${a.email}, ${c.t(standing(a))}", on: [on] })
-        kit.avatar(mut b, a.user.name, a.user.id.n, 32)
+        kit.face(mut b, c.face_of(a.user, 32))
         let much = if a.standing is .Pending { day(a.made_ms, c) } else { "${lang.operator.servers(c.language, a.servers)} · ${lang.operator.sign_ins(c.language, a.sign_ins)} · ${day(a.made_ms, c)}" }
         b.el(.Col, "op-names") { mut b =>
             b.words(.Para, "op-title", a.user.name)
@@ -58,7 +58,7 @@ fn draw_account(s: State, failed: bool, c: app.base.Core, mut b: view.Build<Msg>
     let id = a.user.id
     kit.group(mut b, kit.Group { title: a.user.name.clone(), key: 1 }) { mut b =>
         b.el(.Row, "op-row") { mut b =>
-            kit.avatar(mut b, a.user.name, a.user.id.n, 48)
+            kit.face(mut b, c.face_of(a.user, 48))
             kit.chip(mut b, c.t(standing(a)))
             if a.operator { kit.chip(mut b, c.t(lang.operator.OPERATOR)) }
         }

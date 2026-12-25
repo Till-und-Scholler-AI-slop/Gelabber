@@ -19,7 +19,7 @@ test "SRV-025 the first steps tick themselves off, and go when the owner hides t
     p.type_into("Name des Servers", "Spieleabend")
     p.press("Erstellen")
     p.press("Schließen")
-    assert p.has("Willkommenstext schreiben") && p.has("Servereinstellungen ansehen")
+    assert p.has("Willkommenstext schreiben") && p.has("Servereinstellungen ansehen") && p.has("Serverbild wählen")
     p.press("Willkommenstext schreiben")
     p.type_into("Willkommenstext", "Hallo!")
     p.press("Speichern")

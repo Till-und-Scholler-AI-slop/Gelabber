@@ -168,6 +168,19 @@ test "APP-019 a window too many says that another one has to be closed, and asks
     assert !p.says("Zu viele Fenster")
 }
 
+test "without a connection a conversation that is not here yet says when it comes, and then it does" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.cut(false)
+    p.tell(.Network { up: false })
+    p.press("pläne")
+    assert p.says("Die Nachrichten kommen, sobald du wieder verbunden bist.") && !p.says("Wird geladen")
+    p.fake.up = true
+    p.tell(.Network { up: true })
+    p.wait(3_000)
+    assert !p.says("Die Nachrichten kommen, sobald") && p.has("Nachricht an #pläne")
+}
+
 test "APP-021 a server that does not answer is shown with the operator's status page, but not while the device is offline" {
     let address = "https://status.example/"
     let s = sample()

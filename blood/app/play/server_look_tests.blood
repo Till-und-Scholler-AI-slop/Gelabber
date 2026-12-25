@@ -58,6 +58,11 @@ test "SRV-011 the accent of a server replaces that of the theme there, and every
     assert kept_of(p, sofa).accent == .Some(0x3F72C4)
     p.type_into("Akzentfarbe: Eigene Farbe", "#12zz99")
     assert kept_of(p, sofa).accent == .Some(0x3F72C4) && p.hint("Akzentfarbe: Eigene Farbe") == "Schreib die Farbe so: #1a2b3c"
+    p.type_into("Akzentfarbe: Eigene Farbe", "zz")
+    assert p.hint("Akzentfarbe: Eigene Farbe") == "Schreib die Farbe so: #1a2b3c"
+    // Half of a colour is no mistake yet.
+    p.type_into("Akzentfarbe: Eigene Farbe", "#12")
+    assert p.hint("Akzentfarbe: Eigene Farbe") != "Schreib die Farbe so: #1a2b3c"
     p.press("Sofa")
     let theirs = p.app.s.core.dress.colors[at]
     assert theirs != own
@@ -118,3 +123,22 @@ test "SRV-132 a stranger sees the server behind a link, goes to registering from
 }
 
 priv fn shows_picture(n: view.Node, href: str) -> bool { n.kind is .Image && n.href == href || n.kids.any({ k => shows_picture(k, href) }) }
+
+test "SRV-003 the very first server of a person gets its picture too" {
+    let s = sample()
+    let kim = s.fake.add_person("Kim", "kim")
+    s.fake.me = .Some(kim)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Server erstellen")
+    p.type_into("Name des Servers", "Balkon")
+    p.pick("Serverbild wählen", "balkon.png")
+    p.press("Speichern")
+    p.press("Erstellen")
+    let last = p.fake.servers[p.fake.servers.len() - 1].clone()
+    assert last.name == "Balkon" && last.picture.is_some()
+}
+
+test "in a field for a longer text Enter begins a new line" {
+    let p = settings_of(sample())
+    assert p.app.screen.root.at(p.control("Willkommenstext")) is .Some(n) && n.kind is .Area && n.has(view.BREAKS)
+}

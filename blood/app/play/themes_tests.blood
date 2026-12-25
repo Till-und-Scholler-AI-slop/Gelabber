@@ -182,7 +182,7 @@ test "APP-164 of two devices the later one is asked" {
         p.fake.up = true
         for _ in 0..3 { p.wait(20_000) }
         assert p.says("Ein anderes Gerät war schneller") && p.looks().active == "nord"
-        p.press(if keep { "Meine Änderung anwenden" } else { "Gespeicherte Version laden" })
+        p.press(if keep { "Erneut anwenden" } else { "Gespeicherte Version laden" })
         assert !p.says("Ein anderes Gerät war schneller")
         assert p.looks().active == (if keep { "light" } else { "nord" }) && p.color(.Bg) == (if keep { 0xf8f5f0 } else { 0x2e3440 })
     }
@@ -334,6 +334,7 @@ test "APP-174 a system that asks for more contrast gets a theme offered, once" {
     let ask = app.base.Input.Sized { width: 1280, coarse: false, dark: true, strong: true }
     assert !p.says("mehr Kontrast")
     p.tell(ask.clone())
+    assert p.says("Das Theme „Hoher Kontrast, dunkel“ hat ihn.")
     p.press("Nicht jetzt")
     assert !p.says("bittet um mehr Kontrast")
     p.tell(.Sized { width: 1280, coarse: false, dark: true })
@@ -450,9 +451,11 @@ test "APP-172 MSG-081 a theme goes into a conversation, where others look at it,
     assert !q.says("Du probierst Catppuccin Latte an.") && q.looks().active == worn
     q.press("Behalten")
     assert q.looks().own.len() == 1 && q.looks().active == worn && q.looks().own[0].colors == latte.colors
+    q.press("Behalten")
+    assert q.says("Catppuccin Latte ist schon bei deinen Themes.") && q.looks().own.len() == 1
     q.press("Anprobieren")
     q.press("Verwenden")
-    assert q.looks().own.len() == 2 && q.looks().active == q.looks().own[1].id
+    assert q.looks().own.len() == 1 && q.looks().active == q.looks().own[0].id
 }
 
 test "MSG-081 a file that only calls itself a theme, or is too large for one, stays a text file" {

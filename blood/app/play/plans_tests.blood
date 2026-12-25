@@ -81,6 +81,12 @@ test "SRV-204 whoever is going is told that an event begins, with the way into i
         news(mut p, id, what)
         assert p.says(words)
     }
+    // Also on the overview, which it leads to and which it has just left.
+    p.wait(13_000)
+    p.tell(.Went { path: "/s/${sofa.n}/overview" })
+    assert !p.says("wurde abgesagt")
+    news(mut p, id, .Cancelled)
+    assert p.says("„Lesekreis“ wurde abgesagt")
     p.wait(13_000)
     let rung = chimes(p)
     news(mut p, id, .Begins)

@@ -22,6 +22,7 @@ button, label { white-space: nowrap }
 /* Words in a row that is a control as a whole break like any others. */
 :is([role=switch], [role=checkbox], [role=radio]) p { white-space: normal }
 button:is(:disabled, [aria-disabled=true]) { cursor: default; color: var(--lr-disabled) }
+button:is(:disabled, [aria-disabled=true]) > :is(.track, .track-on) { opacity: .45 }
 button, a, label, li, article { transition: background-color .1s, color .1s }
 textarea { resize: none; field-sizing: content; white-space: pre-wrap; overflow-wrap: anywhere }
 input::placeholder, textarea::placeholder { color: var(--lr-muted); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
@@ -64,8 +65,6 @@ blockquote { display: flex; flex-direction: column; border-inline-start: 3px sol
 .spoiler { background: var(--lr-field); border-radius: 4px }
 .spoiler:not([data-shown]) { background: var(--lr-muted); color: transparent; cursor: pointer }
 .spoiler:not([data-shown]) * { visibility: hidden }
-article ul { display: block; list-style: disc }
-article li { display: list-item }
 
 /* The list of messages. The script keeps the place of the reader itself. */
 [role=feed] { overflow-anchor: none; user-select: text; outline: none }
@@ -121,15 +120,16 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 .popover-card[data-sheet] > .card-sheet { padding-block-end: max(16px, env(safe-area-inset-bottom)) }
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
+.chip-off { max-width: 100% }
 .toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }
 
 /* Sliders, bars, edges */
-input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-field) var(--at)) }
+input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track) }
 input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track) }
 input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--lr-text) }
 input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--lr-text) }
-input[type=range][data-wave] { height: 32px; -webkit-mask: var(--wave) center / 100% 100%; mask: var(--wave) center / 100% 100%; background: var(--track); --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }
+input[type=range][data-wave] { height: 32px; -webkit-mask: var(--wave) center / 100% 100%; mask: var(--wave) center / 100% 100%; background: var(--track) }
 input[type=range][data-wave]::-webkit-slider-runnable-track { height: 32px; background: none }
 input[type=range][data-wave]::-moz-range-track { height: 32px; background: none }
 input[type=range][data-wave]::-webkit-slider-thumb { opacity: 0; margin: 0; width: 2px; height: 32px }
@@ -213,7 +213,7 @@ button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-
   /* The box around a field without a line of its own. */
   :is(:has(> .field-bare), #_) { min-height: 46px }
   :is(.chip-x, .chip-choice, .server-tag, .reaction, .reaction-mine, .reaction-add, #_) { min-height: 32px }
-  :is(.spoiler, .mention, #_) { min-height: 0 }
+  :is(.spoiler, .mention, [class^=mention-], #_) { min-height: 0 }
   :is(.tabs, #_) { height: 44px }
   :is(.tab-words, #_) { height: 42px }
   input[type=range] { height: 44px !important }

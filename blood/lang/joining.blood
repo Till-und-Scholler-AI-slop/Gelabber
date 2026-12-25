@@ -54,6 +54,8 @@ pub const PREVIEW: lang.Text = lang.Text { de: "Vorschau", en: "Preview" }
 
 pub const INVITES: lang.Text = lang.Text { de: "Einladungen", en: "Invites" }
 pub const NO_INVITES: lang.Text = lang.Text { de: "Kein Einladungslink ist gültig.", en: "No invite link works at the moment." }
+pub const NO_INVITES_OWN: lang.Text = lang.Text { de: "Keiner deiner Einladungslinks ist gültig.", en: "None of your invite links works at the moment." }
+pub const DIRECT: lang.Text = lang.Text { de: "Lässt ohne Anfrage herein", en: "Lets people in without asking" }
 pub const REVOKE: lang.Text = lang.Text { de: "Widerrufen", en: "Revoke" }
 pub const REVOKE_ALL: lang.Text = lang.Text { de: "Alle widerrufen", en: "Revoke all" }
 pub const REVOKE_ALL_TEXT: lang.Text = lang.Text { de: "Danach kommt niemand mehr mit einem dieser Links herein. Mitglieder bleiben.", en: "After that nobody gets in with any of these links. Members stay." }

@@ -28,7 +28,7 @@ const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, IC
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
   SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
   CANVAS = 50, INK = 51, CUTTER = 53, FRAME = 54, ART = 55
-const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'radiogroup',
+const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'group',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
@@ -123,6 +123,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     }
     const el = Object.assign(document.createElement(TAGS[kind]), { _id: id, _kind: kind, _on: 0 })
     if (ROLES[kind]) el.role = ROLES[kind]
+    if (kind === GROUP) el.dataset.group = ''
     if (PRESSED.includes(kind)) el.type = 'button'
     switch (kind) {
       case FEED:
@@ -178,8 +179,13 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       case SWITCH: case CHECK: case RADIO: el.setAttribute('aria-checked', f & MIXED ? 'mixed' : String(!!(f & CHECKED))); break
       case TAB: el.setAttribute('aria-selected', String(!!(f & CHECKED))); break
     }
-    if (el._kind === FIELD || el._kind === AREA) { attr(el, 'aria-invalid', f & INVALID); el.readOnly = !!(f & FIXED) }
-    if (f & AUTOFOCUS && fresh) wanted = el
+    if (el._kind === FIELD || el._kind === AREA) {
+      if (f & INVALID && !fresh && !el.hasAttribute('aria-invalid')) blamed.push(el)
+      attr(el, 'aria-invalid', f & INVALID)
+      el.readOnly = !!(f & FIXED)
+    }
+    // What has to be typed comes before the button that does nothing.
+    if (f & AUTOFOCUS && fresh && !(wanted?.matches('input,textarea') && el.matches('button'))) wanted = el
   }
   function disable(el, target = el._input ?? el) {
     const no = !!(el._flags & DISABLED), why = no && el._tip?.[0]
@@ -325,6 +331,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
 
   const puts = new Set() // fields whose text or look this patch changed
   let wanted = null // takes the focus after this patch
+  let blamed = [] // the fields that this patch calls wrong
+  // Whether somebody pressed a button or Enter and did nothing since. Whoever types on keeps the focus.
+  let sent = false
+  root.addEventListener('click', e => { sent = !!e.target.closest('button') }, true)
+  root.addEventListener('keydown', e => { sent = e.key === 'Enter' && !e.isComposing }, true)
+  root.addEventListener('input', () => { sent = false }, true)
   function apply(patch) {
     const data = new DataView(patch.buffer, patch.byteOffset, patch.byteLength)
     const open = [], layers = []
@@ -476,6 +488,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     while (opener && opener !== root && !usable(opener)) opener = opener.closest(LAYERS)?._opener
     el._opener = opener
     el._button = pressed ? opener : null
+    // A key opens it without a button, and then the focus goes back to where it was.
+    el._from = document.activeElement
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
     const writing = document.activeElement ?? document.body
     const aside = el._flags & ASIDE, by = aside ? writing.closest('form') ?? writing : opener
@@ -515,7 +529,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     if (top + box.height > innerHeight - 8) top = point || over < 8 ? innerHeight - 8 - box.height : over
     el.style.left = `${Math.max(8, Math.min(left, innerWidth - 8 - box.width))}px`
     el.style.top = `${Math.max(8, top)}px`
+    el._foot = above ? at.top - 4 : null
+    grown.observe(el)
   }
+  // What it shows may come later or change. It stays inside the window, and suggestions stay above their field.
+  const grown = new ResizeObserver(all => {
+    for (const { target: el } of all) {
+      if (!el.offsetHeight) continue
+      const top = el._foot === null ? Math.min(parseFloat(el.style.top), innerHeight - 8 - el.offsetHeight) : el._foot - el.offsetHeight
+      el.style.top = `${Math.max(8, top)}px`
+    }
+  })
 
   // ---- focus -------------------------------------------------------------------------------
   // A patch may remove or move the element that has the focus. `before` remembers where it was.
@@ -534,10 +558,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   const usable = el => el?.isConnected && !el.disabled && el.getClientRects().length > 0
 
   // Lists and groups are one stop of the Tab key; the arrow keys walk inside.
-  const GROUPS = '[role=radiogroup],[role=tablist]'
+  const GROUPS = '[data-group],[role=tablist]'
   const entries = nav => [...nav.querySelectorAll('button,a[href]')].filter(b => (b.closest('li')?.querySelector('button,a[href]') ?? b) === b && !b.previousElementSibling?.matches?.('button,a[href]') && usable(b))
   function stops() {
     for (const g of root.querySelectorAll(GROUPS)) {
+      if (g.dataset.group === '') g.role = g.querySelector('[role=radio]') ? 'radiogroup' : 'group'
       const all = [...g.querySelectorAll('button')], on = all.find(b => b.ariaChecked === 'true' || b.ariaSelected === 'true') ?? all[0]
       for (const b of all) b.tabIndex = b === on ? 0 : -1
     }
@@ -559,8 +584,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   }
 
   function refocus(was) {
-    const goal = wanted
+    const wrong = sent ? blamed.filter(usable) : []
+    const goal = wanted ?? wrong.find(el => wrong.every(o => o === el || el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING))
     wanted = null
+    blamed = []
+    if (goal && wrong.includes(goal)) { sent = false; goal.focus(); return }
     if (usable(goal)) { goal.focus({ preventScroll: goal._kind !== AREA }); if (goal._kind === AREA) goal.setSelectionRange(...goal._caret ?? [goal.value.length, goal.value.length]); return }
     if (!was || document.activeElement !== document.body && document.activeElement !== null && document.activeElement !== was.layer) return
     if (usable(was.el)) {
@@ -568,15 +596,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       if (was.range) was.el.setSelectionRange(...was.range)
       return
     }
-    if (was.layer && !was.layer.isConnected && usable(was.layer._opener)) { was.layer._opener.focus({ preventScroll: true }); return }
+    const back = was.layer && !was.layer.isConnected && [was.layer._from, was.layer._opener].find(el => usable(el) && el.matches(FOCUSABLE))
+    if (back) { back.focus({ preventScroll: true }); return }
     for (const el of was.near) {
       if (!usable(el)) continue
       const hit = el.matches(FOCUSABLE) ? el : el.querySelector(FOCUSABLE)
-      if (usable(hit)) { hit.focus({ preventScroll: true }); return }
+      // The link past the lists shows while it has the focus, and nobody asked for it.
+      if (usable(hit) && !hit.classList.contains('skip')) { hit.focus({ preventScroll: true }); return }
     }
     // The place is gone, for example with its page. Reading goes on with the title of the new one.
-    const title = root.querySelector('main h2')
-    if (usable(title)) { title.tabIndex = -1; title.focus({ preventScroll: true }) }
+    const page = [root.querySelector('main h2'), root.querySelector('main')].find(usable)
+    if (page) { page.tabIndex = -1; page.focus({ preventScroll: true }) }
   }
 
   // ---- what calls from out of sight --------------------------------------------------------
@@ -944,7 +974,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     openedBy(el); pressed = true
     act(el, PRESS)
   })
-  root.addEventListener('submit', e => { e.preventDefault(); if (!e.submitter || !off(e.submitter)) use(e.target, SUBMIT) })
+  root.addEventListener('submit', e => {
+    e.preventDefault()
+    if (e.submitter && off(e.submitter)) return
+    use(e.target, SUBMIT)
+    // Whoever sends the same mistake again is led to it too.
+    const wrong = [...e.target.querySelectorAll('[aria-invalid=true]')].find(usable)
+    if (wrong && sent) wrong.focus()
+  })
   // The cursor moved by itself. After typing the client knows already where it is.
   document.addEventListener('selectionchange', () => {
     const el = document.activeElement
@@ -1134,6 +1171,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const el = e.target, layer = el.closest?.(LAYERS), top = [...root.querySelectorAll('dialog:popover-open')].at(-1)
     const suggests = writes(el) && el._on >> WALK & 1
     if (suggests && !(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) && ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+      // The browser closes the dialog around a field that does not care.
+      if (e.key === 'Escape' && !top && layer && !(el._on >> CANCEL & 1)) return
       if (e.key === 'Escape') act(top ?? el, top ? DISMISS : CANCEL)
       else if (e.key.startsWith('Arrow')) act(el, WALK, e.key === 'ArrowUp' ? '-1' : '1')
       else act(el, TAKE)
@@ -1157,11 +1196,21 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       const first = layer.querySelector('.emoji-list button')
       if (first) { e.preventDefault(); first.focus(); return }
     }
+    // Also out of the message, where one is most of the time. A dialog keeps the focus.
+    if (e.key === 'F6' && !(e.ctrlKey || e.metaKey || e.altKey) && !root.querySelector('dialog:modal')) { e.preventDefault(); nextPane(el, e.shiftKey ? -1 : 1); return }
     if (writes(el) || e.ctrlKey || e.metaKey || e.altKey) return
     if (inList(e, el)) { e.preventDefault(); return }
     // Whoever starts to type means the message.
     if (e.key.length === 1 && e.key !== ' ' && !layer && !asks.coarse.matches) effects.Write()
   })
+  function nextPane(el, by) {
+    const panes = [...root.querySelectorAll('nav,main,aside,[role=region]')], from = panes.findIndex(p => p.contains(el))
+    for (let i = 1; i <= panes.length; i++) {
+      const next = panes.at((Math.max(from, by < 0 ? 0 : from) + by * i) % panes.length)
+      const goal = [next.querySelector('[tabindex="0"]'), ...next.querySelectorAll(FOCUSABLE)].find(usable)
+      if (goal) { goal.focus(); return }
+    }
+  }
   function inMenu(e, menu, el) {
     const items = [...menu.querySelectorAll('button:not(:disabled)')], at = items.indexOf(el)
     if (e.key === 'ArrowDown') step(items, at, at === items.length - 1 ? -at : 1)
@@ -1180,7 +1229,9 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       const all = [...group.querySelectorAll('button:not(:disabled)')], at = all.indexOf(el), n = all.length
       const to = { ArrowRight: (at + 1) % n, ArrowDown: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowUp: (at + n - 1) % n, Home: 0, End: n - 1 }[e.key]
       if (to === undefined) return false
-      all[to].focus(); all[to].click()
+      all[to].focus()
+      // An arrow chooses among choices and tabs. A button that does something waits for Enter.
+      if (all[to]._kind === RADIO || all[to]._kind === TAB) all[to].click()
       return true
     }
     if (el._kind === SLIDER) {
@@ -1203,13 +1254,6 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       const to = { ArrowRight: 'move -16 0', ArrowLeft: 'move 16 0', ArrowDown: 'move 0 -16', ArrowUp: 'move 0 16', '+': 'zoom 1100', '-': 'zoom 909' }[e.key]
       if (to) act(el, INPUT, to)
       return !!to
-    }
-    if (e.key === 'F6') {
-      const panes = [...root.querySelectorAll('nav,main,aside,[role=region]')], at = panes.findIndex(p => p.contains(el))
-      const next = panes.at((at + (e.shiftKey ? -1 : 1) + panes.length) % panes.length)
-      const goal = next?.querySelector('[tabindex="0"]') ?? next?.querySelector(FOCUSABLE)
-      goal?.focus()
-      return true
     }
     if (el.tagName === 'ARTICLE' && e.key === 'Enter') return context(el, null)
     const near = el.closest?.('article')

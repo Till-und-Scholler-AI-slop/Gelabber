@@ -407,7 +407,10 @@ test "half ACC-083 OPS-129 signing out closes the connection at once, and only t
         let _ = s.world.take_out()
         assert send(mut s, "/api/sign-out", here, "").cookie == ""
         let out = s.world.take_out()
-        assert out.len() == 2 && out[1] == .Close { conn: 500 } && who(s.world, here)? is .None && who(s.world, there)? is .Some(_)
+        // Whoever signs out is not told that another device did it.
+        assert out[0] == .Text { conn: 500, text: std.json.encode(model.FromServer.No { id: 0, refusal: .SignedOut }) } && out[1] == .Close { conn: 500 }
+        assert !out.any({ x => x == .Close { conn: 501 } }) && why_out(s.world, here)? == .SignedOut
+        assert who(s.world, here)? is .None && who(s.world, there)? is .Some(_)
     }
 }
 

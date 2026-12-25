@@ -101,7 +101,8 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "sites", is: kit.Style { w: .Fill, radius: .Md, line: .Line } }
     kit.Look { name: "site", is: kit.Style { row: true, w: .Fill, min_h: 44, pad: kit.sides(12, 4), gap: 8, align: .Center } }
     kit.Look { name: "site-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
-    kit.Look { name: "share-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 12, scroll: true } }
+    kit.Look { name: "share-page", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), scroll: true } }
+    kit.Look { name: "share-body", is: kit.Style { w: .Fill, max_w: 640, gap: 12 } }
     kit.Look { name: "share-hint", is: kit.Style { max_w: 640, text: .Body, ink: .Muted } }
     kit.Look { name: "share-files", is: kit.Style { w: .Fill, max_w: 640, gap: 4 } }
     kit.Look { name: "share-file", is: kit.Style { w: .Fill, gap: 2 } }

@@ -180,6 +180,8 @@ pub struct Core {
     system_still: bool = false
     /// Of the window, in the points of the system.
     width: i64 = 1280
+    /// The address before this one, if the step from there is the last in the history.
+    came_from: str = ""
     shape: Shape = .Wide
     coarse: bool = false
 
@@ -192,8 +194,10 @@ pub struct Core {
     /// The program and system around the client. In a browser there is none.
     desk: Option<Desk> = .None
 
-    /// The server that the person is leaving right now, which needs no words.
+    /// The server that the person is leaving or deleting right now, which needs no words.
     quits: Option<model.Id<model.Server>> = .None
+    /// The channel that the person is deleting right now, which needs none either.
+    drops: Option<model.Id<model.Room>> = .None
 
     /// The browser around the client. In a program of its own there is none.
     web: Option<Web> = .None
@@ -539,6 +543,14 @@ pub fn Core.face(c: Core, id: model.Id<model.User>, size: u32) -> kit.Face {
     out
 }
 
+/// The face of somebody who may be a stranger here, so that all that is known of them came with the answer.
+pub fn Core.face_of(c: Core, u: model.User, size: u32) -> kit.Face {
+    if c.people.contains(u.id) { return c.face(u.id, size) }
+    let out = kit.Face { name: u.name.clone(), id: u.id.n, size, picture: if u.picture is .Some(f) { "/api/files/${f.n}?small=0" } else { "" } }
+    if u.wear is .Some(w) { c.frame(w, mut out) }
+    out
+}
+
 /// What somebody wears. Whoever is gone wears nothing any more.
 pub fn Core.wear(c: Core, id: model.Id<model.User>) -> Option<model.Wear> { if c.people.get_view(id) is .Some(u) && !(u.state is .Gone) { u.wear } else { .None } }
 
@@ -610,12 +622,20 @@ pub fn Core.room_at(c: Core, id: model.Id<model.Room>) -> Option<model.Room> {
     if c.posts.all.get_view(id) is .Some(p) { .Some(p.as_room()) } else { .None }
 }
 
-/// The channels of a server in the order of its owner.
+/// The channels of a server in the order of the list: those outside of all categories, then category by category.
+/// A channel's place counts only among those beside it.
 pub fn Core.rooms_of(c: Core, server: model.Id<model.Server>, kind: model.RoomKind) -> Vec<model.Room> {
     let out: Vec<model.Room> = []
     for r in c.rooms { if r.server == .Some(server) && r.kind == kind && c.shows(r) { out.push(r.clone()) } }
-    out.sort_by { a, b => if a.place == b.place { a.id.n.cmp(b.id.n) } else { a.place.cmp(b.place) } }
+    if out.len() < 2 { return out }
+    let groups: Vec<model.Id<model.Room>> = [x.id for x in c.categories(server)]
+    out.sort_by { a, b => group_rank(groups, a).cmp(group_rank(groups, b)).then(a.place.cmp(b.place)).then(a.id.n.cmp(b.id.n)) }
     out
+}
+
+fn group_rank(groups: Vec<model.Id<model.Room>>, r: model.Room) -> u64 {
+    if r.parent is .Some(p) { for i in 0..groups.len() { if groups[i] == p { return i + 1 } } }
+    0
 }
 
 /// Takes the news from the host. Subjects hear of it through `Core.news`.
@@ -916,7 +936,8 @@ fn Core.apply(mut c: Core, e: model.Event) {
         // `app.servers` knows whether a change of our own is still on its way.
         .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
-            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() && c.drops != .Some(id) { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
+            if c.drops == .Some(id) { c.drops = .None }
             // Of an open post only the forum is known to be gone.
             if c.room is .Some(open) && c.post(open) is .Some(p) && p.forum == id {
                 c.room = .None

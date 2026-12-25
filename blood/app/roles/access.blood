@@ -157,7 +157,7 @@ fn share(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
     b.words(.Para, "field-hint", c.t(lang.roles.SHARE_HINT))
     for x in of {
         let same = x.seen_by == r.seen_by && x.used_by == r.used_by
-        kit.check(mut b, kit.Check { label: x.name.clone(), on: same || s.shared.contains(x.id), flags: if same { view.DISABLED } else { 0 }, key: view.mix(x.id.n.to_u64(), 3) | 1 }, .ShareTick(x.id))
+        kit.check(mut b, kit.Check { label: c.room_name(x), on: same || s.shared.contains(x.id), flags: if same { view.DISABLED } else { 0 }, key: view.mix(x.id.n.to_u64(), 3) | 1 }, .ShareTick(x.id))
     }
     kit.button(mut b, kit.Button { label: c.t(lang.roles.SHARE_YES), flags: if s.shared.is_empty() || s.lists.is_some() { view.DISABLED } else { 0 } }, .Share(r.id))
     b.leave()

@@ -187,6 +187,7 @@ fn steps(c: app.base.Core, h: model.Server) -> Vec<Step> {
     let general = Msg.Home(.General)
     [
         Step { icon: "people", label: lang.invites.INVITE, done: c.members_of(h.id).len() > 1, go: Msg.Invite(.Give(h.id)) }
+        Step { icon: "camera", label: lang.server_look.PICK_PICTURE, done: h.picture.is_some(), go: general.clone() }
         Step { icon: "edit", label: lang.overview.STEP_WELCOME, done: !h.welcome.is_empty(), go: general }
         Step { icon: "plus", label: lang.servers.NEW_ROOM, done: made, go: Msg.New(.NewRoom { kind: .Text, parent: .None, from: .None }) }
         Step { icon: "settings", label: lang.overview.STEP_SETTINGS, done: settings, go: Msg.Home(.Settings) }

@@ -147,6 +147,9 @@ pub struct Desk {
     ringed: bool = false
     /// Controls that took the focus when they appeared, so that they do it once.
     took: Vec<u32> = []
+    /// The fields that are wrong, and whether somebody pressed something and typed nothing since.
+    wrong: Vec<u32> = []
+    sent: bool = false
     /// The field whose menu is open, and its editor meanwhile.
     asked: u32 = 0
     aside: Editor = Editor {}
@@ -326,6 +329,13 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
     }
     for id in autos { if !d.took.contains(id) { d.want = id } }
     d.took = move autos
+    let wrong: Vec<u32> = []
+    gather_wrong(a.screen.root, mut wrong)
+    if d.want == 0 && d.sent {
+        for id in wrong { if d.want == 0 && !d.wrong.contains(id) { d.want = id } }
+        if d.want != 0 { d.sent = false }
+    }
+    d.wrong = move wrong
     if d.want == 0 && back is .Some(id) {
         d.want = if id != 0 && a.screen.root.at(id).is_some() { id } else { composer(a.screen.root) }
     }
@@ -380,6 +390,11 @@ fn Desk.put_away(mut d: Desk) {
 fn gather_autos(n: view.Node, mut out: Vec<u32>) {
     if n.has(view.AUTOFOCUS) { out.push(n.id) }
     for k in n.kids { gather_autos(k, mut out) }
+}
+
+fn gather_wrong(n: view.Node, mut out: Vec<u32>) {
+    if n.kind is .Field | .Area && n.has(view.INVALID) { out.push(n.id) }
+    for k in n.kids { gather_wrong(k, mut out) }
 }
 
 /// Whether the keyboard goes there. What is quiet is a second way to a place, for the pointer.
@@ -492,6 +507,7 @@ fn Desk.measured(d: Desk, mut a: app.shell.App, now: i64) {
 /// Does what `m` says. The effects of the client wait in `a` afterwards.
 pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs { TextHost } {
     if d.covered && !(m is .Timer { .. } | .Bell | .Unrest { .. } | .Blur { .. }) { d.stir() }
+    if m is .Press { .. } | .Enter { .. } { d.sent = true } else if m is .Edit { .. } { d.sent = false }
     if m is .Next { .. } | .Panes { .. } | .Step { .. } | .Choose { .. } | .ChooseEnd { .. } | .Walk { .. } | .Into { .. } { d.ringed = true }
     if m is .Rest { .. } | .Over { .. } { d.ringed = false }
     match m {

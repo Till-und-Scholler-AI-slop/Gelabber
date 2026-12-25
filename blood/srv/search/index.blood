@@ -64,7 +64,8 @@ priv fn drop(room: model.Id<model.Room>, message: i64) needs { sql.Db } fails { 
 /// Every change of a message comes by here, in the transaction that makes it.
 pub fn hear(e: model.Event) needs { sql.Db } fails { sql.Error } {
     match e {
-        .Message(.New { message, .. }) => put(message)?
+        // What the app wrote about somebody is nothing they said.
+        .Message(.New { message, .. }) => if message.line.is_none() { put(message)? }
         .Message(.Edited(m)) => put(m)?
         .Message(.Deleted { room, id }) => drop(room, id.n)?
         _ => {}

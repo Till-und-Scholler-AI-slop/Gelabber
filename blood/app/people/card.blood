@@ -76,10 +76,11 @@ pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: vi
         top(c, Face { user: user.clone(), name: name.clone(), picture: whole(c, id), profile: profile.clone(), card: card.clone(), server, badge: s.badge.clone() }, true, mut b)
         if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
         if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
+        // Two buttons and the menu just fit beside each other, without a second icon.
         b.el(.Row, "friends-buttons") { mut b =>
             if c.social.blocks(id) { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(id)) } else {
                 kit.button(mut b, kit.Button { label: c.t(lang.people.MESSAGE), tone: .Main, icon: "chat" }, Msg.Write(id))
-                if c.social.friend(id) is .None && c.social.ask(id) is .None && c.social.takes_ask(id) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND), icon: "plus" }, Msg.AskUser(id)) }
+                if c.social.friend(id) is .None && c.social.ask(id) is .None && c.social.takes_ask(id) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AskUser(id)) }
             }
             more_button(c, id, mut b)
         }
@@ -151,7 +152,7 @@ fn crown(c: app.base.Core, f: Face, p: model.Profile, face: kit.Face, live: bool
     }
     if live && !f.picture.is_empty() {
         let on = b.on(.Press, Msg.Enlarge(f.user.id))
-        b.enter(view.Node { kind: .Button, look: "card-face", label: c.t(lang.profile.ENLARGE), on: [on] })
+        b.enter(view.Node { kind: .Button, look: "card-portrait", label: c.t(lang.profile.ENLARGE), on: [on] })
         kit.face(mut b, face)
         b.leave()
     } else { kit.face(mut b, face) }
@@ -248,8 +249,12 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
 /// The picture of a card over everything else.
 fn draw_large(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.dialog(mut b, c.shape is .Phone, c.person(id), Msg.Unlarge) { mut b =>
-        b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
-        kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: true }, Msg.Unlarge)
+        b.el(.Row, "card-large-row") { mut b =>
+            b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
+        }
+        b.el(.Row, if c.shape is .Phone { "sheet-end" } else { "dialog-end" }) { mut b =>
+            kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), wide: c.shape is .Phone }, Msg.Unlarge)
+        }
     }
 }
 

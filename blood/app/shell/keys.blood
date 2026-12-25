@@ -40,33 +40,44 @@ fn frame_shortcuts(c: app.base.Core, finding: bool) -> Vec<app.base.Short<Msg>> 
     all
 }
 
-/// The channel before or after the open one, in the order of the list. It stops at the ends.
-fn State.next_room(mut s: State, by: i64) {
-    let .Some(server) = s.core.server else { return }
-    let all = s.core.rooms_of(server, .Text)
-    for i in 0..all.len() {
-        if s.core.room != .Some(all[i].id) { continue }
-        let to = i.to_i64() + by
-        if to >= 0 && to < all.len().to_i64() { s.core.open_room(all[to.to_u64()].id) }
-        return
-    }
-    if !all.is_empty() { s.core.open_room(all[0].id) }
+/// What the list beside the page shows, from top to bottom: channels of a server, or conversations.
+fn State.listed(s: State) -> Vec<model.Room> {
+    if s.core.server is .Some(server) { app.servers.listed(s.core, server) } else { [t.room.clone() for t in s.core.talks_listed()] }
 }
 
-/// The nearest channel of the server with something unread, or with a mention. After the last one the
-/// first comes again.
+/// Where the open channel stands in it. An open post stands with its forum.
+fn State.stands(s: State, all: Vec<model.Room>) -> Option<i64> {
+    let .Some(open) = s.core.room else { return .None }
+    let forum: Option<model.Id<model.Room>> = match s.core.post(open) { .Some(p) => .Some(p.forum), .None => .None }
+    for i in 0..all.len() { if all[i].id == open { return .Some(i.to_i64()) } }
+    for i in 0..all.len() { if forum == .Some(all[i].id) { return .Some(i.to_i64()) } }
+    .None
+}
+
+/// The channel before or after the open one, in the order of the list. It stops at the ends.
+fn State.next_room(mut s: State, by: i64) {
+    let all = s.listed()
+    let n = all.len().to_i64()
+    let to = match s.stands(all) { .Some(at) => at + by, .None => if by > 0 { 0 } else { n - 1 } }
+    if to >= 0 && to < n { s.core.open_room(all[to.to_u64()].id) }
+}
+
+/// The nearest channel of the list with something unread, or with a mention. After the last one the
+/// first comes again. In a forum it goes to the posts with something new.
 fn State.next_unread(mut s: State, by: i64, called: bool) {
     let c = s.core
-    let .Some(server) = c.server else { return }
-    let all = c.rooms_of(server, .Text)
-    for f in c.rooms_of(server, .Forum) { for p in c.unread_posts(f.id) { all.push(p.as_room()) } }
+    let all: Vec<model.Room> = []
+    for r in s.listed() {
+        all.push(r.clone())
+        if r.kind is .Forum { for p in c.unread_posts(r.id) { all.push(p.as_room()) } }
+    }
     let n = all.len().to_i64()
-    let at: i64 = if by > 0 { -1 } else { n }
-    for i in 0..n { if c.room == .Some(all[i.to_u64()].id) { at = i } }
+    let at = s.stands(all) ?? (if by > 0 { -1 } else { n })
     for i in 1..=n {
         let r: view model.Room = all[((at + i * by) % n + n).to_u64() % n.to_u64()]
         let badge = c.badge(r)
         if c.room == .Some(r.id) || (if called { badge.count == 0 } else { badge.is_empty() }) { continue }
+        if r.kind is .Forum && !c.unread_posts(r.id).is_empty() { continue }
         let to = r.id
         s.core.open_room(to)
         return

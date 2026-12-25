@@ -12,6 +12,7 @@ pub const UNGROUP: lang.Text = lang.Text { de: "Ordner auflösen", en: "Ungroup"
 pub const NAME: lang.Text = lang.Text { de: "Name (optional)", en: "Name (optional)" }
 pub const NAME_HINT: lang.Text = lang.Text { de: "Ohne Namen heißt der Ordner nach seinen Servern.", en: "Without a name, the folder is called after its servers." }
 pub const CREATE: lang.Text = lang.Text { de: "Ordner erstellen", en: "Create folder" }
+pub const NEEDS_ANOTHER: lang.Text = lang.Text { de: "Wähle mindestens einen weiteren Server aus.", en: "Choose at least one more server." }
 pub const NOT_SAVED: lang.Text = lang.Text { de: "Die Reihenfolge wurde nicht gespeichert.", en: "The order was not saved." }
 
 pub const MUTED: lang.Text = lang.Text { de: "Stumm", en: "Muted" }

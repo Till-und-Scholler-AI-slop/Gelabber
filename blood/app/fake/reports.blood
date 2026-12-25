@@ -33,8 +33,7 @@ pub fn Fake.add_notice(mut f: Fake, kind: model.Report.Kind, name: str, by_opera
 }
 
 fn Fake.may_look(f: Fake, server: model.Id<model.Server>, me: model.Id<model.User>) -> bool {
-    let m: Option<rights.Member> = try { f.seat(f.place(server)?, me)? }
-    m is .Some(s) && (s.held.has(.ModerateMembers) || s.held.has(.ManageMessages))
+    f.holds(server, me, .ModerateMembers) || f.holds(server, me, .ManageMessages)
 }
 
 fn Fake.report(mut f: Fake, me: model.Id<model.User>, c: model.Report.Command) -> model.Reply fails { model.Refusal } {
