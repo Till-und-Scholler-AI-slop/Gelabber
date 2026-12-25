@@ -13,6 +13,7 @@ pub struct Seen {
     /// What it was told about the light of the screen, in turn.
     pub lights: Vec<bool> = []
     pub raised: u64 = 0
+    pub point: u32 = 0
     pub moved: Option<Place> = .None
     pub secrets: Vec<(str, str)> = []
     pub keys: Vec<app.base.Hotkey> = []
@@ -81,6 +82,7 @@ pub layer Outside.Pretend: Outside, Stage {
     fn badge(text: str) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.badge = text.clone() }) }
     fn flash() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.flashes += 1 }) }
     fn raise() { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.raised += 1 }) }
+    fn point(kind: u32) { std.sync.Shared.with_mutex<Pretended, ()>(all, |mut p: Pretended| { p.seen.point = kind }) }
     fn is_full() -> Option<bool> { std.sync.Shared.with_mutex<Pretended, Option<bool>>(all, |mut p: Pretended| { p.full }) }
     fn keep_light(on: bool, reason: str) -> bool {
         std.sync.Shared.with_mutex<Pretended, bool>(all, |mut p: Pretended| {

@@ -139,6 +139,7 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     if s.gauge { out.push("container-type:inline-size;") }
     // The factor makes one point too few hide everything.
     if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((100cqw - ${px(s.roomy - 1)})*999);") }
+    if s.cut && s.w is .Auto { out.push("flex-shrink:1;") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
     // A box that is only as high as what it holds lies in something that scrolls too, and hands the wheel on.
     if s.scroll { out.push(if s.max_h > 0 { "overflow-y:auto;" } else { "overflow-y:auto;overscroll-behavior:contain;" }) }

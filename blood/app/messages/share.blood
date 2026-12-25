@@ -111,7 +111,7 @@ pub fn draw_share(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let go = b.on(.Press, Msg.ShareTo(r.id))
         b.enter(view.Node { kind: .Button, look: "share-place", key: r.id.n.to_u64(), label: place_name(c, r), on: [go] })
         kit.icon(mut b, app.base.room_icon(r), 20)
-        b.words(.Para, "share-name", place_name(c, r))
+        b.words(.Para, "share-name", beside_icon(c, r))
         b.leave()
     }
     b.leave()

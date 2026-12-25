@@ -67,6 +67,8 @@ pub struct Client {
     shown: bool = false
     /// It is on the screen, or on its way out of it, and not in the tray.
     out: bool = false
+    /// The shape that the pointer has.
+    point: ui.PointerCursor = .Default
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
@@ -565,5 +567,12 @@ pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.Window
         }
     }
     for id in c.desk.fade(host.desk.PAINTED_BYTES) { win.release_image(id) }
+    let point = c.desk.pointer()
+    if point != c.point {
+        c.point = point
+        // The toolkit cannot do it on X11, and does not say so when it is asked for the arrow.
+        let _ = win.set_cursor(point)
+        host.system.Outside.point(point.raw())
+    }
     fresh
 }
