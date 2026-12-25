@@ -11,7 +11,9 @@ div, nav, main, aside, section, article, form, ul, li, dialog[open], dialog:popo
 button, input, textarea, a, svg, img { flex: none }
 img { display: block }
 img[src^="/api/stills/"] { object-fit: cover; background: var(--lr-field) }
-p, h2, time { flex: 0 1 auto; text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
+p, h2 { flex: 0 1 auto }
+time { flex: none }
+p, h2, time { text-align: start; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere }
 ul { list-style: none }
 :where([role=tab]) { display: flex; flex-direction: column }
 button, input, textarea { font: inherit; color: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; text-align: start }

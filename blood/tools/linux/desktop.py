@@ -1,5 +1,6 @@
 """A Linux desktop that a script can play: a panel with a tray, the portals, a file manager, and a person at the X server.
 Runs inside `dbus-run-session` with an X server and a window manager (see desk.sh)."""
+import ctypes
 import os
 import subprocess
 import threading
@@ -163,6 +164,26 @@ def front():
 
 def click(w, x, y, button=1):
     run("xdotool", "mousemove", "--window", w, str(x), str(y), "click", str(button))
+
+
+class CursorImage(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short), ("w", ctypes.c_ushort), ("h", ctypes.c_ushort), ("xhot", ctypes.c_ushort), ("yhot", ctypes.c_ushort), ("serial", ctypes.c_ulong), ("pixels", ctypes.POINTER(ctypes.c_ulong))]
+
+
+def pointer(w, x, y):
+    """The picture of the pointer over this place of a window. Two movements, as a hand makes them."""
+    run("xdotool", "mousemove", "--window", w, str(x), str(y))
+    run("xdotool", "mousemove", "--window", w, str(x + 1), str(y))
+    time.sleep(0.2)
+    xlib, fixes = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXfixes.so.3")
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    fixes.XFixesGetCursorImage.restype = ctypes.POINTER(CursorImage)
+    d = ctypes.c_void_p(xlib.XOpenDisplay(None))
+    fixes.XFixesQueryExtension(d, ctypes.byref(ctypes.c_int()), ctypes.byref(ctypes.c_int()))
+    c = fixes.XFixesGetCursorImage(d).contents
+    got = (c.w, c.h, *(c.pixels[i] & 0xFFFFFFFF for i in range(c.w * c.h)))
+    xlib.XCloseDisplay(d)
+    return got
 
 
 def keys(*names):

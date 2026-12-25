@@ -29,6 +29,28 @@ test "APP-032 what destroys something asks first, names what is lost, begins on 
     assert dialogs(p.app.screen.root).is_empty()
 }
 
+test "a dialog that asks for something begins in its first field" {
+    let wrong: Vec<str> = []
+    let seen: u64 = 0
+    let asks = [("security", "Passwort ändern"), ("security", "Ändern")].to_vec()
+    for name in scenes() { asks.push((name.clone(), "")) }
+    for (name, button) in asks {
+        let (p, steps) = scene(name, begin_wide())
+        for s in steps { p.step(s) }
+        if !button.is_empty() { p.press(button) }
+        for d in dialogs(p.app.screen.root) {
+            let fields: Vec<str> = []
+            for id in d.stops() { if d.at(id) is .Some(n) && n.kind is .Field | .Area && !n.name().ends_with("(optional)") { fields.push(n.name()) } }
+            let first = first_focus(d)
+            if !fields.contains(first) { continue }
+            seen += 1
+            if fields[0] != first { wrong.push("$name: $first instead of ${fields[0]}") }
+        }
+    }
+    assert seen > 10
+    assert std.text.join(wrong, "|") == ""
+}
+
 test "a page that broke says so in its place, and every other page is there" {
     let s = sample()
     let plans = s.plans
