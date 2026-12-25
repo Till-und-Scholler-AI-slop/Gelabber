@@ -1,6 +1,6 @@
 namespace srv.whiteboard
 
-priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } { srv.live.Stage.open([tables()])? }
+priv fn open() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random } fails { sql.Error, store.Mismatch } { srv.live.Stage.open([tables()])? }
 
 priv fn ask(mut s: srv.live.Stage, who: srv.live.Actor, c: model.Drawing.Command) -> model.Reply needs { sql.Db, std.sys.Clock } fails { model.Refusal } {
     s.world.asked_on(who.user.n.to_u64())
@@ -36,8 +36,6 @@ priv const FILLER: i64 = 1_000_000
 
 priv fn stroke() -> model.Drawing.Shape { .Stroke { colour: .Red, size: .Medium, points: [0, 0, 10, 10] } }
 priv fn note(text: str) -> model.Drawing.Shape { .Note { colour: .Amber, x: 40, y: -20, text: text.clone() } }
-priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
-
 test "VOX-224 members share one board that stays, and nobody else knows of it" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?
@@ -74,7 +72,7 @@ test "VOX-233 only connections that have the board open hear of it, and pointers
         assert s.heard(rafi)?.is_empty()
         // Who chose to be invisible has no pointer.
         s.world.put_manners(till.user, srv.live.Manners { mode: .Invisible, ..s.world.manners_of(till.user) })?
-        later(1_000)
+        srv.live.later(1_000)
         let _ = ask(mut s, till, .Point { server, at })?
         assert !s.heard(rafi)?.any({ e => e is .Drawing(_) })
         s.world.put_manners(till.user, srv.live.Manners { mode: .Automatic, ..s.world.manners_of(till.user) })?
@@ -119,7 +117,7 @@ test "VOX-227 VOX-228 VOX-229 a member changes, moves and erases only their own,
         let _ = ask(mut s, till, .Erase { server, ids: [mine] })?
         assert (try ask(mut s, rafi, .Back { server, ids: [mine] })) is .Err(.Missing)
         let _ = ask(mut s, rafi, .Erase { server, ids: [line] })?
-        later(model.ERASED_KEPT_MS + 1)
+        srv.live.later(model.ERASED_KEPT_MS + 1)
         tick()?
         assert (try ask(mut s, rafi, .Back { server, ids: [line] })) is .Err(.Missing)
         assert board(mut s, rafi)?.map({ d => d.id }) == [theirs]
@@ -223,7 +221,7 @@ test "VOX-237 a board, a stroke, a note and a minute hold only so much" {
         // Making room still works.
         let _ = ask(mut s, till, .Erase { server, ids: [model.Id<model.Drawing> { n: FILLER + 2 }] })?
         let id = draw_it(mut s, rafi, "c", stroke())?
-        later(srv.live.MINUTE_MS)
+        srv.live.later(srv.live.MINUTE_MS)
         for i in 0..300 {
             let _ = ask(mut s, rafi, .Erase { server, ids: [id] })?
             let _ = ask(mut s, rafi, .Back { server, ids: [id] })?

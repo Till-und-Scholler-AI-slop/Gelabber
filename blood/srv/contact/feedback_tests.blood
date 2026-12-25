@@ -93,12 +93,12 @@ test "OPS-050 OPS-052 a person sees the answers, is told once by mail, and opens
         let s = stage()?
         let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
         send(mut s, rafi, "1", "first")?
-        std.sys.Clock.Test.advance(std.time.nanos(5_000_000))
+        srv.live.later(5)
         send(mut s, rafi, "2", "second")?
         let id = listed(mut s, false)?[1].id
         let _ = mails()?
         let _ = s.heard(rafi)?
-        std.sys.Clock.Test.advance(std.time.nanos(5_000_000))
+        srv.live.later(5)
         let _ = works(mut s, .Answer { id, text: "Good idea" })?
         let _ = works(mut s, .Answer { id, text: "Done." })?
         // One mail until they have read it, in their language, and the answer is not in it.
@@ -169,7 +169,7 @@ test "OPS-053 a visitor's feedback counts once the link in the mail was opened w
         assert mails()?.len() == 1
         let _ = form(mut s, "203.0.113.1", "lang=de&kind=idea&email=a%40example.org&text=b")?
         let late = token_in(mails()?[0])
-        std.sys.Clock.Test.advance(std.time.nanos(86_400_000_000_000))
+        srv.live.later(86_400_000)
         assert open(mut s, late)? == "/de/feedback/abgelaufen"
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         assert sql"SELECT COUNT(*) FROM feedback".scalar<i64>()? == 1
@@ -256,8 +256,8 @@ test "OPS-050 one's own feedback comes in pages of 20, takes 30 replies an hour,
         let s = stage()?
         let rafi = s.rafi.clone()
         for i in 0..21 {
-            if i % 5 == 0 { std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000)) }
-            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            if i % 5 == 0 { srv.live.later(3_600_000) }
+            srv.live.later(1)
             send(mut s, rafi, "$i", "No. $i")?
         }
         let .Contact(.Feedback(first)) = does(mut s, rafi, .Mine {})? else { assert false }
@@ -267,11 +267,11 @@ test "OPS-050 one's own feedback comes in pages of 20, takes 30 replies an hour,
         for i in 0..200 {
             if i % 30 == 0 {
                 if i > 0 { assert refuses(mut s, rafi, .Answer { id, text: "too fast" }) }
-                std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+                srv.live.later(3_600_000)
             }
             let _ = does(mut s, rafi, .Answer { id, text: "more" })?
         }
-        std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+        srv.live.later(3_600_000)
         assert refuses(mut s, rafi, .Answer { id, text: "full" }) && refuses_work(mut s, .Answer { id, text: "full" })
     }
 }
@@ -281,11 +281,11 @@ test "OPS-055 operators list feedback by state and kind, 50 to a page, and read 
         let s = stage()?
         let rafi = s.rafi.clone()
         for i in 0..51 {
-            if i % 5 == 0 { std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000)) }
-            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            if i % 5 == 0 { srv.live.later(3_600_000) }
+            srv.live.later(1)
             send(mut s, rafi, "$i", "No. $i")?
         }
-        std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+        srv.live.later(3_600_000)
         let shot = picture(mut s, rafi.user, model.File { mime: "image/png", size: 9, width: 8, height: 8, ..BLANK })?
         let log = numbers(mut s, rafi.user, 9)?
         let _ = does(mut s, rafi, .Send { key: "p", kind: .Problem, text: "It stutters", about: model.Feedback.About { program: "desktop", system: "macos", page: "/servers/1/rooms/2" }, picture: .Some(shot), details: .Some(log) })?

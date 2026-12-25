@@ -1,6 +1,5 @@
 namespace srv.servers
 
-
 priv fn plans_of(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Plan> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
     let server = s.server
     let .Yes(.Plan(.List(all))) = ask(mut s, who, .Plan(.List { server }))? else { fail .Broken }
@@ -112,11 +111,11 @@ test "SRV-205 whoever is going hears once that an event begins, and past ones di
         let heard = s.heard(till)?
         assert heard.len() == 1 && heard[0] is .Plan(.Told { news, at_ms, .. }) && news == .Begins && at_ms == now + HOUR
         assert s.heard(rafi)?.is_empty()
-        std.sys.Clock.Test.advance(std.time.nanos((3 * HOUR * 1_000_000).to_u64()))
+        srv.live.later(3 * HOUR)
         assert plans_of(mut s, till)?.is_empty()
         tick_plans()?
         assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 1
-        std.sys.Clock.Test.advance(std.time.nanos((31 * 24 * HOUR * 1_000_000).to_u64()))
+        srv.live.later(31 * 24 * HOUR)
         tick_plans()?
         assert sql"SELECT count(*) FROM plans".scalar<i64>()? == 0 && sql"SELECT count(*) FROM going".scalar<i64>()? == 0
     }

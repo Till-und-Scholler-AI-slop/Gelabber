@@ -51,7 +51,7 @@ priv fn put_up(s: srv.live.Stage, who: srv.live.Actor, part: model.Profile.Part,
 /// Has it cut as well. The answer is the file that came out.
 priv fn hung(mut s: srv.live.Stage, who: srv.live.Actor, part: model.Profile.Part, n: i64) -> model.Id<model.File> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
     let cmd = put_up(s, who, part, n)?
-    let .Later(.Cut { id, .. }) = ask(mut s, who, cmd.clone())? else { fail .Broken }
+    let .Later(.Cut { id, .. }) = ask(mut s, who, cmd)? else { fail .Broken }
     let kept = jobs.Kept { look: upload.Look { mime: "image/jpeg", width: 256, height: 256 }, size: 7 }
     assert ask(mut s, who, cmd, .Some(.Cut { id, kept }))? == .Yes(.Done)
     model.Id<model.File> { n: id }

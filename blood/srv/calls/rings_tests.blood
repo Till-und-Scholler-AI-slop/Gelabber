@@ -11,8 +11,6 @@ priv fn talk(mut s: srv.live.Stage, people: Vec<srv.live.Actor>) -> model.Id<mod
     room
 }
 
-priv fn pass_ms(ms: i64) needs { std.sys.Clock, std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
-
 /// What somebody's devices heard about calls, without who sits where.
 priv fn rung(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<model.Call.Event> fails { std.json.Bad } {
     let out: Vec<model.Call.Event> = []
@@ -64,10 +62,10 @@ test "VOX-209 a call in a conversation rings everybody else once for thirty seco
         assert start(s.world, rafi).rings == [ring] && start(s.world, till).rings.is_empty()
         let _ = sit(mut s, eva, room)?
         assert rung(mut s, eva)? == [.RingOver(room)] && rung(mut s, rafi)?.is_empty()
-        pass_ms(29_000)
+        srv.live.later(29_000)
         second(mut s)?
         assert rung(mut s, rafi)?.is_empty()
-        pass_ms(1_000)
+        srv.live.later(1_000)
         second(mut s)?
         assert rung(mut s, rafi)? == [.RingOver(room)] && start(s.world, rafi).rings.is_empty()
         // The next call within two minutes rings none of them.
@@ -78,7 +76,7 @@ test "VOX-209 a call in a conversation rings everybody else once for thirty seco
         assert rung(mut s, rafi)?.is_empty() && again.id != mine.id
         assert rung(mut s, till)? .contains(.Calling(model.Call.Calling { room, people: [model.Call.Callee { user: rafi.user, now: .TooSoon }, model.Call.Callee { user: eva.user, now: .TooSoon }] }))
         leave(mut s, till, again)?
-        pass_ms(120_000)
+        srv.live.later(120_000)
         let _ = sit(mut s, till, room)?
         assert rung(mut s, rafi)?.len() == 1
     }
@@ -106,7 +104,7 @@ test "VOX-210 a call is taken or declined once, for all devices of a person" {
         for x in s.world.sittings_of(rafi.user) { let _ = ask(mut s, rafi, .Leave { seat: x.seat.id })? }
         second(mut s)?
         assert (try ask(mut s, rafi, .Join { room, leaving: .None, alone: false, when: .Rung })) == .Err(.Missing)
-        pass_ms(120_000)
+        srv.live.later(120_000)
         second(mut s)?
         let _ = sit(mut s, till, room)?
         let _ = rung(mut s, rafi)?
@@ -126,7 +124,7 @@ test "VOX-211 the caller sees who is rung, who said no and who does not answer, 
         assert start(s.world, till).calling == [how(room, (rafi.user, eva.user), .Rings, .Rings)]
         let _ = ask(mut s, rafi, .Decline { room })?
         assert rung(mut s, till)? == [.Calling(how(room, (rafi.user, eva.user), .Declined, .Rings))]
-        pass_ms(30_000)
+        srv.live.later(30_000)
         second(mut s)?
         assert rung(mut s, till)? == [.Calling(how(room, (rafi.user, eva.user), .Declined, .Silent))]
         // Somebody who comes after all is in the call and not in this list.
@@ -143,7 +141,7 @@ test "VOX-212 VOX-213 a call leaves one line, with its length or as missed, whic
         let a = sit(mut s, till, room)?
         let b = sit(mut s, rafi, room)?
         for _ in 0..65 {
-            pass_ms(1_000)
+            srv.live.later(1_000)
             second(mut s)?
         }
         // The caller goes, and the call goes on with the other one.
@@ -151,15 +149,15 @@ test "VOX-212 VOX-213 a call leaves one line, with its length or as missed, whic
         assert lines(mut s, till)?.is_empty() && start(s.world, till).calls.len() == 1
         // Whoever loses the connection has half a minute, which is not part of the length.
         news(mut s, .Left { seat: b, why: .Lost })?
-        pass_ms(29_000)
+        srv.live.later(29_000)
         second(mut s)?
         assert lines(mut s, till)?.is_empty()
-        pass_ms(2_000)
+        srv.live.later(2_000)
         second(mut s)?
         assert lines(mut s, till)? == [.Some(65_000)]
         assert unread(s, till)? == 0 && unread(s, rafi)? == 0 && unread(s, eva)? == 1
         // Nobody comes: it was missed. Whoever said no has not missed it.
-        pass_ms(120_000)
+        srv.live.later(120_000)
         let c = sit(mut s, till, room)?
         let _ = ask(mut s, rafi, .Decline { room })?
         leave(mut s, till, c)?
@@ -252,7 +250,7 @@ test "VOX-212 a call goes on after a restart of the server, rings nobody again a
         let _ = sit(mut s, rafi, room)?
         let began = srv.live.now_ms()
         for _ in 0..30 {
-            pass_ms(1_000)
+            srv.live.later(1_000)
             second(mut s)?
         }
         restart(mut s, [till.clone(), rafi.clone()])?
@@ -265,7 +263,7 @@ test "VOX-212 a call goes on after a restart of the server, rings nobody again a
         let _ = s.heard(rafi)?
         let _ = sit(mut s, till, room)?
         restart(mut s, [till.clone(), rafi.clone()])?
-        pass_ms(31_000)
+        srv.live.later(31_000)
         second(mut s)?
         assert start(s.world, till).calls.is_empty() && !s.world.has_call(room)
     }
@@ -283,7 +281,7 @@ test "VOX-202 VOX-203 whoever sits in a voice channel rings members who may come
         let at = srv.live.now_ms()
         let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
         assert rung(mut s, rafi)? == [.Rings(model.Call.Ring { room: voice, by: till.user, at_ms: at })]
-        pass_ms(20_000)
+        srv.live.later(20_000)
         assert ask(mut s, till, .Reach { room: voice })? == .Yes(.Call(.Reach([model.Call.Reach { user: rafi.user, wait_ms: 100_000 }])))
         assert (try ask(mut s, till, .Ring { room: voice, user: rafi.user })) == .Err(.TooOften { wait_ms: 100_000 })
         // Oneself, a stranger and somebody whom the caller blocks are refused.
@@ -304,7 +302,7 @@ test "VOX-204 VOX-205 a ring into a voice channel can be answered for an hour, o
         assert (try ask(mut s, rafi, answer)) == .Err(.Missing)
         let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
         let _ = rung(mut s, rafi)?
-        pass_ms(3_599_000)
+        srv.live.later(3_599_000)
         second(mut s)?
         assert start(s.world, rafi).rings.len() == 1
         let _ = ask(mut s, rafi, answer)?
@@ -313,9 +311,9 @@ test "VOX-204 VOX-205 a ring into a voice channel can be answered for an hour, o
         let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
         let _ = ask(mut s, rafi, .Decline { room: voice })?
         assert rung(mut s, rafi)?.len() == 2 && start(s.world, rafi).rings.is_empty()
-        pass_ms(120_000)
+        srv.live.later(120_000)
         let _ = ask(mut s, till, .Ring { room: voice, user: rafi.user })?
-        pass_ms(3_600_000)
+        srv.live.later(3_600_000)
         second(mut s)?
         assert start(s.world, rafi).rings.is_empty() && (try ask(mut s, rafi, answer)) == .Err(.Missing)
     }
@@ -338,7 +336,7 @@ test "VOX-206 a ring from somebody who is blocked, or one too many, gets the usu
         let _ = sit(mut s, eva, voice)?
         let came: Vec<u64> = []
         for _ in 0..3 {
-            pass_ms(120_000)
+            srv.live.later(120_000)
             for who in [till.clone(), eva.clone()] {
                 let _ = rung(mut s, rafi)?
                 assert ask(mut s, who, .Ring { room: voice, user: rafi.user })? == .Yes(.Done)

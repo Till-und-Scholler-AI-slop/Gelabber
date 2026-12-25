@@ -3,15 +3,13 @@ namespace srv.bots
 
 /// Till owns the server, Rafi may manage it, Eva is a member. It is 2027, because ids count from 2026.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), tables()])?
     let (rafi, eva, server) = (s.rafi.clone(), s.eva.clone(), s.server)
     let _ = s.role("Managers", [.ManageServer], [rafi])?
     s.world.act<()>(.None) { mut w => w.put_member(server, eva.user, srv.live.now_ms())? }?
     s
 }
-
-priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
 
 /// Runs a command as the server does: all of it or nothing, and bots hear what was told.
 priv fn give(mut s: srv.live.Stage, who: srv.live.Actor, cmd: model.Command, done: Option<jobs.Done> = .None) -> srv.live.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
@@ -75,7 +73,7 @@ priv fn send(mut s: srv.live.Stage, b: Robot, method: srv.live.Method, path: str
 
 /// A message of a person in the text room.
 priv fn said(mut s: srv.live.Stage, who: srv.live.Actor, text: str) -> model.Id<model.Message> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { model.Refusal } {
-    later(1000)
+    srv.live.later(1000)
     let room = s.text
     let key: model.Id<model.Message> = s.world.new_id()
     let .Yes(.Message(.Sent { message, .. })) = give(mut s, who, .Message(.Send { key: "k${key.n}", room, text: text.clone() }))? else { fail .Broken }
@@ -98,12 +96,6 @@ priv fn hooked(mut s: srv.live.Stage, name: str) -> Hooked needs { sql.Db, std.s
 
 /// A service posts this body from an address.
 priv fn drop_in(mut s: srv.live.Stage, path: str, body: str, from: str = "203.0.113.7") -> Got needs { sql.Db, std.sys.Clock } { call(mut s, srv.live.Request { method: .Post, path: path.clone(), body: body.clone(), from: from.clone() }) }
-
-/// The log of the server, the newest first.
-priv fn log(s: srv.live.Stage) -> Vec<model.Audit> needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
-    let .Yes(.Audit(.Page { entries, .. })) = srv.live.read_log(s.world, s.till, .Read { server: s.server, by: .None, kind: .None, before: .None })? else { fail .Broken }
-    entries
-}
 
 /// Whether some row of the package's table holds this text.
 priv fn is_stored(text: str) -> bool needs { sql.Db } fails { sql.Error } {

@@ -190,7 +190,7 @@ test "OPS-079 a mail that nobody takes is tried again later, and in the end give
         for _ in 0..3 { a.work_off() }
         assert a.world.meters.sum("gelabber_mail_failed_total") == 1 && a.world.mail_broke_ms is .Some(_)
         for _ in 0..100 {
-            std.sys.Clock.Test.advance(std.time.nanos(3_600_000_000_000))
+            srv.live.later(3_600_000)
             for _ in 0..3 { a.work_off() }
         }
         assert a.world.meters.of("gelabber_mail_failed_total{given_up=\"no\"}") == 6 && a.world.meters.of("gelabber_mail_failed_total{given_up=\"yes\"}") == 1 && sql"SELECT count(*) FROM mails".scalar<i64>()? == 0
@@ -267,13 +267,13 @@ test "OPS-078 the numbers count what the GIF service and other pages were asked,
         let .Some(text) = room else { assert false }
         for n in 0..2 {
             a.hear(7, asked(10 + n, .Gif(.Search { text: "cat", page: 1 })))
-            std.sys.Clock.Test.advance(std.time.nanos(300_000_000))
+            srv.live.later(300)
             a.work_off()
         }
         for n in 0..2 {
             a.hear(7, asked(20 + n, .Message(.Send { room: text, key: "m$n", text: "https://page.example/" })))
             a.work_off()
-            std.sys.Clock.Test.advance(std.time.nanos(700_000_000))
+            srv.live.later(700)
             a.work_off()
         }
         let seen = a.world.meters.text([]).lines()
@@ -371,7 +371,7 @@ test "the windows of a person know what is in front in the others, until those a
 
 test "MSG-213 the script that shows notices marks a conversation as read with the cookie alone, and may do nothing else" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let (private, public) = push.new_vapid()
         let a = App.open(srv.live.Settings { push: .Some(srv.live.Pusher { private, public: public.clone(), contact: "mailto:admin@example.org", hosts: ["push.example.org"] }) })?
         let (anna, ben) = (register(mut a, "anna"), register(mut a, "ben"))
@@ -393,7 +393,7 @@ test "MSG-213 the script that shows notices marks a conversation as read with th
         assert post(mut a, "/api/push", anna, follow).0 == 200
         a.connect(2, him.clone())
         a.hear(2, hello(.None))
-        std.sys.Clock.Test.advance(std.time.nanos(1_000_000_000))
+        srv.live.later(1_000)
         a.hear(2, asked(1, .Message(.Send { room, text: "Hallo", key: "k1" })))
         let .Some(id) = sql"SELECT id FROM messages".scalar_opt<i64>()? else { assert false }
         a.work_off()

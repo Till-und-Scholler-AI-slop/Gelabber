@@ -28,9 +28,9 @@ test "a link that is asked for again after it ended is a new one, though the fir
         let s = open()?
         let (till, server) = (s.till.clone(), s.server)
         let want = model.Command.Invite(.Make { key: "a", server, terms: model.Invite.Terms { hours: .Some(1) } })
-        let .Yes(.Invite(.Made { invite: first, .. })) = ask(mut s, till, want.clone())? else { assert false }
+        let .Yes(.Invite(.Made { invite: first, .. })) = ask(mut s, till, want)? else { assert false }
         wait(2 * HOUR)
-        let .Yes(.Invite(.Made { invite: second, fresh: true })) = ask(mut s, till, want.clone())? else { assert false }
+        let .Yes(.Invite(.Made { invite: second, fresh: true })) = ask(mut s, till, want)? else { assert false }
         assert second.code != first.code
         assert ask(mut s, till, want)? is .Yes(.Invite(.Made { invite: third, .. })) && third == second
     }

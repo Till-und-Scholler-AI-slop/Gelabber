@@ -126,7 +126,7 @@ test "MSG-050 OPS-125 @everyone calls with the right to it, three times in ten m
         assert fourth is .Yes(.Message(.Sent { message, notice })) && message.calls is .None && notice == .Some(.CrowdTooOften)
         let _ = ask(mut s, till, .Edit { id: m.id, text: "@everyone look here" })?
         assert look(mut s, rafi)?[1].calls is .Some(c) && c.everyone
-        std.sys.Clock.Test.advance(std.time.nanos(601_000_000_000))
+        srv.live.later(601_000)
         assert post(mut s, till, "k6", "@everyone")?.calls is .Some(_)
     }
 }
@@ -170,7 +170,7 @@ test "OPS-221 an account sends so many messages in a minute, then hears how long
         let _ = ask(mut s, rafi, .Forward { key: "k2", id: m.id, room: voice })?
         assert (try ask(mut s, rafi, .Send { key: "k3", room, text: "three" })) is .Err(.TooOften { wait_ms }) && wait_ms > 0 && wait_ms <= 60_000
         let _ = post(mut s, till, "k1", "Till has his own count")?
-        std.sys.Clock.Test.advance(std.time.nanos(61_000_000_000))
+        srv.live.later(61_000)
         let _ = post(mut s, rafi, "k3", "three")?
     }
 }
@@ -236,7 +236,7 @@ test "MSG-099 MSG-103 a reaction counts once per person and emoji, and everybody
         let _ = s.heard(till)?
         for who in [rafi.clone(), till.clone(), rafi.clone()] {
             let _ = ask(mut s, who, .React { id: m.id, emoji: "👍" })?
-            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            srv.live.later(1)
         }
         own(mut s, [("cat", 77)])?
         let _ = s.heard(till)?
@@ -438,7 +438,7 @@ test "MSG-102 who reacted is listed in their order for each emoji, also after th
         let m = post(mut s, till, "k", "Hi")?
         for (who, emoji) in [(rafi.clone(), "👍"), (till.clone(), "👍"), (till.clone(), "🎉")] {
             let _ = ask(mut s, who, .React { id: m.id, emoji: emoji.clone() })?
-            std.sys.Clock.Test.advance(std.time.nanos(1_000_000))
+            srv.live.later(1)
         }
         s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
         for (emoji, names) in [("👍", ["rafi", "till"].to_vec()), ("🎉", ["till"].to_vec()), ("🐟", Vec.new<str>())] {
@@ -518,7 +518,7 @@ test "SRV-171 a message names at most as many people and roles as the server all
 
 test "who writes or reacts is active" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
-        std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+        srv.live.later(1_800_000_000_000)
         let s = stage()?
         let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
         let m = post(mut s, till, "k1", "Hello")?
@@ -526,7 +526,7 @@ test "who writes or reacts is active" {
         assert sql.scalar<i64>(active, [])? == 0
         let _ = ask(mut s, rafi, .React { id: m.id, emoji: "👍" })?
         assert sql.scalar<i64>(active, [])? == srv.live.now_ms()
-        std.sys.Clock.Test.advance(std.time.nanos(3_600_000 * 1_000_000))
+        srv.live.later(3_600_000)
         let _ = post(mut s, rafi, "k2", "Hi")?
         assert sql.scalar<i64>(active, [])? == srv.live.now_ms()
     }

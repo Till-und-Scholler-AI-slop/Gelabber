@@ -26,7 +26,7 @@ test "SRV-233 a manager makes a webhook for a text channel and gets its address 
         assert (try give(mut s, rafi, .Hook(.Add { key: "a", room: voice, name: "Build" }))) == .Err(.Denied(.WrongRoom))
         let .Yes(.Hook(.Address { hook, path })) = give(mut s, rafi, .Hook(.Add { key: "a", room: text, name: " Build " }))? else { assert false }
         let secret = path.replace("/api/webhooks/${hook.n}/", "")
-        assert secret.len() == 43 && !secret.contains("/") && !is_stored(secret)? && is_stored(stamp(secret))? && log(s)?[0].action == .WebhookAdded
+        assert secret.len() == 43 && !secret.contains("/") && !is_stored(secret)? && is_stored(stamp(secret))? && s.log()?[0].action == .WebhookAdded
         assert !srv.live.is_member(s.world, hook, server) && s.world.people.lookup(hook) is .Some(u) && u.name == "Build"
         for flag in [model.Flag.EmbedLinks, .SendMessages] {
             change_base(mut s, flag, false)?
@@ -61,7 +61,7 @@ test "SRV-235 a manager renames a webhook, and its picture is one like a bot's" 
         let h = hooked(mut s, "Build")?
         assert (try give(mut s, eva, .Hook(.Change { hook: h.user, name: "Mine", calls: false }))) is .Err(.Denied(_))
         assert give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Deploy", calls: false }))? == .Yes(.Done)
-        assert s.world.people.lookup(h.user) is .Some(u) && u.name == "Deploy" && log(s)?[0].action == .WebhookChanged && log(s)?[0].changes[0].new == .Text("Deploy")
+        assert s.world.people.lookup(h.user) is .Some(u) && u.name == "Deploy" && s.log()?[0].action == .WebhookChanged && s.log()?[0].changes[0].new == .Text("Deploy")
         store.add_file(model.File { id: model.Id<model.File> { n: 900 }, name: "b.png", mime: "image/png", size: 9, width: 800, height: 600 }, rafi.user, 0)?
         let put: model.Command = .Hook(.Picture { hook: h.user, file: model.Id<model.File> { n: 900 }, cut: .Some(model.Cut { x: 0, y: 0, w: 600 }) })
         let .Later(.Cut { id, .. }) = give(mut s, rafi, put)? else { assert false }
@@ -80,7 +80,7 @@ test "SRV-236 a webhook calls single people always, and everybody only when some
         assert drop_in(mut s, h.path, body).status == 201
         assert newest(mut s)?.calls is .Some(c) && !c.everyone && c.people == [eva.user]
         assert (try give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Build", calls: true }))) == .Err(.Denied(.Lacks(.MentionEveryone)))
-        assert give(mut s, till, .Hook(.Change { hook: h.user, name: "Build", calls: true }))? == .Yes(.Done) && log(s)?[0].changes[0].what == .HookCalls
+        assert give(mut s, till, .Hook(.Change { hook: h.user, name: "Build", calls: true }))? == .Yes(.Done) && s.log()?[0].changes[0].what == .HookCalls
         assert drop_in(mut s, h.path, body).status == 201 && newest(mut s)?.calls is .Some(c) && c.everyone
         // Whoever may not call everybody can still end it.
         assert give(mut s, rafi, .Hook(.Change { hook: h.user, name: "Build", calls: false }))? == .Yes(.Done)
@@ -94,7 +94,7 @@ test "SRV-237 a new address ends the old one at once, and one that calls everybo
         change_base(mut s, .MentionEveryone, false)?
         let h = hooked(mut s, "Build")?
         let .Yes(.Hook(.Address { path, .. })) = give(mut s, rafi, .Hook(.Renew { hook: h.user }))? else { assert false }
-        assert path != h.path && log(s)?[0].action == .WebhookToken
+        assert path != h.path && s.log()?[0].action == .WebhookToken
         let old = drop_in(mut s, h.path, "{\"content\":\"a\"}")
         assert old.status == 404 && old.has("\"error\":\"not_found\"") && drop_in(mut s, path, "{\"content\":\"a\"}").status == 201
         let _ = give(mut s, till, .Hook(.Change { hook: h.user, name: "Build", calls: true }))?
@@ -109,7 +109,7 @@ test "SRV-238 a webhook ends when a manager deletes it or its channel goes, and 
         let h = hooked(mut s, "Build")?
         let other = hooked(mut s, "Deploy")?
         assert drop_in(mut s, h.path, "{\"content\":\"Built\"}").status == 201
-        assert give(mut s, rafi, .Hook(.Delete { hook: h.user }))? == .Yes(.Done) && log(s)?[0].action == .WebhookDeleted
+        assert give(mut s, rafi, .Hook(.Delete { hook: h.user }))? == .Yes(.Done) && s.log()?[0].action == .WebhookDeleted
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         assert drop_in(mut s, h.path, "{\"content\":\"a\"}").status == 404 && newest(mut s)?.text == "Built" && s.world.people.lookup(h.user) is .Some(u) && u.name == "Build"
         let room = s.text
@@ -172,7 +172,7 @@ test "SRV-241 OPS-119 posts are limited for each webhook and for each sender" {
         // Wrong addresses count too, so nobody tries them out.
         for _ in 0..CALLS_A_MINUTE { assert drop_in(mut s, "/api/webhooks/7/wrong", body, "198.51.100.4").status == 404 }
         assert drop_in(mut s, "/api/webhooks/7/wrong", body, "198.51.100.4").status == 429 && drop_in(mut s, b.path, body, "198.51.100.4").status == 429 && drop_in(mut s, b.path, body, "198.51.100.5").status == 201
-        later(60_000)
+        srv.live.later(60_000)
         assert drop_in(mut s, a.path, body, "198.51.100.4").status == 201
     }
 }

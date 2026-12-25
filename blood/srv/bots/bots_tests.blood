@@ -10,7 +10,7 @@ test "SRV-213 a manager makes a bot, sees its token once, and the server keeps n
         assert token.len() == 43 && !is_stored(token)? && is_stored(stamp(token))?
         assert s.world.people.lookup(bot) is .Some(u) && u.bot && u.name == "Wetter"
         assert s.world.member(server, bot) is .Some(m) && m.roles.is_empty()
-        assert log(s)?[0].action == .BotAdded && log(s)?[0].by == rafi.user && log(s)?[0].name == "Wetter"
+        assert s.log()?[0].action == .BotAdded && s.log()?[0].by == rafi.user && s.log()?[0].name == "Wetter"
         // The answer got lost and the client asks again: one bot, and the token of the second answer works.
         let .Yes(.Bot(.Token { bot: same, token: second })) = give(mut s, rafi, .Bot(.Add { key: "a", server, name: "Wetter" }))? else { assert false }
         assert same == bot && who(s.world, token)? == .None && who(s.world, second)? is .Some(a) && a.user == bot
@@ -27,7 +27,7 @@ test "SRV-214 a manager sees who made a bot and when, and when a program last us
         let made = srv.live.now_ms()
         let listed: Vec<Option<i64>> = []
         for wait in [0i64, 60_000, USED_STEP_MS] {
-            later(wait)
+            srv.live.later(wait)
             if wait > 0 { assert get(mut s, b, "/api/servers").status == 200 }
             let .Yes(.Bot(.All { bots, people })) = give(mut s, rafi, .Bot(.List { server }))? else { assert false }
             assert bots.len() == 1 && bots[0].user == b.user && bots[0].by == .Some(till.user) && bots[0].made_ms == made
@@ -47,7 +47,7 @@ test "SRV-215 a manager who stands above a bot renames it and gives it a picture
         let _ = s.heard(eva)?
         assert give(mut s, rafi, .Bot(.Rename { bot: b.user, name: " Klima " }))? == .Yes(.Done)
         assert s.heard(eva)?.any({ e => e is .Account(.Changed(u)) && u.id == b.user && u.name == "Klima" })
-        let entry = log(s)?[0].clone()
+        let entry = s.log()?[0].clone()
         assert entry.action == .BotChanged && entry.changes[0].old == .Text("Wetter") && entry.changes[0].new == .Text("Klima")
         assert (try give(mut s, rafi, .Bot(.Rename { bot: b.user, name: "x".repeat(65) }))) == .Err(.Bad { field: .Name, why: .Long })
         // An upload of the manager becomes the bot's own file.
@@ -102,7 +102,7 @@ test "SRV-217 a new token ends the old one and its connections at once, and only
         assert s.world.take_out().contains(.Close { conn: 70, code: 4401, reason: "signed_out" })
         let old = get(mut s, b, "/api/servers")
         assert old.status == 401 && old.has("\"error\":\"unauthenticated\"")
-        assert get(mut s, Robot { user: b.user, token }, "/api/servers").status == 200 && log(s)?[0].action == .BotToken
+        assert get(mut s, Robot { user: b.user, token }, "/api/servers").status == 200 && s.log()?[0].action == .BotToken
         // Rafi may not pin, and does not see a channel that the bot sees.
         let bot = srv.live.Actor { user: b.user, sign_in: model.Id<model.Account.SignIn> { n: 0 } }
         let pins = s.role("Pins", [.PinMessages], [bot])?
@@ -128,7 +128,7 @@ test "SRV-218 a deleted bot is out at once, and what it wrote stays under its na
         assert (try give(mut s, eva, .Bot(.Delete { bot: b.user }))) is .Err(.Denied(_))
         assert give(mut s, rafi, .Bot(.Delete { bot: b.user }))? == .Yes(.Done)
         assert s.world.take_out().contains(.Close { conn: 70, code: 4401, reason: "deleted" })
-        assert get(mut s, b, "/api/servers").status == 401 && !srv.live.is_member(s.world, b.user, server) && log(s)?[0].action == .BotDeleted
+        assert get(mut s, b, "/api/servers").status == 401 && !srv.live.is_member(s.world, b.user, server) && s.log()?[0].action == .BotDeleted
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         let .Yes(.Message(.Page { messages, people, .. })) = give(mut s, till, .Message(.Read { room, part: .Newest }))? else { assert false }
         assert messages[0].text == "Sun" && people.any({ p => p.id == messages[0].author && p.name == "Wetter" && p.bot })
@@ -155,7 +155,7 @@ test "SRV-220 only a token opens the API to a program, and only the routes for b
         // It works on when its maker has left.
         let .Yes(.Bot(.Token { token, .. })) = give(mut s, rafi, .Bot(.Add { key: "r", server, name: "Rest" }))? else { assert false }
         s.world.act<()>(.None) { mut w => w.drop_member(server, rafi.user)? }?
-        later(400 * 86_400_000)
+        srv.live.later(400 * 86_400_000)
         assert get(mut s, Robot { user: b.user, token }, "/api/servers").status == 200
     }
 }
@@ -181,7 +181,7 @@ test "SRV-222 a bot reads the history in pages from old to new" {
         let s = stage()?
         let (rafi, room) = (s.rafi.clone(), s.text)
         let _ = said(mut s, rafi, "before it came")?
-        later(1000)
+        srv.live.later(1000)
         let b = robot(mut s, "Wetter")?
         let ids: Vec<i64> = []
         for i in 0..5 { ids.push(said(mut s, rafi, "m$i")?.n) }
@@ -321,11 +321,11 @@ test "SRV-231 each bot has limits of its own with the numbers of a person" {
         let no = send(mut s, b, .Post, path, "{\"content\":\"m3\"}")
         assert no.status == 429 && no.has("\"error\":\"rate_limited\"") && no.wait_ms > 0 && send(mut s, other, .Post, path, "{\"content\":\"mine\"}").status == 201
         s.world.set(.ChangesPerMinute, "2")?
-        later(60_000)
+        srv.live.later(60_000)
         // What fails counts too, and reading never does.
         for _ in 0..2 { assert send(mut s, b, .Delete, "/api/messages/77").status == 204 }
         assert send(mut s, b, .Delete, "/api/messages/77").status == 429 && get(mut s, b, path).status == 200
-        later(60_000)
+        srv.live.later(60_000)
         assert send(mut s, b, .Post, path, "{\"content\":\"again\"}").status == 201
     }
 }

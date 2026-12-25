@@ -4,7 +4,7 @@ namespace srv.app
 /// Till's server with a bot of his.
 priv fn with_bot() -> (srv.live.Stage, model.Id<model.User>) needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch, model.Refusal } {
     // Ids count from 2026.
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables(), srv.servers.invite_tables(), srv.servers.join_tables(), srv.reports.tables(), srv.bots.tables(), srv.people.tables(), srv.notify.tables()])?
     let (till, server) = (s.till.clone(), s.server)
     let .Bot(.Token { bot, .. }) = ask(mut s, till, .Bot(.Add { key: "b", server, name: "Build" }))? else { fail .Broken }

@@ -7,7 +7,7 @@ priv const AUTH: str = "BTBZMqHH6r4Tts7J_aSIgg"
 
 /// Till, Rafi and Eva are signed in, and the server sends pushes.
 priv fn stage() -> srv.live.Stage needs { sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Clock.TestControl, std.sys.Random } fails { sql.Error, store.Mismatch } {
-    std.sys.Clock.Test.advance(std.time.nanos(1_800_000_000_000_000_000))
+    srv.live.later(1_800_000_000_000)
     let s = srv.live.Stage.open([srv.accounts.tables(), srv.post.tables(), srv.notify.tables(), tables()])?
     let .Some(v) = push.Vapid.read(KEY, "mailto:admin@example.org") else { assert false }
     s.world.settings.push = .Some(srv.live.Pusher { private: KEY.clone(), public: v.public.clone(), contact: "mailto:admin@example.org", hosts: ["push.example.org", "push.apple.com"] })

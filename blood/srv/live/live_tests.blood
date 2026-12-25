@@ -103,7 +103,7 @@ test "a command that fails leaves nothing in the database, in memory or with oth
 test "a new start reads the same community, and its ids go on growing when the clock stepped back" {
     provide { std.sys.Clock.Test, Dice, sql.sqlite.Memory, store.Single } {
         let s = Stage.open([])?
-        std.sys.Clock.Test.advance(std.time.nanos((model.EPOCH_MS + 7_200_000).to_u64() * 1_000_000))
+        later(model.EPOCH_MS + 7_200_000)
         for kind in [model.RoomKind.Forum, .Post, .Category, .Direct, .Group] {
             let id: model.Id<model.Room> = s.world.new_id()
             s.world.put_room(model.Room { id, kind, name: "x", server: .Some(s.server), place: id.n })?
@@ -169,7 +169,7 @@ test "nobody comes back to a session that is not theirs, that is gone, or that m
         assert !s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: 0 })
         assert s.world.come_back(78, s.rafi, model.Seen { session: session.clone(), seq: kept + 1 })
         s.world.leave(78)
-        std.sys.Clock.Test.advance(std.time.nanos((SESSION_WAITS_MS + 1).to_u64() * 1_000_000))
+        later(SESSION_WAITS_MS + 1)
         s.world.forget_sessions()
         assert !s.world.come_back(79, s.rafi, model.Seen { session: session.clone(), seq: kept + 1 })
     }

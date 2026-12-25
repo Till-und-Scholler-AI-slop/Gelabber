@@ -44,7 +44,7 @@ test "VOX-216 MSG-216 a call in a conversation is pushed for thirty seconds, tak
         // Each choice against it, and the one that is none.
         let here = model.Notify.Place.Room(room)
         let rounds: Vec<(model.Notify.Choice, bool)> = [
-            (model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOREVER_MS) }, false)
+            (model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOR_EVER) }, false)
             (model.Notify.Choice { place: here.clone(), level: .Some(.Nothing) }, false)
             (model.Notify.Choice { place: here.clone() }, true)
         ]
@@ -74,7 +74,7 @@ test "VOX-205 a ring into a voice channel is pushed for two minutes, leads to it
         assert says(got[0])? is .Show { tag, title, body, path, .. } && tag == "ring.${voice.n}" && title == "till wants you in a call" && body == "In the voice channel Living room" && path == "/s/${s.server.n}/c/${voice.n}?answer=1"
         fetches(mut s, false)?
         assert hears(mut s)? == [.Read { tag: "ring.${voice.n}", upto: 0 }]
-        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOREVER_MS) }))?
+        chooses(mut s, rafi, .Choose(model.Notify.Choice { place: here.clone(), muted_ms: .Some(model.FOR_EVER) }))?
         fetches(mut s, true)?
         assert hears(mut s)?.is_empty()
         // Without any notices of ordinary messages a person is rung all the same.

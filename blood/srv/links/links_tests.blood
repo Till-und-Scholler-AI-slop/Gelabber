@@ -17,7 +17,6 @@ priv fn ask(mut s: srv.live.Stage, found: Option<jobs.Found>, dead: str = "") ->
 }
 
 priv fn page(title: str) -> Option<jobs.Found> { .Some(jobs.Found { kind: .Page, page: cards.Page { title: title.clone() } }) }
-priv fn later(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.advance(std.time.nanos((ms * 1_000_000).to_u64())) }
 priv fn titles(cards: Vec<model.Card>) -> str {
     let out: Vec<str> = []
     for c in cards { out.push(if c.hidden { "(${c.title})" } else { c.title.clone() }) }
@@ -68,15 +67,15 @@ test "MSG-112 a page is asked again after a day, or an hour if it gave nothing, 
         let s = srv.live.Stage.open([tables()])?
         let _ = follow_it(mut s, message(s, 5, "https://a.example"))?
         assert ask(mut s, .None)?.len() == 1
-        later(HOUR - 60_000)
+        srv.live.later(HOUR - 60_000)
         let _ = follow_it(mut s, message(s, 6, "https://a.example"))?
         assert ask(mut s, page("one"))?.is_empty()
-        later(60_000)
+        srv.live.later(60_000)
         let _ = follow_it(mut s, message(s, 7, "https://a.example"))?
         assert ask(mut s, page("one"))?.len() == 1 && shown(s, message(s, 7, ""))? == "one"
-        later(23 * HOUR)
+        srv.live.later(23 * HOUR)
         assert titles(follow_it(mut s, message(s, 8, "https://a.example"))?) == "one"
-        later(HOUR)
+        srv.live.later(HOUR)
         let _ = follow_it(mut s, message(s, 9, "https://a.example"))?
         assert ask(mut s, .None)?.len() == 1
         assert shown(s, message(s, 9, ""))? == "one"
@@ -112,7 +111,7 @@ test "MSG-111 OPS-236 OPS-237 a person makes the server ask ten pages a minute, 
         assert ask(mut s, .None, "dead.example")? == ["https://dead.example/1"]
         let _ = follow_it(mut s, message(s, 2, "https://dead.example/2"))?
         assert ask(mut s, page("P"))?.is_empty()
-        later(600_000)
+        srv.live.later(600_000)
         let _ = follow_it(mut s, message(s, 3, "https://dead.example/2"))?
         assert ask(mut s, page("P"))?.len() == 1
         for i in 0..20 { let _ = follow_it(mut s, message(s, 10 + i.to_i64(), "https://site$i.example"))? }
@@ -141,13 +140,13 @@ test "MSG-112 a card goes a week after its last message, with its pictures" {
         // The one who posted it pays for it.
         assert store.used_today(s.rafi.user, srv.live.now_ms())? == 100
         for _ in 0..10 {
-            later(24 * HOUR)
+            srv.live.later(24 * HOUR)
             s.world.act<()>(.None) { mut w => tick(mut w)? }?
         }
         assert store.find_file(picture)? is .Some(_)
         drop(m.room, m.id)?
         for i in 0..9 {
-            later(24 * HOUR)
+            srv.live.later(24 * HOUR)
             s.world.act<()>(.None) { mut w => tick(mut w)? }?
             if i == 5 { assert store.find_file(picture)? is .Some(_) }
         }
