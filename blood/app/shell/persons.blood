@@ -9,9 +9,11 @@ fn draw_persons(s: State, mut b: view.Build<Msg>) {
         let card = app.base.person_card(id)
         if b.wants(menu) { b.layer(menu, view.Node { kind: .Menu, look: "menu", label: c.person(id) }) { mut b => person_menu(c, id, mut b) } }
         if b.wants(card) {
-            b.layer(card, view.Node { kind: .Popover, look: "popover", label: c.person(id) }) { mut b =>
-                b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_card(s.people, c, id, mut b) }
-                b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_place(c, id, "place-of", mut b) }
+            b.layer(card, view.Node { kind: .Popover, look: "popover-card", label: c.person(id) }) { mut b =>
+                app.people.sheet(s.people, c, id, "card-sheet", mut b) { mut b =>
+                    b.part({ move x => Msg.People(move x) }) { mut b => app.people.draw_card(s.people, c, id, mut b) }
+                    b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_place(c, id, "place-of", mut b) }
+                }
             }
         }
     }

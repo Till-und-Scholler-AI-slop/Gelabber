@@ -29,7 +29,7 @@ priv fn in_voice(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<m
             if !kinds_of(t.kinds).contains(.Voice) { continue }
             let l = model.Language.read(t.language)
             let title = if !s.prefs.hide { "$name · $server_name" } else if live { lang.notify.is_live(l, name) } else { lang.notify.began_a_call(l, name) }
-            let body = if s.prefs.hide { "" } else if live { lang.notify.live_in(l, room.name) } else { lang.notify.call_began(l, room.name) }
+            let body = if s.prefs.hide { "" } else if live { lang.notify.live_in(l, room_name(room, l)) } else { lang.notify.call_began(l, room_name(room, l)) }
             put(mut w, t, .Show { tag: tag.clone(), title, body, path: path_of(room) }, About { class, number: id.n, keep_s: VOICE_KEEP_S })
             w.pushes.rang.retain { r => r.tag != tag || r.device != t.id }
             w.pushes.rang.push(srv.live.Rang { room: id, live: if live { .Some(by) } else { .None }, tag: tag.clone(), user, device: t.id })
@@ -53,7 +53,7 @@ priv fn rings(mut w: srv.live.World, id: model.Id<model.Room>, by: model.Id<mode
         if !kinds_of(t.kinds).contains(.Voice) { continue }
         let l = model.Language.read(t.language)
         let title = if rule.direct { lang.notify.calls_you(l, name) } else { lang.notify.wants_you(l, name) }
-        let body = if s.prefs.hide { "" } else if rule.direct { room.name.clone() } else { lang.notify.rung_into(l, room.name) }
+        let body = if s.prefs.hide { "" } else if rule.direct { room.name.clone() } else { lang.notify.rung_into(l, room_name(room, l)) }
         put(mut w, t, .Show { tag: tag.clone(), title, body, language: l, path: "${path_of(room)}?answer=1", picture: if s.prefs.hide { "" } else { picture_of(w, by) } }, About { class: .Direct, number: id.n, keep_s })
         w.pushes.rang.retain { r => r.tag != tag || r.device != t.id }
         w.pushes.rang.push(srv.live.Rang { room: id, live: .None, rings: true, tag: tag.clone(), user: to, device: t.id })

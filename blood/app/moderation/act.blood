@@ -3,15 +3,7 @@
 namespace app.moderation
 
 /// What the person looking may do to somebody on a server. An outsider can only be banned.
-pub fn may(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) -> bool {
-    if c.viewed_as.is_some() { return false }
-    let .Some(me) = c.mine(server) else { return false }
-    let done: Result<(), model.Refusal> = match c.seat(server, user) {
-        .Some(other) => try me.check_person(other, action, c.now_ms)
-        .None => try me.check_outsider(action, c.now_ms)
-    }
-    user != c.me && done.is_ok()
-}
+pub fn may(c: app.base.Core, server: model.Id<model.Server>, user: model.Id<model.User>, action: rights.PersonAction) -> bool { c.may_moderate(server, user, action) }
 
 /// Whether the person looking may give or take this role, or change nothing about this member.
 pub fn may_give(c: app.base.Core, server: model.Id<model.Server>, m: model.Member, role: model.Id<model.Role>) -> bool {
@@ -112,8 +104,8 @@ pub fn spans(l: model.Language, of: [i64]) -> Vec<kit.Choice> {
 fn who(c: app.base.Core, users: Vec<model.Id<model.User>>, mut b: view.Build<Msg>) {
     b.el(.Row, "mod-who") { mut b =>
         if users.len() == 1 {
-            kit.avatar(mut b, c.person(users[0]), users[0].n, 32)
-            b.words(.Para, "mod-name", c.person(users[0]))
+            kit.face(mut b, c.face(users[0], 32))
+            c.sign(users[0], "mod-name", mut b)
         } else {
             let names: Vec<str> = []
             for u in users { names.push(c.person(u)) }

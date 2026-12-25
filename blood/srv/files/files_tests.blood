@@ -227,6 +227,9 @@ test "OPS-222 nobody uploads more often in an hour than the operator allows" {
             let got = planned(mut s, .Some(rafi.clone()), upload(1))
             assert if i < 3 { got is .Ok(_) } else { got is .Err(.TooOften { .. }) }
         }
+        // The answer says how long it takes until one of the three no longer counts.
+        std.sys.Clock.Test.advance(std.time.nanos(600_000_000_000))
+        assert (planned(mut s, .Some(rafi.clone()), upload(1))) is .Err(.TooOften { wait_ms }) && wait_ms > 2_990_000 && wait_ms <= 3_000_000
         assert (planned(mut s, .Some(till), upload(1))) is .Ok(_)
         std.sys.Clock.Test.advance(std.time.nanos(3_601_000_000_000))
         assert (planned(mut s, .Some(rafi), upload(1))) is .Ok(_)
@@ -374,7 +377,7 @@ priv fn newest_for(mut s: srv.live.Stage, who: srv.live.Actor) -> Vec<str> needs
     [x.of.file.name.clone() for x in files]
 }
 
-test "SRV-033 the newest files of a server come from every channel the member may read, pictures or not, and from no other" {
+test "SRV-033 MSG-084 the newest files of a server come from every channel the member may read, pictures or not, and from no other" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
         let s = srv.live.Stage.open([srv.links.tables()])?
         let (till, rafi, eva, text, voice, server) = (s.till.clone(), s.rafi.clone(), s.eva.clone(), s.text, s.voice, s.server)

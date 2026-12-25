@@ -80,10 +80,12 @@ fn plan(src: str, files: bool, w: Ways) -> Plan {
     if files { return .Say(src.clone()) }
     if src.starts_with("s/") && !src.contains("\n") {
         let parts = src.split("/")
-        if parts.len() == 3 && !parts[1].is_empty() { return .Replace { old: parts[1].clone(), new: parts[2].clone() } }
+        // The slash at the end is a habit of whoever knows this from a terminal.
+        if (parts.len() == 3 || parts.len() == 4 && parts[3].is_empty()) && !parts[1].is_empty() { return .Replace { old: parts[1].clone(), new: parts[2].clone() } }
     }
     if src.starts_with("+") {
         let rest = src[1..src.len()].trim_end().clone()
+        if model.Emoji.id_in(rest) is .Some(_) { return .React(rest) }
         let found = mark.emoji_in(rest)
         if found.len() == 1 && found[0].from == 0 && found[0].to == rest.len() { return .React(rest) }
     }
@@ -106,7 +108,9 @@ fn run(mut s: State, what: Plan, mut c: app.base.Core) -> bool {
             clear_draft(mut s, mut c)
         }
         .WriteTo(name) => {
-            c.news.push(.WriteTo { name: name.clone() })
+            // Whoever took a suggestion has a mention there, and the search knows only names.
+            let plain = c.plain(name, .None)
+            c.news.push(.WriteTo { name: if plain.starts_with("@") { plain[1..plain.len()].clone() } else { plain } })
             clear_draft(mut s, mut c)
         }
     }

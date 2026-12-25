@@ -100,6 +100,8 @@ pub struct Begin {
     path: str = "/"
     /// The client before this one broke at `path`, and this one takes its place.
     crashed: bool = false
+    /// The host still has the call of that client. It goes on until `CallOrder.Resume` or another order for it.
+    in_call: bool = false
     /// The address of the server, such as `https://chat.example.org`.
     home: str = ""
     /// `mac`, `windows`, `linux`, `android`, or `other` for one that our own window does not run on.

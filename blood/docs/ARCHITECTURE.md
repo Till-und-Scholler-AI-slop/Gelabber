@@ -212,6 +212,22 @@ record the system's sound, and on 2026-12-23 the unanswered permission prompt st
 Mac. A test checks the constraints we pass. Automatic tests use the fake host and never open a real
 device.
 
+**A client that breaks in a call.** In a browser the engine, its worker, camera and Live belong to the page and not to the
+client, so a trap in the client ends none of them. The page notes what the engine tells (`standing` in `call.js`), also
+while no client listens. The next client is told `Begin.in_call`, finds its seat in what the one before it kept
+(`KeptCall`), and asks for the notes with `CallOrder.Resume`. The server and the others in the call notice nothing. If the
+server has given the seat away meanwhile, the client joins anew; if nobody returns to the call, it is hung up. The desktop
+program is one process: a trap ends it with its call, and the next start joins the call again.
+
+**Films and music on the desktop.** The browser plays them itself. On the desktop the system's own readers do: AVFoundation,
+GStreamer, Media Foundation, behind the service `media.host.Films` (`gab_film_*.c`). They bring H.264, HEVC, AAC and MP3 along,
+so we ship no decoder for them. Which formats play therefore depends on the system, and a file that it refuses says so in its
+place. The client loads the whole file first and gives the reader a local one, so it needs no network of its own. `host.player.Reel` plays it: what the loudspeaker has
+played is the clock, and pictures follow it. Another speed keeps the pitch (`host/player/pace.blood`).
+
+**Loaded pictures on the desktop have a budget.** 192 MB on the graphics card and 128 MB of loaded files; the ones that nobody saw for the longest time go first and are loaded again
+when they come into sight.
+
 **Call keys.** What somebody assigned works everywhere during a call: `app.calls` hands the keys to `host.system.Outside`, which
 answers for each whether the desktop holds it. Linux has the GlobalShortcuts portal, Windows a hook for keyboard and mouse, macOS
 hot keys and a monitor for the side buttons. What the desktop does not hold, the window watches by its place on the keyboard.

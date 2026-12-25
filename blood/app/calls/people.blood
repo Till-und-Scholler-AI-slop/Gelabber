@@ -48,7 +48,7 @@ fn enter_person(c: app.base.Core, p: app.base.Present, place: u64, look: str, mu
 /// moves when somebody speaks.
 fn face(c: app.base.Core, p: app.base.Present, size: u32, on: kit.On, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Row, look: "call-face", w: size + 8, h: size + 8, flags: view.QUIET })
-    kit.face(mut b, kit.Face { name: c.person(p.user), id: p.user.n, size, on, speaking: p.speaks })
+    kit.face(mut b, kit.Face { on, speaking: p.speaks, ..c.face(p.user, size) })
     b.leave()
 }
 
@@ -58,11 +58,11 @@ fn tiles(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, free
         b.enter(view.Node { kind: .Item, look: if p.speaks { "call-box-loud" } else { "call-box" }, key: key_of(p), label: described(c, p) })
         enter_person(c, p, ON_STAGE, "call-tile-${kit.tint(p.user.n)}", mut b)
         let name = c.person(p.user)
-        kit.avatar(mut b, name, p.user.n, 80)
+        kit.face(mut b, c.face(p.user, 80))
         b.el(.Row, "call-label") { mut b =>
             marks(c, p, 16, mut b)
             if p.state.camera { kit.icon(mut b, if c.hides(p.user) { "camera-off" } else { "camera" }, 16) }
-            b.words(.Para, "call-label-name", name)
+            kit.name(mut b, .Para, "call-label-name", name, kit.Hand { colour: 0, ..c.hand(p.user) })
             if p.state.live { kit.live(mut b) }
         }
         b.leave()
@@ -88,9 +88,8 @@ fn rows(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b
     for p in people {
         b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p) })
         enter_person(c, p, ON_STAGE, if p.speaks { "call-person-loud" } else { "call-person" }, mut b)
-        let name = c.person(p.user)
         face(c, p, 40, .Bg, mut b)
-        b.words(.Para, "call-name", name)
+        c.sign(p.user, "call-name", mut b)
         marks(c, p, 20, mut b)
         b.leave()
         pane(c, room, p, ON_STAGE, mut b)
@@ -180,7 +179,7 @@ fn crowd(c: app.base.Core, people: Vec<app.base.Present>, fold: u64, open: bool,
     let on = b.flips(.Press, fold)
     b.enter(view.Node { kind: .Button, look: "sitters-crowd", label, flags: if open { view.EXPANDED } else { 0 }, on: [on] })
     if open { b.words(.Para, "sitter-name", lang.calls.people(c.language, people.len())) } else {
-        for p in first.slice(0, CROWD) { kit.avatar(mut b, c.person(p.user), p.user.n, 18) }
+        for p in first.slice(0, CROWD) { kit.face(mut b, c.face(p.user, 18)) }
         b.words(.Para, "sitters-rest", "+${people.len() - CROWD}")
     }
     if open { kit.icon(mut b, "up", 16) }
@@ -194,8 +193,9 @@ fn sitters(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mu
         draw_still(c, room, p, "sitter-still", mut b)
         enter_person(c, p, IN_LIST, if p.speaks { "sitter-loud" } else { "sitter" }, mut b)
         let name = c.person(p.user)
-        kit.avatar(mut b, name, p.user.n, 20)
-        b.words(.Para, "sitter-name", name)
+        kit.face(mut b, c.face(p.user, 20))
+        // The colour of the row says that somebody speaks.
+        kit.name(mut b, .Para, "sitter-name", name, if p.speaks { kit.Hand { colour: 0, ..c.hand(p.user) } } else { c.hand(p.user) })
         if p.state.live { b.words(.Para, "sitter-live", "Live") }
         marks(c, p, 16, mut b)
         b.leave()
@@ -211,8 +211,8 @@ fn pane(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, mut
     let name = c.person(p.user)
     b.layer(pane_of(p, place), view.Node { kind: .Popover, look: "popover", label: name.clone() }) { mut b =>
         b.el(.Row, "call-who") { mut b =>
-            kit.avatar(mut b, name, p.user.n, 32)
-            b.words(.Heading, "call-name", name)
+            kit.face(mut b, kit.Face { on: .Raised, ..c.face(p.user, 32) })
+            kit.name(mut b, .Heading, "call-name", name, c.hand(p.user))
         }
         person(c, room, p, place, mut b)
     }

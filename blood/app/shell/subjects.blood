@@ -80,6 +80,8 @@ pub enum Msg {
     /// Try to connect now instead of waiting.
     Hurry
     Reload
+    /// Draws the page again that broke.
+    Mended
     OpenFinder
     ShutFinder
     FinderText { text: str }
@@ -181,6 +183,7 @@ pub fn update(mut s: State, move m: Msg) {
         .ShutToast(key) => s.core.shut_toast(key)
         .Hurry => s.core.link.hurry(s.core.now_ms, mut s.core.fx)
         .Reload => s.core.fx.push(.Reload)
+        .Mended => s.core.crashed = .None
         .OpenFinder => s.finder = .Some(Finder {})
         .ShutFinder => s.finder = .None
         .FinderText { text } => s.finder = .Some(Finder { typed: move text })

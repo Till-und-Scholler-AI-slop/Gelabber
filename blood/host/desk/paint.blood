@@ -54,6 +54,7 @@ fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.ra
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
+    if n.kind is .Art { return needs_box(n) }
     button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Canvas | .Feed | .Slider | .Progress | .Grip | .Cutter || n.more.any({ m => m is .Tint { .. } }) || s.scroll || s.shadow > 0
         || !(s.pin is .No) || n.kind.is_layer() || n.id == d.seen || d.hides(n) || !n.more.is_empty() && n.spot().is_some()
 }
@@ -165,6 +166,7 @@ fn Desk.marks(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
     let c = up.into(n, s, r)
     if n.kind is .Article { c.near = d.near(n, up) }
     let at = ui.Rect.new(c.x, c.y, r.w, r.h)
+    if n.kind is .Art { return d.outline(n, s, at, mut v) }
     let was = d.enter(s)
     d.skin(n, s, at, c, mut v)
     d.inside(n, s, c, mut v)
@@ -233,6 +235,7 @@ fn Desk.words(d: Desk, p: Rich, c: Ctx, x: f32, y: f32, block: bool, mut v: ui.V
 
 /// Opens the boxes below `n`.
 fn Desk.nodes(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
+    if n.kind is .Art { return }
     let s = d.flow.style(n)
     let c = up.into(n, s, d.flow.at[n.id.to_u64()])
     if n.kind is .Article { c.near = d.near(n, up) }
@@ -286,7 +289,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         if tag & T_EMOJI != 0 {
             let size = ui.Size { w: rw, h: rw }
             if p.picture(run) is .Some(href) {
-                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(id) { v.image("e", size, id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
+                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(x) { v.image("e", size, x.id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
             } else {
                 match d.emoji.lookup(emoji_key(p.run(run), emoji_px(run))) ?? .None {
                     .Some(id) => v.image("e", size, id)
@@ -358,6 +361,7 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }
     else if n.kind is .Slider | .Grip { d.slider(n, s, c, r, mut v) }
+    else if n.kind is .Art { d.deco(n, s, r, mut v) }
     else if n.kind is .Cutter { d.cutter(n, s, c, r, mut v) }
     else if n.kind is .Progress { d.progress(n, s, r, mut v) }
     else if n.kind is .Canvas { d.board(n, s, c, r, mut v) }

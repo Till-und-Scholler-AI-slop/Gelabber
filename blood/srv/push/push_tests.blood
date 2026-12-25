@@ -44,6 +44,22 @@ priv fn post(mut s: srv.live.Stage, who: srv.live.Actor, text: str, calls: Optio
     (id, out(mut s)?)
 }
 
+/// The same for an answer, which those who may read the original and the others are told apart.
+priv fn answers(mut s: srv.live.Stage, who: srv.live.Actor, text: str) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock, std.sys.Clock.TestControl } fails { sql.Error } {
+    pass(1)
+    let room = s.text
+    let id: model.Id<model.Message> = s.world.new_id()
+    let calls = for_rafi(s)
+    s.world.act<()>(.None) { mut w =>
+        let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${who.user}, $text, ${srv.live.now_ms()}, ${id.n})".exec()?
+        let m = model.Message { id, room, author: who.user, text: text.clone(), made_ms: srv.live.now_ms(), calls: calls.clone() }
+        let old = srv.live.Written { room, made_ms: 0 }
+        w.tell(.Readers { room, of: [old.clone()], not: .None }, .Message(.New { message: m.clone(), key: "" }))
+        w.tell(.Readers { room, of: [], not: .Some(old) }, .Message(.New { message: m, key: "" }))
+    }?
+    out(mut s)?
+}
+
 /// What goes out for all that was told.
 priv fn out(mut s: srv.live.Stage) -> Vec<srv.live.Pushed> needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     while !s.world.pushes.news.is_empty() { let _ = s.world.act<bool>(.None) { mut w => next(mut w)? }? }
@@ -277,6 +293,7 @@ test "MSG-211 OPS-077 in a crowd only a name pages, and an ordinary message thos
         s.world.act<()>(.None) { mut w => let _ = srv.notify.handle(mut w, rafi, .Choose(model.Notify.Choice { place: place.clone(), level: .Some(.All) }))? }?
         pass(30)
         assert post(mut s, till, "ordinary", .None)?.1.len() == 1
+        assert answers(mut s, till, "you too")?.len() == 1
         for _ in 0..srv.live.PUSHES_MOST { s.world.pushes.out = post(mut s, till, "you", for_rafi(s))?.1 }
         assert !s.world.has_push_room(.Called) && s.world.has_push_room(.Direct)
         assert !s.world.meters.text([]).contains("push_dropped")
@@ -435,9 +452,12 @@ test "MSG-186 a reply in a post pages whoever follows it, as a mention does, and
         s.text = post_room
         assert post(mut s, till, "one", .None)?.1.is_empty()
         assert post(mut s, till, "all", .Some(model.Message.Calls { everyone: true }))?.1.is_empty()
-        assert post(mut s, till, "you", for_rafi(s))?.1.len() == 1
+        let (_, named) = post(mut s, till, "you", for_rafi(s))?
+        assert named.len() == 1 && says(named[0])? is .Show { title, .. } && title == "till mentioned you · Zelt · #fragen · Home"
         s.world.act<()>(.None) { _ => let _ = srv.live.follow(rafi.user, post_room, true, true)? }?
-        assert post(mut s, till, "two", .None)?.1.len() == 1 && post(mut s, till, "three", .None)?.1.len() == 1
+        let (_, two) = post(mut s, till, "two", .None)?
+        assert two.len() == 1 && says(two[0])? is .Show { title, .. } && title == "till · Zelt · #fragen · Home"
+        assert post(mut s, till, "three", .None)?.1.len() == 1
         s.world.act<()>(.None) { _ => let _ = srv.live.follow(rafi.user, post_room, false, true)? }?
         assert post(mut s, till, "four", .None)?.1.is_empty()
     }
@@ -537,5 +557,37 @@ test "MSG-026 a push goes to whom an edit calls for the first time, to nobody el
         // Without a call that counts for the person it is no news to them either.
         s.world.push_named([rafi.user], model.Message { calls: .None, ..m.clone() })
         assert out(mut s)?.is_empty()
+    }
+}
+
+test "MSG-212 VOX-222 a channel that the server came with has its name in the language of the device" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, text) = (s.till.clone(), s.rafi.clone(), s.text)
+        if s.world.rooms.lookup(text) is .Some(r) {
+            r.starter = .Some(.General)
+            s.world.rooms.insert(text, move r)
+        }
+        follows(mut s, rafi, model.Notify.Device { language: .German, ..device("push.example.org/1") })?
+        let (_, got) = post(mut s, till, "In <#${text.n}>", for_rafi(s))?
+        assert says(got[0])? is .Show { title, body, .. } && title.ends_with("#allgemein · Home") && body == "In #allgemein"
+    }
+}
+
+test "MSG-212 a push from a group tells its name, and speaks of a mention only when the message names the person" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        follows(mut s, rafi, device("push.example.org/1"))?
+        s.text = s.world.act<model.Id<model.Room>>(.None) { mut w =>
+            let id: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id, kind: .Group, name: "Zelten" })?
+            for a in [till.clone(), rafi.clone()] { w.put_chair(srv.live.Chair { room: id, user: a.user, added_ms: srv.live.now_ms() })? }
+            id
+        }?
+        let (_, plain) = post(mut s, till, "Hey", .None)?
+        assert plain.len() == 1 && says(plain[0])? is .Show { title, .. } && title == "till · Zelten"
+        let (_, named) = post(mut s, till, "you", for_rafi(s))?
+        assert named.len() == 1 && says(named[0])? is .Show { title, .. } && title == "till mentioned you · Zelten"
     }
 }

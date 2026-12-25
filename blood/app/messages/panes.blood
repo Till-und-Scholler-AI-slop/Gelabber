@@ -39,8 +39,8 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
             b.el(.List, "reactors") { mut b =>
                 for u in people {
                     b.enter(view.Node { kind: .Item, look: "reactor", key: u.n.to_u64() })
-                    kit.avatar(mut b, c.person(u), u.n, 32)
-                    b.words(.Para, "file-name", c.person(u))
+                    kit.face(mut b, c.face(u, 32))
+                    c.sign(u, "file-name", mut b)
                     if u == c.me || judge {
                         kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })
                     }
@@ -123,6 +123,17 @@ fn leaving(c: app.base.Core, href: str, trusts: bool, mut b: view.Build<Msg>) {
 pub fn draw_actions(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(room) = c.room else { return }
     let new = match c.histories.get_view(room) { .Some(h) => h.new_pin, .None => false }
+    if c.shape is .Phone {
+        // The name of the channel needs the room.
+        b.el(.Row, "pins-button") { mut b =>
+            kit.menu_button(mut b, kit.Button { label: c.t(if new { lang.messages.PANES_NEW } else { lang.messages.PANES }), tone: .Bare, icon: "more", words: false }, view.mix(room.n.to_u64(), 0x9a7e) | 1) { mut b =>
+                kit.menu_item(mut b, "pin", c.t(if new { lang.messages.PINS_NEW } else { lang.messages.PINS }), false, Msg.Pins)
+                kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Files(.Pane))
+            }
+            if new { b.leaf(view.Node { kind: .Col, look: "pins-dot", flags: view.QUIET }) }
+        }
+        return
+    }
     b.el(.Row, "pins-button") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(if new { lang.messages.PINS_NEW } else { lang.messages.PINS }), tone: .Bare, icon: "pin", words: false, flags: if c.side == .Some(.Pins) { view.EXPANDED } else { 0 } }, Msg.Pins)
         if new { b.leaf(view.Node { kind: .Col, look: "pins-dot", flags: view.QUIET }) }
@@ -154,7 +165,7 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "pinned", key: m.id.n.to_u64() })
     b.el(.Row, "message-head") { mut b =>
-        b.words(.Para, "message-name", c.writer(m.author, m.hook))
+        if m.hook.is_some() { b.words(.Para, "message-name", c.writer(m.author, m.hook)) } else { c.sign(m.author, "message-name", mut b) }
         if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
         let at = c.moment(m.made_ms)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })

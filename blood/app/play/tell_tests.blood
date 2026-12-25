@@ -495,3 +495,60 @@ test "MSG-207 a reminder is told for 12 s, also over the conversation it is from
     let got = banners(p)
     assert got.len() == 1 && got[0].title == "Erinnerung an eine gespeicherte Nachricht" && got[0].text.is_empty() && got[0].path.ends_with("?m=${old.id.n}")
 }
+
+test "MSG-048 MSG-202 whoever is named in a post that they never opened hears of it, and nobody else" {
+    let s = sample()
+    let h = s.open_forums()
+    let (mira, rafi) = (s.mira, s.rafi)
+    let p = Play.start(move s.fake, begin_wide())
+    assert p.app.s.core.post(h.tent) is .None
+    says(mut p, h.tent, mira, "Wer hat noch eins?", .None)
+    assert cards(p) == 0
+    says(mut p, h.tent, mira, "Du, Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    p.settle()
+    assert cards(p) == 1 && p.says("Du, Rafi?") && p.says("Hat jemand ein Zelt übrig?")
+    // Reading something else leaves the card, because this post never counts as unread.
+    p.press("pläne")
+    assert cards(p) == 1
+}
+
+test "MSG-186 MSG-202 a reply in a post that the person follows is not told as a mention" {
+    let s = sample()
+    let h = s.open_forums()
+    let (mira, rafi) = (s.mira, s.rafi)
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, h.rules, mira, "Passt.", .None)
+    p.settle()
+    assert cards(p) == 1 && p.has("Mira Lang · Was wir mitnehmen und was nicht · #fragen · Sofa: Passt.")
+    p.wait(2000)
+    says(mut p, h.rules, mira, "Rafi?", .Some(model.Message.Calls { people: [rafi] }))
+    assert p.has("Mira Lang hat dich erwähnt · Was wir mitnehmen und was nicht · #fragen · Sofa: Rafi?")
+}
+
+test "MSG-178 MSG-202 the card of a message in a group tells which group it is" {
+    let s = sample()
+    let mira = s.mira
+    let group = s.fake.add_group("Garten", [s.mira, s.till])
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, group, mira, "Um acht?", .None)
+    assert p.has("Mira Lang · Garten: Um acht?")
+}
+
+/// The letters in the faces below something with this look, one after the other.
+fn letters_in(n: view.Node, look: str, inside: bool) -> str {
+    let here = inside || n.look == look
+    let all = if here && n.look.starts_with("avatar") && n.kids.len() == 1 { n.kids[0].text.clone() } else { "" }
+    for k in n.kids { all.push(letters_in(k, look, here)) }
+    all
+}
+
+test "MSG-202 the face on a card has the name under which the message was written" {
+    let s = sample()
+    let (rafi, plans) = (s.rafi, s.plans)
+    let hook = s.fake.add_hook(plans, rafi, "Baustelle")
+    let p = Play.start(move s.fake, begin_wide())
+    let _ = p.fake.write_as(hook, plans, "Kran 3", "Fertig um 14 Uhr.")
+    p.settle()
+    assert p.has("Kran 3 · #pläne · Sofa: Fertig um 14 Uhr.")
+    assert letters_in(p.app.screen.root, "card", false) == "K"
+}

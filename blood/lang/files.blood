@@ -11,7 +11,7 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
         }
         .TooManyPoints => lang.Text { de: "Das Bild ist zu groß. Höchstens 16.384 Pixel pro Seite und 67 Millionen insgesamt.", en: "The picture is too large. At most 16,384 pixels per side and 67 million in total." }.to(l)
         .NotWhatItSays => lang.Text { de: "Der Inhalt der Datei passt nicht zu ihrem Typ, oder sie ist beschädigt.", en: "The content of the file does not match its type, or it is damaged." }.to(l)
-        .UsedUp { .. } => lang.Text { de: "Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.", en: "Your upload limit for today is used up. It starts anew at midnight (UTC)." }.to(l)
+        .UsedUp { .. } => lang.Text { de: "Dafür reicht dein Tageslimit für Uploads nicht mehr. Es beginnt um Mitternacht (UTC) neu.", en: "Too little is left of your upload limit for today. It starts anew at midnight (UTC)." }.to(l)
         .VoiceTooShort => lang.Text { de: "Die Aufnahme ist zu kurz.", en: "The recording is too short." }.to(l)
         .VoiceTooLong => lang.Text { de: "Eine Sprachnachricht darf höchstens 10 Minuten lang sein.", en: "A voice message may be at most 10 minutes long." }.to(l)
         .GifAlone => lang.Text { de: "Ein GIF steht allein, ohne andere Dateien.", en: "A GIF stands alone, without other files." }.to(l)
@@ -20,13 +20,11 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
     }
 }
 
-fn wait(ms: u64) -> str { if ms <= 90_000 { "${(ms + 999) / 1000} s" } else { "${(ms + 59_999) / 60_000} min" } }
-
 pub fn gif_problem(l: model.Language, p: model.Gif.Problem) -> str {
     match p {
         .Paused { wait_ms } => match l {
-            .German => "Der GIF-Dienst nimmt gerade keine Anfragen an. Versuch es in ${wait(wait_ms)} wieder."
-            .English => "The GIF service takes no requests right now. Try again in ${wait(wait_ms)}."
+            .German => "Der GIF-Dienst nimmt gerade keine Anfragen an. Versuch es in ${lang.wait(wait_ms)} wieder."
+            .English => "The GIF service takes no requests right now. Try again in ${lang.wait(wait_ms)}."
         }
         .Down => lang.Text { de: "Der GIF-Dienst antwortet nicht. Versuch es später noch einmal.", en: "The GIF service does not answer. Try again later." }.to(l)
         .KeptTooMany => lang.Text { de: "Du hast schon ${model.GIFS_KEPT_MOST} Favoriten. Entferne zuerst einen.", en: "You already have ${model.GIFS_KEPT_MOST} favourites. Remove one first." }.to(l)
@@ -100,6 +98,7 @@ pub const GRIP_SE: lang.Text = lang.Text { de: "Ecke unten rechts", en: "Bottom 
 pub const GRIP_S: lang.Text = lang.Text { de: "Untere Kante", en: "Bottom edge" }
 pub const GRIP_SW: lang.Text = lang.Text { de: "Ecke unten links", en: "Bottom left corner" }
 pub const GRIP_W: lang.Text = lang.Text { de: "Linke Kante", en: "Left edge" }
+pub const ORIGINAL: lang.Text = lang.Text { de: "Original öffnen", en: "Open original" }
 pub const SAVE_AS: lang.Text = lang.Text { de: "Herunterladen", en: "Download" }
 pub const MORE: lang.Text = lang.Text { de: "Aktionen zum Bild", en: "Picture actions" }
 pub const COPY_PICTURE: lang.Text = lang.Text { de: "Bild kopieren", en: "Copy picture" }

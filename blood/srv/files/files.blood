@@ -27,8 +27,9 @@ pub fn plan(mut w: srv.live.World, who: Option<srv.live.Actor>, r: srv.live.Requ
 /// Whether this person may still take in so many bytes now.
 priv fn check_room(w: srv.live.World, me: srv.live.Actor, bytes: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let now = srv.live.now_ms()
-    let (often, day) = (w.number(.UploadsPerHour).to_u64(), w.upload_day_most())
-    if often > 0 && store.uploads_since(me.user, now - HOUR_MS)?.to_u64() >= often { fail .TooOften { wait_ms: 60_000 } }
+    let (often, day) = (w.number(.UploadsPerHour), w.upload_day_most())
+    // There is room again when the oldest of the last `often` uploads is an hour old.
+    if often > 0 && store.nth_upload(me.user, now - HOUR_MS, often)? is .Some(at) { fail .TooOften { wait_ms: (at + HOUR_MS - now).to_u64() } }
     if day > 0 && store.used_today(me.user, now)?.to_u64() + bytes > day { fail .File(.UsedUp { until_ms: store.day_end(now) }) }
 }
 
@@ -85,7 +86,7 @@ priv fn visible(w: srv.live.World, me: srv.live.Actor, id: model.Id<model.File>)
     let .Some(held) = store.find_file(id)? else { fail .Missing }
     let sees = held.public || held.banner && srv.live.sees_card(w, me.user, held.owner) || if held.room is .Some(room) {
         let a: Option<rights.Access> = try srv.live.access(w, me.user, room)
-        a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x))
+        a is .Some(x) && (held.message is .None || held.message is .Some(m) && m.n >= srv.live.first_seen(x) && !w.hides_from(room, m, me.user)?)
     } else { held.owner == me.user } || held.kept && srv.accounts.operators(w)?.contains(me.user)
     if !sees { fail .Missing }
     held
@@ -136,7 +137,17 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
         .Links { room, before } => {
             count_page(mut w, who)?
             let access = srv.live.need_room(w, who, room, .See)?
-            let links = srv.links.listed(room, before ?? std.i64.MAX, model.Id<model.Message> { n: srv.live.first_seen(access) }, model.SHARED_PAGE + 1)?
+            let links: Vec<model.File.Link> = []
+            let at = before ?? std.i64.MAX
+            let whole = true
+            while whole && links.len() <= model.SHARED_PAGE.to_u64() {
+                let rows = srv.links.listed(room, at, model.Id<model.Message> { n: srv.live.first_seen(access) }, model.SHARED_PAGE + 1)?
+                whole = rows.len() > model.SHARED_PAGE.to_u64()
+                for l in rows {
+                    at = l.at
+                    if !w.hides_from(room, l.message, who.user)? { links.push(l.clone()) }
+                }
+            }
             let more = links.len() > model.SHARED_PAGE.to_u64()
             links.truncate(model.SHARED_PAGE.to_u64())
             let authors: Vec<model.Id<model.User>> = []
@@ -221,14 +232,24 @@ priv fn own(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>) ->
 priv fn changed(mut w: srv.live.World, held: store.Held, file: model.File) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
     if file != held.file {
         store.change_file(file)?
-        if held.room is .Some(room) && held.message is .Some(message) { w.tell(srv.live.readers_of(room, message), .File(.Changed { room, message, file: file.clone() })) }
+        if held.room is .Some(room) && held.message is .Some(message) { w.tell(w.readers_of(room, message)?, .File(.Changed { room, message, file: file.clone() })) }
     }
     .Yes(.File(.File(file.clone())))
 }
 
 priv fn shared(w: srv.live.World, who: srv.live.Actor, room: model.Id<model.Room>, kind: model.File.Kind, before: i64) -> model.File.Reply needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let access = srv.live.need_room(w, who, room, .See)?
-    let rows = store.files_shown(room, kind, before, model.Id<model.Message> { n: srv.live.first_seen(access) }, model.SHARED_PAGE + 1)?
+    let rows: Vec<(store.Held, i64)> = []
+    let from = before
+    let whole = true
+    while whole && rows.len() <= model.SHARED_PAGE.to_u64() {
+        let found = store.files_shown(room, kind, from, model.Id<model.Message> { n: srv.live.first_seen(access) }, model.SHARED_PAGE + 1)?
+        whole = found.len() > model.SHARED_PAGE.to_u64()
+        for (held, at) in found {
+            from = at
+            if held.message is .Some(m) && !w.hides_from(room, m, who.user)? { rows.push((held.clone(), at)) }
+        }
+    }
     let more = rows.len() > model.SHARED_PAGE.to_u64()
     rows.truncate(model.SHARED_PAGE.to_u64())
     let files: Vec<model.File.Shared> = []

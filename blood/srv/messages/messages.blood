@@ -56,7 +56,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
             let m = srv.post.seen(w, who.user, id)?
             let _ = srv.live.need_room(w, who, m.room, .Delete { yours: m.author == who.user })?
             srv.links.remove(m)?
-            w.tell(srv.live.readers_of(m.room, id), .Message(.Cards { room: m.room, id, cards: [] }))
+            w.tell(w.readers_of(m.room, id)?, .Message(.Cards { room: m.room, id, cards: [] }))
         }
         .Like(t) => like(mut w, who.user, t)?
         .Typing { room } => {

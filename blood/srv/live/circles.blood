@@ -146,6 +146,26 @@ pub fn World.writes_alone(w: World, room: model.Id<model.Room>, author: model.Id
     w.blocks(other, author) || w.has_declined(room, other)
 }
 
+/// Whether `reader` must not learn of this message, because only its author sees it. The messages belong to
+/// `srv.post`; this only reads its table, and only for conversations of two, which alone hold such messages.
+pub fn World.hides_from(w: World, room: model.Id<model.Room>, message: model.Id<model.Message>, reader: model.Id<model.User>) -> bool needs { sql.Db } fails { sql.Error } {
+    w.author_alone(room, message)? is .Some(author) && author != reader
+}
+
+/// The author, if nobody else sees the message.
+priv fn World.author_alone(w: World, room: model.Id<model.Room>, message: model.Id<model.Message>) -> Option<model.Id<model.User>> needs { sql.Db } fails { sql.Error } {
+    let .Some(r) = w.rooms.get_view(room) else { return .None }
+    if !(r.kind is .Direct) { return .None }
+    let author = sql"SELECT author FROM messages WHERE id = $message AND alone = 1".scalar_opt<i64>()?
+    match author { .Some(n) => .Some(model.Id<model.User> { n }), .None => .None }
+}
+
+/// Everybody who may read this message.
+pub fn World.readers_of(w: World, room: model.Id<model.Room>, message: model.Id<model.Message>) -> Audience needs { sql.Db } fails { sql.Error } {
+    if w.author_alone(room, message)? is .Some(author) { return .User(author) }
+    .Readers { room, of: [Written { room, made_ms: message.made_ms() }], not: .None }
+}
+
 /// A conversation with all it holds goes away.
 pub fn World.drop_talk(mut w: World, room: model.Id<model.Room>) needs { sql.Db } fails { sql.Error } {
     let people = w.circle(room)

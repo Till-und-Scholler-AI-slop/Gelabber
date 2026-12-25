@@ -30,7 +30,7 @@ priv fn heard(mut a: App, to: u64) -> Vec<str> {
 priv fn hello(after: Option<model.Seen>) -> str { std.json.encode(model.FromClient.Hello { version: model.VERSION, after: after.clone() }) }
 priv fn asked(id: u64, command: model.Command) -> str { std.json.encode(model.FromClient.Ask { id, command: command.clone() }) }
 
-test "a client is greeted with its world, and commands are answered under their number" {
+test "APP-023 a client is greeted with its world and the version of the server, and commands are answered under their number" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")
@@ -39,7 +39,7 @@ test "a client is greeted with its world, and commands are answered under their 
         a.hear(7, hello(.None))
         let got = heard(mut a, 7)
         // The second text says that the client itself is online now.
-        assert got.len() == 2 && std.json.decode<model.FromServer>(got[0])? is .Welcome { seq, start, .. } && seq == 0 && start.accounts.me == who.user
+        assert got.len() == 2 && std.json.decode<model.FromServer>(got[0])? is .Welcome { seq, start, release, .. } && seq == 0 && start.accounts.me == who.user && release == model.RELEASE
         a.hear(7, asked(41, .Server(.Create { key: "k", name: "Home" })))
         let both = heard(mut a, 7)
         assert both.len() == 2
@@ -50,7 +50,7 @@ test "a client is greeted with its world, and commands are answered under their 
     }
 }
 
-test "a client that breaks the protocol loses its connection, an old one is told to update" {
+test "APP-024 a client that breaks the protocol loses its connection, an old one is told to update" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single, jobs.Jobs.Inline } {
         let a = open()?
         let token = register(mut a, "anna")

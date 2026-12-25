@@ -9,7 +9,7 @@ fn ordered(o: host.net.Order) -> str {
         .Note { path, text, .. } => "upload ${text.len()} bytes of text to ${bare(path)}"
         .Picture { href, .. } => "picture ${bare(href)}"
         .Sound { href, .. } => "sound ${bare(href)}"
-        .Download { href, goal, .. } => "download ${bare(href)} to ${if goal is .Open { "open" } else { "save" }} it"
+        .Download { href, goal, .. } => "download ${bare(href)} to ${match goal { .Open => "open", .Save => "save", .Play => "play" }} it"
         .Probe { address } => "look for a server at $address"
         .Newest { url, platform } => "search for a new version for $platform at $url"
         .Installer { offer, .. } => "load the installer of ${offer.version}"
@@ -50,6 +50,7 @@ fn arranged(o: host.call.Order) -> Option<str> {
     let does = match what {
         .Join { join, muted, deafened, .. } => "join over port ${join.udp}, muted $muted, deafened $deafened"
         .Renew { .. } => "go on in another seat"
+        .Resume => "say again how the call stands"
         .Leave => "leave"
         .Set { muted, deafened } => "muted $muted, deafened $deafened"
         .Tune { setup, reopen } => "${if reopen { "open the devices anew" } else { "settings" }}: ${std.text.show(setup.settings)}"

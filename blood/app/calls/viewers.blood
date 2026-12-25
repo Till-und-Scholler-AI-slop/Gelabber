@@ -50,8 +50,8 @@ fn viewer_rows(c: app.base.Core, people: Vec<model.Id<model.User>>, label: str, 
     b.enter(view.Node { kind: .List, look: "offers-list", key, label: label.clone() })
     for id in people {
         b.enter(view.Node { kind: .Item, look: "viewer", key: view.mix(id.n.to_u64(), key) | 1 })
-        kit.avatar(mut b, c.person(id), id.n, 24)
-        b.words(.Para, "call-name", c.person(id))
+        kit.face(mut b, c.face(id, 24))
+        c.sign(id, "call-name", mut b)
         b.leave()
     }
     b.leave()

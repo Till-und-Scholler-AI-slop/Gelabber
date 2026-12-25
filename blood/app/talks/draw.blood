@@ -133,7 +133,8 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
     face(c, t, 32, .Panel, mut b)
     b.el(.Col, "grow") { mut b =>
         b.el(.Row, "talk-top") { mut b =>
-            b.words(.Para, if badge.is_empty() { "talk-name" } else { "talk-name-new" }, title)
+            let look = if badge.is_empty() { "talk-name" } else { "talk-name-new" }
+            if c.partner(id) is .Some(user) { c.sign(user, look, mut b) } else { b.words(.Para, look, title) }
             if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
             if pen { kit.icon(mut b, "edit", 12) }
             if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", c.moment(m.made_ms).brief(c.language, c.moment(c.now_ms))) }
@@ -152,11 +153,10 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
 
 /// The other one's face, or the first letter of a group.
 fn face(c: app.base.Core, t: model.Talk, size: u32, on: kit.On, mut b: view.Build<Msg>) {
-    let title = c.title(t.room)
-    let presence: Option<kit.Presence> = match c.partner(t.room.id) { .Some(id) => .Some(app.people.dot(c, id)), .None => .None }
-    let id = match c.partner(t.room.id) { .Some(user) => user.n, .None => t.room.id.n }
-    let picture = match c.partner(t.room.id) { .Some(user) => c.picture(user), .None => "" }
-    kit.face(mut b, kit.Face { name: title, id, size, picture, presence, on })
+    match c.partner(t.room.id) {
+        .Some(id) => kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on, ..c.face(id, size) })
+        .None => kit.face(mut b, kit.Face { name: c.title(t.room), id: t.room.id.n, size, on })
+    }
 }
 
 /// The beginning of the last message, or the status of the other one.
@@ -210,11 +210,21 @@ pub fn draw_bar(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<
 /// The buttons of an open conversation: who is in it, and the menu of a group.
 pub fn draw_tools(c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(t) = c.open_talk() else { return }
-    if who(c) is .Some(side) {
+    let phone = c.shape is .Phone
+    // On a phone the name needs the room. It opens the profile, and a group has the others in its menu.
+    if !phone && who(c) is .Some(side) {
         let label = c.t(if side is .Members { lang.talks.MEMBERS } else { lang.people.PROFILE })
         kit.button(mut b, kit.Button { label, tone: .Bare, icon: if side is .Members { "people" } else { "person" }, words: false, flags: if c.side == .Some(side) { view.EXPANDED } else { 0 } }, Msg.Who)
     }
-    if t.room.kind is .Group { kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.MENU), tone: .Bare, icon: "more", words: false }, view.mix(t.room.id.n.to_u64(), 15) | 1) { mut b => menu(c, t, mut b) } }
+    if t.room.kind is .Group { kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.MENU), tone: .Bare, icon: "more", words: false }, view.mix(t.room.id.n.to_u64(), 15) | 1) { mut b =>
+        if phone {
+            kit.menu_item(mut b, "people", c.t(lang.talks.MEMBERS), false, Msg.Who)
+            kit.menu_item(mut b, "pin", c.t(if c.histories.get_view(t.room.id) is .Some(h) && h.new_pin { lang.messages.PINS_NEW } else { lang.messages.PINS }), false, Msg.Side(.Pins))
+            kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Side(.Files))
+            kit.menu_line(mut b)
+        }
+        menu(c, t, mut b)
+    } }
 }
 
 /// The pane that tells who is in the open conversation. None when the other account is gone.
@@ -235,7 +245,7 @@ pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
         let on = b.opens(.Press, app.base.person_card(id))
         b.enter(view.Node { kind: .Button, look: "person", on: [on] })
         kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on: .Panel, ..c.face(id, 32) })
-        b.words(.Para, "person-name", c.person(id))
+        c.sign(id, "person-name", mut b)
         b.leave()
         app.text.server_tag(mut b, c, id)
         b.leave()
@@ -285,11 +295,11 @@ fn answers(c: app.base.Core, room: model.Id<model.Room>, user: model.Id<model.Us
 pub fn draw_above(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let .Some(t) = c.talk(room) else { return }
     let empty = c.histories.get_view(room) is .Some(h) && h.fresh && h.rows.is_empty() && !h.older && c.may(room, .Write(rights.Letter {}))
-    let left: Option<u64> = if t.request is .FromMe { sent } { .Some(rights.REQUEST_MESSAGES_MOST - sent) } else { .None }
+    let left: Option<u64> = if t.request is .FromMe { sent } && sent < rights.REQUEST_MESSAGES_MOST { .Some(rights.REQUEST_MESSAGES_MOST - sent) } else { .None }
     if !empty && left is .None { return }
     b.el(.Row, "talk-above") { mut b =>
         if empty { kit.button(mut b, kit.Button { label: "👋 ${c.t(lang.talks.HELLO)}", small: true }, Msg.Hello) }
-        if left is .Some(n) { b.words(.Status, "friend-under", lang.talks.left(c.language, n)) }
+        if left is .Some(n) { b.words(.Status, "talk-left", lang.talks.left(c.language, n)) }
     }
 }
 
@@ -309,7 +319,7 @@ pub fn draw_requests(c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Button, look: "friend-open", label: lang.talks.read(c.language, c.person(user)), on: [on] })
         face(c, t, 40, .Bg, mut b)
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "friend-name", c.person(user))
+            c.sign(user, "friend-name", mut b)
             let shared = in_common(c, user)
             if !shared.is_empty() { b.words(.Para, "friend-under", shared) }
             if c.last.get_view(room) is .Some(m) { b.words(.Para, "request-text", c.gist(m)) }

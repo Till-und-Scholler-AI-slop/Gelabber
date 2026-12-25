@@ -48,7 +48,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn person(c: app.base.Core, server: Option<model.Id<model.Server>>, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     let name = c.person_in(server, id)
-    kit.avatar(mut b, name, id.n, 20)
+    kit.face(mut b, kit.Face { name: name.clone(), ..c.face(id, 20) })
     b.words(.Para, "menu-words", name)
 }
 

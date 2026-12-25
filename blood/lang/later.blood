@@ -4,6 +4,7 @@ namespace lang.later
 pub const PANE: lang.Text = lang.Text { de: "Für später", en: "For later" }
 pub const SAVED: lang.Text = lang.Text { de: "Gespeichert", en: "Saved" }
 pub const PLANNED: lang.Text = lang.Text { de: "Geplant", en: "Scheduled" }
+pub const WAITING: lang.Text = lang.Text { de: "Geplante Nachrichten", en: "Scheduled messages" }
 pub const SAVE: lang.Text = lang.Text { de: "Für später speichern", en: "Save for later" }
 pub const UNSAVE: lang.Text = lang.Text { de: "Aus „Gespeichert“ entfernen", en: "Remove from Saved" }
 pub const REMIND: lang.Text = lang.Text { de: "Erinnern …", en: "Remind me …" }
@@ -64,6 +65,7 @@ pub const NO_VOTES: lang.Text = lang.Text { de: "Noch keine Stimmen", en: "No vo
 pub const ENDED: lang.Text = lang.Text { de: "Beendet", en: "Ended" }
 pub const ENDS_NOW: lang.Text = lang.Text { de: "Endet gleich", en: "Ends in a moment" }
 pub const WON: lang.Text = lang.Text { de: "Gewonnen", en: "Winner" }
+pub const TIED: lang.Text = lang.Text { de: "Unentschieden", en: "Tie" }
 pub const END_POLL: lang.Text = lang.Text { de: "Umfrage beenden", en: "End poll" }
 pub const END_TITLE: lang.Text = lang.Text { de: "Umfrage beenden?", en: "End poll?" }
 pub const END_TEXT: lang.Text = lang.Text { de: "Danach kann niemand mehr abstimmen.", en: "Nobody can vote after that." }

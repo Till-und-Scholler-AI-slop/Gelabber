@@ -255,6 +255,16 @@ disturb a circle in `busy` with a bar across; offline a ring in `offline`. Speak
 the avatar, 2 away. Says: the name and the presence in words ("Lena, abwesend"); in a row that already says the name,
 only the presence.
 
+What a person chose for their look (`kit/art.blood`) shares the room of the avatar and never makes a row larger:
+
+- **Frame of the picture**: a ring or a glow in their accent colour, a rainbow, or a line with two gold stars. Below 32
+  every frame is a plain ring. It stands still, everywhere.
+- **Name**: normal, italic, bold or light, in one of the first eight role colours. The colour of a role comes first.
+- **Card**: a line, a double line or a gradient on its edge; at most a fifth of the accent colour as its ground, less
+  where the text would fall below 4.5 to 1 and none in a theme with high contrast; shimmer, stars or confetti over the
+  banner. That effect is the one motion that decorates: it plays once when the card opens, under 3 s, then rests as a
+  still picture, which is all that reduced motion shows. It never covers the picture or text.
+
 ### 2.10 Badge, chip, tooltip, toast, notice
 
 - **Badge**: a count on `accent` in `on-accent`, `small` 700, 18 high, at least 18 wide, radius full, "99+" above 99. A
@@ -469,7 +479,7 @@ have in this form.
 | `out.link` | What a mail link or another device opens: confirm the address, forgot and reset the password, approve a new device (its client, system and place) | the one button the link is for | link used or too old: says so and offers a new one |
 | `out.instance` | Desktop only: the address of the instance, checked while typed, and the ones used before | "Verbinden" | error in plain words, the technical detail folded |
 | `out.invite` | The server's banner, picture, name, description, members and who invites; a template shows its channels and roles; a friend link shows the person's card | "Beitreten", "Anfrage senden" or "Server erstellen" | invite no longer works: says so; signed out: "Anmelden" and "Konto erstellen", the invite waits; "In der App öffnen" |
-| `out.error` | 2.16 as a page: not found, this page crashed, a part could not be loaded after an update. The rest of the app and a call go on | "Zur Startseite", "Neu laden" | a server fault shows its reference with "Kopieren" |
+| `out.error` | 2.16 as a page: not found, this page crashed, a part could not be loaded after an update. The rest of the app and a call go on | "Zur Startseite", "Neu laden", in a call first "Erneut versuchen", which goes without a reload | a server fault shows its reference with "Kopieren" |
 | `out.public` | Landing, help, legal, accessibility, public feedback: pages without script. They take tokens and words from here, their layout is their own | | |
 
 ### 4.2 Frame, home, people

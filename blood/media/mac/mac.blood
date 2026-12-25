@@ -27,6 +27,9 @@ priv struct RawCaptureStats { delivered: u64, idle: u64, replaced: u64, sound_sa
 @derive(Copy) @repr(C)
 priv struct RawProgram { id: u32, channels: u32, volumes: [f32; 8], app: [u8; 128], name: [u8; 112], kept: [u8; 128] }
 
+@derive(Copy) @repr(C)
+priv struct RawFilm { length_us: i64, width: u32, height: u32 }
+
 pub shareable extern service Native {
     priv fn device_list(mut out: [RawDevice]) -> i32 = "gab_device_list"
     priv fn sound_can() -> u32 = "gab_sound_can"
@@ -72,6 +75,11 @@ pub shareable extern service Native {
     priv fn programs_volume(id: u32, mut volumes: [f32]) -> i32 = "gab_programs_volume"
     priv fn programs_set(id: u32, volumes: [f32]) -> i32 = "gab_programs_set"
     priv fn programs_rest() = "gab_programs_rest"
+    priv fn film_open(path: [u8], part: u32, mut info: RawFilm, mut error: i32) -> u32 = "gab_film_open"
+    priv fn film_sound(id: u32, mut stereo: [f32]) -> i32 = "gab_film_sound"
+    priv fn film_picture(id: u32, mut p: RawPicture) -> i32 = "gab_film_picture"
+    priv fn film_seek(id: u32, at_us: i64) -> i32 = "gab_film_seek"
+    priv fn film_close(id: u32) -> i32 = "gab_film_close"
     priv fn clock_us() -> u64 = "gab_clock_us"
 }
 
@@ -337,4 +345,22 @@ pub layer MacPrograms: media.host.Programs needs { Native } {
     }
     fn set(id: u32, volumes: [f32]) fails { media.host.Trouble } { ok(Native.programs_set(id, volumes))? }
     fn rest() { Native.programs_rest() }
+}
+
+/// Films and sound files, through the decoders of the system.
+pub layer MacFilms: media.host.Films needs { Native } {
+    fn open(file: str, part: media.host.FilmPart) -> media.host.Film fails { media.host.Trouble } {
+        let info = RawFilm { length_us: 0, width: 0, height: 0 }
+        let code: i32 = 0
+        let id = Native.film_open(std.bytes.of_str(file), match part { .Sound => 0, .Pictures => 1 }, mut info, mut code)
+        media.host.Film { id: opened(id, code, 0)?, length_us: info.length_us, width: info.width, height: info.height }
+    }
+    fn sound(film: u32, mut stereo: [f32]) -> u64 fails { media.host.Trouble } { count(Native.film_sound(film, mut stereo))? }
+    fn picture(film: u32) -> Option<media.host.Picture> fails { media.host.Trouble } {
+        let p = RawPicture { pts_us: 0, age_us: 0, frame: 0, decode_us: 0 }
+        ok(Native.film_picture(film, mut p))?
+        if p.frame == 0 { .None } else { .Some(media.host.Picture { pts_us: p.pts_us, frame: p.frame, decode_us: 0 }) }
+    }
+    fn seek(film: u32, at_us: i64) fails { media.host.Trouble } { ok(Native.film_seek(film, at_us))? }
+    fn close(film: u32) { let _ = Native.film_close(film) }
 }

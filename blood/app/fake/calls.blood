@@ -151,6 +151,11 @@ pub fn Fake.let_in(mut f: Fake) {
 
 fn Fake.enter(mut f: Fake, seat: model.Seat, state: model.Call.State) {
     f.seat_down(seat, state)
+    f.tell_who(seat)
+}
+
+/// That we are in, and with whom.
+fn Fake.tell_who(mut f: Fake, seat: model.Seat) {
     f.out.push(.Call(.Joined { seat: number(seat) }))
     for call in f.calls.clone() { if call.room == seat.room { for s in call.sitters { if s.seat.id != seat.id { f.out.push(.Call(.Changed { person: f.person_in(s) })) } } } }
 }
@@ -167,6 +172,11 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
             let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
             f.seat = .Some(seat.clone())
             f.enter(seat, model.Call.State {})
+        }
+        .Resume => if f.seat is .Some(mine) {
+            f.tell_who(mine)
+            if f.camera.is_some() { f.out.push(.Call(.Camera { shows: f.camera, why: .None })) }
+            if f.live.is_some() { f.out.push(.Call(.Live { shows: f.live, why: .None })) }
         }
         .Leave => f.quit()
         .Camera { want, air } => f.take_camera(want, air)

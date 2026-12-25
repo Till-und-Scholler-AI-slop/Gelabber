@@ -21,11 +21,13 @@ pub const HIDE_MUTED: lang.Text = lang.Text { de: "Ohne stumme Kanäle", en: "Hi
 pub const FACES_ONLY: lang.Text = lang.Text { de: "Teilnehmer nur als Avatare", en: "Participants as avatars only" }
 pub const ALL_HIDDEN: lang.Text = lang.Text { de: "Alle Kanäle sind stummgeschaltet und ausgeblendet.", en: "All channels are muted and hidden." }
 pub fn details(l: model.Language, name: str) -> str { match l { .German => "$name, Details", .English => "$name, details" } }
-pub fn of_server(l: model.Language, voice: bool, server: str) -> str {
-    match l {
-        .German => if voice { "Sprachkanal in $server" } else { "Textkanal in $server" }
-        .English => if voice { "Voice channel in $server" } else { "Text channel in $server" }
+pub fn of_server(l: model.Language, r: model.Room, server: str) -> str {
+    let kind = match r.kind {
+        .Voice => lang.Text { de: "Sprachkanal", en: "Voice channel" }
+        .Forum => if r.gallery { lang.Text { de: "Medienkanal", en: "Media channel" } } else { lang.Text { de: "Forum", en: "Forum" } }
+        _ => lang.Text { de: "Textkanal", en: "Text channel" }
     }
+    "${kind.to(l)} in $server"
 }
 
 pub const NEW_BEYOND: lang.Text = lang.Text { de: "Neue Nachrichten", en: "New messages" }

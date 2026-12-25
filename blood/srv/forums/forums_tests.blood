@@ -265,6 +265,24 @@ test "MSG-192 a post of a media channel begins with a file and goes from the lis
     }
 }
 
+test "SRV-042 SRV-043 SRV-047 whoever manages channels makes a forum or a media channel, which takes posts and no messages, and gives it guidelines" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi, server) = (s.till.clone(), s.rafi.clone(), s.server)
+        for gallery in [false, true] {
+            let add = model.Server.Command.AddRoom { key: "r$gallery", server, kind: .Forum, name: "ideas", parent: .None, gallery }
+            assert (try run(mut s, rafi, .Manage(add.clone()))) == .Err(.Denied(.Lacks(.ManageChannels)))
+            let _ = s.heard(rafi)?
+            let forum = a_forum(mut s, gallery)?
+            assert s.heard(rafi)?.any({ e => e is .Server(.Room(r)) && r.id == forum && r.kind is .Forum && r.gallery == gallery })
+            assert (try reply(mut s, rafi, forum, "Hello")).is_err() && (try ask(mut s, rafi, asks(forum, "A title", []))).is_ok() == !gallery
+            assert (try manage(mut s, rafi, forum, .Topic("Mine"))) == .Err(.Denied(.Lacks(.ManageChannels)))
+            let _ = manage(mut s, till, forum, .Topic("Only **your own** pictures."))?
+            assert s.heard(rafi)?.any({ e => e is .Server(.Room(r)) && r.id == forum && r.topic == "Only **your own** pictures." })
+        }
+    }
+}
+
 test "SRV-048 a forum can ask for a tag, which counts as soon as it has one" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

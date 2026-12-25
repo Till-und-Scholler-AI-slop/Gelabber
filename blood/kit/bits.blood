@@ -19,7 +19,8 @@ fn On.look(o: On) -> str { match o { .Bg => "on-bg", .Panel => "on-panel", .Rail
 
 /// The face of a person, or of a server with `square`. `picture` is its address; without one the first
 /// letter stands on the colour that `id` picks, and for a server the first two on a plain field. `speaking` draws the ring around it.
-pub struct Face { name: str, id: i64, size: u32 = 32, picture: str = "", presence: Option<Presence> = .None, on: On = .Panel, speaking: bool = false, square: bool = false }
+/// `ring` is what the person chose to stand around their picture, `accent` its colour, and `ground` the surface below where that is none of `On`.
+pub struct Face { name: str, id: i64, size: u32 = 32, picture: str = "", presence: Option<Presence> = .None, on: On = .Panel, speaking: bool = false, square: bool = false, ring: model.Ring = .None, accent: u32 = 0, ground: Option<u32> = .None }
 
 /// A person's face without any mark.
 pub fn avatar<Msg: std.Storable>(mut b: view.Build<Msg>, name: str, id: i64, size: u32) { face(mut b, Face { name: name.clone(), id, size }) }
@@ -41,44 +42,57 @@ pub fn face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
     b.enter(view.Node { kind: .Col, look: "seat", w: p.size, h: p.size, flags: view.QUIET })
     bare_face(mut b, p)
     let dot: u32 = if p.size >= 80 { 16 } else if p.size > 24 { 10 } else { 8 }
-    b.enter(view.Node { kind: .Col, look: "${p.on.look()}-end", w: dot + 4, h: dot + 4, flags: view.QUIET })
-    dot_of(mut b, presence, p.on, dot)
+    b.enter(view.Node { kind: .Col, look: "${p.on.look()}-end", w: dot + 4, h: dot + 4, flags: view.QUIET, more: hole(p.ground) })
+    dot_of(mut b, presence, p.on, dot, p.ground)
     b.leave()
     b.leave()
 }
 
+fn hole(ground: Option<u32>) -> Vec<view.More> { if ground.is_some() { [.Tint { fill: ground }] } else { [] } }
+
 /// Which of the eight tile colours belongs to an id, from 1.
 pub fn tint(id: i64) -> u64 { (view.mix(id.to_u64(), 7) % 8) + 1 }
 
+/// The picture with what the person chose to stand around it. Both share the room of the face, so that a list looks and
+/// moves the same whoever is in it.
 fn bare_face<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face) {
+    if p.square || p.ring is .None { return picture_of(mut b, p, p.size) }
+    let (art, line, gap) = ring_of(p.ring, p.size)
+    b.enter(view.Node { kind: .Col, look: "framed", w: p.size, h: p.size, flags: view.QUIET })
+    picture_of(mut b, p, p.size - 2 * (line + gap))
+    b.leaf(art_node(art, line, p.accent, .None))
+    b.leave()
+}
+
+fn picture_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Face, size: u32) {
     if !p.picture.is_empty() {
-        b.leaf(view.Node { kind: .Image, look: if p.square { "face-square" } else { "face" }, href: p.picture.clone(), w: p.size, h: p.size, flags: view.QUIET })
+        b.leaf(view.Node { kind: .Image, look: if p.square { "face-square" } else { "face" }, href: p.picture.clone(), w: size, h: size, flags: view.QUIET })
         return
     }
     if p.square {
-        b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "tile-large" } else if p.size < 24 { "tile-tiny" } else { "tile" }, w: p.size, h: p.size, flags: view.QUIET })
-        b.run(if p.size < 24 { initial(p.name) } else { initials(p.name) })
+        b.enter(view.Node { kind: .Col, look: if size >= 64 { "tile-large" } else if size < 24 { "tile-tiny" } else { "tile" }, w: size, h: size, flags: view.QUIET })
+        b.run(if size < 24 { initial(p.name) } else { initials(p.name) })
         b.leave()
         return
     }
     let n = tint(p.id)
-    b.enter(view.Node { kind: .Col, look: if p.size >= 64 { "avatar-large-$n" } else { "avatar-$n" }, w: p.size, h: p.size, flags: view.QUIET })
+    b.enter(view.Node { kind: .Col, look: if size >= 64 { "avatar-large-$n" } else { "avatar-$n" }, w: size, h: size, flags: view.QUIET })
     b.run(initial(p.name))
     b.leave()
 }
 
 /// The shape says as much as the colour: a circle, a crescent, a circle with a bar, a ring, a ring with a dot.
-pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, size: u32) {
+pub fn dot_of<Msg: std.Storable>(mut b: view.Build<Msg>, p: Presence, on: On, size: u32, ground: Option<u32>) {
     let look = match p { .Online => "dot-online", .Away => "dot-away", .Busy => "dot-busy", .Offline | .Hidden => "dot-offline" }
     b.enter(view.Node { kind: .Col, look, w: size, h: size, flags: view.QUIET })
-    let hole = on.look()
+    let under = on.look()
     match p {
         .Online => {}
-        .Away => b.leaf(view.Node { kind: .Col, look: "$hole-start", w: size * 7 / 10, h: size * 7 / 10 })
-        .Busy => b.leaf(view.Node { kind: .Col, look: hole, w: size * 6 / 10, h: 2 })
-        .Offline => b.leaf(view.Node { kind: .Col, look: hole, w: size - 4, h: size - 4 })
+        .Away => b.leaf(view.Node { kind: .Col, look: "$under-start", w: size * 7 / 10, h: size * 7 / 10, more: hole(ground) })
+        .Busy => b.leaf(view.Node { kind: .Col, look: under, w: size * 6 / 10, h: 2, more: hole(ground) })
+        .Offline => b.leaf(view.Node { kind: .Col, look: under, w: size - 4, h: size - 4, more: hole(ground) })
         .Hidden => {
-            b.enter(view.Node { kind: .Col, look: hole, w: size - 4, h: size - 4 })
+            b.enter(view.Node { kind: .Col, look: under, w: size - 4, h: size - 4, more: hole(ground) })
             b.leaf(view.Node { kind: .Col, look: "dot-offline", w: size - 8, h: size - 8 })
             b.leave()
         }
