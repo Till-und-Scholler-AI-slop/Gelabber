@@ -75,9 +75,9 @@ everywhere(it => {
     await more.focus()
     await page.keyboard.press('Enter')
     await page.getByRole('menu').waitFor()
-    assert.equal(await focused(page), 'Mit Daumen hoch reagieren')
+    assert.equal(await focused(page), 'Reaktion: Daumen hoch')
     await page.keyboard.press('ArrowDown')
-    assert.equal(await focused(page), 'Mit rotes Herz reagieren')
+    assert.equal(await focused(page), 'Reaktion: rotes Herz')
     await page.keyboard.press('End')
     assert.match(await focused(page), /^Löschen/)
     await page.keyboard.press('Escape')
@@ -210,6 +210,13 @@ everywhere(it => {
     await page.getByText('Als gelesen markieren').first().waitFor()
   })
 
+  it('a new page takes over the reading at its title, when what had the focus went with the old one', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('navigation', { name: 'Kanäle' }).getByText('pläne', { exact: true }).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Kanal bearbeiten' }).click()
+    await page.waitForFunction(() => document.activeElement.matches('main h2'))
+  })
+
   it('keys act on the message they stand on, and a letter that says nothing goes into the field', {}, async page => {
     await scene(page, 'talk')
     const box = control(page, 'Nachricht an #allgemein')
@@ -253,6 +260,34 @@ everywhere(it => {
     assert.equal(await box.inputValue(), '**sehr gut**')
     assert.equal(await focused(page), 'Nachricht an #allgemein')
     assert.equal(await page.locator('.inks').evaluate(e => e.textContent.replace('\u200b', '')), '**sehr gut**')
+  })
+
+  it('MSG-023 formatted text can be read while its message is edited', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('textbox', { name: 'Nachricht an #allgemein' }).press('ArrowUp')
+    const box = page.getByRole('textbox', { name: 'Nachricht bearbeiten' })
+    await box.fill('**sehr gut**')
+    await page.locator('.inks').waitFor()
+    const shown = await box.screenshot()
+    await page.locator('.inks').evaluate(e => e.replaceChildren())
+    assert.notDeepEqual(shown, await box.screenshot())
+    // For its pictures Playwright adds a style to the page, which WebKit refuses.
+    page.problems = page.problems.filter(p => !p.startsWith('Refused to apply a stylesheet'))
+  })
+
+  it('a right click on a word opens the menu of its message, and on marked text that of the browser', {}, async page => {
+    await scene(page, 'talk')
+    const words = page.locator('article', { hasText: 'Passt mir auch' }).last().locator('p').last()
+    const { x, y } = await words.boundingBox()
+    await page.mouse.click(x + 12, y + 10, { button: 'right' })
+    await page.getByRole('menu').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('menu').waitFor({ state: 'detached' })
+    await page.evaluate(() => addEventListener('contextmenu', e => setTimeout(() => { window.ours = e.defaultPrevented; e.preventDefault() })))
+    await words.selectText()
+    await page.mouse.click(x + 12, y + 10, { button: 'right' })
+    await page.waitForFunction(() => window.ours !== undefined)
+    assert.equal(await page.evaluate(() => window.ours), false)
   })
 
   it('a link that leaves the app asks first', {}, async page => {
@@ -323,6 +358,38 @@ everywhere(it => {
     await page.keyboard.press('Enter')
     await page.locator('.emoji-list').waitFor({ state: 'detached' })
     assert.equal(await box.inputValue(), second + second)
+    // Enter in the search takes the first one it found.
+    await page.keyboard.press('Control+Alt+KeyO')
+    await page.waitForFunction(() => document.activeElement.tagName === 'INPUT')
+    await page.keyboard.type('pizza')
+    await page.waitForFunction(() => document.querySelector('.emoji-list button')?.textContent === '🍕')
+    await page.keyboard.press('Enter')
+    await page.locator('.emoji-list').waitFor({ state: 'detached' })
+    assert.equal(await box.inputValue(), second + second + '🍕')
+  })
+
+  it('the message that somebody jumps to is marked and stays where it is', {}, async page => {
+    await scene(page, 'pins')
+    const left = () => list(page).evaluate(f => [...new Set([...f.querySelectorAll('article')].map(e => e.getBoundingClientRect().left))])
+    const before = await left()
+    await page.locator('aside [role=listitem] button, aside li button').first().click()
+    await page.locator('[data-seen]').waitFor()
+    assert.deepEqual(await left(), before)
+  })
+
+  it('MSG-102 the number of reactions stands beside its emoji, not below it', {}, async page => {
+    await scene(page, 'reactors')
+    const [emoji, count] = await page.locator('dialog [role=tab]').first().evaluate(e => [...e.children].map(x => x.getBoundingClientRect().toJSON()))
+    assert.ok(count.left >= emoji.right && count.bottom <= emoji.bottom + 4, JSON.stringify([emoji, count]))
+  })
+
+  it('every emoji in the list is inside of its popover', {}, async page => {
+    await scene(page, 'talk')
+    await control(page, 'Nachricht an #allgemein').click()
+    await page.keyboard.press('Control+Alt+KeyO')
+    await page.locator('.emoji-list button').first().waitFor()
+    const [inside, outside] = await page.locator('.emoji-list').evaluate(e => [[...e.querySelectorAll('button')].map(b => b.getBoundingClientRect().right), e.closest('dialog').getBoundingClientRect().right])
+    assert.ok(inside.every(x => x <= outside), `${Math.max(...inside)} is beyond ${outside}`)
   })
 
   it('a file is attached by choosing, pasting and dropping', {}, async page => {
@@ -516,6 +583,14 @@ everywhere(it => {
     assert.equal(await field.getAttribute('aria-description'), 'Adresse oder Passwort stimmt nicht.')
     assert.equal(await field.getAttribute('autocomplete'), 'current-password')
     assert.equal(await page.getByRole('alert').innerText(), 'Adresse oder Passwort stimmt nicht.')
+  })
+
+  it('on a phone each way to go on with a refused message can be reached', { width: 360, touch: true }, async page => {
+    await scene(page, 'sending')
+    for (const name of ['Erneut senden', 'Bearbeiten', 'Verwerfen']) {
+      const b = await page.getByRole('button', { name, exact: true }).first().boundingBox()
+      assert.ok(b.x >= 0 && b.x + b.width <= 360, `${name} from ${b.x} to ${b.x + b.width}`)
+    }
   })
 
   it('nothing sticks out of the window at any width, also with text twice as large', {}, async page => {

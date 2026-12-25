@@ -34,6 +34,41 @@ everywhere(it => {
     assert.ok(Math.abs((at.at(-2) - at[0]) * size - 120) <= 3 && Math.abs((at.at(-1) - at[1]) * size - 40) <= 3, fresh[0])
   })
 
+  it('a press with the note tool opens a note that takes what is typed at once', {}, async page => {
+    const { x, y } = await board(page)
+    await page.getByRole('button', { name: 'Notiz', exact: true }).click()
+    await page.mouse.click(x + 200, y - 200)
+    // Each of these letters chooses a tool when no note is open.
+    await page.keyboard.type('Rasen vor neun')
+    assert.equal(await page.getByRole('textbox', { name: 'Notiz schreiben' }).inputValue(), 'Rasen vor neun')
+    await page.mouse.click(x - 200, y - 200)
+    await page.getByRole('button', { name: /^Notiz von .*: Rasen vor neun$/ }).waitFor()
+  })
+
+  it('an own note is moved, opened and removed with the keyboard, and the letters still choose a tool', {}, async page => {
+    const { x, y } = await board(page)
+    await page.getByRole('button', { name: 'Notiz', exact: true }).click()
+    await page.mouse.click(x + 200, y - 200)
+    await page.keyboard.type('Rasen vor neun')
+    await page.mouse.click(x - 200, y - 200)
+    const note = page.getByRole('button', { name: /^Notiz von .*: Rasen vor neun$/ }), at = () => note.evaluate(e => e.style.translate.split(' ').map(parseFloat))
+    await note.focus()
+    const [left, top] = await at()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Shift+ArrowDown')
+    assert.deepEqual(await at(), [left + 10, top + 50])
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('!')
+    assert.equal(await page.getByRole('textbox', { name: 'Notiz schreiben' }).inputValue(), 'Rasen vor neun!')
+    await page.keyboard.press('Escape')
+    await note.focus()
+    await page.keyboard.press('v')
+    await page.locator('[data-canvas].board').waitFor()
+    await note.focus()
+    await page.keyboard.press('Delete')
+    await note.waitFor({ state: 'detached' })
+  })
+
   it('the wheel moves the view, and with Ctrl it enlarges what lies under the pointer', {}, async page => {
     const { x, y } = await board(page), was = await lens(page)
     await page.mouse.move(x, y)
