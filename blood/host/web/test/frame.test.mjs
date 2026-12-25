@@ -125,10 +125,10 @@ everywhere(it => {
   it('what is said for a moment stands above the field to write in, also during a call', {}, async page => {
     await enter(page)
     const field = control(page, 'Nachricht an #allgemein'), rooms = page.getByRole('navigation', { name: 'Kanäle' })
+    const toast = page.getByRole('status').filter({ hasText: 'Kopiert' })
     const said = async () => {
       await rooms.getByRole('button', { name: 'allgemein', exact: true }).click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Link zum Kanal kopieren' }).click()
-      const toast = page.getByRole('status').filter({ hasText: 'Kopiert' })
       const [low, high] = [await toast.boundingBox(), await field.boundingBox()]
       assert.ok(low.y + low.height <= high.y, `the notice ends at ${low.y + low.height}, the field begins at ${high.y}`)
     }
@@ -137,6 +137,8 @@ everywhere(it => {
     await button(page, 'Beitreten').click()
     await rooms.getByRole('button', { name: 'allgemein', exact: true }).click()
     await button(page, 'Verlassen').waitFor()
+    // The next notice says the same.
+    await toast.waitFor({ state: 'hidden' })
     await said()
     // Nobody answers here for the calls, and some browsers report that.
     page.problems = page.problems.filter(p => !p.includes('/media'))
