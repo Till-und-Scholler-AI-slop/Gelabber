@@ -1,6 +1,7 @@
 // Linux: what `pkg/ui` leaves to the program, as far as it is not on the bus. See gab_desk.h.
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -336,6 +337,47 @@ void gab_desk_raise(void) {
     ask(&x, "_NET_ACTIVE_WINDOW", 2, XCB_CURRENT_TIME, 0, 0);
 }
 
+// The desktop's own pictures come with libxcb-cursor, which not every system has. The X server has plain ones.
+static xcb_cursor_t shape(X *x, const char *name, uint16_t glyph) {
+    typedef struct context context;
+    static context *theme;
+    static xcb_cursor_t (*load)(context *, const char *);
+    static bool asked;
+    if (!asked) {
+        asked = true;
+        void *lib = dlopen("libxcb-cursor.so.0", RTLD_NOW);
+        int (*begin)(xcb_connection_t *, xcb_screen_t *, context **) = NULL;
+        if (lib) {
+            *(void **)&begin = dlsym(lib, "xcb_cursor_context_new");
+            *(void **)&load = dlsym(lib, "xcb_cursor_load_cursor");
+        }
+        if (!begin || !load || begin(x->c, xcb_setup_roots_iterator(xcb_get_setup(x->c)).data, &theme) < 0) theme = NULL;
+    }
+    xcb_cursor_t got = theme ? load(theme, name) : XCB_CURSOR_NONE;
+    if (got != XCB_CURSOR_NONE) return got;
+    xcb_font_t font = xcb_generate_id(x->c);
+    got = xcb_generate_id(x->c);
+    xcb_open_font(x->c, font, 6, "cursor");
+    xcb_create_glyph_cursor(x->c, got, font, font, glyph, (uint16_t)(glyph + 1), 0, 0, 0, 0xffff, 0xffff, 0xffff);
+    xcb_close_font(x->c, font);
+    return got;
+}
+
+void gab_desk_point(uint32_t kind) {
+    // In the order of `UI_CURSOR_*`; the glyphs are those of X11/cursorfont.h.
+    static const struct { const char *name; uint16_t glyph; } known[] = {{"", 0}, {"pointer", 60}, {"text", 152}, {"ew-resize", 108}, {"ns-resize", 116}};
+    static xcb_cursor_t made[sizeof known / sizeof *known];
+    static xcb_connection_t *of;
+    X x;
+    if (kind >= sizeof known / sizeof *known || !window(&x)) return;
+    if (of != x.c) memset(made, 0, sizeof made);
+    of = x.c;
+    if (kind > 0 && !made[kind]) made[kind] = shape(&x, known[kind].name, known[kind].glyph);
+    // Without one of its own the window has that of the desktop.
+    xcb_change_window_attributes(x.c, x.w, XCB_CW_CURSOR, (uint32_t[]){made[kind]});
+    xcb_flush(x.c);
+}
+
 uint32_t gab_desk_full(void) {
     X x;
     if (!window(&x)) return 0;
@@ -444,6 +486,7 @@ uint32_t gab_desk_rests(uint64_t *ms) {
     return 0;
 }
 void gab_desk_raise(void) {}
+void gab_desk_point(uint32_t kind) { (void)kind; }
 uint32_t gab_desk_full(void) { return 0; }
 uint32_t gab_desk_place(float *out, size_t n) {
     (void)out; (void)n;

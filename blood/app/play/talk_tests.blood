@@ -358,6 +358,21 @@ test "MSG-002 a message whose answer got lost is there once, whatever broke in b
     assert times(q, "App neu") == (1u64, 1u64) && q.app.s.messages.outgoing.is_empty()
 }
 
+test "the places to forward to have the sign of their kind, and a # only where the sign is one" {
+    let s = sample()
+    let ada = s.fake.people[3].user.id
+    let _ = s.fake.add_talk(ada, .None)
+    let p = open(mut s)
+    p.context("Ich bin dabei")
+    p.press("Weiterleiten")
+    for (name, sign, words) in [("Wohnzimmer · Sofa", "voice-room", "Wohnzimmer · Sofa"), ("#pläne · Sofa", "text-room", "pläne · Sofa"), (p.app.s.core.person(ada), "chat", p.app.s.core.person(ada))] {
+        let root: view view.Node = p.app.screen.root
+        let .Some(row) = root.at(root.find(.Check, name)) else { assert false; return }
+        assert row.kids.any({ k => k.kind is .Icon && k.text == sign })
+        assert row.words() == words
+    }
+}
+
 test "a request that takes only plain messages is no place to forward to" {
     let s = sample()
     let (ada, jo) = (s.fake.people[3].user.id, s.fake.people[4].user.id)
@@ -696,7 +711,8 @@ test "MSG-001 what somebody writes goes out into a channel, the chat of a voice 
         if room == lounge { p.press("Chat öffnen") }
         let field = "Nachricht an $name"
         p.type_into(field, "   ")
-        p.press_disabled("Senden")
+        // Beside a call the button for a voice message stands there until something can be sent.
+        if room == lounge { assert !p.has("Senden") && p.has("Sprachnachricht aufnehmen") } else { p.press_disabled("Senden") }
         p.type_into(field, "Bis gleich")
         p.press("Senden")
         assert last_sent(p) == "Bis gleich" && p.fake.messages[p.fake.messages.len() - 1].room == room
