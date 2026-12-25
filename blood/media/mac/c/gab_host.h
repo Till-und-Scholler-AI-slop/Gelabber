@@ -54,12 +54,12 @@ int32_t  gab_ask_for(uint32_t what);      /* 1 while the system waits for the pe
 uint32_t gab_frames_alive(void);
 
 /* ---- video ---- */
-enum { GAB_H264 = 0, GAB_HEVC = 1, GAB_AV1 = 2, GAB_VP9 = 3 };
+enum { GAB_H264 = 0, GAB_HEVC = 1, GAB_AV1 = 2, GAB_VP9 = 3, GAB_VP8 = 4 };
 /* spares: nothing builds on every second picture, where the encoder can do that. A packet says whether it is one. */
 typedef struct { uint32_t codec, width, height, fps, bitrate, low_latency, software, spares; } gab_video_config;
 typedef struct { int64_t pts_us; uint32_t len, key, encode_us, spare; } gab_packet;   /* len 0: the encoder left this frame out to keep the bitrate */
 typedef struct { int64_t pts_us, age_us; uint32_t frame, decode_us; } gab_picture;   /* age: since a camera or screen saw it */
-enum { GAB_SHOWS = 1, GAB_CODES = 2, GAB_CODES_IN_HARDWARE = 4 };
+enum { GAB_SHOWS = 1, GAB_CODES = 2 /* on the processor */, GAB_CODES_IN_HARDWARE = 4 };
 uint32_t gab_video_can(uint32_t codec);   /* bits of the above */
 uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_error);
 int32_t  gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t key);

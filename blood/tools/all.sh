@@ -12,14 +12,14 @@ mkdir -p .out/all; rm -f .out/all/*
 tools/native.sh
 tools/trim.sh .blood/*
 # Three parts run at the same time, because one takes several GB of memory: nine at once took the whole computer down.
-# tools/bin/blood lets none begin while less than 14 GB are available.
+# The third begins only with 30 GB available, because a part grows to 14 GB: on 25 December 2026 less than 5 GB were left.
 # GELABBER_PARTS=1 is for a computer or a container with less than 20 GB, as in tools/full.sh.
 started=0
 # GELABBER_ONCE=1, for a container that goes away afterwards, deletes the database of each part that is done: together they take 16 GB.
 # A part with several commands joins them with &&: `set -e` does not work in here.
 part() {
     name=$1; shift
-    while [ $((started - $(find .out/all -name '*.code' | wc -l))) -ge "${GELABBER_PARTS:-3}" ]; do sleep 1; done
+    while run=$((started - $(find .out/all -name '*.code' | wc -l))); [ $run -ge "${GELABBER_PARTS:-3}" ] || { [ $run -ge 2 ] && [ "$(python3 tools/bin/blood --available)" -lt 30 ]; }; do sleep 2; done
     started=$((started + 1))
     if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
         if [ "$(uname)" = Darwin ]; then cp -c -R .blood/store-main ".blood/$name"; else cp --reflink=auto -R .blood/store-main ".blood/$name"; fi

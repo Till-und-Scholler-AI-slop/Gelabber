@@ -149,7 +149,7 @@ static void film(capture *c) {
         /* A little early is on time, or a camera with exactly this rate would lose pictures. */
         if (SUCCEEDED(rc) && s && now + step / 4 >= due) {
             gab_picture_data *p = gab_mf_picture(s, t); due = (due + step > now ? due : now) + step;
-            if (p && (p->width != c->config.width || p->height != c->config.height)) { gab_picture_data *fit = gab_picture_fit(p->data, p->row, p->width, p->height, p->format, c->config.width, c->config.height); gab_picture_drop(p); p = fit; }
+            if (p && (p->width != c->config.width || p->height != c->config.height)) { gab_picture_data *fit = gab_picture_fit(p->data, p->row, p->data + p->height * p->row, p->row, p->width, p->height, p->format, c->config.width, c->config.height); gab_picture_drop(p); p = fit; }
             show(c, p);
         }
         DROP(s);
@@ -167,7 +167,7 @@ static gab_picture_data *copy_out(capture *c, ID3D11Device *d, ID3D11DeviceConte
         if (was.Width != now.Width || was.Height != now.Height) { DROP(*stage); now.Usage = D3D11_USAGE_STAGING; now.BindFlags = 0; now.MiscFlags = 0; now.CPUAccessFlags = D3D11_CPU_ACCESS_READ; if (FAILED(ID3D11Device_CreateTexture2D(d, &now, NULL, stage))) *stage = NULL; }
         if (*stage) {
             ID3D11DeviceContext_CopyResource(x, (ID3D11Resource *)*stage, (ID3D11Resource *)t); uint32_t w = min((uint32_t)size.w, now.Width), h = min((uint32_t)size.h, now.Height);
-            if (SUCCEEDED(ID3D11DeviceContext_Map(x, (ID3D11Resource *)*stage, 0, D3D11_MAP_READ, 0, &m))) { if (w > 1 && h > 1) p = gab_picture_fit(m.pData, m.RowPitch, w, h, GAB_BGRA, c->config.width, c->config.height); ID3D11DeviceContext_Unmap(x, (ID3D11Resource *)*stage, 0); }
+            if (SUCCEEDED(ID3D11DeviceContext_Map(x, (ID3D11Resource *)*stage, 0, D3D11_MAP_READ, 0, &m))) { if (w > 1 && h > 1) p = gab_picture_fit(m.pData, m.RowPitch, NULL, 0, w, h, GAB_BGRA, c->config.width, c->config.height); ID3D11DeviceContext_Unmap(x, (ID3D11Resource *)*stage, 0); }
         }
     }
     DROP(t); DROP(a); DROP(surface); return p;

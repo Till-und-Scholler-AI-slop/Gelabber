@@ -18,6 +18,7 @@ PARTS = [
     ("Blood", f"The language's library and its packages, among them the drawing of the window, version {version}, partly changed (third/).", [blood / "LICENSE"]),
     ("Software in Blood", "What the notices of the Blood distribution name. Not all of it is in this program.", [blood / "THIRD-PARTY-NOTICES.md", blood / "UNICODE-LICENSE.txt"]),
     ("Opus", "The sound of calls.", [root / "opus/c/COPYING"]),
+    ("libvpx", "VP8 for the pictures of calls, in the programs for macOS and Windows only.", [root / "media/mac/vpx/c/LICENSE", root / "media/mac/vpx/c/PATENTS"]),
     ("ngtcp2", "The connection of calls (QUIC).", [own / "ngtcp2.txt"]),
     ("OpenSSL", "The encryption of that connection.", [own / "openssl.txt"]),
     ("RNNoise", "The noise filter: a port to Blood and the trained weights, whose archive names no licence of its own.", [own / "rnnoise.txt"]),

@@ -10,7 +10,7 @@ license=('MIT' 'BSD-3-Clause')
 depends=('glibc' 'gcc-libs' 'wayland' 'libxkbcommon' 'libxcb' 'harfbuzz' 'fontconfig' 'freetype2' 'vulkan-icd-loader' 'xdg-desktop-portal')
 optdepends=(
   'libpulse: microphone and loudspeaker in calls (PipeWire or PulseAudio)'
-  'gst-plugins-good: cameras, and with the next ones pictures in calls'
+  'gst-plugins-good: cameras and VP8, and with the next ones all pictures in calls'
   'gst-plugins-ugly: sends pictures (x264); gst-plugins-bad does it on the graphics card'
   'gst-libav: shows pictures'
   'gst-plugin-pipewire: shares the screen'
