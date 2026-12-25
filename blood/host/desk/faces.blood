@@ -1,7 +1,8 @@
 /// The fonts of the window.
 namespace host.desk
 
-/// Registers Inter, which the browser uses too, and the faces that `pkg/ui` has no slot for.
+/// Registers the faces that `pkg/ui` has no slot for. All of them come from the system: Inter, which the browser
+/// uses and `docs/LOOK.md` asks for, is not shipped with the window yet.
 pub fn fonts<Win>(mut r: ui.app.Runner<Win, Msg>) needs { ui.WindowHost } {
     if std.os.target() is .MacOs {
         r.font(FACE_ITALIC, "HelveticaNeue-Italic")
