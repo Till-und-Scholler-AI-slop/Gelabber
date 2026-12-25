@@ -419,7 +419,8 @@ test "APP-010 every link of a mail or another device opens its own page, for som
         ]
         for (path, words) in pages {
             let d = t.visit(browser(path))
-            assert t.says(d, words)
+            // Without the letters of the app there is no sentence about them.
+            assert t.says(d, words) && !t.says(d, "In der App muss")
         }
         let a = t.visit(browser("/"))
         t.join(a, "Anna")?

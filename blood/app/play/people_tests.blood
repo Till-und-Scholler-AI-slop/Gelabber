@@ -166,6 +166,16 @@ test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that 
     p.press("Rafi, 🥐 Noch beim Bäcker")
     p.press("Status entfernen")
     assert p.has("Rafi, @rafi")
+    // A word is no emoji: said at its field, and nothing typed is lost.
+    p.press("Rafi, @rafi")
+    p.press("Status setzen")
+    p.type_into("Was machst du gerade?", "Müde")
+    p.type_into("Emoji", "schläft")
+    p.press("Speichern")
+    assert p.hint("Emoji") == "Das Zeichen muss ein einzelnes Emoji sein." && p.hint("Was machst du gerade?") == ""
+    p.type_into("Emoji", "😴")
+    p.press("Speichern")
+    assert p.has("Rafi, 😴 Müde")
 }
 
 test "ACC-172 a presence set by hand says until when it holds" {

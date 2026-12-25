@@ -105,6 +105,8 @@ test "APP-129 a key of another action moves after a question, and one that canno
     }
     // On a Mac it is ⌘, and Option writes signs.
     let mac = at_keys(app.base.Begin { system: "mac", ..begin_wide() })
+    assign(mut mac, "Anruf verlassen", app.base.Key { key: "j", code: "KeyJ" })
+    assert mac.says("⌃, ⌥ oder ⌘") && !mac.says("Strg")
     assert mac.says("⇧⌘M")
     for (k, why) in [(app.base.Key { key: "µ", code: "KeyM", alt: true }, lang.callkeys.ALT_GR.de), (app.base.Key { key: "w", code: "KeyW", meta: true }, lang.callkeys.BROWSER.de)] {
         assign(mut mac, "Kamera", k)

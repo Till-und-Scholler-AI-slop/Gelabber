@@ -413,6 +413,8 @@ pub fn Safe.no(mut s: Safe, x: model.Account.Command, no: model.Refusal, mut c: 
     s.busy = false
     s.key = .None
     s.wrong = .Some(no.clone())
+    // What is wrong was typed one step before, and only there it can be put right.
+    if s.deed is .Some(.EmailTwice) { s.deed = .Some(.Email) }
     // A code is good for one attempt.
     if !(no is .Bad { field: .Password, .. }) { s.code = if s.deed is .Some(.Code) { s.code.clone() } else { "" } }
 }

@@ -347,6 +347,21 @@ test "ACC-079 without mail a new address is shown once more and then counts at o
         assert t.says(a, "Stimmt die Adresse?") && t.says(a, "new@example.org")
         t.press(a, "Speichern")
         assert t.says(a, "n•••@example.org")
+        // What the server refuses in the second step stands at its field in the first.
+        let b = t.visit(browser("/register"))
+        t.type_into(b, "Anzeigename", "Bert")
+        t.type_into(b, "E-Mail-Adresse", "bert@example.org")
+        t.type_into(b, "Passwort", "right horse")
+        t.press(b, "Konto erstellen")
+        for (address, password, field) in [("bert@example.org", "right horse", "Neue E-Mail-Adresse"), ("other@example.org", "wrong horse", PASSWORD_NOW)] {
+            t.press(a, "Ändern")
+            t.type_into(a, "Neue E-Mail-Adresse", address)
+            t.type_into(a, PASSWORD_NOW, password)
+            t.press(a, "Weiter")
+            t.press(a, "Speichern")
+            assert !t.says(a, "Stimmt die Adresse?") && t.hint(a, field) != ""
+            t.press(a, "Abbrechen")
+        }
     }
 }
 

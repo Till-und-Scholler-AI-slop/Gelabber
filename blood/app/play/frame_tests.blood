@@ -260,3 +260,12 @@ test "nothing stays unread in a server that the person has left" {
     p.settle()
     assert !p.app.s.core.unread.contains(trips)
 }
+
+test "SRV-253 a phone says it too when the server of an address is not there" {
+    for path in ["/s/999", "/s/999/settings"] {
+        let p = start(path, 390)
+        assert p.says("Kein Zugriff")
+        p.press("Zur Startseite")
+        assert !p.says("Kein Zugriff") && p.says("pläne")
+    }
+}

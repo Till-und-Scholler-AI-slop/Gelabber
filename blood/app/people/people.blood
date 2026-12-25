@@ -236,7 +236,9 @@ fn save(mut s: State, mut c: app.base.Core) {
         .Status { emoji, text, end } => {
             let status = model.Status { emoji: emoji.clone(), text: text.clone(), until_ms: end_ms(c, status_ends(c)[end]) }
             let checked = try status.clean(c.now_ms)
+            let sign = emoji.trim()
             match checked {
+                _ if !sign.is_empty() && mark.emoji_end(sign, 0) != sign.len() => .Some(.Bad { field: .Icon, why: .Wrong })
                 .Err(no) => .Some(no.clone())
                 .Ok(clean) => {
                     c.ask(.People(.Status(clean.clone())))

@@ -121,7 +121,8 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
 .chip-off { max-width: 100% }
-.toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }
+.toasts { margin-block-end: 96px }
+.toasts, .toasts-call { max-width: calc(100% - 32px); z-index: 1 }
 
 /* Sliders, bars, edges */
 input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-outline) var(--at)) }
@@ -202,8 +203,8 @@ label:has(:focus-visible) { outline: 2px solid var(--lr-focus); outline-offset: 
 
 button[aria-busy=true] { pointer-events: none }
 /* Around the cards and the notices the window can still be pressed. */
-.cards, .cards-phone, .toasts { pointer-events: none }
-.cards > *, .cards-phone > *, .toasts > * { pointer-events: auto }
+.cards, .cards-phone, .toasts, .toasts-call { pointer-events: none }
+.cards > *, .cards-phone > *, .toasts > *, .toasts-call > * { pointer-events: auto }
 button[aria-busy=true]::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-inline-start-color: transparent; animation: turn .8s linear infinite }
 @keyframes turn { to { rotate: 1turn } }
 

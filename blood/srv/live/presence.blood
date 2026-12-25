@@ -79,7 +79,8 @@ pub fn World.announce(mut w: World, user: model.Id<model.User>) {
 
 /// Whether nobody has touched the device whose command runs.
 pub fn World.set_idle(mut w: World, who: Actor, idle: bool) {
-    for s in mut w.sessions { if s.conn == .Some(w.conn) && s.who == who { s.idle = idle } }
+    let conn = w.asking
+    for s in mut w.sessions { if s.conn.is_some() && s.conn == conn && s.who == who { s.idle = idle } }
 }
 
 /// Ends what was chosen for a while, for everybody.

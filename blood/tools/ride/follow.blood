@@ -81,7 +81,7 @@ fn read_key(text: str) -> Do {
 /// The letters come from the keyboard, to whatever has the focus.
 fn typed(text: str) -> Do {
     let events: Vec<(u32, u32, i32, i32)> = []
-    for c in text.chars() { events.push((ui.engine.EV_TEXT, 0, c.to_i32(), 0)) }
+    for c in text.chars() { events.push((ui.engine.EV_TEXT, 0, 0, c.to_i32())) }
     .Hand(.Keys { events })
 }
 

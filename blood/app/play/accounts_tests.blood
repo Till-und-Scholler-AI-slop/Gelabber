@@ -146,6 +146,10 @@ test "ACC-205 the clock goes to twelve or to twenty-four on all devices of the a
     assert p.fake.asked[p.fake.asked.len() - 1] is .Message(.Like(t)) && t.clock is .Half && t.reactions
     p.tell(.Follow { href: "https://chat.example$path" })
     assert p.says(" PM") || p.says(" AM")
+    // The margin beside a message is too narrow for more than the digits.
+    let beside: Vec<str> = []
+    for n in with_look(p.app.screen.root, "message-late") { beside.push(n.trim().clone()) }
+    assert !beside.is_empty() && !beside.any({ x => x.contains("M") || x.starts_with("0") || x.starts_with("13") })
     p.fake.tell(.Message(.Likes(model.Message.Taste { clock: .Whole })))
     p.settle()
     assert !p.says(" PM") && !p.says(" AM")

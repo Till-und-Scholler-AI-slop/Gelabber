@@ -49,8 +49,8 @@ fn refusal(c: app.base.Core, act: app.base.CallAct, k: app.base.Key) -> Option<s
     let writes = c.mac() && k.alt && !k.meta && k.types() && (k.key == "Dead" || k.key.len() > 1 && k.key.byte(0) >= 128)
     if k.code == "AltGraph" || writes { return .Some(c.t(lang.callkeys.ALT_GR)) }
     if !(act is .Talk) {
-        if k.is_mod() { return .Some(c.t(lang.callkeys.ALONE)) }
-        if k.types() && !(k.ctrl || k.alt || k.meta) { return .Some(c.t(lang.callkeys.TYPES)) }
+        if k.is_mod() { return .Some(c.t(if c.mac() { lang.callkeys.ALONE_MAC } else { lang.callkeys.ALONE })) }
+        if k.types() && !(k.ctrl || k.alt || k.meta) { return .Some(c.t(if c.mac() { lang.callkeys.TYPES_MAC } else { lang.callkeys.TYPES })) }
     }
     if !k.is_mod() && c.use_of(k.plain()) is .Some(what) { return .Some(lang.callkeys.ours(c.language, c.t(what))) }
     let combo = k.combo()

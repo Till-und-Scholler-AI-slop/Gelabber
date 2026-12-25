@@ -152,7 +152,7 @@ pub enum Found.Reply {
 
 /// Two to four letters or digits.
 pub fn check_tag(tag: str) fails { Refusal } {
-    if length(tag) < 2 { fail .Bad { field: .Name, why: .Short } }
-    if length(tag) > 4 { fail .Bad { field: .Name, why: .Long } }
-    for c in tag.chars() { if !std.text.is_alphanumeric(c) { fail .Bad { field: .Name, why: .Letters } } }
+    if length(tag) < 2 { fail .Bad { field: .Tag, why: .Short } }
+    if length(tag) > 4 { fail .Bad { field: .Tag, why: .Long } }
+    for c in tag.chars() { if !std.text.is_alphanumeric(c) { fail .Bad { field: .Tag, why: .Letters } } }
 }

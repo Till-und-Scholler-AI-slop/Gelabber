@@ -332,7 +332,7 @@ pub fn Desk.after(mut d: Desk, mut a: app.shell.App, now: i64) needs { TextHost 
     let wrong: Vec<u32> = []
     gather_wrong(a.screen.root, mut wrong)
     if d.want == 0 && d.sent {
-        for id in wrong { if d.want == 0 && !d.wrong.contains(id) { d.want = id } }
+        for id in wrong { if d.want == 0 { d.want = id } }
         if d.want != 0 { d.sent = false }
     }
     d.wrong = move wrong

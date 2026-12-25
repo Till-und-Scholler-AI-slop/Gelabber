@@ -11,6 +11,13 @@ fn stands(p: Play, text: str) -> u64 { p.app.screen.root.words().find(text) ?? 0
 
 fn begun(mut s: Sample, begin: app.base.Begin) -> Play { Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), begin) }
 
+test "the members of the server do not stand beside the settings of a voice channel" {
+    let p = begun(mut sample(), begin_wide())
+    p.menu_on("Wohnzimmer")
+    p.press("Kanal bearbeiten")
+    assert p.has("Höchstens so viele Leute") && p.app.screen.root.count(.Aside) == 0
+}
+
 test "VOX-003 the settings of a voice channel take a limit from 1 to 99 or none, and say what is wrong with another" {
     let s = sample()
     let p = begun(mut s, begin_wide())

@@ -387,7 +387,7 @@ test "APP-258 MSG-208 the first direct message offers the browser's notices, at 
     let q = Play.start(move again.fake, app.base.Begin { saved: kept.clone(), ..begin.clone() })
     says(mut q, again.plans, again.mira, "Rafi?", mentions(again.rafi))
     q.press("Einschalten")
-    assert q.fake.done.any({ x => x is .AskNotices }) && q.says("Warte auf den Browser…")
+    assert q.fake.done.any({ x => x is .AskNotices }) && q.says("Warte auf den Browser …")
     q.tell(.Notices { may: .Yes })
     assert q.says("Benachrichtigungen sind an.") && q.app.s.core.kept("notify.banners") == .Some("yes")
     q.wait(4000)
