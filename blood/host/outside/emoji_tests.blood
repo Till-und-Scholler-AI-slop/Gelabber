@@ -1,0 +1,12 @@
+namespace host.outside
+
+test "the emoji font of the system has faces, and no picture for what Unicode does not know or for two that belong to nobody together" {
+    provide { Native } {
+        // A computer without such a font draws none.
+        if draws("😀") {
+            assert draws("👨‍👩‍👧") && draws("👍🏽")
+            assert !draws("😀\u{200D}🚗") && !draws("\u{1F8FF}") && !draws("a")
+            assert undrawn("😀 \u{1F8FF} 🎉 😀\u{200D}🚗") == "\u{1F8FF} 😀\u{200D}🚗"
+        }
+    }
+}

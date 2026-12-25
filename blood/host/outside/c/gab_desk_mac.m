@@ -539,6 +539,26 @@ uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t 
     return 0;
 }
 
+// The width of `text` in the emoji font, or nothing when a part of it comes from another font.
+static double emoji_width(NSString *text) {
+    static CTFontRef font;
+    if (!font) font = CTFontCreateWithName(CFSTR("AppleColorEmoji"), 20, NULL);
+    NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:@{(id)kCTFontAttributeName: (__bridge id)font}];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+    double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    for (id run in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTFontRef used = (__bridge CTFontRef)((__bridge NSDictionary *)CTRunGetAttributes((__bridge CTRunRef)run))[(id)kCTFontAttributeName];
+        if (!(CTFontGetSymbolicTraits(used) & kCTFontTraitColorGlyphs)) w = 0;
+    }
+    CFRelease(line);
+    return w;
+}
+
+uint32_t gab_desk_draws(const uint8_t *text, size_t len) {
+    double w = emoji_width(text_of(text, len));
+    return w > 0 && w < 1.5 * emoji_width(@"\U0001F600");
+}
+
 // ---- media controls -------------------------------------------------------------------------------
 static BOOL g_muted;
 
