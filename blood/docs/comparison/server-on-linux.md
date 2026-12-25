@@ -61,12 +61,12 @@ are opened. The data folder had 80 MB in the end. This hour has no calls in it, 
 
 - A call of two browsers with camera and Live, a forum, 110 messages, a bot and a restart in the middle (`MEMORY=512m CPUS=1
   tools/image-live.sh udp`): at most 102 MB.
-- Four pictures of 66 million points at once: at most 109 MB. They are too large to be opened with this
-  limit, so they stay as they are, without smaller versions.
+- Four pictures of 66 million points at once: at most 109 MB. They are too large to be opened with this limit, so they
+  stay as they are, without smaller versions.
 - Nine pictures of 27 million points at once (JPEG, PNG and WebP): at most 335 MB. They are opened one after the other.
 
-Without a limit the server takes up to half of the machine's memory for pictures, at most 2 GB, and gives it back. One picture
-of 66 million points then takes, on top of the 95 MB at rest:
+Without a limit the server takes up to half of the machine's memory for pictures, at most 2 GB. In a container with 4 GB, one
+picture of 66 million points took this much on top of the 95 MB at rest:
 
 | JPEG | PNG, lossy WebP | GIF | JPEG that comes in steps | PNG in steps | Lossless WebP |
 |---|---|---|---|---|---|
