@@ -128,7 +128,7 @@ export function everywhere(body) {
 }
 
 /** What has the focus, by its name. */
-export const focused = page => page.evaluate(() => { const e = document.activeElement; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
+export const focused = page => page.evaluate(() => { const e = document.activeElement; if (e === document.body) return 'BODY'; return e.getAttribute('aria-label') ?? (e.textContent.trim() || e.tagName) })
 
 /** The topmost control with this name. The tools of a message count only while the pointer is over it. */
 export const control = (page, name) => page.locator('button:not(article:not(:hover, :focus-within) .message-tools > *),a,input,textarea').and(page.getByRole('button', { name, exact: true })

@@ -33,6 +33,23 @@ everywhere((it, engine) => {
     assert.equal(await page.evaluate(() => document.activeElement.tagName), 'MAIN')
   })
 
+  // Firefox and WebKit cannot pretend it.
+  if (engine === 'chromium') it('the focus is seen where the system paints with a few colours of its own', {}, async page => {
+    await page.emulateMedia({ forcedColors: 'active' })
+    const seen = () => page.evaluate(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 })
+    await scene(page, 'talk')
+    for (const where of ['[role=separator]', 'main textarea', '[role=feed]', 'nav button']) {
+      await page.locator(where).first().evaluate(e => { e.focus({ focusVisible: true }) })
+      assert.ok(await page.evaluate(w => document.activeElement.matches(w), where), `${where} takes the focus`)
+      const ring = await seen() || await page.evaluate(() => { const s = getComputedStyle(document.activeElement.closest('.composer') ?? document.body); return s.outlineStyle !== 'none' })
+      assert.ok(ring, where)
+    }
+    await scene(page, 'board')
+    const board = page.locator('[data-canvas]')
+    await board.evaluate(e => { e.focus({ focusVisible: true }) })
+    if (await board.evaluate(e => e === document.activeElement)) assert.ok(await seen(), 'the board')
+  })
+
   it('a long list says how many it has, and one without a known end says so', {}, async page => {
     await scene(page, 'talk')
     const places = await page.locator('article').evaluateAll(all => all.map(a => [+a.getAttribute('aria-posinset'), +a.getAttribute('aria-setsize')]))

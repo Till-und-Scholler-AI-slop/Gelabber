@@ -818,7 +818,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     },
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
-    Look({ dress, language }) { wear(dress, language) },
+    Look({ dress, language, pair }) { wear(dress, language, true, pair) },
     Light({ on }) {
       bright = on
       if (on) light(); else { lamp?.release().catch(() => {}); lamp = null }
@@ -974,7 +974,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
 
   // Menus of a message. The browser's own menu stays for selected text, fields and links without a menu of ours.
   const LISTS = 'nav,.bar,.head,.lists,.lists-phone,.people-list'
-  let held = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
+  let held = false, marked = false, press = null, late = 0, tapped = { at: 0, x: 0, y: 0 }
   const context = (target, at) => {
     const el = wants(target, CONTEXT)
     if (!el) return false
@@ -985,6 +985,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   }
   addEventListener('pointerdown', e => {
     held = true
+    marked = !getSelection().isCollapsed
     const menu = [...root.querySelectorAll('dialog:popover-open')].at(-1)
     if (menu && !menu.contains(e.target) && !menu._button?.contains(e.target) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
     if (e.pointerType !== 'touch') return
@@ -1054,8 +1055,10 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const finger = e.pointerType === 'touch', own = e.target.closest('a,input,textarea')
     // On bars and lists a finger that stays means our menu or none, also on a link.
     if (finger && !e.target.closest('input,textarea') && e.target.closest(LISTS)) { e.preventDefault(); if (!wants(e.target, CONTEXT)) return }
-    else if (own && !(own._on >> CONTEXT & 1) || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
+    else if (own && !(own._on >> CONTEXT & 1) || (held && !finger ? marked : !getSelection().isCollapsed) || !wants(e.target, CONTEXT)) return
     e.preventDefault()
+    // Safari marks the word under the press before it asks for a menu.
+    if (held && !finger && !getSelection().isCollapsed) getSelection().empty()
     if (finger) { clearTimeout(press?.timer); press = null }
     const keyboard = e.button !== 2 && !finger, at = keyboard || finger ? null : [e.clientX, e.clientY]
     // The button is still down here, and its release would press the item under it.

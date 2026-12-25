@@ -97,6 +97,19 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
+  it('text that somebody marked keeps the menu of the browser, which copies it', {}, async page => {
+    await scene(page, 'talk')
+    const box = await page.locator('article').last().boundingBox()
+    await page.evaluate(() => {
+      getSelection().selectAllChildren([...document.querySelectorAll('article')].at(-1))
+      addEventListener('contextmenu', e => setTimeout(() => { globalThis.browsers = !e.defaultPrevented }))
+    })
+    await page.mouse.click(box.x + 200, box.y + 20, { button: 'right' })
+    await page.waitForFunction(() => globalThis.browsers === true)
+    assert.equal(await page.getByRole('menu').count(), 0)
+    assert.ok(await page.evaluate(() => !getSelection().isCollapsed))
+  })
+
   it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
     await scene(page, 'rail')
     await page.getByRole('button', { name: /^Werkstatt/ }).first().click({ button: 'right' })
@@ -128,6 +141,25 @@ everywhere(it => {
     assert.notEqual(await focused(page), 'BODY')
   })
 
+  it('a pane that its own button closes leaves the focus on the page', {}, async page => {
+    await scene(page, 'talk')
+    await control(page, 'Schließen').focus()
+    await page.keyboard.press('Enter')
+    await control(page, 'Schließen').waitFor({ state: 'hidden' })
+    assert.notEqual(await focused(page), 'BODY')
+  })
+
+  it('a row that grows later, as with a picture or a font that comes late, keeps the reader at the end', {}, async page => {
+    await scene(page, 'talk')
+    assert.ok((await place(page)).end < 2)
+    await list(page).evaluate(f => new Promise(done => {
+      const row = f.querySelector('article p')
+      new ResizeObserver((_, o) => { if (row.offsetHeight > 300) { o.disconnect(); requestAnimationFrame(() => requestAnimationFrame(done)) } }).observe(row)
+      row.style.paddingBottom = '300px'
+    }))
+    assert.ok((await place(page)).end < 2)
+  })
+
   it('a new message keeps the reader at the end, or where he reads', {}, async page => {
     await scene(page, 'talk-old')
     await page.locator('.to-newest-button').click()
@@ -144,6 +176,19 @@ everywhere(it => {
     assert.ok(Math.abs(await row.evaluate(e => e.getBoundingClientRect().top) - was) < 1)
     await page.locator('.to-newest-button').click()
     await page.getByText('Noch eine', { exact: true }).waitFor()
+    assert.ok((await place(page)).end < 2)
+  })
+
+  it('whom deletions below bring to the end is at the end, and follows what is new', {}, async page => {
+    await scene(page, 'talk')
+    await list(page).evaluate(f => { f.scrollTop -= 45 })
+    await page.locator('.to-newest-button').waitFor()
+    await page.locator('article', { hasText: 'Passt mir auch' }).last().dispatchEvent('contextmenu', { clientX: 600, clientY: 400, bubbles: true })
+    await control(page, 'Löschen').click()
+    await control(page, 'Löschen').click()
+    await page.locator('.to-newest-button').waitFor({ state: 'hidden' })
+    await other(page, 'Neu am Ende')
+    await page.getByText('Neu am Ende', { exact: true }).waitFor()
     assert.ok((await place(page)).end < 2)
   })
 
@@ -380,9 +425,11 @@ everywhere(it => {
     assert.deepEqual(await page.evaluate(() => told), [{ Notices: { may: 'Yes' } }])
     const show = (p, text, tag = 'room.4') => p.evaluate(([text, tag]) => mine.orders.Show([{ tag, title: 'Mira', text, path: '/d/4?m=7', picture: '', percent: 40, quiet: true }]), [text, tag])
     const texts = p => p.evaluate(() => shown.map(n => n.body))
+    // `waitForFunction` takes the promise of an async function for a yes, so this asks itself.
+    const front = (p, is) => p.evaluate(async is => { while ((await navigator.locks.query()).held.some(l => l.name === 'gelabber-front') !== is) await new Promise(r => setTimeout(r, 5)) }, is)
     // The page itself is a window in front until now.
     await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event('blur')) })
-    await page.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(page, false)
     const both = [show(page, 'Hallo'), show(other, 'Hallo')]
     await Promise.all(both)
     assert.equal((await texts(page)).length + (await texts(other)).length, 1)
@@ -393,14 +440,21 @@ everywhere(it => {
     await teller.evaluate(() => mine.orders.Hide({ tag: '' }))
     assert.equal((await texts(teller)).length, 0)
     await other.evaluate(() => mine.front(true))
-    await other.waitForFunction(async () => (await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(other, true)
     await show(page, 'Noch da?', 'room.6')
     assert.deepEqual(await texts(page), [])
     // What a push showed already is not shown again.
     await other.evaluate(() => { shown = [{ tag: 'room.7', body: 'schon da', data: { message: 7 } }]; mine.front(false) })
-    await other.waitForFunction(async () => !(await navigator.locks.query()).held.some(l => l.name === 'gelabber-front'))
+    await front(other, false)
     await show(other, 'Hallo', 'room.7')
     assert.deepEqual(await texts(other), ['schon da'])
+    // A browser may never say that a notice stands. The next message of the conversation still finds a window that tells it.
+    await page.evaluate(() => { navigator.serviceWorker.ready.then(w => { w.showNotification = () => { window.stuck = true; return new Promise(() => {}) } }) })
+    void show(page, 'Hallo', 'room.8').catch(() => {})
+    await page.waitForFunction(() => window.stuck)
+    await other.evaluate(() => navigator.locks.request('gelabber-notice room.8', { signal: AbortSignal.timeout(15_000) }, () => {}))
+    await show(other, 'Bist du da?', 'room.8')
+    assert.ok((await texts(other)).includes('Bist du da?'))
     const follow = key => other.evaluate(async key => { await mine.orders.Follow({ key }); return told.at(-1) }, key)
     // Another key of the server needs another subscription.
     for (const key of ['AQ-_', 'AQ-_', 'BQ-_']) assert.deepEqual(await follow(key), { Following: { endpoint: `https://push.example.org/${key}`, p256dh: 'p', auth: 'a' } })

@@ -114,6 +114,9 @@ dialog.finder-phone { margin: 0; max-width: none; max-height: none; width: 100vw
 [data-over][data-sheet]::backdrop { background: var(--lr-veil) }
 .menu-find { position: sticky; top: 0; z-index: 1; margin-block-end: 4px }
 .toasts { margin-block-end: 96px; max-width: calc(100% - 32px); z-index: 1 }
+/* Above the field for a message, wherever that ends: under it may be the bar of a call, and it grows with its text. */
+.composer { anchor-name: --composer }
+@supports (bottom: calc(anchor(--composer top, 0px) + 1px)) { :is(.toasts, #_) { bottom: max(96px, anchor(--composer top, 0px) + 8px); margin-block-end: 0 } }
 
 /* Sliders, bars, edges */
 input[type=range] { appearance: none; cursor: pointer; touch-action: pan-y; --track: linear-gradient(to right, var(--lr-accent-text) var(--at), var(--lr-field) var(--at)) }
@@ -136,6 +139,8 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 [role=application] img { display: block; max-width: none; user-select: none; -webkit-user-drag: none }
 [role=separator] { cursor: col-resize; touch-action: none; margin-inline: -2px; z-index: 1; transition: background-color .1s }
 [role=separator]:is(:hover, :active, :focus-visible) { background: var(--lr-accent-text); outline: none }
+/* Where the system paints with a few colours of its own, it takes the background away and shows this line. */
+[role=separator]:focus-visible { outline: 2px solid transparent; outline-offset: -2px }
 [data-resizing] * { cursor: col-resize !important; user-select: none }
 [role=tablist] { overflow-x: auto; scrollbar-width: none }
 [role=tab] { display: flex; flex-direction: column }
@@ -143,6 +148,7 @@ input[type=range]:disabled { opacity: .5; cursor: default }
 
 /* The surface that people draw on. */
 [data-canvas] { overflow: hidden; touch-action: none; user-select: none; outline: none; cursor: grab }
+[data-canvas]:focus-visible { outline: 2px solid var(--lr-focus); outline-offset: -2px }
 [data-canvas] > div:first-child:not([data-stands]) { position: absolute; inset: 0 auto auto 0; width: 0; height: 0; transform-origin: 0 0 }
 [data-ink] { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; overflow: visible; pointer-events: none }
 [data-stands] { position: absolute; inset: 0 auto auto 0 }

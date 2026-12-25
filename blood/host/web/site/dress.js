@@ -2,7 +2,7 @@
 // so it is a plain script in the head, and `dom.js` calls the same function later.
 {
   const root = document.documentElement
-  globalThis.wear = (dress, language, keep = true) => {
+  globalThis.wear = (dress, language, keep = true, pair = []) => {
     const names = getComputedStyle(root).getPropertyValue('--lr-names').trim().split(' ')
     const hex = n => `#${n.toString(16).padStart(6, '0')}`, put = (name, value) => value ? root.style.setProperty(name, value) : root.style.removeProperty(name)
     names.forEach((name, i) => { put(`--lr-${name}`, dress.colors[i] === undefined ? '' : hex(dress.colors[i])); put(`--ls-${name}`, dress.side[i] === undefined ? '' : hex(dress.side[i])) })
@@ -24,8 +24,11 @@
     root.dataset.icon = dress.icon
     document.querySelector('link[rel=icon]')?.setAttribute('href', `/icons/icon-${dress.icon === 'amber' ? '' : `${dress.icon}-`}192.png`)
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--lr-bg'))
-    if (keep) try { localStorage.setItem('dress', JSON.stringify([dress, language])) } catch {}
+    if (keep) try { localStorage.setItem('dress', JSON.stringify([dress, language, pair])) } catch {}
   }
   root.lang = navigator.languages.find(l => /^(de|en)(-|$)/i.test(l))?.slice(0, 2).toLowerCase() ?? 'en'
-  try { const last = JSON.parse(localStorage.getItem('dress')); if (last) wear(...last, false) } catch {}
+  // The device may have turned dark or light since then.
+  const night = matchMedia('(prefers-color-scheme: dark)')
+  globalThis.wearLast = () => { try { const [dress, language, pair] = JSON.parse(localStorage.getItem('dress')); wear(pair?.[+night.matches] ?? dress, language, false) } catch {} }
+  wearLast()
 }
