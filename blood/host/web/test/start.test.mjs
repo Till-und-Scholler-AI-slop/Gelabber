@@ -95,7 +95,8 @@ everywhere(it => {
     await page.getByRole('button', { name: 'pläne', exact: true }).click()
     await control(page, 'Nachricht an #pläne').waitFor()
     const at = page.url()
-    await page.evaluate(() => { globalThis.breaks = true; dispatchEvent(new Event('online')) })
+    // Soon after its start, however long the way here took: later only the page would be replaced.
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() - performance.now(); globalThis.breaks = true; dispatchEvent(new Event('online')) })
     await card(page).getByText('Gelabber ist auf einen Fehler gestoßen.').waitFor()
     assert.ok(await card(page).getByRole('button', { name: 'Neu laden' }).evaluate(el => el === document.activeElement))
     await page.keyboard.press('Enter')
@@ -116,7 +117,7 @@ everywhere(it => {
   it('a page that breaks shows an error in its place, and the lists beside it still lead everywhere', {}, async page => {
     await brittle(page)
     await enter(page)
-    await page.evaluate(() => new Promise(done => setTimeout(done, 5100)))
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 5100 })
     page.problems = []
     await page.evaluate(() => { globalThis.breaks = true; dispatchEvent(new Event('online')) })
     await page.getByText('Diese Seite ist auf einen Fehler gestoßen.').waitFor()
