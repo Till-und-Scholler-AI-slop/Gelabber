@@ -134,6 +134,15 @@ pub fn drop_joins_of(mut w: srv.live.World, server: model.Id<model.Server>, user
     }
 }
 
+/// Ends a server with all it holds. Whoever asked to come in hears that there is nothing left to wait for.
+pub fn end_server(mut w: srv.live.World, server: model.Id<model.Server>) needs { sql.Db } fails { sql.Error } {
+    for r in sql"SELECT ${columns_of_join()} FROM joins WHERE server = $server AND state <> $ACCEPTED".query_as<JoinRow>()? {
+        w.drop_applicant(r.person, server)?
+        w.tell(.User(r.person), .Join(.Withdrawn(r.id)))
+    }
+    w.drop_server(server)?
+}
+
 /// Lines about newcomers in one minute. A crowd that comes in at once would push the conversation away.
 const GREETED_MOST: u64 = 10
 

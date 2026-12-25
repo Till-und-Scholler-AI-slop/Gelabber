@@ -319,3 +319,28 @@ test "MSG-122 a saved message of a webhook stands under the name that it was sen
     let pane = p.app.screen.root.at(p.app.screen.root.find(.Aside, "Für später"))
     assert pane is .Some(n) && n.words().contains("Kran 3")
 }
+
+test "a saved message goes out of the list with the channel that its reader no longer sees, and comes back with it" {
+    let (p, _) = in_plans()
+    let .Some(room) = p.app.s.core.room else { return assert false }
+    p.press("allgemein")
+    p.press("Für später")
+    take_row(mut p, "Ich bin dabei", "Für später speichern")
+    let .Some(r) = p.fake.rooms.find({ r => r.name == "allgemein" }) else { return assert false }
+    p.press("pläne")
+    assert p.says("#allgemein · Sofa") && p.app.s.core.room == .Some(room)
+    let _ = p.fake.hidden.insert(r.id)
+    p.fake.tell(.Server(.RoomGone(r.id)))
+    p.settle()
+    assert p.says("Diese Nachricht gibt es für dich nicht mehr.") && !p.says("#allgemein · Sofa")
+    let _ = p.fake.hidden.remove(r.id)
+    p.fake.tell(.Server(.Room(r.clone())))
+    p.settle()
+    assert p.says("#allgemein · Sofa") && !p.says("Diese Nachricht gibt es für dich nicht mehr.")
+    // It went while the connection was away.
+    p.fake.messages.retain { m => !m.text.contains("Ich bin dabei") }
+    p.fake.restart()
+    p.settle()
+    p.wait(20_000)
+    assert p.says("Diese Nachricht gibt es für dich nicht mehr.")
+}

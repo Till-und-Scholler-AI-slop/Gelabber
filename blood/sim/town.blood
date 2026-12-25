@@ -14,6 +14,21 @@ pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.si
 layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
 layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, Crew, edge.Callers.Local }
 
+const LAST_FAILURE: str = "/data/failure"
+
+/// Remembers the statement that failed last. A server that breaks does not say why to its clients.
+layer Witness: sql.Db needs { sql.Db, std.sys.Fs } {
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        let got = try sql.Db.run(tx, kind, s, params, stmt_id)
+        if got is .Err(e) { let _: Option<()> = try std.sys.write_text(LAST_FAILURE, "$e in $s with ${std.text.join([ "$v" for v in params ], ", ")}") }
+        got?
+    }
+    ..
+}
+
+/// Notes that the server failed at something.
+fn note_broken(mut t: Town, what: str) needs { std.sys.Fs } { t.report.bad.push("the server broke at $what\n  the database said last: ${std.sys.Fs.read_text(LAST_FAILURE) ?? "nothing"}") }
+
 /// What came of a run.
 pub struct Report {
     /// What must not happen and did. Empty when all is well.
@@ -30,7 +45,7 @@ pub struct Report {
 pub fn Report.words(r: Report) -> str {
     if r.bad.is_empty() { return "" }
     let n = r.story.len()
-    "${std.text.join(r.story.slice(if n > 12 { n - 12 } else { 0 }, n), "\n")}\n${std.text.join(r.bad, "\n")}"
+    "${std.text.join(r.story.slice(if n > 40 { n - 40 } else { 0 }, n), "\n")}\n${std.text.join(r.bad, "\n")}"
 }
 
 pub struct Citizen { name: str, user: model.Id<model.User> }
@@ -108,7 +123,7 @@ fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.
     let at: u64 = 0
     let ends: u64 = 0
     while ends < 2 && t.report.bad.is_empty() {
-        provide { Machine, sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+        provide { Machine, sql.sqlite.Open("/data/gelabber.db", trusted: true), Witness } {
             let e = open()?
             defer e.close()
             open_calls(mut t, mut e, seed)

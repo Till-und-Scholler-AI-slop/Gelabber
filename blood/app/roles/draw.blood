@@ -303,7 +303,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     if s.ask is .Some(a) { ask(c, a, phone, mut b) }
     if s.adding && current(s, c) is .Some(r) { adder(s, c, r, phone, mut b) }
-    if s.picking || choosing(c) { picks(s, c, phone, mut b) }
+    if s.picking || choosing(c) && s.passed != c.server { picks(s, c, phone, mut b) }
 }
 
 fn ask(c: app.base.Core, a: Ask, phone: bool, mut b: view.Build<Msg>) {

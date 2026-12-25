@@ -110,3 +110,14 @@ test "OPS-037 OPS-008 a new report goes to the operators by mail at once, the ne
         assert mailed()? == []
     }
 }
+
+test "a report leads to a server only while it is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let (rafi, server) = (s.rafi.clone(), s.server)
+        report(mut s, rafi, .Person { user: s.till.user, on: .Some(server) })?
+        assert shown(mut s, .Reports {})?.0[0].about is .Person { on: .Some(_), .. }
+        s.world.act<()>(.None) { mut w => w.drop_server(server)? }?
+        assert shown(mut s, .Reports {})?.0[0].about is .Person { on: .None, .. }
+    }
+}

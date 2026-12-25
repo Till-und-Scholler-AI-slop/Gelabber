@@ -113,6 +113,20 @@ test "OPS-039 the operators have a row of their own above the conversations, fro
     assert p.says("Hier kannst du nicht antworten.") && !p.has("Nachricht an Betreiber")
 }
 
+test "official messages stay new when the server does not take note that they were read" {
+    let p = visit("/d/operator", sample())
+    p.tell(.Front { front: false })
+    p.fake.write_officially("Morgen ist Wartung.")
+    p.settle()
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9_000 })
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 1
+    p.fake.refuse = .None
+    p.tell(.Front { front: false })
+    p.tell(.Front { front: true })
+    assert p.app.s.core.contact.unread == 0 && p.fake.contact.unread == 0
+}
+
 test "OPS-040 a message of the operators is told like a direct one and is new until somebody looks at it" {
     let p = Play.start(move sample().fake, begin_telling())
     p.fake.write_officially("Morgen ist **Wartung**.")

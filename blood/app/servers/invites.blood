@@ -181,7 +181,10 @@ pub fn draw_invite_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             return
         }
         if s.into.wrong is .Some(t) { kit.message(mut b, "link", c.t(lang.invites.GONE), c.t(t)) }
-        else if s.into.refused is .Some(r) { kit.message(mut b, "warning", c.t(lang.invites.GONE), lang.refusal(c.language, r)) }
+        else if s.into.refused is .Some(r) {
+            kit.message(mut b, "warning", c.t(lang.invites.NOT_LOADED), lang.refusal(c.language, r))
+            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Invite(.Check))
+        }
         else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
     }
 }

@@ -88,7 +88,9 @@ pub fn call(l: model.Language, name: str, ms: i64) -> str {
     }
 }
 /// `won` are the answers with the most votes.
+/// `question` is empty for whoever may not read the poll.
 pub fn poll_ended(l: model.Language, question: str, won: Vec<str>) -> str {
+    if question.is_empty() { return match l { .German => "Eine Umfrage ist beendet, die du nicht sehen kannst.", .English => "A poll ended that you cannot see." } }
     let best = std.text.join(won, ", ")
     match l {
         .German => if won.is_empty() { "Umfrage beendet: „$question“. Niemand hat abgestimmt." } else if won.len() > 1 { "Umfrage beendet: „$question“. Unentschieden: $best." } else { "Umfrage beendet: „$question“. Gewonnen: $best." }

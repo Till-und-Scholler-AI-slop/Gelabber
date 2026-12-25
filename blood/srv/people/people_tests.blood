@@ -495,3 +495,19 @@ test "ACC-119 the archive has friends, requests, blocks, nicknames, privacy and 
         assert srv.live.shared_words(share(till.user))?.contains("blocked.json") && !srv.live.shared_words(share(eva.user))?.contains("block")
     }
 }
+
+test "a card for friends hides the status from strangers in a group too" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([tables()])?
+        let (rafi, eva) = (s.rafi.clone(), s.eva.clone())
+        s.world.act<()>(.None) { mut w =>
+            let room: model.Id<model.Room> = w.new_id()
+            w.put_room(model.Room { id: room, kind: .Group, name: "Trio" })?
+            for user in [rafi.user, eva.user] { w.put_chair(srv.live.Chair { room, user, added_ms: 1 })? }
+        }?
+        done(mut s, rafi, .Status(.Some(model.Status { text: "am See" })))?
+        assert sight(mut s, eva, rafi)? is .Some(x) && x.status is .Some(_)
+        done(mut s, rafi, .LetIn(model.LetIn { card_for_friends: true }))?
+        assert sight(mut s, eva, rafi)? is .Some(x) && x.status is .None
+    }
+}

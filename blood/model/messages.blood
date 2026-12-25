@@ -98,6 +98,7 @@ pub enum Message.Line {
     /// `lasted_ms` is absent for a call that nobody took.
     Call { lasted_ms: Option<i64> }
     /// `won` are the answers with the most votes: several when they tie, none when nobody voted.
+    /// `question` is empty for whoever may not read the poll.
     PollEnded { poll: Id<Message>, question: str, won: Vec<str> = [] }
     GroupNamed { name: str }
     GroupAdded { by: Id<User> }

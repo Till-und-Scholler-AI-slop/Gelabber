@@ -69,7 +69,7 @@ priv fn hand_over(mut w: srv.live.World, user: model.Id<model.User>) needs { sql
             continue
         }
         for r in w.rooms_of(s.id) { store.drop_files_of_room(r.id)? }
-        w.drop_server(s.id)?
+        srv.servers.end_server(mut w, s.id)?
     }
 }
 

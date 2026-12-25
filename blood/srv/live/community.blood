@@ -437,6 +437,7 @@ pub fn World.drop_room(mut w: World, id: model.Id<model.Room>) needs { sql.Db } 
         if x.kind == .Post { w.drop_room(x.id)? } else { w.put_room(model.Room { parent: .None, ..x.clone() })? }
     } }
     if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.board.away is .Some(a) && a.room == id { w.put_board(model.Board { away: .None, ..c.board.clone() })? }
+    if r.server is .Some(s) && w.servers.get_view(s) is .Some(c) && c.server.greet == .Some(id) { w.put_server(model.Server { greet: .None, ..c.server.clone() })? }
     w.end_hooks(id)?
     bury(id)?
     w.touched = true

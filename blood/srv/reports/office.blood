@@ -43,10 +43,14 @@ pub fn report_at(w: srv.live.World, id: model.Id<model.Report>) -> Option<model.
         .Message(m) => srv.post.find(m)?.is_some()
         .Person { user, .. } => w.people.get_view(user) is .Some(u) && u.state != .Gone
     }
+    // What was seen names a server that may be gone by now, and nothing leads there then.
+    let seen: model.Report.Seen = read(r.seen)?
+    if seen is .Message { message, author, room, server, on: .Some(s) } && !w.servers.contains(s) { seen = .Message { message: message.clone(), author: author.clone(), room: room.clone(), server: server.clone(), on: .None } }
+    if about is .Person { user, on: .Some(s) } && !w.servers.contains(s) { about = .Person { user, on: .None } }
     let done: Option<model.Operator.Closed> = .None
     if r.done_ms is .Some(at_ms) { done = .Some(model.Operator.Closed { at_ms, by: if r.done_by is .Some(u) { srv.accounts.email_of(u)? ?? "" } else { "" }, acted: r.acted, note: r.note.clone() }) }
     .Some(model.Operator.Report {
-        id, by: w.people.get_cloned(r.by) ?? model.User { id: r.by, name: "", username: "", state: .Gone }, by_email: srv.accounts.email_of(r.by)? ?? "", about, reason: read(r.reason)?, details: r.details.clone(), seen: read(r.seen)?
+        id, by: w.people.get_cloned(r.by) ?? model.User { id: r.by, name: "", username: "", state: .Gone }, by_email: srv.accounts.email_of(r.by)? ?? "", about, reason: read(r.reason)?, details: r.details.clone(), seen
         at_ms: id.made_ms(), there, done
     })
 }

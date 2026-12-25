@@ -94,6 +94,12 @@ priv fn tell_new(mut w: srv.live.World, m: model.Message, key: str, old: Option<
         w.tell(.Readers { room: m.room, of: [], not: .Some(written) }, .Message(.New { message: model.Message { answers: .Some(hidden(o.id)), ..m.clone() }, key: key.clone() }))
         return
     }
+    if m.line is .Some(.PollEnded { poll, .. }) {
+        let written = srv.live.Written { room: m.room, made_ms: poll.made_ms() }
+        w.tell(.Readers { room: m.room, of: [written.clone()], not: .None }, .Message(.New { message: m.clone(), key: key.clone() }))
+        w.tell(.Readers { room: m.room, of: [], not: .Some(written) }, .Message(.New { message: without_poll(m), key: key.clone() }))
+        return
+    }
     w.tell(.Room(m.room), .Message(.New { message: m.clone(), key: key.clone() }))
 }
 

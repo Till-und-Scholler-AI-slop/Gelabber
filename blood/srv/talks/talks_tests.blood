@@ -252,7 +252,7 @@ test "MSG-178 a group takes three to ten friends who do not block each other, an
         let make = model.Talk.Command.Group { key: "a", people: [rafi.user, eva.user, till.user], name: " Seefahrt " }
         let room = opened(mut s, till, make)?
         assert opened(mut s, till, make)? == room
-        let told = s.heard(eva)?
+        let told = s.heard(eva)?.filter({ e => !(e is .People(_)) })
         assert told.len() == 1 && told[0] is .Talk(.Changed { talk, people }) && talk.room.name == "Seefahrt" && talk.people.len() == 3 && people.len() == 3
         let many: Vec<model.Id<model.User>> = []
         for i in 0..8i64 {
@@ -346,5 +346,26 @@ test "VOX-217 somebody who is added to a group while its call runs sees the call
         assert ask(mut s, till, .Add { room, people: [eva.user] })? is .Yes(_)
         let got = s.heard(eva)?
         assert got.any({ e => e is .Call(.Now(c)) && c.room == room && c.sitters.len() == 1 }) && !got.any({ e => e is .Call(.Rings(_)) })
+    }
+}
+
+test "people who meet in a group see at once who of them is there" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = srv.live.Stage.open([srv.post.tables(), srv.links.tables()])?
+        let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+        let jo: model.Id<model.User> = s.world.new_id()
+        s.world.act<()>(.None) { mut w =>
+            w.put_person(model.User { id: jo, name: "Jo", username: "jo" })?
+            w.put_friends(rafi.user, jo, 1)?
+            w.put_friends(rafi.user, eva.user, 1)?
+            w.put_friends(rafi.user, till.user, 1)?
+        }?
+        let _ = s.heard(eva)?
+        let _ = s.heard(till)?
+        // Eva and Till have nothing else in common.
+        let room = opened(mut s, rafi, .Group { key: "a", people: [eva.user, jo], name: "" })?
+        assert !s.heard(till)?.any({ e => e is .People(.Shown(x)) && x.user == eva.user })
+        assert ask(mut s, rafi, .Add { room, people: [till.user] })? is .Yes(_)
+        for (viewer, other) in [(eva.clone(), till.user), (till, eva.user)] { assert s.heard(viewer)?.any({ e => e is .People(.Shown(x)) && x.user == other && x.presence == .Online }) }
     }
 }

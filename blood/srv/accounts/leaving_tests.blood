@@ -38,7 +38,7 @@ test "ACC-124 the server of an account that ends goes to the highest role, then 
 
 test "a server without another member ends with its owner, and the number of a person outlives everything about them" {
     provide { std.sys.Clock.Test, srv.live.Dice, std.sys.MemFs, sql.sqlite.Memory, store.Single } {
-        let s = srv.live.Stage.open([tables()])?
+        let s = srv.live.Stage.open([tables(), srv.servers.join_tables()])?
         has_account(s.till, "till")?
         has_account(s.rafi, "rafi")?
         let (server, rafi, till) = (s.server, s.rafi.user, s.till.user)

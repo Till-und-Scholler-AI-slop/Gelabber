@@ -224,3 +224,17 @@ test "SRV-130 SRV-095 a member sees their own links and revokes them, and not al
     p.press("Widerrufen")
     assert p.fake.invites.len() == 1 && p.says("Keiner deiner Einladungslinks ist gültig.")
 }
+
+test "a link in a message that was looked at too often shows its server once the wait is over" {
+    let s = sample()
+    let choir = s.fake.add_server("Chor am Hafen", [s.mira, s.rafi])
+    let code = s.fake.add_invite(choir, s.mira, model.Invite.Terms {}).code
+    let p = with_text(mut s, "Kommst du auch?")
+    p.fake.refuse = .Some(.TooOften { wait_ms: 9000 })
+    let _ = p.fake.write(s.mira, s.trips, "Hier: https://chat.example/invite/$code")
+    p.settle()
+    assert p.says("Das war zu oft") && !p.says("Chor am Hafen")
+    p.fake.refuse = .None
+    p.wait(10_000)
+    assert p.has("Beitreten: Chor am Hafen") && !p.says("Das war zu oft")
+}

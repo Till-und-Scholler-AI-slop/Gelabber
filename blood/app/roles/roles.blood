@@ -50,6 +50,8 @@ pub struct State {
     coming: Option<model.Id<model.Role>> = .None
     /// The dialog in which members pick roles, opened from the menu.
     picking: bool = false
+    /// The server that has yet to hear that the person is done with that dialog.
+    passed: Option<model.Id<model.Server>> = .None
     /// The access of a channel as it is being chosen.
     lists: Option<Lists> = .None
     /// The channels ticked to take over the access of their category.
@@ -415,7 +417,10 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Picking => s.picking = true
         .Chosen => {
             s.picking = false
-            if choosing(c) { c.ask(.Role(.Chosen { server })) }
+            if choosing(c) && s.passed != .Some(server) {
+                s.passed = .Some(server)
+                c.ask(.Role(.Chosen { server }))
+            }
         }
         .Limit { room, uses, on } => put_list(mut s, c, room, uses) { mut l => if on != l.is_some() { l = if on { .Some(model.Admits {}) } else { .None } } }
         .Admit { room, uses, who, on } => put_list(mut s, c, room, uses) { mut l => l = admitted(l, who, on) }
@@ -482,6 +487,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Yes { command: .Role(cmd), reply } => done(mut s, cmd, reply, mut c)
         .No { command: .Role(cmd), refusal } => {
+            if cmd is .Chosen { .. } { s.passed = .None }
             let typing = s.saving && (cmd is .Add { .. } | .Change { .. } | .Access { .. })
             s.saving = false
             if typing { s.wrong = .Some(refusal.clone()) }
@@ -509,6 +515,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
 }
 
 fn done(mut s: State, cmd: model.Role.Command, reply: model.Reply, mut c: app.base.Core) {
+    if cmd is .Chosen { .. } { s.passed = .None }
     if reply is .Role(.Added(id)) {
         s.coming = .Some(id)
         s.saving = false

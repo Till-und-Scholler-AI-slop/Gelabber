@@ -179,6 +179,7 @@ fn done(mut s: State, cmd: model.Report.Command, reply: model.Reply, mut c: app.
         }
         (.Flags { server }, .Report(.Flags { flags, people, total })) => {
             for u in people { c.meet(u) }
+            c.put_flags(server, total)
             if s.flags is .Some(f) && f.server == server { s.flags = .Some(Flags { server, all: .Some(flags.clone()), total }) }
         }
         (.Handled { flag, .. }, _) => { if s.flags is .Some(f) && f.all is .Some(all) { s.flags = .Some(Flags { server: f.server, all: .Some(all.filter({ x => x.id != flag })), total: f.total }) } }

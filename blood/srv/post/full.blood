@@ -48,6 +48,10 @@ pub fn faces(id: model.Id<model.Message>) -> Vec<(srv.live.Audience, model.Messa
     m.poll = poll_of(id, .None)?
     let own = srv.live.Written { room: m.room, made_ms: m.made_ms }
     let everybody = srv.live.Audience.Readers { room: m.room, of: [own.clone()], not: .None }
+    if m.line is .Some(.PollEnded { poll, .. }) {
+        let there = srv.live.Written { room: m.room, made_ms: poll.made_ms() }
+        return [(.Readers { room: m.room, of: [own.clone(), there.clone()], not: .None }, m.clone()), (.Readers { room: m.room, of: [own], not: .Some(there) }, without_poll(m))]
+    }
     let .Some(answered) = r.answers else { return [(everybody, m)] }
     let .Some(o) = row_at(answered)? else {
         m.answers = .Some(model.Message.Original { id: answered, what: .Deleted })

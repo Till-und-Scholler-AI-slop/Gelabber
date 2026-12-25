@@ -160,6 +160,24 @@ test "SRV-156 SRV-157 a person has at most ten open requests, and takes back the
     }
 }
 
+test "whoever waits to come into a server, or was declined there, hears when the server ends" {
+    for declined in [false, true] {
+        provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+            let s = open()?
+            let (till, rafi, eva) = (s.till.clone(), s.rafi.clone(), s.eva.clone())
+            let server = s.server
+            set_all(mut s, [.Asks(true)])?
+            let code = link(mut s, rafi, model.Invite.Terms {})?
+            let id = asked(mut s, eva, code, "")?
+            if declined { let _ = ask(mut s, till, .Join(.Decline { ids: [id] }))? }
+            let _ = s.heard(eva)?
+            let _ = ask(mut s, till, .Server(.Delete { server }))?
+            assert s.heard(eva)?.contains(model.Event.Join(.Withdrawn(id)))
+            assert start_joins(s.world, eva)?.asked.is_empty()
+        }
+    }
+}
+
 test "SRV-165 SRV-166 SRV-167 SRV-168 new members accept the rules they read, and nobody who was there before" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = open()?

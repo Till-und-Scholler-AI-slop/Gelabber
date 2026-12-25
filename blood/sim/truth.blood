@@ -90,6 +90,12 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     }
     t.devices[i].tell(.Timer { tag: "sim" })
     let _ = rest(mut t, mut e)?
+    // What was asked for too often comes by itself when the wait is over.
+    let words = t.devices[i].app.screen.root.words()
+    if without_seconds(words) != words {
+        pass(mut t, mut e, 60_000)?
+        let _ = rest(mut t, mut e)?
+    }
     t.devices[i].calm(srv.live.now_ms())
     read_pins(mut t, mut e, i)?
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
@@ -101,6 +107,13 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     let _ = rest(mut t, mut e)?
     read_pins(mut t, mut e, at)?
     for d in [i, at] { try_again(mut t, mut e, d)? }
+    // Not every page says that it was asked for too often.
+    if t.devices[at].refused.any({ r => r is .TooOften { .. } }) {
+        pass(mut t, mut e, 60_000)?
+        t.devices[at].restart(srv.live.now_ms())
+        let _ = rest(mut t, mut e)?
+    }
+    meet_strangers(mut t, e, i, at)
     compare_core(mut t, i, at)
     let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
     if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
@@ -172,6 +185,14 @@ fn check_files(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { st
 fn files_in(n: view.Node, mut out: Vec<str>) {
     if n.href.starts_with("/api/") && !out.contains(n.href) { out.push(n.href.clone()) }
     for kid in n.kids { files_in(kid, mut out) }
+}
+
+/// Nobody tells a device what somebody changes with whom its owner shares nothing any more. The next page that shows
+/// such a person brings them along, and only the new start has just loaded one.
+fn meet_strangers(mut t: Town, e: edge.Edge, i: u64, at: u64) {
+    let me = t.devices[i].app.s.core.me
+    let far = t.devices[at].app.s.core.people.values_view().to_vec().filter({ u => !e.app.world.are_near(me, u.id) })
+    for u in far { t.devices[i].app.s.core.meet(u) }
 }
 
 /// The same people, servers, rooms and members.
@@ -274,6 +295,8 @@ fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     // The emoji beside a message follow what this device used last. The other one draws all anew for
     // them, and this one does not, so that a row that it forgot to draw again shows.
     t.devices[at].app.s.messages.quick = t.devices[i].app.s.messages.quick.clone()
+    // A new start has no page behind it to go back to.
+    t.devices[at].app.s.core.came_from = t.devices[i].app.s.core.came_from.clone()
     t.devices[at].app.s.core.rev += 1
     // The numbers of the operator are as old as the page, and the new start is one more connection itself.
     t.devices[at].app.s.operator.overview = t.devices[i].app.s.operator.overview.clone()

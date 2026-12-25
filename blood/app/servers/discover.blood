@@ -25,6 +25,8 @@ pub enum FindMsg {
     Tongue(u64)
     Theme(u64)
     More
+    /// The page was refused.
+    Again
     Join(model.Id<model.Server>)
     Open(model.Id<model.Server>)
     Tab(u64)
@@ -82,6 +84,7 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
             s.finding.busy = true
             c.ask(.Find(wanted(c, s.finding.servers.len())))
         }
+        .Again => look_around(mut s, mut c)
         .Join(id) => {
             if s.finding.joining.is_some() { return }
             s.finding.joining = .Some(id)
@@ -189,6 +192,7 @@ fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     if f.wrong is .Some(r) {
         b.words(.Alert, "field-error", lang.refusal(c.language, r))
+        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), icon: "retry", flags: if f.busy { view.BUSY } else { 0 } }, Msg.Find(.Again)) }
         return
     }
     if !f.loaded {

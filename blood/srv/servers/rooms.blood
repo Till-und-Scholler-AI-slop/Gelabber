@@ -149,7 +149,6 @@ priv fn delete_room(mut w: srv.live.World, who: srv.live.Actor, id: model.Id<mod
     w.drop_room(id)?
     let .Some(server) = r.server else { return }
     w.audit(who, server, if r.kind == .Category { .CategoryDeleted } else { .RoomDeleted }, srv.live.Entry { name: r.name })?
-    if w.servers.get_view(server) is .Some(c) && c.server.greet == .Some(id) { w.put_server(model.Server { greet: .None, ..c.server.clone() })? }
 }
 
 priv fn confirm(mut w: srv.live.World, who: srv.live.Actor, c: model.Confirmed) needs { sql.Db } fails { sql.Error, model.Refusal } {

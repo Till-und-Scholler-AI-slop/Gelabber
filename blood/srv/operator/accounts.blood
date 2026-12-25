@@ -100,7 +100,7 @@ priv fn delete(mut w: srv.live.World, me: Operator, id: model.Id<model.User>, em
             what = "$what; server ${f.server.n} to ${to.n}"
         } else {
             for r in w.rooms_of(f.server) { store.drop_files_of_room(r.id)? }
-            w.drop_server(f.server)?
+            srv.servers.end_server(mut w, f.server)?
             what = "$what; server ${f.server.n} deleted"
         }
     }

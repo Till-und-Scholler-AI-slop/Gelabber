@@ -153,6 +153,7 @@ priv fn newest(w: srv.live.World, who: srv.live.Actor) -> Vec<model.Message> nee
 priv fn hear(mut w: srv.live.World, audience: srv.live.Audience, event: model.Event) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     srv.notify.hear(mut w, event)?
     srv.search.hear(event)?
+    srv.reports.hear(mut w, event)?
     srv.bots.hear(mut w, audience, event)?
 }
 

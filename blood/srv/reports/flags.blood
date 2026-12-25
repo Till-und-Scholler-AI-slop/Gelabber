@@ -48,6 +48,12 @@ priv fn tell_open(mut w: srv.live.World, server: model.Id<model.Server>) needs {
     for user in lookers { w.tell(.User(user), .Report(.Open(model.Report.Open { server, flags: count_open(w, user, heaps) }))) }
 }
 
+/// The flags in a post go with it. Clients count channels on their own, and may not have the post.
+pub fn hear(mut w: srv.live.World, event: model.Event) needs { sql.Db } fails { sql.Error } {
+    let .Post(.Gone { post, .. }) = event else { return }
+    for server in store.ids<model.Server>(sql"SELECT DISTINCT server AS id FROM flags WHERE room = $post")? { tell_open(mut w, server)? }
+}
+
 @derive(sql.Row)
 priv struct FlagRow {
     id: model.Id<model.Report>

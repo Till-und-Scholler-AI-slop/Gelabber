@@ -202,13 +202,14 @@ priv fn choose(mut w: srv.live.World, me: model.Id<model.User>, move m: srv.live
     w.note_presence(me)
 }
 
-/// Everybody on a server with this person who is no friend.
+/// Everybody on a server or in a group with this person who is no friend.
 priv fn strangers_near(w: srv.live.World, me: model.Id<model.User>) -> Vec<model.Id<model.User>> {
     let out: Set<model.Id<model.User>> = Set.new()
     for s in w.servers_of(me) {
         let .Some(c) = w.servers.get_view(s.id) else { continue }
         for id in c.members.keys_view() { if id != me && !w.are_friends(me, id) { let _ = out.insert(id) } }
     }
+    for room in w.talks_of(me) { for id in w.circle(room) { if id != me && !w.are_friends(me, id) { let _ = out.insert(id) } } }
     out.items_view().to_vec()
 }
 

@@ -180,9 +180,15 @@ priv fn dress(w: srv.live.World, reader: model.Id<model.User>, room: model.Id<mo
             })
         }
         if r.origin is .Some(message) && r.origin_room is .Some(from) && srv.live.reads(w, reader, from, r.origin_ms ?? 0) { m.forwarded = .Some(.From { room: from, message }) }
+        if m.line is .Some(.PollEnded { poll, .. }) && !srv.live.reads(w, reader, room, poll.made_ms()) { m = without_poll(m) }
         out.push(move m)
     }
     out
+}
+
+/// The line about the end of a poll, for those who may not read the poll.
+priv fn without_poll(m: model.Message) -> model.Message {
+    match m.line { .Some(.PollEnded { poll, .. }) => model.Message { line: .Some(.PollEnded { poll, question: "" }), ..m.clone() }, _ => m.clone() }
 }
 
 /// One message with its original, its reactions and its pin, for a reader who may read it.
