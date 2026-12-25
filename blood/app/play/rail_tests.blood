@@ -101,6 +101,17 @@ test "SRV-036 the menu of a server makes a folder with others that are picked th
     assert tiles(p) == ["Ordner Sofa und Garten", "Sofa", "Garten", "Chor", "Werkstatt"]
 }
 
+test "a server that is gone takes the question about leaving it along, so that the next one is not left" {
+    let p = four()
+    let chor = model.Id<model.Server> { n: server(p, "Chor") }
+    p.menu_on("Chor")
+    p.press("Server verlassen")
+    assert p.app.screen.root.count(.Dialog) == 1
+    p.fake.tell(.Server(.Left(chor)))
+    p.settle()
+    assert p.app.screen.root.count(.Dialog) == 0
+}
+
 test "SRV-037 APP-062 a closed folder shows its servers small and what is new in all of them, and stays closed on this device" {
     let s = sample()
     s.street()
