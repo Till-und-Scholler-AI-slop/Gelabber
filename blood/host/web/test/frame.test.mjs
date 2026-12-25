@@ -137,9 +137,12 @@ everywhere(it => {
     const said = async () => {
       await rooms.getByRole('button', { name: 'allgemein', exact: true }).click({ button: 'right' })
       await page.getByRole('menuitem', { name: 'Link zum Kanal kopieren' }).click()
-      const toast = page.getByRole('status').filter({ hasText: 'Kopiert' })
-      const [low, high] = [await toast.boundingBox(), await field.boundingBox()]
-      assert.ok(low.y + low.height <= high.y, `the notice ends at ${low.y + low.height}, the field begins at ${high.y}`)
+      // The same words said again take the place of the notice that is still there, so both are measured in one step.
+      const [end, begin] = await (await page.waitForFunction(field => {
+        const toast = [...document.querySelectorAll('[role=status]')].find(e => e.textContent.includes('Kopiert') && e.checkVisibility())
+        return toast && [toast.getBoundingClientRect().bottom, field.getBoundingClientRect().top]
+      }, await field.elementHandle())).jsonValue()
+      assert.ok(end <= begin, `the notice ends at ${end}, the field begins at ${begin}`)
     }
     await said()
     await rooms.getByRole('button', { name: /^Wohnzimmer/ }).first().click()
