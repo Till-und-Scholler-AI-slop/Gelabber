@@ -32,8 +32,8 @@ From `docker run` until `/ready` answers, asked every 20 ms, with 512 MB and one
 | | Quiet moment | Computer busy |
 |---|---|---|
 | First start: it makes the database with all tables | 1.9 to 2.1 s | 3.0 s, and once 21 s while four other heavy programs began |
-| Later starts | 0.8 s | 1.2 s |
-| After `docker kill`, with 700 messages | | 6.0 s |
+| Later starts | 0.7 to 0.8 s | 1.2 s |
+| After `docker kill`, with 700 messages | 0.6 s | 6.0 s |
 
 `docker stop` took 0.6 to 1.8 s, with status 0. Everything that the server had confirmed was there afterwards, once: 366
 messages after the stop and 694 after the kill, written by six people while it happened.
