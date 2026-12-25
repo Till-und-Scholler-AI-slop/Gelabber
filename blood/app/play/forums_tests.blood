@@ -398,8 +398,9 @@ test "a message forwarded from a post names the post, also to whoever has never 
         let (sofa, mira, general, parking) = (s.sofa, s.mira, s.general, h.parking)
         if early { copy_of_parking(mut s.fake, general, mira, parking) }
         let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${general.n}", ..begin_wide() })
+        if !early { assert p.app.s.core.post(parking) is .None }
         if !early { copy_of_parking(mut p.fake, general, mira, parking) }
         p.settle()
-        assert p.has("#$PARKING")
+        assert p.has(PARKING)
     }
 }

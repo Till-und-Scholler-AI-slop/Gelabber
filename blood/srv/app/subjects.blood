@@ -196,7 +196,10 @@ priv fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) ->
 priv fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock, std.sys.Fs } fails { sql.Error } {
     srv.accounts.tick(mut w)?
     srv.accounts.tick_archives(mut w)?
-    for l in srv.accounts.leftovers()? { if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? } }
+    for l in srv.accounts.leftovers()? {
+        srv.operator.tell_work(mut w)?
+        if forget(mut w, l.user, l.keep)? { srv.accounts.forgotten(l.user)? }
+    }
     srv.people.tick(mut w)?
     srv.profile.tick()?
     srv.later.tick(mut w)?

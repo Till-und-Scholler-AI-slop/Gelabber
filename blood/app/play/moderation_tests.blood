@@ -149,6 +149,15 @@ test "SRV-185 removing the inactive says first how many they are" {
     assert p.says("1 Mitglied entfernt.")
 }
 
+test "a server that is gone takes an open question about its members along" {
+    let (p, _) = open_mod("members", 1280, true)
+    p.press("Inaktive entfernen")
+    assert p.app.screen.root.count(.Dialog) == 1
+    p.fake.tell(.Server(.Left(p.sofa())))
+    p.settle()
+    assert p.app.screen.root.count(.Dialog) == 0
+}
+
 test "SRV-169 SRV-170 the waiting period and the age of an account apply at once" {
     let (p, _) = open_mod("safety", 1280, false)
     p.choose_in("Wartezeit für neue Mitglieder: Aus", "10 Minuten")

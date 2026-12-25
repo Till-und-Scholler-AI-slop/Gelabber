@@ -79,17 +79,17 @@ test "SRV-119 SRV-120 what somebody is called on a server stands there, and leav
     p.type_into("Anzeigename", "Käpt'n")
     p.type_into("Pronomen", "sie/ihr")
     p.press("Speichern")
-    assert p.app.s.core.person(me) == "Käpt'n"
+    assert p.app.s.core.person_in(.Some(p.sofa()), me) == "Käpt'n"
     // Nothing is kept of a name that the server refuses, and the reason stands under the field.
     p.fake.refuse = .Some(.Bad { field: .Name, why: .Taken })
     p.type_into("Anzeigename", "Rafi (Betreiber)")
     p.press("Speichern")
-    assert !p.hint("Anzeigename").is_empty() && p.app.s.core.person(me) == "Käpt'n"
+    assert !p.hint("Anzeigename").is_empty() && p.app.s.core.person_in(.Some(p.sofa()), me) == "Käpt'n"
     p.fake.refuse = .None
     p.type_into("Anzeigename", "")
     p.type_into("Pronomen", "")
     p.press("Speichern")
-    assert p.app.s.core.person(me) == "Rafi"
+    assert p.app.s.core.person_in(.Some(p.sofa()), me) == "Rafi"
 }
 
 test "SRV-119 SRV-120 SRV-121 during a timeout the profile on that server says until when and takes nothing" {
@@ -122,7 +122,9 @@ test "SRV-121 a server gets a picture and a banner of its own, seen there only" 
     let own = p.app.s.core.member(sofa, me).and_then({ move m => m.picture }) ?? model.Id<model.File> { n: 0 }
     assert own.n != 0
     assert p.fake.user(me).picture == before && p.fake.here.get_cloned((sofa, me)) is .Some(h) && h.banner.is_some()
+    p.visit(.Room { server: sofa, room: p.app.s.core.rooms_of(sofa, .Text)[0].id })
     assert p.app.s.core.picture(me, false).contains("${own.n}")
+    p.tell(.Went { path: "/settings/profile" })
     p.press("Profilbild entfernen")
     assert p.app.s.core.member(sofa, me) is .Some(m) && m.picture is .None
 }

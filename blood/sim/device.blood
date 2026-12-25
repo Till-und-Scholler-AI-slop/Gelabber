@@ -431,6 +431,7 @@ pub fn Device.calm(mut d: Device, now: i64) needs { Air } {
     d.app.s.messages.files.rev += 1
     d.app.s.later.planned = false
     d.app.s.contact.open = .None
+    if d.app.s.forums.page is .Some(p) && p.guide { app.forums.update(mut d.app.s.forums, .Guide, mut d.app.s.core) }
     if d.app.s.forums.page is .Some(p) && !p.tags.is_empty() { app.forums.update(mut d.app.s.forums, .AllTags, mut d.app.s.core) }
     d.app.s.people.badge = ""
     d.app.s.servers.numbers.table = false

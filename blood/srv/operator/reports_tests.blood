@@ -49,6 +49,17 @@ test "OPS-004 OPS-035 OPS-036 reports come from old to new with what was seen, c
     }
 }
 
+test "what a deleted account reported waits no longer, and the operators see that at once" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = office()?
+        let (till, eva) = (s.till.clone(), s.eva.clone())
+        report(mut s, eva, .Person { user: s.rafi.user, on: .None })?
+        assert s.heard(till)?.contains(.Operator(.Reports(1)))
+        let _ = ask(mut s, till, .Delete { id: eva.user, email: "eva@example.org", note: "Asked for it", fates: [] })?
+        assert s.heard(till)?.contains(.Operator(.Reports(0)))
+    }
+}
+
 test "OPS-036 taking a server out of the directory or blocking it closes the reports about it as acted on, and no others" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = office()?
