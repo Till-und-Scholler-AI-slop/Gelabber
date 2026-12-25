@@ -53,6 +53,7 @@ fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         v.on_input() { move e => note_input(id, ears, e) }
     } else { d.reacts(n, c, mut v) }
     let inner = Ctx { hot: !off && v.is_hovered(me), mute: true, ..c }
+    if !off && !noted { d.point(me, .Pointer, mut v) }
     let over = v.style(ui.Style { clip_children: !(s.radius is .Full) })
     let g = v.open_stack("c", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: over })
     d.stripe(n, s, r, mut v)
@@ -156,6 +157,7 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     v.end(g)
     let id = n.id
     let off = n.has(view.DISABLED)
+    if !off { d.point(v.scope_id().child("b"), .Text, mut v) }
     let many = n.kind is .Area
     let breaks = n.has(view.BREAKS)
     // An empty field hears the arrow that has nowhere to go.
@@ -227,8 +229,11 @@ fn Desk.list(d: Desk, n: view.Node, up: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
     v.on_input() { move e =>
         match e.kind {
             .Wheel { dy, .. } => .Send(.Scroll { id, dy })
-            .Move => if held { .Send(.Mark { id, did: .Go, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else if d.key_under(root, e.y) == over { .Pass } else { .Send(.Over { id, y: e.y }) }
-            .Leave => if over == 0 { .Pass } else { .Send(.Out { id }) }
+            .Move => if held { .Send(.Mark { id, did: .Go, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else if d.key_under(root, e.y) != over { .Send(.Over { id, y: e.y }) } else {
+                let on = !d.coarse && d.over_text(root, e.x, e.y)
+                if on == d.on_text { .Pass } else { .Send(.OnText { on }) }
+            }
+            .Leave => if over == 0 && !d.on_text { .Pass } else { .Send(.Out { id }) }
             .Focus => .Send(.Focus { id })
             .Blur => .Send(.Blur { id })
             .Text { text } => if stood || text == " " { .Pass } else { .Send(.Typed { text: text.clone() }) }
@@ -358,6 +363,7 @@ fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let off = n.has(view.DISABLED)
     let st = v.style(ui.Style { focus_for: d.ring(v.scope_id().child("b")), bg: .Some(ui.Color.clear()), hover_bg: .Some(if grip { d.ink(.AccentText) } else { ui.Color.clear() }), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
     let id = n.id
+    if !off { d.point(v.scope_id().child("b"), if grip { .ResizeEW } else { .Pointer }, mut v) }
     v.button_box("b", n.label, .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, if grip { Msg.Press { id } } else { Msg.Focus { id } })
     v.describe(if off { ui.DISABLED } else { 0 }, if n.text.is_empty() { "$value" } else { n.text.clone() })
     v.on_input() { move e =>

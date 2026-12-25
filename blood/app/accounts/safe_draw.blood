@@ -302,7 +302,7 @@ fn stale(s: Safe, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
 /// What the dialog is about, apart from the proof.
 fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     match d {
-        .Password => kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.new.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: none_if(s.old_is_wrong(), at_field(s, c, .Password)), flags: view.SECRET, key: 11 }, SafeMsg.New { text: "" })
+        .Password => kit.field(mut b, kit.Field { label: c.t(lang.accounts.NEW_PASSWORD), value: s.new.clone(), fill: "new-password", hint: c.t(lang.accounts.PASSWORD_HINT), error: none_if(s.old_is_wrong(), at_field(s, c, .Password)), flags: view.SECRET | view.AUTOFOCUS, key: 11 }, SafeMsg.New { text: "" })
         .Email => kit.field(mut b, kit.Field { label: c.t(lang.security.EMAIL_NEW), value: s.email.clone(), fill: "email", error: at_field(s, c, .Email), flags: view.AUTOFOCUS, key: 12 }, SafeMsg.Email { text: "" })
         .CodesScan { key, address } => {
             b.el(.Col, "enter-code") { mut b => kit.qr(mut b, c.t(lang.security.SCAN_LABEL), address) }
@@ -340,7 +340,7 @@ fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
 
 fn proof_fields(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     // Their own field stands above the proof and has the cursor.
-    let named = d is .Email | .PasskeyAdd
+    let named = d is .Email | .Password | .PasskeyAdd
     if s.asks_password(d) { kit.field(mut b, kit.Field { label: c.t(lang.security.PASSWORD_NOW), value: s.password.clone(), fill: "current-password", error: none_if(d is .Password && !s.old_is_wrong(), at_field(s, c, .Password)), flags: view.SECRET | (if named { 0 } else { view.AUTOFOCUS }), key: 21 }, SafeMsg.Password { text: "" }) }
     if !s.asks_code(d) { return }
     let (label, hint) = match d { .Code => (c.t(lang.security.LET_IN_CODE), ""), .CodesScan { .. } => (c.t(lang.security.CODE), ""), _ => (c.t(lang.security.CODE), c.t(lang.security.CODE_HINT)) }

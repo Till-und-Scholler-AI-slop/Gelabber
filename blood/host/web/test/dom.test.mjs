@@ -337,6 +337,34 @@ everywhere(it => {
     assert.equal(await page.locator('.inks').evaluate(e => e.textContent.replace('\u200b', '')), '**sehr gut**')
   })
 
+  it('suggestions stay at their field when they get fewer and when the keyboard of a phone takes half the window', { width: 390, touch: true }, async page => {
+    await scene(page, 'offer', true)
+    const gap = () => page.evaluate(() => document.querySelector('.composer').getBoundingClientRect().top - document.querySelector('.suggestions').getBoundingClientRect().bottom)
+    const at = async (what, change) => {
+      await change()
+      await page.waitForFunction(() => { const by = document.querySelector('.composer')?.getBoundingClientRect().top - document.querySelector('.suggestions')?.getBoundingClientRect().bottom; return by >= 0 && by < 12 }, null, { timeout: 5000 }).catch(async () => assert.fail(`${what}: ${await gap()} between both`))
+    }
+    await at('open', async () => {})
+    await at('fewer', () => page.keyboard.type('mi'))
+    await at('more', async () => { await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace') })
+    await at('keyboard', () => page.setViewportSize({ width: 390, height: 450 }))
+  })
+
+  it('a long name gives way to the time of the message, which stays on one line', { width: 390, touch: true }, async page => {
+    await scene(page, 'direct-call', true)
+    const [name, time] = await page.locator('.message-head').first().evaluate(e => [...e.children].map(x => { const r = x.getBoundingClientRect(); return { left: r.left, right: r.right, height: r.height } }))
+    assert.ok(time.height < 30 && name.height < 30, `${name.height} and ${time.height} high`)
+    assert.ok(time.left >= name.right && time.right <= 390 - 16, `the time ends at ${time.right}`)
+  })
+
+  it('a list that opens over its field leaves the label in sight', { height: 460 }, async page => {
+    await scene(page, 'mod-safety')
+    const open = page.getByRole('button', { name: /^Konto muss älter sein als: / })
+    await open.click()
+    const menu = await page.getByRole('menu').boundingBox(), field = await page.locator('.field', { has: open }).boundingBox()
+    assert.ok(menu.y + menu.height <= field.y, `the list ends at ${menu.y + menu.height}, the field begins at ${field.y}`)
+  })
+
   it('MSG-023 formatted text can be read while its message is edited', {}, async page => {
     await scene(page, 'talk')
     await page.getByRole('textbox', { name: 'Nachricht an #allgemein' }).press('ArrowUp')
