@@ -1,18 +1,9 @@
 // Addresses, the browser's back button and Escape, with the real history of a real browser.
 import assert from 'node:assert/strict'
-import { control, everywhere, ORIGIN, serve } from './site.mjs'
+import { control, enter, everywhere } from './site.mjs'
 
 const path = page => page.evaluate(() => location.pathname + location.search)
 const button = (page, name) => page.getByRole('button', { name, exact: true })
-
-async function enter(page, at = '/') {
-  await serve(page)
-  await page.goto(ORIGIN + at)
-  await control(page, 'E-Mail-Adresse').fill('rafi@example.test')
-  await control(page, 'Passwort').fill('correct horse')
-  await page.keyboard.press('Enter')
-  page.problems = []
-}
 
 everywhere(it => {
   it('back and forward walk through the channels, and an address opens the same page again', {}, async page => {
