@@ -113,3 +113,31 @@ test "VOX-114 the server hears again what a viewer chose, whenever the Live begi
         assert uttered(e.take()).any { m => m is .Share { offer: .Some(o), .. } && o.sharp != model.Picture.Settings {}.sharp }
     }
 }
+
+test "VOX-125 a Live that the server keeps back for our line says so soon, until it has come for a while" {
+    let told: Vec<i64> = []
+    let t = Tile.new(2, .Live, .Large)
+    for s in 0i64..30 {
+        // From 5 to 20 it stands still, but for a try at 12 that fails at once.
+        t.held = s >= 5 && s < 20 && s != 12
+        t.suffers(false, s * 1_000 * SMS)
+        if t.ails.stands(s * 1_000 * SMS) { told.push(s) }
+    }
+    assert told == [s for s in 7i64..23]
+}
+
+test "the word of the server that it keeps a picture back reaches the window" {
+    provide { opus.Native } {
+        let e = joined(model.Call.Rights {})?
+        defer e.close()
+        e.show(2, .Live, .Large)
+        let _ = e.take()
+        e.receive(.Main, say(.Held { seat: 2, source: .Live, on: true }, 1), 0)?
+        let told: Vec<Vec<model.Call.Limited>> = []
+        for t in 1i64..=40 {
+            e.on_time(t * 100 * SMS)
+            for d in e.take() { if d is .Tell(.Limits(all)) { told.push(all.clone()) } }
+        }
+        assert told == [[model.Call.Limited { seat: 2, by: .Line }]]
+    }
+}

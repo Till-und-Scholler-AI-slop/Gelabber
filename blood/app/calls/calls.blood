@@ -479,6 +479,8 @@ fn tell_reach(mut s: State, mut c: app.base.Core) {
 fn sent_on(mut s: State, room: model.Id<model.Room>, why: model.Call.Sent, mut c: app.base.Core) {
     let name = if c.room_at(room) is .Some(r) { c.room_name(r) } else { "" }
     c.say(lang.calls.sent(c.language, why, name))
+    // Who looks at the call goes along with it. Any other page stays.
+    if c.calls.here is .Some(h) && c.room == .Some(h.seat.room) { c.open_room(room) }
     go(mut s, room, false, .Always, mut c)
 }
 
@@ -491,9 +493,10 @@ fn tell_bars(mut s: State, mut c: app.base.Core) {
     if c.calls.here.is_none() { return }
     let now = barred(c)
     if now == s.barred { return }
-    let text = if now.deafened != s.barred.deafened { if now.deafened { lang.calls.TOLD_DEAFENED } else { lang.calls.TOLD_HEARS } } else if now.muted { lang.calls.TOLD_MUTED } else { lang.calls.TOLD_SPEAKS }
-    s.barred = now
-    c.say(c.t(text))
+    let before = std.mem.replace(mut s.barred, now)
+    if now.deafened != before.deafened { c.say(c.t(if now.deafened { lang.calls.TOLD_DEAFENED } else { lang.calls.TOLD_HEARS })) }
+    // Who may speak again reads it above the bar, beside the button that opens the microphone.
+    if now.muted && !before.muted { c.say(c.t(lang.calls.TOLD_MUTED)) }
 }
 
 /// The person did something at this device. A server that moves people who are away wants to know.

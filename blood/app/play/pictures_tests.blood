@@ -45,7 +45,7 @@ test "VOX-076 a camera shows its own picture before it goes on air, and nobody g
     for b in [begin_wide(), phone()] {
         let p = joined(sample(), b)
         p.press("Kamera einschalten")
-        assert camera_order(p) == .Some((true, false)) && p.says("So sehen dich die anderen") && pictures(p) == ["0 Camera"]
+        assert camera_order(p) == .Some((true, false)) && p.says("Noch sieht dich niemand.") && pictures(p) == ["0 Camera"]
         assert !p.fake.calls[0].sitters[0].state.camera
         p.act(p.control("Abbrechen"), .Press, "")
         assert camera_order(p) == .Some((false, false)) && pictures(p).is_empty()
@@ -63,7 +63,7 @@ test "VOX-075 the camera goes on after the question, off by the same button, and
     let heard = rung(p)
     assert heard.contains(.CameraOn) && heard[heard.len() - 1] is .CameraOff
     p.press("Kamera einschalten")
-    assert !p.says("So sehen dich die anderen") && camera_order(p) == .Some((true, true))
+    assert !p.says("Noch sieht dich niemand.") && camera_order(p) == .Some((true, true))
 }
 
 test "VOX-084 a camera that does not open says why where its picture would be, and is tried again" {
@@ -690,7 +690,6 @@ test "VOX-111 the card and the profile of somebody who is live lead there as wel
     assert !q.has("Zuschauen")
     q.press("Mira Lang: Lautstärke und mehr")
     q.press("Profil")
-    q.press_away()
     assert q.app.s.core.side == .Some(app.base.Side.Profile(mira)) && !q.has("Lautstärke")
     q.press("Zuschauen")
     assert is_watching(q, lounge, mira)

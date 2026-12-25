@@ -1,6 +1,6 @@
 // What only a browser does with the pictures of a call: the wheel, dragging, resting, the whole screen.
 import assert from 'node:assert/strict'
-import { control, everywhere, scene } from './site.mjs'
+import { control, everywhere, focused, scene } from './site.mjs'
 
 const live = page => page.locator('main [data-stream$=Live]')
 const zoom = async page => (await page.locator('[data-zoom]').count()) ? Number(await page.locator('[data-zoom]').getAttribute('data-zoom')) : 100
@@ -75,6 +75,27 @@ everywhere(it => {
     assert.equal(await seen(), '1')
     // The bar of the call belongs to the window and not to the picture.
     assert.equal(await control(page, 'Verlassen').isVisible(), true)
+  })
+
+  it('the focus stays on its button in the bar of the call when the cinema closes and opens, and never moves by itself to one that ends the call', {}, async page => {
+    await scene(page, 'call-cinema')
+    for (const key of ['k', 'k', 'Escape']) {
+      await control(page, 'Ton einstellen').focus()
+      const old = await page.evaluateHandle(() => document.activeElement)
+      await page.keyboard.press(key)
+      await page.waitForFunction(el => !el.isConnected, old)
+      assert.equal(await focused(page), 'Ton einstellen')
+    }
+    // A button that is gone afterwards, beside a notice that offers to leave.
+    await page.evaluate(() => {
+      const bar = document.activeElement.closest('body > * > *') ?? document.activeElement.parentNode
+      bar.parentNode.insertAdjacentHTML('afterbegin', '<div role="status"><button type="button">Verlassen</button></div>')
+      document.activeElement.ariaLabel = 'Gibt es nur hier'
+    })
+    const old = await page.evaluateHandle(() => document.activeElement)
+    await page.keyboard.press('k')
+    await page.waitForFunction(el => !el.isConnected, old)
+    assert.notEqual(await focused(page), 'Verlassen')
   })
 
   it('the keys for pictures leave a button and a field their own', {}, async page => {
@@ -176,5 +197,34 @@ everywhere(it => {
       return told
     })
     assert.deepEqual(told, [true, false])
+  })
+
+  it('a long name is cut at the end of its tile, and the next tile stays free', {}, async page => {
+    await scene(page, 'call')
+    const over = await page.evaluate(() => {
+      const names = [...document.querySelectorAll('.call-label-name')]
+      for (const n of names) (n.querySelector('span') ?? n).textContent = 'Prinzessin Wilhelmina von und zu Hohenlohe'
+      return names.map(n => {
+        const label = n.closest('.call-label'), tile = label.parentElement
+        tile.style.width = '150px'
+        return label.getBoundingClientRect().right - tile.getBoundingClientRect().right
+      })
+    })
+    assert.ok(over.length > 1 && over.every(x => x <= 0.5), `${over}`)
+  })
+
+  it('VOX-065 each voice stands where its person has a tile, from left to right', {}, async page => {
+    const stands = () => page.evaluate(async () => {
+      const { places } = await import('/call.js'), at = new Map(places().map(p => [p.seat, p.x]))
+      const all = [...document.querySelectorAll('main [data-voice^="voice "]')].map(el => [el.getBoundingClientRect(), at.get(Number(el.dataset.voice.split(' ')[1]))])
+      return all.sort(([a], [b]) => a.left + a.width / 2 - b.left - b.width / 2).map(([, x]) => x)
+    })
+    for (const name of ['call', 'call-table']) {
+      await scene(page, name)
+      const xs = await stands()
+      assert.ok(xs.length > 1 && xs.every(x => typeof x === 'number' && Math.abs(x) <= 0.6), `${name}: ${xs}`)
+      assert.deepEqual(xs, [...xs].sort((a, b) => a - b), name)
+      assert.ok(xs.at(-1) - xs[0] > 0.2, `${name}: ${xs}`)
+    }
   })
 })

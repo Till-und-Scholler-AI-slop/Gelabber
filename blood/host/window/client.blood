@@ -73,6 +73,7 @@ pub struct Client {
     called: u64 = 0
     /// What the thread of the call knows of our boxes, and room for a picture that has to be copied.
     boxes: Vec<host.call.Box> = []
+    voices: Vec<(u16, i32)> = []
     pixels: Vec<u8> = []
     /// For the thread that plays and records.
     pub sound: Vec<host.player.Order> = []

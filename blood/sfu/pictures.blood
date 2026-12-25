@@ -24,8 +24,9 @@ priv struct View {
     want: media.wire.Size = .Off
     /// The largest size that the viewer's line carried lately.
     most: media.wire.Size = .Large
-    /// The track it can decode, because it got everything since frame `key`.
+    /// The track it can decode, because it got everything since frame `key`, and when that track began.
     given: Option<media.wire.Slot> = .None
+    began: u64 = 0
     key: u32 = 0
     /// The highest frame it was sent.
     last: u32 = 0
@@ -42,6 +43,8 @@ priv struct View {
     /// How often it kept its size on a line that was behind, and when that was last.
     stays: u64 = 0
     stayed_at: u64 = 0
+    /// How often even the small size had to go lately.
+    falls: u64 = 0
 }
 
 /// How a member's line copes with the pictures sent to it.
@@ -51,7 +54,8 @@ priv struct Strain {
     waits_since: Option<u64> = .None
     calm_until: u64 = 0
     failures: u64 = 0
-    /// When to try a larger size again, and when that was done last.
+    /// When to show a picture again that is away altogether, when to try a larger size, and when either was done last.
+    back_at: u64 = 0
     retry_at: u64 = 0
     raised_at: Option<u64> = .None
     /// Bytes that reached the member so far, and how many had while its line was behind, by the time.
@@ -129,6 +133,11 @@ priv const THINNED: u64 = SECOND
 /// A try costs the room a key frame, so they get rarer: after 4, 8 … 64 s.
 priv const RETRY_FIRST: u64 = 4 * SECOND
 priv const RETRY_DOUBLINGS: u64 = 4
+/// Without any picture somebody is worse off than the room is by one more key frame: that is tried after 4, 8 and 16 s.
+priv const BACK_DOUBLINGS: u64 = 2
+/// A small picture begins with a whole one, which takes a slow line longer than `WAITS_MOST`, and behind what is left of
+/// the large one. So long it stays, whatever waits.
+priv const SETTLES: u64 = 1_200 * MS
 /// A larger size that was carried for this long did not fail when it has to go later.
 priv const PROVEN: u64 = 15 * SECOND
 
@@ -317,6 +326,7 @@ pub fn Rooms.picture(mut r: Rooms, line: Line, h: media.wire.Header, now_ns: u64
             r.drop_unfinished(m, h.track.seat, v.given, mut out)
             if v.given is .Some(old) { v.skip(old, v.last) }
             v.given = .Some(slot)
+            v.began = now_ns
             v.key = h.seq
             v.last = h.seq
             switched = true
@@ -375,6 +385,7 @@ fn Rooms.restart_views(mut r: Rooms, i: u64) {
 fn Rooms.eased(mut r: Rooms, i: u64, now_ns: u64) {
     r.members[i].strain.failures = 0
     r.members[i].strain.retry_at = std.num.min(r.members[i].strain.retry_at, now_ns + SECOND)
+    r.members[i].strain.back_at = std.num.min(r.members[i].strain.back_at, now_ns + SECOND)
 }
 
 /// Whether the Live of member `owner` has pictures that can be left out one by one.
@@ -404,6 +415,7 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
         let .Some(owner) = r.find(i, w.seat) else { continue }
         let .Some(o) = r.offer(owner, w.source) else { continue }
         let .Some(given) = v.given else { continue }
+        if given.is_small() && now_ns < v.began + SETTLES { continue }
         let c = std.num.min(o.width, 16_384).to_u64() * std.num.min(o.height, 16_384).to_u64() / (if given.is_small() { 16 } else { 1 }) + 1
         if v.thin && r.is_held(i, w, v, given) && r.score(i, owner) == .Some(10) { c = 1 }
         if c > cost {
@@ -439,6 +451,12 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
         if held { v.let_go_until = now_ns + LET_GO_FOR }
         v.most = if v.most is .Large && !was.is_small() { .Small } else { .Off }
     }
+    if v.most is .Off {
+        if now_ns > v.began + PROVEN { v.falls = 0 }
+        s.back_at = now_ns + (RETRY_FIRST << v.falls)
+        v.falls = std.num.min(v.falls + 1, BACK_DOUBLINGS)
+        r.tell(i, .Held { seat: w.seat, source: w.source, on: true }, mut out)
+    }
     v.given = .None
     // Whatever was sent of it may be dropped now, so only a later key frame helps.
     v.skip(was, v.last)
@@ -458,7 +476,8 @@ fn Rooms.relieve(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     if v.target(w.source) is .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }
 }
 
-/// Gives one view the next larger size again when it is time to try, the smallest first, and at last all pictures.
+/// Gives one view the next larger size again when it is time to try, and at last all pictures. While one has nothing at all,
+/// no other gets more.
 fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) {
     r.members[i].strain.mark(now_ns)
     r.relieve(i, now_ns, mut out)
@@ -468,21 +487,27 @@ fn Rooms.look_after_views(mut r: Rooms, i: u64, now_ns: u64, mut out: Vec<Out>) 
         if r.members[i].views.contains(w) && r.find(i, w.seat) is .Some(owner) { r.ask_key(owner, w.source.slot(false), now_ns, mut out) }
     }
     if !r.limits.tries_again { return }
-    if now_ns < r.members[i].strain.retry_at || r.members[i].strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
+    let strain = r.members[i].strain
+    if strain.waits_since is .Some(t) && now_ns > t + WAITS_MOST { return }
     let next: Option<Watched> = .None
+    let away = false
     for w in r.members[i].views.keys() {
         let v = r.members[i].views.lookup(w) ?? continue
         if v.most is .Off || (v.most is .Small && now_ns >= v.let_go_until && next is .None) { next = .Some(w) }
-        if v.most is .Off { break }
+        away = v.most is .Off
+        if away { break }
     }
+    if now_ns < (if away { strain.back_at } else { strain.retry_at }) { return }
     if next is .None { for w in r.members[i].views.keys() { if r.members[i].views.lookup(w) is .Some(v) && v.thin && v.most is .Large { next = .Some(w) } } }
     let .Some(w) = next else { return }
     let v = r.members[i].views.lookup(w) ?? return
+    if v.most is .Off { r.tell(i, .Held { seat: w.seat, source: w.source, on: false }, mut out) }
     if v.most is .Large { v.thin = false } else { v.most = if v.most is .Off { .Small } else { .Large } }
     r.members[i].views.insert(w, v)
     r.members[i].strain.raised_at = .Some(now_ns)
     r.tries += 1
-    r.members[i].strain.retry_at = now_ns + RETRY_FIRST
+    r.members[i].strain.back_at = now_ns + RETRY_FIRST
+    r.members[i].strain.retry_at = std.num.max(strain.retry_at, now_ns + RETRY_FIRST)
     let .Some(owner) = r.find(i, w.seat) else { return }
     r.tell_sizes(owner, w.source, mut out)
     if r.aim(v, owner, w.source, now_ns) is .Some(slot) && v.given != .Some(slot) { r.ask_key(owner, slot, now_ns, mut out) }

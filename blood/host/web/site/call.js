@@ -58,6 +58,23 @@ function standing() {
   }
 }
 
+// How far to the side a voice can come from.
+const ASIDE = 0.6
+/**
+ * From where the voices come: how far the middle of everybody's tile lies from that of the page. Their Live counts only
+ * where they have no other tile. The same as `Desk.voices`.
+ */
+export function places() {
+  const marks = [...document.querySelectorAll('main [data-voice]')].filter(el => el.dataset.voice), page = marks[0]?.closest('main').getBoundingClientRect(), out = new Map()
+  for (const live of [false, true]) for (const el of marks) {
+    const [what, ...seats] = el.dataset.voice.split(' ')
+    if ((what === 'live') !== live) continue
+    const { left, width } = el.getBoundingClientRect(), x = Math.max(-1, Math.min(1, (left + width / 2 - page.left) / page.width * 2 - 1)) * ASIDE
+    for (const seat of seats) if (!out.has(seat)) out.set(seat, Math.round(x * 100) / 100)
+  }
+  return [...out].map(([seat, x]) => ({ seat: Number(seat), x }))
+}
+
 /** `tell` takes what the client should hear. */
 export function calls(tell) {
   const stands = standing()
@@ -67,6 +84,19 @@ export function calls(tell) {
   let call = null, turn = 0, wants = {}, setup = null, gauges = false
   // The engine without a call, for a test or a sound of the program.
   let lone = null, test = false
+  let placed = '', soon = null
+  // The page changes often, and nobody hears a tenth of a second. Without a stage everybody stays where they were.
+  const listen = () => {
+    if (!call || !setup?.settings.spatial) return
+    soon ??= setTimeout(() => {
+      soon = null
+      const now = places(), said = JSON.stringify(now)
+      if (!call || !now.length || said === placed) return
+      placed = said
+      call.place(now)
+    }, 100)
+  }
+  addEventListener('resize', listen)
   // Also while no client is there to hear it.
   const heard = what => { stands.note(what); tell({ Call: { 0: what } }) }
   const seen = pictures(heard, synthetic)
@@ -160,6 +190,8 @@ export function calls(tell) {
         if (synthetic) globalThis.gelabberCall = fresh
         call.set(wants)
         follow(call, setup)
+        placed = ''
+        listen()
         call.gauge(gauges)
         if (!synthetic) call.openSound(devices(setup))
       } catch (e) {
@@ -181,6 +213,7 @@ export function calls(tell) {
     Set(now) { wants = now; call?.set(now) },
     async Tune({ setup: how, reopen }) {
       setup = how
+      listen()
       const c = call ?? (test ? await lone : null)
       if (!c) return
       follow(c, how)
@@ -227,5 +260,5 @@ export function calls(tell) {
   /** `runs` says whether somebody would lose a call with this page. */
   // What cannot be loaded now is loaded, or missed, when somebody joins.
   const prepare = () => engine().then(e => e.prepare?.()).catch(() => {})
-  return { order, unguard, prepare, look: seen.look, runs: () => !!call || comes }
+  return { order, unguard, prepare, look: els => { seen.look(els); listen() }, runs: () => !!call || comes }
 }

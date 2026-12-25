@@ -606,6 +606,43 @@ everywhere(it => {
     }
   })
 
+  it('what a button opens scrolls beside it, where the window is too low for all of it', {}, async page => {
+    await page.setViewportSize({ width: 1280, height: 480 })
+    await scene(page, 'call')
+    await control(page, 'Mikrofon einstellen').click()
+    const at = await page.evaluate(() => {
+      const el = document.querySelector('dialog:popover-open'), box = el.getBoundingClientRect(), by = document.querySelector('[aria-label="Mikrofon einstellen"]').getBoundingClientRect()
+      return { top: box.top, free: by.top - box.bottom, scrolls: el.scrollHeight > el.clientHeight }
+    })
+    assert.ok(at.top >= 8 && at.free >= 0 && at.scrolls, JSON.stringify(at))
+  })
+
+  it('every switch and choice says whether it is on, also one that nobody touched', {}, async page => {
+    await scene(page, 'call')
+    await control(page, 'Mikrofon einstellen').click()
+    await control(page, 'Alle Audioeinstellungen').click()
+    await page.getByRole('switch', { name: 'Räumlicher Klang' }).waitFor()
+    const said = await page.evaluate(() => [...document.querySelectorAll('main [role=switch], main [role=radio], main [role=checkbox]')].map(el => el.getAttribute('aria-checked')))
+    assert.ok(said.length > 10 && said.includes('true') && said.every(s => s === 'true' || s === 'false'), said.join())
+  })
+
+  it('in a call the header keeps the name and all its tools in the window, also beside a Live elsewhere', {}, async page => {
+    for (const name of ['call', 'call-elsewhere', 'call-watch']) {
+      await scene(page, name)
+      for (const width of [1440, 1280, 1120, 900, 800, 720]) {
+        await page.setViewportSize({ width, height: 700 })
+        // The client draws the header again after the window told it the new width.
+        await page.waitForFunction(width => document.querySelector('main')?.getBoundingClientRect().right <= width + 1 && document.querySelector('main .bar .bar-name').getBoundingClientRect().width > 56, width, { timeout: 5_000 }).catch(() => {})
+        const [out, room] = await page.locator('main .bar').first().evaluate(head => {
+          const right = head.getBoundingClientRect().right, title = head.querySelector('.bar-name')
+          return [[...head.querySelectorAll('button')].filter(b => b.checkVisibility() && b.getBoundingClientRect().right > right + 1).map(b => b.ariaLabel ?? b.textContent), title.getBoundingClientRect().width]
+        })
+        assert.deepEqual(out, [], `${name} at ${width}`)
+        assert.ok(room > 56, `${name} at ${width}: only ${room} points for the name`)
+      }
+    }
+  })
+
   it('APP-048 on glass every button and row is at least 44 pixels high', { width: 390, touch: true }, async page => {
     for (const name of ['talk', 'settings-list', 'settings', 'finder', 'account', 'sign-in', 'inbox', 'about', 'call']) {
       await scene(page, name, true)

@@ -154,6 +154,11 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     }
     if s.inset != (Pad {}) { out.push("margin:${px(s.inset.t)} ${px(s.inset.r)} ${px(s.inset.b)} ${px(s.inset.l)};") }
     if s.pin is .Bottom && s.inset != (Pad {}) { out.push("margin-inline:auto;") }
+    // Such as a name at the lower edge of a tile: it is cut there, and not over the next one.
+    if s.pin is .TopStart | .BottomStart && s.max_w == 0 && s.w is .Auto {
+        let aside = s.inset.l + s.inset.r
+        out.push(if aside == 0 { "max-width:100%;" } else { "max-width:calc(100% - ${px(aside)});" })
+    }
     if s.rests { out.push("transition:opacity .18s;") }
     out.push("}\n")
     if s.round { out.push(".$name{position:relative}\n.$name>*{position:absolute;left:var(--x,0);top:var(--y,0);width:var(--w,84px);height:var(--h,84px)}\n") }

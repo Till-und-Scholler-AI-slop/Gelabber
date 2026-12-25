@@ -35,6 +35,16 @@ test "VOX-125 the own Live says whether the device, its line or its encoder is t
     assert p.says("Dein Gerät kommt nicht mit")
 }
 
+test "on a small picture the hint is a sign that opens the words, because they would cover all of it" {
+    let p = watching(begin_wide())
+    p.press("Live gehen")
+    p.tell(held(0, .Device))
+    assert p.has("Dein Gerät kommt nicht mit") && !p.has("Qualität senken")
+    p.press("Dein Gerät kommt nicht mit")
+    p.press("Qualität senken")
+    assert p.control("Auflösung: Automatisch (bis 1080p)") != 0
+}
+
 test "VOX-126 a viewer reads whose device or line holds the Live back" {
     let p = watching(begin_wide())
     let person = media.wire.Person { seat: p.fake.person_seat(sample().mira), user: sample().mira, live: .Some(media.wire.Offer { width: 1280, height: 720 }) }

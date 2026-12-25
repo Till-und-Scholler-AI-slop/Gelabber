@@ -5,6 +5,8 @@ pub enum Order {
     Do { turn: u64, what: app.base.CallOrder }
     /// The pictures that the window has a box for now.
     Boxes { boxes: Vec<Box> }
+    /// From where the voices come, by seat, in hundredths of the way to the ear.
+    Voices { places: Vec<(u16, i32)> }
     /// The thread that opens and fetches has an answer.
     Found(Found)
 }
@@ -262,6 +264,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                     c.boxes = boxes.clone()
                     c.ask()
                 }
+                .Ok(.Voices { places }) => c.client.engine.place([(p.0, p.1.to_f32() / 100.0) for p in places])
                 .Ok(.Do { what: .Watch { seats }, .. }) => {
                     c.watched = seats.clone()
                     c.ask()
@@ -384,6 +387,7 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
                 .Found(.Model { model, bytes }) => a.engine.loaded(model, bytes.clone(), now_us())
                 .Found(f) => studio.found(f, now_us())
                 .Boxes { boxes: b } => boxes = b.clone()
+                .Voices { .. } => {}
                 .Do { turn: t, what } => {
                     turn = t
                     match what {

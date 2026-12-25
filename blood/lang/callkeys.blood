@@ -12,6 +12,10 @@ pub const LIVE: lang.Text = lang.Text { de: "Live gehen oder beenden", en: "Go l
 pub const LEAVE: lang.Text = lang.Text { de: "Anruf verlassen", en: "Leave call" }
 pub const MODE: lang.Text = lang.Text { de: "Sprachübertragung wechseln", en: "Switch voice input" }
 pub const NONE: lang.Text = lang.Text { de: "Keine Taste", en: "No key" }
+/// The key, where its action stands above it.
+pub const KEY: lang.Text = lang.Text { de: "Taste", en: "Key" }
+pub const KEYLESS: lang.Text = lang.Text { de: "Für Push-to-Talk ist keine Taste belegt. So hört dich niemand.", en: "No key is assigned for push-to-talk, so nobody hears you." }
+pub const ASSIGN_TALK: lang.Text = lang.Text { de: "Taste belegen", en: "Assign a key" }
 pub const ASSIGN: lang.Text = lang.Text { de: "Belegen", en: "Assign" }
 pub const CLEAR: lang.Text = lang.Text { de: "Leeren", en: "Clear" }
 pub const PRESS: lang.Text = lang.Text { de: "Drücke die Tasten. Esc bricht ab.", en: "Press the keys. Esc cancels." }

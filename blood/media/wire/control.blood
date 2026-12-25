@@ -89,6 +89,8 @@ pub enum ToClient {
     Rights(model.Call.Rights)
     /// Which sizes of the client's own picture anybody looks at.
     Send { source: Source, small: bool, large: bool }
+    /// Whether the server keeps this picture back, because the client's line does not even carry the small size.
+    Held { seat: u16, source: Source, on: bool }
     /// Whether each packet of the client's voice should carry the one before it again.
     Repeat { on: bool }
     Here

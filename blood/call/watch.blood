@@ -59,6 +59,8 @@ struct Tile {
     fastest: i64
     asked_at: i64
     ails: Ails
+    /// The server keeps the picture back, because our line does not carry it.
+    held: bool = false
     refusals: u32 = 0
     refused_at: i64 = 0
     /// The size to ask for again, and when. Until then nothing is decoded.
@@ -79,6 +81,7 @@ fn Tile.new(seat: u16, source: media.wire.Source, size: media.wire.Size) -> Tile
 fn Tile.restart(mut t: Tile) {
     t.small = Track {}
     t.large = Track {}
+    t.held = false
     t.hope()
 }
 

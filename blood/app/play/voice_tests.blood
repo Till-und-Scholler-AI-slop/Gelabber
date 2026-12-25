@@ -368,13 +368,20 @@ test "VOX-058 VOX-059 one person gets another volume or silence for us alone, in
     assert !p.fake.asked.any { x => x is .Call(.Silence { .. }) }
 }
 
-test "VOX-061 the Live of one person has a volume of its own" {
+test "VOX-061 the Live of one person has a volume and a mute of its own, and her voice stays" {
     let (p, s) = with_mira(begin_wide())
     p.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
     p.settle()
     p.press("Mira Lang: Lautstärke und mehr")
     slide(mut p, "Lautstärke des Lives", "180")
     assert setup(p).lives == [app.base.CallVolume { user: s.mira, percent: 180 }]
+    p.press("Ton des Lives stummschalten")
+    assert setup(p).lives[0].percent == 0 && setup(p).voices.is_empty()
+    p.press("Ton des Lives stummschalten")
+    assert setup(p).lives[0].percent == 180
+    p.press("Ton des Lives stummschalten")
+    p.press("Zurücksetzen")
+    assert setup(p).lives.is_empty()
 }
 
 test "VOX-146 VOX-145 the bar names the call on every page, shows faces, and sets everybody's volume" {
@@ -425,7 +432,7 @@ test "VOX-188 VOX-186 whoever is muted by a moderator is told, and their button 
     p.press_disabled("Mikrofon einschalten")
     p.fake.silence(s.sofa, s.rafi, false, false)
     p.settle()
-    assert p.says("Du darfst wieder sprechen. Dein Mikrofon ist noch aus.")
+    assert p.says("Du darfst jetzt sprechen. Dein Mikrofon ist noch aus.") && !p.says("Du darfst wieder sprechen")
 }
 
 test "VOX-029 VOX-027 SRV-065 whoever may not speak joins muted, and who gets the right opens the microphone themselves" {
@@ -570,6 +577,13 @@ test "SRV-019 whoever was away is taken to the channel for it and told why" {
     p.fake.send(s.kitchen, .Away { min: 15 })
     p.settle()
     assert p.says("Du warst 15 Minuten nicht aktiv und bist jetzt in „Küche“.") && p.says("Sofa · Küche") && joins(p) == 2
+    // The page of the call goes along, any other stays.
+    assert p.app.s.core.room == .Some(s.kitchen)
+    p.press("allgemein")
+    let there = p.app.s.core.room
+    p.fake.send(s.lounge, .Moderator)
+    p.settle()
+    assert p.says("Sofa · Wohnzimmer") && p.app.s.core.room == there
 }
 
 test "SRV-019 a client in a call tells the server once a minute that somebody is there, where the server asks" {

@@ -11,6 +11,8 @@ export function hands({ root, act, wants, opened, slides, tell }) {
   tip.setAttribute('aria-hidden', 'true')
   document.body.append(tip)
   let shown = null, timer = 0, left = 0
+  // Whether the last thing done was a key: focus that the page moves after a tap or a click asks for no words.
+  let keyed = false
   /** The control or the cut text around `el` that has something to say, and what. */
   function told(el) {
     for (; el && el !== root; el = el.parentElement) {
@@ -49,11 +51,11 @@ export function hands({ root, act, wants, opened, slides, tell }) {
     if (found) timer = setTimeout(show, Date.now() - left < 400 ? 0 : found[0].closest('.rail') ? 200 : 500, found)
   })
   root.addEventListener('pointerleave', hide)
-  addEventListener('pointerdown', hide, true)
+  addEventListener('pointerdown', () => { keyed = false; hide() }, true)
   addEventListener('scroll', hide, true)
-  addEventListener('keydown', hide, true)
+  addEventListener('keydown', () => { keyed = true; hide() }, true)
   root.addEventListener('focusout', hide)
-  root.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { const found = told(e.target); if (found?.[0] === e.target) { hide(); show(found) } } })
+  root.addEventListener('focusin', e => { if (keyed && e.target.matches(':focus-visible')) { const found = told(e.target); if (found?.[0] === e.target) { hide(); show(found) } } })
 
   // ---- a picture under a frame ---------------------------------------------------------------
   const cutter = e => e.target.closest?.('[role=application]')

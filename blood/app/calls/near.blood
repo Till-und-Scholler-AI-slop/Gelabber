@@ -28,6 +28,9 @@ fn way(c: app.base.Core, x: Airing) -> Option<lang.Text> {
     if there { .None } else { .Some(lang.pictures.TO_ROOM) }
 }
 
+/// How much of a header the hint takes, 0 without one.
+pub fn airing_width(c: app.base.Core) -> i64 { if airing(c).is_empty() { 0 } else if c.side.is_some() { 160 } else { 430 } }
+
 /// In the header of a conversation, and on a phone as a strip below it.
 pub fn draw_airing(c: app.base.Core, mut b: view.Build<Msg>) {
     let all = airing(c)

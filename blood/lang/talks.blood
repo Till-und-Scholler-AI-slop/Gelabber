@@ -77,6 +77,8 @@ pub const PREVIEW: lang.Text = lang.Text { de: "Letzte Nachricht zeigen", en: "S
 
 pub fn files(l: model.Language, n: u64) -> str { match l { .German => "$n Dateien", .English => "$n files" } }
 pub fn joined(l: model.Language, name: str) -> str { match l { .German => "$name ist jetzt dabei.", .English => "$name joined." } }
+/// The same line for whoever called.
+pub const UNANSWERED: lang.Text = lang.Text { de: "Niemand hat deinen Anruf angenommen.", en: "Nobody answered your call." }
 pub fn missed(l: model.Language, name: str) -> str { match l { .German => "Verpasster Anruf von $name.", .English => "Missed call from $name." } }
 pub fn call(l: model.Language, name: str, ms: i64) -> str {
     let minutes = ms / 60_000

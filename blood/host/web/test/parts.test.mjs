@@ -22,6 +22,17 @@ everywhere(it => {
     assert.equal(await tip.innerText(), 'Du brauchst das Recht dazu.')
   })
 
+  it('focus that the page moves shows the name of a control after a key, and not after a tap or a click', {}, async page => {
+    await scene(page, 'parts')
+    const tip = page.locator('#tip'), move = () => page.locator('button[aria-label=Suchen]').evaluate(el => { document.activeElement.blur(); el.focus({ focusVisible: true }) })
+    await page.mouse.click(5, 5)
+    await move()
+    assert.equal(await tip.isVisible(), false)
+    await page.keyboard.press('Shift')
+    await move()
+    assert.match(await tip.innerText(), /^Suchen/)
+  })
+
   it('a row is dragged to another place, put back by Escape, and moved with the keyboard', {}, async page => {
     await scene(page, 'parts')
     const row = n => page.locator('button', { hasText: `Bausteine ${n}` })

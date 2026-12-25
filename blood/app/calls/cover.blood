@@ -59,7 +59,7 @@ fn zoom_label(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Ms
     if !(s.stage.zoom is .Some(z) && z.shot == x) { return }
     b.el(.Row, "zoom-label") { mut b =>
         if s.stage.zoom is .Some(z) { b.words(.Status, "shot-fact", "${z.percent} %") }
-        kit.button(mut b, kit.Button { label: c.t(lang.watching.ENTIRE), small: true, keys: "0" }, Msg.Scene(.See(.Entire)))
+        kit.button(mut b, kit.Button { label: c.t(lang.watching.ENTIRE), small: true, look: "shot-viewers", keys: "0" }, Msg.Scene(.See(.Entire)))
     }
 }
 

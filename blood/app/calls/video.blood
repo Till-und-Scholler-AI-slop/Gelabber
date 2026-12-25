@@ -121,7 +121,7 @@ fn draw_preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         b.words(.Para, "field-hint", c.t(if own.air { lang.pictures.ON_AIR } else { lang.pictures.ONLY_YOU }))
     }
-    if !own.is_on() { kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.TRY_END } else { lang.pictures.TRY }), icon: "camera" }, Msg.Scene(.Try { on: !on })) }
+    if !own.is_on() { b.el(.Row, "sound-acts") { mut b => kit.button(mut b, kit.Button { label: c.t(if on { lang.pictures.TRY_END } else { lang.pictures.TRY }), icon: "camera" }, Msg.Scene(.Try { on: !on })) } }
 }
 
 /// All that is set for a Live, on the page and in the bar.
@@ -177,7 +177,7 @@ fn draw_video(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     }
     kit.group(mut b, kit.Group { title: c.t(lang.pictures.RESET), text: c.t(lang.pictures.RESET_TEXT) }) { mut b =>
         let on = b.opens(.Press, VIDEO_RESET)
-        kit.button_on(mut b, kit.Button { label: c.t(lang.pictures.RESET) }, [on])
+        b.el(.Row, "sound-acts") { mut b => kit.button_on(mut b, kit.Button { label: c.t(lang.pictures.RESET) }, [on]) }
         kit.ask(mut b, VIDEO_RESET, kit.Ask { title: c.t(lang.pictures.RESET_ASK), text: c.t(lang.pictures.RESET_TEXT), yes: c.t(lang.sound.RESET_YES) }, Msg.Scene(.Defaults))
     }
 }

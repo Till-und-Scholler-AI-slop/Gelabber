@@ -210,5 +210,9 @@ pub fn Core.page_width(c: Core) -> i64 {
     c.points() - RAIL_W - left - (if c.side.is_some() && c.shape is .Wide { c.side_width() } else { 0 }) - 2
 }
 
+/// The name of a page and all its tools do not fit side by side when something else there takes `taken`: the lesser
+/// tools go into a menu.
+pub fn Core.is_tight(c: Core, taken: i64) -> bool { !(c.shape is .Phone) && c.page_width() < 680 + taken }
+
 /// Whether this person hears of new messages there, so that one can be new again. In a post only its followers do.
 pub fn Core.keeps_unread(c: Core, room: model.Id<model.Room>) -> bool { c.post(room).is_none() || c.is_followed(room) }

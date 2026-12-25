@@ -237,3 +237,23 @@ test "nothing stays unread in a server that the person has left" {
     p.settle()
     assert !p.app.s.core.unread.contains(trips)
 }
+
+test "a header without room for all its tools keeps the lesser ones in a menu, and the name stays" {
+    let p = start("/", 1280)
+    p.press("Wohnzimmer")
+    assert p.has("Whiteboard") && p.has("Eingang öffnen") && !p.has("Weitere Werkzeuge")
+    p.tell(.Sized { width: 800, coarse: false, dark: true })
+    assert p.has("Mitglieder anzeigen") && p.has("Chat öffnen")
+    for x in ["Whiteboard", "Angeheftete Nachrichten", "Dateien anzeigen", "Eingang öffnen", "Für später", "Benachrichtigungen für hier"] { assert !p.has(x) }
+    p.press("Weitere Werkzeuge")
+    for x in ["Whiteboard", "Angeheftete Nachrichten", "Dateien anzeigen", "Für später", "Benachrichtigungen für hier"] { assert p.has(x) }
+    p.press("Eingang öffnen")
+    assert p.app.s.core.side == .Some(.Inbox) && !p.has("Whiteboard")
+
+    // The hint of a Live somewhere else takes the room of some of them.
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let q = Play.start(move s.fake, begin_wide())
+    q.press("allgemein")
+    assert q.has("Zuschauen") && q.has("Weitere Werkzeuge") && !q.has("Dateien anzeigen")
+}

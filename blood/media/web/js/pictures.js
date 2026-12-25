@@ -60,8 +60,11 @@ const FAILS_MOST = 2;
 
 // An encoder without an answer for this long is broken, although it does not say so.
 const ANSWERS_WITHIN = 3_000_000;
-// Pictures inside an encoder. More only add delay.
-const INSIDE = 2;
+// Pictures inside an encoder: this many, and fewer when it takes so long for one that they would add more than WAITS
+// of delay. `encodeQueueSize` does not tell, because Chrome leaves out those that it has begun.
+const INSIDE = 3, WAITS = 150_000;
+// An encoder may leave out a picture without a word. It holds none after so many times what one takes.
+const FORGETS = 4, FORGETS_LEAST = 400_000;
 // A screen on which nothing moves still sends a picture this often.
 const REPEAT_AFTER = 900_000;
 
@@ -69,7 +72,7 @@ const REPEAT_AFTER = 900_000;
 export class Coder {
   // `cannot(coder)` is called when this way to code does not work here.
   constructor(slot, onPicture, cannot, onTrouble) {
-    Object.assign(this, { slot, onPicture, cannot, onTrouble, key: true, encoder: null, size: null, base: now(), asked: 0, answered: 0 });
+    Object.assign(this, { slot, onPicture, cannot, onTrouble, key: true, encoder: null, size: null, base: now(), asked: 0, answered: 0, inside: [], took: 0 });
   }
 
   code(size) {
@@ -83,12 +86,17 @@ export class Coder {
   start() {
     this.shut();
     this.key = true;
-    this.asked = this.answered = 0;
+    this.asked = this.answered = this.took = 0;
+    this.inside = [];
     const { coder } = this.size;
     const mine = (this.encoder = new VideoEncoder({
       output: (chunk, about) => {
         if (this.encoder !== mine) return;
-        this.answered = now();
+        const at = now(), done = this.inside.filter((p) => p.timestamp <= chunk.timestamp);
+        this.inside = this.inside.slice(done.length);
+        // It works on one after the other, so the time since the last one is what this one took.
+        if (done.length) this.took = (at - Math.max(done[0].at, this.answered)) / done.length;
+        this.answered = at;
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         this.onPicture(this.slot, coder.codec, chunk.type === "key", about?.svc?.temporalLayerId > 0, chunk.timestamp + this.base, data);
@@ -109,11 +117,13 @@ export class Coder {
     const e = this.encoder;
     if (!e || e.state !== "configured") return;
     if (this.asked && !this.answered && now() - this.asked > ANSWERS_WITHIN) return this.failed(new Error("it does not answer"));
-    if (e.encodeQueueSize > INSIDE) return;
+    if (this.inside.length && now() - Math.max(this.inside.at(-1).at, this.answered) > Math.max(FORGETS * (this.took || FORGETS_LEAST), FORGETS_LEAST)) this.inside = [];
+    if (this.inside.length >= Math.min(INSIDE, Math.max(1, Math.floor(WAITS / this.took)))) return;
     // The encoder makes it smaller itself when it has to.
     const picture = new VideoFrame(frame, { timestamp: Math.round(taken - this.base) });
     try {
       e.encode(picture, { keyFrame: this.key });
+      this.inside.push({ timestamp: picture.timestamp, at: now() });
       this.key = false;
       this.asked ||= now();
     } catch (x) { this.failed(x); } finally { picture.close(); }
@@ -186,6 +196,7 @@ export class Tile {
     while (this.waiting.length && this.waiting[0].show <= at) { next?.frame.close(); next = this.waiting.shift(); }
     if (!next) return;
     const { frame, taken } = next, c = this.screen?.canvas;
+    this.size = { width: frame.displayWidth, height: frame.displayHeight };
     if (c) {
       if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) { c.width = frame.displayWidth; c.height = frame.displayHeight; }
       this.screen.drawImage(frame, 0, 0);
@@ -200,9 +211,17 @@ export class Tile {
     const d = this.decoder;
     this.decoder = null;
     this.seen = false;
+    this.size = null;
     if (d && d.state !== "closed") d.close();
     for (const w of this.waiting) w.frame.close();
     this.waiting = [];
     this.due.clear();
   }
 }
+
+// The engine knows how large a picture was meant to be. On a weak line some encoders make it smaller by themselves, and
+// only whoever decodes it sees that. `sizeOf(seat, source)` answers what came last.
+export const asSeen = (flows, sizeOf) => flows.map((f) => {
+  const size = f.seat && f.width && sizeOf(f.seat, f.stream.replace("Small", ""));
+  return size ? { ...f, ...size } : f;
+});

@@ -92,3 +92,20 @@ test "VOX-136 a press on a free seat moves there, and whoever comes too late rea
     p.press("Platz 5 nehmen")
     assert p.says("Auf diesem Platz sitzt schon jemand.") && at_table(p).contains("5")
 }
+
+fn voices(n: view.Node) -> Vec<str> {
+    let out: Vec<str> = if n.kind is .Item && !n.href.is_empty() { [n.href.clone()] } else { [] }
+    for k in n.kids { for v in voices(k) { out.push(v.clone()) } }
+    out
+}
+
+test "VOX-065 every tile, seat and picture of somebody else says whose voice comes from there" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    s.fake.sit(s.till, s.lounge, model.Call.State {})
+    let p = joined(move s, begin_wide())
+    let (mira, till) = (p.fake.person_seat(sample().mira), p.fake.person_seat(sample().till))
+    assert voices(p.app.screen.root) == ["voice $mira", "voice $till"]
+    choose_table(mut p)
+    assert voices(p.app.screen.root) == ["voice $mira", "voice $till"]
+}

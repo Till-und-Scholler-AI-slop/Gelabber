@@ -73,12 +73,15 @@ test "VOX-172 VOX-178 a line that is behind gets the small size, then nothing, a
     assert s.out.any { o => o is .DropUnfinished { line, track, spares: false } && line == main_of(2) && track.slot == .Camera }
     assert s.hears(main_of(1)).contains(.Send { source: .Camera, small: true, large: true })
     assert s.sends(1, frame(a, .CameraSmall, 1, true)) == [main_of(2)]
+    // The small one begins behind what is left of the large one, so it gets a moment.
     s.passes(600 * MS)
-    assert s.sends(1, frame(a, .CameraSmall, 2, true)) == []
+    assert s.sends(1, frame(a, .CameraSmall, 2, true)) == [main_of(2)]
+    s.passes(800 * MS)
+    assert s.sends(1, frame(a, .CameraSmall, 3, true)) == []
     s.r.waits(main_of(2), .None, 0)
     s.passes(5 * SECOND)
     assert s.sends(1, frame(a, .Camera, 9, false)) == [main_of(3)]
-    let _ = s.sends(1, frame(a, .CameraSmall, 3, true))
+    let _ = s.sends(1, frame(a, .CameraSmall, 4, true))
     s.passes(5 * SECOND)
     let _ = s.sends(1, frame(a, .Camera, 10, false))
     assert s.sends(1, frame(a, .Camera, 11, true)) == [main_of(2), main_of(3)]
@@ -431,4 +434,69 @@ test "VOX-179 while the line carries a sharp Live, the camera beside it gives wa
     assert small(got) == 0 && got[got.len() - 1].track.slot is .Live
     seq += 1
     assert h.s.sends(3, frame(c, .Camera, seq, false)) == []
+}
+
+test "whoever has too weak a line even for the small picture hears that it is kept back, and when it is tried again" {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Small })
+    s.out.clear()
+    let seq: u32 = 0
+    let held: Vec<bool> = []
+    for _ in 0..80 {
+        s.passes(100 * MS)
+        seq += 1
+        let comes = s.sends(1, frame(a, .LiveSmall, seq, true)).contains(main_of(2))
+        // Whenever it comes, the line falls behind.
+        s.r.waits(main_of(2), if comes { .Some(s.now - WAITS_MOST - MS) } else { .None }, 0)
+        s.r.on_time(s.now, mut s.out)
+        for m in s.hears(main_of(2)) { if m is .Held { on, seat, source: .Live } && seat == a { held.push(on) } }
+        s.out.clear()
+    }
+    assert held.len() >= 3 && held[0] && !held[1] && held[2]
+}
+
+/// What somebody gets in `ns` whose line needs `whole_ns` for the first picture of the small size and never carries the large
+/// one: how long no picture came at most, and how long none was given at all.
+fn starved(whole_ns: u64, ns: u64) -> (u64, u64) {
+    let s = stage()
+    let a = s.joins(1, model.Call.Rights {})
+    let _ = s.joins(2, model.Call.Rights {})
+    s.says(main_of(1), .Share { source: .Live, offer: .Some(HD) })
+    s.says(main_of(2), .Want { seat: a, source: .Live, size: .Large })
+    s.out.clear()
+    let seq: u32 = 0
+    let last = s.now
+    let began: Option<u64> = .None
+    let off_at: Option<u64> = .None
+    let (most, off_most): (u64, u64) = (0, 0)
+    let end = s.now + ns
+    while s.now < end {
+        s.passes(100 * MS)
+        seq += 1
+        let large = s.sends(1, frame(a, .Live, seq, true)).contains(main_of(2))
+        let comes = s.sends(1, frame(a, .LiveSmall, seq, true)).contains(main_of(2))
+        if comes || large { last = s.now }
+        most = std.num.max(most, s.now - last)
+        began = if comes { .Some(began ?? s.now) } else { .None }
+        let behind = large || began is .Some(t) && s.now < t + whole_ns
+        s.r.waits(main_of(2), if behind { .Some(s.now - WAITS_MOST - MS) } else { .None }, 0)
+        s.r.on_time(s.now, mut s.out)
+        for m in s.hears(main_of(2)) { if m is .Held { on, .. } { off_at = if on { .Some(s.now) } else { .None } } }
+        if off_at is .Some(t) { off_most = std.num.max(off_most, s.now - t) }
+        s.out.clear()
+    }
+    (most, off_most)
+}
+
+test "VOX-172 a line that carries the small size keeps it, though its first picture takes a second and the large one never gets there" {
+    let (gap, off) = starved(SECOND, 120 * SECOND)
+    assert off == 0 && gap <= SECOND
+}
+
+test "VOX-178 somebody without any picture gets it back within seconds, however often the large size failed before" {
+    let (_, off) = starved(3 * SECOND, 180 * SECOND)
+    assert off > 0 && off <= 17 * SECOND
 }

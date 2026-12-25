@@ -24,7 +24,7 @@ const TAGS = [
   'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div', 'u', 'span',
   'div', 'svg', 'div', 'div', 'iframe', 'div',
 ]
-const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
+const FEED = 8, ITEM = 12, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
   SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
   CANVAS = 50, INK = 51, CUTTER = 53, FRAME = 54, ART = 55
@@ -32,7 +32,9 @@ const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'al
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
 const PRESS = 0, INPUT = 1, SUBMIT = 2, CONTEXT = 3, FILES = 4, DISMISS = 5, OLDER = 6, NEWER = 7, CANCEL = 8, SETTLE = 9,
-  NUDGE = 11, TWICE = 15, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, ZOOM = 25, PAN = 26, CORNER = 27, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
+  NUDGE = 11, TWICE = 15, HOLD = 16, WALK = 18, TAKE = 19, KEY = 20, CARET = 21, STAY = 23, AGAIN = 24, ZOOM = 25, PAN = 26, CORNER = 27, SWIPE_LEFT = 12, SWIPE_RIGHT = 13
+// The least height in which what a button opens can still be used.
+const LEAST = 200
 const DISABLED = 1, SELECTED = 2, EXPANDED = 4, SECRET = 8, AUTOFOCUS = 16, SENDS = 32, INVALID = 64, BUSY = 128,
   SHOWN = 256, STICKY = 512, QUIET = 1024, CHECKED = 2048, MIXED = 4096, ASIDE = 8192, FIXED = 16384, FOREIGN = 32768, BREAKS = 65536, ENDLESS = 131072, SHUT = 262144
 
@@ -144,6 +146,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       }
       case MENU: case POPOVER: el.popover = 'manual'; el.tabIndex = -1; el.dataset.over = ''; break
       case SLIDER: el.type = 'range'; break
+      // Off has to be said too, and only what is not off comes as a flag.
+      case SWITCH: case CHECK: case RADIO: el.setAttribute('aria-checked', 'false'); break
       case PROGRESS: el.append(el._bar = document.createElement('i')); break
       case CANVAS: el.role = 'group'; canvas(el); break
       // The site has to learn where it is shown, or it plays nothing. It learns no more than our address.
@@ -157,6 +161,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   // Addresses under `/api/` are files, everything else that starts with `/` is a place in the app.
   const ours = href => href.startsWith('/') && !href.startsWith('/api/')
   const attr = (el, name, on, value = 'true') => { on ? el.setAttribute(name, value) : el.removeAttribute(name) }
+  /** What a finger may do on `el` besides pressing. One that holds it down may wander: that neither scrolls nor marks words. */
+  const touched = el => {
+    const holds = el._on >> HOLD & 1
+    el.style.touchAction = holds ? 'none' : el._on >> SWIPE_LEFT & 3 ? 'pan-y pinch-zoom' : ''
+    el.style.webkitUserSelect = holds ? 'none' : ''
+  }
 
   function flags(el, f, fresh) {
     const target = el._input ?? el
@@ -361,7 +371,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
         }
         case 7: attr(el, 'class', 1, str()); break
         case 8: flags(el, u32(), el._fresh); break
-        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s) && !s.startsWith('gelabber:'), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else (el._img ?? el).src = s; break }
+        case 9: { const s = str(); if (el._kind === LINK) { attr(el, 'href', s, s); attr(el, 'target', !ours(s) && !s.startsWith('gelabber:'), '_blank') } else if (el._kind === STREAM) el.dataset.stream = s; else if (el._kind === ITEM) el.dataset.voice = s; else (el._img ?? el).src = s; break }
         case 10: label(el, str()); break
         case 11: el._hint = str(); hinted(el); break
         case 12: {
@@ -372,7 +382,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
           if (s === 'email' || s === 'nickname') { el.autocapitalize = 'none'; el.spellcheck = false }
           break
         }
-        case 13: el._on = u32(); el.style.touchAction = el._on >> SWIPE_LEFT & 3 ? 'pan-y pinch-zoom' : ''; attr(el, 'data-zooms', el._on >> ZOOM & 1); attr(el, 'data-corner', el._on >> CORNER & 1); break
+        case 13: el._on = u32(); touched(el); attr(el, 'data-zooms', el._on >> ZOOM & 1); attr(el, 'data-corner', el._on >> CORNER & 1); break
         case 14: size(el, u32(), u32()); break
         case 15: more(el, u8, i32, u32, str); break
         default: throw Error(`unknown patch operation ${op}`)
@@ -480,7 +490,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const writing = document.activeElement
     const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button,a')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
-    const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
+    const sheet = document.documentElement.clientWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
@@ -494,11 +504,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   // What opens from a menu that closes stands where its row was.
   function openedBy(el) { opener = el; stood = el.getBoundingClientRect() }
 
+  // Where neither side has room for all of it, it scrolls on the greater one: what stands on its button hides the row
+  // around it too, such as the one that mutes the microphone.
   function stand(el, by, above) {
     const box = el.getBoundingClientRect(), at = by?.isConnected ? by.getBoundingClientRect() : stood ?? { left: 8, right: 8, top: 8, bottom: 8 }
     let left = point ? point[0] : at.left, top = point ? point[1] : above ? at.top - 4 - box.height : at.bottom + 4
     if (!point && left + box.width > innerWidth - 8) left = at.right - box.width
-    if (top + box.height > innerHeight - 8) top = point || at.top - 4 - box.height < 8 ? innerHeight - 8 - box.height : at.top - 4 - box.height
+    const over = at.top - 12, under = innerHeight - 12 - at.bottom, most = above ? over : Math.max(over, under)
+    if (!point && box.height > most && most >= LEAST) { el.style.maxHeight = `${most}px`; top = most === over ? 8 : at.bottom + 4 }
+    else if (top + box.height > innerHeight - 8) top = point || box.height > over ? innerHeight - 8 - box.height : at.top - 4 - box.height
     el.style.left = `${Math.max(8, Math.min(left, innerWidth - 8 - box.width))}px`
     el.style.top = `${Math.max(8, top)}px`
   }
@@ -518,6 +532,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     return { el, near, range, layer: el.closest(LAYERS) }
   }
   const usable = el => el?.isConnected && !el.disabled && el.getClientRects().length > 0
+  // Nobody asked for the focus to move, and the next press may be Enter: not to a button that ends or deletes something,
+  // and to one in a notice only from another notice.
+  const inNotice = el => !!el.closest('[role=status],[role=alert]')
+  const harmless = (el, was) => !el.matches('[class^=danger]') && (!inNotice(el) || inNotice(was))
+  const nameOf = el => el.ariaLabel ?? el.textContent
+  /** The one button that is called as `el` was: the bar of a call is built anew when the cinema opens or closes. */
+  function sameAs(el) {
+    if (!el.matches('button') || !nameOf(el)) return null
+    const all = [...root.querySelectorAll('button')].filter(b => nameOf(b) === nameOf(el) && usable(b))
+    return all.length === 1 ? all[0] : null
+  }
 
   // Lists and groups are one stop of the Tab key; the arrow keys walk inside.
   const GROUPS = '[role=radiogroup],[role=tablist]'
@@ -555,10 +580,12 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       return
     }
     if (was.layer && !was.layer.isConnected && usable(was.layer._opener)) { was.layer._opener.focus({ preventScroll: true }); return }
+    const same = !was.el.isConnected && sameAs(was.el)
+    if (same) { same.focus({ preventScroll: true }); return }
     for (const el of was.near) {
       if (!usable(el)) continue
       const hit = el.matches(FOCUSABLE) ? el : el.querySelector(FOCUSABLE)
-      if (usable(hit)) { hit.focus({ preventScroll: true }); return }
+      if (usable(hit) && harmless(hit, was.el)) { hit.focus({ preventScroll: true }); return }
     }
     // The place is gone, for example with its page. Reading goes on with the title of the new one.
     const title = root.querySelector('main h2')
@@ -1248,12 +1275,17 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     return true
   }
 
-  let width = innerWidth
+  // Not `innerWidth`: a phone zooms out when something is wider than the page, for a moment also after a turn, and then
+  // that one counts the points of the small picture.
+  const across = () => document.documentElement.clientWidth
+  let width = across()
   // A person who chose larger text in the browser has fewer points across, as if the window were smaller.
   const own = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 / (parseFloat(document.documentElement.style.fontSize || '100') / 100)
-  const wide = () => Math.round(innerWidth / own)
+  // A phone held sideways is wide, but far too low for the layout with the lists beside the page.
+  const phone = () => asks.coarse.matches && Math.min(screen.width, screen.height) < 500
+  const wide = () => Math.min(Math.round(across() / own), phone() ? 719 : Infinity)
   const sized = () => tell({ Sized: { width: wide(), ...wishes() } })
-  addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
+  addEventListener('resize', () => { if (across() !== width) { width = across(); sized() } })
   for (const m of Object.values(asks)) m.addEventListener('change', sized)
   past.steps({
     covered: () => !!root.querySelector(LAYERS),

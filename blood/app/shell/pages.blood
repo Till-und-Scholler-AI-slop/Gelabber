@@ -125,10 +125,11 @@ fn conversation(s: State, mut b: view.Build<Msg>) {
         }
         if c.can_fold() { kit.button(mut b, kit.Button { label: c.t(if c.is_folded() { lang.shell.UNFOLD } else { lang.shell.FOLD }), tone: .Bare, icon: "sidebar", words: false, keys: c.key_name(app.base.Key { key: "s", alt: true, ..c.combo("", false) }) }, Msg.Fold) }
         if room.server.is_none() { b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_bar(c, id, mut b) } } else if c.post(id) is .Some(p) { b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_bar(c, p, mut b) } } else {
-            kit.icon(mut b, app.base.room_icon(room), 20)
+            if !is_full(c) { kit.icon(mut b, app.base.room_icon(room), 20) }
             b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_name(c, room, mut b) }
         }
-        if room.kind is .Voice && room.server is .Some(server) { kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), tone: .Bare, icon: "whiteboard", words: false }, Msg.Go(.Board(server))) }
+        // On a phone the name of the channel needs the room more. The overview of the server leads there too.
+        if room.kind is .Voice && room.server is .Some(server) && !is_packed(c) && !is_full(c) { kit.button(mut b, kit.Button { label: c.t(lang.whiteboard.TITLE), tone: .Bare, icon: "whiteboard", words: false }, Msg.Go(.Board(server))) }
         room_tools(s, mut b)
     }
     line(mut b)
@@ -212,6 +213,7 @@ fn messages(s: State, mut b: view.Build<Msg>) {
 
 /// The name under which `Core.focus` finds the button.
 const CHAT: str = "chat"
+const TOOLS: u64 = 0x7001
 
 /// Opens and closes the chat of a voice channel. While it is closed the button says what is new in it.
 fn chat_button(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
@@ -265,26 +267,55 @@ fn chat_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) } }
 }
 
+/// The header has no room for all its tools beside the name, and beside a Live somewhere else.
+fn is_packed(c: app.base.Core) -> bool { c.is_tight(app.calls.airing_width(c)) }
+
 /// The buttons in the header of a conversation, from left to right. Each opens or closes a side pane.
 fn room_tools(s: State, mut b: view.Build<Msg>) {
-    if !(s.core.shape is .Phone) { airing(s, mut b) }
-    let phone = s.core.shape is .Phone
+    let c = s.core
+    let phone = c.shape is .Phone
+    if !phone { airing(s, mut b) }
     // During a call its own buttons need the room.
-    let full = is_full(s.core)
+    let full = is_full(c)
     // A forum has no messages of its own to pin or to list files from. On a phone a post and a group have both in their menus.
-    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && (s.core.post(id).is_some() || s.core.open_talk() is .Some(t) && t.room.kind is .Group))
-    if !full && !without { chat_tools(s, mut b) }
-    // On a phone it stands under the list of channels, and here the name needs the room.
-    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
-    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_button(s.core, mut b) } }
-    let voice = s.core.room is .Some(id) && s.core.is_voice(id)
+    let without = c.room is .Some(id) && (c.is_forum(id) || phone && (c.post(id).is_some() || c.open_talk() is .Some(t) && t.room.kind is .Group))
+    let tight = is_packed(c)
+    if !full && !without && !tight { chat_tools(s, mut b) }
+    // On a phone these stand under the list of channels, and here the name needs the room.
+    if !phone && !tight {
+        b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(c, mut b) }
+        b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_button(c, mut b) }
+    }
+    let voice = c.room is .Some(id) && c.is_voice(id)
     // The messages of a voice channel stand beside the call, under a header of their own.
-    if !voice && !full { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
-    if !(s.core.shape is .Phone) && s.core.room is .Some(id) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bell(s.core, id, mut b) } }
-    if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
-    if s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) && voice { chat_button(s.core, room, mut b) }
-    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
-    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_tools(s.core, mut b) }
+    if !voice && !full { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(c, mut b) } }
+    if !phone && !tight && c.room is .Some(id) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bell(c, id, mut b) } }
+    if c.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, c, id, mut b) } }
+    if c.room is .Some(id) && c.room_at(id) is .Some(room) && voice { chat_button(c, room, mut b) }
+    b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(c, mut b) }
+    b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_tools(c, mut b) }
+    if tight && c.room is .Some(id) && c.room_at(id) is .Some(room) { more_tools(s, room, !without, mut b) }
+}
+
+/// The tools that a header without room for them keeps in a menu. A dot says that one of them has news.
+fn more_tools(s: State, room: model.Room, chat: bool, mut b: view.Build<Msg>) {
+    let c = s.core
+    let due = c.later.due()
+    let muted = c.rule(room).muted_ms > 0
+    let pinned = chat && c.histories.get_view(room.id) is .Some(h) && h.new_pin
+    b.el(.Row, "pins-button") { mut b =>
+        kit.menu_button(mut b, kit.Button { label: c.t(lang.shell.TOOLS), tone: .Bare, icon: "more", words: false }, TOOLS) { mut b =>
+            if room.kind is .Voice && room.server is .Some(server) { kit.menu_item(mut b, "whiteboard", c.t(lang.whiteboard.TITLE), false, Msg.Go(.Board(server))) }
+            if chat {
+                kit.menu_item(mut b, "pin", c.t(if pinned { lang.messages.PINS_NEW } else { lang.messages.PINS }), false, Msg.Messages(.Pins))
+                kit.menu_item(mut b, "file", c.t(lang.files.SHOW_ALL), false, Msg.Messages(.Files(.Pane)))
+            }
+            kit.menu_item(mut b, "inbox", c.t(lang.notify.OPEN_INBOX), false, Msg.Notify(.Inbox(.Flip)))
+            kit.menu_item(mut b, "bookmark", lang.later.button(c.language, due), false, Msg.Later(.Flip))
+            kit.menu_item(mut b, if muted { "bell-off" } else { "bell" }, c.t(if muted { lang.notify.BELL_MUTED } else { lang.notify.BELL }), false, Msg.Notify(.In { place: .Room(room.id), a: .More }))
+        }
+        if due > 0 || pinned { b.leaf(view.Node { kind: .Col, look: "pins-dot", flags: view.QUIET }) }
+    }
 }
 
 fn side_title(s: State) -> str {
