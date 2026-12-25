@@ -318,6 +318,18 @@ everywhere(it => {
     assert.equal(await page.evaluate(() => window.ours), false)
   })
 
+  it('in the chat beside a call everything for a message stands in one row', {}, async page => {
+    await scene(page, 'call-chat')
+    const chat = page.getByRole('form', { name: /^Nachricht an/ })
+    const rows = () => chat.locator('.composer-row').evaluate(el => new Set([...el.children].map(x => Math.round(x.getBoundingClientRect().bottom))).size)
+    assert.equal(await rows(), 1)
+    await chat.getByRole('textbox').fill('Bis gleich')
+    await chat.getByRole('button', { name: 'Senden' }).waitFor()
+    assert.equal(await rows(), 1)
+    await chat.getByRole('button', { name: 'Mehr zur Nachricht' }).click()
+    await page.getByRole('menu').getByText('Formatierung').waitFor()
+  })
+
   it('a link that leaves the app asks first', {}, async page => {
     await scene(page, 'talk')
     await page.locator('article a[href^="https://bahn.example"]').click()
