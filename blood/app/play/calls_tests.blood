@@ -370,6 +370,41 @@ test "whoever came back with another seat while the engine was dead is still wat
     assert p.app.s.core.calls.here is .Some(h) && !h.people.any({ x => x.seat == old })
 }
 
+test "a Live is watched on when its person sits in another seat before the old one is gone" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let p = in_call(move s.fake)
+    p.press("Zuschauen: Live von Mira Lang")
+    let old = p.fake.person_seat(mira)
+    let people = match p.app.s.core.calls.here { .Some(h) => h.people.filter({ x => x.seat == old }), .None => [] }
+    let person = people[0].clone()
+    person.seat = old + 100
+    p.tell(.Call(.Changed { person }))
+    p.wait(15_000)
+    p.tell(.Call(.Gone { seat: old }))
+    assert p.app.s.core.calls.pictures.watched == [old + 100]
+}
+
+test "a Live that was away for a moment when our engine fell silent is watched on" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let p = in_call(move s.fake)
+    p.press("Zuschauen: Live von Mira Lang")
+    // Her engine breaks too: she is back at once, and her Live a moment later, when nobody tells us any more.
+    p.fake.sit(mira, s.lounge, model.Call.State {})
+    p.settle()
+    assert p.app.s.core.calls.pictures.watched.is_empty()
+    p.fake.silent_calls = true
+    for x in mut p.fake.calls[0].sitters { if x.seat.user == mira { x.state = model.Call.State { live: true } } }
+    for _ in 0..25 { p.wait(1_000) }
+    p.fake.silent_calls = false
+    for _ in 0..5 { p.wait(1_000) }
+    assert revivals(p) == 1
+    assert p.app.s.core.calls.pictures.watched == [p.fake.person_seat(mira)]
+}
+
 test "an engine that says nothing any more counts as dead, and a computer that slept does not" {
     let s = sample()
     let p = in_call(move s.fake)

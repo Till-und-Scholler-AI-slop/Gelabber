@@ -295,12 +295,16 @@ fn tell_watched(mut c: app.base.Core) { c.fx.push(.Call(.Watch { seats: c.calls.
 fn lives(mut s: State, mut c: app.base.Core) {
     let .Some(h) = c.calls.here else { return }
     let running: Vec<(u16, model.Id<model.User>)> = [(p.seat, p.user) for p in h.people if p.live.is_some()]
+    // Nobody can tell us that a Live is back while our own engine is silent. It measures the call every 2 s.
+    if s.hush > 2 || s.dead.is_some() || !(h.reach is .In) { for k in mut s.stage.lives { if k.gone_ms.is_some() { k.gone_ms = .Some(c.now_ms) } } }
     s.stage.lives.retain { k => k.gone_ms is .None || c.now_ms - (k.gone_ms ?? 0) <= SAME_LIVE_MS }
     let over: Vec<u16> = []
+    let moved: Vec<(model.Id<model.User>, media.wire.Keep)> = []
     for k in mut s.stage.lives {
         if k.gone_ms.is_some() || running.any({ r => r.0 == k.seat }) { continue }
         k.gone_ms = .Some(c.now_ms)
         over.push(k.seat)
+        if k.watched { moved.push((k.user, k.keep)) }
     }
     for seat in over { unwatch(mut s, seat, mut c) }
     for (seat, user) in running {
@@ -324,6 +328,14 @@ fn lives(mut s: State, mut c: app.base.Core) {
         if known.keep != .AsSent { c.fx.push(.Call(.Prefer { seat, keep: known.keep })) }
         s.stage.lives.push(move known)
         if starts { watch(mut s, seat, mut c) }
+    }
+    // After a break somebody may sit in the next seat before the last one is gone. Whoever watched goes on there.
+    for (user, keep) in moved {
+        let .Some(i) = s.stage.lives.find_index({ k => k.user == user && k.gone_ms.is_none() && !k.watched && !k.stopped }) else { continue }
+        let seat = s.stage.lives[i].seat
+        s.stage.lives[i].keep = keep
+        if keep != .AsSent { c.fx.push(.Call(.Prefer { seat, keep })) }
+        watch(mut s, seat, mut c)
     }
 }
 

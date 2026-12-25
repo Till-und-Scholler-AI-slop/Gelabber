@@ -12,7 +12,7 @@ const picture = async (page, name) => { if (process.env.OUT) await page.screensh
 const step = async (what, run) => {
   const t = performance.now()
   try { await run() } catch (e) {
-    console.error(`FAILED: ${what}: ${String(e).split('\n').slice(0, 14).join(' ')}`, problems)
+    console.error(`FAILED: ${what}: ${String(e).split('\n').slice(0, 14).join(' ')} (lines ${e.stack?.match(/(?<=live\.mjs:)\d+/g)?.join(' < ')})`, problems)
     for (const [name, page] of [['till', till], ['rafi', rafi]]) await picture(page, `failed-${name}`)
     process.exit(1)
   }
