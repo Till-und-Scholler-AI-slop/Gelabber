@@ -206,6 +206,17 @@ test "APP-021 a server that does not answer is shown with the operator's status 
 /// How often a text stands in the open conversation.
 fn count(p: Play, text: str) -> u64 { p.messages().filter({ m => m.contains(text) }).len() }
 
+test "MSG-163 whoever sent their message writes no more, and somebody else still does" {
+    let s = sample()
+    let (mira, till, general) = (s.mira, s.till, s.general)
+    let p = Play.start(move s.fake, begin_wide())
+    for who in [mira, till] { p.fake.tell(.Message(.Typing { room: general, user: who, for_ms: 60_000 })) }
+    p.settle()
+    let _ = p.fake.write(till, general, "Fertig")
+    p.settle()
+    assert p.says("Mira Lang schreibt …")
+}
+
 test "MSG-219 messages, changes, reactions, reads and typing arrive by themselves, also after a break, and nothing shows twice" {
     let s = sample()
     let (rafi, mira, till, general, plans) = (s.rafi, s.mira, s.till, s.general, s.plans)

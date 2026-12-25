@@ -402,3 +402,17 @@ test "with a server that somebody left go its calls and what rang there" {
     p.settle()
     assert p.app.s.core.calls.running.is_empty() && p.app.s.core.calls.rings.is_empty()
 }
+
+test "three faces of the others stand in the bar of a call, and behind them how many more there are" {
+    let s = sample()
+    let sofa = s.sofa
+    let lounge = s.lounge
+    let more = [s.fake.add_person("Gast $n", "gast$n") for n in 1i64..=2]
+    for u in more { s.fake.add_member(sofa, u) }
+    for u in [s.mira, s.till, more[0]] { s.fake.sit(u, lounge, model.Call.State {}) }
+    let p = in_call(move s.fake)
+    assert !p.says("+0") && !p.says("+1")
+    p.fake.sit(more[1], lounge, model.Call.State {})
+    p.settle()
+    assert p.says("+1")
+}

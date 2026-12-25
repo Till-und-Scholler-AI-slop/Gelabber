@@ -27,3 +27,9 @@ test "a host is the same with and without the usual port" {
     assert host_of("https://Chat.Example.org/") == "chat.example.org" && host_of("https://a.b:443") == "a.b" && host_of("http://a.b:80/x") == "a.b"
     assert host_of("https://a.b:80") == "a.b:80" && host_of("http://localhost:8080") == "localhost:8080"
 }
+
+test "what stands in the field for a file is a name in the folder or a whole path" {
+    let p = Picker { folder: "/home/mira" }
+    assert inside(p, "see.png") == "/home/mira/see.png" && inside(Picker { folder: "/" }, "see.png") == "/see.png"
+    for path in ["/tmp/see.png", "~/see.png", "C:/see.png", "\\\\nas\\see.png"] { assert inside(p, path) == path }
+}

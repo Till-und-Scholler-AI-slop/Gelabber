@@ -51,6 +51,19 @@ test "a dialog that asks for something begins in its first field" {
     assert std.text.join(wrong, "|") == ""
 }
 
+test "with an account go the messages that the person chose, and only those" {
+    for (row, keep) in [(lang.security.DROP.de, false), (lang.security.KEEP.de, true)] {
+        let (p, steps) = scene("security-delete", begin_wide())
+        for s in steps { p.step(s) }
+        p.press(lang.security.DROP.de)
+        if keep { p.press(row) }
+        p.type_into("Aktuelles Passwort", "correct horse")
+        p.type_into("Code", "123456")
+        p.press("Konto löschen")
+        assert p.fake.asked.any({ c => c is .Account(.Delete { keep_messages, .. }) && keep_messages == keep })
+    }
+}
+
 test "a page that broke says so in its place, and every other page is there" {
     let s = sample()
     let plans = s.plans
