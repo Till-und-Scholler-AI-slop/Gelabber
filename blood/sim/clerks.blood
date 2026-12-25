@@ -267,7 +267,7 @@ priv fn mended(t: Town, e: edge.Edge, d: u64, mut k: Desk, c: model.Command) -> 
             .Server(.Confirm { server, room: .Some(room), warning })
         }
         // Only faces are kept for another time.
-        .Profile(.Picture { file, cut, .. }) if k.now % 2 == 0 => .Profile(.Picture { part: .Face, file, cut: cut.clone() })
+        .Profile(.Picture { file, cut, .. }) if k.now % 2 == 0 => .Profile(.Picture { part: .Face, file, cut })
         .Look(.Put { .. }) => {
             let doc = t.devices[d].app.s.core.looks.clone()
             .Look(.Put { doc: model.Look.Doc { light: "high-contrast-light", server_accents: !doc.server_accents, ..doc } })

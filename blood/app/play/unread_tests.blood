@@ -56,6 +56,22 @@ test "a channel that comes back, because its server is open again, still shows w
     assert p.has("pläne, 1 ungelesene Benachrichtigung")
 }
 
+test "a conversation that goes takes what was unread with it, and the server says it anew when it comes back" {
+    let s = sample()
+    let jo = s.fake.add_person("Jo Lind", "jo")
+    let group = s.fake.add_group("Wochenende", [s.mira, s.rafi, jo])
+    let p = Play.start(move s.fake, begin_wide())
+    says(mut p, group, jo, "Kommt ihr?", .None)
+    assert p.app.s.core.unread.contains(group)
+    let .Some(talk) = p.fake.talk(group) else { assert false }
+    p.fake.tell(.Talk(.Gone(group)))
+    p.settle()
+    assert !p.app.s.core.unread.contains(group)
+    p.fake.tell(.Talk(.Changed { talk, people: [] }))
+    p.settle()
+    assert p.app.s.core.unread.get_cloned(group) is .Some(u) && u.count == 1
+}
+
 test "MSG-147 a room is read only while its newest message is on the screen and the window in front, and on all devices" {
     let s = sample()
     let (mira, general, plans) = (s.mira, s.general, s.plans)
