@@ -271,6 +271,8 @@ everywhere(it => {
     let down = true
     await page.route(`${ORIGIN}/`, route => down ? route.abort() : route.fallback())
     await page.clock.install()
+    // The device has a network. In a container without one the browsers say otherwise.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { value: true }))
     await page.goto(`${ORIGIN}/offline.html`)
     await page.getByText('Nächster Versuch in 2 s').waitFor()
     await page.clock.runFor(2000)
