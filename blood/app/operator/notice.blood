@@ -31,12 +31,12 @@ fn Notice.put(mut n: Notice, of: Line, text: str) {
 }
 
 /// Day and time together, none if both are empty. A day alone means its beginning.
-fn moment(day: str, time: str, zone_min: i64) -> Option<i64> { lang.Moment.read(day, if time.trim().is_empty() { "0:00" } else { time.clone() }, zone_min) }
+fn moment(day: str, time: str, zone: lang.Zone) -> Option<i64> { zone.read(day, if time.trim().is_empty() { "0:00" } else { time.clone() }) }
 
 fn Notice.whole(n: Notice, c: app.base.Core) -> model.Notice {
     model.Notice {
         id: model.Id<model.Notice> { n: 0 }, kind: n.kind, german: n.german.clone(), english: n.english.clone()
-        starts_ms: moment(n.start_day, n.start_time, c.zone_min), ends_ms: moment(n.end_day, n.end_time, c.zone_min)
+        starts_ms: moment(n.start_day, n.start_time, c.zone()), ends_ms: moment(n.end_day, n.end_time, c.zone())
     }
 }
 

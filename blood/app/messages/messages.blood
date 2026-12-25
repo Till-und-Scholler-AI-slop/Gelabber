@@ -439,6 +439,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Timer { tag } => {
             if tag == SHARE_ENDS { share_ends(mut s, mut c) }
             if tag == SAVE { keep(s, mut c) }
+            if tag == AGAIN { c.rev += 1 }
             if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
             if tag == BEAT {
                 s.beats = false
@@ -558,6 +559,10 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                     // Behind the place nothing is left.
                     if part is .Around(_) | .At(_) { c.aim = .None }
                     settle_in(mut s, room, mut c)
+                }
+                if s.reacts.clone() is .Some(x) && x.0 == room && side_of(part) is .Newest {
+                    s.reacts = .None
+                    if c.room == .Some(room) { react_last(mut s, x.1, mut c) }
                 }
             }
         }

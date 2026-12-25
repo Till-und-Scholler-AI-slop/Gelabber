@@ -35,6 +35,8 @@ pub struct Outgoing {
     /// Long enough on its way that the person should hear of it.
     slow: bool = false
     failed: Option<model.Refusal> = .None
+    /// Until then the server takes nothing from this person.
+    until_ms: i64 = 0
 }
 
 pub struct Editing {
@@ -73,6 +75,8 @@ pub struct Forwarding {
 }
 
 pub struct State {
+    /// `+👍` was sent while the newest message of this room was not here yet.
+    reacts: Option<(model.Id<model.Room>, str)> = .None
     drafts: Map<model.Id<model.Room>, Draft> = Map.new()
     outgoing: Vec<Outgoing> = []
     edits: Vec<Editing> = []

@@ -239,6 +239,26 @@ test "SRV-151 language and topic narrow it down, with the number behind each" {
     assert p.says("1 Server") && p.says("Kernel Kitchen")
 }
 
+test "SRV-150 the open directory shows what is new without coming back to it" {
+    let s = sample()
+    s.publish()
+    let p = at(move s.fake, "/discover")
+    let found = p.fake.servers[p.fake.servers.len() - 1].id
+    assert p.says("Kernel Kitchen")
+    p.fake.list(found, "Jetzt mit Compilern.", model.Listing { tongue: "en", theme: .Tech, open: true })
+    p.wait(29_000)
+    assert !p.says("Jetzt mit Compilern.")
+    p.wait(2_000)
+    assert p.says("Jetzt mit Compilern.") && p.says("5 Server")
+    // On another page nobody asks.
+    p.press("Sofa")
+    let asked = p.fake.asked.len()
+    p.wait(120_000)
+    let again: u64 = 0
+    for x in p.fake.asked.slice(asked, p.fake.asked.len()) { if x is .Find(.Find { .. }) { again += 1 } }
+    assert again == 0
+}
+
 test "a search that is refused leaves no numbers of the one before behind the languages and topics" {
     let s = sample()
     s.publish()

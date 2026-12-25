@@ -14,6 +14,7 @@ pub fn main() -> u8 {
         if args.len() == 1 && args[0] == "push-key" { return tell_push_key() }
         let vars: Map<str, str> = Map.new()
         for name in NAMES { if std.sys.Env.var(name) is .Some(v) { vars.insert(name.clone(), v) } }
+        for line in unread(std.sys.Env.vars().map({ x => x.0.clone() })) { say(line) }
         try {
             let s = read(vars)?
             if args.is_empty() { return serve(s)? }

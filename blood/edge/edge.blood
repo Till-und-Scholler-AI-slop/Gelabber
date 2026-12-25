@@ -7,7 +7,8 @@ priv const FILE_PIECE: u64 = 262_144
 priv const PEERS_MOST: u64 = 20_000
 priv const HEAD_MS: u64 = 20_000
 priv const IDLE_MS: u64 = 75_000
-priv const BODY_MS: u64 = 30_000
+/// How long a request may bring nothing new.
+priv const BODY_MS: u64 = 60_000
 priv const PING_MS: u64 = 25_000
 priv const DEAD_MS: u64 = 45_000
 /// How long a closing connection may take to fetch the rest.
@@ -33,6 +34,8 @@ priv enum Mode {
     Pieces { request: srv.live.Request, decoder: http.ChunkedDecoder, body: std.bytes.Bytes, most: u64 }
     /// `ends`: when the person's allowance stops counting it, so that it has to be here.
     Upload { request: srv.live.Request, left: u64, ends: u64 }
+    /// The same without a length. `got` bytes are here, and there may be `most`.
+    UploadPieces { request: srv.live.Request, decoder: http.ChunkedDecoder, got: u64, most: u64, ends: u64 }
     /// The application works on the answer.
     Waiting
     Sending

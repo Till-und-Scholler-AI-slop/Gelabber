@@ -199,7 +199,11 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Retry => if s.server is .Some(server) { open(mut s, server, mut c) }
         .Write { text } => if s.writing is .Some(w) { s.writing = .Some(Writing { text: text.clone(), ..w.clone() }) }
         .Save => {}
-        .Cancel => s.writing = .None
+        .Cancel => {
+            let was = s.writing.clone()
+            s.writing = .None
+            if was is .Some(w) { stay(w, mut c) }
+        }
         .Edit(id) => write(mut s, id, c)
         .Key { id, key } => key_on(mut s, id, key, mut c)
     }
@@ -322,6 +326,13 @@ fn finish(mut s: State, mut c: app.base.Core) -> bool {
     }
     true
 }
+
+/// The keyboard goes on where the writing was, and not at the next note.
+fn stay(w: Writing, mut c: app.base.Core) { c.focus(match w.id { .Some(id) => note_mark(id), .None => BOARD }) }
+
+fn note_mark(id: model.Id<model.Drawing>) -> str { "note:${id.n}" }
+
+const BOARD: str = "board"
 
 fn moved(d: model.Drawing, x: i32, y: i32) -> model.Drawing.Shape {
     match d.shape { .Note { colour, text, .. } => .Note { colour, x: whole(x.to_f64()), y: whole(y.to_f64()), text: text.clone() }, _ => d.shape.clone() }

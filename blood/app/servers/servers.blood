@@ -301,6 +301,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         }
         .Timer { tag } => {
             if tag == FIND { search(mut s, mut c) }
+            if tag == AGAIN { look_again(mut s, mut c) }
         }
         .No { command: .Server(.Stats { server }), .. } => if s.numbers.of == .Some(server) { s.numbers.failed = true }
         .No { command: .Server(cmd), refusal } => {

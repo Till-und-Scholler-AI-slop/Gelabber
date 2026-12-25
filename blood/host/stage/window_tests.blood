@@ -112,7 +112,7 @@ test "a click on a channel opens it" {
     let t = win("talk", 1280.0, 800.0)
     t.click("button", "pläne")
     assert t.find("field", "Nachricht an #pläne").is_some()
-    assert t.find("text", "Hier beginnt #pläne.").is_some()
+    assert t.find("heading", "Hier beginnt #pläne.").is_some()
 }
 
 test "MSG-004 APP-115 Enter sends, Shift+Enter and Enter in a code block break the line, and Escape drops the answer" {
@@ -256,9 +256,9 @@ test "scrolling up through a long history loads it and never jumps" {
         let was = t.find("text", top) ?? ui.Rect.zero()
         t.wheel(600.0, 300.0, -400.0)
         let now = t.find("text", top) ?? ui.Rect.zero()
-        if t.find("text", "Hier beginnt #pläne.") is .None { assert std.f32.abs(now.y - was.y - 400.0) < 1.0 }
+        if t.find("heading", "Hier beginnt #pläne.") is .None { assert std.f32.abs(now.y - was.y - 400.0) < 1.0 }
     }
-    assert t.find("text", "Hier beginnt #pläne.").is_some()
+    assert t.find("heading", "Hier beginnt #pläne.").is_some()
     assert t.in_sight("Nachricht ").contains("Nachricht 1")
 }
 
@@ -506,7 +506,7 @@ test "what just happened stands above the field for messages, not over it" {
     let t = win("planned", 1280.0, 800.0)
     let .Some(told) = t.find("text", "Wird gesendet: 15:20") else { assert false }
     let .Some(field) = t.find("field", BOX) else { assert false }
-    assert told.y + told.h < field.y && told.y > field.y - 100.0
+    assert told.y + told.h < field.y && told.y > field.y - 150.0
 }
 
 /// Where the widest thing with this name stands.
@@ -682,6 +682,39 @@ test "text of messages can be marked with the pointer, over several messages, an
     assert t.s.play.field(BOX) == "Ja" && t.focused() == BOX
 }
 
+test "text is marked on while the pointer rests beyond the edge of the list, and what left it stays marked" {
+    let t = win("talk", 1280.0, 420.0)
+    let list = t.find("group", "Nachrichten") ?? ui.Rect.zero()
+    let last = "Passt mir auch. Dann um halb zehn bei Mira."
+    let from = t.find("text", last) ?? ui.Rect.zero()
+    assert from.w > 0.0 && t.in_sight("Wer kommt am Samstag mit an den See?").is_empty()
+    t.feed(.Down { x: from.x + from.w - 2.0, y: from.y + 5.0 })
+    t.feed(.Move { x: from.x + 4.0, y: list.y - 80.0 })
+    for _ in 0..400 {
+        t.s.play.fake.now_ms += 16
+        t.ring("desk.pull")
+    }
+    assert !t.in_sight("Wer kommt am Samstag mit an den See?").is_empty()
+    t.feed(.Up { x: from.x + 4.0, y: list.y - 80.0 })
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    let got = t.s.asks[t.s.asks.len() - 1].clone()
+    assert got is .Clip { text } && text.contains("Wer kommt am Samstag mit an den See?") && text.contains("Ich bin dabei") && text.contains("Einkaufsliste") && text.contains("Passt mir auch. Dann um halb zehn bei Mir")
+    if got is .Clip { text } { assert text.split("Einkaufsliste").len() == 2 }
+}
+
+test "marking can begin in a code block" {
+    let t = win("talk", 1280.0, 800.0)
+    let at = ui.Rect.zero()
+    for n in t.seen() { if n.role == "text" && n.label.contains("curl -s") { at = n.at } }
+    assert at.w > 0.0
+    t.feed(.Down { x: at.x + 1.0, y: at.y + 12.0 })
+    t.feed(.Move { x: at.x + 90.0, y: at.y + 12.0 })
+    t.feed(.Up { x: at.x + 90.0, y: at.y + 12.0 })
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert !t.s.asks.is_empty()
+    assert t.s.asks[t.s.asks.len() - 1] is .Clip { text } && text.starts_with("curl")
+}
+
 /// The faces that a text is painted with.
 fn Win.faces(t: Win, text: str) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -760,6 +793,7 @@ test "the pointer says what lies under it, as in a browser" {
         shapes.push(t.s.desk.pointer())
     }
     assert shapes == [.Pointer, .Text, .Text, .Default, .Default]
+    assert t.over("field", BOX, 0.2) is .Text && t.over("button", "Senden", 0.5) is .Default
 }
 
 /// Puts the pointer on the middle of the control.
@@ -838,4 +872,19 @@ test "a bar of a chart says its number to a pointer that rests on it" {
     assert t.s.desk.tip == week.id && t.s.desk.tip_at.w > 0.0
     t.feed(.Move { x: 5.0, y: 5.0 })
     assert t.s.desk.tip == 0
+}
+
+test "SRV-116 a screen reader hears which texts of the window are headings, and which of all members a row is" {
+    let t = win("talk", 1280.0, 800.0)
+    assert t.find("heading", "Mitglieder").is_some()
+    assert t.find("text", "Mitglieder") is .None
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let removed: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = t.w.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    let rows: Vec<(u32, u32)> = []
+    for n in nodes { if n.set_size > 0 { rows.push((n.pos_in_set, n.set_size)) } }
+    // Five people under two headings, which do not count.
+    assert rows.slice(rows.len() - 5, rows.len()) == [(1u32, 5u32), (2, 5), (3, 5), (4, 5), (5, 5)]
+    assert !rows.any({ r => r.1 == 6 || r.1 == 7 })
 }

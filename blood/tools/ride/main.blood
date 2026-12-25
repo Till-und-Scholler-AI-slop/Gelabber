@@ -244,7 +244,7 @@ fn done(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.C
 }
 
 /// One run of the program. Answers whether all steps worked.
-fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) -> bool needs { host.faces.Native, std.sys.Fs, ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let start = std.sys.Clock.now()
     let b = app.base.Begin { seed: 7, now_ms: std.sys.Clock.wall().ns / 1_000_000, zone_min: 60, width: p.look.w.to_i64(), coarse: false, dark: p.look.dark, language: p.look.language.clone(), apart: 2 }
     let kept = host.window.read_kept("$folder/state.json")
@@ -281,7 +281,7 @@ fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) ->
         }
         let r = if seen { ui.app.Runner.open<host.desk.Win, host.desk.Msg>() } else { ui.app.Runner.open_headless<host.desk.Win, host.desk.Msg>() }
         defer r.close()
-        host.desk.fonts(mut r)
+        host.desk.fonts(mut r, "$folder/faces")
         r.set_idle_wait_ms(5)
         let since = std.sys.Clock.now()
         provide { Pretend(folder), host.system.Outside.Pretend } {
@@ -333,13 +333,13 @@ fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) ->
     ok
 }
 
-fn run(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn run(at: host.net.Place, folder: str, name: str, steps: Vec<Do>, seen: bool) -> bool needs { host.faces.Native, std.sys.Fs, ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let p = Pilot { steps: steps.clone() }
     live(at, folder, name, mut p, seen)?
 }
 
 /// Goes on as the program does when it starts itself again at another server.
-fn follow(first: str, folder: str, move look: Look) -> bool needs { ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
+fn follow(first: str, folder: str, move look: Look) -> bool needs { host.faces.Native, std.sys.Fs, ui.WindowHost, host.call.Machine, media.host.Films, host.window.Glass, media.host.World, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.os.Errno } {
     let p = Pilot { steps: [], follows: true, look }
     let address = first.clone()
     while true {
@@ -357,7 +357,7 @@ fn follow(first: str, folder: str, move look: Look) -> bool needs { ui.WindowHos
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake, media.host.NoPrograms } {
+    provide { ui.WindowHost, host.faces.Native, host.net.Pipes, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.host.Fake, media.host.NoPrograms } {
         let args = std.os.args()
         if args.len() < 2 { return 2 }
         let seen = args.len() > 2 && args[2] == "window"

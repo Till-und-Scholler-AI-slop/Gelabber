@@ -2942,6 +2942,8 @@ pub struct Mark {
     decorative: bool = false
     draggable: bool = false
     input_handler: bool = false
+    /// Where the node stands among others like it, or that it is a heading, for what the app lays out itself.
+    seat: ui.engine.Seat = .Plain
     flags: u8
     value_at: u32
     value_len: u32
@@ -2995,6 +2997,14 @@ pub fn View.describe_field<Msg>(mut v: ui.View<Msg>, label: str, value: str) {
     let value_at = v.decl.bytes.len().to_u32()
     std.buf.push_str(mut v.decl.bytes.items, value)
     v.decl.marks.push(ui.engine.Mark { node, field_label: .Some((at, label.len().to_u32())), multiline_field: true, flags: 0u8, value_at, value_len: value.len().to_u32() })
+    v.edit_gen = v.edit_gen.wrapping_add(1u64)
+}
+
+/// Tells a screen reader that the node declared last is a heading, or the row `pos` of `of` in a list that the app
+/// lays out itself. A row keeps its role.
+pub fn View.describe_seat<Msg>(mut v: ui.View<Msg>, seat: ui.engine.Seat) {
+    let .Some(node) = last_scoped_node(v) else { return }
+    v.decl.marks.push(ui.engine.Mark { node, seat, flags: 0u8, value_at: 0u32, value_len: 0u32 })
     v.edit_gen = v.edit_gen.wrapping_add(1u64)
 }
 

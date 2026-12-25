@@ -57,6 +57,23 @@ test "a film shows its pictures with its sound, stands still, jumps, and closes 
     }
 }
 
+test "the first picture of a film comes without playing it, and a file without pictures has none" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        media.host.World.film("/a.mp4", media.host.Reel { ms: 3000, fps: 25, width: 64, height: 36 })
+        media.host.World.film("/b.mp3", media.host.Reel { ms: 3000 })
+        for (file, has) in [("/a.mp4", true), ("/b.mp3", false), ("/gone.mp4", false)] {
+            p.take(.Still { path: "a", file: file.clone() }, 0)
+            let told = p.told()
+            assert told.len() == 1 && told[0] is .Still { path, picture } && path == "a" && picture.is_some() == has
+            if told[0] is .Still { picture: .Some(s), .. } { assert s.w == 64 && s.h == 36 && s.pixels.len() == 64 * 36 * 4 }
+        }
+        assert !p.busy()
+        p.close()
+        assert media.host.World.left_open() == 0
+    }
+}
+
 test "a film plays faster at the same pitch, and its volume changes while it runs" {
     provide { media.host.Fake, opus.Native } {
         let p = Player.new()

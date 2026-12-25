@@ -1,0 +1,61 @@
+namespace host.faces
+
+/// One face of the window. `ui` sets no axes, so a weight or a larger size is a file of its own.
+@derive(Copy, Eq, Show)
+pub enum Face {
+    Regular
+    Medium
+    Semibold
+    Bold
+    /// Semibold for titles, drawn for 20 points.
+    Title
+    /// Bold for the largest line, drawn for 28 points.
+    Display
+    Italic
+    SemiboldItalic
+}
+
+/// Every face, in the order of `c/gab_faces.c`.
+pub const ALL: [Face; 8] = [.Regular, .Medium, .Semibold, .Bold, .Title, .Display, .Italic, .SemiboldItalic]
+
+pub shareable extern service Native {
+    priv fn size(n: u32) -> u64 = "gab_face_size"
+    priv fn copy(n: u32, mut out: [u8]) -> bool = "gab_face_copy"
+}
+
+priv fn number(f: Face) -> u32 {
+    match f {
+        .Regular => 0
+        .Medium => 1
+        .Semibold => 2
+        .Bold => 3
+        .Title => 4
+        .Display => 5
+        .Italic => 6
+        .SemiboldItalic => 7
+    }
+}
+
+/// The font file of a face.
+pub fn file(f: Face) -> Vec<u8> needs { Native } {
+    let n = number(f)
+    let out: Vec<u8> = Vec.with_capacity(Native.size(n))
+    for _ in 0..Native.size(n) { out.push(0) }
+    if !Native.copy(n, mut out) { out.clear() }
+    out
+}
+
+/// Puts the files into `folder` where they are not there yet or are not these, and answers their paths in the order of
+/// `ALL`. A face whose file cannot be written has an empty path; the window draws it with the typeface of the system.
+pub fn lay_out(folder: str) -> Vec<str> needs { Native, std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let out: Vec<str> = []
+    for f in ALL {
+        let path = "$folder/${number(f)}.ttf"
+        let want = file(f)
+        let there = try std.sys.Fs.read(path)
+        let same = there is .Ok(have) && have == want
+        out.push(if same || (try std.sys.Fs.write_atomic(path, want)).is_ok() { path } else { "" })
+    }
+    out
+}

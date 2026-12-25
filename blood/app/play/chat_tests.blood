@@ -78,6 +78,7 @@ test "MSG-101 APP-046 APP-157 two taps react with the emoji that somebody chose"
     let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: CHAT.clone(), coarse: true, ..begin_wide() })
     p.press("Ändern")
     p.type_into("Emoji suchen", "party")
+    assert p.says(" Treffer")
     p.press("Konfettibombe")
     go(mut p, home)
     let id = article(p.app.screen.root, "Ich bin dabei")

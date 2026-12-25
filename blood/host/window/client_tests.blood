@@ -195,6 +195,20 @@ test "APP-294 the media part of the verbose log tells what the call is asked and
     assert !a.logs_call()
 }
 
+test "APP-296 a newer version than this one shows over the talk, and its link leads to its page in the browser" {
+    let c = start(Kept {}, "abc")
+    c.app.input(app.play.NOW, .Desk(.Is(app.base.Desk { system: .Mac, setup: .Archive, version: model.RELEASE.clone(), address: "https://chat.example.org" })))
+    c.news(.Newest(host.system.Offer { version: model.RELEASE.clone(), page: "https://example.org/old", package: .None }))
+    assert !c.app.screen.root.words().contains("Update herunterladen")
+    c.news(.Newest(host.system.Offer { version: "99.0.0", page: "https://example.org/v99.0.0", package: .None }))
+    let link = app.play.control(c.app.screen.root, "Update herunterladen")
+    let leads = match c.app.screen.root.at(link) { .Some(n) => n.href.clone(), .None => "" }
+    assert leads == "https://example.org/v99.0.0"
+    c.tasks.clear()
+    c.step(.Open { href: leads.clone() })
+    assert browsed(c) == [leads]
+}
+
 test "a link to a file of our server is downloaded with the session, any other opens in the browser" {
     let c = start(Kept {}, "abc")
     c.orders.clear()
@@ -361,6 +375,22 @@ test "MSG-077 a film is loaded once onto the disk, plays from there, and is load
     assert c.orders.len() == 3 && c.sound.is_empty()
 }
 
+test "MSG-077 the first picture of a film is made from its file, which then plays without loading once more" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    c.sound.clear()
+    let still = "/api/files/7${app.base.STILL}"
+    let _ = c.asked.insert(still.clone())
+    c.look_into("/api/files/7")
+    assert c.orders.len() == 1 && c.orders[0] is .Download { href, goal, .. } && href == "/api/files/7" && goal is .Play
+    c.news(.Downloaded { path: .Some("/tmp/downloads/a.mp4"), goal: .Play, href: "/api/files/7" })
+    assert c.sound.len() == 1 && c.sound[0] is .Still { path, file } && path == "/api/files/7" && file == "/tmp/downloads/a.mp4"
+    c.hear_sound(.Still { path: "/api/files/7", picture: .Some(image.Image { w: 2, h: 1, pixels: Vec.filled(8, 255) }) }, app.play.NOW)
+    assert c.pictures.contains(still)
+    c.sounds(.Film { path: "/api/files/7", at_ms: 0, speaker: "", rate: 100, volume: 80 })
+    assert c.orders.len() == 1 && c.sound.len() == 2 && c.sound[1] is .Filmed { .. }
+}
+
 test "pictures wait for the window in a limited memory, and one that made room is asked for again" {
     let c = start(Kept {})
     for i in 0..3 {
@@ -372,4 +402,19 @@ test "pictures wait for the window in a limited memory, and one that made room i
     assert c.pictures.contains("/p1") && c.asked.contains("/p2")
     c.make_room(10)
     assert c.pictures.len() == 1 && c.pictures.contains("/p2")
+}
+
+fn read_out(mut c: Client) -> Vec<str> {
+    c.read_out()
+    let out: Vec<str> = []
+    for t in std.mem.replace(mut c.tasks, []) { if t is .Say { text, now } { out.push(if now { "$text!" } else { text.clone() }) } }
+    out
+}
+
+test "a count or a notice that a browser reads out is read out in the window, once" {
+    let c = start(Kept {})
+    let _ = std.mem.replace(mut c.tasks, [])
+    c.app.screen.root = view.Node { kind: .Col, id: 1, kids: [view.Node { kind: .Status, id: 2, kids: [view.Node { kind: .Run, id: 3, text: "3 Treffer" }] }, view.Node { kind: .Alert, id: 4 }] }
+    assert read_out(mut c) == ["3 Treffer"]
+    assert read_out(mut c).is_empty()
 }

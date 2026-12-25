@@ -2,6 +2,8 @@
 namespace app.messages
 
 const SLOW: str = "messages.slow"
+/// The time that the server asked for is over.
+const AGAIN: str = "messages.again"
 /// A message that takes no longer needs no word about it.
 const SLOW_MS: i64 = 400
 
@@ -174,6 +176,10 @@ fn not_sent(mut s: State, key: str, r: model.Refusal, mut c: app.base.Core) {
         if o.key == key {
             o.failed = .Some(r.clone())
             o.asked = false
+            if r is .TooOften { wait_ms } {
+                o.until_ms = c.now_ms + wait_ms.to_i64()
+                c.fx.push(.After { tag: AGAIN.clone(), ms: wait_ms.to_i64() })
+            }
         }
     }
     pump(mut s, mut c)

@@ -45,6 +45,21 @@ test "APP-038 SRV-103 the members stand under their highest separate role, then 
     assert !all.any { x => x.starts_with("Musik") }
 }
 
+fn seats_in(n: view.Node, mut out: Vec<(u32, u32)>) {
+    if n.seat() is .Some((at, of)) { out.push((at, of)) }
+    for k in n.kids { seats_in(k, mut out) }
+}
+
+test "APP-038 a screen reader hears which person of how many a row is, and headings do not count" {
+    let (p, _) = crowded("rafi", 1280, "/c/${sample().general.n}")
+    let all: Vec<(u32, u32)> = []
+    seats_in(p.app.screen.root, mut all)
+    let people: u32 = 0
+    for x in p.listed() { if !x.contains(" · ") { people += 1 } }
+    assert all.len() == people.to_u64() && people == 6
+    for i in 0..all.len() { assert all[i].0 == i.to_u32() + 1 && all[i].1 == people }
+}
+
 test "APP-038 somebody who comes, goes or loses their role changes the group at once" {
     let (p, roles) = crowded("rafi", 1280, "")
     let (mira, till) = (p.fake.person("mira"), p.fake.person("till"))

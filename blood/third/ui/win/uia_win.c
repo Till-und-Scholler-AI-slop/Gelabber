@@ -45,6 +45,8 @@
 #define UI_UIA_ProviderDescriptionPropertyId    30107
 #define UI_UIA_PositionInSetPropertyId          30152
 #define UI_UIA_SizeOfSetPropertyId              30153
+#define UI_UIA_HeadingLevelPropertyId           30173
+#define UI_UIA_HeadingLevel2                    80052
 #define UI_UIA_EditControlTypeId                50004
 #define UI_UIA_ButtonControlTypeId              50000
 #define UI_UIA_CheckBoxControlTypeId            50002
@@ -990,6 +992,13 @@ static HRESULT STDMETHODCALLTYPE node_simple_get_prop(IRawElementProviderSimple 
                     if (n->set_size > 0u) {
                         pRetVal->vt = VT_I4;
                         pRetVal->lVal = (LONG)n->set_size;
+                    }
+                    break;
+                // The toolkit knows no levels, so all are of the second one, under the title of the window.
+                case UI_UIA_HeadingLevelPropertyId:
+                    if (n->role == UI_A11Y_ROLE_HEADING) {
+                        pRetVal->vt = VT_I4;
+                        pRetVal->lVal = UI_UIA_HeadingLevel2;
                     }
                     break;
                 default:

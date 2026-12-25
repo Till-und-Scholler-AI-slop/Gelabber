@@ -507,6 +507,6 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     }
 }
 
-/// A toast stands above the composer, a button over a list just above its end.
-const TOAST_UP: f32 = 96.0
+/// A toast stands above the composer and above the button that leads to the newest message, a button over a list just above its end.
+const TOAST_UP: f32 = 140.0
 const PIN_UP: f32 = 12.0

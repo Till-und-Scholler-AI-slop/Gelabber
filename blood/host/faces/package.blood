@@ -1,0 +1,9 @@
+/// The typeface of the desktop window: Inter in the weights and sizes of `docs/LOOK.md`, carried inside the program.
+/// `pkg/ui` opens a face from a file only, so the program lays the files into its own folder first.
+Package {
+    name: "host.faces"
+    ffi: Ffi {
+        symbols: ["gab_face_*"]
+        common: Link { c_sources: ["c/gab_faces.c"], include_dirs: ["c"], c_flags: ["-std=c23", "-Wall", "-Wextra"] }
+    }
+}

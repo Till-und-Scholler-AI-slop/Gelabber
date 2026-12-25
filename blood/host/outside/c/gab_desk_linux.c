@@ -363,15 +363,39 @@ static xcb_cursor_t shape(X *x, const char *name, uint16_t glyph) {
     return got;
 }
 
+// One pixel that is not drawn.
+static xcb_cursor_t empty(X *x) {
+    xcb_pixmap_t dot = xcb_generate_id(x->c);
+    xcb_cursor_t got = xcb_generate_id(x->c);
+    xcb_create_pixmap(x->c, 1, dot, x->w, 1, 1);
+    xcb_gcontext_t gc = xcb_generate_id(x->c);
+    xcb_create_gc(x->c, gc, dot, XCB_GC_FOREGROUND, (uint32_t[]){0});
+    xcb_poly_fill_rectangle(x->c, dot, gc, 1, (xcb_rectangle_t[]){{0, 0, 1, 1}});
+    xcb_create_cursor(x->c, got, dot, dot, 0, 0, 0, 0, 0, 0, 0, 0);
+    xcb_free_gc(x->c, gc);
+    xcb_free_pixmap(x->c, dot);
+    return got;
+}
+
 void gab_desk_point(uint32_t kind) {
     // In the order of `UI_CURSOR_*`; the glyphs are those of X11/cursorfont.h.
     static const struct { const char *name; uint16_t glyph; } known[] = {{"", 0}, {"pointer", 60}, {"text", 152}, {"ew-resize", 108}, {"ns-resize", 116}};
     static xcb_cursor_t made[sizeof known / sizeof *known];
     static xcb_connection_t *of;
+    static xcb_cursor_t none;
     X x;
-    if (kind >= sizeof known / sizeof *known || !window(&x)) return;
-    if (of != x.c) memset(made, 0, sizeof made);
+    if ((kind >= sizeof known / sizeof *known && kind != GAB_NO_POINTER) || !window(&x)) return;
+    if (of != x.c) {
+        memset(made, 0, sizeof made);
+        none = XCB_CURSOR_NONE;
+    }
     of = x.c;
+    if (kind == GAB_NO_POINTER) {
+        if (none == XCB_CURSOR_NONE) none = empty(&x);
+        xcb_change_window_attributes(x.c, x.w, XCB_CW_CURSOR, (uint32_t[]){none});
+        xcb_flush(x.c);
+        return;
+    }
     if (kind > 0 && !made[kind]) made[kind] = shape(&x, known[kind].name, known[kind].glyph);
     // Without one of its own the window has that of the desktop.
     xcb_change_window_attributes(x.c, x.w, XCB_CW_CURSOR, (uint32_t[]){made[kind]});

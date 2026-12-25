@@ -36,8 +36,8 @@ test "a refused field says what it wants" {
 }
 
 test "a typed day and time become the moment they name, and nothing else is one" {
-    assert Moment.read("24.12.2026", "18:30", 60) == .Some(1_798_133_400_000)
-    assert Moment.read("2026-12-24", " 18:30 ", 60) == .Some(1_798_133_400_000)
+    assert Zone { min: 60 }.read("24.12.2026", "18:30") == .Some(1_798_133_400_000)
+    assert Zone { min: 60 }.read("2026-12-24", " 18:30 ") == .Some(1_798_133_400_000)
     assert read_day("29.2.2024") is .Some(d) && Moment.at(d * 86_400_000, 0).date(.English) == "29 February 2024"
     for bad in ["", "29.2.2026", "31.4.2026", "1.13.2026", "24.12.", "x.y.z", "-1-2-3"] { assert read_day(bad) is .None }
     for bad in ["", "24:00", "12:60", "12", "1a:00"] { assert read_clock(bad) is .None }
@@ -68,4 +68,19 @@ test "a limit names its wait in the unit that people would say" {
 test "the reason of the operators stands as a reason behind what they did" {
     let no = model.Refusal.Disabled { reason: "Werbung in Direktnachrichten", until_ms: .None }
     assert refusal(.German, no).ends_with(" Grund: Werbung in Direktnachrichten")
+}
+
+test "MSG-046 a time is told with the clock of its own day, also across a change of daylight saving" {
+    // Berlin in 2026: forward on 29 March at 01:00 UTC, back on 25 October at 01:00 UTC.
+    let z = Zone { min: 60, turns: [Turn { from_ms: 1_774_746_000_000, min: 120 }, Turn { from_ms: 1_792_890_000_000, min: 60 }] }
+    assert z.at(1_774_746_000_000 - 60_000).clock() == "01:59" && z.at(1_774_746_000_000).clock() == "03:00"
+    assert z.at(1_792_890_000_000 - 60_000).clock() == "02:59" && z.at(1_792_890_000_000).clock() == "02:00"
+    for (day, clock) in [("2026-01-15", "09:00"), ("2026-03-29", "01:30"), ("2026-03-29", "03:00"), ("2026-07-01", "09:00"), ("2026-10-25", "01:59"), ("2026-10-25", "03:00"), ("2026-12-24", "00:00")] {
+        let .Some(ms) = z.read(day, clock) else { assert false }
+        let back = z.at(ms)
+        assert back.day_field(.English, false) == day && back.clock_field() == clock
+    }
+    // This one does not exist, and this one comes twice.
+    assert z.read("2026-03-29", "02:30") == .Some(1_774_746_000_000 + 30 * 60_000)
+    assert z.read("2026-10-25", "02:30") == .Some(1_792_890_000_000 - 30 * 60_000)
 }
