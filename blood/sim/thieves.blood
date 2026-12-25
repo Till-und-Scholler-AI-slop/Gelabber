@@ -8,6 +8,7 @@ pub struct Loot { by: str, command: model.Command }
 const OF_A_KIND: u64 = 2
 
 fn Ledger.remember(mut l: Ledger, by: str, c: model.Command) {
+    let _ = l.asked.insert("$by ${std.json.encode(c)}")
     let kind = "$by ${wish(c)}"
     let some = l.loot.remove(kind) ?? []
     some.push(Loot { by: by.clone(), command: c.clone() })
@@ -53,8 +54,26 @@ struct Within { id: model.Id<model.Room> }
 fn is_foreign(e: edge.Edge, user: model.Id<model.User>, c: model.Command) -> bool needs { sql.Db } fails { sql.Error } {
     // The order of one's own servers. Others in it are left out.
     if c is .Server(.Arrange { .. }) { return false }
-    // Which message a page lies around is only a moment, and the answer has nothing of the message.
-    let ids: Vec<i64> = if c is .Message(.Read { room, .. }) { [room.n] } else { ids_in(std.json.encode(c)) }
+    // The operator asks about everything here.
+    if c is .Operator(_) && sees(e, user, .Office) { return false }
+    // Anybody finds a server in the directory, and asks there to be let in.
+    let sought: Option<model.Id<model.Server>> = match c {
+        .Find(.Look { server } | .Join { server }) => .Some(server)
+        .Join(.Ask { server, code, .. }) => if code.is_none() { .Some(server) } else { .None }
+        _ => .None
+    }
+    if sought is .Some(server) && e.app.world.servers.get_view(server) is .Some(x) && x.server.listing.is_some() { return false }
+    // It passes over the rooms that the asker does not see and puts back the others.
+    if c is .Notify(.Restore { marks }) { for m in marks { if sees(e, user, .Room(m.room)) { return false } } }
+    // Which message a page lies around or somebody has read up to is only a moment, and the answer has nothing of it.
+    let ids: Vec<i64> = match c {
+        .Message(.Read { room, .. }) | .Notify(.Seen { room, .. }) => [room.n]
+        .Notify(.Mentions { .. }) => []
+        .Post(.Read { forum, .. }) => [forum.n]
+        // Who wrote what is sought only narrows down what the asker may read anyway.
+        .Search(.Find(s)) => match s.place { .Directs => [], _ => ids_in(std.json.encode(s.place)) }
+        _ => ids_in(std.json.encode(c))
+    }
     for id in ids { if place_of(e, id)? is .Some(spot) && !sees(e, user, spot) { return true } }
     false
 }
@@ -77,10 +96,43 @@ fn changes() -> i64 needs { sql.Db } fails { sql.Error } {
     0
 }
 
+@derive(sql.Row)
+struct Named { name: str }
+
+/// A call that goes on is noted as alive once in a while, and it stops ringing by itself. An event begins on its own,
+/// and the server notes that it told people.
+fn ageless(table: str, row: str) -> str {
+    let out = row.clone()
+    // It stands in the last column.
+    if table == "plans" {
+        let values = row.split(", Val.")
+        let _ = values.try_pop()
+        return std.text.join(values, ", Val.")
+    }
+    for mark in ["\"seen_ms\":", "\"rings\":"] {
+        let .Some(at) = (try out.find(mark)).ok() else { continue }
+        let end = out.find_from(",", at) ?? out.len()
+        out = "${out[..at]}${out[end..]}"
+    }
+    out
+}
+
+/// Every row there is, after the name of its table. Ids are used up by whatever happens, also in vain, and a call that
+/// goes on counts its minutes.
+fn contents() -> Set<str> needs { sql.Db } fails { sql.Error } {
+    let out: Set<str> = Set.new()
+    for t in sql"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('last_id', 'stats_rooms') AND sql NOT LIKE '%VIRTUAL%'".query_as<Named>()? {
+        if sql.Db.run(.Auto, .Query, "SELECT * FROM ${t.name}", [], 0)? is .Rows { rows } { for r in rows.items { let _ = out.insert("${t.name} ${ageless(t.name, "$r")}") } }
+    }
+    out
+}
+
 /// Sends from device `at`, whose owner is at rest, what others asked for in places its owner cannot see.
 fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let owner = t.devices[at].owner.clone()
     let me = t.devices[at].app.s.core.me
+    // That somebody was here is noted once in a while, whatever they ask for.
+    let _ = request(mut e, "GET", "/api/files/1", t.devices[at].token, "")?
     // The server may still be at work on something from before, or clear up in the middle, and that is a change too.
     e.app.clear_up()
     let before: i64 = -1
@@ -89,6 +141,7 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
         t.devices[at].tell(.Timer { tag: "sim" })
         if !rest(mut t, mut e)? { return }
     }
+    let were = contents()?
     t.devices[at].granted.clear()
     t.devices[at].refused.clear()
     let tries: u64 = 0
@@ -96,8 +149,12 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
     for kind in t.ledger.loot.keys_view().to_vec() {
         for l in t.ledger.loot.lookup(kind) ?? [] {
             if l.by == owner || !is_foreign(e, me, l.command)? { continue }
+            // Both had kept the same message, and this takes it off the asker's own list.
+            if l.command is .Later(.Unsave { message } | .Remind { message, .. }) && sql"SELECT count(*) FROM saved WHERE user = $me AND message = $message".scalar<i64>()? > 0 { continue }
             let key = t.devices[at].app.s.core.key()
             for c in [l.command.clone(), anew(l.command, key)] {
+                // What they asked for themselves while they were there may get the same answer again.
+                if t.ledger.asked.contains("$owner ${std.json.encode(c)}") { continue }
                 t.devices[at].app.s.core.ask(c.clone())
                 tries += 1
                 tried.push(wish(c))
@@ -116,6 +173,10 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
         if c is .Profile(.Mine { .. }) { continue }
         // Closing a drawing ends only one's own looking at it.
         if c is .Drawing(.Close { .. }) { continue }
+        // They take something out of the asker's own list, whether or not it was there.
+        if c is .Later(.Unsave { .. } | .Remind { at_ms: .None, .. }) { continue }
+        // The same yes to everybody, whether or not it rings there.
+        if c is .Call(.Decline { .. }) { continue }
         t.report.bad.push("$owner may not see it and still gets an answer: $c")
     }
     if t.devices[at].refused.contains(.Forbidden) { t.report.bad.push("$owner learns that something is there that $owner may not see") }
@@ -128,5 +189,11 @@ fn steal(mut t: Town, mut e: edge.Edge, at: u64) needs { Works, Fate } fails { s
             if a.status < 400 { t.report.bad.push("$owner may not see file ${id.n} and still gets it") }
         }
     }
-    if changes()? != before { t.report.bad.push("something changed although $owner was refused everything: ${std.text.join(tried, ", ")}") }
+    if changes()? != before {
+        let are = contents()?
+        let gone = [ "gone: $x" for x in were.items_view() if !are.contains(x) ]
+        let new = [ x[..x.floor_char_boundary(std.num.min(x.len(), 300))].clone() for x in are.items_view() if !were.contains(x) ]
+        if new.is_empty() && gone.is_empty() { return }
+        t.report.bad.push("something changed although $owner was refused everything:\n    ${std.text.join(new, "\n    ")}\n    ${std.text.join(gone, "\n    ")}\n  after ${std.text.join(tried, ", ")}")
+    }
 }

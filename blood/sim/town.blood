@@ -12,7 +12,7 @@ const REST_MS: i64 = 120_000
 pub bundle Works = { edge.Callers, sql.Db, sql.sqlite.Sqlite, jobs.Jobs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, quic.Native, opus.Native, media.host.Devices, media.host.Programs, media.host.World }
 pub bundle Fate = { std.sim.NetCtrl, std.sim.TapeCtrl, std.sim.ClockCtrl, std.sim.Disk }
 layer Sims = { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk }
-layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, jobs.Jobs.Inline, edge.Callers.Local }
+layer Machine = { std.sim.SimNet, std.sim.SimPoll, std.sim.SimClock, std.sim.SimRandom, std.sys.SimFs, store.Single, Crew, edge.Callers.Local }
 
 /// What came of a run.
 pub struct Report {
@@ -50,6 +50,13 @@ pub linear struct Town {
     exchange: Exchange
     /// How often people did what.
     tried: Map<str, u64>
+    /// The shape of every command, for the programs that people write themselves.
+    forms: Map<str, model.forms.Kind>
+    /// What the app for codes keeps of each person who has a second factor.
+    second: Map<str, Vec<u8>>
+    /// The code that a new device showed last.
+    stranger: str
+    robots: Vec<Robot>
 }
 
 pub fn count(mut seen: Map<str, u64>, what: str) { seen.insert(what.clone(), (seen.lookup(what) ?? 0) + 1) }
@@ -61,11 +68,13 @@ fn add_device(mut t: Town, move d: Device) {
 }
 
 fn begin(seed: u64, width: i64, language: str) -> app.base.Begin {
-    app.base.Begin { seed: seed.to_i64(), now_ms: START_MS, zone_min: 60, width, coarse: width < 720, dark: true, language: language.clone(), saved: [app.base.Saved { key: "signed-in", value: "yes" }] }
+    app.base.Begin { seed: seed.to_i64(), now_ms: START_MS, zone_min: 60, width, coarse: width < 720, dark: true, language: language.clone(), saved: [app.base.Saved { key: "signed-in", value: "yes" }], home: PUBLIC, browser: true, passkeys: true, shares: true, dropper: true }
 }
 
 fn open() -> edge.Edge needs { Works } fails { sql.Error, store.Mismatch, std.sys.IoError } {
-    let app = srv.app.App.open(srv.live.Settings { files: "/data/files" })?
+    let accounts = srv.live.Rules { plain_http: true, key: [7, 7, 7], providers: [srv.live.Provider { id: "pretend", name: "Pretend", issuer: srv.pretend.ISSUER, client: "client", secret: "secret" }] }
+    let push = srv.live.Pusher { private: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", public: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", contact: "mailto:admin@example.org", hosts: ["push.example.org"] }
+    let app = srv.app.App.open(srv.live.Settings { push: .Some(push), public: PUBLIC, files: "/data/files", archives: "/data/archives", gif_key: "key", operators: ["till@example.org"], accounts })?
     edge.Edge.open(move app, edge.Assets.none(), edge.Options { proxies: edge.Proxies.private(), address: std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F00_0001), PORT) })?
 }
 
@@ -82,7 +91,7 @@ pub fn live(seed: u64, deeds: Vec<Deed>) -> Report needs { std.sys.Fs, std.sys.C
         std.sim.ClockCtrl.set_wall_base(START_MS * 1_000_000)
         // Without it every run would have other keys and connection ids.
         let seeded: Option<()> = try quic.seed_randomness((seed & 0xffff_ffff).to_u32())
-        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, clips: [], weather: 0, sky: 0, exchange: Exchange.new(seed), tried: Map.new() }
+        let t = Town { people: [], devices: Vec.new_linear<Device>(), report: Report { bad: [], story: [], trace: 0, seen: Map.new() }, ledger: Ledger {}, secrets: Secrets {}, marks: 0, clips: [], weather: 0, sky: 0, exchange: Exchange.new(seed), tried: Map.new(), forms: model.forms.kinds(), second: Map.new(), stranger: "", robots: [] }
         if seeded.is_none() { t.report.bad.push("the library for QUIC takes no seed") }
         days(mut t, seed, deeds) catch {
             std.sys.IoError { kind, path } => t.report.bad.push("the server failed at $path: ${std.text.show(kind)}")
@@ -104,6 +113,7 @@ fn days(mut t: Town, seed: u64, deeds: Vec<Deed>) needs { Fate, std.sys.Fs, std.
             defer e.close()
             open_calls(mut t, mut e, seed)
             if t.people.is_empty() { settle_in(mut t, mut e, seed)? }
+            send_mails(mut e)
             while at < deeds.len() && !deeds[at].ends_the_server() && t.report.bad.is_empty() {
                 happen(mut t, mut e, deeds[at])?
                 at += 1
@@ -159,6 +169,7 @@ pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works }
         note_sight(mut t, e, now)
     }
     serve_calls(mut t, mut e)
+    for i in 0..t.devices.len() { if !t.devices[i].returns.is_empty() { come_back(mut t, mut e, i)? } }
     let did = false
     let wait = if is_calling(t) { std.num.min(most_ms, 10) } else { most_ms }
     for i in 0..t.devices.len() {
@@ -169,6 +180,15 @@ pub fn turn(mut t: Town, mut e: edge.Edge, most_ms: i64) -> bool needs { Works }
     }
     e.turn(if did { 0 } else { std.num.max(wait, 0).to_u64() })?
     did
+}
+
+/// The provider sends the browser of device `i` to the server, and the server to the app.
+fn come_back(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { std.sys.IoError } {
+    let said = std.mem.replace(mut t.devices[i].returns, "")
+    let a = request(mut e, "GET", "/api/auth/oidc/pretend/callback?$said", t.devices[i].token, "")?
+    let to = a.field("Location")
+    if to.starts_with(PUBLIC) { t.devices[i].stride(to[PUBLIC.len()..].clone()) }
+    t.devices[i].restart(srv.live.now_ms())
 }
 
 /// Time passes.
@@ -198,7 +218,7 @@ pub fn rest(mut t: Town, mut e: edge.Edge) -> bool needs { Works, Fate } fails {
         if !busy { return true }
     }
     for i in 0..t.devices.len() {
-        if t.devices[i].is_busy() { t.report.bad.push("${who(t, i)} does not come to rest: ${t.devices[i].app.s.core.link.phase}, ${t.devices[i].app.s.core.link.asked.len()} commands open") }
+        if t.devices[i].is_busy() { t.report.bad.push("${who(t, i)} does not come to rest: ${t.devices[i].app.s.core.link.phase}, ${[wish(a.command) for a in t.devices[i].app.s.core.link.asked]} without an answer") }
     }
     false
 }
@@ -226,12 +246,16 @@ pub fn request(mut e: edge.Edge, method: str, path: str, token: str, body: str) 
     edge.client.Answer { status: 0, head: "", body: [] }
 }
 
+/// Whoever registers where there is mail has to confirm it first, so mail begins once everybody is there.
+fn send_mails(mut e: edge.Edge) { e.app.world.settings.mail = .Some(.Folder { path: "/data/mail" }) }
+
 /// Till has two devices and a server, on which Rafi is too. Rafi has another one with Eva. Eva
 /// must never learn anything of the first.
 fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let till = register(mut t, mut e, "till")?
     let rafi = register(mut t, mut e, "rafi")?
     let eva = register(mut t, mut e, "eva")?
+    send_mails(mut e)
     add_device(mut t, Device.new("till", PORT, till, begin(seed * 8 + 1, 1280, "de-DE")))
     add_device(mut t, Device.new("till", PORT, till, begin(seed * 8 + 2, 390, "de-DE")))
     add_device(mut t, Device.new("rafi", PORT, rafi, begin(seed * 8 + 3, 900, "en-GB")))
@@ -243,6 +267,11 @@ fn settle_in(mut t: Town, mut e: edge.Edge, seed: u64) needs { Works, Fate } fai
     let (home, club) = (server_named(t, 0, "Home"), server_named(t, 2, "Club"))
     invite(mut t, mut e, 0, home, 2)?
     invite(mut t, mut e, 2, club, 3)?
+    let _ = rest(mut t, mut e)?
+    furnish(mut t, mut e, 0, 2, home)?
+    furnish(mut t, mut e, 2, 3, club)?
+    furnish_office(mut t, mut e)?
+    vary(mut t, mut e, seed, home, club)?
     let _ = rest(mut t, mut e)?
     // Every other town has a past, longer than what a client loads at once.
     if seed % 2 == 1 {
@@ -272,7 +301,7 @@ fn found(mut t: Town, mut e: edge.Edge, i: u64, name: str) needs { Works, Fate }
 fn invite(mut t: Town, mut e: edge.Edge, from: u64, server: model.Id<model.Server>, to: u64) needs { Works } fails { std.sys.IoError } {
     let key = "invite ${server.n}"
     let command: model.Command = .Invite(.Make { key, server, terms: model.Invite.Terms {} })
-    let .Some(.Invite(.Made { invite, .. })) = ask_alone(mut e, t.devices[from].token, command)? else {
+    let .Some(.Ok(.Invite(.Made { invite, .. }))) = ask_alone(mut e, t.devices[from].token, command)? else {
         t.report.bad.push("${t.devices[from].owner} cannot invite")
         return
     }
@@ -281,16 +310,16 @@ fn invite(mut t: Town, mut e: edge.Edge, from: u64, server: model.Id<model.Serve
 }
 
 /// One command outside of any app.
-fn ask_alone(mut e: edge.Edge, token: str, command: model.Command) -> Option<model.Reply> needs { Works } fails { std.sys.IoError } {
+fn ask_alone(mut e: edge.Edge, token: str, command: model.Command) -> Option<Result<model.Reply, model.Refusal>> needs { Works } fails { std.sys.IoError } {
     let p = edge.client.Person.new(PORT, token)
     defer p.close()
     let id = p.ask(command)
-    for _ in 0..4000 {
+    for _ in 0..1000 {
         p.step()
-        if p.is_idle() { break }
+        if p.is_idle() || !p.faults.is_empty() { break }
         e.turn(5)?
     }
-    if p.answers.get_cloned(id) is .Some(.Ok(r)) { .Some(r) } else { .None }
+    p.answers.get_cloned(id)
 }
 
 fn server_named(t: Town, i: u64, name: str) -> model.Id<model.Server> {
@@ -309,7 +338,7 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
             line = "${who(t, i)} ${do_it(mut t, i, deed)}"
             // Whoever opens a menu or a dialog mostly wants something there.
             if deed is .Use { how, which, .. } {
-                for k in 1..how % 6 {
+                for k in 1..how % 8 {
                     if !is_layered(t.devices[i].app.screen.root) { break }
                     pass(mut t, mut e, 40)?
                     let next: Deed = if (which + k) % 3 == 0 { .Write { device: i, how: how / 6 + k } } else { .Use { device: i, which: which / 7 + k * 31, how: how / 6 + k } }
@@ -325,6 +354,11 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
         }
         .Tunnel { device, on } => t.devices[device % t.devices.len()].drive(on)
         .Cut { device } => t.devices[device % t.devices.len()].cut()
+        .Visit { device, which } => {
+            let i = device % t.devices.len()
+            line = "${who(t, i)} ${go_out(mut t.devices[i], mut t.tried, now, which, t.clips)}"
+        }
+        .Send { device, which } => line = if which % 6 == 0 { run_robot(mut t, mut e, which / 6)? } else if which % 25 == 1 { run_visitor(mut t, mut e, which / 25)? } else { send_any(mut t, mut e, device % t.devices.len(), which)? }
         .Walk { device, back } => {
             let i = device % t.devices.len()
             if t.devices[i].walk(back) { line = "${who(t, i)} goes ${if back { "back" } else { "forward" }} to ${t.devices[i].path()}" }
@@ -361,15 +395,28 @@ fn happen(mut t: Town, mut e: edge.Edge, deed: Deed) needs { Works, Fate } fails
 
 fn do_it(mut t: Town, i: u64, deed: Deed) -> str needs { Air } {
     t.marks += 1
-    use_hands(mut t.devices[i], mut t.tried, srv.live.now_ms(), deed, mark(t.marks), t.clips)
+    let p = pocket(t, i)
+    use_hands(mut t.devices[i], mut t.tried, srv.live.now_ms(), deed, p)
+}
+
+/// What the person at device `i` has at hand.
+fn pocket(t: Town, i: u64) -> Pocket needs { std.sys.Clock } {
+    let names: Vec<str> = ["${t.devices[i].owner}@example.org"]
+    for s in t.devices[i].app.s.core.servers { names.push(s.name.clone()) }
+    for p in t.people { names.push(p.name.clone()) }
+    Pocket { mark: mark(t.marks), clips: t.clips.clone(), code: if t.second.get_view(t.devices[i].owner) is .Some(key) { srv.accounts.code_at(key.view_of(), srv.live.now_ms() / 30_000) } else { "" }, names }
 }
 
 /// Somebody who signed out stays at the door for a while and then signs in again.
 fn come_home(mut t: Town, mut e: edge.Edge, i: u64, chance: u64) needs { Works } fails { std.sys.IoError } {
     if chance % 4 != 0 { return }
     let a = request(mut e, "POST", "/api/sign-in", "", std.json.encode(model.Account.SignIn { email: "${t.devices[i].owner}@example.org", password: PASSWORD.clone() }))?
+    let answer: Option<model.Door.Reply> = try std.json.decode<model.Door.Reply>(a.text())
+    // An account with a second factor, or one that is about to go.
+    let next: Option<model.Door.Ask> = match answer { .Some(.Second { step }) => .Some(.Code { step, code: pocket(t, i).code }), .Some(.Leaving { step, .. }) => .Some(.Restore { step }), _ => .None }
+    if next is .Some(ask) { a = request(mut e, "POST", "/api/door", a.token(), std.json.encode(ask))? }
     // The weather may be too bad for it.
-    if a.status != 200 { return }
+    if a.status != 200 || a.token().is_empty() { return }
     t.devices[i].token = a.token()
     t.devices[i].keep("signed-in", "yes")
     t.devices[i].restart(srv.live.now_ms())

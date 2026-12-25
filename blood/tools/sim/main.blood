@@ -1,5 +1,8 @@
 namespace tools.sim
 
+/// From so many seeds on, every command has to have been reached.
+priv const ENOUGH: u64 = 200
+
 fn number(args: Vec<str>, i: u64, other: u64) -> u64 { if i < args.len() { std.num.parse_u64(args[i]) ?? other } else { other } }
 
 pub fn main() -> u8 {
@@ -23,7 +26,11 @@ pub fn main() -> u8 {
             say("${deeds.len()} deeds are enough:\n${sim.live(seed, deeds).words()}\n")
         }
         say("${count - bad} of $count seeds pass. $all")
-        if bad == 0 { 0 } else { 1 }
+        let gaps = sim.gaps(all)
+        // A few towns cannot reach everything.
+        if count < ENOUGH { return if bad == 0 { 0 } else { 1 } }
+        for g in gaps { say(g) }
+        if bad == 0 && gaps.is_empty() { 0 } else { 1 }
     }
 }
 

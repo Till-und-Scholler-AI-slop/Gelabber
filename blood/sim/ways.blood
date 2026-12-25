@@ -1,0 +1,20 @@
+/// Which commands a set of towns has reached. A new command is asked for by itself, because the list is made from
+/// the types.
+namespace sim
+
+/// Commands that no town ever gets a yes to, one per line with the reason. `tools.sim` says so when one of them gets
+/// it after all.
+const OUT_OF_REACH: str = ""
+
+/// What is wrong with the reach of these towns, given the sum of what they counted: one line per command.
+pub fn gaps(seen: Map<str, u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (name, _) in model.forms.commands(model.forms.kinds()) {
+        let sent = (seen.lookup("asks $name") ?? 0) + (seen.lookup("sends $name") ?? 0)
+        let got = seen.lookup("gets $name") ?? 0
+        let excused = OUT_OF_REACH.lines().any({ x => x.starts_with("$name: ") })
+        if sent == 0 { out.push("nobody ever sent $name") } else if got == 0 && !excused { out.push("nobody ever got a yes to $name, sent $sent times") }
+        if excused && got > 0 { out.push("$name is in reach by now, so it has no place in OUT_OF_REACH") }
+    }
+    out
+}

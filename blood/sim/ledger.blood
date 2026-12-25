@@ -11,9 +11,11 @@ pub struct Ledger {
     loot: Map<str, Vec<Loot>> = Map.new()
     /// Somebody asked to delete them.
     doomed: Set<model.Id<model.Message>> = Set.new()
-    /// Which message a flag is about.
-    flagged: Map<model.Id<model.Report>, model.Id<model.Message>> = Map.new()
+    /// Everything that somebody asked for: who, and the command.
+    asked: Set<str> = Set.new()
     wipes: Vec<Wipe> = []
+    /// Somebody asked to end an account or a whole server, with everything in it.
+    ended: bool = false
 }
 
 struct Sent { room: model.Id<model.Room>, author: model.Id<model.User>, made_ms: i64 }
@@ -22,11 +24,16 @@ struct Sent { room: model.Id<model.Room>, author: model.Id<model.User>, made_ms:
 struct Wipe { server: model.Id<model.Server>, users: Vec<model.Id<model.User>>, from_ms: i64, until_ms: i64 = std.i64.MAX }
 
 /// Notes which messages a command may take away.
-fn Ledger.doom(mut l: Ledger, c: model.Command, now: i64) {
+fn Ledger.doom(mut l: Ledger, c: model.Command, now: i64) needs { sql.Db } {
     match c {
         .Message(.Delete { id }) => { let _ = l.doomed.insert(id) }
-        .Server(.DeleteRoom { room }) => { let _ = l.felled.insert(room) }
-        .Report(.Handled { flag, remove: true }) => { if l.flagged.lookup(flag) is .Some(id) { let _ = l.doomed.insert(id) } }
+        .Server(.DeleteRoom { room }) | .Post(.Delete { post: room }) => {
+            let _ = l.felled.insert(room)
+            // The posts of a forum go with it.
+            for id in store.ids<model.Room>(sql"SELECT id FROM rooms WHERE parent = $room AND kind = 'post'") ?? [] { let _ = l.felled.insert(id) }
+        }
+        .Server(.Delete { .. }) | .Account(.Delete { .. }) | .Operator(.Delete { .. }) => l.ended = true
+        .Report(.Handled { flag, remove: true }) => { for id in store.ids<model.Message>(sql"SELECT message AS id FROM flags WHERE id = $flag") ?? [] { let _ = l.doomed.insert(id) } }
         .Member(.Ban { server, users, wipe_ms, .. }) => if wipe_ms > 0 { l.wipes.push(Wipe { server, users: users.clone(), from_ms: now - wipe_ms }) }
         _ => {}
     }
@@ -36,6 +43,7 @@ fn Ledger.doom(mut l: Ledger, c: model.Command, now: i64) {
 fn Ledger.excuses(l: Ledger, w: srv.live.World, id: model.Id<model.Message>) -> bool {
     let .Some(s) = l.confirmed.lookup(id) else { return false }
     if l.doomed.contains(id) || l.felled.contains(s.room) { return true }
+    if l.ended && (!w.rooms.contains(s.room) || !(w.people.get_view(s.author) is .Some(u) && !(u.state is .Gone))) { return true }
     let server: Option<model.Id<model.Server>> = if w.rooms.get_view(s.room) is .Some(r) { r.server } else { .None }
     l.wipes.any { x => server == .Some(x.server) && x.users.contains(s.author) && s.made_ms >= x.from_ms && s.made_ms <= x.until_ms }
 }
@@ -49,15 +57,29 @@ fn wish(c: model.Command) -> str {
     "${words[0]}.$what".replace("Command.", "")
 }
 
+/// What the answer to a command tells beyond it: the id of what was made, and which message a flag is about.
+fn note_reply(mut t: Town, i: u64, command: model.Command, reply: model.Reply) needs { std.sys.Clock, sql.Db } {
+    note_robot(mut t, reply)
+    match reply {
+        .Message(.Sent { message, .. }) => t.ledger.confirmed.insert(message.id, Sent { room: message.room, author: message.author, made_ms: message.made_ms })
+        .Server(.Created(made)) => put_marks(mut t, i, std.json.encode(command), [.Server(made)])
+        .Server(.Added(room)) => put_marks(mut t, i, std.json.encode(command), [.Room(room)])
+        .Talk(.Opened(room)) => put_marks(mut t, i, std.json.encode(command), [.Room(room)])
+        .Account(.Secret { key, .. }) => t.second.insert(t.devices[i].owner.clone(), std.enc.base32_decode_vec(key, .StandardNoPad) ?? [])
+        _ => {}
+    }
+    if command is .Member(.Ban { users, .. }) { for w in mut t.ledger.wipes { if w.users == users && w.until_ms == std.i64.MAX { w.until_ms = srv.live.now_ms() } } }
+}
+
 /// Takes what device `i` said and heard since the last time.
-fn listen(mut t: Town, i: u64, now: i64) {
+fn listen(mut t: Town, i: u64, now: i64) needs { std.sys.Clock, sql.Db } {
     for f in std.mem.replace(mut t.devices[i].faults, []) { t.report.bad.push("${who(t, i)}: $f") }
     for s in std.mem.replace(mut t.devices[i].said, []) {
         t.report.trace = stir(t.report.trace, std.text.show(s))
         if s is .Heard(m) { guard(mut t, i, std.json.encode(m), now) }
         match s {
             .Stored(f) => {
-                put_marks(mut t, i, f.name, .None)
+                put_marks(mut t, i, f.name, [])
                 t.secrets.files.insert(f.id, f.name.clone())
             }
             .Asked { id, command } => {
@@ -84,11 +106,9 @@ fn listen(mut t: Town, i: u64, now: i64) {
                 if refusal is .Broken { t.report.bad.push("the server broke at a command of ${who(t, i)}: $of") }
             }
             .Heard(.Yes { id, reply }) => {
-                if reply is .Message(.Sent { message, .. }) { t.ledger.confirmed.insert(message.id, Sent { room: message.room, author: message.author, made_ms: message.made_ms }) }
-                if reply is .Report(.Flags { flags, .. }) { for f in flags { if f.seen is .Message { message, .. } { t.ledger.flagged.insert(f.id, message.id) } } }
                 let .Some(command) = t.devices[i].open.remove(id) else { continue }
-                if reply is .Server(.Created(made)) { put_marks(mut t, i, std.json.encode(command), .Some(.Server(made))) }
-                if command is .Member(.Ban { users, .. }) { for w in mut t.ledger.wipes { if w.users == users && w.until_ms == std.i64.MAX { w.until_ms = now } } }
+                note_reply(mut t, i, command, reply)
+                count(mut t.report.seen, "gets ${wish(command)}")
                 t.devices[i].granted.push(move command)
             }
             .Heard(.Event { event, .. }) => {

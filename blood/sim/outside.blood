@@ -1,0 +1,47 @@
+/// The world around the town: other people's websites, the service for GIFs, the one for pushes and the provider of
+/// accounts, all as fixed answers. The mail server is a folder.
+namespace sim
+
+/// The address of the town. Passkeys and providers need an encrypted one.
+pub const PUBLIC: str = "https://town.example"
+
+/// Runs a job when the server asks for results, in the same order every time.
+layer Crew(): jobs.Jobs needs { std.sys.Fs } {
+    let queue: std.sync.Mutex<Vec<(u64, jobs.Job)>> = std.sync.Mutex.new(Vec.new<(u64, jobs.Job)>())
+    fn submit(ticket: u64, move job: jobs.Job) { queue.with { mut q => q.push((ticket, move job)) } }
+    fn finished() -> Option<(u64, jobs.Done)> {
+        let next: Option<(u64, jobs.Job)> = queue.with { mut q => q.try_remove(0) }
+        let .Some((ticket, job)) = next else { return .None }
+        // Real password hashes would take most of the time of a town.
+        provide { Neighbours, std.sys.Random.Fixed } { .Some((ticket, jobs.run(job, 64))) }
+    }
+}
+
+priv layer Neighbours: jobs.Outside {
+    fn mail(by: jobs.Smtp, l: jobs.Letter) fails { jobs.Undelivered } { fail jobs.Undelivered { why: "no network", again: true } }
+    fn fetch(f: jobs.Fetch) -> Option<jobs.Fetched> { answer(f) }
+}
+
+fn answer(f: jobs.Fetch) -> Option<jobs.Fetched> {
+    if f.url.starts_with(srv.pretend.ISSUER) { return srv.pretend.provider(f) }
+    // Some browsers gave up their address meanwhile.
+    if f.url.starts_with("https://push.example.org/") { return .Some(jobs.Fetched { status: if f.url.ends_with("3") { 410 } else { 201 } }) }
+    if f.url.starts_with(cards.GIF_FILES) || f.url.ends_with(".png") { return .Some(jobs.Fetched { status: 200, kind: "image/png", body: tiny_png() }) }
+    if f.url.contains("/gifs/") { return .Some(jobs.Fetched { status: 200, kind: "application/json", body: std.bytes.of_str("{\"result\":true,\"data\":{\"data\":[${gif(1)},${gif(2)}],\"has_next\":true}}") }) }
+    if !f.url.starts_with("https://example.org/") { return .None }
+    // A page that says what its address says, so whoever may not see the link may not see the card.
+    let marks = marks_in(f.url)
+    let title = if marks.is_empty() { "A page" } else { "About ${marks[0]}" }
+    .Some(jobs.Fetched { status: 200, kind: "text/html; charset=utf-8", body: std.bytes.of_str("<!doctype html><title>$title</title><meta property=\"og:description\" content=\"$title and more\"><meta property=\"og:image\" content=\"/p.png\">") })
+}
+
+priv fn gif(n: u64) -> str {
+    let one = "{\"webp\":{\"url\":\"${cards.GIF_FILES}/ii/a/$n.webp\",\"width\":220,\"height\":120},\"jpg\":{\"url\":\"${cards.GIF_FILES}/ii/a/$n.jpg\",\"width\":220,\"height\":120}}"
+    "{\"slug\":\"hi-$n\",\"title\":\"Hi $n\",\"type\":\"gif\",\"file\":{\"hd\":$one,\"sm\":$one}}"
+}
+
+test "every neighbour of the town says something that the server understands" {
+    assert answer(jobs.Fetch { url: "https://api.klipy.com/api/v1/key/gifs/trending?page=1" }) is .Some(a) && cards.read_gifs(a.body) is .Some(all) && all.all.len() == 2
+    assert answer(jobs.Fetch { url: "https://example.org/q12z?a=1" }) is .Some(p) && marks_in(std.text.from_utf8(p.body)?) == ["q12z", "q12z"]
+    assert answer(jobs.Fetch { url: "https://elsewhere.example/" }) is .None
+}

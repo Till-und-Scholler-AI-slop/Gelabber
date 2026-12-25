@@ -1,0 +1,5 @@
+/// Every command there is, as data. The compiler writes it from the types of `model`.
+Package {
+    name: "model.forms"
+    deps: [Dep { name: "model", caps: [.Clock] }]
+}

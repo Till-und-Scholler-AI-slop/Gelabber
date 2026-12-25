@@ -84,6 +84,12 @@ fn sorted<T: std.Storable>(move all: Vec<T>, key: T -> i64) -> Vec<T> {
 /// Holds a device against its twin: a client of the same person that starts now.
 fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fails { sql.Error, std.sys.IoError } {
     let me = who(t, i)
+    // Whoever is new picks roles or passes on, and the server takes note of either.
+    for s in t.devices[i].app.s.core.servers.clone() {
+        if t.devices[i].app.s.core.realms.get_view(s.id) is .Some(r) && r.holds.any({ h => h.user == t.devices[i].app.s.core.me && h.choosing }) { t.devices[i].app.s.core.ask(.Role(.Chosen { server: s.id })) }
+    }
+    t.devices[i].tell(.Timer { tag: "sim" })
+    let _ = rest(mut t, mut e)?
     t.devices[i].calm(srv.live.now_ms())
     read_pins(mut t, mut e, i)?
     let b = app.base.Begin { now_ms: srv.live.now_ms(), path: t.devices[i].path(), seed: t.devices[i].begin.seed + 1000, ..t.devices[i].begin.clone() }
@@ -94,6 +100,7 @@ fn check_device(mut t: Town, mut e: edge.Edge, i: u64) needs { Works, Fate } fai
     let from = t.devices[i].path()
     let _ = rest(mut t, mut e)?
     read_pins(mut t, mut e, at)?
+    for d in [i, at] { try_again(mut t, mut e, d)? }
     compare_core(mut t, i, at)
     let (path, thinks) = (t.devices[i].path(), t.devices[i].app.s.core.address())
     if path != thinks { t.report.bad.push("$me is at $thinks, and the browser says $path") }
@@ -135,6 +142,17 @@ fn read_pins(mut t: Town, mut e: edge.Edge, d: u64) needs { Works, Fate } fails 
     let _ = rest(mut t, mut e)?
 }
 
+/// A page that somebody opened too often offers to try again.
+fn try_again(mut t: Town, mut e: edge.Edge, d: u64) needs { Works, Fate } fails { std.sys.IoError } {
+    let all: Vec<Chance> = []
+    chances(t.devices[d].app.screen.root, mut all)
+    let words = lang.RETRY.to(t.devices[d].app.s.core.language)
+    let .Some(c) = all.find({ c => c.event is .Press && c.name == "${view.Kind.Button} $words" }) else { return }
+    pass(mut t, mut e, 60_000)?
+    let _ = t.devices[d].act(srv.live.now_ms(), c.id, c.event, "")
+    let _ = rest(mut t, mut e)?
+}
+
 /// What the screen shows or links to of the server's files is there.
 fn check_files(mut t: Town, mut e: edge.Edge, i: u64) needs { Works } fails { std.sys.IoError } {
     let all: Vec<str> = []
@@ -170,7 +188,7 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
     let (here, there) = (calls_words(a.calls.running), calls_words(b.calls.running))
     if here != there { bad.push("$me knows of the calls $here and would know of $there") }
     let (left, unread) = (unread_words(a), unread_words(b))
-    if left != unread { bad.push("$me has unread $left and would have $unread") }
+    if left != unread { bad.push("$me has unread $left and would have $unread; of these $me knows ${known_words(a)}, and a new start ${known_words(b)}") }
     if std.text.show(a.notice.prefs) != std.text.show(b.notice.prefs) { bad.push("$me has other settings for notifications than a new start") }
     for s in b.servers {
         let (mine, fresh) = (realm_words(a, s.id), realm_words(b, s.id))
@@ -180,6 +198,11 @@ fn compare_core(mut t: Town, i: u64, at: u64) {
 }
 
 /// Up to where somebody read is only a guess in a client that counted by itself, and as good as the server's.
+/// The names of the rooms with something unread, and whether the person follows them.
+fn known_words(c: app.base.Core) -> str {
+    std.text.join(["${u.room.n} ${match c.room_at(u.room) { .Some(r) => "${r.kind} ${r.name} in ${r.parent}", .None => "nowhere" }} ${c.is_followed(u.room)}" for u in c.unread.values_view()], ", ")
+}
+
 fn unread_words(c: app.base.Core) -> str {
     std.text.join(["${u.count} (${u.calls} calls) in ${u.room.n} since ${u.since_ms}" for u in sorted(c.unread.values_view().to_vec(), { u => u.room.n })], ", ")
 }
@@ -208,9 +231,14 @@ fn compare_history(mut t: Town, e: edge.Edge, i: u64, r: model.Room) needs { sql
     let all: Vec<str> = []
     for k in truth { all.push("${k.id.n} ${k.text}") }
     let first: u64 = if mine.is_empty() { all.len() } else { all.find_index({ x => x == mine[0] }) ?? 0 }
-    let piece = all.slice(first, all.len())
+    // Behind a notice that asks first there is no button to the newest ones.
+    let veiled = !(t.devices[i].app.s.core.veil(r.id) is .None)
+    let piece = all.slice(first, if veiled && h.newer { std.num.min(first + mine.len(), all.len()) } else { all.len() })
     if mine != piece { t.report.bad.push("${who(t, i)} has in ${r.name}\n    ${std.text.join(mine, "\n    ")}\n  and the server\n    ${std.text.join(piece, "\n    ")}") }
-    if h.newer || h.older != (first > 0) { t.report.bad.push("${who(t, i)} is wrong about what more there is in ${r.name}") }
+    if h.newer && !veiled || h.older != (first > 0) {
+        let s = t.devices[i].app.s.messages
+        t.report.bad.push("${who(t, i)} is wrong about what more there is in ${r.name}: newer ${h.newer}, older ${h.older}, loading ${s.loading.len()}, failed ${s.failed}, at ${t.devices[i].path()}")
+    }
 }
 
 /// The same about every message that both have: files, reactions, what it answers, whom it calls.
@@ -247,19 +275,25 @@ fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
     // them, and this one does not, so that a row that it forgot to draw again shows.
     t.devices[at].app.s.messages.quick = t.devices[i].app.s.messages.quick.clone()
     t.devices[at].app.s.core.rev += 1
+    // The numbers of the operator are as old as the page, and the new start is one more connection itself.
+    t.devices[at].app.s.operator.overview = t.devices[i].app.s.operator.overview.clone()
+    if t.devices[i].app.s.core.operator is .Some(o) && t.devices[at].app.s.core.operator is .Some(n) { t.devices[at].app.s.core.operator = .Some(model.Operator.Start { warnings: o.warnings.clone(), ..n.clone() }) }
     t.devices[at].draw_line(srv.live.now_ms(), t.devices[i].app.s.core.line)
     let (mine, fresh) = (Page.of(t.devices[i].app.screen.root), Page.of(t.devices[at].app.screen.root))
     let me = who(t, i)
     // Only the device itself shows its call.
-    let same = mine.frame == fresh.frame || t.devices[i].app.s.core.calls.place().is_some()
+    let calls = t.devices[i].app.s.core.calls.place().is_some()
+    let same = mine.frame == fresh.frame || calls
     if !same {
         let (a, b) = apart(mine.frame, fresh.frame)
-        t.report.bad.push("$me shows in $room\n    ${std.text.join(a, " | ")}\n  and a new start\n    ${std.text.join(b, " | ")}")
+        t.report.bad.push("$me shows in $room\n    ${std.text.join(a, " | ")}\n  and a new start\n    ${std.text.join(b, " | ")}\n  with the notes\n    ${std.text.join(mine.notes, " | ")}\n  and\n    ${std.text.join(fresh.notes, " | ")}")
     }
     // The first message of a page always stands under its author's name.
     // Whoever comes to many unread messages does not begin at the end.
     let whole = !t.devices[i].begins_early() && !t.devices[at].begins_early()
-    let n = if whole { std.num.min(mine.rows.len(), fresh.rows.len()) } else { 0 }
+    // Outside of a conversation the rows are cards, and one of an event has no way into the call that the device is in.
+    let cards = calls && t.devices[i].app.s.core.room.is_none()
+    let n = if whole && !cards { std.num.min(mine.rows.len(), fresh.rows.len()) } else { 0 }
     let (a, b) = (mine.rows.slice(mine.rows.len() - n, mine.rows.len()), fresh.rows.slice(fresh.rows.len() - n, fresh.rows.len()))
     for k in 1..n {
         count(mut t.report.seen, "messages compared")
@@ -268,7 +302,7 @@ fn compare_screens(mut t: Town, i: u64, at: u64, room: str) needs { Air } {
 }
 
 /// What a screen says, without what a person is in the middle of.
-struct Page { frame: Vec<str> = [], rows: Vec<str> = [] }
+struct Page { frame: Vec<str> = [], rows: Vec<str> = [], notes: Vec<str> = [] }
 
 fn Page.of(root: view.Node) -> Page {
     let p = Page {}
@@ -276,11 +310,24 @@ fn Page.of(root: view.Node) -> Page {
     p
 }
 
+/// "Wait 41 s" is another second a moment later.
+fn without_seconds(s: str) -> str {
+    for l in [model.Language.German, .English] {
+        let parts = lang.refusal(l, .TooOften { wait_ms: 1000 }).split("1")
+        let from = (s.find(parts[0]) catch { std.NotFound {} => continue }) + parts[0].len()
+        let to = from
+        while to < s.len() && s.byte(to) >= '0' && s.byte(to) <= '9' { to += 1 }
+        return "${s[..from]}${s[to..]}"
+    }
+    s.clone()
+}
+
 fn Page.read(mut p: Page, n: view.Node, feed: bool) {
+    if n.kind is .Status | .Alert { p.notes.push(n.words()) }
     if n.kind is .Form | .Dialog | .Menu | .Status | .Alert { return }
     if n.kind is .Article {
         // One that waits or was refused is only on this device.
-        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(n.words()) }
+        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(without_seconds(n.words())) }
         return
     }
     if n.kind is .Run && !feed { p.frame.push(n.text.clone()) }

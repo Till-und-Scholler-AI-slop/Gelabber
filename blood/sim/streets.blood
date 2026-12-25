@@ -1,0 +1,63 @@
+/// Every address of the app, for people who come by a link, a bookmark or a notice. Without this the hands would
+/// rarely find a page that lies three menus deep.
+namespace sim
+
+/// The same page for another server or another person counts as the same.
+priv fn shape_of(path: str) -> str {
+    let out = ""
+    for c in path.chars() { if c < 48 || c > 57 { std.text.push_scalar(mut out, c) } }
+    if out.starts_with("/invite/") { "/invite/" } else if out.starts_with("/template/") { "/template/" } else if out.starts_with("/friend/") { "/friend/" } else { out }
+}
+
+/// What this device could open right now, and a few addresses that lead nowhere.
+fn addresses(d: Device, clips: Vec<str>) -> Vec<str> {
+    let c = d.app.s.core
+    let out: Vec<str> = ["/", "/d", "/d/friends", "/d/requests", "/d/operator", "/discover", "/join-requests", "/share", "/nowhere", "/s/12345678901234"]
+    let areas: Vec<app.base.Area> = [.You, .Operator]
+    for s in c.servers {
+        out.append_cloned(["/s/${s.id.n}", "/s/${s.id.n}/overview", "/s/${s.id.n}/whiteboard"])
+        areas.push(.Server { server: s.id })
+    }
+    for r in c.rooms {
+        let .Some(server) = r.server else {
+            out.push("/d/${r.id.n}")
+            continue
+        }
+        if r.kind is .Category { continue }
+        out.push("/s/${server.n}/c/${r.id.n}")
+        if r.kind is .Forum { out.push("/s/${server.n}/c/${r.id.n}/new") }
+        areas.push(.Room { server, room: r.id })
+    }
+    for p in c.posts.all.values_view() { out.push("/s/${p.server.n}/c/${p.room.n}") }
+    for a in areas { for key in app.shell.section_keys(d.app.s, a) { out.push("${a.path()}/$key") } }
+    let here = c.place.path()
+    if c.place is .Room { .. } | .Talk(_) {
+        for side in ["members", "pins", "files", "search", "inbox", "chat", "later"] { out.push("$here?side=$side") }
+        for u in c.people.keys_view() { out.push("$here?side=profile-${u.n}") }
+        for s in c.servers { out.push("$here?side=server-${s.id.n}") }
+    }
+    for x in clips {
+        let code = x.split("/")
+        for way in ["invite", "template", "friend"] { if x.contains("/$way/") { out.push("/$way/${code[code.len() - 1]}") } }
+        if model.Invite.clean_code(x) is .Some(invite) { out.push("/invite/$invite") }
+    }
+    out
+}
+
+/// Opens an address, mostly in the app that runs and sometimes typed into the browser, which starts it anew.
+fn go_out(mut d: Device, mut tried: Map<str, u64>, now: i64, which: u64, clips: Vec<str>) -> str needs { Air } {
+    let all = addresses(d, clips)
+    let least = std.u64.MAX
+    for x in all { least = std.num.min(least, tried.lookup("visit ${shape_of(x)}") ?? 0) }
+    let rare = all.filter({ x => (tried.lookup("visit ${shape_of(x)}") ?? 0) == least })
+    let path = if which % 3 > 0 { rare[which / 3 % rare.len()].clone() } else { all[which / 3 % all.len()].clone() }
+    let what = "visit ${shape_of(path)}"
+    count(mut tried, what)
+    if which / 7 % 8 > 0 {
+        d.tell(.Visit { path: path.clone() })
+        return "opens $path"
+    }
+    d.stride(path.clone())
+    d.restart(now)
+    "types $path into the browser"
+}
