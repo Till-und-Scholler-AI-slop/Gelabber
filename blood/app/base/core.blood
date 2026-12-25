@@ -56,6 +56,8 @@ pub enum News {
     Desk(DeskNews)
     /// Puts the name of this person into the message that is being written.
     Mention(model.Id<model.User>)
+    /// The dialog that bans this person from the server is wanted.
+    Ban { server: model.Id<model.Server>, user: model.Id<model.User> }
     /// The form of a new poll for the open room is wanted.
     StartPoll { question: str }
     /// The page that asks somebody to be a friend is wanted.
@@ -759,7 +761,7 @@ fn Core.take(mut c: Core, move h: Heard) {
         }
         .Failed { reference } => c.failed(reference)
         .No { command, refusal } => {
-            c.give_up_posts(command)
+            c.give_up_posts(command, refusal)
             c.news.push(.No { command: move command, refusal: move refusal })
         }
         .SignedOut { why } => {

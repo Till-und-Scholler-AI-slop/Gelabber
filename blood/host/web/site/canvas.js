@@ -45,6 +45,8 @@ export function canvases({ root, act }) {
       if (e.target.closest(WRITES)) return
       // Otherwise the press would select text, or take the focus away from the page.
       e.preventDefault()
+      // The same press may have opened a note already, which waits for its words.
+      if (typing(document.activeElement) && el.contains(document.activeElement)) return
       ;(e.target.closest('[data-spot]') ?? el).focus({ preventScroll: true })
     })
     el.addEventListener('pointerdown', e => {

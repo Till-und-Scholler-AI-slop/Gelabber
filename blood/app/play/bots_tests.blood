@@ -275,3 +275,13 @@ test "SRV-239 a message through a webhook carries its name and the word Webhook,
     // Another name is another writer.
     assert root.at(article(root, "Feierabend.")) is .Some(n) && n.words().contains("Baustelle")
 }
+
+test "where people are chosen a bot shows that it is one, not its inner name" {
+    let s = sample()
+    let (sofa, rafi) = (s.sofa, s.rafi)
+    let _ = s.fake.add_bot(sofa, rafi, "Wetterfrosch")
+    let p = open(mut s)
+    p.type_into(FIELD, "Hallo @wetter")
+    let list = p.app.screen.root.find(.Menu, "Leute und Rollen")
+    assert p.app.screen.root.at(list) is .Some(n) && n.words().contains("Wetterfrosch") && n.words().contains("Bot") && !n.words().contains("~")
+}

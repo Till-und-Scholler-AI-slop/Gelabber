@@ -49,6 +49,16 @@ test "MSG-165 whoever shares a server gets a request with three messages, and a 
     assert p.has("Nachricht an Till") && !p.says("bis die Person annimmt")
 }
 
+test "MSG-165 the line about what is left goes when nothing is, and the field says that it waits" {
+    let s = sample()
+    let room = s.fake.add_talk(s.till, .FromMe { sent: 2 })
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d/${room.n}", ..begin_wide() })
+    assert p.says("Noch 1 Nachricht, bis die Person annimmt.")
+    p.type_into("Nachricht an Till", "Hallo?")
+    p.press("Senden")
+    assert !p.says("Noch 0") && !p.has("Nachricht an Till")
+}
+
 test "MSG-168 a pinned conversation stands at the top" {
     let (p, _) = friendly("/d/requests", 1280)
     assert place(p, "Mira Lang") < place(p, "Wochenende am See")
@@ -78,8 +88,10 @@ test "MSG-171 a request is read on its page and accepted, declined or answered w
         assert p.says("Gemeinsam: Sofa") && p.says("Hallo Rafi, kann ich am Samstag bei euch mitfahren?")
         assert !p.has("Ada")
         p.press(answer)
-        assert p.says("Keine Anfragen") && p.has("Ada") == (answer == "Annehmen")
+        assert p.says("Keine Anfragen") == (answer != "Annehmen") && p.has("Ada") == (answer == "Annehmen")
         assert p.fake.social.blocks.is_empty() == (answer != "Ablehnen und blockieren")
+        // Whoever says yes goes on into the conversation.
+        assert p.has("Nachricht an Ada") == (answer == "Annehmen")
         let _ = s
     }
 }
@@ -135,7 +147,7 @@ test "MSG-179 everybody in a group can name it, add friends and leave it" {
     p.press("Gruppe umbenennen")
     p.type_into("Name der Gruppe", "Seegruppe")
     p.press("Speichern")
-    assert p.has("Nachricht an Seegruppe")
+    assert p.has("Nachricht an Seegruppe") && p.says("Hier beginnt eure Unterhaltung: Seegruppe")
     p.press("Mitglieder")
     assert p.says("4 Mitglieder") && p.says("Jo mit einem ziemlich langen Anzeigenamen")
     p.press("Menü der Unterhaltung")
@@ -173,4 +185,17 @@ test "a conversation shows itself as soon as it is there, also when its address 
     let next = p.fake.add_talk(eva, .None)
     p.tell(.Went { path: "/d/${next.n}" })
     assert p.app.s.core.room == .Some(next) && p.has("Nachricht an Eva")
+}
+
+test "MSG-179 on a phone the menu of a group has its members, pins and files, and its name has the room" {
+    let (p, s) = friendly("/d", 390)
+    let _ = s
+    p.press("Wochenende am See")
+    assert !p.has("Mitglieder") && !p.has("Angeheftetes und Dateien")
+    for (row, side) in [("Mitglieder", app.base.Side.Members), ("Angeheftete Nachrichten", .Pins), ("Dateien anzeigen", .Files)] {
+        p.press("Menü der Unterhaltung")
+        p.press(row)
+        assert p.app.s.core.side == .Some(side)
+        p.tell(.Went { path: "/d/${p.app.s.core.room.unwrap_or(s.general).n}" })
+    }
 }

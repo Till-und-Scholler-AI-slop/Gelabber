@@ -32,7 +32,8 @@ pub fn button_on<Msg: std.Storable>(mut b: view.Build<Msg>, p: Button, on: Vec<v
         }
     }
     b.enter(view.Node { kind: .Button, look: look.clone(), key: p.key, flags: p.flags, label: if p.words && p.word.is_empty() { "" } else { p.label.clone() }, more: extras(p.why, p.keys, p.mark), on: on.clone() })
-    if !p.icon.is_empty() { icon(mut b, p.icon, if p.small || p.words { 16 } else { 20 }) }
+    // The sign that it works stands in place of the icon.
+    if !p.icon.is_empty() && p.flags & view.BUSY == 0 { icon(mut b, p.icon, if p.small || p.words { 16 } else { 20 }) }
     if p.words { b.run(if p.word.is_empty() { p.label } else { p.word }) }
     b.leave()
 }

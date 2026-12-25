@@ -203,8 +203,8 @@ export function hands({ root, act, wants, opened, slides, tell }) {
   let watched = [], held = '', single = ''
   const press = (e, code) => ({ key: e.key ?? code, code: e.key === 'AltGraph' || e.getModifierState('AltGraph') ? 'AltGraph' : code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey })
   const combo = k => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', k.code].filter(Boolean).join('+')
-  /** The button that takes the next key as its own. */
-  const recorder = () => { const el = document.activeElement; return el?.tagName === 'BUTTON' && el._on >> KEY & 1 ? el : null }
+  /** The button that takes the next key as its own. A thing on a canvas hears keys as well, but only its own few. */
+  const recorder = () => { const el = document.activeElement; return el?.tagName === 'BUTTON' && el._on >> KEY & 1 && !el.dataset.spot ? el : null }
   const letGo = () => { if (held) { const key = held; held = ''; tell({ Held: { key, down: false } }) } }
   function goDown(key, e) {
     if (held || opened() || !watched.includes(key)) return false

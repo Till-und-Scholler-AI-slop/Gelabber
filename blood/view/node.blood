@@ -102,7 +102,7 @@ pub enum Event {
     Twice
     /// The button is held down, and let go. For keys that only work while pressed.
     Hold, Free
-    /// While a field offers suggestions: the arrow keys (`-1`, `1`), and Enter or Tab.
+    /// While a field offers suggestions: the arrow keys (`-1`, `1`), and Enter or Tab. Without `Walk` only Enter.
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key

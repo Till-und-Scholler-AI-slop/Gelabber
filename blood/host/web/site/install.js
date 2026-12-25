@@ -1,5 +1,7 @@
 // The page as an app of the system: how this browser installs one, its question, and the links that the
 // system hands to a window of the app that runs already.
+import { here, step } from './steps.js'
+
 const agent = navigator.userAgent
 export const ios = /iPad|iPhone|iPod/.test(agent) || navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1
 // Opera has no icon for it in its address bar, and other browsers on iOS hide behind the name of Safari.
@@ -27,11 +29,11 @@ export function tells(to) {
   if (isSecureContext) navigator.serviceWorker?.register('/sw.js', { updateViaCache: 'none' }).catch(error => console.warn('no page for a missing network', error))
   // The window that runs already takes the link, and a call in it goes on.
   window.launchQueue?.setConsumer(({ targetURL }) => {
-    const url = targetURL && new URL(targetURL), from = location.pathname + location.search + location.hash
+    const url = targetURL && new URL(targetURL)
     if (!url || url.origin !== location.origin) return
     const path = url.pathname + url.search + url.hash
-    if (path === from) return
-    history.pushState({ from }, '', path)
+    if (path === here()) return
+    step(path)
     tell({ Went: { path } })
   })
 }

@@ -160,9 +160,10 @@ fn Desk.text_field(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut 
     // An empty field hears the arrow that has nowhere to go.
     let calls = n.hears(.Key) && n.text.is_empty()
     let asks = n.hears(.Walk)
+    let takes = n.hears(.Take)
     v.on_input() { move e =>
         if off { .Pass } else if e.kind is .Wheel { dy, .. } { if c.pane != 0 { .Send(.Scroll { id: c.pane, dy }) } else { .Pass } }
-        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
+        else if asks && offered(id, e) is .Some(m) { .Send(m) } else if takes && plain(e.mods) && e.kind is .Key { key: .Enter, .. } { .Send(.Does { id, event: .Take, text: "" }) } else if many && breaks && !(e.mods.cmd || e.mods.ctrl) && e.kind is .Key { key: .Enter, .. } { .Send(.Edit { id, op: .Type { text: "\n" } }) }
         else if calls && plain(e.mods) && e.kind is .Key { key: .Up, .. } { .Send(.Does { id, event: .Key, text: "ArrowUp" }) } else { typed(id, many, move e, x, y) }
     }
 }

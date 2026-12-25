@@ -9,7 +9,7 @@ pub fn draw_cover(s: State, c: app.base.Core, x: Cover, mut b: view.Build<Msg>) 
     match x {
         .All => {
             grid(s, c, room, people, shots(s.stage, c), mut b)
-            strip(c, .None, room.name, mut b)
+            strip(c, .None, c.room_name(room), mut b)
         }
         .One(shot) => {
             alone(s, c, shot, mut b)
@@ -25,7 +25,7 @@ pub fn draw_cover(s: State, c: app.base.Core, x: Cover, mut b: view.Build<Msg>) 
                         kit.live(mut b)
                         viewer_count(c, shot, mut b)
                     }
-                    b.words(.Para, "cover-name", "${c.person(owner(c, shot))} · ${room.name}")
+                    b.words(.Para, "cover-name", "${c.person(owner(c, shot))} · ${c.room_name(room)}")
                 }
                 zoom_label(s, c, shot, mut b)
             }
