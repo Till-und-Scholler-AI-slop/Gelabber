@@ -18,8 +18,8 @@ pub fn Core.is_followed(c: Core, id: model.Id<model.Room>) -> bool { c.posts.fol
 /// Whether the server was asked for the post behind an address and has not answered.
 pub fn Core.is_sought(c: Core, id: model.Id<model.Room>) -> bool { c.posts.sought.contains(id) }
 
-/// The title of a post, or a name for one without.
-pub fn Core.post_title(c: Core, p: model.Post) -> str { if p.title.is_empty() { lang.forums.untitled(c.language, c.person_in(.Some(p.server), p.author)) } else { p.title.clone() } }
+/// The title of a post, or a name for one without. It waits like the text for the warning of the forum.
+pub fn Core.post_title(c: Core, p: model.Post) -> str { if p.title.is_empty() || p.author != c.me && !(c.veil(p.room) is .None) { lang.forums.untitled(c.language, c.person_in(.Some(p.server), p.author)) } else { p.title.clone() } }
 
 /// The tags of a post that its forum still has, in the order of the forum.
 pub fn Core.tags_of(c: Core, p: model.Post) -> Vec<model.Tag> {

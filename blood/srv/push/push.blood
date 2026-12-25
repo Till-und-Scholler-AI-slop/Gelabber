@@ -182,7 +182,7 @@ priv fn said(mut w: srv.live.World, m: model.Message, only: Option<Vec<model.Id<
 priv fn message_push(w: srv.live.World, t: Target, m: model.Message, room: model.Room, called: bool, hides: bool) -> model.Notify.Push needs { sql.Db } fails { sql.Error } {
     let l = model.Language.read(t.language)
     let name = writer(w, m, room.server, l)
-    let place = place_of(w, room)
+    let place = place_for(w, room, t.user)?
     let title = if hides { lang.notify.new_from(l, name) } else if place.is_empty() { name.clone() } else { "${if called { lang.notify.mentioned(l, name) } else { name.clone() }} · $place" }
     .Show {
         tag: tag_of(m.room), title, body: if hides { "" } else { short(line_of(w, m, room.server, t.user, l)?) }, language: l, path: "${path_of(room)}?m=${m.id.n}"
@@ -212,6 +212,13 @@ priv fn path_of(room: model.Room) -> str { match room.server { .Some(s) => "/s/$
 priv fn place_of(w: srv.live.World, room: model.Room) -> str {
     if room.server is .Some(s) { return "#${room.name} · ${if w.servers.get_view(s) is .Some(c) { c.server.name.clone() } else { "" }}" }
     room.name.clone()
+}
+
+/// The same for one person. The title of a post waits for the warning of its forum, and some have none: then the
+/// forum stands for it.
+priv fn place_for(w: srv.live.World, room: model.Room, to: model.Id<model.User>) -> str needs { sql.Db } fails { sql.Error } {
+    if room.kind is .Post && room.parent is .Some(p) && w.rooms.get_view(p) is .Some(forum) && (room.name.is_empty() || w.is_veiled(to, room.id)?) { return place_of(w, forum) }
+    place_of(w, room)
 }
 
 /// Behind "Bot" stands a program and not a person.
@@ -288,7 +295,7 @@ priv fn reacted(mut w: srv.live.World, to: model.Id<model.User>, id: model.Id<mo
     let hides = srv.notify.prefs(to)?.hide
     let kind: model.Notify.Kind = if room.server is .None { .Direct } else { .Server }
     let name = name_in(w, by.id, room.server)
-    let place = place_of(w, room)
+    let place = place_for(w, room, to)?
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(kind) { continue }
         let l = model.Language.read(t.language)

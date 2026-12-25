@@ -9,7 +9,7 @@ priv fn planned(mut w: srv.live.World, to: model.Id<model.User>, p: model.Plan, 
     let room = w.rooms.get_cloned(p.room)
     if room is .Some(r) && !srv.notify.rule_of(to, r)?.announces(true) { return }
     let hides = srv.notify.prefs(to)?.hide
-    let place = if room is .Some(r) { place_of(w, r) } else { server_name(w, p.server) }
+    let place = if room is .Some(r) { place_for(w, r, to)? } else { server_name(w, p.server) }
     let path = if room is .Some(r) && news is .Begins { path_of(r) } else { "/s/${p.server.n}/overview" }
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(.Server) { continue }

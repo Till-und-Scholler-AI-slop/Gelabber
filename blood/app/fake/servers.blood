@@ -156,6 +156,7 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
             .Done
         }
         .Confirm { server, room, warning } => {
+            if room is .Some(id) && !f.rooms.any({ r => r.id == id && r.warning == warning }) { fail .Bad { field: .Room, why: .Wrong } }
             let x = model.Confirmed { server, room, warning }
             f.confirmed.push(x.clone())
             f.tell(.Server(.Confirmed(x)))
