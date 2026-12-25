@@ -21,12 +21,12 @@ const TAGS = [
   'svg', 'button', 'img', 'video', 'form', 'input', 'textarea', 'label',
   'dialog', 'dialog', 'div', 'div',
   'button', 'button', 'div', 'button', 'div', 'button', 'input', 'div', 'div', 'dialog', 'div', 'u', 'span',
-  'div', 'svg', 'div', 'div', 'iframe',
+  'div', 'svg', 'div', 'div', 'iframe', 'div',
 ]
 const FEED = 8, LINK = 20, MENTION = 21, SPOILER = 22, EMOJI = 23, TIME = 24, ICON = 25, BUTTON = 26, IMAGE = 27,
   VIDEO = 28, FORM = 29, FIELD = 30, AREA = 31, PICK = 32, DIALOG = 33, MENU = 34, STATUS = 35, ALERT = 36,
   SWITCH = 37, CHECK = 38, GROUP = 39, RADIO = 40, TABS = 41, TAB = 42, SLIDER = 43, PROGRESS = 44, GRIP = 45, POPOVER = 46, STREAM = 47, SPAN = 49,
-  CANVAS = 50, INK = 51, CUTTER = 53, FRAME = 54
+  CANVAS = 50, INK = 51, CUTTER = 53, FRAME = 54, ART = 55
 const ROLES = { [FEED]: 'feed', [MENU]: 'menu', [STATUS]: 'status', [ALERT]: 'alert', [SWITCH]: 'switch', [CHECK]: 'checkbox', [GROUP]: 'group',
   [RADIO]: 'radio', [TABS]: 'tablist', [TAB]: 'tab', [PROGRESS]: 'progressbar', [GRIP]: 'separator', [CUTTER]: 'application' }
 // By the place in `EVENTS`.
@@ -218,6 +218,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       case 5: el._typing = str(); break
       case 6: {
         const [fill, ink, to, angle] = [u32(), u32(), u32(), u32()], hex = n => `#${n.toString(16).padStart(6, '0')}`
+        // A drawing has its own rules for what to do with them.
+        if (el._kind === ART) { el.style.setProperty('--art-a', hex(fill)); if (to !== 0xffffffff) el.style.setProperty('--art-b', hex(to)); break }
         el._tinted = true
         if (fill !== 0xffffffff) el.style.background = to === 0xffffffff ? hex(fill) : `linear-gradient(${angle}deg, ${hex(fill)}, ${hex(to)})`
         if (ink !== 0xffffffff) el.style.color = hex(ink)
@@ -398,6 +400,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
 
   function size(el, w, h) {
     if (el._kind === INK) { el.style.strokeWidth = w; return }
+    if (el._kind === ART) { el.style.setProperty('--art-w', `${w}px`); return }
     if (el._kind === FEED) { el._more = [w, h]; return }
     if (el._kind === IMAGE || el._kind === VIDEO || el._kind === ICON || el._kind === EMOJI) { attr(el, 'width', 1, w); attr(el, 'height', 1, h) }
     // A picture keeps its own size, everything else follows the size that the person chose, and without one its look.
@@ -715,8 +718,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     dead = true
     console.error(error)
     const card = () => { if (globalThis.broken) broken(true, theCall.runs() && theCall.unguard); else location.reload() }
-    // A new client knows nothing of a call that runs. One that breaks at once would break again.
-    if (theCall.runs() || Date.now() - born < 5000) card(); else revive().catch(why => { console.error(why); card() })
+    // One that breaks at once would break again. A call goes on without its client, and the new one takes it over.
+    if (Date.now() - born < 5000) card(); else revive().catch(why => { console.error(why); card() })
   }
 
   const canvas = canvases({ root, act })
@@ -1322,6 +1325,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       fills: !!document.fullscreenEnabled,
       may: theNotices.may(),
       crashed,
+      in_call: theCall.runs(),
       ...begin,
     }))
     handle = x.app_begin(p, n)

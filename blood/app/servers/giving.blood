@@ -230,7 +230,7 @@ fn draw_friend(s: State, c: app.base.Core, server: model.Id<model.Server>, id: m
     b.enter(view.Node { kind: .Item, look: "give-friend", key: id.n.to_u64() })
     kit.face(mut b, c.face(id, 32))
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "person-name", name)
+        c.sign(id, "person-name", mut b)
         if state is .Some(.Failed(r)) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if c.people.get_view(id) is .Some(u) { b.words(.Para, "person-user", "@${u.username}") }
     }
     if c.member(server, id).is_some() { b.words(.Para, "give-there", c.t(lang.invites.IS_THERE)) } else if state is .Some(.Sent) { b.words(.Status, "give-there", c.t(lang.invites.SENT)) } else {

@@ -174,6 +174,11 @@ pub struct Desk {
     /// Emoji by `emoji_key`, `.None` for those that the toolkit has to draw.
     emoji: Map<u64, Option<ui.ImageId>> = Map.new()
     pub streams: Vec<Stream> = []
+    /// Nothing moves.
+    still: bool = false
+    /// The time of the window, which never goes back, and the effects on the screen.
+    clock: Option<i64> = .None
+    shows: Vec<Playing> = []
 }
 
 const TIP: str = "desk.tip"
@@ -198,6 +203,7 @@ pub fn Desk.wear(mut d: Desk, x: app.base.Dress) {
     d.stripes = x.stripes.clone()
     d.flow.dense = x.dense.to_i32()
     d.flow.read = x.read
+    d.still = x.still
     d.size = x.size
 }
 
@@ -217,6 +223,7 @@ pub fn Desk.settle(mut d: Desk, mut a: app.shell.App) needs { TextHost } {
     d.calling = d.beyond(a.screen.root)
     d.tidy_panes()
     d.lay_tip(a.screen.root)
+    d.take_shows()
     d.flow.tidy()
 }
 

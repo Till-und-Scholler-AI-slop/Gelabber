@@ -41,7 +41,7 @@ fn Fake.server_act(mut f: Fake, me: model.Id<model.User>, c: model.Server.Comman
                         s.must_answer = must_answer
                     }
                     .Listing(listing) => {
-                        if listing is .Some(l) && (!l.tag.is_empty() || !l.tag_icon.is_empty()) { model.check_tag(l.tag)? }
+                        if listing is .Some(l) { if !l.tag.is_empty() || !l.tag_icon.is_empty() { model.check_tag(l.tag)? } }
                         s.was_listed = if listing.is_none() { s.listing.clone() } else { .None }
                         s.listing = listing.clone()
                     }

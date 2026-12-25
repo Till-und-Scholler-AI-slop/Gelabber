@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
-import { control, everywhere, open, ORIGIN, serve } from './site.mjs'
+import { brittle, control, everywhere, open, ORIGIN, serve } from './site.mjs'
 
 const OUT = new URL('../../../.out/web', import.meta.url)
 const root = page => page.evaluate(() => ({ lang: document.documentElement.lang, theme: document.documentElement.dataset.theme ?? 'dark', icon: document.querySelector('link[rel=icon]').getAttribute('href') }))
@@ -40,15 +40,6 @@ async function free(page) {
   mine.setDefaultTimeout(8000)
   return [mine, () => context.close()]
 }
-
-/** The client of this page stops at the next input once `breaks` is set. */
-const brittle = page => page.addInitScript(() => {
-  const instantiate = WebAssembly.instantiate
-  WebAssembly.instantiate = async (...of) => {
-    const { exports } = await instantiate(...of)
-    return { exports: { ...exports, app_input: (...with_) => { if (globalThis.breaks) { breaks = false; throw new WebAssembly.RuntimeError('unreachable') } return exports.app_input(...with_) } } }
-  }
-})
 
 everywhere(it => {
   it('APP-001 the mark and the name are there before the client, and say after a moment that it connects', {}, async page => {

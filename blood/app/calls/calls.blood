@@ -338,6 +338,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     hear_fetch(mut s, news, mut c)
     hear_calls(mut s, news, mut c)
     hear_pictures(mut s, news, mut c)
+    hold(mut s, mut c)
     watch_keys(mut s, mut c)
 }
 
@@ -462,7 +463,6 @@ fn hear_calls(mut s: State, news: app.base.News, mut c: app.base.Core) {
     }
     read_devices(mut s, mut c)
     listen(mut s, mut c)
-    hold(mut s, mut c)
     tell_reach(mut s, mut c)
 }
 

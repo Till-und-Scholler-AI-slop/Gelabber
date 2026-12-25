@@ -17,7 +17,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "find-top", key: 1 })
     kit.tabs(mut b, c.t(lang.search.WHERE), names, at) { i => Msg.Scope(all[i]) }
     let type_ = b.on(.Input, Msg.Type { text: "" })
-    let on = [type_, b.on(.Take, Msg.Take)]
+    let on: Vec<view.On> = [type_, b.on(.Take, Msg.Take)]
     // The arrows and Tab belong to the suggestions only while there are some.
     if !offers(s, c).is_empty() { on.push(b.on(.Walk, Msg.Walk { by: "" })) }
     kit.search_on(mut b, kit.Search { label: c.t(lang.search.OPEN), value: s.query.text.clone(), mark: FIELD, flags: view.AUTOFOCUS }, on, [view.On { event: .Press, act: type_.act }])

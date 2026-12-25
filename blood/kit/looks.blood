@@ -58,6 +58,8 @@ fn toned() -> Vec<Look> {
 pub fn looks() -> Vec<Look> {
     let out = plain()
     for l in toned() { out.push(l.clone()) }
+    for l in hands() { out.push(l.clone()) }
+    for l in arts() { out.push(l.clone()) }
     for l in shot_looks() { out.push(l.clone()) }
     out
 }
@@ -149,6 +151,8 @@ fn plain() -> Vec<Look> { [
     Look { name: "menu-none", is: Style { w: .Fill, pad: all(8), text: .Body, ink: .Muted } }
     Look { name: "menu-select", is: Style { w: .Px(280), max_h: 360, pad: all(4), bg: .Raised, radius: .Lg, shadow: 1 } }
     Look { name: "menu-find", is: Style { w: .Fill, h: .Px(32), pad: sides(8, 0), radius: .Md, bg: .Field, text: .Body, ink: .Text } }
+    // What stands in it is a card with room and colour of its own.
+    Look { name: "popover-card", is: Style { w: .Px(360), pad: all(0), radius: .Lg, shadow: 1, ink: .Text, text: .Body } }
     Look { name: "popover", is: Style { w: .Px(360), pad: all(16), gap: 12, bg: .Raised, radius: .Lg, shadow: 1, ink: .Text, text: .Body } }
 
     Look { name: "qr", is: Style { bg: .OnMedia, pad: all(16), radius: .Md } }
@@ -170,6 +174,7 @@ fn plain() -> Vec<Look> { [
     Look { name: "tile-large", is: Style { radius: .Lg, bg: .Field, text: .Display, ..AVATAR } }
     Look { name: "face", is: Style { radius: .Full } }
     Look { name: "seat", is: Style {} }
+    Look { name: "framed", is: DOT }
     Look { name: "speaks", is: Style { bg: .Online, ..DOT } }
     Look { name: "dot-online", is: Style { bg: .Online, ..DOT } }
     Look { name: "dot-away", is: Style { bg: .Idle, radius: .Full } }

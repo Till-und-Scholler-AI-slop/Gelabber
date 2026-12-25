@@ -17,6 +17,7 @@ fn draw_page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     pictures(e, c, mut b)
     words(e, c, mut b)
     if e.server is .None {
+        draw_style(e, c, mut b)
         colours(e, c, mut b)
         draw_tag(e, c, mut b)
     }
@@ -46,7 +47,9 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
             // Without one of its own the server shows the usual picture.
             let shown = face
             if shown.is_none() && c.people.get_view(c.me) is .Some(u) { shown = u.picture }
-            kit.face(mut b, kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if shown is .Some(f) { picture_at(f, false) } else { "" } })
+            let mine = kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if shown is .Some(f) { picture_at(f, false) } else { "" } }
+            c.frame(e.now.wear, mut mine)
+            kit.face(mut b, mine)
             b.el(.Col, "profile-words") { mut b =>
                 b.words(.Para, "friend-name", c.t(lang.profile.FACE))
                 if free { b.words(.Para, "field-hint", c.t(lang.profile.FACE_HINT)) }
@@ -129,6 +132,8 @@ fn colours(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
         hues(e, c, false, mut b)
         kit.line(mut b)
         hues(e, c, true, mut b)
+        kit.line(mut b)
+        draw_card_style(e, c, mut b)
     }
 }
 
@@ -154,7 +159,8 @@ fn preview(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let user = model.User { name: name.clone(), username: e.now.username.trim(), wear: .Some(e.now.wear), ..me.clone() }
     let profile = with_here(.Some(e.now.profile.clone()), if e.server is .Some(_) { .Some(model.Profile.Here { banner, ..e.here.clone() }) } else { .None })
     kit.group(mut b, kit.Group { title: c.t(lang.profile.PREVIEW) }) { mut b =>
-        b.el(.Col, "profile-card") { mut b => b.el(.Col, "about-card") { mut b => top(c, Face { user: user.clone(), name: name.clone(), picture: if own is .Some(f) { picture_at(f, false) } else { "" }, profile: profile.clone(), server: e.server }, false, mut b) } }
+        let colour = c.hand_on(e.server, c.me, e.now.wear).colour
+        paper("profile-card", c, profile.clone() ?? model.Profile {}, e.now.wear, colour, mut b) { mut b => b.el(.Col, "about-card") { mut b => top(c, Face { user: user.clone(), name: name.clone(), picture: if own is .Some(f) { picture_at(f, false) } else { "" }, profile: profile.clone(), server: e.server }, false, mut b) } }
     }
 }
 

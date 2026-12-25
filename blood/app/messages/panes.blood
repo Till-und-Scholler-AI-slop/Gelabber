@@ -40,7 +40,7 @@ fn reactors(c: app.base.Core, r: Reactors, mut b: view.Build<Msg>) {
                 for u in people {
                     b.enter(view.Node { kind: .Item, look: "reactor", key: u.n.to_u64() })
                     kit.face(mut b, c.face(u, 32))
-                    b.words(.Para, "file-name", c.person(u))
+                    c.sign(u, "file-name", mut b)
                     if u == c.me || judge {
                         kit.button(mut b, kit.Button { label: lang.messages.take_off(c.language, c.person(u)), tone: .Bare, icon: "close", words: false, small: true }, Msg.TakeOff { id: r.id, emoji: r.emoji.clone(), user: u })
                     }
@@ -154,7 +154,7 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn pinned(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: "pinned", key: m.id.n.to_u64() })
     b.el(.Row, "message-head") { mut b =>
-        b.words(.Para, "message-name", c.writer(m.author, m.hook))
+        if m.hook.is_some() { b.words(.Para, "message-name", c.writer(m.author, m.hook)) } else { c.sign(m.author, "message-name", mut b) }
         if c.kind_of(m.author, m.hook) is .Some(kind) { kit.chip(mut b, kind) }
         let at = c.moment(m.made_ms)
         b.enter(view.Node { kind: .Time, look: "message-time", label: at.full(c.language) })

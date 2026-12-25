@@ -11,7 +11,7 @@ pub fn draw_me(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Button, look: "me-who", label: "$name, $line", hint: c.t(lang.people.CHANGE_PRESENCE), flags: if b.is_open(MY_MENU) { view.EXPANDED } else { 0 }, on: [on] })
     kit.face(mut b, kit.Face { presence: .Some(dot(c, c.me)), ..c.face(c.me, 32) })
     b.el(.Col, "grow") { mut b =>
-        b.words(.Para, "me-name", name)
+        c.sign(c.me, "me-name", mut b)
         b.words(.Para, "me-user", line)
     }
     b.leave()
@@ -93,7 +93,7 @@ pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
     let private: Vec<lang.Text> = [lang.people.LET_REQUESTS, lang.people.CARD_FRIENDS, lang.people.LET_FRIENDS]
     if c.web.is_some() { private.push(lang.settings.COPIES.clone()) }
     [
-        app.base.Section { key: "profile", title: lang.people.PROFILE, icon: "person", group: lang.settings.GROUP_ACCOUNT, rank: 10, holds: [lang.profile.FACE, lang.profile.BANNER, lang.profile.NAME, lang.profile.USERNAME, lang.profile.PRONOUNS, lang.profile.ABOUT, lang.profile.COLOURS, lang.profile.BADGES] }
+        app.base.Section { key: "profile", title: lang.people.PROFILE, icon: "person", group: lang.settings.GROUP_ACCOUNT, rank: 10, holds: [lang.profile.FACE, lang.profile.BANNER, lang.profile.NAME, lang.profile.USERNAME, lang.profile.PRONOUNS, lang.profile.ABOUT, lang.profile.STYLE, lang.profile.RING_OF, lang.profile.FONT_OF, lang.profile.INK_OF, lang.profile.COLOURS, lang.profile.TINT, lang.profile.EDGE_OF, lang.profile.EFFECT_OF, lang.profile.BADGES] }
         app.base.Section { key: "privacy", title: lang.people.PRIVACY, icon: "lock", group: lang.settings.GROUP_APP, rank: 270, holds: move private }
         app.base.Section { key: "blocked", title: lang.people.BLOCKED, icon: "ban", group: lang.settings.GROUP_ACCOUNT, rank: 140 }
     ]

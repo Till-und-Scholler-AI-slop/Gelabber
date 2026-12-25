@@ -176,7 +176,7 @@ fn row(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
         }
         b.el(.Row, "post-by") { mut b =>
             kit.face(mut b, c.face(p.author, 20))
-            b.words(.Para, "post-author", c.person(p.author))
+            c.sign(p.author, "post-author", mut b)
             fact("chat", lang.forums.replies(c.language, p.replies), mut b)
             fact("clock", c.soon(p.active_ms), mut b)
         }

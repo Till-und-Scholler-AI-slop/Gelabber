@@ -58,7 +58,7 @@ everywhere(it => {
     // Stopped, or the time that a busy computer needs would count too.
     await page.clock.install()
     await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000)
-    await control(page, 'Sofa, 1 ungelesene Benachrichtigung').hover()
+    await control(page, 'Sofa, 1 ungelesene Benachrichtigung, 1 Beitrittsanfrage').hover()
     await page.clock.runFor(150)
     assert.equal(await tip.isVisible(), false)
     await page.clock.runFor(60)

@@ -113,7 +113,7 @@ fn who(c: app.base.Core, users: Vec<model.Id<model.User>>, mut b: view.Build<Msg
     b.el(.Row, "mod-who") { mut b =>
         if users.len() == 1 {
             kit.face(mut b, c.face(users[0], 32))
-            b.words(.Para, "mod-name", c.person(users[0]))
+            c.sign(users[0], "mod-name", mut b)
         } else {
             let names: Vec<str> = []
             for u in users { names.push(c.person(u)) }

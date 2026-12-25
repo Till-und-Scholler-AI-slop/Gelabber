@@ -226,7 +226,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         match row {
             .Person(id) => {
                 kit.face(mut b, c.face(id, 24))
-                b.words(.Para, "suggestion-name", c.person(id))
+                c.sign(id, "suggestion-name", mut b)
                 if c.people.get_view(id) is .Some(u) { b.words(.Para, "suggestion-more", "@${u.username}") }
             }
             .Role(id) => {

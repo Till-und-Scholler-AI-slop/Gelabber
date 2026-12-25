@@ -11,6 +11,8 @@ pub struct Calls {
     /// goes on meanwhile.
     going: Option<model.Id<model.Room>> = .None
     here: Option<Here> = .None
+    /// The host has a call that a client before this one began, and nobody has said yet what becomes of it.
+    orphan: bool = false
     /// What the person chose for their microphone. While they are deafened it is off anyway.
     muted: bool = false
     deafened: bool = false

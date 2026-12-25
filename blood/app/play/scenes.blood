@@ -231,6 +231,12 @@ pub fn scenes() -> Vec<str> {
         "profile-crop"
         "profile-here"
         "card-pane"
+        "styled-talk"
+        "styled-card"
+        "styled-card-double"
+        "styled-call"
+        "styled-pane"
+        "styled-profile"
         "direct"
         "direct-blocked"
         "direct-new"
@@ -374,7 +380,7 @@ pub fn scenes() -> Vec<str> {
 }
 
 /// These need somebody to be friends with.
-const FRIENDLY: [str; 29] = [
+const FRIENDLY: [str; 35] = [
     "person-menu-server"
     "my-hidden"
     "active"
@@ -387,6 +393,12 @@ const FRIENDLY: [str; 29] = [
     "profile-crop"
     "profile-here"
     "card-pane"
+    "styled-talk"
+    "styled-card"
+    "styled-card-double"
+    "styled-call"
+    "styled-pane"
+    "styled-profile"
     "friends"
     "friends-pending"
     "friends-add"
@@ -425,13 +437,13 @@ priv fn address(name: str, entry: i64) -> str {
         "operator-feedback" => "/operator/feedback"
         "operator-entry" => "/operator/feedback-$entry"
         "operator-config" => "/operator/config"
-        "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "person-card-live" | "block" => "/d/friends"
-        "direct-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
+        "active" | "friends" | "friends-none" | "friends-pending" | "friends-add" | "friends-search" | "person-menu" | "person-card" | "person-card-live" | "block" | "styled-card" | "styled-card-double" => "/d/friends"
+        "direct-call" | "styled-call" | "direct-ringing" | "direct-runs" | "direct" | "direct-blocked" | "direct-new" | "group" | "new-group" | "my-menu" | "my-hidden" | "status" => "/d"
         "asked" => "/d/requests"
         "privacy" => "/settings/privacy"
         "share" => "/share"
-        "profile" | "profile-changed" | "profile-crop" | "profile-here" => "/settings/profile"
-        "card-pane" => "/d"
+        "profile" | "profile-changed" | "profile-crop" | "profile-here" | "styled-profile" => "/settings/profile"
+        "card-pane" | "styled-pane" => "/d"
         "office-accounts" => "/operator/accounts"
         "office-servers" => "/operator/servers"
         "office-invitations" => "/operator/invitations"
@@ -534,6 +546,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     let friendly = FRIENDLY.to_vec()
     if friendly.contains(name) { s.befriend() }
     if name.starts_with("profile") || name.starts_with("person-card") || name == "card-pane" { s.introduce() }
+    if name.starts_with("styled") { s.dress_up(name == "styled-card-double", name == "styled-pane") }
     if name == "sounds" { s.show_sounds() }
     if name.starts_with("files") || name.starts_with("viewer") { s.show_files() }
     if name == "text-files" || name.starts_with("reader") { s.show_texts() }
@@ -577,7 +590,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             s.fake.sit(jo, room, model.Call.State {})
         }
     }
-    if name == "direct-call" || name == "direct-runs" { for who in [s.mira, s.till] { s.fake.sit(who, s.group_talk(), model.Call.State { muted: who == s.till }) } }
+    if name == "direct-call" || name == "styled-call" || name == "direct-runs" { for who in [s.mira, s.till] { s.fake.sit(who, s.group_talk(), model.Call.State { muted: who == s.till }) } }
     if name == "call-many" {
         for i in 0..7 {
             let id = s.fake.add_person("Gast ${i + 1}", "gast$i")
@@ -681,11 +694,12 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "friends-search" => [.Press { name: "Alle" }, .Type { into: "Freunde suchen", text: "@mi" }]
         "person-menu" => [.Press { name: "Mehr: Mira Lang" }]
         "person-menu-server" => [.Context { on: "Ada" }]
-        "person-card" | "person-card-live" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
+        "person-card" | "person-card-live" | "styled-card" | "styled-card-double" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Profil" }]
         "profile-changed" => [.Type { into: "Über mich", text: "Ich baue **Drachen** und\nfahre Rad." }, .Press { name: "Farbe ohne Banner: Grün" }]
         "profile-crop" => [.Pick { with: "Profilbild wählen", name: "see.png" }]
         "profile-here" => [.Press { name: "Profil für: Überall" }, .Press { name: "Sofa" }]
-        "card-pane" => [.Press { name: "Mira Lang" }, .Press { name: "Profil" }]
+        "styled-profile" => [.Press { name: "Rahmen um dein Bild: Regenbogen" }, .Press { name: "Schrift deines Namens: Fett" }, .Press { name: "Farbe deines Namens: Violett" }, .Press { name: "Akzentfarbe: Violett" }, .Press { name: "Karte in der Akzentfarbe tönen" }, .Press { name: "Rahmen der Karte: Verlauf" }, .Press { name: "Effekt der Karte: Sterne" }]
+        "card-pane" | "styled-pane" => [.Press { name: "Mira Lang" }, .Press { name: "Profil" }]
         "block" => [.Press { name: "Mehr: Mira Lang" }, .Press { name: "Blockieren" }]
         "my-menu" => [.Press { name: "Rafi, 🎬 Im Kino" }]
         "status" => [.Press { name: "Rafi, 🎬 Im Kino" }, .Press { name: "Status setzen" }]
@@ -723,7 +737,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         }
         "room-calls" => [.Press { name: "Allgemein" }]
         "server-away" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Allgemein" }, .Press { name: "AFK-Kanal: Keiner" }, .Press { name: "Küche" }]
-        "direct-call" => [.Press { name: "Wochenende am See" }, .Press { name: "Beitreten" }]
+        "direct-call" | "styled-call" => [.Press { name: "Wochenende am See" }, .Press { name: "Beitreten" }]
         "direct-ringing" => [.Press { name: "Wochenende am See" }, .Press { name: "Anrufen" }]
         "direct-runs" => [.Press { name: "Wochenende am See" }]
         "group" => [.Press { name: "Wochenende am See" }, .Press { name: "Mitglieder" }]
@@ -792,7 +806,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
             steps
         }
         "files-pane" => header(b, "Dateien anzeigen")
-        "links-pane" => [.Press { name: "Dateien anzeigen" }, .Press { name: "Links" }]
+        "links-pane" => {
+            let steps = header(b, "Dateien anzeigen")
+            steps.push(.Press { name: "Links" })
+            steps
+        }
         "sounds" => [.Press { name: "Abspielen: Sprachnachricht, 0:42" }]
         "viewer" => [.Press { name: "Bild IMG_9101.jpg" }]
         "viewer-menu" => [.Press { name: "Bild IMG_9101.jpg" }, .Press { name: "Aktionen zum Bild" }]
@@ -819,7 +837,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "server-stats" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }]
         "server-stats-table" => [.Press { name: "Servermenü" }, .Press { name: "Servereinstellungen" }, .Press { name: "Statistik" }, .Press { name: "Wochenzahlen als Tabelle" }]
         "rail-menu" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }]
-        "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung" }]
+        "bar-menu" => [.Context { on: "Sofa, 1 ungelesene Benachrichtigung, 1 Beitrittsanfrage" }]
         "new-folder" => [.Context { on: "Werkstatt" }, .Press { name: "Zu Ordner hinzufügen" }, .Press { name: "Neuer Ordner …" }, .Press { name: "Sofa" }]
         "rooms-faces" => [.Press { name: "Servermenü" }, .Press { name: "Teilnehmer nur als Avatare" }]
         "new-plan" => [.Press { name: "Event planen" }, .Type { into: "Titel", text: "Spieleabend" }, .Type { into: "Beginnt um", text: "10:00" }, .Press { name: "Planen" }]
@@ -1263,6 +1281,8 @@ pub fn Play.step(mut p: Play, s: Step) {
 test "every scene can be played on a wide screen and on a phone" {
     let known: Set<str> = Set.new()
     for l in app.shell.looks() { known.insert(l.name.clone()) }
+    // The pieces of an effect are styled where they are drawn, in `kit/art.blood`.
+    known.insert("art-bit")
     for name in scenes() {
         for width in [1280i64, 390i64] {
             let (p, steps) = scene(name, app.base.Begin { width, coarse: width == 390, ..begin_wide() })

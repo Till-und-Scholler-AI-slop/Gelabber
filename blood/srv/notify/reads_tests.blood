@@ -165,6 +165,10 @@ test "messages that only their author sees are new to nobody, and what comes beh
         let _ = sql"UPDATE messages SET alone = 1 WHERE room = ${s.text} AND id > $id".exec()?
         assert counts(s, rafi)? == (1, 0)
         assert ask(mut s, rafi, .Notify(.Peek { rooms: [s.text] }))? is .Notify(.Peeked { messages, .. }) && messages.len() == 1 && messages[0].id == id
+        // Where somebody stands after "mark as read" does not say that there is more.
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, rafi, .Notify(.ReadAll(.All)))?
+        assert s.heard(rafi)?.any({ e => e is .Notify(.Unread(u)) && u.upto == id })
     }
 }
 

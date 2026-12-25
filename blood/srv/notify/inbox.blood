@@ -82,7 +82,7 @@ priv fn mentions(w: srv.live.World, user: model.Id<model.User>, before: Option<m
             break
         }
         for l in sql"SELECT id, room, author, text, made_ms, edited_ms, line, alone, hook FROM messages WHERE id = $id".query_as<Line>()? {
-            if l.author != user && srv.live.reads(w, user, l.room, l.made_ms) { out.push(message_of(l)?) }
+            if l.author != user && !l.alone && srv.live.reads(w, user, l.room, l.made_ms) { out.push(message_of(l)?) }
         }
     }
     let people = authors(w, out)

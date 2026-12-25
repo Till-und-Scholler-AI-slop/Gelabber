@@ -227,7 +227,7 @@ fn draw_join(c: app.base.Core, j: model.Join, mut b: view.Build<Msg>) {
         if c.people.contains(j.person.id) {
             let card = b.opens(.Press, app.base.person_card(j.person.id))
             b.enter(view.Node { kind: .Button, look: "join-who", on: [card] })
-            b.words(.Para, "person-name", c.person(j.person.id))
+            c.sign(j.person.id, "person-name", mut b)
             b.leave()
         } else { b.words(.Para, "person-name", j.person.name) }
         b.words(.Para, "person-user", "@${j.person.username} · ${c.moment(j.made_ms).full(c.language)}")

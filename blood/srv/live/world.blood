@@ -65,9 +65,6 @@ pub enum Audience {
     Everyone
 }
 
-/// Everybody who may read this message.
-pub fn readers_of(room: model.Id<model.Room>, message: model.Id<model.Message>) -> Audience { .Readers { room, of: [Written { room, made_ms: message.made_ms() }], not: .None } }
-
 /// A message as far as the right to read it goes.
 @derive(Eq, Show)
 pub struct Written { room: model.Id<model.Room>, made_ms: i64 }
