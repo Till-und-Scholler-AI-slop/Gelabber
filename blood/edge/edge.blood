@@ -292,6 +292,8 @@ priv fn sweep(mut e: Edge) needs { sql.Db, std.sys.Net, std.sys.Poll, std.sys.Fs
     if e.now.ms >= e.clear_up_at {
         e.clear_up_at = e.now.ms + CLEAR_UP_MS
         e.app.clear_up()
+        // The operator area warns of a full disk, whether or not somebody asks `/ready`.
+        e.is_ready = .Some(look_around(mut e))
     }
 }
 

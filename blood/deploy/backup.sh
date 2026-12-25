@@ -14,8 +14,8 @@ pipe=$(mktemp -d)
 in_server() { docker compose exec -T server "$@"; }
 clean() { rm -rf "$pipe"; in_server sh -c 'rm -rf /run/gelabber/*' || :; }
 trap 'code=$?; clean; [ "$code" = 0 ] || echo "The backup failed. The server runs on." >&2' EXIT
-# The uploads never change, so they are read where they are; only the database is copied.
-in_server sh -euc 'cd /run/gelabber; rm -rf ./*; ln -s /data/files files; [ ! -d /data/legal ] || ln -s /data/legal legal; gelabber backup /run/gelabber'
+# The uploads never change, so they are read where they are; only the database and the legal texts are copied.
+in_server sh -euc 'cd /run/gelabber; rm -rf ./*; ln -s /data/files files; gelabber backup /run/gelabber'
 # Not a pipe: sh does not tell when the first program of a pipe fails, and age seals what it got.
 mkfifo "$pipe/tar"
 age -r "$to" -o "$name.part" < "$pipe/tar" & sealing=$!

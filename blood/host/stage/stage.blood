@@ -31,8 +31,7 @@ pub fn Stage.calm(mut s: Stage, mut c: ui.Cmds<host.desk.Msg>) needs { host.desk
         if newest == s.play.app.s.core.newest { break }
         s.play.tell(.Newest { newest })
     }
-    if s.desk.want != 0 && s.desk.goal(s.play.app.screen.root, s.desk.want) is .Some(id) { c.focus(id) }
-    s.desk.want = 0
+    if s.desk.aims(s.play.app.screen.root) is .Some(key) { c.focus(key) }
     for a in std.mem.replace(mut s.desk.asks, []) { s.asks.push(a.clone()) }
 }
 

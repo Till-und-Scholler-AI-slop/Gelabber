@@ -149,6 +149,8 @@ pub enum Operator.Warning {
     NoMail
     /// The last backup failed.
     BackupBroke { ms: i64 }
+    /// The disk is full, or the server may not write to it.
+    FilesBroken
     /// The proxy does not say who asks, so limits count all people as one.
     ProxySilent
 }

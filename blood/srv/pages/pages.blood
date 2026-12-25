@@ -29,7 +29,8 @@ pub fn is_published(w: srv.live.World, p: Place) -> bool {
     match p {
         .Help(_) | .Accessibility => true
         .Landing => w.is_on(.PublicPages)
-        .Legal(which) => w.is_on(.PublicPages) && (legal_text(w, which, .German) is .Some(_) || which is .Imprint && names_operator(w))
+        .Legal(.Imprint) => w.has_imprint()
+        .Legal(which) => w.is_on(.PublicPages) && legal_text(w, which, .German) is .Some(_)
         // Without mail nobody could confirm, and without operators nobody would read.
         .Feedback(_) => w.is_on(.PublicPages) && w.settings.mail is .Some(_) && !w.settings.operators.is_empty()
     }

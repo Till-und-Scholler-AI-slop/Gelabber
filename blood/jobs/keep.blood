@@ -11,17 +11,12 @@ pub fn small_path(path: str, n: u8) -> str { "$path.$n" }
 
 /// The file has its final name only once all of it is on the disk, so a crash leaves a `part` or a
 /// smaller version without its file. The next start clears both.
-priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs } fails { model.Refusal } {
-    try {
-        let bytes = std.sys.Fs.read(part)?
-        let got = upload.take(bytes, claimed)?
-        // Most files are as they were. Those are not written a second time.
-        if got.bytes == bytes { sync(part)? } else { write(part, got.bytes)? }
-        finish(part, path, got)?
-    } catch {
-        std.sys.IoError { .. } => fail model.Refusal.Broken
-        r => fail r
-    }
+priv fn keep(part: str, path: str, claimed: str) -> Kept needs { std.sys.Fs } fails { model.Refusal, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(part)?
+    let got = upload.take(bytes, claimed)?
+    // Most files are as they were. Those are not written a second time.
+    if got.bytes == bytes { sync(part)? } else { write(part, got.bytes)? }
+    finish(part, path, got)?
 }
 
 /// What becomes of a picture that is stored already.
@@ -31,19 +26,14 @@ priv enum Remake {
 }
 
 /// Keeps what becomes of the file at `from`.
-priv fn remade(from: str, to: str, how: Remake) -> Kept needs { std.sys.Fs } fails { model.Refusal } {
-    try {
-        let bytes = std.sys.Fs.read(from)?
-        let got = match how {
-            .Cut { part, cut } => upload.cut(bytes, part, cut)?
-            .Shrink => upload.shrink(bytes)?
-        }
-        write("$to.part", got.bytes)?
-        finish("$to.part", to, got)?
-    } catch {
-        std.sys.IoError { .. } => fail model.Refusal.Broken
-        r => fail r
+priv fn remade(from: str, to: str, how: Remake) -> Kept needs { std.sys.Fs } fails { model.Refusal, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(from)?
+    let got = match how {
+        .Cut { part, cut } => upload.cut(bytes, part, cut)?
+        .Shrink => upload.shrink(bytes)?
     }
+    write("$to.part", got.bytes)?
+    finish("$to.part", to, got)?
 }
 
 /// Puts a file whose own bytes are safe in `part` under its name, with its smaller versions beside it.

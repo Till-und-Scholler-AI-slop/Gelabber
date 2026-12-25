@@ -13,3 +13,10 @@ test "the caret of an empty field stands where the first letter will be" {
         assert empty.caret(0).h == one.caret(0).h && empty.caret(0).y == one.caret(0).y
     }
 }
+
+test "text gets a new layout when anything about its look changes" {
+    let of: Vec<Env> = [Env {}, Env { strong: true }, Env { ink: .Muted }, Env { strong: true, ink: .Muted }, Env { over: .Muted }, Env { center: true }, Env { line: true }, Env { cut: true }, Env { apart: true }, Env { tint: .Some(0) }, Env { zoom: 500 }, Env { read: 1200 }, Env { grown: 1200 }]
+    for t in [kit.Type.Label, .Body, .Small] {
+        for a in 0..of.len() { for b in 0..a { assert Env { text: t, ..of[a] }.stamp() != Env { text: t, ..of[b] }.stamp() } }
+    }
+}

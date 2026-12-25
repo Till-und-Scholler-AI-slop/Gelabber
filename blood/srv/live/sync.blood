@@ -6,6 +6,8 @@ namespace srv.live
 /// What of a server changed since the last commit.
 priv struct Stale {
     server: model.Id<model.Server>
+    /// An operator blocked it or lifted the block.
+    bar: bool = false
     record: bool = false
     board: bool = false
     holds: bool = false
@@ -14,12 +16,13 @@ priv struct Stale {
     members: Vec<(model.Id<model.User>, bool)> = []
 }
 
-priv enum Mark { Record, Board, Holds, Room(model.Id<model.Room>), Member { user: model.Id<model.User>, was: bool } }
+priv enum Mark { Bar, Record, Board, Holds, Room(model.Id<model.Room>), Member { user: model.Id<model.User>, was: bool } }
 
 priv fn mark(mut w: World, server: model.Id<model.Server>, mark: Mark) {
     let i = w.stale.find_index({ s => s.server == server }) ?? w.stale.len()
     if i == w.stale.len() { w.stale.push(Stale { server }) }
     match mark {
+        .Bar => w.stale[i].bar = true
         .Record => w.stale[i].record = true
         .Board => w.stale[i].board = true
         .Holds => w.stale[i].holds = true
@@ -92,6 +95,7 @@ priv fn sync(mut w: World) {
 
 /// Events that are the same for everybody who gets them, each made when the first one needs it.
 priv struct Shared {
+    bar: Option<u64> = .None
     record: Option<u64> = .None
     board: Option<u64> = .None
     rooms: Map<model.Id<model.Room>, u64> = Map.new()
@@ -116,6 +120,8 @@ priv fn World.sync_server(mut w: World, st: Stale) {
             w.show_server(i, id, rooms)
             continue
         }
+        // Before the channels go: a client that hears of those first says that one of them is gone.
+        if st.bar { w.hand_bar(i, id, mut shared) }
         if st.record { w.hand_record(i, id, mut shared) }
         if st.board { w.hand_board(i, id, mut shared) }
         for (m, was) in st.members { w.hand_member(i, id, m, was, mut shared) }
@@ -166,6 +172,14 @@ priv fn World.hand_record(mut w: World, i: u64, id: model.Id<model.Server>, mut 
         shared.record = .Some(keep_event(mut w, event))
     }
     hand(mut w, i, shared.record ?? 0)
+}
+
+priv fn World.hand_bar(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {
+    if shared.bar is .None {
+        let event = model.Event.Server(.Blocked { server: id, bar: w.blocked(id) })
+        shared.bar = .Some(keep_event(mut w, event))
+    }
+    hand(mut w, i, shared.bar ?? 0)
 }
 
 priv fn World.hand_board(mut w: World, i: u64, id: model.Id<model.Server>, mut shared: Shared) {

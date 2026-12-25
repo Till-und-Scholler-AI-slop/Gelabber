@@ -118,9 +118,10 @@ fn ways(r: model.Operator.Report, c: app.base.Core, mut b: view.Build<Msg>) {
     match r.about {
         .Server(id) => if r.there { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_SERVER) }, Msg.Visit { section: "servers", id: id.n }) }
         .Message(id) => {
-            let .Message { message, author, .. } = r.seen else { return }
+            let .Message { message, author, on, .. } = r.seen else { return }
             kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: author.id.n })
             if r.there && c.room_at(message.room).is_some() { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_TALK) }, Msg.Talk { room: message.room, message: id }) }
+            if on is .Some(server) { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_SERVER) }, Msg.Visit { section: "servers", id: server.n }) }
         }
         .Person { user, on } => {
             if r.there { kit.button(mut b, kit.Button { label: c.t(lang.operator.OPEN_ACCOUNT) }, Msg.Visit { section: "accounts", id: user.n }) }

@@ -40,7 +40,7 @@ priv fn work(mut d: Desk) -> bool needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys
         d.look_at = now + LOOK_EVERY_NS
     }
     try { step(mut d)? } catch {
-        std.sys.IoError { kind, path } => finish(mut d, "failed: ${std.text.show(kind)} $path")
+        std.sys.IoError { kind, path } => finish(mut d, "failed: ${jobs.disk_said(kind, path)}")
         std.Malformed { .. } => finish(mut d, "failed: the wish is no text")
         no => finish(mut d, "failed: the database says $no")
     }
@@ -60,7 +60,7 @@ priv fn step(mut d: Desk) needs { sql.sqlite.Sqlite, std.sys.Fs, std.sys.Clock, 
         d.due_ms = now_ms + DAY_MS
     }
     else { return }
-    d.backup.start("${d.data}/gelabber.db", "${d.data}/files", d.folder, store.backup_name(now_ms))?
+    d.backup.start("${d.data}/gelabber.db", "${d.data}/files", "${d.data}/legal", d.folder, store.backup_name(now_ms))?
 }
 
 /// Puts the folder in order after a backup of the day, or answers the waiting command.
