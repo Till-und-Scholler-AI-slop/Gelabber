@@ -13,7 +13,7 @@ priv fn planned(mut w: srv.live.World, to: model.Id<model.User>, p: model.Plan, 
     for t in targets(w, to)? {
         if !kinds_of(t.kinds).contains(.Server) { continue }
         let l = model.Language.read(t.language)
-        let place = if room is .Some(r) { place_of(w, r, l) } else { server_name(w, p.server) }
+        let place = if room is .Some(r) { place_for(w, r, to, l)? } else { server_name(w, p.server) }
         let title = if hides { lang.plans.HIDDEN.to(l) } else { lang.plans.news(l, news, p.text.title) }
         put(mut w, t, .Show { tag: "plan.${p.id.n}", title, body: if hides { "" } else { place }, path: path.clone() }, About { class: .Other, number: p.id.n })
     }

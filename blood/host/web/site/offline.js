@@ -26,3 +26,4 @@ setInterval(() => {
 }, 1000)
 // A phone may put the page to sleep and never say that the network is back.
 document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) again() })
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', wearLast)

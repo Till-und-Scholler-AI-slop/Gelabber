@@ -158,7 +158,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .Settings(server) => c.go(.Settings { of: .Server { server }, section: "" })
         .Requests(server) => c.go(.Settings { of: .Server { server }, section: "requests" })
         .Confirm { room, warning, whole } => {
-            if c.room_at(room) is .Some(r) && r.server is .Some(server) { c.ask(.Server(.Confirm { server, room: if whole { .None } else { .Some(room) }, warning })) }
+            if c.room_at(room) is .Some(r) && r.server is .Some(server) { c.ask(.Server(.Confirm { server, room: if whole { .None } else { .Some(c.marked_room(room)) }, warning })) }
         }
         .Accept(rules_ms) => { if c.server is .Some(server) && !s.busy {
             s.busy = true

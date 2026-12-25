@@ -58,6 +58,14 @@ pub fn tables() -> store.Tables {
             ALTER TABLE tallies ADD COLUMN own INTEGER;
             CREATE INDEX tallies_own ON tallies(own);
             """
+            // What a blocked person does to a message that the other one has seen before. Only they see it: the
+            // text and the files as they left them, their reactions, and what they pick in a poll.
+            """
+            CREATE TABLE own_words(message INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, text TEXT NOT NULL, edited_ms INTEGER, files TEXT NOT NULL);
+            ALTER TABLE reactions ADD COLUMN alone INTEGER NOT NULL DEFAULT 0;
+            CREATE TABLE own_picks(user INTEGER NOT NULL, message INTEGER NOT NULL REFERENCES polls(message) ON DELETE CASCADE, picks TEXT NOT NULL, PRIMARY KEY(user, message)) WITHOUT ROWID;
+            CREATE INDEX own_picks_message ON own_picks(message);
+            """
         ]
     }
 }

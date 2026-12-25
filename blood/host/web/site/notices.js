@@ -24,8 +24,10 @@ export function notices(tell, chime) {
     if ((await navigator.locks.query()).held.some(l => l.name === FRONT)) return
     await navigator.locks.request(`gelabber-notice ${tag}`, { ifAvailable: true }, async lock => {
       if (!lock) return
-      await work()
-      await new Promise(done => setTimeout(done, HOLD))
+      const pause = () => new Promise(done => setTimeout(done, HOLD))
+      // A browser may never say that the notice stands, and the other windows must not wait for that.
+      await Promise.race([work(), pause()])
+      await pause()
     })
   }
 

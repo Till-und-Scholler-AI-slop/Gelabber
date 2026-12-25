@@ -128,11 +128,20 @@ pub fn State.worn(s: State, c: app.base.Core) -> model.Theme {
     let d = s.doc()
     let own = c.kept(ALONE) ?? ""
     let id = if !own.is_empty() && s.theme(own).is_some() { own } else { d.active.clone() }
-    if id == model.SYSTEM_THEME {
-        if of_desktop(c) is .Some(t) { return t }
-        id = if c.system_dark { d.dark.clone() } else { d.light.clone() }
-    }
+    if id == model.SYSTEM_THEME { return of_desktop(c) ?? s.by_day(c.system_dark) }
     s.theme(id) ?? s.theme(if c.system_dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
+}
+
+/// The theme for a device that is dark or light.
+fn State.by_day(s: State, dark: bool) -> model.Theme {
+    let d = s.doc()
+    s.theme(if dark { d.dark } else { d.light }) ?? s.theme(if dark { "dark" } else { "light" }) ?? kit.presets()[0].clone()
+}
+
+/// Whether the device alone decides between the two themes of the person.
+fn State.follows_device(s: State, c: app.base.Core) -> bool {
+    let own = c.kept(ALONE) ?? ""
+    !(c.session is .Out) && s.trying.is_none() && s.edit.is_none() && s.doc().active == model.SYSTEM_THEME && (own.is_empty() || s.theme(own).is_none()) && of_desktop(c).is_none()
 }
 
 /// The colour of the server that is open. Its settings and a theme on trial show their own colours.
@@ -155,13 +164,21 @@ fn State.tint(mut s: State, mut c: app.base.Core) {
 pub fn State.put_on(s: State, mut c: app.base.Core) {
     let t = s.trying.clone() ?? s.worn(c)
     if s.edit is .Some(e) { t = e.now.clone() }
+    c.dress = s.dressed(t, c)
+    c.pair = []
+    if s.follows_device(c) { for dark in [false, true] { c.pair.push(s.dressed(s.by_day(dark), c)) } }
+    if s.server.revision > 0 { c.save("looks", std.json.encode<model.Look.Doc>(s.server)) }
+    c.look()
+}
+
+fn State.dressed(s: State, t: model.Theme, c: app.base.Core) -> app.base.Dress {
     let x = kit.dress(t, s.accent(c), brightness(c))
     let stripes: Vec<app.base.Stripe> = []
     for r in x.runs {
         let (of, from) = match r.of { .Background => ("bg", x.main.get(.Bg)), .Accent => ("accent", x.main.get(.Accent)), .Side => match x.side { .Some(y) => ("side", y.get(.Panel)), .None => ("panel", x.main.get(.Panel)) } }
         stripes.push(app.base.Stripe { of: of.clone(), from, to: r.to, angle: r.angle.to_i64() })
     }
-    c.dress = app.base.Dress {
+    app.base.Dress {
         dark: x.main.dark, colors: x.main.colors.clone()
         side: match x.side { .Some(y) => y.colors.clone(), .None => [] }
         stripes: move stripes
@@ -171,8 +188,6 @@ pub fn State.put_on(s: State, mut c: app.base.Core) {
         calm: c.kept(app.base.CALM) == .Some("yes")
         icon: icon_of(c)
     }
-    if s.server.revision > 0 { c.save("looks", std.json.encode<model.Look.Doc>(s.server)) }
-    c.look()
 }
 
 /// Reads what this device knows of the account, so that it starts in its colours.

@@ -9,7 +9,13 @@ pub struct App {
     priv title: str = ""
     priv mark: app.base.Mark = .None
     priv card: Option<app.base.CallCard> = .None
+    priv sent: Sent = .No
+    /// The first refused field when the person sent the form, or 0.
+    priv refused: u32 = 0
 }
+
+/// Whether the person waits to hear what a form says to what they wrote. Typing ends that.
+priv enum Sent { No, Pressed, Submitted }
 
 /// How many rows the last picture drew anew.
 pub fn App.drawn(a: App) -> u64 { a.build.tree.built }
@@ -82,8 +88,23 @@ fn App.want(mut a: App) {
             .Choose { mark } => .Choose { node: a.screen.root.marked(mark) }
             .Layer { .. } => continue
         }
+        if fx is .Focus { .. } { a.sent = .No }
         if !(fx is .Focus { node: 0 } | .Sight { node: 0, .. } | .Near { node: 0 } | .Choose { node: 0 }) { a.s.core.fx.push(move fx) }
     }
+    if a.sent is .No { return }
+    // A refused form puts the focus where something has to change, also when the server says no much later.
+    let refused = a.first_refused()
+    if refused == 0 || refused == a.refused && !(a.sent is .Submitted) { return }
+    a.sent = .Pressed
+    a.refused = refused
+    a.s.core.fx.push(.Focus { node: refused })
+}
+
+/// The first field with an error in what lies on top, or 0.
+fn App.first_refused(a: App) -> u32 {
+    let top = a.top_layer()
+    if top == 0 { return a.screen.root.first_refused() }
+    match a.screen.root.at(top) { .Some(n) => n.first_refused(), .None => 0 }
 }
 
 /// The node of a row that is mounted, or 0.
@@ -210,6 +231,11 @@ pub fn App.act(mut a: App, now: i64, id: u32, e: view.Event, text: str) -> bool 
     }
     let acts = a.screen.does(id, e, text)
     if acts.is_empty() { return false }
+    if e is .Input { a.sent = .No }
+    if e is .Press | .Submit {
+        a.sent = if e is .Submit { .Submitted } else { .Pressed }
+        a.refused = a.first_refused()
+    }
     // First what is open, so that a subject that opens or closes something has the last word.
     let card = open_card(a)
     for x in acts { a.build.tree.open_now.act(x, text) }

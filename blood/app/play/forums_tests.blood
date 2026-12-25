@@ -151,6 +151,24 @@ test "SRV-048 a forum that wants a tag says so before a post goes out" {
     assert p.fake.posts.len() == before + 1
 }
 
+test "MSG-051 a post for @everyone in a large server asks first too" {
+    let s = sample()
+    let h = s.open_forums()
+    for i in 0..24 {
+        let id = s.fake.add_person("Gast $i", "gast$i")
+        s.fake.add_member(s.sofa, id)
+    }
+    let sofa = s.sofa
+    let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.forum.n}/new", ..begin_wide() })
+    let before = p.fake.posts.len()
+    p.type_into("Titel", "Essen")
+    p.type_into("Text", "@everyone ist fertig")
+    p.press("Veröffentlichen")
+    assert p.fake.posts.len() == before && p.says("Personen bekommen eine Benachrichtigung.")
+    p.press("Senden")
+    assert p.fake.posts.len() == before + 1
+}
+
 test "MSG-185 a post is a conversation under its title, and replies come in live" {
     let (p, h, mira) = enter()
     open_post(mut p, TENT)
@@ -366,4 +384,18 @@ test "SRV-047 guidelines written in the settings stand at the top of the forum a
     assert p.says("Nur eigene Bilder.")
     p.press("Neuer Beitrag")
     assert p.says("Nur eigene Bilder.")
+}
+
+test "SRV-054 the title of a post waits like its text for the warning of its forum" {
+    let s = sample()
+    let h = s.open_forums()
+    let sofa = s.sofa
+    s.alter_room(h.forum) { mut r => r.warning = .Spoiler }
+    let begin = app.base.Begin { path: "/s/${sofa.n}/c/${h.tent.n}", ..begin_wide() }
+    let finder = Play.start(s.fake.clone(), begin.clone())
+    assert finder.key(app.base.Key { key: "k", ctrl: true }) && finder.says("Beitrag von Till") && !finder.says(TENT)
+    let p = Play.start(move s.fake, begin)
+    assert p.has("Kanal anzeigen") && !p.says(TENT) && p.says("Beitrag von Till")
+    p.press("Kanal anzeigen")
+    assert p.says(TENT) && p.says("Meins hat ein Loch")
 }

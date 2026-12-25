@@ -43,12 +43,16 @@ pub fn Core.my_hold(c: Core, server: model.Id<model.Server>) -> model.Hold {
     match c.realms.get_view(server) { .Some(r) => r.hold(c.me), .None => model.Hold { user: c.me } }
 }
 
-/// The warning that still stands in front of a room for this person. A post has that of its forum,
-/// and a server for adults puts one in front of all its rooms.
+/// The room whose warning counts for this one: a post has that of its forum.
+pub fn Core.marked_room(c: Core, room: model.Id<model.Room>) -> model.Id<model.Room> {
+    if c.room_at(room) is .Some(r) && r.kind is .Post && r.parent is .Some(p) && c.room_at(p).is_some() { p } else { room }
+}
+
+/// The warning that still stands in front of a room for this person. A server for adults
+/// puts one in front of all its rooms.
 pub fn Core.veil(c: Core, room: model.Id<model.Room>) -> model.Warning {
-    let .Some(r) = c.room_at(room) else { return .None }
-    if r.server is .None { return .None }
-    let marked = if r.kind is .Post && r.parent is .Some(p) { c.room_at(p) ?? r } else { r }
+    let .Some(marked) = c.room_at(c.marked_room(room)) else { return .None }
+    if marked.server is .None { return .None }
     if c.veil_is_server(room) { return .Adult }
     if c.confirmed.any({ x => x.room == .Some(marked.id) && x.warning.covers(marked.warning) }) { return .None }
     marked.warning

@@ -12,6 +12,7 @@ pub fn forget(mut w: srv.live.World, user: model.Id<model.User>, keep: bool) -> 
     let marks = sql"SELECT room, message, emoji FROM reactions WHERE user = $user LIMIT $FORGET_AT_ONCE".query_as<Reacted>()?
     for r in marks { unreact(mut w, user, model.Message { id: r.message, room: r.room, author: user, text: "", made_ms: r.message.made_ms() }, r.emoji)? }
     if !marks.is_empty() { return false }
+    let _ = sql"DELETE FROM own_picks WHERE user = $user".exec()?
     let polls = store.ids<model.Message>(sql"SELECT DISTINCT message AS id FROM votes WHERE user = $user LIMIT $FORGET_AT_ONCE")?
     for id in polls { unvote(mut w, user, id)? }
     if !polls.is_empty() { return false }

@@ -48,6 +48,28 @@ test "ACC-001 every field that is refused says so itself, all of them after one 
     assert p.hint("Passwort") != word && p.hint("E-Mail-Adresse") == mail
 }
 
+/// The name of the field that got the focus last.
+priv fn focused(p: Play) -> str {
+    let id: u32 = 0
+    for f in p.fake.done { if f is .Focus { node } { id = node } }
+    match p.app.screen.root.at(id) { .Some(n) => n.name(), .None => "" }
+}
+
+test "a refused form puts the focus on the first field that was refused, and typing is never interrupted" {
+    let p = empty()
+    p.press("Konto erstellen")
+    p.type_into("E-Mail-Adresse", "neu@example.test")
+    p.type_into("Passwort", "kurz")
+    assert focused(p) == ""
+    p.press("Konto erstellen")
+    assert focused(p) == "Passwort"
+    p.type_into("Passwort", "lang genug")
+    p.type_into("Anzeigename", "Neu")
+    p.type_into("Benutzername", "Neu Hier")
+    p.press("Konto erstellen")
+    assert focused(p) == "Benutzername"
+}
+
 test "a wrong password and a server that is away are told apart" {
     let s = sample()
     s.fake.me = .None
@@ -55,7 +77,7 @@ test "a wrong password and a server that is away are told apart" {
     p.type_into("E-Mail-Adresse", "mira@example.test")
     p.type_into("Passwort", "falsch")
     p.press("Anmelden")
-    assert p.hint("Passwort") == "Adresse oder Passwort stimmt nicht."
+    assert p.hint("Passwort") == "Adresse oder Passwort stimmt nicht." && focused(p) == "Passwort"
     p.fake.up = false
     p.press("Anmelden")
     assert p.says("Der Server antwortet nicht.")

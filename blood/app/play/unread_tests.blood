@@ -190,3 +190,15 @@ test "APP-252 APP-268 a program of its own is not asked for a browser's icons" {
     says(mut p, plans, mira, "Hallo", .None)
     assert marks(p).is_empty()
 }
+
+test "a voice channel with something new in its chat opens with the chat, and without it with the call alone" {
+    let s = sample()
+    let (mira, voice) = (s.mira, s.lounge)
+    let p = Play.start(move s.fake, begin_wide())
+    p.press("Wohnzimmer")
+    assert p.app.s.core.room == .Some(voice) && !p.app.s.core.shows_talk()
+    p.press("allgemein")
+    says(mut p, voice, mira, "Kommt ihr?", .None)
+    p.press("Wohnzimmer, ungelesen")
+    assert p.app.s.core.shows_talk() && p.says("Kommt ihr?")
+}

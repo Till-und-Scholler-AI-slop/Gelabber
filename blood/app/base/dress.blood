@@ -46,7 +46,7 @@ pub fn Core.is_dark(c: Core) -> bool { c.dress.dark }
 /// Puts the clothes on, after somebody changed `Core.dress` or the language.
 pub fn Core.look(mut c: Core) {
     c.rev += 1
-    c.fx.push(.Look { dress: c.dress.clone(), language: match c.language { .German => "de", .English => "en" } })
+    c.fx.push(.Look { dress: c.dress.clone(), language: match c.language { .German => "de", .English => "en" }, pair: c.pair.clone() })
     let was = c.shape
     c.shape = shape_of(c.points())
     c.reshape(was)

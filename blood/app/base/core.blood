@@ -169,6 +169,8 @@ pub struct Core {
     looks: model.Look.Doc = model.Look.Doc {}
     /// How everything looks now.
     dress: Dress = Dress {}
+    /// The light and the dark ones, if the device decides which it is.
+    pair: Vec<Dress> = []
     dragged: Dragged = .No
     /// See `Begin.bright`.
     bright: bool = false
@@ -759,6 +761,8 @@ pub fn Core.clock(mut c: Core, now: i64) {
 fn Core.take(mut c: Core, move h: Heard) {
     match move h {
         .Start(s) => {
+            // The browser holds the session of somebody else now.
+            if c.session is .In && c.me != s.accounts.me { c.forget() }
             c.begin(move s)
             c.tidy_copies()
             c.news.push(.Started)

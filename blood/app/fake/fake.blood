@@ -151,6 +151,8 @@ pub struct Fake {
     up: bool = true
     /// The next commands are done, but their answers get lost with the connection.
     lose_answers: bool = false
+    /// The next event does not reach the client, although the connection holds.
+    lose_event: bool = false
     /// Uploads stay on their way until `finish_uploads`.
     hold_uploads: bool = false
     /// Every command that changes something is refused with this.
@@ -391,6 +393,10 @@ pub fn Fake.delete(mut f: Fake, id: model.Id<model.Message>) -> bool {
 pub fn Fake.tell(mut f: Fake, move e: model.Event) {
     f.seq += 1
     f.log.push((f.seq, e.clone()))
+    if f.lose_event {
+        f.lose_event = false
+        return
+    }
     if f.greeted { f.push(model.FromServer.Event { seq: f.seq, event: move e }) }
 }
 

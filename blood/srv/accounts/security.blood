@@ -154,7 +154,8 @@ priv fn prove(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
         }
     } else {
         if model.length(proof.password) > model.PASSWORD_MOST { fail WRONG }
-        w.limit("password", "$me at ${who.sign_in.n}", srv.live.Rate { most: w.number(.WrongPasswords).to_u64(), per_ms: GUESSES_MS })?
+        // One count for all their sign-ins, or whoever can open another one could go on guessing.
+        w.limit("password", "signed in $me", srv.live.Rate { most: w.number(.WrongPasswords).to_u64(), per_ms: GUESSES_MS })?
         let right = match w.job_done() {
             .Some(.Checked { stored, right }) if stored == a.password && new.is_empty() => right
             .Some(.Rehashed { stored, hash: made }) if stored == a.password && !new.is_empty() => {
@@ -167,7 +168,7 @@ priv fn prove(mut w: srv.live.World, who: srv.live.Actor, a: Holder, proof: mode
             w.unlimit("code", me)
             fail WRONG
         }
-        w.unlimit("password", "$me at ${who.sign_in.n}")
+        w.unlimit("password", "signed in $me")
     }
     if proof.passkey is .Some(answer) { if !a.second.is_empty() { let _ = take_passkey(w, "proof", answer)? } }
     else if !a.second.is_empty() {

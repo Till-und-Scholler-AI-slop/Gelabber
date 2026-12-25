@@ -5,11 +5,11 @@ namespace srv.post
 priv const EVERYBODY: i64 = 1_000_000
 
 /// Fills in everybody who used each emoji.
-pub fn name_all(m: model.Message) -> model.Message needs { sql.Db } fails { sql.Error } {
+pub fn name_all(m: model.Message, reader: model.Id<model.User>) -> model.Message needs { sql.Db } fails { sql.Error } {
     let out = m.clone()
     for i in 0..out.reactions.len() {
         let r = out.reactions[i].clone()
-        if r.count > r.first.len().to_i64() { out.reactions[i].first = names(m.room, m.id, r.emoji, EVERYBODY)? }
+        if r.count > r.first.len().to_i64() { out.reactions[i].first = names(m.room, m.id, r.emoji, EVERYBODY, .Some(reader))? }
     }
     out
 }
@@ -26,7 +26,7 @@ pub fn page(w: srv.live.World, who: model.Id<model.User>, room: model.Id<model.R
     let more = rows.len().to_i64() > most
     if more { let _ = rows.try_remove(if part is .After(_) { rows.len() - 1 } else { 0 }) }
     let out: Vec<model.Message> = []
-    for m in dress(w, who, room, rows)? { out.push(name_all(m)?) }
+    for m in dress(w, who, room, rows)? { out.push(name_all(m, who)?) }
     (out, more)
 }
 
@@ -35,7 +35,7 @@ pub fn in_full(w: srv.live.World, who: model.Id<model.User>, id: model.Id<model.
     let m = seen(w, who, id)?
     let .Some(r) = row_at(id)? else { fail .Missing }
     let all = dress(w, who, m.room, [r])?
-    name_all(all[0])?
+    name_all(all[0], who)?
 }
 
 /// A message as it is now, for those who may read what it answers and for the others.
@@ -43,7 +43,7 @@ pub fn faces(id: model.Id<model.Message>) -> Vec<(srv.live.Audience, model.Messa
     let .Some(r) = row_at(id)? else { return [] }
     let m = plain(r, files_of(r)?)
     for t in sql"SELECT message, emoji, count FROM tallies WHERE room = ${m.room} AND message = $id ORDER BY id".query_as<Tally>()? {
-        m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: false, first: names(m.room, id, t.emoji, EVERYBODY)? })
+        m.reactions.push(model.Message.Reaction { emoji: t.emoji.clone(), count: t.count, mine: false, first: names(m.room, id, t.emoji, EVERYBODY, .None)? })
     }
     m.poll = poll_of(id, .None)?
     let own = srv.live.Written { room: m.room, made_ms: m.made_ms }
@@ -54,7 +54,7 @@ pub fn faces(id: model.Id<model.Message>) -> Vec<(srv.live.Audience, model.Messa
         return [(everybody, m)]
     }
     let there = srv.live.Written { room: o.room, made_ms: o.made_ms }
-    let open = model.Message { answers: .Some(original(o)?), ..m.clone() }
+    let open = model.Message { answers: .Some(original(o, .None)?), ..m.clone() }
     let shut = model.Message { answers: .Some(hidden(answered)), ..m.clone() }
     [(.Readers { room: m.room, of: [own.clone(), there.clone()], not: .None }, open), (.Readers { room: m.room, of: [own], not: .Some(there) }, shut)]
 }

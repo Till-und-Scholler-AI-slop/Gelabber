@@ -13,7 +13,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Messag
         }
         .Reactors { id, emoji } => {
             let m = srv.post.seen(w, who.user, id)?
-            return .Yes(.Message(.People(srv.post.reactors(w, m, emoji)?)))
+            return .Yes(.Message(.People(srv.post.reactors(w, who.user, m, emoji)?)))
         }
         .Edit { id, text, files } => {
             let m = srv.post.seen(w, who.user, id)?

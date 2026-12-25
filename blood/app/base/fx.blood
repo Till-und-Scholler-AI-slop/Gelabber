@@ -202,7 +202,9 @@ pub enum Fx {
     Whole { on: bool }
     /// Keeps the screen from going dark or locking while somebody watches, or lets it.
     Light { on: bool }
-    Look { dress: Dress, language: str }
+    /// `pair`: the light and the dark clothes, if the device decides between them, for a page that this client does
+    /// not run in yet or any more.
+    Look { dress: Dress, language: str, pair: Vec<Dress> = [] }
     /// Answers as `Input.Http` with those of the emoji, set apart by spaces, that this computer has no picture
     /// for. Status 0 when it cannot tell.
     Undrawn { tag: str, emoji: str }

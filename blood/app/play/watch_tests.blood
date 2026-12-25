@@ -95,12 +95,14 @@ test "VOX-131 a picture fills the screen with controls of its own, and the host 
     assert screens(p) == [true, false] && p.has("allgemein")
     // A second press on the picture does the same, and the person may leave by the system's own way.
     p.at(picture_of(p, HERS), .Twice, "")
-    assert screens(p) == [true, false, true]
+    p.at(picture_of(p, HERS), .Twice, "")
+    assert screens(p) == [true, false, true, false] && p.has("allgemein")
+    p.at(picture_of(p, HERS), .Twice, "")
     p.tell(.Whole { on: false })
-    assert p.has("allgemein") && screens(p) == [true, false, true]
+    assert p.has("allgemein") && screens(p) == [true, false, true, false, true]
     p.press("Vollbild: $HERS")
     p.press("Nicht mehr zuschauen")
-    assert p.has("allgemein") && screens(p) == [true, false, true, true, false]
+    assert p.has("allgemein") && screens(p) == [true, false, true, false, true, true, false]
 }
 
 test "VOX-131 where the screen cannot be filled a picture still takes the whole page" {

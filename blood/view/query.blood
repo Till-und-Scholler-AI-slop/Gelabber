@@ -67,6 +67,16 @@ pub fn Node.marked(n: Node, name: str) -> u32 {
     0
 }
 
+/// The first field in the order of reading that shows an error, or 0. The box around a password shows it too.
+pub fn Node.first_refused(n: Node) -> u32 {
+    if n.has(INVALID) && n.kind is .Field | .Area { return n.id }
+    for kid in n.kids {
+        let id = kid.first_refused()
+        if id != 0 { return id }
+    }
+    0
+}
+
 /// The node with this id.
 pub fn Node.at(n: Node, id: u32) -> Option<view Node> {
     if n.id == id { return .Some(n) }

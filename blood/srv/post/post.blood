@@ -39,7 +39,7 @@ pub fn send(mut w: srv.live.World, author: model.Id<model.User>, room: model.Id<
         m.answers = .Some(match old {
             .Some(o) => {
                 if o.room != room || !srv.live.reads(w, author, room, o.made_ms) { fail .Missing }
-                original(o)?
+                original(o, if alone { .Some(author) } else { .None })?
             }
             .None => model.Message.Original { id: a.id, what: .Deleted }
         })
@@ -151,10 +151,21 @@ pub fn note(mut w: srv.live.World, about: model.Id<model.User>, room: model.Id<m
 /// Changes text and files of a message. The caller has asked whether they may.
 pub fn change(mut w: srv.live.World, old: model.Message, text: str, keep: Option<Vec<model.Id<model.File>>>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
     let files: Vec<model.File> = []
-    for f in old.files { if keep is .Some(ids) && !ids.contains(f.id) { store.drop_file(f.id)? } else { files.push(f.clone()) } }
+    for f in old.files { if !(keep is .Some(ids) && !ids.contains(f.id)) { files.push(f.clone()) } }
     let clean = model.Message.clean(text, files.len())?
     model.File.check_together(files, clean, w.message_most().to_i64())?
-    if clean == old.text && files.len() == old.files.len() { return }
+    let same = clean == old.text && files.len() == old.files.len()
+    if is_apart(w, old, old.author)? {
+        if !same { change_alone(mut w, old, clean, files)? }
+        return
+    }
+    // What only the author read until now becomes what everybody reads.
+    let had = !own_words(old.id, old.id)?.is_empty()
+    if same && !had { return }
+    if had { let _ = sql"DELETE FROM own_words WHERE message = ${old.id}".exec()? }
+    let kept: Vec<model.File> = []
+    for (_, f) in store.files_between(old.room, old.id, old.id)? { if files.any({ x => x.id == f.id }) { kept.push(f.clone()) } else { store.drop_file(f.id)? } }
+    files = move kept
     let hearers = readers(old)?
     let reach = if hearers is .User(_) { Reach { calls: .None, notice: .None } } else { reach_of(mut w, old.author, old.room, clean, answered(old)?, old.calls)? }
     let now = srv.live.now_ms()

@@ -902,7 +902,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     },
     DropShare({ at_ms }) { dropShare(at_ms).catch(() => {}) },
     Title({ text }) { document.title = text },
-    Look({ dress, language }) { wear(dress, language) },
+    Look({ dress, language, pair }) { wear(dress, language, true, pair) },
     Light({ on }) {
       bright = on
       if (on) light(); else { lamp?.release().catch(() => {}); lamp = null }
