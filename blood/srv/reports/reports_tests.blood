@@ -82,6 +82,7 @@ test "a moderator sees only the flags of channels they see, a hundred of them at
         }
         let (many, all) = seen_by(mut s, rafi)?
         assert many.len() == 100 && all == 121 && server == s.server
+        for i in 1..many.len() { assert many[i - 1].id.n < many[i].id.n }
         assert (try ask(mut s, rafi, .Handled { flag: seen_by(mut s, till)?.0[0].id, remove: false })) == .Err(.Missing)
     }
 }

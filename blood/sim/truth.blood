@@ -345,12 +345,29 @@ fn without_seconds(s: str) -> str {
     s.clone()
 }
 
+/// A device writes once a minute how long a poll still runs, and each one counts minutes of its own.
+fn without_poll_time(s: str) -> str {
+    if !s.contains(" · ") { return s.clone() }
+    let minute: i64 = 60_000
+    let units: [(i64, i64); 3] = [(minute, 59), (60 * minute, 23), (1440 * minute, 7)]
+    for l in [model.Language.German, .English] {
+        for (unit, most) in units {
+            for n in 1..=most {
+                let left = " · ${lang.later.runs(l, n * unit)}"
+                let at = s.find(left) catch { std.NotFound {} => continue }
+                return "${s[..at]}${s[at + left.len()..]}"
+            }
+        }
+    }
+    s.clone()
+}
+
 fn Page.read(mut p: Page, n: view.Node, feed: bool) {
     if n.kind is .Status | .Alert { p.notes.push(n.words()) }
     if n.kind is .Form | .Dialog | .Menu | .Status | .Alert { return }
     if n.kind is .Article {
         // One that waits or was refused is only on this device.
-        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(without_seconds(n.words())) }
+        if !n.has(view.BUSY) && n.count(.Alert) == 0 { p.rows.push(without_poll_time(without_seconds(n.words()))) }
         return
     }
     if n.kind is .Run && !feed { p.frame.push(n.text.clone()) }

@@ -334,7 +334,8 @@ test "half ACC-055 ACC-063 an app signs in through a page in the browser, which 
         with_provider(mut s)
         let _ = confirmed_anna(mut s)?
         let (code, wait, _) = shown_code(mut s, true)?
-        assert ask_door(mut s, "", .App { code: code.clone() }).reply()? is .App(d) && d.program == .Desktop && d.system == .MacOs
+        let shown = ask_door(mut s, "", .App { code: code.clone() })
+        assert shown.status == 200 && shown.reply()? is .App(d) && d.program == .Desktop && d.system == .MacOs
         assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? == .Waiting
         srv.live.later(AT_PROVIDER_MINUTES * model.MINUTE_MS)
         let .Go { address: address, wait: own } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }

@@ -260,3 +260,8 @@ test "MSG-219 OPS-203 as many missed events are given again as the operator allo
         }
     }
 }
+
+test "a name in an archive keeps its spaces and its letters, and loses what some system refuses" {
+    for (name, there) in [("Book club", "Book club"), ("Küche 🍳", "Küche 🍳"), ("a/b\\c:d*e?f\"g<h>i|j", "a_b_c_d_e_f_g_h_i_j"), ("a\u{7f}b\tc", "a_b_c"), ("end. .", "end"), ("..", "_"), ("", "_")] { assert share_name(name) == there }
+    assert share_name("x".repeat(300)).len() == 120
+}

@@ -60,6 +60,29 @@ test "work that fails writes nothing" {
     }
 }
 
+test "a backup that is given up leaves nothing open that the next one would copy from" (seed: u64) {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimDisk } {
+        std.sim.Env.seed(seed)
+        provide { std.sim.SimClock, std.sys.SimFs } {
+            std.sys.Fs.make_dir_all("/data/files")?
+            provide { sql.sqlite.Open("/data/gelabber.db", trusted: true) } {
+                prepare()?
+                sql.exec_script("CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT NOT NULL)")?
+                fill(0, 1500, "x".repeat(3000))?
+                let b = Backup.new()
+                defer b.close()
+                b.start("/data/gelabber.db", "/data/files", "/data/legal", "/first", "a.db")?
+                assert b.step()? && b.is_running()
+                b.give_up()?
+                assert !b.is_running() && !b.step()? && !std.sys.Fs.exists("/first/a.db")?
+                b.start("/data/gelabber.db", "/data/files", "/data/legal", "/second", "a.db")?
+                while b.step()? {}
+            }
+            provide { sql.sqlite.Open("/second/a.db", .{}) } { assert sql"SELECT count(*) FROM t".scalar<i64>()? == 1500 }
+        }
+    }
+}
+
 /// `count` rows in one commit.
 priv fn fill(from: i64, count: u64, x: str) needs { sql.Db } fails { sql.Error } {
     sql.tx_write<()> { mut tx =>
