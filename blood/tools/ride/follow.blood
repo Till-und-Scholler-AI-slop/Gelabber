@@ -81,19 +81,22 @@ fn read_key(text: str) -> Do {
 /// The letters come from the keyboard, to whatever has the focus.
 fn typed(text: str) -> Do {
     let events: Vec<(u32, u32, i32, i32)> = []
-    for c in text.chars() { events.push((ui.engine.EV_TEXT, 0, c.to_i32(), 0)) }
+    for c in text.chars() { events.push((ui.engine.EV_TEXT, 0, 0, c.to_i32())) }
     .Hand(.Keys { events })
 }
 
 fn number(words: Vec<str>, i: u64) -> i32 { if i < words.len() { ((try std.num.parse_i64(words[i])).ok() ?? 0).to_i32() } else { 0 } }
 
+/// The toolkit counts places in sixteenths of a point.
+fn pointer(kind: u32, held: u32, x: i32, y: i32) -> (u32, u32, i32, i32) { (kind, held, x * 16, y * 16) }
+
 /// Button 0 is the left one, 1 the right one.
 fn click(x: i32, y: i32, button: u32, times: i32, mods: u32) -> Do {
     let held = mods + button * 65_536
-    let events: Vec<(u32, u32, i32, i32)> = [(ui.engine.EV_MOVE, 0, x, y)]
+    let events: Vec<(u32, u32, i32, i32)> = [pointer(ui.engine.EV_MOVE, 0, x, y)]
     for _ in 0..times {
-        events.push((ui.engine.EV_DOWN, held, x, y))
-        events.push((ui.engine.EV_UP, held, x, y))
+        events.push(pointer(ui.engine.EV_DOWN, held, x, y))
+        events.push(pointer(ui.engine.EV_UP, held, x, y))
     }
     .Hand(.Keys { events })
 }
@@ -120,10 +123,10 @@ fn read_step(line: str) -> Option<Do> {
         "click" => click(x, y, 0, 1, 0)
         "double" => click(x, y, 0, 2, 0)
         "right" => click(x, y, 1, 1, 0)
-        "move" => .Hand(.Keys { events: [(ui.engine.EV_MOVE, 0, x, y)] })
-        "down" => .Hand(.Keys { events: [(ui.engine.EV_DOWN, 0, x, y)] })
-        "up" => .Hand(.Keys { events: [(ui.engine.EV_UP, 0, x, y)] })
-        "wheel" => .Hand(.Keys { events: [(ui.engine.EV_SCROLL, 0, x, y)] })
+        "move" => .Hand(.Keys { events: [pointer(ui.engine.EV_MOVE, 0, x, y)] })
+        "down" => .Hand(.Keys { events: [pointer(ui.engine.EV_DOWN, 0, x, y)] })
+        "up" => .Hand(.Keys { events: [pointer(ui.engine.EV_UP, 0, x, y)] })
+        "wheel" => .Hand(.Keys { events: [pointer(ui.engine.EV_SCROLL, 0, x, y)] })
         "size" => .Hand(.Size { w: x.to_u32(), h: y.to_u32() })
         "names" => .Hand(.Names)
         "words" => .Hand(.Words)
