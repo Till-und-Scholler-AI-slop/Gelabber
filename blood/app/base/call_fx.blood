@@ -62,6 +62,9 @@ pub enum CallOrder {
     Join { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
     /// Goes on in another seat, after `CallTold.NeedsTicket`. Devices, camera and Live stay as they are.
     Renew { join: model.Call.Join }
+    /// The same after `CallTold.Died`, or when the engine says nothing any more: another engine takes its place.
+    /// Camera and Live go on where the host still has them, and it says so where not.
+    Revive { join: model.Call.Join, muted: bool, deafened: bool, setup: CallSetup }
     /// Says again how the call stands that `Begin.in_call` was about: who is there and what of ours runs. Nothing
     /// in it changes, only what the client before this one alone looked at is closed.
     Resume
@@ -150,6 +153,8 @@ pub enum CallTold {
     /// Our seat is gone while the engine tries, so `CallOrder.Renew` has to bring another one. It is
     /// said again until then.
     NeedsTicket
+    /// The engine itself has broken in the middle of the call, so that nothing tries to get it back.
+    Died { why: str }
     /// We are in again after the program itself stood still, as on a phone that was put away.
     Returned
     Ended { why: model.Call.Why }

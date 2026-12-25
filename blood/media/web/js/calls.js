@@ -8,7 +8,7 @@
 //
 // `join` is `model.Call.Join`. Without one there is no call, only the devices and the engine: for a test
 // of the microphone, or a sound of the program. `onEvent(name, fields)` gets what media/web/bridge.blood calls
-// `Act.Tell`, and Way, Detour, Trouble, Blank, Dark, State and Closed from the worker.
+// `Act.Tell`, and Died, Way, Detour, Trouble, Blank, Dark, State and Closed from the worker.
 import { Engine } from "./engine.js";
 import { Sound } from "./sound.js";
 
@@ -22,6 +22,7 @@ const compiled = () => (module ??= fetch(new URL("./calls.wasm", import.meta.url
 /** Loads what a call needs before there is one. */
 export const prepare = async () => void (await compiled());
 const RETRY_SOUND = 2000;
+const ENDS_WITHIN = 3000;
 
 // Its own small instance, only to ask what to ask devices for: "microphone", "camera" or "screen".
 let asker;
@@ -65,7 +66,9 @@ export class Call {
   heard(name, fields) {
     if (name === "State") for (const answer of this.waiting.splice(0)) answer(fields);
     if (name === "Dark") this.dark(fields.source);
-    if (name === "Ended") this.closeSound();
+    if (name === "Ended" || name === "Died") this.closeSound();
+    // The page may go on with the same screen in the next call.
+    if (name === "Died") delete this.shared.Live;
     if (name === "Closed") this.end();
     this.onEvent(name, fields);
   }
@@ -288,7 +291,17 @@ export class Call {
   async leave() {
     await this.closeSound();
     this.send("Close");
+    // A thread that hangs never answers.
+    const late = setTimeout(() => this.end(), ENDS_WITHIN);
     await this.closed;
+    clearTimeout(late);
+  }
+
+  // Ends the thread at once and tells nobody. The Live stays with the page, which goes on with it in the next call.
+  drop() {
+    this.onEvent = () => {};
+    delete this.shared.Live;
+    this.end();
   }
 
   end() {

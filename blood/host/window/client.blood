@@ -513,7 +513,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Passkey { .. } | .Scan { .. } => {}
         .Call(o) => {
             // Everything else belongs to the call that runs, and its news has to go on arriving.
-            if o is .Join { .. } | .Leave { c.called += 1 }
+            if o is .Join { .. } | .Revive { .. } | .Leave { c.called += 1 }
             c.call.push(host.call.Order.Do { turn: c.called, what: move o })
         }
         // A newer program is on the server's page.

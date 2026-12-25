@@ -5,6 +5,15 @@ namespace app.calls
 const KEPT: str = "tab.call"
 const KEPT_FOR_MS: i64 = 5 * 60_000
 const KEPT_EVERY_MS: i64 = 30_000
+/// A second engine that breaks this soon after the first would only break again.
+const DIES_AGAIN_MS: i64 = 5 * 60_000
+/// The clock ticks each second while a client runs, and not while a computer sleeps. An engine that is in a call
+/// measures it every 2 s, and one on the way gives up by itself after 3 minutes.
+const HUSH_IN: u64 = 20
+const HUSH_AWAY: u64 = 240
+/// How long a dead engine waits for a seat for the next one, and how often it asks.
+const DEAD_MOST: u64 = 180
+const DEAD_ASKS: u64 = 4
 /// The buttons of notices.
 const GET_OUT: str = "call.leave"
 const ONCE_MORE: str = "call.again."
@@ -103,6 +112,46 @@ fn take_over(k: KeptCall, id: model.Id<model.Seat>, mut s: State, mut c: app.bas
     c.note(.Resumed)
     c.fx.push(.Call(.Resume))
     set(mut c)
+}
+
+/// Our engine is dead. Another one goes on in the same call, once.
+fn bury(mut s: State, mut c: app.base.Core) {
+    if c.calls.here.is_none() || s.dead.is_some() { return }
+    if c.calls.going.is_some() || (s.died_ms is .Some(at) && c.now_ms < at + DIES_AGAIN_MS) {
+        end(mut s, .Lost, mut c)
+        return
+    }
+    s.died_ms = .Some(c.now_ms)
+    s.dead = .Some(0)
+    renew(mut s, mut c)
+}
+
+/// Starts the next engine in the seat that the server gave us.
+fn raise(mut s: State, join: model.Call.Join, mut c: app.base.Core) {
+    s.dead = .None
+    s.returns = true
+    s.hush = 0
+    c.fx.push(.Call(.Revive { join: join.clone(), muted: c.is_quiet(), deafened: c.calls.deafened, setup: c.calls.setup.sent() }))
+    c.fx.push(.Call(.Watch { seats: c.calls.pictures.watched.clone() }))
+    for k in s.stage.lives { if k.watched && k.gone_ms.is_none() && !(k.keep is .AsSent) { c.fx.push(.Call(.Prefer { seat: k.seat, keep: k.keep })) } }
+}
+
+/// Once a second: whether the engine still lives, and whether a dead one gets its successor.
+fn listen_for_life(mut s: State, mut c: app.base.Core) {
+    let .Some(h) = c.calls.here else {
+        s.dead = .None
+        return
+    }
+    if s.dead is .Some(n) {
+        s.dead = .Some(n + 1)
+        if n >= DEAD_MOST { end(mut s, .Lost, mut c) } else if n % DEAD_ASKS == DEAD_ASKS - 1 { renew(mut s, mut c) }
+        return
+    }
+    s.hush += 1
+    if s.hush < (if h.reach is .In { HUSH_IN } else { HUSH_AWAY }) { return }
+    s.hush = 0
+    c.hear_call(.Died { why: "it says nothing any more" })
+    bury(mut s, mut c)
 }
 
 /// What a button of our notices does.
