@@ -4,6 +4,8 @@ namespace app.files
 const PICTURE_W: i64 = 480
 const PICTURE_H: i64 = 360
 const FILM_W: i64 = 420
+/// What a phone needs beside a message, for the face and the edges.
+const PHONE_BESIDE: i64 = 84
 const FILM_H: i64 = 240
 /// A film in a link card.
 const CARD_W: u32 = 432
@@ -159,12 +161,12 @@ fn file(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, f: model
         cover(c, key_of(f), 320, 64, mut b)
         return
     }
-    if app.media.plays(s.media, c, f) {
+    if app.media.plays(s.media, f) {
         b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_sound(s.media, c, f, mut b) }
         return
     }
-    if app.media.shows(s.media, c, f) {
-        let (w, h) = fit(f, FILM_W, FILM_H)
+    if app.media.shows(s.media, f) {
+        let (w, h) = fit(f, if c.shape is .Phone { std.num.min(FILM_W, c.width - PHONE_BESIDE) } else { FILM_W }, FILM_H)
         b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_film(s.media, c, f, w, h, mut b) }
         return
     }
@@ -184,6 +186,7 @@ fn file(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, f: model
         card_words(f, size, mut b)
         kit.icon(mut b, "download", 20)
         b.leave()
+        unplayed(s, c, f, mut b)
         return
     }
     // The system has a program for it, and saving it is still one press.
@@ -196,7 +199,11 @@ fn file(s: State, c: app.base.Core, room: Option<model.Id<model.Room>>, f: model
     kit.icon(mut b, "download", 20)
     b.leave()
     b.leave()
+    unplayed(s, c, f, mut b)
 }
+
+/// Somebody wanted to hear or see it, and it did not work.
+fn unplayed(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) { if s.media.failed.contains(f.id) { b.words(.Status, "sound-wrong", c.t(lang.media.NOT_HERE)) } }
 
 fn card_words(f: model.File, size: str, mut b: view.Build<Msg>) {
     kit.icon(mut b, icon_of(f), 24)

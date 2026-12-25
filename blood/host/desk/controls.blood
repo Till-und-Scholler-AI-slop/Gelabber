@@ -20,8 +20,8 @@ pub fn picture_key(href: str, w: f32, h: f32) -> u64 { view.mix(view.key_of(href
 fn Desk.image(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
     let mask = v.style(ui.Style { bg: .Some(if s.h is .Fill { ui.Color.clear() } else { d.ink(.Field) }), radius: d.radius(s, r), clip_children: true, transition: .Snap })
     let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask })
-    if d.pictures.lookup(if n.spot().is_some() { picture_key(n.href, 0.0, 0.0) } else { picture_key(n.href, r.w, r.h) }) is .Some(id) {
-        v.image("i", ui.Size { w: r.w, h: r.h }, id)
+    if d.pictures.lookup(if n.spot().is_some() { picture_key(n.href, 0.0, 0.0) } else { picture_key(n.href, r.w, r.h) }) is .Some(p) {
+        v.image("i", ui.Size { w: r.w, h: r.h }, p.id)
         v.describe(0, n.label)
     }
     v.end(g)
@@ -473,11 +473,11 @@ fn Desk.cutter(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     // Padding cannot be negative, but what is aligned to the end of a box that is too small begins before it.
     let g = v.open_col("m", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: mask, align: .End, justify: .End })
     for m in n.more {
-        if m is .Window { width, height, x, y, w } && whole_size(n) is .Some((ww, wh)) && d.pictures.lookup(picture_key(n.href, ww, wh)) is .Some(id) {
+        if m is .Window { width, height, x, y, w } && whole_size(n) is .Some((ww, wh)) && d.pictures.lookup(picture_key(n.href, ww, wh)) is .Some(p) {
             let by = r.w / w.to_f32()
             let plain = v.style(ui.Style {})
             let at = v.open_stack("p", ui.Box { w: .Fixed { pt: r.w + x.to_f32() * by }, h: .Fixed { pt: r.h + y.to_f32() * by }, style: plain })
-            v.image("i", ui.Size { w: width.to_f32() * by, h: height.to_f32() * by }, id)
+            v.image("i", ui.Size { w: width.to_f32() * by, h: height.to_f32() * by }, p.id)
             v.end(at)
         }
     }

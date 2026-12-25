@@ -69,7 +69,7 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button | .Stream && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
         if n.h > 0 { s.h = .Px(n.h.to_u16()) }
@@ -79,7 +79,7 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
 }
 
 /// A box with a size of its own. Where there is less room it keeps its shape.
-fn boxed(n: view.Node) -> bool { n.w > 0 && n.h > 0 && n.kind is .Col | .Button }
+fn boxed(n: view.Node) -> bool { n.w > 0 && n.h > 0 && n.kind is .Col | .Button | .Stream }
 
 fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     let e = up

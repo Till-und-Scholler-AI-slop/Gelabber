@@ -7,6 +7,7 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.cut is .Some(k) { draw_cut(c, k, mut b) }
     b.part({ move x => Msg.Gifs(move x) }) { mut b => app.gifs.draw_layers(s.gifs, c, mut b) }
     if s.viewer is .Some(v) { viewer(s, c, v, mut b) }
+    b.part({ move x => Msg.Media(move x) }) { mut b => app.media.draw_layers(s.media, c, mut b) }
     if s.reader is .Some(r) { reader(s, c, r, mut b) }
 }
 

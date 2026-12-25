@@ -4,6 +4,8 @@ namespace host.window
 /// What it tells the window.
 pub enum Heard {
     Player(app.base.PlayTold)
+    /// What a film shows now. The window drops it.
+    Picture { path: str, frame: u32 }
     /// Everything but `Done`, which `Taped` stands for.
     Recorder(app.base.RecordTold)
     /// The voice message lies at `path`.
@@ -12,8 +14,6 @@ pub enum Heard {
 
 /// How the names of recorded files begin.
 const VOICE: str = "voice-"
-/// The machine has to get new samples this often.
-const TICK_MS: u64 = 20
 
 /// Runs until `orders` closes. Recorded files go into `folder`.
 pub fn hold_sound(folder: str, orders: std.sync.Channel<host.player.Order>, news: std.sync.Channel<Heard>, bell: host.net.Bell) needs { host.player.Machine, host.net.Pipes, std.sys.Clock, std.sys.Fs } {
@@ -21,7 +21,7 @@ pub fn hold_sound(folder: str, orders: std.sync.Channel<host.player.Order>, news
     let made: u64 = 0
     while true {
         if p.busy() {
-            let got = std.sync.Channel.recv_timeout(orders, TICK_MS * 1_000_000)
+            let got = std.sync.Channel.recv_timeout(orders, p.rests(now_ms()) * 1_000_000)
             if !(got is .Err(.Timeout)) {
                 let .Ok(o) = move got else { break }
                 p.take(move o, now_ms())
@@ -37,6 +37,7 @@ pub fn hold_sound(folder: str, orders: std.sync.Channel<host.player.Order>, news
         for t in move told {
             let _ = news.try_send(match move t {
                 .Player(x) => .Player(move x)
+                .Picture { path, frame } => .Picture { path: move path, frame }
                 .Runs => .Recorder(.Runs)
                 .Loud { level } => .Recorder(.Loud { level })
                 .No { why } => .Recorder(.No { why })

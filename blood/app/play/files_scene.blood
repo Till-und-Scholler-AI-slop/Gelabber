@@ -22,6 +22,13 @@ fn Sample.show_files(mut s: Sample) {
     s.message(s.till, "", [model.File { spoiler: true, ..a_picture(9111, 480, 300) }, model.File { id: model.Id<model.File> { n: 9112 }, name: "Aufnahme vom Steg mit einem sehr langen Namen, der nicht passt.flac", mime: "audio/flac", size: 31_400_000 }, model.File { id: model.Id<model.File> { n: 9113 }, name: "notizen", mime: "application/octet-stream", size: 900 }, model.File { id: model.Id<model.File> { n: 9114 }, name: "packliste.txt", mime: "text/plain", size: 58, head: "Zelt\nSchlafsack\nKocher\nKarte" }], [])
 }
 
+/// Films and sound: one that plays, one that waits, and one that nothing here can play.
+fn Sample.show_films(mut s: Sample) {
+    s.message(s.till, "Vom Steg", [model.File { id: model.Id<model.File> { n: 9130 }, name: "Sprung vom Steg.mp4", mime: "video/mp4", size: 18_400_000, width: 1920, height: 1080 }], [])
+    s.message(s.mira, "", [model.File { id: model.Id<model.File> { n: 9131 }, name: "Seelied.mp3", mime: "audio/mpeg", size: 4_100_000 }], [])
+    s.message(s.till, "", [model.File { id: model.Id<model.File> { n: 9132 }, name: "Familienfeier.mov", mime: "video/quicktime", size: 9_300_000, width: 640, height: 480 }], [])
+}
+
 /// Two files of text with their first lines.
 fn Sample.show_texts(mut s: Sample) {
     let code = """
