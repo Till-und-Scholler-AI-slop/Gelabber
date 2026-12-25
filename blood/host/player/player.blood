@@ -10,17 +10,21 @@ const CHUNK: u64 = 960
 const TELL_MS: i64 = 250
 const LEVEL_FRAMES: u64 = 4_800
 
-pub bundle Machine = { media.host.Devices, opus.Native }
+pub bundle Machine = { media.host.Devices, media.host.Films, opus.Native }
 
 pub enum Order {
     Player(app.base.PlayOrder)
     /// Plays this file. It comes instead of `Play`, once the file is here.
     Loaded { path: str, at_ms: i64, speaker: str, bytes: Vec<u8> }
+    /// The same for `Film`, whose `file` lies on this disk.
+    Filmed { path: str, file: str, at_ms: i64, speaker: str, rate: u32, volume: u32 }
     Recorder(app.base.RecordOrder)
 }
 
 pub enum Told {
     Player(app.base.PlayTold)
+    /// What the film at `path` shows now. Whoever takes it drops it.
+    Picture { path: str, frame: u32 }
     Runs
     Loud { level: i64 }
     /// The voice message as a file.
@@ -49,21 +53,25 @@ linear struct Deck {
 
 linear struct Tape { encoder: opus.Encoder, input: u32, waits: Vec<f32> = [], ogg: Ogg, frames: u64 = 0, loud: Vec<f32> = [] }
 
-/// `decks` and `tapes` hold one or none.
-pub linear struct Player { decks: Vec<Deck>, tapes: Vec<Tape>, news: Vec<Told> }
+/// `decks`, `reels` and `tapes` hold one or none, and only one of the first two holds something.
+pub linear struct Player { decks: Vec<Deck>, reels: Vec<Reel>, tapes: Vec<Tape>, news: Vec<Told> }
 
-pub fn Player.new() -> Player { Player { decks: Vec.new_linear<Deck>(), tapes: Vec.new_linear<Tape>(), news: [] } }
+pub fn Player.new() -> Player { Player { decks: Vec.new_linear<Deck>(), reels: Vec.new_linear<Reel>(), tapes: Vec.new_linear<Tape>(), news: [] } }
 
 pub fn Player.told(mut p: Player) -> Vec<Told> { std.mem.replace(mut p.news, []) }
 
 /// Whether `tick` has something to do.
-pub fn Player.busy(p: Player) -> bool { p.tapes.len() > 0 || p.decks.len() > 0 && p.decks[0].out.is_some() }
+pub fn Player.busy(p: Player) -> bool { p.tapes.len() > 0 || p.decks.len() > 0 && p.decks[0].out.is_some() || p.reels.len() > 0 && (p.reels[0].runs || p.reels[0].fresh && !p.reels[0].dark) }
+
+/// After how many milliseconds `tick` is due again while it is `busy`.
+pub fn Player.rests(p: Player, now_ms: i64) -> u64 needs { Machine } { if p.reels.len() > 0 { p.reels[0].rests(now_ms) } else { TURN_MS } }
 
 pub fn Player.close(move p: Player) needs { Machine } {
     p.drop_deck()
     p.drop_tape()
-    let Player { decks, tapes, .. } = move p
+    let Player { decks, reels, tapes, .. } = move p
     decks.drain_with { move d => d.end() }
+    reels.drain_with { move r => r.end() }
     tapes.drain_with { move t => t.end() }
 }
 
@@ -90,8 +98,34 @@ pub fn Player.take(mut p: Player, move o: Order, now_ms: i64) needs { Machine } 
                 .Err(_) => p.news.push(.Player(.Failed { path: path.clone() }))
             }
         }
-        .Player(.Pause) => { if p.decks.len() > 0 { p.decks[0].halt() } }
+        .Player(.Film { path, at_ms, speaker, rate, volume }) => {
+            if p.reels.len() == 0 || p.reels[0].path != path {
+                p.news.push(.Player(.Failed { path: path.clone() }))
+                return
+            }
+            p.roll(at_ms, speaker, rate, volume, now_ms)
+        }
+        .Filmed { path, file, at_ms, speaker, rate, volume } => {
+            p.drop_deck()
+            let .Some(r) = move Reel.open(path, file, speaker, rate, volume) else {
+                p.news.push(.Player(.Failed { path: path.clone() }))
+                return
+            }
+            p.reels.push_linear(move r)
+            p.roll(at_ms, speaker, rate, volume, now_ms)
+        }
+        .Player(.Rate { percent }) => { if p.reels.len() > 0 { p.reels[0].pass_at(percent, now_ms) } }
+        .Player(.Volume { percent }) => { if p.reels.len() > 0 { p.reels[0].volume = percent } }
+        .Player(.Pause) => {
+            if p.decks.len() > 0 { p.decks[0].halt() }
+            if p.reels.len() > 0 { p.reels[0].halt(now_ms) }
+        }
         .Player(.Go { at_ms }) => {
+            if p.reels.len() > 0 {
+                let runs = p.reels[0].runs
+                p.reels[0].seek(at_ms * 1000)
+                if runs { p.reels[0].start(now_ms) }
+            }
             if p.decks.len() == 0 { return }
             let runs = p.decks[0].out.is_some()
             let speaker = p.decks[0].speaker.clone()
@@ -116,7 +150,17 @@ pub fn Player.take(mut p: Player, move o: Order, now_ms: i64) needs { Machine } 
     }
 }
 
-fn Player.drop_deck(mut p: Player) needs { Machine } { if move (try p.decks.pop_linear()) is .Ok(d) { d.end() } }
+/// Whatever plays ends.
+fn Player.drop_deck(mut p: Player) needs { Machine } {
+    if move (try p.decks.pop_linear()) is .Ok(d) { d.end() }
+    if move (try p.reels.pop_linear()) is .Ok(r) { r.end() }
+}
+
+/// The film that is there plays from this place on.
+fn Player.roll(mut p: Player, at_ms: i64, speaker: str, rate: u32, volume: u32, now_ms: i64) needs { Machine } {
+    p.reels[0].roll(at_ms, speaker, rate, volume, now_ms)
+    p.news.push(.Player(.At { path: p.reels[0].path.clone(), ms: at_ms, of_ms: p.reels[0].of_us / 1000 }))
+}
 fn Player.drop_tape(mut p: Player) needs { Machine } { if move (try p.tapes.pop_linear()) is .Ok(t) { t.end() } }
 
 /// The machine does not play it.
@@ -145,6 +189,7 @@ pub fn Player.tick(mut p: Player, now_ms: i64) needs { Machine } {
             .Err(_) => p.fails()
         }
     }
+    if p.reels.len() > 0 { p.turn_reel(now_ms) }
     if p.tapes.len() > 0 {
         let got = try p.tapes[0].listen()
         match move got {
@@ -152,6 +197,25 @@ pub fn Player.tick(mut p: Player, now_ms: i64) needs { Machine } {
             // What was said before the microphone went away is kept.
             .Err(_) => p.finish()
         }
+    }
+}
+
+fn Player.turn_reel(mut p: Player, now_ms: i64) needs { Machine } {
+    let got = try p.reels[0].turn(now_ms)
+    let path = p.reels[0].path.clone()
+    let .Ok((shows, ends)) = got else {
+        // The loudspeaker went away. The film stands still, and starting it again takes the next one.
+        p.reels[0].halt(now_ms)
+        p.news.push(.Player(.Paused { path }))
+        return
+    }
+    if shows is .Some(frame) { p.news.push(.Picture { path: path.clone(), frame }) }
+    if ends {
+        p.reels[0].seek(0)
+        p.news.push(.Player(.Ended { path }))
+    } else if p.reels[0].runs && now_ms - p.reels[0].told_ms >= TELL_MS {
+        p.reels[0].told_ms = now_ms
+        p.news.push(.Player(.At { path, ms: p.reels[0].place_us(now_ms) / 1000, of_ms: p.reels[0].of_us / 1000 }))
     }
 }
 

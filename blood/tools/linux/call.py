@@ -1,6 +1,6 @@
 """Two desktop programs call each other through the real server, over sound cards that PulseAudio only pretends:
 tools/linux/desk.sh tools/linux/call.py. Each speaks once, and the other one has to hear it. Then one is muted by a key that only
-the desktop saw."""
+the desktop saw. Before that one of them sends a film and plays it."""
 import array
 import glob
 import json
@@ -15,6 +15,7 @@ from desktop import Desk, answers, click, front, keys, picture, run, shines, unt
 
 PORT = 27465
 RATE = 48000
+PLAY, FILM = (538, 412), (500, 420)
 MONO = ["--format=s16le", f"--rate={RATE}", "--channels=1"]
 os.environ["PULSE_RUNTIME_PATH"] = "/tmp/desk/pulse"
 
@@ -84,12 +85,12 @@ try:
     p, a, _ = program("a", "127.0.0.1")
     started.append(p)
     register(a, "Till", "till@example.org")
-    click(a, 792, 457)
+    click(a, 694, 438)
     until("the dialog for a new server is drawn", lambda: shines(830, 540, 160))
     write("Sofa")
     keys("Return")
     code = until("the new server has an invite", invite)
-    until("its dialog is drawn", lambda: shines(775, 350))
+    until("its dialog is drawn", lambda: shines(800, 350))
     # A link that nobody copied is gone with the dialog.
     click(a, 770, 305)
     run("sleep", "1")
@@ -104,6 +105,30 @@ try:
     until("both are on the server", lambda: "Sofa" in run("xdotool", "getwindowname", b))
     run("sleep", "2")
     picture("joined")
+
+    # A film from somebody's phone, through the readers of GStreamer.
+    run("wmctrl", "-ia", a)
+    click(a, 142, 154)
+    until("the text channel is open", lambda: "allgemein" in run("xdotool", "getwindowname", a))
+    desk.portal.files = [os.path.abspath("tools/linux/film.mp4")]
+    click(a, 343, 763)
+    until("the film waits to be sent", lambda: shines(1001, 794))
+    keys("Return")
+    until("it is sent", lambda: not shines(1001, 794))
+    run("sleep", "1")
+    picture("film-sent")
+    ear = subprocess.Popen(["parec", "--device=a_out.monitor", *MONO], stdout=open("/tmp/desk/film.raw", "wb"))
+    click(a, *PLAY)
+    until("the film shows its colour", lambda: shines(*FILM))
+    run("sleep", "2")
+    picture("film")
+    ear.terminate()
+    ear.wait()
+    assert loud("/tmp/desk/film.raw") > 1000, loud("/tmp/desk/film.raw")
+    print(f"ok: a film plays with its sound ({loud('/tmp/desk/film.raw'):.0f})", flush=True)
+    # At its end it lets go of the sound card.
+    until("the film is over", lambda: not run("pactl", "list", "short", "sink-inputs"))
+
     for w in (b, a):
         run("wmctrl", "-ia", w)
         run("sleep", "1")
@@ -134,9 +159,9 @@ try:
         assert got[listener] > 300 and got[speaker] < 30, (speaker, got)
         print(f"ok: {listener} hears {speaker} ({got[listener]:.0f}), and {speaker} hears nothing ({got[speaker]:.0f})", flush=True)
 
-    # The portal knows no buttons of a mouse, so it is not asked for that one.
-    until("the desktop holds the key", lambda: list(desk.portal.keys) == ["mute"])
-    assert desk.portal.keys["mute"]["preferred_trigger"] == "F8", desk.portal.keys
+    # The portal knows no buttons of a mouse, so hanging up has no wish: people assign it in the settings of their desktop.
+    until("the desktop holds the keys", lambda: list(desk.portal.keys) == ["mute", "leave"])
+    assert desk.portal.keys["mute"]["preferred_trigger"] == "F8" and "preferred_trigger" not in desk.portal.keys["leave"], desk.portal.keys
     run("wmctrl", "-ia", b)
     for muted in (True, False):
         desk.portal.Activated(desk.portal.session, "mute", dbus.UInt64(0), dbus.Dictionary({}, signature="sv"))

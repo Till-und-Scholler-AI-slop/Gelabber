@@ -1,0 +1,55 @@
+/// usage: tools.film FILE... : one line for each part of each file. The numbers of a sound are its frames at 48 kHz and how often it
+/// crosses zero upwards, and those of a film its pictures, the place of the last one and that of the first after a jump to its middle.
+namespace tools.film
+
+fn heard(file: str) -> str needs { media.host.Films } fails { media.host.Trouble } {
+    let f = media.host.Films.open(file, .Sound)?
+    let pcm = Vec.filled(1920, 0.0f32)
+    let (frames, ups): (u64, u64) = (0, 0)
+    let last: f32 = 0.0
+    while true {
+        let n = media.host.Films.sound(f.id, mut pcm)?
+        if n == 0 { break }
+        for i in 0..n / 2 {
+            if last < 0.0 && pcm[2 * i] >= 0.0 { ups += 1 }
+            last = pcm[2 * i]
+        }
+        frames += n / 2
+    }
+    media.host.Films.close(f.id)
+    "sound ${f.length_us / 1000} ms, $frames frames, $ups waves"
+}
+
+fn seen(file: str) -> str needs { media.host.Films, media.host.Devices } fails { media.host.Trouble } {
+    let f = media.host.Films.open(file, .Pictures)?
+    let (all, last): (u64, i64) = (0, 0)
+    let size = (0u32, 0u32)
+    while true {
+        let .Some(p) = media.host.Films.picture(f.id)? else { break }
+        if all == 0 { size = media.host.Devices.frame_size(p.frame)? }
+        media.host.Devices.frame_drop(p.frame)
+        all += 1
+        last = p.pts_us
+    }
+    media.host.Films.seek(f.id, f.length_us / 2)?
+    let after: i64 = -1
+    if media.host.Films.picture(f.id)? is .Some(p) {
+        after = p.pts_us
+        media.host.Devices.frame_drop(p.frame)
+    }
+    media.host.Films.close(f.id)
+    "pictures ${f.length_us / 1000} ms, ${f.width}x${f.height}, frames ${size.0}x${size.1}, $all of them, last at ${last / 1000}, middle at ${after / 1000}"
+}
+
+fn line(got: Result<str, media.host.Trouble>) -> str { match got { .Ok(x) => x.clone(), .Err(why) => "$why" } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, media.mac.Native } {
+        provide { media.mac.Mac, media.mac.MacFilms } {
+            for file in std.os.args() {
+                let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$file: ${line(try heard(file))}\n$file: ${line(try seen(file))}\n"))
+            }
+        }
+    }
+    0
+}

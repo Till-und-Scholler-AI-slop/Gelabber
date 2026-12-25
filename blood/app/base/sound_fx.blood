@@ -10,6 +10,10 @@ pub const MICROPHONE: str = "microphone"
 pub enum PlayOrder {
     /// The file at `path` from `at_ms` on.
     Play { path: str, at_ms: i64, speaker: str }
+    /// A film, or a sound that only the system can read, in our own window. `rate` and `volume` are percent.
+    Film { path: str, at_ms: i64, speaker: str, rate: u32, volume: u32 }
+    Rate { percent: u32 }
+    Volume { percent: u32 }
     Pause
     Go { at_ms: i64 }
     End
@@ -24,6 +28,8 @@ pub enum PlayTold {
     Ended { path: str }
     /// The file does not load, or this host cannot play it.
     Failed { path: str }
+    /// The file did not come. Another try may do better.
+    Lost { path: str }
 }
 
 /// `Stop` ends with `Done`, `Drop` with nothing.

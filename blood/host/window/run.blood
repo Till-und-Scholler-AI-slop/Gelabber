@@ -73,7 +73,7 @@ pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
-pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard: std.sync.Channel<Heard>, loaded: str, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
+pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard: std.sync.Channel<Heard>, loaded: str, bells: Bells) needs { host.call.Machine, media.host.Films, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
         let voice = fork { host.call.hold(at, folder, call, told, host.call.Bells { orders: bells.call, news: bells.news, main: bells.main, sound: bells.sound }) }

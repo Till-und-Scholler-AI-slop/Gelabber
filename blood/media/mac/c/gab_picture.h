@@ -11,4 +11,6 @@ gab_picture_data *gab_frame_use(uint32_t id);          /* pair with gab_frame_do
 void gab_frame_done(uint32_t id);
 /* In NV12 and this size, with black beside it where the shape is another one. NULL without memory. */
 gab_picture_data *gab_picture_fit(const uint8_t *data, size_t row, uint32_t width, uint32_t height, uint32_t format, uint32_t to_width, uint32_t to_height);
+/* An NV12 picture turned clockwise by 90, 180 or 270 degrees. It drops `p`. */
+gab_picture_data *gab_picture_turn(gab_picture_data *p, uint32_t degrees);
 #endif

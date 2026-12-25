@@ -171,10 +171,10 @@ fn run_with_devices(move l: Life, lock: std.os.Fd) needs { Machine, quic.Native,
                 provide { host.call.Pins, Glass.Plain } { run(move l, lock)? }
             }
         }
-    } else if std.os.target() is .MacOs { provide { media.mac.Mac, media.mac.MacPrograms } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac, media.mac.MacPrograms } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
+    } else if std.os.target() is .MacOs { provide { media.mac.Mac, media.mac.MacPrograms, media.mac.MacFilms } { provide { host.call.Pins, Glass.Mac } { run(move l, lock)? } } } else { provide { media.mac.Mac, media.mac.MacPrograms, media.mac.MacFilms } { provide { host.call.Pins, Glass.Plain } { run(move l, lock)? } } }
 }
 
-fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass } fails { std.sys.IoError, std.os.Errno } {
+fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, media.host.Films, Glass } fails { std.sys.IoError, std.os.Errno } {
     let bells = Bells.new()?
     let flatpak = host.system.setup_of(l.system, l.program) is .Flatpak
     host.outside.begin(bells.news.rings, flatpak)
@@ -217,7 +217,7 @@ fn run(move l: Life, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass 
     }
 }
 
-fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.Machine, Glass, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
+fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.Machine, media.host.Films, Glass, host.system.Outside } fails { std.sys.IoError, std.os.Errno } {
     let Life { at, kept, start, system, folder, program } = move l
     let level = std.sys.Env.var("GELABBER_LOG") ?? ""
     let elsewhere = std.sys.Env.var("GELABBER_UPDATE_ENDPOINT") ?? ""

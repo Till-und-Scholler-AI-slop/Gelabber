@@ -119,14 +119,14 @@ try:
     until("Escape says no", lambda: not shines(850, 494))
 
     # A server with a channel, and in it a file that is chosen with the dialog of the desktop.
-    until("the page behind is back", lambda: shines(790, 514))
-    click(w, 792, 457)
+    until("the page behind is back", lambda: shines(790, 505))
+    click(w, 694, 438)
     until("the dialog for a new server is drawn", lambda: shines(830, 540, 160))
     write("Sofa")
     keys("Return")
-    until("it offers a link for others", lambda: shines(775, 350))
+    until("it offers a link for others", lambda: shines(800, 350))
     keys("Escape")
-    until("the server is open", lambda: not shines(775, 350))
+    until("the server is open", lambda: not shines(800, 350))
     click(w, 142, 154)
     until("its channel is open", lambda: "allgemein" in run("xdotool", "getwindowname", w))
     click(w, 343, 763)
@@ -147,7 +147,7 @@ try:
     picture("4-menu")
     keys("Escape")
     desk.portal.files = ["/tmp/desk/home/saved ü.txt"]
-    click(w, 959, 351)
+    click(w, 959, 390)
     until("the desktop is asked where to save", lambda: desk.portal.asked[-1][0] == "SaveFile")
     assert desk.portal.asked[-1][2]["current_name"] == "a b.txt", desk.portal.asked
     until("the file is saved there", lambda: os.path.exists(desk.portal.files[0]) and open(desk.portal.files[0]).read() == "from Linux\n")

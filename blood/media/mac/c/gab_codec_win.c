@@ -22,7 +22,8 @@ static BOOL CALLBACK mf_load(PINIT_ONCE once, PVOID with, PVOID *out) {
 #undef X
     gab_mf.MFEnumDeviceSources = (__typeof__(gab_mf.MFEnumDeviceSources))(void *)GetProcAddress(mf, "MFEnumDeviceSources");
     gab_mf.MFCreateSourceReaderFromMediaSource = (__typeof__(gab_mf.MFCreateSourceReaderFromMediaSource))(void *)GetProcAddress(read, "MFCreateSourceReaderFromMediaSource");
-    return gab_mf.MFEnumDeviceSources && gab_mf.MFCreateSourceReaderFromMediaSource && SUCCEEDED(gab_mf.MFStartup(MF_VERSION, MFSTARTUP_LITE));
+    gab_mf.MFCreateSourceReaderFromURL = (__typeof__(gab_mf.MFCreateSourceReaderFromURL))(void *)GetProcAddress(read, "MFCreateSourceReaderFromURL");
+    return gab_mf.MFEnumDeviceSources && gab_mf.MFCreateSourceReaderFromMediaSource && gab_mf.MFCreateSourceReaderFromURL && SUCCEEDED(gab_mf.MFStartup(MF_VERSION, MFSTARTUP_LITE));
 }
 bool gab_mf_ready(void) { static INIT_ONCE once = INIT_ONCE_STATIC_INIT; static _Atomic int state; gab_com(); if (!atomic_load(&state)) atomic_store(&state, InitOnceExecuteOnce(&once, mf_load, NULL, NULL) ? 1 : 2); return atomic_load(&state) == 1; }
 
