@@ -25,7 +25,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "mod-mark", is: kit.Style { row: true, align: .Center, ink: .AccentText } }
     kit.Look { name: "mod-roles", is: kit.Style { row: true, wrap: true, w: .Px(150), gap: 4 } }
     kit.Look { name: "mod-roles-phone", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 4 } }
-    kit.Look { name: "mod-role", is: kit.Style { row: true, h: .Px(24), pad: kit.sides(8, 0), gap: 6, align: .Center, radius: .Full, bg: .Field } }
+    kit.Look { name: "mod-role", is: kit.Style { row: true, max_w: 150, h: .Px(24), pad: kit.sides(8, 0), gap: 6, align: .Center, radius: .Full, bg: .Field } }
     kit.Look { name: "mod-role-name", is: kit.Style { text: .Small, cut: true } }
     kit.Look { name: "mod-pause", is: kit.Style { row: true, w: .Fill, gap: 16, pad: kit.all(16), align: .Center, radius: .Lg, line: .Line } }
 ] }

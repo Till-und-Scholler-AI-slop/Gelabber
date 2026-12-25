@@ -304,3 +304,12 @@ test "only a voice channel has its chat in a pane, whatever the address says" {
         assert p.address().ends_with("?side=chat")
     }
 }
+
+test "SRV-253 a phone says it too when the server of an address is not there" {
+    for path in ["/s/999", "/s/999/settings"] {
+        let p = start(path, 390)
+        assert p.says("Kein Zugriff")
+        p.press("Zur Startseite")
+        assert !p.says("Kein Zugriff") && p.says("pläne")
+    }
+}

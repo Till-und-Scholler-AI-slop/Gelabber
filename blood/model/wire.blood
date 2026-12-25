@@ -236,6 +236,8 @@ pub enum Field {
     /// Of a post.
     Title
     Tags
+    /// The few letters of a server.
+    Tag
 }
 
 @derive(Copy, Eq, Show, std.Json)

@@ -11,7 +11,8 @@ pub enum Level { Lists, Page, Side }
 
 pub fn Core.level(c: Core) -> Level {
     if c.side.is_some() && c.shut_out() is .None { return .Side }
-    if c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty() { .Lists } else { .Page }
+    // Without its server a list has nothing to show, and the page says why.
+    if c.is_there(c.place) && (c.place.is_list() || c.place is .Settings { section, .. } && section.is_empty()) { .Lists } else { .Page }
 }
 
 /// Whether the page "Sicherheit" is open. On a wide screen the settings open with it.
@@ -373,7 +374,7 @@ pub fn Core.open_new(mut c: Core) {
 }
 
 /// The places that share what stands beside them.
-fn Core.side_kind(c: Core, p: Place) -> str { if p.room() is .Some(room) && c.is_voice(room) { "voice" } else { p.kind() } }
+fn Core.side_kind(c: Core, p: Place) -> str { if !p.is_settings() && p.room() is .Some(room) && c.is_voice(room) { "voice" } else { p.kind() } }
 
 fn Core.kept_side(c: Core, p: Place) -> Option<Side> {
     let kind = c.side_kind(p)

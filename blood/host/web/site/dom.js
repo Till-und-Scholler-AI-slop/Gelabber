@@ -701,7 +701,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   // Asks for more rows near an end, once per state of the list.
   function ask(el) {
     const side = el.scrollTop < NEAR ? OLDER : el.scrollHeight - el.scrollTop - el.clientHeight < NEAR ? NEWER : 0
-    if (!side || !(el._on >> side & 1)) return
+    // Rows that the module holds back come without the app; it only has to listen for those that it lacks itself.
+    if (!side || !(el._on >> side & 1) && !el._more?.[side === OLDER ? 0 : 1]) return
     const state = `${side} ${el.firstChild?._id} ${el.lastChild?._id} ${el.childElementCount} ${el.firstChild?.textContent.length} ${el._more}`
     if (el._asked === state) return
     el._asked = state

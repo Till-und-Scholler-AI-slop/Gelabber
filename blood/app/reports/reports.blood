@@ -106,7 +106,7 @@ pub fn moderates(c: app.base.Core, server: model.Id<model.Server>) -> bool {
 }
 
 pub fn sections(c: app.base.Core, of: app.base.Area) -> Vec<app.base.Section> {
-    if of is .Server { server } && moderates(c, server) { return [app.base.Section { key: "flags", title: lang.reports.FLAGS, icon: "flag", group: lang.settings.GROUP_SAFETY, rank: 220 }] }
+    if of is .Server { server } && moderates(c, server) { return [app.base.Section { key: "flags", title: lang.reports.FLAGS, icon: "flag", group: lang.settings.GROUP_SAFETY, rank: 220, count: c.flags.lookup(server) ?? 0 }] }
     []
 }
 

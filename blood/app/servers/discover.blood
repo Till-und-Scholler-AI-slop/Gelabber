@@ -106,8 +106,14 @@ fn on_find(mut s: State, move m: FindMsg, mut c: app.base.Core) {
         .Tab(i) => c.turn(if i == 0 { .Discover {} } else { .JoinRequests })
         .List(x) => on_edit(mut s, .Set(.Listing(.Some(move x))), mut c)
         .Unlist => on_edit(mut s, .Set(.Listing(.None)), mut c)
-        .Tag { text } => s.edit.tag = .Some((move text, s.edit.icon_of(c)))
-        .Icon { text } | .Picked(text) => s.edit.tag = .Some((s.edit.tag_of(c), move text))
+        .Tag { text } => {
+            s.edit.forgive("server.tag")
+            s.edit.tag = .Some((move text, s.edit.icon_of(c)))
+        }
+        .Icon { text } | .Picked(text) => {
+            s.edit.forgive("server.tag-icon")
+            s.edit.tag = .Some((s.edit.tag_of(c), move text))
+        }
     }
 }
 
@@ -169,6 +175,11 @@ pub fn draw_discover(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
         if c.place is .JoinRequests { draw_mine(c, mut b) } else if !c.directory { b.el(.Col, "state") { mut b => kit.message(mut b, "compass", c.t(lang.joining.OFF), c.t(lang.joining.OFF_TEXT)) } } else { draw_found(s, c, mut b) }
     }
+}
+
+fn tag_wrong(s: State, c: app.base.Core, key: str) -> Option<str> {
+    let why = s.edit.why(c, key)
+    if why.is_empty() { .None } else { .Some(why) }
 }
 
 fn draw_found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
@@ -246,7 +257,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     let kept: Option<model.Listing> = if on { h.listing.clone() } else { h.was_listed.clone() }
     let now = kept ?? model.Listing { tongue: if c.language is .German { "de" } else { "en" }, theme: .Community, open: false }
     let why = if h.adult { c.t(lang.joining.NOT_ADULT) } else if h.about.is_empty() { c.t(lang.joining.NEEDS_ABOUT) } else { "" }
-    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; app.contact.reach(c, mut b) }
+    if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; b.el(.Row, "set-row") { mut b => app.contact.reach(c, mut b) } }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
     b.el(.Col, "set-group") { mut b =>
         kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else if s.finding.standing.is_some() { "" } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
@@ -271,8 +282,8 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
         kit.select(mut b, kit.Select { label: c.t(lang.joining.THEME), of: move themes, at: .Some(which), key: 89 }) { i => Msg.Find(.List(model.Listing { theme: model.SUBJECTS[i], ..now.clone() })) }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.TAG), text: c.t(lang.joining.TAG_TEXT) }) { mut b =>
-        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_FIELD), value: s.edit.tag_of(c), key: 90 }, Msg.Find(.Tag { text: "" }))
-        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_ICON), value: s.edit.icon_of(c), key: 91 }, Msg.Find(.Icon { text: "" }))
+        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_FIELD), value: s.edit.tag_of(c), error: tag_wrong(s, c, "server.tag"), key: 90 }, Msg.Find(.Tag { text: "" }))
+        kit.field(mut b, kit.Field { label: c.t(lang.joining.TAG_ICON), value: s.edit.icon_of(c), error: tag_wrong(s, c, "server.tag-icon"), key: 91 }, Msg.Find(.Icon { text: "" }))
         app.text.choose_button(mut b, c, view.key_of("tag.icon") | 1) { x => Msg.Find(.Picked(x.clone())) }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.PREVIEW) }) { mut b =>

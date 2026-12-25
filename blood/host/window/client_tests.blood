@@ -63,6 +63,20 @@ test "the first field takes what somebody types as soon as the window is there" 
     assert !g.c.desk.seeks()
 }
 
+test "ACC-010 whoever sends the same wrong field again is led to it again" {
+    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, Kept { address: "https://chat.example.org" }, "", app.base.Begin { path: "/register", ..app.play.begin_wide() }, 800.0, "/tmp/downloads")
+    let g = Glasses { w: ui.Scene.open<host.desk.Msg>(4096, 1280.0, 800.0), c: move c, sh: ui.FakeShell {} }
+    g.tell(.Sized { w: 1280.0, h: 800.0 })
+    g.step()
+    for _ in 0..2 {
+        let send = app.play.control(g.c.app.screen.root, "Konto erstellen")
+        g.c.desk.focus = 0
+        g.tell(.Press { id: send })
+        g.step()
+        assert g.c.desk.focus == app.play.control(g.c.app.screen.root, "Anzeigename")
+    }
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]

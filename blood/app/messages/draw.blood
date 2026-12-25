@@ -385,9 +385,9 @@ fn day_line(c: app.base.Core, ms: i64, mut b: view.Build<Msg>) {
 
 /// The column left of the text: the picture of the author, or the time while the pointer is there.
 fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i64, joins: bool, mut b: view.Build<Msg>) {
-    if is_compact(c) { return b.el(.Col, "message-clock") { mut b => time(c, ms, "message-time", mut b) } }
+    if is_compact(c) { return b.el(.Col, if c.moment(ms).half { "message-clock-half" } else { "message-clock" }) { mut b => time(c, ms, "message-time", mut b) } }
     b.el(.Col, "message-side") { mut b =>
-        if joins { return time(c, ms, "message-late", mut b) }
+        if joins { return time(c, ms, "message-late", mut b, true) }
         let face = kit.Face { name: c.writer(author, hook), ..c.face(author, 40) }
         if hook.is_some() { return kit.face(mut b, face) }
         let menu = b.opens(.Context, app.base.person_menu(author))
@@ -397,10 +397,12 @@ fn side(c: app.base.Core, author: model.Id<model.User>, hook: Option<str>, ms: i
     }
 }
 
-fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>) {
+/// `narrow` leaves no room for the AM or PM; the whole time is the label.
+fn time(c: app.base.Core, ms: i64, look: str, mut b: view.Build<Msg>, narrow: bool = false) {
     let at = c.moment(ms)
     b.enter(view.Node { kind: .Time, look: look.clone(), label: at.full(c.language) })
-    b.run(at.clock())
+    let clock = at.clock()
+    b.run(if narrow && at.half { clock[..clock.len() - 3].clone() } else { clock })
     b.leave()
 }
 

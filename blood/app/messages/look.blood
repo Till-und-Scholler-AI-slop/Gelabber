@@ -94,6 +94,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "writers-dot", is: kit.Style { w: .Px(6), h: .Px(6), radius: .Full, bg: .Line } }
     kit.Look { name: "writers-dot-on", is: kit.Style { w: .Px(6), h: .Px(6), radius: .Full, bg: .Muted } }
     kit.Look { name: "message-clock", is: kit.Style { w: .Px(40), pad: kit.Pad { t: 2 } } }
+    kit.Look { name: "message-clock-half", is: kit.Style { w: .Px(60), pad: kit.Pad { t: 2 } } }
     kit.Look { name: "message-line", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Start } }
     kit.Look { name: "message-by", is: kit.Style { max_w: 160, pad: kit.Pad { t: 1 }, text: .Body, strong: true, ink: .Text, cut: true } }
     kit.Look { name: "message-rest", is: kit.Style { w: .Fill, gap: 4, align: .Start } }

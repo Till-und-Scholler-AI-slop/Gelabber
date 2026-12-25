@@ -159,3 +159,20 @@ test "ACC-096 a change of the account keeps the drafts of each" {
         assert t.says(a, "Eine offene Bearbeitung") && t.says(a, "Angefangene Nachrichten")
     }
 }
+
+test "half ACC-169 ACC-168 ACC-176 others see that nobody is there after a while, and who is back" {
+    provide { World } {
+        let t = Town.open(settings())?
+        advance(NOW)
+        let (a, b) = t.two()?
+        let anna = t.on[a].app.s.core.me
+        t.load(b, "/")
+        assert t.on[b].app.s.core.social.presence(anna) == .Online
+        t.wait(8 * 60_000)
+        t.tell(b, .Used)
+        t.wait(8 * 60_000)
+        assert t.on[b].app.s.core.social.presence(anna) == .Away
+        t.tell(a, .Used)
+        assert t.on[b].app.s.core.social.presence(anna) == .Online
+    }
+}

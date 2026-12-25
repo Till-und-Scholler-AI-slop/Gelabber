@@ -173,10 +173,11 @@ test "SRV-161 all on the screen are declined after a question, and those that ca
     let p = Play.start(move s.fake, begin_wide())
     p.press("Servermenü")
     p.press("Beitrittsanfragen (3)")
+    assert p.has("Beitrittsanfragen, 3 offen")
     p.press("Alle ablehnen")
     assert p.says("3 Anfragen ablehnen?")
     p.press("Alle ablehnen")
-    assert p.says("Gerade wartet niemand auf eine Antwort.")
+    assert p.says("Gerade wartet niemand auf eine Antwort.") && p.has("Beitrittsanfragen")
     for j in p.fake.joins { assert j.state is .Declined && j.server == sofa }
 }
 
@@ -363,6 +364,7 @@ test "SRV-154 the owner of a listed server gives it a tag with an emoji, which w
     p.type_into("2 bis 4 Buchstaben oder Ziffern", "")
     p.press("Speichern")
     assert p.says("Ungespeicherte Änderungen") && p.sofa_kept().listing is .Some(l) && l.tag == "SEE"
+    assert p.hint("2 bis 4 Buchstaben oder Ziffern") == "Ein Kürzel hat 2 bis 4 Buchstaben oder Ziffern."
     p.press("Zurücksetzen")
     p.press("Im Verzeichnis zeigen")
     assert !p.has("2 bis 4 Buchstaben oder Ziffern")

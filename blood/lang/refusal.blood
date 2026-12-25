@@ -121,6 +121,7 @@ fn bad(field: model.Field, why: model.Why) -> Text {
         (.Title, .Empty) => Text { de: "Gib dem Beitrag einen Titel.", en: "Give the post a title." }
         (.Title, .Long) => Text { de: "Der Titel darf höchstens 100 Zeichen haben.", en: "The title may have at most 100 characters." }
         (.Title, _) => Text { de: "Der Titel enthält Zeichen, die nicht erlaubt sind.", en: "The title contains characters that are not allowed." }
+        (.Tag, _) => Text { de: "Ein Kürzel hat 2 bis 4 Buchstaben oder Ziffern.", en: "A tag has 2 to 4 letters or digits." }
         (.Tags, .Empty) => Text { de: "Wähle mindestens einen Tag.", en: "Choose at least one tag." }
         (.Tags, _) => Text { de: "Ein gewählter Tag wurde inzwischen gelöscht.", en: "A chosen tag has been deleted in the meantime." }
         (.Setting(s), _) => bad_setting(s, why)

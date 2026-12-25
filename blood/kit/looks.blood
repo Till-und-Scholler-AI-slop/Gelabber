@@ -212,6 +212,8 @@ fn plain() -> Vec<Look> { [
     Look { name: "drop-hint", is: Style { row: true, max_w: 420, pad: sides(20, 16), gap: 12, align: .Center, bg: .Raised, line: .Accent, radius: .Xl, shadow: 2, ink: .Text, pin: .Middle } }
     Look { name: "drop-words", is: Style { text: .Body, strong: true } }
     Look { name: "toasts", is: Style { gap: 8, align: .Center, pin: .Bottom } }
+    // The bar of the call lies under the composer then.
+    Look { name: "toasts-call", is: Style { gap: 8, align: .Center, pin: .Bottom, inset: Pad { b: 196 } } }
     Look { name: "toast-bad", is: Style { bg: .TintDanger, ..TOAST } }
     Look { name: "set-group", is: Style { w: .Fill, gap: 12 } }
     Look { name: "set-head", is: Style { row: true, w: .Fill, gap: 8, align: .Baseline } }

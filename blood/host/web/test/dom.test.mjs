@@ -962,4 +962,33 @@ everywhere(it => {
     assert.ok(Math.abs(menu.y + menu.height - 800) < 5)
     for (const b of await page.getByRole('menuitem').all()) assert.ok(Math.round((await b.boundingBox()).height) >= 44, await b.innerText())
   })
+
+  it('MSG-092 the last emoji of the list is reached by scrolling, and never more than 240 rows are there at once', {}, async page => {
+    await scene(page, 'talk')
+    await page.getByRole('button', { name: /^Emoji/ }).last().click()
+    const list = page.locator('.emoji-list').last()
+    await list.getByRole('button').first().waitFor()
+    const first = await list.getByRole('button').first().getAttribute('aria-label')
+    const names = async end => {
+      await list.evaluate((l, end) => { l.scrollTop = end ? l.scrollHeight : 0 }, end)
+      assert.ok(await list.evaluate(l => l.childElementCount) <= 240)
+      return list.getByRole('button')[end ? 'last' : 'first']().getAttribute('aria-label')
+    }
+    const until = async (end, name) => { for (let i = 0; i < 50; i++) if (await names(end) === name) return true; return false }
+    assert.ok(await until(true, 'Flagge: Wales'), await names(true))
+    assert.ok(await until(false, first), await names(false))
+  })
+
+  it('SRV-074 a role with a long name leaves the menu of the member inside the row', {}, async page => {
+    await scene(page, 'mod-members')
+    const role = page.locator('.mod-role-name').first()
+    await role.waitFor()
+    const [row, role_right, menu] = await role.evaluate(el => {
+      el.textContent = 'Eine Rolle mit einem wirklich sehr langen Namen '.repeat(3)
+      const row = el.closest('.mod-row'), right = x => x.getBoundingClientRect().right
+      return [right(row), right(el.parentElement), right([...row.querySelectorAll('button')].at(-1))]
+    })
+    assert.ok(menu <= row + 0.5, `${menu} > ${row}`)
+    assert.ok(role_right < menu - 20, `${role_right} covers ${menu}`)
+  })
 })

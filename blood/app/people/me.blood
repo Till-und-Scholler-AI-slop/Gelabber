@@ -55,9 +55,10 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             }
         }
         .Status { emoji, text, end } => {
+            let at_sign = s.wrong is .Some(.Bad { field: .Icon, .. })
             form(c, phone, c.t(lang.people.SET_STATUS), mut b) { mut b =>
-                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_TEXT), value: text.clone(), error: error(s, c), limit: model.STATUS_TEXT_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Text { text: "" })
-                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_EMOJI), value: emoji.clone(), key: 2 }, Msg.Emoji { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_TEXT), value: text.clone(), error: if at_sign { .None } else { error(s, c) }, limit: model.STATUS_TEXT_MOST, flags: view.AUTOFOCUS, key: 1 }, Msg.Text { text: "" })
+                kit.field(mut b, kit.Field { label: c.t(lang.people.STATUS_EMOJI), value: emoji.clone(), error: if at_sign { error(s, c) } else { .None }, key: 2 }, Msg.Emoji { text: "" })
                 app.text.choose_button(mut b, c, view.key_of("status.emoji") | 1) { x => Msg.Picked(x.clone()) }
                 let ends: Vec<kit.Choice> = []
                 for e in status_ends(c) { ends.push(kit.Choice { label: end_name(c, e) }) }

@@ -192,7 +192,7 @@ fn cards(s: State, mut b: view.Build<Msg>) {
 /// What just happened, above everything. The newest stands at the bottom.
 fn toasts(c: app.base.Core, mut b: view.Build<Msg>) {
     if c.toasts.is_empty() { return }
-    b.enter(view.Node { kind: .Col, look: "toasts", key: 90, label: c.t(lang.shell.NOTICES) })
+    b.enter(view.Node { kind: .Col, look: if c.calls.place().is_some() { "toasts-call" } else { "toasts" }, key: 90, label: c.t(lang.shell.NOTICES) })
     for t in c.toasts {
         b.enter(view.Node { kind: if t.bad { .Alert } else { .Status }, look: if t.bad { "toast-bad" } else { "toast" }, key: t.key })
         b.run(t.text)

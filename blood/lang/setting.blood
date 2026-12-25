@@ -59,7 +59,7 @@ pub fn setting(s: model.Setting) -> SettingText {
         }
         .PublicPages => SettingText {
             name: Text { de: "Öffentliche Seiten", en: "Public pages" }
-            about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen Impressum, Datenschutz, Nutzungsbedingungen und das Feedback-Formular.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint, privacy policy, terms and feedback form appear as well." }
+            about: Text { de: "Wer nicht angemeldet ist, sieht zuerst eine Seite über Gelabber. Dazu kommen das Impressum und das Feedback-Formular, und Datenschutz und Nutzungsbedingungen, sobald ihre Texte im Datenordner unter legal/ liegen.", en: "Visitors who are not signed in first see a page about Gelabber. The imprint and the feedback form appear as well, and the privacy policy and terms once their texts lie in the data folder under legal/." }
         }
         .OperatorName => SettingText {
             name: Text { de: "Name", en: "Name" }

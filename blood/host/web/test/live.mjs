@@ -316,7 +316,7 @@ await step('VOX-166 a call whose program does not load says so', async () => {
     if (part === 'calls.js') await picture(till, 'call-not-loaded')
     await till.unroute(gone)
   }
-  problems.splice(0, problems.length, ...problems.filter(p => !/ERR_FAILED|404/.test(p)))
+  problems.splice(0, problems.length, ...problems.filter(p => !/ERR_FAILED|404|calls\.wasm is not there/.test(p)))
   await press(till, 'Neu laden')
   await press(till, 'Beitreten')
   await till.waitForFunction(() => globalThis.gelabberCall)

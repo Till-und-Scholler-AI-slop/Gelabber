@@ -90,7 +90,7 @@ test "MSG-193 MSG-195 the dialog of a server and of a channel sets what notifies
     let (mira, sofa, plans) = (s.mira, s.sofa, s.plans)
     let p = Play.start(move s.fake, begin_wide())
     row_menu(mut p, "Sofa")
-    p.press("Benachrichtigungen…")
+    p.press("Benachrichtigungen …")
     assert p.says("Benachrichtigungen: Sofa") && p.says("Standard des Servers (Alle Nachrichten)")
     p.press("Nur @Erwähnungen")
     p.press("@everyone und @here ignorieren")
@@ -100,7 +100,7 @@ test "MSG-193 MSG-195 the dialog of a server and of a channel sets what notifies
     says(mut p, plans, mira, "Alle?", .Some(model.Message.Calls { everyone: true }))
     assert p.has("pläne, ungelesen") && p.has("Sofa, ungelesen")
     row_menu(mut p, "pläne, ungelesen")
-    p.press("Benachrichtigungen…")
+    p.press("Benachrichtigungen …")
     assert p.says("Wie der Server (Nur @Erwähnungen)")
     p.press("Nichts")
     p.press("Schließen")
@@ -112,7 +112,7 @@ test "MSG-196 VOX-222 a push when a call begins is off until a person asks for i
     let sofa = s.sofa
     let p = Play.start(move s.fake, begin_wide())
     row_menu(mut p, "Sofa")
-    p.press("Benachrichtigungen…")
+    p.press("Benachrichtigungen …")
     assert chosen(p).is_empty()
     p.press("Push, wenn ein Anruf beginnt")
     assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), calls: true }]
@@ -135,7 +135,7 @@ test "MSG-197 APP-227 the account says whether Lives are told, and a server can 
     p.settle()
     assert !p.has("Mira Lang ist live · Wohnzimmer · Sofa")
     row_menu(mut p, "Sofa")
-    p.press("Benachrichtigungen…")
+    p.press("Benachrichtigungen …")
     p.press("Hinweise auf Live")
     assert chosen(p) == [model.Notify.Choice { place: .Server(sofa), lives: .Some(true) }]
     p.press("Schließen")
@@ -143,7 +143,7 @@ test "MSG-197 APP-227 the account says whether Lives are told, and a server can 
     p.settle()
     assert p.has("Till ist live · Wohnzimmer · Sofa")
     row_menu(mut p, "Sofa")
-    p.press("Benachrichtigungen…")
+    p.press("Benachrichtigungen …")
     p.press("Hinweise auf Live")
     assert !chosen(p).any({ x => x.lives.is_some() })
 }

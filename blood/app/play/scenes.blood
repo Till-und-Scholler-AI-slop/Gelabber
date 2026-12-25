@@ -887,7 +887,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         "call-pane" => if b.width < 720 { [] } else { [.Press { name: "Mikrofon einstellen" }] }
         "call-test" => [.Press { name: "Mikrofon testen" }]
         "unread-many" => [.Press { name: "pläne, ungelesen" }]
-        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen…" }]
+        "notify" => [.Press { name: "Servermenü" }, .Press { name: "Benachrichtigungen …" }]
         "notify-menu" => [.Press { name: "Servermenü" }, .Press { name: "Stummschalten" }]
         "search" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "see" }, .Press { name: "Server" }]
         "search-filters" => [.Press { name: "Nachrichten suchen" }, .Type { into: "Nachrichten suchen", text: "hat:bild von:m" }]
