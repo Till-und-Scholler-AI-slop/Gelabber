@@ -2,7 +2,7 @@
 ///
 ///     calls sim [SEED]                      five people on a bad network, as a table
 ///     calls serve [--http N] [--udp N] [--web DIR]
-///     calls load  [--http N] [--people N] [--talking N] [--live N] [--seconds N]
+///     calls load  [--http N] [--people N] [--talking N] [--cameras N] [--live N] [--seconds N]
 namespace calls
 
 pub struct Args {
@@ -11,6 +11,8 @@ pub struct Args {
     web: str = ".out/calls-web"
     people: u64 = 25
     talking: u64 = 3
+    /// How many show themselves in 720p, to everybody.
+    cameras: u64 = 0
     /// How many show a screen in 1080p that everybody watches.
     live: u64 = 0
     seconds: u64 = 10
@@ -29,6 +31,7 @@ priv fn read_args(argv: Vec<str>) -> Args {
             "--web" => a.web = argv[i + 1].clone()
             "--people" => a.people = n
             "--talking" => a.talking = n
+            "--cameras" => a.cameras = n
             "--live" => a.live = n
             "--seconds" => a.seconds = n
             _ => {}

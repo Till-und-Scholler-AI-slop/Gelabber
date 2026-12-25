@@ -143,6 +143,32 @@ test "MSG-160 pages of 25 in either order, a count that stops at 1001, and who w
     }
 }
 
+test "of words that thousands of messages have, only those with all of them are found, in either order" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (rafi, room) = (s.rafi.clone(), s.text)
+        s.world.act<()>(.None) { mut w =>
+            // More than are looked at of one word. The oldest and the newest hit lie on both sides of where that ends.
+            for i in 1..=3200 {
+                let id: model.Id<model.Message> = w.new_id()
+                let text = if i % 100 == 0 { "apfel birne $i" } else if i % 2 == 0 { "apfel $i" } else { "birne $i" }
+                let _ = sql"INSERT INTO messages(id, room, author, text, made_ms, pos) VALUES($id, $room, ${rafi.user}, $text, $i, ${id.n})".exec()?
+                put(model.Message { id, room, author: rafi.user, text, made_ms: 0 })?
+            }
+        }?
+        let q = model.Search { place: .Room(room), text: "birne apfel" }
+        let new = found(mut s, rafi, q.clone())?
+        assert new.count == .Some(32) && new.more && new.texts[0] == "apfel birne 3200" && new.texts[24] == "apfel birne 800"
+        let old = found(mut s, rafi, model.Search { oldest_first: true, ..q.clone() })?
+        assert old.count == .Some(32) && old.texts[0] == "apfel birne 100" && old.texts[24] == "apfel birne 2500"
+        // Everybody's messages here are Rafi's: an entry that is looked at only in part leaves nothing out.
+        let his = found(mut s, rafi, model.Search { from: .Some(rafi.user), ..q.clone() })?
+        assert his == new
+        let first = found(mut s, rafi, model.Search { from: .Some(rafi.user), oldest_first: true, ..q })?
+        assert first == old
+    }
+}
+
 test "only what somebody may read is found, and what is changed or deleted leaves nothing behind" {
     provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
         let s = stage()?

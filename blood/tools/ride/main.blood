@@ -297,7 +297,7 @@ fn live(at: host.net.Place, folder: str, name: str, mut p: Pilot, seen: bool) ->
                 if p.next == p.steps.len() {
                     p.ask(folder)
                     since = std.sys.Clock.now()
-                    std.sys.Clock.sleep(std.time.millis(2))
+                    std.sys.Clock.sleep(std.time.millis(p.pace_ms))
                     continue
                 }
                 if p.steps[p.next] is .Hand(.Close) { a.close(c) }
