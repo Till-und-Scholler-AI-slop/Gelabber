@@ -126,9 +126,9 @@ priv fn within_limits(mut w: srv.live.World, m: model.Message, host: str) -> boo
     let most = w.number(.LinkCardsPerMinute).to_u64()
     if most == 0 { return true }
     let where = if w.rooms.get_view(m.room) is .Some(r) && r.server is .Some(s) { s.n } else { m.room.n }
-    let all: Option<()> = try w.limit("cards of a server", "$where", srv.live.Rate { most: most * SERVER_FACTOR, per_ms: srv.live.MINUTE_MS })
+    let all: Option<()> = try w.limit("cards of a server", "$where", srv.live.Rate { most: most * SERVER_FACTOR, per_ms: model.MINUTE_MS })
     if all is .None { return false }
-    let one: Option<()> = try w.limit("cards", "${m.author.n}", srv.live.Rate { most, per_ms: srv.live.MINUTE_MS })
+    let one: Option<()> = try w.limit("cards", "${m.author.n}", srv.live.Rate { most, per_ms: model.MINUTE_MS })
     one is .Some(_)
 }
 

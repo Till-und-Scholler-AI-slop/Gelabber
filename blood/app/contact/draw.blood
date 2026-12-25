@@ -18,7 +18,7 @@ pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
 /// Why something is not here, with the way to try again.
 fn failed(c: app.base.Core, why: model.Refusal, mut b: view.Build<Msg>) {
     kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, why), inside: true, alert: true }) { mut b =>
-        kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, Msg.Again)
+        kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, Msg.Again)
     }
 }
 

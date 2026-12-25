@@ -1,7 +1,5 @@
 namespace srv.links
 
-priv const HOUR: i64 = 3_600_000
-
 priv fn message(s: srv.live.Stage, id: i64, text: str) -> model.Message { model.Message { id: model.Id<model.Message> { n: id }, room: s.text, author: s.rafi.user, text: text.clone(), made_ms: 0 } }
 priv fn follow_it(mut s: srv.live.Stage, m: model.Message) -> Vec<model.Card> needs { sql.Db, std.sys.Clock } fails { sql.Error } { s.world.act<Vec<model.Card>>(.None) { mut w => follow(mut w, m, true)? }? }
 
@@ -67,15 +65,15 @@ test "MSG-112 a page is asked again after a day, or an hour if it gave nothing, 
         let s = srv.live.Stage.open([tables()])?
         let _ = follow_it(mut s, message(s, 5, "https://a.example"))?
         assert ask(mut s, .None)?.len() == 1
-        srv.live.later(HOUR - 60_000)
+        srv.live.later(model.HOUR_MS - 60_000)
         let _ = follow_it(mut s, message(s, 6, "https://a.example"))?
         assert ask(mut s, page("one"))?.is_empty()
         srv.live.later(60_000)
         let _ = follow_it(mut s, message(s, 7, "https://a.example"))?
         assert ask(mut s, page("one"))?.len() == 1 && shown(s, message(s, 7, ""))? == "one"
-        srv.live.later(23 * HOUR)
+        srv.live.later(23 * model.HOUR_MS)
         assert titles(follow_it(mut s, message(s, 8, "https://a.example"))?) == "one"
-        srv.live.later(HOUR)
+        srv.live.later(model.HOUR_MS)
         let _ = follow_it(mut s, message(s, 9, "https://a.example"))?
         assert ask(mut s, .None)?.len() == 1
         assert shown(s, message(s, 9, ""))? == "one"
@@ -140,13 +138,13 @@ test "MSG-112 a card goes a week after its last message, with its pictures" {
         // The one who posted it pays for it.
         assert store.used_today(s.rafi.user, srv.live.now_ms())? == 100
         for _ in 0..10 {
-            srv.live.later(24 * HOUR)
+            srv.live.later(24 * model.HOUR_MS)
             s.world.act<()>(.None) { mut w => tick(mut w)? }?
         }
         assert store.find_file(picture)? is .Some(_)
         drop(m.room, m.id)?
         for i in 0..9 {
-            srv.live.later(24 * HOUR)
+            srv.live.later(24 * model.HOUR_MS)
             s.world.act<()>(.None) { mut w => tick(mut w)? }?
             if i == 5 { assert store.find_file(picture)? is .Some(_) }
         }

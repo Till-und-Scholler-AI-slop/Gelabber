@@ -40,7 +40,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
             .Yes(.Done)
         }
         .ReadAll(area) => {
-            w.limit("read-all", "${who.user.n}", srv.live.Rate { most: 20, per_ms: srv.live.MINUTE_MS })?
+            w.limit("read-all", "${who.user.n}", srv.live.Rate { most: 20, per_ms: model.MINUTE_MS })?
             .Yes(.Notify(.Marked(read_all(mut w, who.user, area)?)))
         }
         .Restore { marks } => {
@@ -82,7 +82,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Notify
         }
         .Window(x) => {
             // A room that they cannot see would tell their other windows nothing.
-            w.limit("window", "${who.user.n}", srv.live.Rate { most: 240, per_ms: srv.live.MINUTE_MS })?
+            w.limit("window", "${who.user.n}", srv.live.Rate { most: 240, per_ms: model.MINUTE_MS })?
             w.put_window(x)
             .Yes(.Done)
         }

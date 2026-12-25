@@ -11,7 +11,7 @@ pub fn template_tables() -> store.Tables {
 @derive(sql.Row)
 priv struct TemplateRow { code: str, server: model.Id<model.Server>, layout: str, made_ms: i64, synced_ms: i64 }
 
-priv const LOOKS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 30, per_ms: srv.live.MINUTE_MS }
+priv const LOOKS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 30, per_ms: model.MINUTE_MS }
 
 priv fn template_of(server: model.Id<model.Server>) -> Option<model.Template> needs { sql.Db } fails { sql.Error } {
     let .Some(r) = sql"SELECT code, server, layout, made_ms, synced_ms FROM templates WHERE server = $server".query_opt<TemplateRow>()? else { return .None }

@@ -112,7 +112,7 @@ priv fn returned(mut w: srv.live.World, r: srv.live.Request) -> srv.live.Respons
         if claims(p, flow, told, now / 1000) is .Some(c) { said = c }
     } else if r.asked("error") == .Some("access_denied") { said.no = .Some(.Cancelled) }
     let theirs = srv.live.secret()
-    let _ = sql"UPDATE asks SET kind = 'back', theirs = ${stamp(theirs)}, data = ${std.json.encode(said)}, until_ms = ${now + RESULT_MINUTES * srv.live.MINUTE_MS} WHERE id = ${open.id}".exec()?
+    let _ = sql"UPDATE asks SET kind = 'back', theirs = ${stamp(theirs)}, data = ${std.json.encode(said)}, until_ms = ${now + RESULT_MINUTES * model.MINUTE_MS} WHERE id = ${open.id}".exec()?
     .Go { to: "${w.settings.public}/sign-in/back#$theirs" }
 }
 

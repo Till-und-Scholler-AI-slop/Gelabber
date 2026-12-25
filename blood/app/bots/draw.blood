@@ -5,7 +5,7 @@ pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>
     b.el(.Col, "mod-page") { mut b =>
         head(s, c, kind, mut b)
         if s.failed is .Some(no) {
-            kit.notice(mut b, kit.Notice { mood: .Danger, text: c.why(no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, .Visit) }
+            kit.notice(mut b, kit.Notice { mood: .Danger, text: c.why(no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, .Visit) }
             return
         }
         if kind is .Bot { bots(s, c, mut b) } else { hooks(s, c, mut b) }

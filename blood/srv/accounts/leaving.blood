@@ -33,7 +33,7 @@ priv fn tick_leaving(mut w: srv.live.World, now: i64) needs { sql.Db, std.sys.Cl
         ended = true
     }
     let days = w.number(.UnusedDays)
-    if days > 0 && tick_unused(mut w, days * srv.live.DAY_MS, now)? { ended = true }
+    if days > 0 && tick_unused(mut w, days * model.DAY_MS, now)? { ended = true }
     if ended { w.read_again()? }
 }
 

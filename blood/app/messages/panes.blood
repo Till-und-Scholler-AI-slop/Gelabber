@@ -153,7 +153,7 @@ pub fn draw_pins(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if p.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.LoadPins)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.LoadPins)
         }
     } else if p.rows is .Some(rows) {
         if rows.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "pin", c.t(lang.messages.NO_PINS), c.t(lang.messages.NO_PINS_TEXT)) } }

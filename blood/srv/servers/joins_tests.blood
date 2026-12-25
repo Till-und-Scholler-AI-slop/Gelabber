@@ -64,14 +64,14 @@ test "SRV-138 SRV-147 SRV-156 SRV-158 SRV-159 SRV-160 SRV-163 with approval on, 
         assert s.heard(eva)?.any({ e => e is .Join(.Mine(a)) && a.state == .Declined && a.again_ms == srv.live.now_ms() + model.ASK_AGAIN_MS })
         assert (try ask(mut s, till, .Join(.Accept { id }))) == .Err(.Missing)
         assert (try ask(mut s, eva, asks(server, code, "please"))) == .Err(.Denied(.AskedLately { until_ms: srv.live.now_ms() + model.ASK_AGAIN_MS }))
-        wait(model.ASK_AGAIN_MS - HOUR)
+        wait(model.ASK_AGAIN_MS - model.HOUR_MS)
         let later = link(mut s, rafi, model.Invite.Terms { uses: .Some(1) })?
-        wait(HOUR)
+        wait(model.HOUR_MS)
         let second = asked(mut s, eva, later, "please")?
         // While joins are paused the request waits.
-        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + HOUR } })? }?
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + model.HOUR_MS } })? }?
         assert (try ask(mut s, till, .Join(.Accept { id: second }))) == .Err(.Denied(.JoinsPaused))
-        wait(HOUR)
+        wait(model.HOUR_MS)
         let _ = s.heard(eva)?
         assert ask(mut s, till, .Join(.Accept { id: second }))? == .Yes(.Done)
         assert srv.live.is_member(s.world, eva.user, server)
@@ -146,7 +146,7 @@ test "SRV-156 SRV-157 a person has at most ten open requests, and takes back the
             s.world.act<()>(.None) { mut w => w.put_member(id, fred.user, srv.live.now_ms())? }?
             let code = link(mut s, fred, model.Invite.Terms {})?
             last = asked(mut s, eva, code, "")?
-            wait(HOUR)
+            wait(model.HOUR_MS)
         }
         s.server = home
         set_all(mut s, [.Asks(true)])?
@@ -231,11 +231,11 @@ test "SRV-008 SRV-017 SRV-143 SRV-144 SRV-145 SRV-146 SRV-149 SRV-150 SRV-151 SR
         assert s.world.servers.get_cloned(small) is .Some(out) && out.server.listing is .None && out.server.was_listed == listed_as
         let _ = ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(listed_as)] }))?
         // A server for adults, one that the operator closed or took out is not there.
-        s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
+        s.world.act<()>(.None) { mut _ => delist(small, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + model.HOUR_MS }))? }?
         assert (try ask(mut s, eva, .Find(.Look { server: small }))) == .Err(.Missing)
         assert ask(mut s, till, .Find(.Standing { server: small }))? is .Yes(.Found(.Standing(.Some(d)))) && d.reason == "Spam"
         assert (try ask(mut s, till, .Server(.Change { server: small, changes: [.Listing(.Some(model.Listing { tongue: "de", theme: .Music, open: true }))] }))).is_err()
-        wait(HOUR)
+        wait(model.HOUR_MS)
         assert ask(mut s, eva, .Find(.Look { server: small }))? is .Yes(.Found(.Server(_)))
         set_all(mut s, [.Adult(true)])?
         assert (try ask(mut s, eva, .Find(.Look { server: home }))) == .Err(.Missing)
@@ -262,7 +262,7 @@ test "SRV-014 a newcomer is announced once a day, at most ten in a minute, and c
         let _ = ask(mut s, eva, .Server(.Leave { server }))?
         let _ = ask(mut s, eva, take_it(code))?
         assert !s.heard(till)?.any({ e => e is .Message(.New { .. }) })
-        wait(HOUR)
+        wait(model.HOUR_MS)
         for i in 0..12 {
             let fred = newcomer(mut s, "fred$i")?
             let _ = ask(mut s, fred, take_it(code))?
@@ -271,7 +271,7 @@ test "SRV-014 a newcomer is announced once a day, at most ten in a minute, and c
         assert lines == 11
         // Without a channel for it nobody is announced.
         set_all(mut s, [.Greet(.None)])?
-        wait(HOUR)
+        wait(model.HOUR_MS)
         let last = newcomer(mut s, "last")?
         let _ = ask(mut s, last, take_it(code))?
         assert !s.heard(till)?.any({ e => e is .Message(.New { .. }) })
@@ -290,7 +290,7 @@ test "SRV-162 whoever answers a request sees the card of the person and may writ
         assert reaches(s.world, till, eva) && !reaches(s.world, rafi, eva) && !reaches(s.world, eva, till)
         s.world = srv.live.World.open(srv.live.Settings {})?
         assert reaches(s.world, till, eva)
-        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + HOUR, talks_paused: true } })? }?
+        s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: srv.live.now_ms() + model.HOUR_MS, talks_paused: true } })? }?
         assert !reaches(s.world, till, eva)
         s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual() })? }?
         let _ = ask(mut s, till, .Join(.Decline { ids: [id] }))?

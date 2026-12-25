@@ -166,7 +166,7 @@ test "half ACC-071 ACC-072 a mailed link sets a new password, confirms the addre
         assert log_in(mut s, "anna@example.org", "right horse").status == 401 && log_in(mut s, "anna@example.org", "new horse 1").status == 200
         let _ = ask_door(mut s, "", .Forgot { email: "anna@example.org" })
         let late = mails(mut s)?[0].2.clone()
-        srv.live.later(srv.live.HOUR_MS)
+        srv.live.later(model.HOUR_MS)
         assert ask_door(mut s, "", .Reset { link: late, password: "new horse 2" }).no() == .Some(.Account(.Old))
         // The mailbox is one factor. It neither replaces the second nor opens a disabled account.
         let .Some(me) = who(s.world, in.cookie)? else { assert false }
@@ -240,7 +240,7 @@ test "half ACC-076 ACC-078 a new address holds once its link was opened, also si
         assert ask_door(mut s, "", .Reset { link: reset_link, password: "new horse 1" }).no() == .Some(.Account(.Old))
         let _ = command(mut s, me, .ChangeEmail { proof: proof("right horse"), email: "spaet@example.net" })
         let late = mails(mut s)?[0].2.clone()
-        srv.live.later(srv.live.DAY_MS)
+        srv.live.later(model.DAY_MS)
         assert ask_door(mut s, "", .Move { link: late }).no() == .Some(.Account(.Old))
     }
 }
@@ -274,7 +274,7 @@ test "ACC-080 ACC-081 a sign-in ends after two weeks without use, use keeps it, 
         let s = srv.live.Stage.open([tables()])?
         let token = anna(mut s)
         for _ in 0..3 {
-            srv.live.later(13 * srv.live.DAY_MS)
+            srv.live.later(13 * model.DAY_MS)
             assert who(s.world, token)? is .Some(_)
         }
         s.world.set(.SignInEndsHours, "960")?
@@ -282,14 +282,14 @@ test "ACC-080 ACC-081 a sign-in ends after two weeks without use, use keeps it, 
         s.world.set(.SignInEndsHours, "912")?
         assert who(s.world, token)? is .None
         s.world.set(.SignInEndsHours, "0")?
-        srv.live.later(13 * srv.live.DAY_MS)
+        srv.live.later(13 * model.DAY_MS)
         assert who(s.world, token)? is .Some(_)
         s.world.set(.SignInHours, "1")?
-        srv.live.later(2 * srv.live.HOUR_MS)
+        srv.live.later(2 * model.HOUR_MS)
         assert who(s.world, token)? is .None && why_out(s.world, token)? == .Account(.Ended(.Unused))
         tick(mut s.world)?
         assert why_out(s.world, token)? == .Account(.Ended(.Unused))
-        srv.live.later(31 * srv.live.DAY_MS)
+        srv.live.later(31 * model.DAY_MS)
         tick(mut s.world)?
         assert sql"SELECT count(*) FROM sign_ins".scalar<i64>()? == 0 && why_out(s.world, token)? == .SignedOut
     }
@@ -302,7 +302,7 @@ test "ACC-080 an open connection is use, but not beyond a fixed end" {
         let .Some(me) = who(s.world, token)? else { assert false }
         let _ = s.world.enter(500, me)
         for _ in 0..30 {
-            srv.live.later(srv.live.DAY_MS)
+            srv.live.later(model.DAY_MS)
             tick(mut s.world)?
         }
         assert who(s.world, token)? is .Some(_)
@@ -319,7 +319,7 @@ test "half ACC-089 ACC-090 ACC-091 ACC-092 the devices of a person, and the ends
         srv.live.later(1_000)
         let token = anna(mut s)
         let .Some(me) = who(s.world, token)? else { assert false }
-        srv.live.later(2 * srv.live.DAY_MS)
+        srv.live.later(2 * model.DAY_MS)
         let body = anna_with("right horse")
         let phone = send_from(mut s, HOME, SAFARI, "/api/sign-in", "", body).cookie
         let desk = send_from(mut s, HOME, "Gelabber-Desktop/0.34.1 (linux)", "/api/sign-in", "", body).cookie
@@ -359,7 +359,7 @@ test "ACC-041 a kind of device that is new to the account sends its owner a mail
         let _ = send_from(mut s, HOME, desk, "/api/sign-in", "", body)
         assert mails(mut s)?.is_empty()
         for _ in 0..3 {
-            srv.live.later(60 * srv.live.DAY_MS)
+            srv.live.later(60 * model.DAY_MS)
             let _ = send_from(mut s, HOME, FIREFOX, "/api/sign-in", "", body)
             assert mails(mut s)?.is_empty()
         }
@@ -439,7 +439,7 @@ test "half ACC-112 ACC-114 ACC-115 ACC-117 a deleted account waits, is out of si
         assert sent.len() == 1 && sent[0].1 == "Your Gelabber account will be deleted on 15 January 1970"
         s.world.settings.mail = .None
         let .Leaving { step, gone_ms } = log_in(mut s, "anna@example.org", "right horse").reply()? else { assert false }
-        assert gone_ms == .Some(14 * srv.live.DAY_MS)
+        assert gone_ms == .Some(14 * model.DAY_MS)
         let back = ask_door(mut s, "", .Restore { step })
         assert back.reply()? == .In { id: me.user } && s.heard(till)? == [model.Event.Account(.Changed(model.User { id: me.user, name: "Anna", username: "anna" }))]
         let .Some(again) = who(s.world, back.cookie)? else { assert false }

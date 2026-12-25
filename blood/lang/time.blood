@@ -2,8 +2,6 @@
 /// minutes the person's clock is ahead of it.
 namespace lang
 
-const DAY_MS: i64 = 86_400_000
-
 @derive(Copy, Eq, Show)
 pub struct Moment { year: i64, month: i64, day: i64, hour: i64, minute: i64, weekday: i64, day_number: i64, half: bool = false }
 
@@ -33,10 +31,10 @@ pub fn Zone.at(z: Zone, ms: i64) -> Moment { Moment { half: z.half, ..Moment.at(
 /// When the clock of the person shows `minute` of the day `day`, both counted from 0. An hour that is left out in spring
 /// counts as the one after it, and of the two in autumn it is the first.
 pub fn Zone.time_of(z: Zone, day: i64, minute: i64) -> i64 {
-    let shown = day * DAY_MS + minute * 60_000
-    let late = shown - z.ahead(shown - DAY_MS) * 60_000
-    let early = shown - z.ahead(shown + DAY_MS) * 60_000
-    if z.ahead(late) == z.ahead(shown - DAY_MS) { late } else if z.ahead(early) == z.ahead(shown + DAY_MS) { early } else { late }
+    let shown = day * model.DAY_MS + minute * 60_000
+    let late = shown - z.ahead(shown - model.DAY_MS) * 60_000
+    let early = shown - z.ahead(shown + model.DAY_MS) * 60_000
+    if z.ahead(late) == z.ahead(shown - model.DAY_MS) { late } else if z.ahead(early) == z.ahead(shown + model.DAY_MS) { early } else { late }
 }
 
 /// A day like `31.12.2026` or `2026-12-31` and a time like `18:30`, on the person's clock. None: one of
@@ -50,8 +48,8 @@ pub fn Zone.read(z: Zone, day: str, clock: str) -> Option<i64> {
 /// The calendar of `ms`, after Howard Hinnant's `civil_from_days`.
 pub fn Moment.at(ms: i64, zone_min: i64) -> Moment {
     let t = ms + zone_min * 60_000
-    let days = floor_div(t, DAY_MS)
-    let rest = (t - days * DAY_MS) / 60_000
+    let days = floor_div(t, model.DAY_MS)
+    let rest = (t - days * model.DAY_MS) / 60_000
     let z = days + 719_468
     let era = floor_div(z, 146_097)
     let doe = z - era * 146_097
@@ -197,17 +195,10 @@ pub fn distance(l: model.Language, ms: i64) -> str {
     }
 }
 
-/// How long a call took: "12 min", "1 h 5 min".
-pub fn lasted(l: model.Language, ms: i64) -> str {
-    let min = ms / 60_000
-    if min < 1 { return match l { .German => "unter einer Minute", .English => "under a minute" } }
-    if min < 60 { "$min min" } else if min % 60 == 0 { "${min / 60} h" } else { "${min / 60} h ${min % 60} min" }
-}
-
 /// A stretch of time in its largest whole unit: "5 Minuten", "1 Tag".
 pub fn span(l: model.Language, ms: i64) -> str {
     let units: [(i64, str, str, str, str); 5] = [
-        (7 * DAY_MS, "Woche", "Wochen", "week", "weeks"), (DAY_MS, "Tag", "Tage", "day", "days"), (3_600_000, "Stunde", "Stunden", "hour", "hours")
+        (7 * model.DAY_MS, "Woche", "Wochen", "week", "weeks"), (model.DAY_MS, "Tag", "Tage", "day", "days"), (3_600_000, "Stunde", "Stunden", "hour", "hours")
         (60_000, "Minute", "Minuten", "minute", "minutes"), (1000, "Sekunde", "Sekunden", "second", "seconds")
     ]
     for u in units {
@@ -239,7 +230,7 @@ pub fn read_day(day: str) -> Option<i64> {
     let yoe = year - era * 400
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-    let back = Moment.at(days * DAY_MS, 0)
+    let back = Moment.at(days * model.DAY_MS, 0)
     if back.day == d && back.month == m { .Some(days) } else { .None }
 }
 

@@ -82,14 +82,14 @@ test "ACC-122 operators and shut accounts are never deleted as unused, and at mo
             s.world.act<()>(.None) { mut w => w.put_person(model.User { id, name: "x", username: "x$i" })? }?
             has_account(srv.live.Actor { user: id, sign_in: s.till.sign_in }, "x$i")?
         }
-        std.sys.Clock.Test.advance(std.time.millis(400 * srv.live.DAY_MS))
+        std.sys.Clock.Test.advance(std.time.millis(400 * model.DAY_MS))
         // Without mail nobody can be warned, and the notice is as long all the same.
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         assert accounts_left()? == 72
-        std.sys.Clock.Test.advance(std.time.millis(30 * srv.live.DAY_MS))
+        std.sys.Clock.Test.advance(std.time.millis(30 * model.DAY_MS))
         for _ in 0..3 { s.world.act<()>(.None) { mut w => tick(mut w)? }? }
         assert accounts_left()? == 22
-        std.sys.Clock.Test.advance(std.time.millis(srv.live.HOUR_MS))
+        std.sys.Clock.Test.advance(std.time.millis(model.HOUR_MS))
         s.world.act<()>(.None) { mut w => tick(mut w)? }?
         assert accounts_left()? == 2
     }

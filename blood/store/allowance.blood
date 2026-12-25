@@ -2,16 +2,14 @@
 /// cannot pass the limit together.
 namespace store
 
-priv const DAY_MS: i64 = 86_400_000
-
 /// An upload that did not arrive within this time never will, and what it took is given back.
 pub const PLAN_MS: i64 = 3_600_000
 
 /// When the day in UTC ends.
-pub fn day_end(now_ms: i64) -> i64 { (now_ms / DAY_MS + 1) * DAY_MS }
+pub fn day_end(now_ms: i64) -> i64 { (now_ms / model.DAY_MS + 1) * model.DAY_MS }
 
 pub fn used_today(user: model.Id<model.User>, now_ms: i64) -> i64 needs { sql.Db } fails { sql.Error } {
-    let day = now_ms / DAY_MS
+    let day = now_ms / model.DAY_MS
     let done = sql"SELECT bytes FROM upload_days WHERE user = $user AND day = $day".scalar_opt<i64>()? ?? 0
     let coming = sql"SELECT coalesce(sum(bytes), 0) FROM upload_plans WHERE user = $user AND at_ms > ${now_ms - PLAN_MS}".scalar<i64>()?
     done + coming
@@ -24,7 +22,7 @@ pub fn plan_upload(id: model.Id<model.File>, user: model.Id<model.User>, bytes: 
 /// The upload has arrived. Deleting it later gives nothing back.
 pub fn count_upload(id: model.Id<model.File>, user: model.Id<model.User>, bytes: i64, now_ms: i64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM upload_plans WHERE id = $id".exec()?
-    let day = now_ms / DAY_MS
+    let day = now_ms / model.DAY_MS
     for old in sql"SELECT day FROM upload_days WHERE user = $user AND day < $day".query_as<Day>()? {
         let _ = sql"DELETE FROM upload_days WHERE user = $user AND day = ${old.day}".exec()?
     }

@@ -117,7 +117,6 @@ const TARGET: str = "target"
 const PROVIDER: str = "provider"
 /// The other tabs see from it who is signed in here.
 pub const ACCOUNT: str = "account"
-const DAY_MS: i64 = 86_400_000
 const COOL_MS: i64 = 60_000
 const WAIT_MS: i64 = 2500
 /// So many codes in a row, and then somebody has to ask for the next one.
@@ -179,7 +178,7 @@ pub fn target(c: app.base.Core) -> Option<app.base.Place> {
     let parts = (c.kept(TARGET) ?? "").split(" ")
     if parts.len() != 2 { return .None }
     let at = std.num.parse_i64(parts[0]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
-    if c.now_ms - at > DAY_MS { return .None }
+    if c.now_ms - at > model.DAY_MS { return .None }
     let to = app.base.Address.of(parts[1]).place
     if to is .Door(_) | .Lost { .. } { .None } else { .Some(to) }
 }

@@ -257,7 +257,7 @@ fn draw_offers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             .Role(id) => {
                 kit.icon(mut b, "shield", 16)
                 b.words(.Para, "suggestion-name", mark.Names.role(c, id))
-                b.words(.Para, "suggestion-more", lang.messages.holders(c.language, c.holders(id)))
+                b.words(.Para, "suggestion-more", lang.moderation.people(c.language, c.holders(id)))
             }
             .Crowd { here } => {
                 kit.icon(mut b, "people", 16)

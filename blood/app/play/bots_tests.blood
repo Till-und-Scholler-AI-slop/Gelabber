@@ -54,9 +54,9 @@ test "SRV-214 the page names who made a bot, when, and when its token was last u
     let (sofa, mira) = (s.sofa, s.mira)
     let _ = s.fake.add_bot(sofa, mira, "Wetterfrosch")
     let (_, b) = s.fake.bots[0].clone()
-    s.fake.bots[0] = (sofa, model.Bot { made_ms: NOW - 9 * DAY, used_ms: .Some(NOW - 3 * MINUTE), ..b })
+    s.fake.bots[0] = (sofa, model.Bot { made_ms: NOW - 9 * model.DAY_MS, used_ms: .Some(NOW - 3 * model.MINUTE_MS), ..b })
     let p = at_bots(move s, 1280)
-    assert p.says("Erstellt von Mira Lang am ${lang.Moment.at(NOW - 9 * DAY, p.app.s.core.zone_min).date(.German)}")
+    assert p.says("Erstellt von Mira Lang am ${lang.Moment.at(NOW - 9 * model.DAY_MS, p.app.s.core.zone_min).date(.German)}")
     assert p.says("Token zuletzt benutzt: ") && !p.says("Token noch nicht benutzt")
     assert p.link("Anleitung für Programme").ends_with("BOTS.md")
 }

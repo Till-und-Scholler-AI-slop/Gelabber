@@ -147,7 +147,7 @@ pub fn draw_pane(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 fn nothing(p: Shared, c: app.base.Core, mut b: view.Build<Msg>) {
     if p.wrong is .Some(r) {
         kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-        kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.More)
+        kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.More)
     } else if !p.known { kit.skeleton(mut b, 4, false) } else {
         let (icon, title, text) = match p.tab {
             .Pictures => ("picture", lang.files.NO_PICTURES, lang.files.NO_PICTURES_TEXT)

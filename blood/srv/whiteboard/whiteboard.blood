@@ -5,7 +5,7 @@ namespace srv.whiteboard
 priv const PER_PAGE: i64 = 250
 /// What one page holds at most, so that a board full of long strokes does not hold up the line.
 priv const PAGE_BYTES: i64 = 262_144
-priv const CHANGES: srv.live.Rate = srv.live.Rate { most: 600, per_ms: srv.live.MINUTE_MS }
+priv const CHANGES: srv.live.Rate = srv.live.Rate { most: 600, per_ms: model.MINUTE_MS }
 priv const POINTS: srv.live.Rate = srv.live.Rate { most: 10, per_ms: 1_000 }
 
 pub fn tables() -> store.Tables {

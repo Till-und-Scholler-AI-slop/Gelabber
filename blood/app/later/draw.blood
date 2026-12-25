@@ -73,7 +73,7 @@ fn saved(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.failed is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Reload)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Reload)
         }
         return
     }

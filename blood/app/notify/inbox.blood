@@ -238,7 +238,7 @@ fn mentions_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "state") { mut b =>
             if s.wrong is .Some(r) {
                 kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Inbox(.Older))
+                kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Inbox(.Older))
             } else if s.loading { b.words(.Status, "state-text", c.t(lang.LOADING)) } else { kit.message(mut b, "inbox", c.t(lang.notify.NO_MENTIONS), "") }
         }
         return

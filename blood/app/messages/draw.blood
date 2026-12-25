@@ -11,7 +11,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         if s.failed is .Some(r) {
             b.el(.Col, "state") { mut b =>
                 kit.message(mut b, "warning", c.t(lang.messages.NOT_LOADED), c.why(r))
-                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
+                kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Retry)
             }
         } else if c.histories.get_view(id) is .Some(h) && (h.fresh || h.copy || !h.rows.is_empty()) {
             feed(s, c, room, h, mut b)
@@ -67,7 +67,7 @@ fn top(s: State, c: app.base.Core, room: model.Room, h: app.base.History, mut b:
     b.el(.Col, "feed-top") { mut b =>
         if s.stuck is .Some(x) {
             b.words(.Alert, "field-error", "${c.t(lang.messages.NOT_LOADED)}. ${c.why(x.1)}")
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.More(x.0))
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true, icon: "retry" }, Msg.More(x.0))
         } else if h.older { b.words(.Status, "state-text", c.t(lang.LOADING)) } else {
             if c.post(room.id) is .Some(p) { return title(c, p, mut b) }
             kit.icon(mut b, app.base.room_icon(room), 24)

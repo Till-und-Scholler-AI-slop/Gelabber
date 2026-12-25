@@ -20,7 +20,7 @@ pub fn draw(s: State, c: app.base.Core, forum: model.Room, mut b: view.Build<Msg
     if p.failed is .Some(r) && posts.is_empty() {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.forums.NOT_LOADED), c.why(r))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Again)
         }
     } else if posts.is_empty() && !p.known { b.el(.Col, "forum-bones") { mut b => kit.skeleton(mut b, 5, false) } } else if posts.is_empty() { none(c, forum, p, mut b) } else { feed(s, c, forum, p, posts, mut b) }
     b.leave()
@@ -105,7 +105,7 @@ fn feed(s: State, c: app.base.Core, forum: model.Room, p: Page, posts: Vec<model
             b.el(.Col, "forum-end") { mut b =>
                 if p.failed is .Some(r) {
                     b.words(.Alert, "field-error", "${c.t(lang.forums.NOT_LOADED)}. ${c.why(r)}")
-                    kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true, icon: "retry" }, Msg.Again)
+                    kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true, icon: "retry" }, Msg.Again)
                 } else { b.words(.Status, "state-text", c.t(lang.LOADING)) }
             }
         } else if forum.gallery {

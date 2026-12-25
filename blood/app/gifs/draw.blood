@@ -46,7 +46,7 @@ fn body(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.gifs.is_empty() {
         if s.wrong is .Some(r) {
             kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Retry)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Retry)
         } else if s.loading { kit.skeleton(mut b, 4, false) } else { kit.message(mut b, "search", c.t(lang.gifs.NONE), c.t(lang.gifs.NONE_TEXT)) }
         return
     }

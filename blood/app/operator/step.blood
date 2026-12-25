@@ -139,15 +139,14 @@ fn heirs_came(mut s: State, server: model.Id<model.Server>, find: str, people: V
 fn Step.bar(x: Step, c: app.base.Core) -> Option<model.Bar> {
     let until: Option<i64> = match x.ending {
         .Never => .None
-        .Day => .Some(c.now_ms + DAY_MS)
-        .Week => .Some(c.now_ms + 7 * DAY_MS)
-        .Month => .Some(c.now_ms + 30 * DAY_MS)
+        .Day => .Some(c.now_ms + model.DAY_MS)
+        .Week => .Some(c.now_ms + 7 * model.DAY_MS)
+        .Month => .Some(c.now_ms + 30 * model.DAY_MS)
         // The day itself still counts.
         .Date => match moment(x.day, "23:59", c.zone()) { .Some(ms) => .Some(ms + 60_000), .None => return .None }
     }
     .Some(model.Bar { why: x.text.trim(), until_ms: until })
 }
-const DAY_MS: i64 = 86_400_000
 
 /// The command that does it, or what is wrong before anybody asks the server.
 fn Step.command(x: Step, act: Act, s: State, c: app.base.Core) -> model.Operator.Command fails { model.Refusal } {

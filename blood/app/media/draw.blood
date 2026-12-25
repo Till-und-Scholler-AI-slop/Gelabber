@@ -163,7 +163,7 @@ pub fn draw_recorder(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.leave()
     if held { draw_button(s, c, mut b) } else {
         let failed = r.phase is .Failed(_)
-        kit.button(mut b, kit.Button { label: c.t(if failed { lang.TRY_AGAIN } else { lang.messages.SEND }), tone: .Main, icon: if failed { "retry" } else { "send" }, words: false, key: 78, flags: if r.phase is .Closing | .Sending { view.BUSY } else if r.phase is .Opening { view.DISABLED } else { 0 } }, Msg.Send)
+        kit.button(mut b, kit.Button { label: c.t(if failed { lang.RETRY } else { lang.messages.SEND }), tone: .Main, icon: if failed { "retry" } else { "send" }, words: false, key: 78, flags: if r.phase is .Closing | .Sending { view.BUSY } else if r.phase is .Opening { view.DISABLED } else { 0 } }, Msg.Send)
     }
 }
 

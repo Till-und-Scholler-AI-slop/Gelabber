@@ -95,7 +95,7 @@ pub fn World.mails_due(mut w: World, most: i64) -> Vec<Posted> needs { sql.Db, s
     for p in sql"SELECT id, user, address, language, title_de, title_en, body_de, body_en, reply_to, link, tries FROM mails WHERE next_ms <= $now ORDER BY next_ms LIMIT ${most + w.mailing.len().to_i64()}".query_as<Posted>()? {
         if !w.mailing.contains(p.id) { out.push(p.clone()) }
     }
-    if out.is_empty() { w.mail_at = now + MINUTE_MS }
+    if out.is_empty() { w.mail_at = now + model.MINUTE_MS }
     out
 }
 

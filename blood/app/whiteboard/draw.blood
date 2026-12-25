@@ -34,7 +34,7 @@ pub fn draw(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.phase is .Failed && s.all.is_empty() {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", c.t(lang.whiteboard.FAILED), c.t(lang.whiteboard.FAILED_TEXT))
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, .Retry)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, .Retry)
         }
         return
     }

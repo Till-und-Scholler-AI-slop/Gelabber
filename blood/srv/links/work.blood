@@ -35,7 +35,7 @@ pub fn arrived(mut w: srv.live.World, page: str, done: jobs.Done) needs { sql.Db
     let body = if u.found is .Some(f) { card_of(mut w, f, payer)? } else { "" }
     count(mut w, if !u.dead.is_empty() { "dead" } else if body.is_empty() { "nothing" } else { "card" })
     let id = w.new_id<model.Card>().n
-    let _ = sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($id, $page, $body, $now, $now, ${now + srv.live.DAY_MS})".exec()?
+    let _ = sql"INSERT INTO link_cards(id, url, body, asked_ms, seen_ms, check_ms) VALUES($id, $page, $body, $now, $now, ${now + model.DAY_MS})".exec()?
     for one in waiting { let _ = sql"DELETE FROM card_work WHERE id = ${one.id}".exec()? }
     // A site that is down for a moment does not take away what it said before.
     let .Some(card) = last_good(page)? else { return }
@@ -83,11 +83,11 @@ pub fn tick(mut w: srv.live.World) needs { sql.Db, std.sys.Clock } fails { sql.E
     w.wake("cards")
     for c in sql"SELECT id, body, seen_ms FROM link_cards WHERE check_ms <= $now ORDER BY check_ms LIMIT 50".query_as<Old>()? {
         if sql"SELECT id FROM card_users WHERE card = ${c.id} LIMIT 1".scalar_opt<i64>()? is .Some(_) {
-            let _ = sql"UPDATE link_cards SET seen_ms = $now, check_ms = ${now + srv.live.DAY_MS} WHERE id = ${c.id}".exec()?
+            let _ = sql"UPDATE link_cards SET seen_ms = $now, check_ms = ${now + model.DAY_MS} WHERE id = ${c.id}".exec()?
             continue
         }
         if now - c.seen_ms < UNUSED_MS {
-            let _ = sql"UPDATE link_cards SET check_ms = ${now + srv.live.DAY_MS} WHERE id = ${c.id}".exec()?
+            let _ = sql"UPDATE link_cards SET check_ms = ${now + model.DAY_MS} WHERE id = ${c.id}".exec()?
             continue
         }
         let read: Option<model.Card> = try std.json.decode<model.Card>(c.body)

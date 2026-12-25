@@ -58,7 +58,7 @@ test "MSG-202 APP-031 a card shows a message from elsewhere for 6 s, counts thos
 test "MSG-026 an edit that names the person for the first time tells them like a new message, however old it is" {
     let s = sample()
     let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
-    s.fake.now_ms = NOW - 10 * MINUTE
+    s.fake.now_ms = NOW - 10 * model.MINUTE_MS
     let id = s.fake.write(mira, plans, "Um acht?")
     s.fake.now_ms = NOW
     let p = Play.start(move s.fake, begin_wide())
@@ -82,7 +82,7 @@ test "MSG-026 an edit that names the person for the first time tells them like a
 test "MSG-026 the card of an edit also stands where everything was read, until its time is up or the conversation opens" {
     let s = sample()
     let (mira, rafi, plans) = (s.mira, s.rafi, s.plans)
-    s.fake.now_ms = NOW - 10 * MINUTE
+    s.fake.now_ms = NOW - 10 * model.MINUTE_MS
     let first = s.fake.write(mira, plans, "Um acht?")
     let second = s.fake.write(mira, plans, "Bei mir?")
     s.fake.now_ms = NOW
@@ -155,7 +155,7 @@ test "MSG-202 what is muted, switched off or older than 30 s brings no card" {
     let s = sample()
     let (mira, plans, photos) = (s.mira, s.plans, s.photos)
     let p = Play.start(move s.fake, begin_wide())
-    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + HOUR_MS) })
+    p.fake.set_choice(model.Notify.Choice { place: .Room(plans), muted_ms: .Some(NOW + model.HOUR_MS) })
     says(mut p, plans, mira, "Leise", .None)
     assert !p.says("Leise")
     says(mut p, photos, mira, "Laut", .None)
@@ -352,13 +352,13 @@ test "VOX-221 somebody who goes live is told once in half an hour, and not again
     assert !p.has(card)
     p.fake.sit(mira, lounge, model.Call.State {})
     p.settle()
-    p.wait(11 * MINUTE_MS)
+    p.wait(11 * model.MINUTE_MS)
     p.fake.sit(mira, lounge, model.Call.State { live: true })
     p.settle()
     assert !p.has(card)
     p.fake.sit(mira, lounge, model.Call.State {})
     p.settle()
-    p.wait(20 * MINUTE_MS)
+    p.wait(20 * model.MINUTE_MS)
     p.fake.sit(mira, lounge, model.Call.State { live: true })
     p.settle()
     assert p.has(card)

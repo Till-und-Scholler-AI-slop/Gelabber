@@ -1,8 +1,8 @@
 /// The public list of servers.
 namespace srv.servers
 
-priv const JOINS_AN_HOUR: srv.live.Rate = srv.live.Rate { most: 10, per_ms: srv.live.HOUR_MS }
-priv const FINDS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 60, per_ms: srv.live.MINUTE_MS }
+priv const JOINS_AN_HOUR: srv.live.Rate = srv.live.Rate { most: 10, per_ms: model.HOUR_MS }
+priv const FINDS_A_MINUTE: srv.live.Rate = srv.live.Rate { most: 60, per_ms: model.MINUTE_MS }
 
 @derive(sql.Row)
 priv struct DelistedRow { server: model.Id<model.Server>, reason: str, until_ms: i64 }

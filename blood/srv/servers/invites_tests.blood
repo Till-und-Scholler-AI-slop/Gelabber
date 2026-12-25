@@ -9,7 +9,7 @@ test "SRV-125 a member makes a link, gets the same one again for the same terms,
         let usual = model.Invite.Terms {}
         assert usual == model.Invite.Terms { hours: .Some(168), uses: .None }
         let .Yes(.Invite(.Made { invite, fresh: true })) = ask(mut s, rafi, .Invite(.Make { key: "a", server, terms: usual.clone() }))? else { assert false }
-        assert invite.maker.id == rafi.user && invite.server == server && invite.ends_ms == .Some(invite.made_ms + 168 * HOUR) && invite.uses == 0
+        assert invite.maker.id == rafi.user && invite.server == server && invite.ends_ms == .Some(invite.made_ms + 168 * model.HOUR_MS) && invite.uses == 0
         assert model.Invite.clean_code(invite.code) == .Some(invite.code.clone())
         assert ask(mut s, rafi, .Invite(.Make { key: "b", server, terms: usual.clone() }))? is .Yes(.Invite(.Made { invite: same, fresh: false })) && same == invite
         // Lost answers ask again with the same key and make no second link.
@@ -29,7 +29,7 @@ test "a link that is asked for again after it ended is a new one, though the fir
         let (till, server) = (s.till.clone(), s.server)
         let want = model.Command.Invite(.Make { key: "a", server, terms: model.Invite.Terms { hours: .Some(1) } })
         let .Yes(.Invite(.Made { invite: first, .. })) = ask(mut s, till, want)? else { assert false }
-        wait(2 * HOUR)
+        wait(2 * model.HOUR_MS)
         let .Yes(.Invite(.Made { invite: second, fresh: true })) = ask(mut s, till, want)? else { assert false }
         assert second.code != first.code
         assert ask(mut s, till, want)? is .Yes(.Invite(.Made { invite: third, .. })) && third == second
@@ -45,11 +45,11 @@ test "SRV-126 a link ends with its time and its uses, and takes only sensible li
         let server = s.server
         let short = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
         let once = link(mut s, till, model.Invite.Terms { hours: .None, uses: .Some(1) })?
-        wait(HOUR - 1000)
+        wait(model.HOUR_MS - 1000)
         assert ask(mut s, eva, look_at(short))? is .Yes(.Invite(.Card(_)))
         wait(1000)
         assert (try ask(mut s, eva, look_at(short))) == .Err(.Missing)
-        wait(100_000 * HOUR)
+        wait(100_000 * model.HOUR_MS)
         assert ask(mut s, eva, take_it(once))? == .Yes(.Invite(.In(server)))
         let _ = ask(mut s, rafi, .Server(.Leave { server }))?
         assert (try ask(mut s, rafi, take_it(once))) == .Err(.Missing)
@@ -67,7 +67,7 @@ test "SRV-130 a manager sees all links that work, the newest first, and revokes 
         let eva = s.eva.clone()
         let server = s.server
         let old = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
-        wait(HOUR)
+        wait(model.HOUR_MS)
         let tills = link(mut s, till, model.Invite.Terms {})?
         wait(1)
         let rafis = link(mut s, rafi, model.Invite.Terms { uses: .Some(5) })?
@@ -109,7 +109,7 @@ test "SRV-134 a link that is unknown, over, used up or revoked gets one answer" 
         let over = link(mut s, till, model.Invite.Terms { hours: .Some(1) })?
         let revoked = link(mut s, till, model.Invite.Terms {})?
         let _ = ask(mut s, till, revoke_it(revoked))?
-        wait(HOUR)
+        wait(model.HOUR_MS)
         for code in [over.clone(), revoked, "aaaaaaaaaaaa", "", "../../../etc"] {
             assert (try ask(mut s, eva, look_at(code))) == .Err(.Missing)
             assert (try ask(mut s, eva, take_it(code))) == .Err(.Missing)
@@ -179,7 +179,7 @@ test "nobody new comes in while joins are paused or the server is closed" {
         let eva = s.eva.clone()
         let server = s.server
         let code = link(mut s, till, model.Invite.Terms { uses: .Some(1) })?
-        let until = srv.live.now_ms() + HOUR
+        let until = srv.live.now_ms() + model.HOUR_MS
         for (safety, why) in [(model.Safety { paused_until_ms: until }, model.Denial.JoinsPaused), (model.Safety { closed: true }, .ServerClosed)] {
             s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: safety.clone() })? }?
             assert (try ask(mut s, eva, take_it(code))) == .Err(.Denied(why))
@@ -188,7 +188,7 @@ test "nobody new comes in while joins are paused or the server is closed" {
             assert if safety.closed { card == .Err(.Denied(why)) } else { card is .Ok(.Yes(.Invite(.Card(_)))) }
         }
         s.world.act<()>(.None) { mut w => w.put_board(model.Board { server, base: model.Flags.usual(), safety: model.Safety { paused_until_ms: until } })? }?
-        wait(HOUR)
+        wait(model.HOUR_MS)
         assert ask(mut s, eva, take_it(code))? == .Yes(.Invite(.In(server)))
     }
 }

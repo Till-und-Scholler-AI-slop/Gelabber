@@ -20,7 +20,7 @@ const PLANS: [Said; 2] = [
 
 fn tour(b: app.base.Begin) -> Play {
     let l: model.Language = if b.language.starts_with("de") { .German } else { .English }
-    let f = app.fake.Fake.new(NOW - 2 * DAY)
+    let f = app.fake.Fake.new(NOW - 2 * model.DAY_MS)
     if !b.dark { f.look.active = "light" }
     let people: Vec<model.Id<model.User>> = [f.add_person("Noor", "noor"), f.add_person("Ada", "ada"), f.add_person("Ben", "ben"), f.add_person("Kim", "kim")]
     let friends = f.add_server(lang.Text { de: "Freunde", en: "Friends" }.to(l), people)
@@ -30,11 +30,11 @@ fn tour(b: app.base.Begin) -> Play {
     let _ = f.add_room(friends, .Voice, lang.Text { de: "Küche", en: "Kitchen" }.to(l))
     f.me = .Some(people[0])
     for x in PLANS {
-        f.now_ms = NOW - x.ago * MINUTE
+        f.now_ms = NOW - x.ago * model.MINUTE_MS
         let _ = f.write(people[x.who], plans, x.text.to(l))
     }
     for x in TALK {
-        f.now_ms = NOW - x.ago * MINUTE
+        f.now_ms = NOW - x.ago * model.MINUTE_MS
         let id = f.write(people[x.who], general, x.text.to(l))
         if x.ago == 188 { for who in [people[2], people[3]] { f.react(who, id, "👍") } }
         if x.ago == 30 {

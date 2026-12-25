@@ -32,8 +32,6 @@ priv fn link(mut s: srv.live.Stage, who: srv.live.Actor, terms: model.Invite.Ter
     invite.code.clone()
 }
 
-priv const HOUR: i64 = 3_600_000
-
 /// Lets time pass.
 priv fn wait(ms: i64) needs { std.sys.Clock.TestControl } { std.sys.Clock.TestControl.advance(std.time.nanos(ms.to_u64() * 1_000_000)) }
 

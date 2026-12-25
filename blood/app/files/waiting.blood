@@ -39,7 +39,7 @@ fn waiting(c: app.base.Core, a: Attached, mut b: view.Build<Msg>) {
             b.words(.Para, "files-size", marks)
         }
         b.el(.Row, "files-tile-row") { mut b =>
-            if a.failed.is_some() { kit.button(mut b, kit.Button { label: "${c.t(lang.TRY_AGAIN)}: ${a.name}", tone: .Bare, icon: "retry", words: false, small: true }, Msg.Again { file: file.clone() }) }
+            if a.failed.is_some() { kit.button(mut b, kit.Button { label: "${c.t(lang.RETRY)}: ${a.name}", tone: .Bare, icon: "retry", words: false, small: true }, Msg.Again { file: file.clone() }) }
             else { kit.button(mut b, kit.Button { label: lang.files.edit(c.language, a.name), tone: .Bare, icon: "edit", words: false, small: true }, Msg.Edit { file: file.clone() }) }
             if a.made is .Some(f) && f.can_cut() { kit.button(mut b, kit.Button { label: lang.files.crop(c.language, a.name), tone: .Bare, icon: "crop", words: false, small: true }, Msg.Cut(.Open { file: file.clone() })) }
             kit.button(mut b, kit.Button { label: if a.made is .None && a.failed is .None { lang.files.cancel(c.language, a.name) } else { lang.remove(c.language, a.name) }, tone: .Bare, icon: "close", words: false, small: true }, Msg.Remove { file: file.clone() })

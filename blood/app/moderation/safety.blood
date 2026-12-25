@@ -52,7 +52,7 @@ fn draw_bans(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 /// Says why a page did not load, with a way to try again.
 fn failed(s: State, c: app.base.Core, page: Page, mut b: view.Build<Msg>) -> bool {
     let .Some(no) = s.failed else { return false }
-    kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), small: true }, .Visit(page)) }
+    kit.notice(mut b, kit.Notice { mood: .Danger, text: lang.refusal(c.language, no), inside: true, alert: true }) { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), small: true }, .Visit(page)) }
     true
 }
 

@@ -221,7 +221,7 @@ test "VOX-237 a board, a stroke, a note and a minute hold only so much" {
         // Making room still works.
         let _ = ask(mut s, till, .Erase { server, ids: [model.Id<model.Drawing> { n: FILLER + 2 }] })?
         let id = draw_it(mut s, rafi, "c", stroke())?
-        srv.live.later(srv.live.MINUTE_MS)
+        srv.live.later(model.MINUTE_MS)
         for i in 0..300 {
             let _ = ask(mut s, rafi, .Erase { server, ids: [id] })?
             let _ = ask(mut s, rafi, .Back { server, ids: [id] })?

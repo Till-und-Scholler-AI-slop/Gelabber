@@ -527,7 +527,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         s.fake.door.providers = [model.Door.Provider { id: "google", name: "Google" }].to_vec()
         s.fake.door.pages = [model.Door.Page.Imprint, .Privacy, .Terms].to_vec()
     }
-    if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * DAY) } } else { model.Refusal.Account(.Old) }) }
+    if name == "blocked" || name == "old-link" { s.fake.door_no = .Some(if name == "blocked" { model.Refusal.Disabled { reason: "Werbung in mehreren Kanälen.", until_ms: .Some(NOW + 3 * model.DAY_MS) } } else { model.Refusal.Account(.Old) }) }
     // What only the desktop program shows.
     if name == "audio-system" || name == "call-live" || name == "call-live-pane" || name == "call-offer" {
         s.fake.plugged = app.base.CallDevices {
@@ -617,7 +617,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     if name == "settings-notify" {
         s.fake.push = "schluessel"
         s.fake.set_choice(model.Notify.Choice { place: .Server(s.sofa), level: .Some(.Mentions), no_everyone: true })
-        s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * MINUTE) })
+        s.fake.set_choice(model.Notify.Choice { place: .Room(s.photos), muted_ms: .Some(NOW + 180 * model.MINUTE_MS) })
     }
     if name == "join-card" {
         let id = s.fake.add_person("Jule", "jule")
@@ -1065,7 +1065,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.tell(.Call(.Ended { why: .Lost }))
     }
     if name.starts_with("blocked-server") {
-        p.fake.block(s.sofa, .Some(model.Bar { why: "Mehrere Leute haben Werbung und Betrugsversuche gemeldet.", until_ms: if name == "blocked-server" { .Some(NOW + 14 * DAY) } else { .None } }))
+        p.fake.block(s.sofa, .Some(model.Bar { why: "Mehrere Leute haben Werbung und Betrugsversuche gemeldet.", until_ms: if name == "blocked-server" { .Some(NOW + 14 * model.DAY_MS) } else { .None } }))
         p.settle()
     }
     if name == "call-line" || name == "call-numbers" || name == "call-report" {
@@ -1132,7 +1132,7 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
         p.settle()
     }
     if name == "poll" || name == "poll-who" {
-        let poll = model.Poll { question: "Wohin fahren wir am Samstag?", options: ["An den See", "In die Berge, wenn das Wetter hält und alle wollen", "Ins Kino"], counts: [0, 0, 0], ends_ms: NOW + 23 * 60 * MINUTE }
+        let poll = model.Poll { question: "Wohin fahren wir am Samstag?", options: ["An den See", "In die Berge, wenn das Wetter hält und alle wollen", "Ins Kino"], counts: [0, 0, 0], ends_ms: NOW + 23 * 60 * model.MINUTE_MS }
         let id = model.Id<model.Message> { n: p.fake.id() }
         let _ = p.fake.put(model.Message { id, room: s.general, author: s.mira, text: "", made_ms: NOW, poll: .Some(move poll) }, "")
         let _ = try p.fake.vote(s.mira, id, [0])
@@ -1255,7 +1255,7 @@ fn said_first(name: str) -> Vec<model.Door.Reply> {
     match name {
         "mailed" => [.Mailed]
         "second" => [.Second { step: "s" }]
-        "leaving" => [.Leaving { step: "s", gone_ms: .Some(NOW + 9 * DAY) }]
+        "leaving" => [.Leaving { step: "s", gone_ms: .Some(NOW + 9 * model.DAY_MS) }]
         "names" => [.Newcomer { step: "s", name: "Mira Lang", email: "mira@example.test" }]
         "device-code" => [.Shown { code: "K7MPQ4XR", wait: "w", until_ms: NOW + 120_000 }]
         _ => []

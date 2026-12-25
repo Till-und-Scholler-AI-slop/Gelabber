@@ -85,7 +85,7 @@ pub fn archive_made(mut w: srv.live.World, a: Archive, how: jobs.Packed) needs {
     let now = srv.live.now_ms()
     match how {
         .Size(bytes) => {
-            let until = now + w.number(.ExportHours) * srv.live.HOUR_MS
+            let until = now + w.number(.ExportHours) * model.HOUR_MS
             let _ = sql"UPDATE archives SET state = $READY, bytes = $bytes, until_ms = $until WHERE user = ${a.user}".exec()?
             w.mail(.Person(a.user), lang.mail.archive(w.settings.public, w.settings.instance(), until))?
             w.tell(.User(a.user), .Account(.Security))
@@ -94,7 +94,7 @@ pub fn archive_made(mut w: srv.live.World, a: Archive, how: jobs.Packed) needs {
         .Broken => {
             w.note(.Warn, "an archive was not made", [("user", "${a.user.n}"), ("tries", "${a.tries}")].to_vec())
             if a.tries >= ARCHIVE_TRIES { return give_up(mut w, a.user, FAILED)? }
-            let _ = sql"UPDATE archives SET next_ms = ${now + srv.live.MINUTE_MS} WHERE user = ${a.user}".exec()?
+            let _ = sql"UPDATE archives SET next_ms = ${now + model.MINUTE_MS} WHERE user = ${a.user}".exec()?
         }
     }
 }

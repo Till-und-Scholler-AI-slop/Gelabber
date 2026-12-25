@@ -112,7 +112,7 @@ fn form_page(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
         .Move => {
             if s.is_old() { old_link(s, c, mut b, .SignIn) } else if s.busy { waits(mut b, c.t(lang.accounts.MOVING)) } else {
                 note(s, c, mut b)
-                kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN), wide: true }, DoorMsg.Retry)
+                kit.button(mut b, kit.Button { label: c.t(lang.RETRY), wide: true }, DoorMsg.Retry)
             }
         }
         .Back => {

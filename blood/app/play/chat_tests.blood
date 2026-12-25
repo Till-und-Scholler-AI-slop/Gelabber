@@ -95,7 +95,7 @@ test "MSG-042 APP-159 spoilers show on a click, always, or where somebody modera
         for owner in [true, false] {
             let s = sample()
             let (home, till) = (chat_page(s), s.till)
-            s.fake.now_ms = NOW - MINUTE
+            s.fake.now_ms = NOW - model.MINUTE_MS
             let _ = s.fake.write(till, s.general, "Am Ende ||gewinnt sie||.")
             s.fake.now_ms = NOW
             if !owner { s.fake.me = .Some(s.mira) }

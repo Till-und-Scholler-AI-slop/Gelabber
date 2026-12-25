@@ -4,7 +4,7 @@ namespace app.accounts
 fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     let .Some(x) = s.it else {
         if s.failed { kit.message(mut b, "warning", c.t(lang.security.LOAD_FAILED), "") } else { kit.skeleton(mut b, 5, false) }
-        if s.failed { kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, SafeMsg.Retry) }
+        if s.failed { kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, SafeMsg.Retry) }
         return
     }
     kit.group(mut b, kit.Group { title: c.t(lang.accounts.EMAIL), mark: "email" }) { mut b =>

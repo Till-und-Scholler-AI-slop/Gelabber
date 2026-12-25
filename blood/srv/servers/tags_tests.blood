@@ -82,10 +82,10 @@ test "SRV-155 a tag follows its server within a second: another text, out of the
         set_all(mut s, [.Listing(.Some(TAGGED))])?
         beat(mut s)?
         assert tag_on(s, rafi.user) == "🎻BACH"
-        s.world.act<()>(.None) { mut _ => delist(server, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + HOUR }))? }?
+        s.world.act<()>(.None) { mut _ => delist(server, .Some(model.Delisted { reason: "Spam", until_ms: srv.live.now_ms() + model.HOUR_MS }))? }?
         beat(mut s)?
         assert tag_on(s, rafi.user) == ""
-        wait(HOUR)
+        wait(model.HOUR_MS)
         beat(mut s)?
         assert tag_on(s, rafi.user) == "🎻BACH"
         s.world.set(.Directory, "no")?

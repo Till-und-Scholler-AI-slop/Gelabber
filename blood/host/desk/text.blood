@@ -78,14 +78,6 @@ pub struct BookRef { raw: u64 }
 pub fn BookRef.open() -> BookRef { BookRef { raw: std.hot.box_new(WidthBook {}) } }
 pub fn BookRef.close(b: BookRef) { std.hot.box_drop<WidthBook>(b.raw) }
 
-/// Forgets every width, for when the fonts change.
-pub fn BookRef.clear(b: BookRef) {
-    std.hot.with_box_mut<WidthBook, ()>(b.raw) { mut w =>
-        w.seen = Map.new()
-        w.asc = Map.new()
-    }
-}
-
 /// The face that `pkg/ui` draws a style with.
 fn face_of(s: ui.tokens.TextStyle) -> u8 {
     if s.flags & EMOJI != 0 { return FACE_EMOJI }

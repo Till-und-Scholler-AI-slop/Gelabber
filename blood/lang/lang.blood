@@ -27,7 +27,6 @@ pub const CLOSE: Text = Text { de: "Schließen", en: "Close" }
 pub const COPIED: Text = Text { de: "Kopiert.", en: "Copied." }
 pub const NOT_COPIED: Text = Text { de: "Kopieren hat nicht geklappt.", en: "Copying didn’t work." }
 pub const LOADING: Text = Text { de: "Wird geladen …", en: "Loading…" }
-pub const TRY_AGAIN: Text = Text { de: "Erneut versuchen", en: "Try again" }
 
 /// The button that takes somebody or something out of what was chosen.
 pub fn remove(l: model.Language, name: str) -> str { match l { .German => "$name entfernen", .English => "Remove $name" } }

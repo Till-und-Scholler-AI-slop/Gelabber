@@ -99,8 +99,6 @@ impl view.Typed for Msg {
 /// How long a presence can hold, in minutes; 0 until it is changed.
 pub const MODE_ENDS: [i64; 7] = [0, 15, 60, 180, 480, 1440, 4320]
 pub const LET_FRIENDS: [model.FriendsFrom; 4] = [.Everyone, .Servers, .Code, .Nobody]
-const MINUTE_MS: i64 = 60_000
-const DAY_MS: i64 = 86_400_000
 /// A link that adds a friend has this path, and the code after it.
 const LINK: str = "/friend/"
 
@@ -119,7 +117,7 @@ fn end_ms(c: app.base.Core, e: End) -> Option<i64> {
     match e {
         .Kept(at) => .Some(at)
         .Today => .Some(c.zone().time_of(c.moment(c.now_ms).day_number + 1, 0))
-        .Minutes(n) => .Some(c.now_ms + n * MINUTE_MS)
+        .Minutes(n) => .Some(c.now_ms + n * model.MINUTE_MS)
         .Never => .None
     }
 }
@@ -188,7 +186,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         .CopyName(user) => { if c.people.get_view(user) is .Some(u) { copy(u.username.clone(), mut c) } }
         .Mention(user) => c.news.push(.Mention(user))
         .NewCode => c.ask(.People(.Code { fresh: true }))
-        .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * MINUTE_MS) } }))
+        .Mode { mode, minutes } => c.ask(.People(.Mode { mode, until_ms: if minutes == 0 { .None } else { .Some(c.now_ms + minutes * model.MINUTE_MS) } }))
         .Edit(x) => change(mut s.edit, move x, mut c)
         .Enlarge(id) => s.large = .Some(id)
         .Badge(sign) => s.badge = if s.badge == sign { "" } else { move sign }

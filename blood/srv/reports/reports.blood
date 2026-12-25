@@ -49,7 +49,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Report
 
 /// Reports and flags share one limit.
 priv fn count(mut w: srv.live.World, who: srv.live.Actor) needs { std.sys.Clock } fails { model.Refusal } {
-    w.limit("report", "${who.user.n}", srv.live.Rate { most: model.REPORTS_AN_HOUR, per_ms: srv.live.HOUR_MS })?
+    w.limit("report", "${who.user.n}", srv.live.Rate { most: model.REPORTS_AN_HOUR, per_ms: model.HOUR_MS })?
 }
 
 /// Copies what the person sees, because it may be gone or different when somebody looks into it.

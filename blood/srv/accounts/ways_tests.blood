@@ -85,7 +85,7 @@ test "half ACC-050 ACC-051 ACC-052 ACC-054 a passkey is added, its owner is told
         // A passkey that did not check who touched it is one factor only.
         let again = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
         assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, false)? }).no() == .Some(.Account(.Passkey))
-        srv.live.later(PASSKEY_MINUTES * srv.live.MINUTE_MS + 1)
+        srv.live.later(PASSKEY_MINUTES * model.MINUTE_MS + 1)
         assert ask_door(mut s, "", .PasskeyIn { step: "", answer: key.answer(again, true)? }).no() == .Some(.Account(.Old))
         let stranger = srv.pretend.new_key("two")
         let third = asked_in(ask_door(mut s, "", .PasskeyAsk { step: "" }))?
@@ -198,11 +198,11 @@ test "half ACC-057 the way through a provider ends after ten minutes, and the na
         srv.live.later(1_000_000_000)
         with_provider(mut s)
         let .Go { address, wait } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
-        srv.live.later(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS + 1)
+        srv.live.later(AT_PROVIDER_MINUTES * model.MINUTE_MS + 1)
         assert visit(mut s, address, anna_there())? == ""
         assert ask_door(mut s, "", .Back { wait, theirs: "" }).no() == .Some(.Account(.Old))
         let .Newcomer { step, .. } = through(mut s, "", anna_there())?.reply()? else { assert false }
-        srv.live.later(NAMES_MINUTES * srv.live.MINUTE_MS + 1)
+        srv.live.later(NAMES_MINUTES * model.MINUTE_MS + 1)
         assert ask_door(mut s, "", .Join { step, name: "Anna", username: "anna", language: .English, invite: "", adult: true }).no() == .Some(.Account(.Old))
     }
 }
@@ -336,7 +336,7 @@ test "half ACC-055 ACC-063 an app signs in through a page in the browser, which 
         let (code, wait, _) = shown_code(mut s, true)?
         assert ask_door(mut s, "", .App { code: code.clone() }).reply()? is .App(d) && d.program == .Desktop && d.system == .MacOs
         assert ask_door(mut s, "", .Wait { wait: wait.clone() }).reply()? == .Waiting
-        srv.live.later(AT_PROVIDER_MINUTES * srv.live.MINUTE_MS)
+        srv.live.later(AT_PROVIDER_MINUTES * model.MINUTE_MS)
         let .Go { address: address, wait: own } = ask_door(mut s, "", .Provider { provider: "test" }).reply()? else { assert false }
         let theirs = visit(mut s, address, anna_there())?
         let page = send(mut s, "/api/door?app=$code", "", std.json.encode(model.Door.Ask.Back { wait: own, theirs }))

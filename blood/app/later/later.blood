@@ -129,7 +129,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Move(id) => {
             let .Some(old) = c.later.planned(id) else { return }
-            let w = open_when(c, .Move(id), .Some(std.num.max(old.at_ms, c.now_ms + HOUR_MS)))
+            let w = open_when(c, .Move(id), .Some(std.num.max(old.at_ms, c.now_ms + model.HOUR_MS)))
             w.text = old.text.clone()
             s.when = .Some(move w)
         }

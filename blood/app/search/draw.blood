@@ -169,7 +169,7 @@ fn found(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     if s.wrong is .Some(r) {
         b.el(.Col, "state") { mut b =>
             kit.message(mut b, "warning", lang.refusal(c.language, r), "")
-            kit.button(mut b, kit.Button { label: c.t(lang.TRY_AGAIN) }, Msg.Again)
+            kit.button(mut b, kit.Button { label: c.t(lang.RETRY) }, Msg.Again)
         }
         return
     }

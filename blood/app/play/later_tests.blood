@@ -157,7 +157,7 @@ test "MSG-121 MSG-122 a message is saved from its menu, marked, listed with its 
     p.context("Ich bin dabei")
     assert p.has("Aus „Gespeichert“ entfernen") && !p.has("Für später speichern")
     p.at(p.app.top_layer(), .Dismiss, "")
-    p.wait(MINUTE)
+    p.wait(model.MINUTE_MS)
     take_row(mut p, "So sah es dort", "Für später speichern")
     // The one saved last stands first.
     let words = p.app.screen.root.words()
@@ -181,7 +181,7 @@ test "MSG-123 a reminder is set for one of the usual times or any other, changed
     p.press("In 3 Stunden")
     p.press("Erinnern")
     let first = p.fake.later.saved[0].clone()
-    assert first.remind_ms == .Some(NOW + 3 * 60 * MINUTE) && p.says("Erinnerung: 17:20")
+    assert first.remind_ms == .Some(NOW + 3 * 60 * model.MINUTE_MS) && p.says("Erinnerung: 17:20")
     take_row(mut p, "Ich bin dabei", "Erinnerung ändern …")
     p.type_into("Tag", "31.12.2090")
     p.press("Erinnern")
@@ -226,7 +226,7 @@ test "MSG-125 a message with its answer is planned, leaves the field, and the se
     p.press("Planen")
     assert p.says("1 Nachricht geplant") && !p.says("Morgen zusammen!")
     let x = p.fake.later.scheduled[0].clone()
-    assert x.room == s.plans && x.text == "Morgen zusammen!" && x.at_ms == NOW + 60 * MINUTE
+    assert x.room == s.plans && x.text == "Morgen zusammen!" && x.at_ms == NOW + 60 * model.MINUTE_MS
     let _ = try p.fake.send_scheduled(s.rafi, x.id)
     p.settle()
     assert p.says("Morgen zusammen!") && !p.says("1 Nachricht geplant")

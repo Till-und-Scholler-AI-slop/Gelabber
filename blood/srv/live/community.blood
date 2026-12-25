@@ -510,7 +510,7 @@ pub fn World.note_active(mut w: World, server: model.Id<model.Server>, user: mod
     let now = now_ms()
     let .Some(c) = w.servers.get_view(server) else { return }
     let .Some(s) = c.members.get_view(user) else { return }
-    if now - s.marks.active_ms < HOUR_MS { return }
+    if now - s.marks.active_ms < model.HOUR_MS { return }
     let _ = sql"UPDATE members SET active_ms = $now WHERE server = $server AND user = $user".exec()?
     w.touched = true
     let _ = w.servers.modify(server, { mut c => let _ = c.members.modify(user, { mut s => s.marks.active_ms = now }) })
