@@ -3,7 +3,7 @@
 
 One of them takes several GB of memory and all the cores it gets. On 24 December 2026 nine parts of a landing and three agents
 filled the memory until macOS gave up and restarted. So nothing that compiles starts while less than 14 GB are available, and
-tools/all.sh runs two parts at a time. The landing does not wait for a turn, and a command inside of one that has its turn does
+tools/all.sh runs three parts at a time. The landing does not wait for a turn, and a command inside of one that has its turn does
 not either."""
 import fcntl, os, re, subprocess, sys, time
 
