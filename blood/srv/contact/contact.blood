@@ -39,7 +39,7 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.Contac
 pub fn start(w: srv.live.World, who: srv.live.Actor) -> model.Contact.Start needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let newest = sql"SELECT id, text, sent_by, made_ms, seen_ms FROM officials WHERE user = ${who.user} ORDER BY id DESC LIMIT 1".query_opt<Row>()?
     model.Contact.Start {
-        instance: w.settings.instance(), reach: w.line(.Contact), notice: notice()?
+        instance: w.settings.instance(), reach: w.reach(), notice: notice()?
         official: if newest is .Some(r) { .Some(message(r)) } else { .None }
         unread: sql"SELECT COUNT(*) FROM officials WHERE user = ${who.user} AND seen_ms IS NULL".scalar<i64>()?
         feedback: if w.settings.operators.is_empty() { .None } else { .Some(unread(who.user)?) }

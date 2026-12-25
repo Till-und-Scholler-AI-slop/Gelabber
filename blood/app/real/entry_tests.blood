@@ -39,7 +39,7 @@ test "ACC-006 ACC-007 ACC-008 where people need an invitation the page asks for 
         for wrong in ["NONSENSE", hers.clone()] {
             t.type_into(b, "Einladungscode", wrong)
             t.press(b, "Konto erstellen")
-            assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht oder nicht mehr."
+            assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht, nicht mehr oder nur für eine andere E-Mail-Adresse."
         }
         let c = t.visit(browser("/register#$open"))
         assert t.value(c, "Einladungscode") == open
@@ -48,7 +48,7 @@ test "ACC-006 ACC-007 ACC-008 where people need an invitation the page asks for 
         assert t.says(c, "@carl")
         t.type_into(b, "Einladungscode", open)
         t.press(b, "Konto erstellen")
-        assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht oder nicht mehr."
+        assert t.hint(b, "Einladungscode") == "Diese Einladung gilt nicht, nicht mehr oder nur für eine andere E-Mail-Adresse."
         // Whoever has an account signs in without one.
         t.load(b, "/login")
         t.sign_in(b, "Anna")

@@ -16,6 +16,7 @@ pub struct Kept { address: str = "", saved: Vec<app.base.Saved> = [], logins: Ve
 pub enum Task {
     Keep
     Copy { text: str }
+    Clip { text: str }
     Paste { id: u32 }
     Browse { href: str }
     Choose { id: u32 }
@@ -28,6 +29,8 @@ pub enum Task {
     /// The person chose these files for the node `id`.
     Attach { id: u32, paths: Vec<str> }
     Show { path: str }
+    /// No program took that file or address.
+    Unopened { path: str }
     /// Writes a text there, and asks where it should stay.
     Write { path: str, text: str }
     /// The text of a file, for the client.
@@ -62,6 +65,8 @@ pub struct Client {
     pub title: str = ""
     /// The window exists and the client knows its size.
     shown: bool = false
+    /// It is on the screen, or on its way out of it, and not in the tray.
+    out: bool = false
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
@@ -378,12 +383,12 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f, now) } }
         for i in std.mem.replace(mut c.told, []) { c.app.input(now, i.clone()) }
     }
-    if c.desk.want != 0 && c.desk.goal(c.app.screen.root, c.desk.want) is .Some(id) { cmds.focus(id) }
-    c.desk.want = 0
+    if c.desk.aims(c.app.screen.root) is .Some(key) { cmds.focus(key) }
     let asks = std.mem.replace(mut c.desk.asks, [])
     for a in move asks {
         match move a {
             .Copy { text } => c.tasks.push(.Copy { text: move text })
+            .Clip { text } => c.tasks.push(.Clip { text: move text })
             .Paste { id } => c.tasks.push(.Paste { id })
             .Files { id } => c.tasks.push(.Choose { id })
             .After { tag, ms } => c.alarm(move tag, ms)

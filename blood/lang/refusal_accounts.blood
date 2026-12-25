@@ -4,7 +4,7 @@ fn account(l: model.Language, no: model.Account.No) -> str {
     let t = match no {
         .Unconfirmed => Text { de: "Deine E-Mail-Adresse ist noch nicht bestätigt. Wir haben dir einen neuen Link geschickt.", en: "Your email address is not confirmed yet. We sent you a new link." }
         .InviteNeeded => Text { de: "Für ein Konto brauchst du hier eine Einladung.", en: "You need an invitation to create an account here." }
-        .InviteBad => Text { de: "Diese Einladung gilt nicht oder nicht mehr.", en: "This invitation is not valid, or no longer valid." }
+        .InviteBad => Text { de: "Diese Einladung gilt nicht, nicht mehr oder nur für eine andere E-Mail-Adresse.", en: "This invitation is not valid, no longer valid, or only for another email address." }
         .TooYoung => Text { de: "Bestätige, dass du alt genug bist.", en: "Confirm that you are old enough." }
         .Old => Text { de: "Das ist abgelaufen oder wurde schon benutzt. Fang noch einmal an.", en: "This has expired or was already used. Start again." }
         .Ended(why) => ended(why)
@@ -35,6 +35,7 @@ pub fn ended(why: model.Account.End) -> Text {
         .Password => Text { de: "Dein Passwort wurde geändert. Melde dich mit dem neuen an.", en: "Your password was changed. Sign in with the new one." }
         .Disabled => Text { de: "Dieses Konto ist gesperrt.", en: "This account is disabled." }
         .Deleted => Text { de: "Dein Konto wird gelöscht. Melde dich an, wenn du es behalten willst.", en: "Your account will be deleted. Sign in if you want to keep it." }
+        .Gone => Text { de: "Dieses Konto wurde gelöscht.", en: "This account has been deleted." }
         .Resting => Text { de: "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.", en: "Your account is deactivated. Sign in to restore it." }
     }
 }

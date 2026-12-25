@@ -103,6 +103,8 @@ pub struct World {
     priv setup: Map<model.Setting, str>
     /// Requests come through a proxy that does not say from whom.
     proxy_silent: bool
+    /// The folder of the uploads takes nothing any more.
+    files_broken: bool = false
     /// The operator's legal texts by the name of their file.
     legal: Map<str, str>
     /// Somebody may wait for an archive of their data.

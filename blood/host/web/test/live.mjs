@@ -371,7 +371,7 @@ await step('MSG-142 an answer, a reaction and a pin arrive, and messages of a bl
   await write(rafi, 'Me')
   const answer = till.getByRole('article').filter({ hasText: 'Me' }).last()
   await answer.hover()
-  await answer.getByRole('button', { name: /reagieren$/ }).first().click()
+  await answer.getByRole('button', { name: /^Reaktion: / }).first().click()
   await rafi.getByRole('button', { name: /1 reaction$/ }).click()
   await till.getByRole('button', { name: /2 Reaktionen$/ }).waitFor()
   await answer.getByText('Me', { exact: true }).click({ button: 'right' })

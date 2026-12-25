@@ -56,7 +56,7 @@ test "SRV-189 SRV-190 a flagged message reaches the moderators as it was, with w
         s.world.act<()>(.None) { mut w => srv.post.remove(mut w, m)? }?
         let (flags, total) = seen_by(mut s, till)?
         assert total == 1 && flags[0].by == .Some(eva.user) && flags[0].reason == .Other && flags[0].details == "Scam" && !flags[0].exists
-        assert flags[0].seen is .Message { message, author, room, server: name } && message.text == "Buy gold" && author.id == rafi.user && room == "general" && name == "Home"
+        assert flags[0].seen is .Message { message, author, room, server: name, on } && on == .Some(server) && message.text == "Buy gold" && author.id == rafi.user && room == "general" && name == "Home"
         // Rafi moderates too, but it is about him.
         assert seen_by(mut s, rafi)?.0[0].by == .None
         assert (try seen_by(mut s, eva)) == .Err(.Denied(.Lacks(.ModerateMembers)))

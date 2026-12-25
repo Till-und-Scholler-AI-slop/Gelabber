@@ -16,11 +16,7 @@ priv fn outside_address(vars: Map<str, str>) -> (str, u16) fails { Wrong } {
 }
 
 priv fn call_limits(vars: Map<str, str>) -> media.edge.Limits fails { Wrong } {
-    let tries_again = match of(vars, "GELABBER_CALLS_TRY_LARGER") {
-        .None | .Some("yes") => true
-        .Some("no") => false
-        _ => fail Wrong { name: "GELABBER_CALLS_TRY_LARGER", advice: "write yes or no" }
-    }
+    let tries_again = yes_or_no(vars, "GELABBER_CALLS_TRY_LARGER")? ?? true
     // Clients say every four seconds that they are there.
     let silent = number(vars, "GELABBER_CALLS_SILENT_SECONDS", 15, 9, 600)?.to_u64()
     media.edge.Limits {

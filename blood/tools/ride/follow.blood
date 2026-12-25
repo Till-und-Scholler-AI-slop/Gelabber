@@ -1,0 +1,220 @@
+/// `tools.ride ADDRESS FOLDER follow [LANGUAGE [WIDTHxHEIGHT [light]]]` : does what somebody writes into FOLDER/do, a step a line, and answers in FOLDER/did.
+/// Steps are `press NAME`, `type FIELD | TEXT`, `click X Y`, `key cmd+k`, `text WORDS`, `shot NAME`, `names`, `words` and the others in `read_step`.
+/// Without an ADDRESS the window asks for one. Keys and the mouse take the way through the toolkit that real ones take.
+namespace tools.ride
+
+/// Something of the person's or of the desktop's that is no step of a fixed run.
+@derive(Show)
+enum Hand {
+    /// Host events, each with its kind, its modifiers and two numbers.
+    Keys { events: Vec<(u32, u32, i32, i32)> }
+    Size { w: u32, h: u32 }
+    /// All controls, the words on the screen, all nodes with their places, what the desktop was told.
+    Names
+    Words
+    Tree
+    Focus
+    Seen
+    Sign(host.system.Sign)
+    Tray { label: str }
+    Sleep { ms: i64 }
+    /// Somebody closes the window.
+    Close
+}
+
+/// What a run does next.
+struct Pilot {
+    steps: Vec<Do>
+    next: u64 = 0
+    follows: bool = false
+    /// The link the program starts with, and how it ended.
+    link: str = ""
+    ends: Option<host.window.End> = .None
+    look: Look = Look {}
+    said: str = ""
+}
+
+struct Look { language: str = "de-DE", w: f32 = 1280.0, h: f32 = 800.0, dark: bool = true }
+
+const CMD: u32 = 1
+const SHIFT: u32 = 2
+const OPT: u32 = 4
+const CTRL: u32 = 8
+
+fn key_code(name: str) -> i32 {
+    match name {
+        "tab" => ui.engine.HOST_KEY_TAB
+        "enter" => ui.engine.HOST_KEY_ENTER
+        "escape" => ui.engine.HOST_KEY_ESCAPE
+        "space" => ui.engine.HOST_KEY_SPACE
+        "backspace" => ui.engine.HOST_KEY_BACKSPACE
+        "delete" => ui.engine.HOST_KEY_DELETE
+        "up" => ui.engine.HOST_KEY_UP
+        "down" => ui.engine.HOST_KEY_DOWN
+        "left" => ui.engine.HOST_KEY_LEFT
+        "right" => ui.engine.HOST_KEY_RIGHT
+        "home" => ui.engine.HOST_KEY_HOME
+        "end" => ui.engine.HOST_KEY_END
+        "pageup" => ui.engine.HOST_KEY_PAGE_UP
+        "pagedown" => ui.engine.HOST_KEY_PAGE_DOWN
+        "f10" => ui.engine.HOST_KEY_F10
+        _ => { for c in name.chars() { return c.to_i32() }; 0 }
+    }
+}
+
+fn read_key(text: str) -> Do {
+    let mods: u32 = 0
+    let last = ""
+    for part in text.split("+") {
+        match part {
+            "cmd" => mods += CMD
+            "shift" => mods += SHIFT
+            "opt" => mods += OPT
+            "ctrl" => mods += CTRL
+            _ => last = part.clone()
+        }
+    }
+    let code = key_code(last)
+    .Hand(.Keys { events: [(ui.engine.EV_KEY, mods, code, 0), (ui.engine.EV_KEY_UP, mods, code, 0)] })
+}
+
+/// The letters come from the keyboard, to whatever has the focus.
+fn typed(text: str) -> Do {
+    let events: Vec<(u32, u32, i32, i32)> = []
+    for c in text.chars() { events.push((ui.engine.EV_TEXT, 0, c.to_i32(), 0)) }
+    .Hand(.Keys { events })
+}
+
+fn number(words: Vec<str>, i: u64) -> i32 { if i < words.len() { ((try std.num.parse_i64(words[i])).ok() ?? 0).to_i32() } else { 0 } }
+
+/// Button 0 is the left one, 1 the right one.
+fn click(x: i32, y: i32, button: u32, times: i32, mods: u32) -> Do {
+    let held = mods + button * 65_536
+    let events: Vec<(u32, u32, i32, i32)> = [(ui.engine.EV_MOVE, 0, x, y)]
+    for _ in 0..times {
+        events.push((ui.engine.EV_DOWN, held, x, y))
+        events.push((ui.engine.EV_UP, held, x, y))
+    }
+    .Hand(.Keys { events })
+}
+
+fn read_step(line: str) -> Option<Do> {
+    let at = (try line.find(" ")).ok() ?? line.len()
+    let verb = line[0..at].clone()
+    let rest = if at < line.len() { line[at + 1..line.len()].clone() } else { "" }
+    let parts = rest.split(" | ")
+    let words = rest.split(" ")
+    let (x, y) = (number(words, 0), number(words, 1))
+    let d: Do = match verb {
+        "press" => .Press { name: rest }
+        "type" => { if parts.len() < 2 { return .None }; .Type { into: parts[0].clone(), text: parts[1].clone() } }
+        "says" => .Says { text: rest }
+        "silent" => .Silent { text: rest }
+        "has" => .Has { name: rest }
+        "pictures" => .Pictures
+        "shot" => .Shot { name: rest }
+        "run" => .Server { what: rest }
+        "key" => read_key(rest)
+        "text" => typed(rest)
+        "held" => .Held { name: rest }
+        "click" => click(x, y, 0, 1, 0)
+        "double" => click(x, y, 0, 2, 0)
+        "right" => click(x, y, 1, 1, 0)
+        "move" => .Hand(.Keys { events: [(ui.engine.EV_MOVE, 0, x, y)] })
+        "down" => .Hand(.Keys { events: [(ui.engine.EV_DOWN, 0, x, y)] })
+        "up" => .Hand(.Keys { events: [(ui.engine.EV_UP, 0, x, y)] })
+        "wheel" => .Hand(.Keys { events: [(ui.engine.EV_SCROLL, 0, x, y)] })
+        "size" => .Hand(.Size { w: x.to_u32(), h: y.to_u32() })
+        "names" => .Hand(.Names)
+        "words" => .Hand(.Words)
+        "tree" => .Hand(.Tree)
+        "focus" => .Hand(.Focus)
+        "seen" => .Hand(.Seen)
+        "tray" => .Hand(.Tray { label: rest })
+        "link" => .Hand(.Sign(.Link { href: rest }))
+        "notice" => .Hand(.Sign(.Notice { path: rest }))
+        "drop" => .Hand(.Sign(.Dropped { x: 600.0, y: 400.0, paths: [rest] }))
+        "close" => .Hand(.Close)
+        "sleep" => .Hand(.Sleep { ms: x.to_i64() })
+        _ => return .None
+    }
+    .Some(d)
+}
+
+/// The next steps, when there are any. Whoever writes them renames the finished file to `do`.
+fn Pilot.ask(mut p: Pilot, folder: str) needs { std.sys.Fs } {
+    let got: Option<str> = try std.sys.Fs.read_text("$folder/do")
+    let .Some(text) = got else { return }
+    let _ = try std.sys.Fs.remove("$folder/do")
+    p.steps = []
+    p.next = 0
+    p.said = ""
+    for l in text.lines() {
+        if l.trim().is_empty() { continue }
+        if read_step(l) is .Some(d) { p.steps.push(d) } else { p.said.push("no such step: $l\n") }
+    }
+    if p.steps.is_empty() { p.answer(folder) }
+}
+
+fn Pilot.answer(mut p: Pilot, folder: str) needs { std.sys.Fs } {
+    let _ = try std.sys.write_text("$folder/did.new", p.said)
+    let _ = try std.sys.Fs.rename("$folder/did.new", "$folder/did")
+}
+
+fn list_names(n: view.Node, mut out: str) {
+    if n.kind is .Button | .Link | .Field | .Area | .FilePick | .Spoiler | .Mention | .Switch | .Check | .Radio | .Tab | .Slider | .Grip {
+        let state = ""
+        if n.has(view.DISABLED) { state.push(" off") }
+        if n.has(view.CHECKED) || n.has(view.SELECTED) { state.push(" on") }
+        if n.has(view.INVALID) { state.push(" wrong") }
+        out.push("${n.kind} \"${n.name()}\"$state${if n.text.is_empty() || !(n.kind is .Field | .Area) { "" } else { " = ${n.text}" }}\n")
+    }
+    for k in n.kids { list_names(k, mut out) }
+}
+
+fn list_tree(c: host.window.Client, n: view.Node, deep: u64, mut out: str) {
+    for _ in 0..deep { out.push(" ") }
+    let r = c.desk.rect_of(c.app.screen.root, n.id) ?? ui.Rect.zero()
+    let name = if n.kind is .Run { n.text.clone() } else { n.label.clone() }
+    out.push("${n.id} ${n.kind} ${n.look} ${r.x.to_i64()},${r.y.to_i64()} ${r.w.to_i64()}x${r.h.to_i64()} $name\n")
+    for k in n.kids { list_tree(c, k, deep + 1, mut out) }
+}
+
+fn use_hand(mut r: ui.app.Runner<host.desk.Win, host.desk.Msg>, mut c: host.window.Client, h: Hand, mut said: str) -> bool needs { Needs, host.system.Stage } {
+    match h {
+        .Keys { events } => {
+            let ok = true
+            let _ = r.with_window(host.desk.MAIN) { mut win => { for e in events { ok = win.post_event(e.0, e.1, e.2, e.3) && ok } } }
+            return ok
+        }
+        .Size { w, h } => {
+            let _ = r.with_window(host.desk.MAIN) { mut win => { win.set_logical_size(w, h) } }
+            host.window.tell(mut r, mut c, .Sized { w: w.to_f32(), h: h.to_f32() })
+        }
+        .Names => list_names(c.app.screen.root, mut said)
+        .Words => said.push("${c.app.screen.root.words()}\n")
+        .Tree => list_tree(c, c.app.screen.root, 0, mut said)
+        .Focus => {
+            let id = if c.desk.want != 0 { c.desk.want } else { c.desk.focus }
+            said.push(match c.app.screen.root.at(id) { .Some(n) => "focus: $id ${n.kind} \"${n.name()}\"\n", .None => "focus: none\n" })
+        }
+        .Seen => {
+            let s = host.system.Stage.seen()
+            said.push("title: ${c.title}\ntip: ${s.tip}\nbadge: ${s.badge}\nflashes: ${s.flashes}\nraised: ${s.raised}\ncall: ${std.text.show(s.call)}\nkeys: ${std.text.show(s.keys)}\nstarts: ${std.text.show(s.starts)}\n")
+            for i in s.items { said.push("tray: ${std.text.show(i)}\n") }
+            for n in s.notices { said.push("notice: ${std.text.show(n)}\n") }
+        }
+        .Sign(s) => host.system.Stage.feed(s)
+        .Tray { label } => {
+            let i: i64 = 0
+            for t in host.system.Stage.seen().items {
+                if t.label == label { host.system.Stage.feed(.Tray { line: i }); return true }
+                i += 1
+            }
+            return false
+        }
+        .Sleep { ms } => std.sys.Clock.sleep(std.time.millis(ms))
+        .Close => {}
+    }
+    true
+}

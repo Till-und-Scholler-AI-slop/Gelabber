@@ -79,7 +79,7 @@ test "OPS-059 operators get a mail about feedback and replies, with the first li
         let got = mails()?
         let id = listed(mut s, false)?[0].id
         assert got.len() == 1 && got[0].user == .Some(s.till.user) && got[0].body_en.contains("> three …") && !got[0].body_en.contains("four")
-        assert got[0].body_en.contains("From: rafi (rafi@example.org)") && got[0].body_en.contains("/operator/feedback?entry=${id.n}")
+        assert got[0].body_en.contains("From: rafi (rafi@example.org)") && got[0].body_en.contains("/operator/feedback-${id.n}")
         let _ = does(mut s, rafi, .Answer { id, text: "y".repeat(400) })?
         let got = mails()?
         assert got.len() == 1 && got[0].title_en.starts_with("New reply") && got[0].body_en.contains("> ${"y".repeat(300)} …\n")
