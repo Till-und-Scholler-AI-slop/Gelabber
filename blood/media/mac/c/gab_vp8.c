@@ -68,7 +68,7 @@ static bool encode(coder *c, piece *p, uint32_t bits) {
 }
 
 /* ---- decoding ---- */
-static uint8_t byte(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+static uint8_t clip(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 /* Browsers take VP8 for BT.709 with the narrow range, and all of ours is that. */
 static void write_out(const vpx_image_t *i, gab_look *l) {
     for (uint32_t y = 0; y < l->height; y++) {
@@ -78,7 +78,7 @@ static void write_out(const vpx_image_t *i, gab_look *l) {
             uint8_t *restrict pairs = l->pairs + y / 2 * l->pair_row; for (uint32_t x = 0; x < l->width / 2; x++) { pairs[2 * x] = us[x]; pairs[2 * x + 1] = vs[x]; }
         } else for (uint32_t x = 0; x < l->width; x++) {
             int k = 298 * (in[x] - 16) + 128, u = us[x / 2] - 128, v = vs[x / 2] - 128;
-            to[4 * x] = byte((k + 541 * u) >> 8); to[4 * x + 1] = byte((k - 55 * u - 136 * v) >> 8); to[4 * x + 2] = byte((k + 459 * v) >> 8); to[4 * x + 3] = 255;
+            to[4 * x] = clip((k + 541 * u) >> 8); to[4 * x + 1] = clip((k - 55 * u - 136 * v) >> 8); to[4 * x + 2] = clip((k + 459 * v) >> 8); to[4 * x + 3] = 255;
         }
     }
 }
