@@ -70,6 +70,7 @@ pub fn load(args: Args) needs { quic.Native, opus.Native, media.host.Devices, me
         if now >= stop { break }
         if !shown && now > begin + SECOND {
             shown = true
+            for i in 0..std.num.min(args.cameras, guests.len()) { guests[i].client.share(.Camera, media.host.CaptureConfig { what: .Camera(3), width: 1280, height: 720, fps: 30 })? }
             for i in 0..std.num.min(args.live, guests.len()) { guests[i].client.share(.Live, media.host.CaptureConfig { what: .Display(1), width: 1920, height: 1080, fps: 30 })? }
         }
         if !counts && now >= count_from {
@@ -116,7 +117,10 @@ pub fn load(args: Args) needs { quic.Native, opus.Native, media.host.Devices, me
 
 priv fn watch(mut c: media.client.Client) needs { opus.Native } {
     let all: Vec<media.wire.Person> = [p.clone() for p in c.engine.people()]
-    for p in all { if p.live is .Some(_) { c.engine.show(p.seat, .Live, .Large) } }
+    for p in all {
+        if p.live is .Some(_) { c.engine.show(p.seat, .Live, .Large) }
+        if p.camera is .Some(_) { c.engine.show(p.seat, .Camera, .Small) }
+    }
 }
 
 priv fn report(guests: Vec<Guest>, late: u64, args: Args) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -142,6 +146,6 @@ priv fn report(guests: Vec<Guest>, late: u64, args: Args) needs { std.sys.Stdio 
     }
     std.sys.Stdio.write_out("joined $joined of ${args.people}; pairs that hear each other $pairs\n")?
     std.sys.Stdio.write_out("voice: ${media.sim.ms_at(ways, 500)} ms, 95 % ${media.sim.ms_at(ways, 950)}, 99.9 % ${media.sim.ms_at(ways, 999)}; made up at most $made_up of 1000\n")?
-    if args.live > 0 { std.sys.Stdio.write_out("pictures: ${pictures.len()}, ${media.sim.ms_at(pictures, 500)} ms, 95 % ${media.sim.ms_at(pictures, 950)}, 99.9 % ${media.sim.ms_at(pictures, 999)}; freezes $freezes\n")? }
+    if !pictures.is_empty() { std.sys.Stdio.write_out("pictures: ${pictures.len()}, ${media.sim.ms_at(pictures, 500)} ms, 95 % ${media.sim.ms_at(pictures, 950)}, 99.9 % ${media.sim.ms_at(pictures, 999)}; freezes $freezes\n")? }
     std.sys.Stdio.write_out("blocks of 10 ms that this program was late for: $late\n")?
 }

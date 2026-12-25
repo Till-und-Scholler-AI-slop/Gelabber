@@ -65,7 +65,11 @@ priv fn newest(room: model.Id<model.Room>, e: str, above: i64, below: i64) -> Ve
     out
 }
 
-priv fn entry(room: model.Id<model.Room>, e: str, s: Span) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+/// Messages of an entry, and how far they are all of them: behind `end`, in the order that the reader wants, some may be missing.
+/// `cut` when that is because an entry has more than `LOOK_MOST`.
+priv struct Look { ids: Vec<i64> = [], end: Option<i64> = .None, cut: bool = false }
+
+priv fn entry(room: model.Id<model.Room>, e: str, s: Span) -> Look needs { sql.Db } fails { sql.Error } {
     let out: Vec<i64> = []
     let s = s
     while out.len() < LOOK_MOST {
@@ -74,46 +78,70 @@ priv fn entry(room: model.Id<model.Room>, e: str, s: Span) -> Vec<i64> needs { s
         if s.oldest_first && !whole {
             // Looks for an id with some hundred messages before it, and none of them left out.
             let low = s.above
-            let high = some[some.len() - 1]
-            while true {
+            let high = some[some.len() - 1] + 1
+            some = newest(room, e, s.above, high)?
+            let many = some.len().to_i64() > STEP
+            // Before `low` are too few and before `high` too many, so an id between them fits.
+            while many {
                 let mid = low + (high - low) / 2
                 some = newest(room, e, s.above, mid)?
-                if some.len().to_i64() > STEP { high = mid } else if some.len().to_i64() < STEP / 8 && mid > low { low = mid } else { break }
+                if some.len().to_i64() > STEP { high = mid } else if some.len().to_i64() < STEP / 8 { low = mid } else { break }
             }
         }
         for id in some { out.push(id) }
-        if whole || some.is_empty() { break }
+        if whole || some.is_empty() { return Look { ids: out } }
         if s.oldest_first { s.above = some[0] } else { s.below = some[some.len() - 1] }
     }
-    out
+    Look { ids: out, end: .Some(if s.oldest_first { s.above } else { s.below }), cut: true }
+}
+
+/// Takes what is known of another entry to it.
+priv fn Look.join(mut l: Look, other: Look, oldest_first: bool) {
+    for id in other.ids { l.ids.push(id) }
+    if other.cut { l.cut = true }
+    let .Some(theirs) = other.end else { return }
+    l.end = .Some(match l.end { .Some(ours) => if oldest_first { std.num.min(ours, theirs) } else { std.num.max(ours, theirs) }, .None => theirs })
+}
+
+/// Leaves out what is certainly not in the other one.
+priv fn Look.narrow(mut l: Look, other: Look, oldest_first: bool) {
+    let there: Set<i64> = Set.new()
+    for id in other.ids { let _ = there.insert(id) }
+    l.ids = [id for id in l.ids if there.contains(id) || (match other.end { .Some(end) => if oldest_first { id > end } else { id < end }, .None => false })]
 }
 
 /// The messages that have one of the entries of `want`.
-priv fn places(room: model.Id<model.Room>, want: mark.Want, s: Span, begins: u64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
-    let out: Vec<i64> = []
-    for e in want.entries { for id in entry(room, e, s)? { out.push(id) } }
+priv fn places(room: model.Id<model.Room>, want: mark.Want, s: Span, begins: u64) -> Look needs { sql.Db } fails { sql.Error } {
+    let out = Look {}
+    for e in want.entries { out.join(entry(room, e, s)?, s.oldest_first) }
     if want.begins.is_empty() { return out }
     // The first row is the next word.
     let end = "${want.begins}\u{10FFFF}"
     let at = want.begins.clone()
     for _ in 0..begins {
         let next = sql"SELECT entry FROM found WHERE room = $room AND entry > $at AND entry < $end ORDER BY entry LIMIT 1".scalar_opt<str>()?
-        let .Some(e) = next else { break }
-        for id in entry(room, e, s)? { out.push(id) }
+        let .Some(e) = next else { return out }
+        out.join(entry(room, e, s)?, s.oldest_first)
         at = move e
     }
+    // The words that nobody looked at can stand anywhere.
+    out.end = .Some(if s.oldest_first { s.above } else { s.below })
     out
 }
 
-/// What may be a hit of one alternative in one room: the messages of the rarest entry it needs.
-priv fn rarest(room: model.Id<model.Room>, wants: Vec<mark.Want>, s: Span, begins: u64) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
-    let best = places(room, wants[0], s, begins)?
-    for i in 1..wants.len() {
-        if best.is_empty() { break }
-        let some = places(room, wants[i], s, begins)?
-        if some.len() < best.len() { best = move some }
+/// What may be a hit of one alternative in one room: the messages of the rarest entry it needs, without those that lack another one.
+/// Reading a message costs much more than finding it in the index.
+priv fn rarest(room: model.Id<model.Room>, wants: Vec<mark.Want>, s: Span, begins: u64) -> Look needs { sql.Db } fails { sql.Error } {
+    let looks: Vec<Look> = []
+    let best: u64 = 0
+    for want in wants {
+        looks.push(places(room, want, s, begins)?)
+        if looks[looks.len() - 1].ids.len() < looks[best].ids.len() { best = looks.len() - 1 }
+        if looks[best].ids.is_empty() { break }
     }
-    best
+    let out = looks[best].clone()
+    for i in 0..looks.len() { if i != best { out.narrow(looks[i], s.oldest_first) } }
+    out
 }
 
 @derive(sql.Row)
@@ -153,10 +181,16 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
     if q.beyond is .Some(id) { if q.oldest_first { s.above = std.num.max(s.above, id.n) } else { s.below = std.num.min(s.below, id.n) } }
 
     let places: Vec<i64> = []
+    // Messages were left out that nobody looked at.
+    let cut = false
     let begins = std.num.clamp(BEGIN_ALL / std.num.max(searched.len(), 1), 20, BEGIN_MOST)
     for a in searched {
         let here = Span { above: std.num.max(s.above, a.first - 1), ..s }
-        for wants in alternatives { for id in rarest(a.room, wants, here, begins)? { places.push(id) } }
+        for wants in alternatives {
+            let l = rarest(a.room, wants, here, begins)?
+            if l.cut { cut = true }
+            for id in l.ids { places.push(id) }
+        }
     }
     places.sort()
     if !q.oldest_first { places.reverse() }
@@ -183,6 +217,7 @@ priv fn find(w: srv.live.World, user: model.Id<model.User>, q: model.Search) -> 
         count += 1
         if out.len() < model.SEARCH_PAGE { out.push(hit(l)?) } else { more = true }
     }
+    if cut { count = model.SEARCH_COUNT_MOST }
     let ids: Vec<model.Id<model.User>> = []
     for h in out { if !ids.contains(h.author) { ids.push(h.author) } }
     let people = w.people_of(ids)
