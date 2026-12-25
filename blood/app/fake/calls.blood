@@ -168,7 +168,7 @@ fn Fake.engine(mut f: Fake, o: app.base.CallOrder) {
             f.seat = .Some(seat.clone())
             if !f.hold_calls { f.enter(seat, model.Call.State { muted, deafened }) }
         }
-        .Renew { join } => {
+        .Renew { join } | .Revive { join, .. } => {
             let .Ok(seat) = try std.json.decode<model.Seat>(join.ticket) else { return }
             f.seat = .Some(seat.clone())
             f.enter(seat, model.Call.State {})

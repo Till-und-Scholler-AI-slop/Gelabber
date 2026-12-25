@@ -29,7 +29,7 @@ let browser
 before(async () => { browser = await launch(process.env.BROWSERS?.split(',')[0] ?? 'chromium') })
 after(() => browser?.close())
 
-test('a call whose engine breaks says that it is lost, instead of going on without a sound', async () => {
+test('a call whose engine breaks says that it is dead, instead of going on without a sound', async () => {
   const page = await open(browser)
   await page.route('**/calls/calls.wasm', r => r.fulfill({ contentType: 'application/wasm', body: breaks(40) }))
   await page.goto(`${ORIGIN}/calls/link.js`)
@@ -44,7 +44,7 @@ test('a call whose engine breaks says that it is lost, instead of going on witho
   })
   const names = heard.map(([name]) => name)
   assert.ok(names.includes('Closed'), `the call goes on: ${JSON.stringify(heard)}`)
-  assert.deepEqual(heard.filter(([name]) => name === 'Ended'), [['Ended', { why: 'Lost' }]])
-  assert.match(heard.find(([name, f]) => name === 'Trouble' && f.what === 'engine')?.[1].why ?? '', /unreachable/i)
+  assert.match(heard.find(([name]) => name === 'Died')?.[1].why ?? '', /unreachable/i)
+  assert.ok(!names.includes('Ended'))
   await page.context().close()
 })

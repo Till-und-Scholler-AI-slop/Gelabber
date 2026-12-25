@@ -266,6 +266,8 @@ fn Desk.picture(d: Desk, seat: u16, source: media.wire.Source) -> Option<u32> {
 priv fn Desk.collect(mut d: Desk, i: u64) needs { media.host.Devices } {
     let .Some(id) = d.screens[i].decoder else { return }
     while (try media.host.Devices.decoder_next(id, 0)) is .Ok(next) && next is .Some(p) {
+        // What came before it and is still missing never comes: a decoder may leave pictures out.
+        for t in d.screens[i].due.keys() { if t < p.pts_us { let _ = d.screens[i].due.remove(t) } }
         match d.screens[i].due.remove(p.pts_us) {
             .Some(at) => d.screens[i].waiting.push(Waiting { frame: p.frame, time: p.pts_us, at })
             .None => media.host.Devices.frame_drop(p.frame)

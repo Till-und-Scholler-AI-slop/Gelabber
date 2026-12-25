@@ -169,7 +169,8 @@ export class Tile {
           failures[codec] = 0;
           const due = this.due.get(frame.timestamp);
           if (this.decoder !== mine || due === undefined) return frame.close();
-          this.due.delete(frame.timestamp);
+          // What came before it and is still missing never comes: a decoder may leave pictures out.
+          for (const at of this.due.keys()) if (at <= frame.timestamp) this.due.delete(at);
           this.waiting.push({ frame, show: due, taken: frame.timestamp + this.base });
         },
         error: (e) => { if (this.decoder === mine) this.failed(codec, e); },

@@ -537,7 +537,8 @@ priv fn Node.measure(mut n: Node, slot: u64, now_ns: u64) needs { quic.Native } 
     }
     n.links[slot].pictures = move open
     let t = n.links[slot].conn.stats()
-    n.stats.udp_lost += t.pkt_lost - n.links[slot].lost
+    // A packet that came after all may be taken off again.
+    n.stats.udp_lost += t.pkt_lost - std.num.min(t.pkt_lost, n.links[slot].lost)
     n.links[slot].lost = t.pkt_lost
     n.links[slot].queues_since = if t.smoothed_rtt_ns > QUEUE_MOST && t.smoothed_rtt_ns - QUEUE_MOST > t.min_rtt_ns { .Some(n.links[slot].queues_since ?? now_ns) } else { .None }
     if n.links[slot].queues_since is .Some(q) { oldest = .Some(std.num.min(oldest ?? q, q)) }

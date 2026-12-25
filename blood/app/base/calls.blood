@@ -128,6 +128,8 @@ pub struct Here {
     number: u16 = 0
     /// Everybody else, with what they show.
     people: Vec<media.wire.Person> = []
+    /// Who of them was there when an engine died, and the next one has not seen yet.
+    doubted: Vec<u16> = []
     /// Our own microphone hears somebody speak.
     loud: bool = false
     /// Why there is no microphone, or no sound at all.
@@ -258,6 +260,15 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
             h.number = seat
         }
         .Changed { person } => {
+            h.doubted.retain { x => x != person.seat }
+            // Whoever comes with another seat than before the engine died has left the old one.
+            if !h.people.any({ p => p.seat == person.seat }) {
+                for old in [p.seat for p in h.people if p.user == person.user && h.doubted.contains(p.seat)] {
+                    h.doubted.retain { x => x != old }
+                    h.people.retain { p => p.seat != old }
+                    c.pictures.hear(.Gone { seat: old })
+                }
+            }
             h.people.retain { p => p.seat != person.seat }
             h.people.push(person.clone())
         }
@@ -271,7 +282,8 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
             h.rights = rights
         }
         .Cleaning { cleaning } => h.cleaning = cleaning
-        .Broken => {
+        .Broken | .Died { .. } => {
+            if t is .Died { .. } { h.doubted = [p.seat for p in h.people] }
             h.reach = .Broken
             h.health = .None
             h.flows = .None
@@ -289,7 +301,14 @@ fn Calls.hear(mut c: Calls, t: CallTold) {
         .Unheard { on } => h.unheard = on
         .Blocked { on } => h.blocked = on
         .Coded { coded } => h.coded = coded
-        .Health { health } => h.health = .Some(health.clone())
+        .Health { health } => {
+            h.health = .Some(health.clone())
+            // By the first measurement the engine knows everybody.
+            for seat in std.mem.replace(mut h.doubted, []) {
+                h.people.retain { p => p.seat != seat }
+                c.pictures.hear(.Gone { seat })
+            }
+        }
         .Pictures { flows } => h.flows = .Some(flows.clone())
         .Limits { limits } => h.limits = limits.clone()
         // The numbers of an old Live are not those of the next.

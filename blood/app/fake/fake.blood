@@ -74,6 +74,8 @@ pub struct Fake {
     seats: i64 = 0
     /// The call engine stays on its way until `let_in`.
     hold_calls: bool = false
+    /// The call engine says nothing any more, not even how the line is.
+    silent_calls: bool = false
     /// What our camera and Live show, and why they do not.
     camera: Option<app.base.CallShot> = .None
     live: Option<app.base.CallShot> = .None
@@ -425,6 +427,8 @@ pub fn Fake.wait(mut f: Fake, ms: i64) -> Vec<app.base.Input> {
         if t.at_ms <= f.now_ms { f.out.push(.Timer { tag: t.tag.clone() }) } else { rest.push(Timer { tag: t.tag.clone(), at_ms: t.at_ms }) }
     }
     f.timers = move rest
+    // An engine in a call is never quiet for long.
+    if f.seat.is_some() && !f.silent_calls { f.out.push(.Call(.Gauge { gauge: app.base.CallGauge {} })) }
     std.mem.replace(mut f.out, [])
 }
 

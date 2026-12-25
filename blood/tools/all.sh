@@ -42,7 +42,7 @@ part client client
 # The page in a real browser, with a server inside the page. It takes the optimised build: tools/web-test.sh says why.
 web() { GELABBER_DB="$PWD/.blood/web" tools/web.sh demo && BROWSERS=chromium tools/web-test.sh; }
 part web web
-part calls plain calls sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood
+part calls plain calls sfu call opus dsp veil media/wire media/host media/edge media/line media/client media/web media/wasm media/sim/sim_tests.blood media/sim/day_tests.blood
 # These two run on a clock of their own, so a busy computer only makes them slower.
 bad_network="media.sim.five people on a bad network hear and see each other while they come, go and lose rights"
 part sim-a blood --db .blood/sim-a test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 0:4
