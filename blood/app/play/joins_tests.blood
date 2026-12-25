@@ -307,7 +307,7 @@ test "SRV-154 the owner of a listed server gives it a tag with an emoji, which w
     p.type_into("2 bis 4 Buchstaben oder Ziffern", "")
     p.press("Speichern")
     assert p.says("Ungespeicherte Änderungen") && p.sofa_kept().listing is .Some(l) && l.tag == "SEE"
-    assert p.hint("2 bis 4 Buchstaben oder Ziffern") == "Ein Tag hat 2 bis 4 Buchstaben oder Ziffern."
+    assert p.hint("2 bis 4 Buchstaben oder Ziffern") == "Ein Kürzel hat 2 bis 4 Buchstaben oder Ziffern."
     p.press("Zurücksetzen")
     p.press("Im Verzeichnis zeigen")
     assert !p.has("2 bis 4 Buchstaben oder Ziffern")
