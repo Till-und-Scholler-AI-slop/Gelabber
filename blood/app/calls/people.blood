@@ -95,10 +95,10 @@ fn tiles(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, free
 fn rows(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "call-people", key: 22, label: c.t(lang.calls.PEOPLE) })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p) })
+        b.enter(view.Node { kind: .Item, look: "grow", key: key_of(p), label: described(c, p) })
         enter_person(c, p, ON_STAGE, if p.speaks { "call-person-loud" } else { "call-person" }, mut b)
         face(c, p, 40, .Bg, mut b)
-        c.sign(p.user, "call-name", mut b)
+        c.sign(p.user, "body-as-is-cut", mut b)
         marks(c, p, 20, mut b)
         b.leave()
         pane(c, room, p, ON_STAGE, mut b)
@@ -109,7 +109,7 @@ fn rows(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b
 
 /// The lock and the places of a voice channel, at the end of its row.
 pub fn seats(c: app.base.Core, room: model.Room, mut b: view.Build<Msg>) {
-    if room.most > 0 { b.words(.Para, "room-seats", "${c.present(room.id).len()}/${room.most}") }
+    if room.most > 0 { b.words(.Para, "small", "${c.present(room.id).len()}/${room.most}") }
     if gate(c, room) is .Some(.Denied(.Lacks(_))) { kit.icon(mut b, "lock", 16) }
 }
 
@@ -160,7 +160,7 @@ pub fn draw_below(c: app.base.Core, room: model.Room, faces: bool, mut b: view.B
 fn only_faces(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "sitters-faces", label: c.t(lang.calls.PEOPLE) })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p), more: [.Tip { text: described(c, p) }] })
+        b.enter(view.Node { kind: .Item, look: "grow", key: key_of(p), label: described(c, p), more: [.Tip { text: described(c, p) }] })
         enter_person(c, p, IN_LIST, "sitter-face", mut b)
         face(c, p, 20, .Bg, mut b)
         b.leave()
@@ -187,7 +187,7 @@ fn crowd(c: app.base.Core, people: Vec<app.base.Present>, fold: u64, open: bool,
     b.enter(view.Node { kind: .Button, look: "sitters-crowd", label, flags: if open { view.EXPANDED } else { 0 }, on: [on] })
     if open { b.words(.Para, "sitter-name", lang.calls.people(c.language, people.len())) } else {
         for p in first.slice(0, CROWD) { kit.face(mut b, c.face(p.user, 18)) }
-        b.words(.Para, "sitters-rest", "+${people.len() - CROWD}")
+        b.words(.Para, "small-wide", "+${people.len() - CROWD}")
     }
     if open { kit.icon(mut b, "up", 16) }
     b.leave()
@@ -196,7 +196,7 @@ fn crowd(c: app.base.Core, people: Vec<app.base.Present>, fold: u64, open: bool,
 fn sitters(c: app.base.Core, room: model.Room, people: Vec<app.base.Present>, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "sitters", label: c.t(lang.calls.PEOPLE) })
     for p in people {
-        b.enter(view.Node { kind: .Item, look: "call-item", key: key_of(p), label: described(c, p) })
+        b.enter(view.Node { kind: .Item, look: "grow", key: key_of(p), label: described(c, p) })
         draw_still(c, room, p, "sitter-still", mut b)
         enter_person(c, p, IN_LIST, if p.speaks { "sitter-loud" } else { "sitter" }, mut b)
         let name = c.person(p.user)
@@ -217,9 +217,9 @@ fn pane(c: app.base.Core, room: model.Room, p: app.base.Present, place: u64, mut
     if p.user == c.me { return }
     let name = c.person(p.user)
     b.layer(pane_of(p, place), view.Node { kind: .Popover, look: "popover", label: name.clone() }) { mut b =>
-        b.el(.Row, "call-who") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
             kit.face(mut b, kit.Face { on: .Raised, ..c.face(p.user, 32) })
-            kit.name(mut b, .Heading, "call-name", name, c.hand(p.user))
+            kit.name(mut b, .Heading, "body-as-is-cut", name, c.hand(p.user))
         }
         person(c, room, p, place, mut b)
     }

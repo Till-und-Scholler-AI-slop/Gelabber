@@ -38,7 +38,7 @@ fn grid(s: State, c: app.base.Core, room: model.Room, people: Vec<app.base.Prese
     // A phone gives the whole width to every Live that plays, and half of it to the rest.
     let large = [x for x in all if phone && x.source is .Live && x.seat != 0 && plays(c, x)]
     if !large.is_empty() {
-        b.enter(view.Node { kind: .List, look: "stage-phone-lives", key: 26, label: c.t(lang.pictures.WATCHED) })
+        b.enter(view.Node { kind: .List, look: "col-8", key: 26, label: c.t(lang.pictures.WATCHED) })
         for x in large { shot(s, c, x, false, mut b) }
         b.leave()
     }
@@ -228,7 +228,7 @@ fn late_words(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<Ms
 
 /// Somebody without a picture, beside the pictures.
 fn card(c: app.base.Core, room: model.Room, p: app.base.Present, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Item, look: "stage-item", key: key_of(p), label: described(c, p), href: voice_mark(c, p.user, false) })
+    b.enter(view.Node { kind: .Item, look: "beside-4", key: key_of(p), label: described(c, p), href: voice_mark(c, p.user, false) })
     enter_person(c, p, ON_STAGE, if p.speaks { "stage-card-loud" } else { "stage-card" }, mut b)
     let name = c.person(p.user)
     kit.face(mut b, c.face(p.user, 40))
@@ -348,16 +348,16 @@ fn offers(c: app.base.Core, all: Vec<app.base.CallScreen>, windows: bool, mut b:
     if mine.is_empty() { return }
     let title = c.t(if windows { lang.pictures.WINDOWS } else { lang.pictures.SCREENS })
     b.words(.Heading, "offers-title", title)
-    b.enter(view.Node { kind: .List, look: "offers-list", key: if windows { 2 } else { 1 }, label: title.clone() })
+    b.enter(view.Node { kind: .List, look: "grow", key: if windows { 2 } else { 1 }, label: title.clone() })
     for i in 0..mine.len() {
         let x = mine[i].clone()
         let name = if windows { x.name.clone() } else { lang.pictures.screen(c.language, i + 1) }
         let on = b.on(.Press, Msg.Scene(.LiveFrom(x.from)))
-        b.enter(view.Node { kind: .Item, look: "offer-item", key: view.mix(x.from.id.to_u64(), if windows { 2 } else { 1 }) | 1 })
+        b.enter(view.Node { kind: .Item, look: "grow", key: view.mix(x.from.id.to_u64(), if windows { 2 } else { 1 }) | 1 })
         b.enter(view.Node { kind: .Button, look: "live-offer", label: name.clone(), on: [on] })
         kit.icon(mut b, if windows { "tiles" } else { "screen" }, 20)
-        b.words(.Para, "live-offer-name", name)
-        b.words(.Para, "offer-size", "${x.width} × ${x.height}")
+        b.words(.Para, "body-as-is-cut", name)
+        b.words(.Para, "small", "${x.width} × ${x.height}")
         b.leave()
         b.leave()
     }

@@ -56,7 +56,7 @@ fn when_dialog(c: app.base.Core, w: When, mut b: view.Build<Msg>) {
             .None => .None
         }
         if w.pick >= of.len() {
-            b.el(.Row, "when-fields") { mut b =>
+            b.el(.Row, "row-top-12") { mut b =>
                 kit.field(mut b, kit.Field { label: c.t(lang.later.DATE), value: w.date.clone(), kind: "date", key: 2 }, Msg.Date { text: "" })
                 kit.field(mut b, kit.Field { label: c.t(lang.later.CLOCK), value: w.clock.clone(), kind: "time", key: 3 }, Msg.Clock { text: "" })
             }

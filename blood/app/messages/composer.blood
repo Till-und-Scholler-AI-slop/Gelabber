@@ -181,8 +181,8 @@ fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.
                 b.enter(view.Node { kind: .Item, look: if out { "attached-gone" } else { "attached" }, key: f.id.n.to_u64() })
                 kit.icon(mut b, app.files.icon_of(f), 24)
                 b.el(.Col, "grow") { mut b =>
-                    b.words(.Para, "file-name", f.name)
-                    b.words(.Para, "file-size", if out { c.t(lang.messages.GOES) } else { lang.size(c.language, f.size) })
+                    b.words(.Para, "strong-as-is-cut", f.name)
+                    b.words(.Para, "small", if out { c.t(lang.messages.GOES) } else { lang.size(c.language, f.size) })
                 }
                 kit.button(mut b, kit.Button { label: if out { c.t(lang.messages.PUT_BACK) } else { c.t(lang.messages.REMOVE_FILE) }, tone: .Bare, icon: if out { "retry" } else { "close" }, words: false, small: true }, Msg.EditFile(e.id, f.id))
                 b.leave()
@@ -190,7 +190,7 @@ fn editor(s: State, c: app.base.Core, m: model.Message, e: Editing, mut b: view.
         }
     }
     if e.wrong is .Some(r) { b.words(.Alert, "field-error", c.why(r)) }
-    b.el(.Row, "message-again") { mut b =>
+    b.el(.Row, "beside-wrap") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.CANCEL), small: true }, Msg.StopEdit(e.id))
         let sends = view.SENDS | (if e.busy { view.BUSY } else if !may(c, m).edit { view.DISABLED } else { 0 })
         kit.button_on(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: sends }, [])
@@ -210,6 +210,6 @@ fn held(c: app.base.Core, room: model.Room, d: model.Denial, mut b: view.Build<M
     }
     b.enter(view.Node { kind: .Row, look: "composer-held", key: view.mix(room.id.n.to_u64(), 10) | 1 })
     kit.icon(mut b, match d { .TimedOut { .. } | .Waiting { .. } => "clock", .OnlyLooking => "eye", _ => "lock" }, 16)
-    b.words(.Status, "composer-why", text)
+    b.words(.Status, "words-muted", text)
     b.leave()
 }

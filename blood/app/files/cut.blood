@@ -248,7 +248,7 @@ fn draw_cut(c: app.base.Core, k: Cutting, mut b: view.Build<Msg>) {
     let busy = !(k.wait is .No)
     let off = if busy { view.DISABLED } else { 0 }
     let how = k.cut()
-    b.el(.Row, "cut-tools") { mut b =>
+    b.el(.Row, "wrap-mid") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.files.TURN), icon: "turn", tone: .Bare, flags: if k.wait is .Turn { view.BUSY } else { off } }, Msg.Cut(.Turn))
         kit.button(mut b, kit.Button { label: c.t(lang.files.SQUARE), icon: "rectangle", tone: .Bare, flags: off | (if k.square { view.SELECTED } else { 0 }) }, Msg.Cut(.Square))
         kit.button(mut b, kit.Button { label: c.t(lang.files.RESET), icon: "undo", tone: .Bare, flags: if how == model.File.Cut.whole(k.whole, 0) { view.DISABLED } else { off } }, Msg.Cut(.Reset))
@@ -267,7 +267,7 @@ fn cut_stage(c: app.base.Core, k: Cutting, mut b: view.Build<Msg>) {
         let (full_w, full_h) = (k.shown.width.to_f64(), k.shown.height.to_f64())
         let (x0, y0, x1, y1) = (spot(left + zoom * 0.0), spot(top + zoom * 0.0), spot(left + zoom * full_w), spot(top + zoom * full_h))
         let (bx0, by0, bx1, by1) = (spot(left + zoom * k.box.x), spot(top + zoom * k.box.y), spot(left + zoom * (k.box.x + k.box.w)), spot(top + zoom * (k.box.y + k.box.h)))
-        b.leaf(view.Node { kind: .Image, look: "cut-picture", key: view.mix(key_of(k.shown), 3) | 1, href: address(k.shown, 1), w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32(), flags: view.QUIET, more: [.Spot { x: x0, y: y0, name: "" }] })
+        b.leaf(view.Node { kind: .Image, look: "plain", key: view.mix(key_of(k.shown), 3) | 1, href: address(k.shown, 1), w: (x1 - x0).to_u32(), h: (y1 - y0).to_u32(), flags: view.QUIET, more: [.Spot { x: x0, y: y0, name: "" }] })
         // What is cut away lies in the dark.
         shade(11, x0, y0, x1, by0, mut b)
         shade(12, x0, by1, x1, y1, mut b)

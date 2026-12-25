@@ -44,7 +44,7 @@ fn draw_numbers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(x) = s.numbers.got else {
         if s.numbers.failed {
             b.words(.Para, "dialog-text", c.t(lang.stats.FAILED))
-            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry" }, Msg.Numbers(.Again)) }
+            b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.RETRY), icon: "retry" }, Msg.Numbers(.Again)) }
         } else { b.words(.Status, "dialog-text", c.t(lang.stats.LOADING)) }
         return
     }
@@ -55,7 +55,7 @@ fn draw_numbers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     for m in measures { chart(c, m, x.weeks, mut b) }
     busiest(c, c.t(lang.stats.TEXTS), c.t(lang.stats.NO_TEXTS), x.texts, false, mut b)
     busiest(c, c.t(lang.stats.VOICES), c.t(lang.stats.NO_VOICES), x.voices, true, mut b)
-    b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.stats.TABLE), icon: if s.numbers.table { "chevron-up" } else { "chevron" }, flags: if s.numbers.table { view.EXPANDED } else { 0 } }, Msg.Numbers(.Table)) }
+    b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.stats.TABLE), icon: if s.numbers.table { "chevron-up" } else { "chevron" }, flags: if s.numbers.table { view.EXPANDED } else { 0 } }, Msg.Numbers(.Table)) }
     if s.numbers.table { table(c, measures, x.weeks, mut b) }
 }
 
@@ -67,20 +67,20 @@ fn chart(c: app.base.Core, m: Measure, weeks: Vec<model.Server.Week>, mut b: vie
     kit.group(mut b, kit.Group { title: c.t(m.name()), text: hint }) { mut b =>
         let top: i64 = 1
         for w in weeks { top = std.num.max(top, halves(m.of(w))) }
-        b.enter(view.Node { kind: .Col, look: "stat-chart", flags: view.QUIET })
+        b.enter(view.Node { kind: .Col, look: "col-4", flags: view.QUIET })
         b.enter(view.Node { kind: .Row, look: "stat-weeks" })
         for w in weeks {
             let n = m.of(w)
             b.enter(view.Node { kind: .Col, look: "stat-week", more: [.Tip { text: "${c.t(lang.stats.WEEK)} ${monday_of(c, w)}: ${lang.stats.number(c.language, n)}" }] })
-            b.words(.Para, "stat-count", lang.stats.short(n))
+            b.words(.Para, "small", lang.stats.short(n))
             if n != .Some(0) { b.leaf(view.Node { kind: .Col, look: "stat-bar-${std.num.max(1, (halves(n) * STAT_STEPS + top / 2) / top)}${if n is .None { "-few" } else { "" }}" }) }
             b.leave()
         }
         b.leave()
         b.leaf(view.Node { kind: .Col, look: "line-across" })
         b.el(.Row, "stat-days") { mut b =>
-            if weeks.len() > 1 { b.words(.Para, "stat-day", monday_of(c, weeks[0])) }
-            b.words(.Para, "stat-day-last", c.t(lang.stats.THIS_WEEK))
+            if weeks.len() > 1 { b.words(.Para, "small-wide", monday_of(c, weeks[0])) }
+            b.words(.Para, "small", c.t(lang.stats.THIS_WEEK))
         }
         b.leave()
     }
@@ -91,15 +91,15 @@ fn busiest(c: app.base.Core, title: str, none: str, of: Vec<model.Server.Busy>, 
         let top: i64 = 1
         let any = false
         for x in of { top = std.num.max(top, halves(x.count)) }
-        b.enter(view.Node { kind: .List, look: "stat-busy", label: title.clone() })
+        b.enter(view.Node { kind: .List, look: "col-12", label: title.clone() })
         for x in of {
             // One that this page does not know was deleted just now.
             let .Some(r) = c.room_at(x.room) else { continue }
             any = true
-            b.enter(view.Node { kind: .Item, look: "stat-room", key: r.id.n.to_u64() })
-            b.el(.Row, "stat-words") { mut b =>
-                b.words(.Para, "stat-name", c.room_name(r))
-                b.words(.Para, "stat-count", if voice { lang.stats.minutes(c.language, x.count) } else { lang.stats.messages(c.language, x.count) })
+            b.enter(view.Node { kind: .Item, look: "col-4", key: r.id.n.to_u64() })
+            b.el(.Row, "row-8") { mut b =>
+                b.words(.Para, "body-cut", c.room_name(r))
+                b.words(.Para, "small", if voice { lang.stats.minutes(c.language, x.count) } else { lang.stats.messages(c.language, x.count) })
             }
             b.leaf(view.Node { kind: .Progress, look: "progress", flags: view.QUIET, more: [.Range { least: 0, most: 100, value: (halves(x.count) * 100 / top).to_i32() }] })
             b.leave()
@@ -111,21 +111,21 @@ fn busiest(c: app.base.Core, title: str, none: str, of: Vec<model.Server.Busy>, 
 
 /// The newest week on top.
 fn table(c: app.base.Core, measures: Vec<Measure>, weeks: Vec<model.Server.Week>, mut b: view.Build<Msg>) {
-    b.enter(view.Node { kind: .Col, look: "stat-table" })
-    b.enter(view.Node { kind: .Row, look: "stat-row", flags: view.QUIET })
+    b.enter(view.Node { kind: .Col, look: "col-8" })
+    b.enter(view.Node { kind: .Row, look: "row-top-8", flags: view.QUIET })
     b.words(.Para, "stat-head-week", c.t(lang.stats.WEEK))
-    for m in measures { b.words(.Para, "stat-head", c.t(m.column())) }
+    for m in measures { b.words(.Para, "small-wide", c.t(m.column())) }
     b.leave()
-    b.enter(view.Node { kind: .List, look: "stat-rows", label: c.t(lang.stats.TABLE) })
+    b.enter(view.Node { kind: .List, look: "col-8", label: c.t(lang.stats.TABLE) })
     let i = weeks.len()
     while i > 0 {
         i -= 1
         let w = weeks[i].clone()
         let said = "${c.t(lang.stats.WEEK)} ${monday_of(c, w)}"
         for m in measures { said.push(", ${c.t(m.name())}: ${lang.stats.number(c.language, m.of(w))}") }
-        b.enter(view.Node { kind: .Item, look: "stat-row", key: (w.monday_ms / 1000).to_u64(), label: said })
+        b.enter(view.Node { kind: .Item, look: "row-top-8", key: (w.monday_ms / 1000).to_u64(), label: said })
         b.words(.Para, "stat-cell-week", monday_of(c, w))
-        for m in measures { b.words(.Para, "stat-cell", if m.of(w) is .Some(n) { lang.number(c.language, n) } else { "<3" }) }
+        for m in measures { b.words(.Para, "body", if m.of(w) is .Some(n) { lang.number(c.language, n) } else { "<3" }) }
         b.leave()
     }
     b.leave()
@@ -134,25 +134,12 @@ fn table(c: app.base.Core, measures: Vec<Measure>, weeks: Vec<model.Server.Week>
 
 fn number_looks() -> Vec<kit.Look> {
     let out = [
-        kit.Look { name: "stat-chart", is: kit.Style { w: .Fill, gap: 4 } }
         kit.Look { name: "stat-weeks", is: kit.Style { row: true, w: .Fill, h: .Px(104), gap: 2, align: .End } }
         kit.Look { name: "stat-week", is: kit.Style { w: .Fill, h: .Fill, gap: 4, align: .Center, justify: .End } }
-        kit.Look { name: "stat-count", is: kit.Style { text: .Small, ink: .Muted } }
         kit.Look { name: "stat-days", is: kit.Style { row: true, w: .Fill, justify: .End } }
-        kit.Look { name: "stat-day", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
-        kit.Look { name: "stat-day-last", is: kit.Style { text: .Small, ink: .Muted } }
-        kit.Look { name: "stat-busy", is: kit.Style { w: .Fill, gap: 12 } }
-        kit.Look { name: "stat-room", is: kit.Style { w: .Fill, gap: 4 } }
-        kit.Look { name: "stat-words", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-        kit.Look { name: "stat-name", is: kit.Style { w: .Fill, text: .Body, ink: .Text, cut: true } }
-        kit.Look { name: "stat-table", is: kit.Style { w: .Fill, gap: 8 } }
-        kit.Look { name: "stat-rows", is: kit.Style { w: .Fill, gap: 8 } }
-        kit.Look { name: "stat-row", is: kit.Style { row: true, w: .Fill, gap: 8 } }
         // "21. Dezember" in one line, also on a phone.
         kit.Look { name: "stat-head-week", is: kit.Style { w: .Px(104), text: .Small, ink: .Muted } }
         kit.Look { name: "stat-cell-week", is: kit.Style { w: .Px(104), text: .Body, ink: .Text } }
-        kit.Look { name: "stat-head", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
-        kit.Look { name: "stat-cell", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     ]
     for i in 1i64..=STAT_STEPS {
         let bar = kit.Style { w: .Fill, max_w: 24, h: .Px((4 * i).to_u16()), radius: .Sm }

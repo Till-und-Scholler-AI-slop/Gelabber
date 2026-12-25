@@ -2,7 +2,6 @@ namespace app.members
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "members-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 16, b: 4, l: 16 }, gap: 4 } }
-    kit.Look { name: "members-count", is: kit.Style { w: .Fill, text: .Small, ink: .Muted } }
     kit.Look { name: "members-access", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Start, text: .Small, ink: .Muted } }
     kit.Look { name: "members", is: kit.Style { w: .Fill, h: .Fill, pad: kit.sides(8, 0), scroll: true } }
     kit.Look { name: "members-head", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 0, b: 0, l: 0 } } }
@@ -10,9 +9,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "members-title", is: kit.Style { text: .Caps, ink: .Muted, cut: true } }
     kit.Look { name: "members-item", is: kit.Style { row: true, w: .Fill, align: .Center } }
     kit.Look { name: "members-one", is: kit.Style { row: true, w: .Fill, h: .Px(44), dense: true, pad: kit.sides(8, 0), gap: 8, align: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
-    kit.Look { name: "members-name", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center } }
     kit.Look { name: "members-under", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, text: .Small, ink: .Muted } }
-    kit.Look { name: "members-words", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
     kit.Look { name: "members-live", is: kit.Style { w: .Fill, text: .Small, ink: .LiveText, cut: true } }
     kit.Look { name: "members-mark", is: kit.Style { row: true, align: .Center, ink: .Muted } }
 ] }

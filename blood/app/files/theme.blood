@@ -27,16 +27,16 @@ pub fn fetch_themes(mut s: State, mut c: app.base.Core) {
 fn theme_card(c: app.base.Core, f: model.File, t: model.Theme, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Section, look: "files-theme", key: key_of(f), label: "Theme: ${t.name}" })
     kit.theme_shot(t, mut b)
-    b.el(.Row, "files-theme-end") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "files-name", t.name)
-            b.words(.Para, "files-size", "Theme, ${c.t(if t.dark { lang.themes.DARK } else { lang.themes.LIGHT })}")
+            b.words(.Para, "strong-as-is-cut", t.name)
+            b.words(.Para, "small-cut", "Theme, ${c.t(if t.dark { lang.themes.DARK } else { lang.themes.LIGHT })}")
         }
         b.enter(view.Node { kind: .Link, look: "icon-button-sm", href: save_at(f), label: "${c.t(lang.files.SAVE_AS)}: ${f.name}" })
         kit.icon(mut b, "download", 16)
         b.leave()
     }
-    b.el(.Row, "files-theme-end") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.themes.TRY), small: true }, Msg.Wear { theme: t.clone(), keep: false })
         kit.button(mut b, kit.Button { label: c.t(lang.themes.KEEP), tone: .Bare, small: true }, Msg.Wear { theme: t.clone(), keep: true })
     }

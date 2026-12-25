@@ -2,7 +2,6 @@ namespace app.search
 
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "find-top", is: kit.Style { w: .Fill, pad: kit.Pad { t: 0, r: 16, b: 8, l: 16 }, gap: 8 } }
-    kit.Look { name: "find-chips", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "find-head", is: kit.Style { row: true, w: .Fill, pad: kit.sides(16, 0), gap: 8, align: .Center } }
     kit.Look { name: "find-count", is: kit.Style { w: .Fill, text: .Label, ink: .Muted } }
     kit.Look { name: "find-list", is: kit.Style { w: .Fill, h: .Fill, scroll: true, pad: kit.all(8), gap: 4 } }

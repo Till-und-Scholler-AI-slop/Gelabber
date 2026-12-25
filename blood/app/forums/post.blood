@@ -55,7 +55,7 @@ pub fn draw_closed(c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
     b.el(.Col, "composer-pane") { mut b =>
         b.enter(view.Node { kind: .Row, look: "composer-held", key: 12 })
         kit.icon(mut b, "lock", 16)
-        b.words(.Status, "composer-why", c.t(lang.forums.IS_CLOSED))
+        b.words(.Status, "words-muted", c.t(lang.forums.IS_CLOSED))
         if c.may(p.room, .ClosePost) { kit.button(mut b, kit.Button { label: c.t(lang.forums.REOPEN), word: c.t(lang.forums.REOPEN_SHORT), small: true }, Msg.Close(p.room, false)) }
         b.leave()
     }
@@ -68,7 +68,7 @@ pub fn large(s: State, c: app.base.Core, p: model.Post) -> Option<u64> { if p.fi
 pub fn draw_turns(s: State, c: app.base.Core, p: model.Post, mut b: view.Build<Msg>) {
     let n = p.files.len()
     if n < 2 { return }
-    b.enter(view.Node { kind: .Group, look: "post-turns", label: c.t(lang.forums.FILES) })
+    b.enter(view.Node { kind: .Group, look: "beside-8", label: c.t(lang.forums.FILES) })
     kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_BEFORE), tone: .Bare, icon: "previous", words: false }, Msg.Turn(-1))
     b.words(.Status, "post-small", "${std.num.min(s.at, n - 1) + 1} / $n")
     kit.button(mut b, kit.Button { label: c.t(lang.forums.FILE_NEXT), tone: .Bare, icon: "next", words: false }, Msg.Turn(1))

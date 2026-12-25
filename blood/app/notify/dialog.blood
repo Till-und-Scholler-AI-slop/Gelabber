@@ -27,7 +27,7 @@ fn muting(place: model.Notify.Place, direct: bool, mine: model.Notify.Choice, c:
                 kit.button(mut b, kit.Button { label: c.t(lang.notify.UNMUTE), small: true }, Msg.In { place: place.clone(), a: .Unmute })
             }
         } else {
-            b.el(.Row, "notify-chips") { mut b =>
+            b.el(.Row, "wrap-8") { mut b =>
                 for m in lang.notify.MUTES { kit.button(mut b, kit.Button { label: c.t(lang.notify.mute_time(m)), small: true }, Msg.In { place: place.clone(), a: .Mute { minutes: m } }) }
             }
         }

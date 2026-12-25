@@ -75,17 +75,17 @@ fn draw_list(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "op-none") { mut b => kit.message(mut b, "chat", c.t(if w.done { lang.operator.NO_DONE } else { lang.operator.NO_OPEN }), c.t(lang.operator.NO_FEEDBACK_TEXT)) }
         return
     }
-    b.enter(view.Node { kind: .List, look: "op-list", key: 3 })
+    b.enter(view.Node { kind: .List, look: "col-8", key: 3 })
     for e in page.entries {
-        b.enter(view.Node { kind: .Item, look: "op-item", key: e.id.n.to_u64() })
+        b.enter(view.Node { kind: .Item, look: "grow", key: e.id.n.to_u64() })
         let on = b.on(.Press, Msg.Open(e.id))
         b.enter(view.Node { kind: .Button, look: "op-entry", label: "${c.t(app.contact.kind_name(e.kind))}, ${author(e, c)}: ${e.text}", on: [on] })
-        b.el(.Row, "contact-head") { mut b =>
+        b.el(.Row, "wrap-mid") { mut b =>
             b.words(.Para, "contact-title", c.t(app.contact.kind_name(e.kind)))
-            b.words(.Para, "op-who", author(e, c))
-            b.words(.Para, "contact-when", c.moment(e.active_ms).full(c.language))
+            b.words(.Para, "words-own", author(e, c))
+            b.words(.Para, "small", c.moment(e.active_ms).full(c.language))
         }
-        b.words(.Para, "op-short", e.text)
+        b.words(.Para, "body-cut", e.text)
         b.leave()
         b.leave()
     }
@@ -124,7 +124,7 @@ fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Row, "op-row") { mut b => kit.chip(mut b, c.t(if e.done { lang.contact.DONE } else { lang.contact.OPEN })) }
         b.words(.Para, "op-text", e.text)
         if e.picture is .Some(f) { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
-        b.el(.List, "contact-about") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.operator.SENT), c.moment(e.made_ms).full(c.language), mut b)
             if e.inside is .Some(i) {
                 fact(c.t(lang.operator.FROM), if i.author is .Some(u) { "${u.name} (@${u.username})" } else if i.visitor { c.t(lang.operator.VISITOR) } else { c.t(lang.operator.ACCOUNT_GONE) }, mut b)
@@ -159,7 +159,7 @@ fn draw_entry(w: Work, failed: bool, c: app.base.Core, mut b: view.Build<Msg>) {
             return
         }
         let submit = b.on(.Submit, Msg.Answer)
-        b.enter(view.Node { kind: .Form, look: "op-form", label: c.t(lang.operator.ANSWER), on: [submit] })
+        b.enter(view.Node { kind: .Form, look: "col-16", label: c.t(lang.operator.ANSWER), on: [submit] })
         let error: Option<str> = match w.wrong { .Some(no) => .Some(if no is .Bad { why: .Empty, .. } { c.t(lang.contact.EMPTY) } else { lang.refusal(c.language, no) }), .None => .None }
         kit.field(mut b, kit.Field { label: c.t(lang.contact.YOUR_REPLY), value: w.reply.clone(), hint: c.t(if visitor { lang.operator.ANSWER_MAIL } else { lang.operator.ANSWER_APP }), error, limit: model.FEEDBACK_MOST, lines: true }, Msg.Reply { text: "" })
         b.el(.Row, "op-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.contact.REPLY), tone: .Main, flags: view.SENDS | (if w.busy { view.BUSY } else { 0 }) }, Msg.Answer) }

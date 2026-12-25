@@ -10,12 +10,10 @@ const INKS: [(str, kit.Color); 7] = [("text", .Text), ("pink", .Role4), ("red", 
 
 pub fn looks() -> Vec<kit.Look> {
     let out: Vec<kit.Look> = [
-        kit.Look { name: "board-page", is: kit.Style { w: .Fill, h: .Fill } }
         kit.Look { name: "board", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
         kit.Look { name: "board-held", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
         kit.Look { name: "board-draw", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
         kit.Look { name: "board-rub", is: kit.Style { w: .Fill, h: .Fill, bg: .Bg } }
-        kit.Look { name: "board-plane", is: kit.Style {} }
         kit.Look { name: "board-low", is: kit.Style { gap: 8, align: .Center, pin: .Bottom } }
         kit.Look { name: "board-corner", is: kit.Style { pad: kit.all(12), pin: .BottomEnd } }
         kit.Look { name: "board-top", is: kit.Style { pad: kit.all(12), pin: .TopEnd } }
@@ -38,7 +36,6 @@ pub fn looks() -> Vec<kit.Look> {
         kit.Look { name: "note-held", is: kit.Style { shadow: 1, ..NOTE } }
         kit.Look { name: "note-writing", is: kit.Style { line: .Focus, ..NOTE } }
         kit.Look { name: "note-words", is: kit.Style { w: .Fill, pad: kit.Pad { t: 8, r: 10, b: 8, l: 10 } } }
-        kit.Look { name: "note-sheet", is: kit.Style { w: .Fill } }
         kit.Look { name: "note-area", is: kit.Style { w: .Fill, min_h: 36, pad: kit.Pad { t: 8, r: 10, b: 8, l: 10 }, text: .Body, ink: .Text } }
         kit.Look { name: "note-count", is: kit.Style { w: .Fill, pad: kit.Pad { r: 10, b: 4, l: 10 }, text: .Small, ink: .Muted } }
         kit.Look { name: "note-over", is: kit.Style { w: .Fill, pad: kit.Pad { r: 10, b: 4, l: 10 }, text: .Small, ink: .DangerText, strong: true } }

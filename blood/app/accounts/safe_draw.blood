@@ -16,18 +16,18 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
     }
     kit.group(mut b, kit.Group { title: c.t(lang.accounts.PASSWORD), mark: "password" }) { mut b =>
         if !x.password { b.words(.Para, "dialog-text", c.t(lang.security.PASSWORD_NONE)) }
-        b.el(.Row, "safe-end") { mut b => kit.button(mut b, kit.Button { label: c.t(if x.password { lang.security.PASSWORD_CHANGE } else { lang.security.PASSWORD_SET }) }, SafeMsg.Open(.Password)) }
+        b.el(.Row, "wrap-8") { mut b => kit.button(mut b, kit.Button { label: c.t(if x.password { lang.security.PASSWORD_CHANGE } else { lang.security.PASSWORD_SET }) }, SafeMsg.Open(.Password)) }
     }
     if x.codes {
         kit.group(mut b, kit.Group { title: c.t(lang.security.SECOND), text: c.t(lang.security.SECOND_TEXT), mark: "two-factor" }) { mut b =>
             if x.second is .Some(on) {
                 b.words(.Para, "", lang.security.second_on(c.language, day(c, on.since_ms), on.left))
-                b.el(.Row, "safe-end") { mut b =>
+                b.el(.Row, "wrap-8") { mut b =>
                     kit.button(mut b, kit.Button { label: c.t(lang.security.CODES_NEW) }, SafeMsg.Open(.CodesAfresh))
                     kit.button(mut b, kit.Button { label: c.t(lang.security.TURN_OFF) }, SafeMsg.Open(.CodesOff))
                 }
             } else {
-                b.el(.Row, "safe-end") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.security.TURN_ON) }, SafeMsg.Open(.CodesStart)) }
+                b.el(.Row, "wrap-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.security.TURN_ON) }, SafeMsg.Open(.CodesStart)) }
             }
         }
     }
@@ -39,7 +39,7 @@ fn draw_safe(s: Safe, c: app.base.Core, mut b: view.Build<SafeMsg>) {
 
 fn draw_leaving(c: app.base.Core, mut b: view.Build<SafeMsg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.security.END), mark: "delete-account" }) { mut b =>
-        b.el(.Row, "safe-end") { mut b =>
+        b.el(.Row, "wrap-8") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.REST) }, SafeMsg.Open(.Rest))
             kit.button(mut b, kit.Button { label: c.t(lang.security.DELETE), tone: .Danger }, SafeMsg.Open(.Delete))
         }
@@ -56,7 +56,7 @@ fn passkeys(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeM
         }
         if !x.passkeys_on { return }
         let full = x.passkeys.len() >= model.PASSKEYS_MOST
-        b.el(.Row, "safe-end") { mut b =>
+        b.el(.Row, "wrap-8") { mut b =>
             if c.browser {
                 let why = if full { c.t(lang.security.PASSKEY_FULL) } else if !c.passkeys { c.t(lang.security.PASSKEY_NOT_HERE) } else { "" }
                 kit.button(mut b, kit.Button { label: c.t(lang.security.PASSKEY_ADD), flags: if why.is_empty() { 0 } else { view.DISABLED }, why }, SafeMsg.Open(.PasskeyAdd))
@@ -92,7 +92,7 @@ fn devices(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMs
                 if !d.here { kit.button(mut b, kit.Button { label: c.t(lang.security.SIGN_OUT), small: true, why: lang.security.sign_out_button(c.language, name) }, SafeMsg.Open(.SignOut { id: d.id, name: name.clone() })) }
             }
         }
-        b.el(.Row, "safe-end") { mut b =>
+        b.el(.Row, "wrap-8") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(lang.security.LET_IN_TITLE), icon: "plus" }, SafeMsg.Open(.Code))
             if x.devices.len() > 1 { kit.button(mut b, kit.Button { label: c.t(lang.security.SIGN_OUT_OTHERS) }, SafeMsg.Open(.SignOutOthers)) }
         }
@@ -117,7 +117,7 @@ fn archive(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMs
     }
     let early = x.archive is .Some(a) && a.again_ms > c.now_ms
     kit.group(mut b, kit.Group { title: c.t(lang.security.ARCHIVE), text }) { mut b =>
-        b.el(.Row, "safe-end") { mut b =>
+        b.el(.Row, "wrap-8") { mut b =>
             if x.archive is .Some(a) && a.is is .Ready { .. } {
                 b.enter(view.Node { kind: .Link, look: "main", href: model.ARCHIVE_PATH.clone() })
                 b.run(c.t(lang.security.ARCHIVE_GET))
@@ -131,10 +131,10 @@ fn archive(x: model.Account.Security, c: app.base.Core, mut b: view.Build<SafeMs
 fn row(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, end: (mut view.Build<SafeMsg>) -> ()) { row_with(mut b, key, icon, name, text, { mut _ => }, end) }
 
 fn row_with(mut b: view.Build<SafeMsg>, key: u64, icon: str, name: str, text: str, mark: (mut view.Build<SafeMsg>) -> (), end: (mut view.Build<SafeMsg>) -> ()) {
-    b.enter(view.Node { kind: .Row, look: "safe-row", key, label: name.clone() })
+    b.enter(view.Node { kind: .Row, look: "row-12", key, label: name.clone() })
     if !icon.is_empty() { kit.icon(mut b, icon, 20) }
-    b.enter(view.Node { kind: .Col, look: "safe-words" })
-    b.enter(view.Node { kind: .Row, look: "safe-head" })
+    b.enter(view.Node { kind: .Col, look: "col-2" })
+    b.enter(view.Node { kind: .Row, look: "wrap-mid" })
     b.words(.Para, "safe-name", name)
     mark(mut b)
     b.leave()
@@ -242,15 +242,15 @@ fn deed(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
 /// The servers that are in the way. Each goes to another member or ends, and leaves the list.
 fn settle(s: Safe, c: app.base.Core, phone: bool, mut b: view.Build<SafeMsg>) {
     alert(mut b, c.t(lang.security.OWNER))
-    b.enter(view.Node { kind: .List, look: "safe-owned", label: c.t(lang.security.OWNED) })
+    b.enter(view.Node { kind: .List, look: "col-16", label: c.t(lang.security.OWNED) })
     for h in s.owned(c) {
         let key = h.id.n.to_u64()
-        b.enter(view.Node { kind: .Item, look: "safe-own", key, label: h.name.clone() })
+        b.enter(view.Node { kind: .Item, look: "col-8", key, label: h.name.clone() })
         let heirs = heirs(c, h.id)
         b.words(.Para, "safe-name", h.name)
-        b.words(.Para, "me-user", if heirs.is_empty() { c.t(lang.security.NO_HEIR) } else { lang.operator.members(c.language, c.members_of(h.id).len().to_i64()) })
+        b.words(.Para, "small-cut", if heirs.is_empty() { c.t(lang.security.NO_HEIR) } else { lang.operator.members(c.language, c.members_of(h.id).len().to_i64()) })
         if !(s.settling is .Some(x) && x.server == h.id) {
-            b.el(.Row, "safe-end") { mut b =>
+            b.el(.Row, "wrap-8") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.community.TRANSFER), flags: if heirs.is_empty() { view.DISABLED } else { 0 }, why: if heirs.is_empty() { c.t(lang.security.NO_HEIR) } else { "" } }, SafeMsg.Settle { server: h.id, ends: false })
                 kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger }, SafeMsg.Settle { server: h.id, ends: true })
             }
@@ -306,7 +306,7 @@ fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
         .Email => kit.field(mut b, kit.Field { label: c.t(lang.security.EMAIL_NEW), value: s.email.clone(), fill: "email", error: at_field(s, c, .Email), flags: view.AUTOFOCUS, key: 12 }, SafeMsg.Email { text: "" })
         .CodesScan { key, address } => {
             b.el(.Col, "enter-code") { mut b => kit.qr(mut b, c.t(lang.security.SCAN_LABEL), address) }
-            b.el(.Row, "safe-row") { mut b =>
+            b.el(.Row, "row-12") { mut b =>
                 b.words(.Para, "safe-key", key)
                 kit.button(mut b, kit.Button { label: c.t(lang.security.COPY_KEY), icon: if s.kept { "check" } else { "copy" }, small: true }, SafeMsg.CopyKey)
             }
@@ -315,7 +315,7 @@ fn body(s: Safe, d: Deed, c: app.base.Core, mut b: view.Build<SafeMsg>) {
             b.enter(view.Node { kind: .List, look: "safe-codes", label: c.t(lang.security.CODES) })
             for x in list { b.words(.Item, "safe-code", x) }
             b.leave()
-            b.el(.Row, "safe-end") { mut b =>
+            b.el(.Row, "wrap-8") { mut b =>
                 kit.button(mut b, kit.Button { label: c.t(lang.security.COPY), icon: "copy" }, SafeMsg.CopyCodes)
                 kit.button(mut b, kit.Button { label: c.t(lang.security.STORE), icon: "download" }, SafeMsg.KeepCodes)
             }

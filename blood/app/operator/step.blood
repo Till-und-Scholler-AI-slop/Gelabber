@@ -251,7 +251,7 @@ fn Step.fault(x: Step, at: Spot, c: app.base.Core) -> Option<str> {
 
 fn draw_pick(x: Step, act: Act, i: u64, c: app.base.Core, mut b: view.Build<Msg>) {
     let p = x.picks[i]
-    b.enter(view.Node { kind: .Group, look: "op-pick", label: p.name.clone(), key: 30 + i })
+    b.enter(view.Node { kind: .Group, look: "col-12", label: p.name.clone(), key: 30 + i })
     if act is .Delete(_) {
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.operator.GIVE_ON) }, kit.Choice { label: c.t(lang.operator.GIVE_DROP) }]
         let lacks = x.tried && (p.give.is_none() || p.give == .Some(true) && p.to.is_none())

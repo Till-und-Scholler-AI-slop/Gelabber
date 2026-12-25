@@ -21,13 +21,13 @@ fn card(x: Card, c: app.base.Core, mut b: view.Build<Msg>) {
     let open = b.on(.Press, Msg.Open(x.key))
     b.enter(view.Node { kind: .Button, look: "card-body", key: 1, label: words(c, x), on: [open] })
     if t.user is .Some(id) { kit.face(mut b, kit.Face { name: if t.by.is_empty() { c.person(id) } else { t.by.clone() }, on: .Raised, ..c.face(id, 40) }) }
-    b.enter(view.Node { kind: .Col, look: "card-words" })
-    b.enter(view.Node { kind: .Row, look: "card-head" })
-    b.words(.Para, if hides || t.place.is_empty() && t.text.is_empty() { "card-alone" } else { "card-title" }, title)
+    b.enter(view.Node { kind: .Col, look: "col-2" })
+    b.enter(view.Node { kind: .Row, look: "row-8" })
+    b.words(.Para, if hides || t.place.is_empty() && t.text.is_empty() { "card-alone" } else { "label-strong-cut" }, title)
     if x.count > 1 { b.words(.Para, "card-count", lang.notify.number(x.count)) }
     b.leave()
-    if !hides && !t.place.is_empty() { b.words(.Para, "card-place", t.place) }
-    if !hides && !t.text.is_empty() { b.words(.Para, "card-text", short(t.text)) }
+    if !hides && !t.place.is_empty() { b.words(.Para, "small-cut", t.place) }
+    if !hides && !t.text.is_empty() { b.words(.Para, "body", short(t.text)) }
     b.leave()
     b.leave()
     if is_preview(c, t) { kit.button(mut b, kit.Button { label: c.t(lang.notify.PREVIEW_OFF), tone: .Bare, icon: "bell-off", words: false, small: true }, Msg.NoPreview(x.key)) }
@@ -58,7 +58,7 @@ fn offer_card(o: Offer, c: app.base.Core, mut b: view.Build<Msg>) {
         .On => lang.notify.OFFER_ON
         .Blocked => lang.notify.OFFER_BLOCKED
     }
-    b.words(.Status, "card-text", c.t(text))
+    b.words(.Status, "body", c.t(text))
     if o is .Asks | .Waits {
         let waits = o is .Waits
         b.enter(view.Node { kind: .Row, look: "card-buttons" })

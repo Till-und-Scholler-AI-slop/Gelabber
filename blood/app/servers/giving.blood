@@ -166,12 +166,12 @@ fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
     let there = s.giving.invite is .Some(_)
     kit.dialog(mut b, phone, lang.invites.title(c.language, name), Msg.Shut) { mut b =>
         b.words(.Para, "dialog-text", c.t(what_it_does(s, c)))
-        b.el(.Row, "link-row") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
             let link = match s.giving.invite { .Some(i) => model.Invite.link(c.public, i.code).replace("https://", ""), .None => c.t(lang.LOADING) }
             // Whoever takes the link from here has it, too: `take_back` must hear of it.
             let on = b.on(.Press, Msg.Give(.Copy))
             b.enter(view.Node { kind: .Button, look: "link-press", label: "${c.t(lang.invites.LINK)}: $link", flags: if there { 0 } else { view.DISABLED }, on: [on] })
-            b.words(.Para, "link-words", link)
+            b.words(.Para, "body-cut", link)
             b.leave()
             kit.button(mut b, kit.Button { label: c.t(lang.invites.COPY), word: c.t(lang.invites.COPY_WORD), tone: .Main, icon: "copy", flags: view.AUTOFOCUS | (if there { 0 } else { view.BUSY }) }, Msg.Give(.Copy))
             if c.shares { kit.button(mut b, kit.Button { label: c.t(lang.invites.SHARE), icon: "upload", words: false, flags: if there { 0 } else { view.DISABLED } }, Msg.Give(.Share)) }
@@ -197,9 +197,9 @@ fn draw_giving(s: State, c: app.base.Core, phone: bool, mut b: view.Build<Msg>) 
 fn draw_given_roles(s: State, c: app.base.Core, server: model.Id<model.Server>, mut b: view.Build<Msg>) {
     let roles = givable(c, server)
     if roles.is_empty() { return }
-    b.enter(view.Node { kind: .Section, look: "give-part", label: c.t(lang.invites.ROLES) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.invites.ROLES) })
     b.words(.Para, "field-label", c.t(lang.invites.ROLES))
-    b.el(.Row, "give-roles") { mut b => for r in roles { kit.chip_choice(mut b, r.name, s.giving.terms.roles.contains(r.id), Msg.Give(.Role(r.id))) } }
+    b.el(.Row, "wrap-8") { mut b => for r in roles { kit.chip_choice(mut b, r.name, s.giving.terms.roles.contains(r.id), Msg.Give(.Role(r.id))) } }
     b.words(.Status, "field-hint", c.t(if s.giving.terms.roles.is_empty() { lang.invites.ROLES_HINT } else { lang.invites.ROLES_WARN }))
     b.leave()
 }
@@ -209,7 +209,7 @@ fn draw_friends(s: State, c: app.base.Core, server: model.Id<model.Server>, mut 
     for f in c.social.friends { if !c.is_gone(f.user) { all.push(f.user) } }
     if all.is_empty() { return }
     all.sort_by { x, y => std.text.lower(c.person(x)).cmp(std.text.lower(c.person(y))) }
-    b.enter(view.Node { kind: .Section, look: "give-part", label: c.t(lang.invites.FRIENDS) })
+    b.enter(view.Node { kind: .Section, look: "col-8", label: c.t(lang.invites.FRIENDS) })
     b.words(.Para, "field-label", c.t(lang.invites.FRIENDS))
     let find = if all.len() >= FIND_FROM { std.text.lower(s.giving.find.trim()) } else { "" }
     if all.len() >= FIND_FROM { kit.search(mut b, kit.Search { label: c.t(lang.invites.FIND_FRIEND), value: s.giving.find.clone() }, Msg.Give(.Find { text: "" })) }
@@ -230,8 +230,8 @@ fn draw_friend(s: State, c: app.base.Core, server: model.Id<model.Server>, id: m
     b.enter(view.Node { kind: .Item, look: "give-friend", key: id.n.to_u64() })
     kit.face(mut b, c.face(id, 32))
     b.el(.Col, "grow") { mut b =>
-        c.sign(id, "person-name", mut b)
-        if state is .Some(.Failed(r)) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if c.people.get_view(id) is .Some(u) { b.words(.Para, "person-user", "@${u.username}") }
+        c.sign(id, "body-cut", mut b)
+        if state is .Some(.Failed(r)) { b.words(.Alert, "field-error", lang.refusal(c.language, r)) } else if c.people.get_view(id) is .Some(u) { b.words(.Para, "small-cut", "@${u.username}") }
     }
     if c.member(server, id).is_some() { b.words(.Para, "give-there", c.t(lang.invites.IS_THERE)) } else if state is .Some(.Sent) { b.words(.Status, "give-there", c.t(lang.invites.SENT)) } else {
         let word = c.t(lang.invites.SEND)

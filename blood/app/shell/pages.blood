@@ -198,7 +198,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Col, look: "forum-write", key: view.mix(id.n.to_u64(), 0x4e) | 1 })
     b.el(.Col, "forum-form") { mut b =>
         b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_new(s.forums, c, room, mut b) }
-        b.el(.Col, "forum-text") { mut b =>
+        b.el(.Col, "col-4") { mut b =>
             b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_text_label(c, room, mut b) }
             b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.composer(s.messages, c, room, mut b) }
         }
@@ -209,7 +209,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
 
 /// The messages of the open room, with the field to write under them.
 fn messages(s: State, mut b: view.Build<Msg>) {
-    b.el(.Col, "talk-frame") { mut b =>
+    b.el(.Col, "fill") { mut b =>
         b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw(s.messages, s.core, mut b) }
         b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bar(s.core, mut b) }
     }
@@ -364,7 +364,7 @@ fn side_body(s: State, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
     b.el(.Row, if phone { "bar" } else { "head" }) { mut b =>
         if phone { back(c, mut b) }
-        b.words(.Heading, "head-title", side_heading(s))
+        b.words(.Heading, "head-cut", side_heading(s))
         if is_full(c) && c.side == .Some(.Chat) { chat_tools(s, mut b) }
         if !phone { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.CloseSide) }
     }

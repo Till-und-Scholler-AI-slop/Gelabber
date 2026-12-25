@@ -30,7 +30,7 @@ pub fn draw_code<Msg: std.Storable>(mut b: view.Build<Msg>, look: str, lang_name
 
 /// Every line with its number before it. `w` is the width of a line, or 0 for lines that go on below where they do not fit.
 pub fn draw_lines<Msg: std.Storable>(mut b: view.Build<Msg>, lang_name: str, code: str, w: u32) {
-    b.enter(view.Node { kind: .Col, look: "code-lines", w })
+    b.enter(view.Node { kind: .Col, look: "grow", w })
     let number: u64 = 1
     begin_line(mut b, number)
     for p in pieces(lang_name, code) {
@@ -51,7 +51,7 @@ pub fn draw_lines<Msg: std.Storable>(mut b: view.Build<Msg>, lang_name: str, cod
 }
 
 fn begin_line<Msg: std.Storable>(mut b: view.Build<Msg>, number: u64) {
-    b.enter(view.Node { kind: .Row, look: "code-line" })
+    b.enter(view.Node { kind: .Row, look: "row-top-12" })
     b.words(.Para, "code-count", "$number")
     b.enter(view.Node { kind: .Pre, look: "code-words" })
 }

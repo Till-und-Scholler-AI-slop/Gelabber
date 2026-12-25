@@ -106,14 +106,14 @@ pub fn draw_rings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let talk = room.server.is_none()
         let (title, text) = ring_words(c, x.ring)
         b.enter(view.Node { kind: .Section, look: "ring-card", key: view.mix(x.ring.room.n.to_u64(), 0x72696e67) | 1, label: title.clone() })
-        b.el(.Row, "ring-who") { mut b =>
+        b.el(.Row, "row-12") { mut b =>
             kit.face(mut b, kit.Face { name: c.person_in(room.server, x.ring.by), on: .Raised, ..c.face(x.ring.by, 40) })
-            b.el(.Col, "ring-words") { mut b =>
+            b.el(.Col, "col-2") { mut b =>
                 b.words(.Para, "ring-title", title)
-                if !text.is_empty() { b.words(.Para, "ring-place", text) }
+                if !text.is_empty() { b.words(.Para, "small-cut", text) }
             }
         }
-        b.el(.Row, "ring-buttons") { mut b =>
+        b.el(.Row, "row-top-8") { mut b =>
             kit.button(mut b, kit.Button { label: c.t(if talk { lang.calls.DECLINE } else { lang.calls.LATER }), icon: if talk { "hang-up" } else { "" }, tone: .Quiet, wide: true }, Msg.Decline(x.ring.room))
             kit.button(mut b, kit.Button { label: c.t(if talk { lang.calls.ACCEPT } else { lang.calls.JOIN }), icon: if talk { "call" } else { "voice-room" }, tone: .Main, wide: true }, Msg.Answer(x.ring.room))
         }
@@ -127,9 +127,9 @@ fn callees(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>)
     b.enter(view.Node { kind: .List, look: "callees", key: 62, label: c.t(lang.calls.CALLED) })
     for x in c.calls.calling[i].people {
         let name = c.person(x.user)
-        b.enter(view.Node { kind: .Item, look: "callee", key: view.mix(x.user.n.to_u64(), 3) | 1 })
+        b.enter(view.Node { kind: .Item, look: "beside-8", key: view.mix(x.user.n.to_u64(), 3) | 1 })
         kit.face(mut b, c.face(x.user, 24))
-        b.words(.Status, "callee-words", "$name: ${c.t(match x.now { .Rings => lang.calls.RINGS, .Silent => lang.calls.NO_ANSWER, .Declined => lang.calls.DECLINED, .TooSoon => lang.calls.TOO_SOON })}")
+        b.words(.Status, "small", "$name: ${c.t(match x.now { .Rings => lang.calls.RINGS, .Silent => lang.calls.NO_ANSWER, .Declined => lang.calls.DECLINED, .TooSoon => lang.calls.TOO_SOON })}")
         b.leave()
     }
     b.leave()
@@ -169,8 +169,8 @@ pub fn draw_talk(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
     let no = gate(c, room)
     b.enter(view.Node { kind: .Section, look: "talk-runs", key: 63, label: c.t(lang.calls.CALL) })
     b.el(.Col, "grow") { mut b =>
-        if !people.is_empty() { b.words(.Para, "call-name", "${c.t(lang.calls.CALL)} · ${lang.calls.people(c.language, people.len())} · ${time(c, room.id)}") }
-        if s.over is .Some(o) && o.room == room.id { b.words(.Alert, "error", o.text) } else if no is .Some(r) { b.words(.Para, "call-time", refused(c, r)) } else { b.words(.Para, "call-time", lang.calls.summary(c.language, [c.person(p.user) for p in people])) }
+        if !people.is_empty() { b.words(.Para, "body-as-is-cut", "${c.t(lang.calls.CALL)} · ${lang.calls.people(c.language, people.len())} · ${time(c, room.id)}") }
+        if s.over is .Some(o) && o.room == room.id { b.words(.Alert, "error", o.text) } else if no is .Some(r) { b.words(.Para, "small-cut", refused(c, r)) } else { b.words(.Para, "small-cut", lang.calls.summary(c.language, [c.person(p.user) for p in people])) }
     }
     if no.is_none() { kit.button(mut b, kit.Button { label: c.t(if people.is_empty() { lang.calls.CALL_AGAIN } else { lang.calls.JOIN }), icon: "call", tone: .Main, small: true }, Msg.Join(room.id)) }
     if failed { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutOver) }

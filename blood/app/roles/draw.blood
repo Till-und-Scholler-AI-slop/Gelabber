@@ -6,7 +6,7 @@ const MENU: u64 = 7101
 const FILTER_FROM: u64 = 8
 
 pub fn draw_section(s: State, c: app.base.Core, key: str, mut b: view.Build<Msg>) {
-    b.el(.Col, "roles-page") { mut b =>
+    b.el(.Col, "col-16") { mut b =>
         if key == "access" { if c.place is .Settings { of: .Room { room, .. }, .. } { draw_access(s, c, room, mut b) } } else { page(s, c, mut b) }
     }
 }
@@ -17,7 +17,7 @@ fn page(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         editor(s, c, mut b)
         return
     }
-    b.el(.Row, "roles-head") { mut b =>
+    b.el(.Row, "row-16") { mut b =>
         b.words(.Para, "roles-hint", c.t(lang.roles.HINT))
         let full = roles_of(c).len() >= model.ROLES_MOST
         kit.button(mut b, kit.Button { label: c.t(lang.roles.NEW), tone: .Main, icon: "plus", flags: if full { view.DISABLED } else { 0 }, why: if full { c.t(lang.roles.FULL) } else { "" } }, .New)
@@ -40,7 +40,7 @@ fn list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let counts = Map.new<model.Id<model.Role>, u64>()
     let people = c.members_of(server)
     for u in people { if c.member(server, u) is .Some(m) { for r in m.roles { counts.insert(r, (counts.lookup(r) ?? 0) + 1) } } }
-    b.enter(view.Node { kind: .List, look: "roles-rows", label: c.t(lang.roles.TITLE) })
+    b.enter(view.Node { kind: .List, look: "col-2", label: c.t(lang.roles.TITLE) })
     for i in 0..all.len() {
         let r: view model.Role = all[i]
         if !find.is_empty() && !std.text.lower(r.name).contains(find) { continue }
@@ -51,8 +51,8 @@ fn list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: if here { "roles-here" } else { "roles-row" }, key: 1 })
     b.enter(view.Node { kind: .Button, look: "roles-open", flags: if here { view.SELECTED } else { 0 }, label: "${c.t(lang.roles.EVERYBODY)}, ${lang.servers.member_count(c.language, people.len())}", on: [open] })
     kit.swatch(mut b, 0)
-    b.words(.Para, "roles-name", c.t(lang.roles.EVERYBODY))
-    b.words(.Para, "roles-count", "${people.len()}")
+    b.words(.Para, "body-as-is-cut", c.t(lang.roles.EVERYBODY))
+    b.words(.Para, "small", "${people.len()}")
     b.leave()
     b.leave()
     b.leave()
@@ -70,8 +70,8 @@ fn row(s: State, c: app.base.Core, r: model.Role, at: u64, count: u64, moves: bo
     if moves && (may_move(c, r.id, at + 1) || at > 0 && may_move(c, r.id, at - 1)) { more.push(.Drag { name: "role:${r.id.n}" }) }
     b.enter(view.Node { kind: .Button, look: "roles-open", label: "${r.name}, ${lang.servers.member_count(c.language, count)}", flags: if here { view.SELECTED } else { 0 }, more: move more, on: [open] })
     kit.swatch(mut b, r.colour)
-    b.words(.Para, "roles-name", if r.icon.is_empty() { r.name.clone() } else { "${r.name} ${r.icon}" })
-    b.words(.Para, "roles-count", "$count")
+    b.words(.Para, "body-as-is-cut", if r.icon.is_empty() { r.name.clone() } else { "${r.name} ${r.icon}" })
+    b.words(.Para, "small", "$count")
     b.leave()
     menu(s, c, r, at, mut b)
     b.leave()
@@ -98,7 +98,7 @@ fn why(c: app.base.Core, no: Option<model.Refusal>) -> str { match no { .Some(n)
 
 fn editor(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let phone = c.shape is .Phone
-    b.enter(view.Node { kind: .Col, look: "roles-editor", key: 2 })
+    b.enter(view.Node { kind: .Col, look: "col-16", key: 2 })
     match current(s, c) {
         .Some(r) => role(s, c, r, mut b)
         .None => {
@@ -111,7 +111,7 @@ fn editor(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn phone_head(c: app.base.Core, name: str, mut b: view.Build<Msg>) {
-    b.el(.Row, "roles-back") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.BACK), tone: .Bare, icon: "back", words: false }, .List)
         b.words(.Heading, "roles-part", name)
     }
@@ -154,7 +154,7 @@ fn look(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     b.leave()
     colours(c, c.t(lang.roles.COLOUR), r.colour, 0, off, mut b) { n => Msg.Set { edit: .Colour { first: n, second: if n == 0 || n == r.second { 0 } else { r.second } }, at: 1 } }
     if r.colour != 0 { colours(c, c.t(lang.roles.SECOND), r.second, r.colour, off, mut b) { n => Msg.Set { edit: .Colour { first: r.colour, second: n }, at: 1 } } }
-    b.el(.Col, "roles-switches") { mut b =>
+    b.el(.Col, "grow") { mut b =>
         set_row(s, c, 2, kit.Switch { label: c.t(lang.roles.APART), hint: c.t(lang.roles.APART_HINT), on: r.apart, flags: off }, .Set { edit: .Apart(!r.apart), at: 2 }, mut b)
         set_row(s, c, 3, kit.Switch { label: c.t(lang.roles.MENTIONABLE), hint: c.t(lang.roles.MENTIONABLE_HINT), on: r.mentionable, flags: off }, .Set { edit: .Mentionable(!r.mentionable), at: 3 }, mut b)
         let picks: Option<model.Refusal> = if r.self_assignable { .None } else { why_not(c, .Edit { at: place(c, r.id), flags: r.flags, self_assignable: true }) }
@@ -173,7 +173,7 @@ fn colours(c: app.base.Core, label: str, now: u32, without: u32, off: u32, mut b
     b.enter(view.Node { kind: .Para, look: "field-label", flags: view.QUIET })
     b.run(label)
     b.leave()
-    b.enter(view.Node { kind: .Group, look: "roles-colours", label: label.clone() })
+    b.enter(view.Node { kind: .Group, look: "wrap-4", label: label.clone() })
     let chip = if c.shape is .Phone { "roles-colour-phone" } else { "roles-colour" }
     for n in 0..=model.ROLE_COLOURS {
         if n != 0 && n == without { continue }
@@ -205,7 +205,7 @@ fn rights_page(s: State, c: app.base.Core, role: Option<model.Role>, mut b: view
     }
     for (title, first, end) in GROUPS {
         kit.group(mut b, kit.Group { title: c.t(title), key: first + 1 }) { mut b =>
-            b.el(.Col, "roles-switches") { mut b =>
+            b.el(.Col, "grow") { mut b =>
                 for flag in SHOWN[first..end] {
                     if role.is_none() && flag is .Administrator { continue }
                     right(s, c, role, now, flag, mut b)
@@ -231,7 +231,7 @@ fn right(s: State, c: app.base.Core, role: Option<model.Role>, now: model.Flags,
 fn people(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     let all = holders(c, r.id)
     let no = locked(c, r)
-    b.el(.Row, "roles-tools") { mut b =>
+    b.el(.Row, "wrap-8") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.roles.ADD_PEOPLE), icon: "plus", flags: if no.is_some() { view.DISABLED } else { 0 }, why: why(c, no) }, .Adding)
         if !s.adding && !s.ticked.is_empty() { kit.button(mut b, kit.Button { label: lang.roles.take_count(c.language, s.ticked.len()), tone: .Danger }, .Take) }
     }
@@ -239,7 +239,7 @@ fn people(s: State, c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
         b.words(.Para, "field-hint", c.t(lang.roles.NOBODY))
         return
     }
-    b.enter(view.Node { kind: .List, look: "roles-people", label: c.t(lang.roles.TAB_MEMBERS) })
+    b.enter(view.Node { kind: .List, look: "col-2", label: c.t(lang.roles.TAB_MEMBERS) })
     for u in all {
         b.enter(view.Node { kind: .Item, key: view.mix(u.n.to_u64(), 1) | 1 })
         person(s, c, u, no.is_some(), mut b)
@@ -255,7 +255,7 @@ fn person(s: State, c: app.base.Core, u: model.Id<model.User>, off: bool, mut b:
     b.enter(view.Node { kind: .Check, look: "choice-row", label: name.clone(), flags: (if on { view.CHECKED } else { 0 }) | (if off { view.DISABLED } else { 0 }), on: [press] })
     kit.tick(mut b, on, false)
     kit.face(mut b, c.face(u, 24))
-    b.words(.Para, "roles-person", name)
+    b.words(.Para, "body-as-is-cut", name)
     if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", c.handle(p)) }
     b.leave()
 }
@@ -266,7 +266,7 @@ fn rooms(c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
     let .Some(realm) = c.realms.get_view(server) else { return }
     let one = realm.law.member(rights.MemberFacts { user: model.Id<model.User> { n: 0 }, roles: [r.id], accepted_rules: true })
     let n: u64 = 0
-    b.enter(view.Node { kind: .List, look: "roles-people", label: c.t(lang.roles.TAB_ROOMS) })
+    b.enter(view.Node { kind: .List, look: "col-2", label: c.t(lang.roles.TAB_ROOMS) })
     for kind in [model.RoomKind.Text, .Forum, .Voice] {
         for room in c.rooms_of(server, kind) {
             let a = one.access(realm.law.room_of(room))
@@ -278,7 +278,7 @@ fn rooms(c: app.base.Core, r: model.Role, mut b: view.Build<Msg>) {
             let joins = !voice || a.may(.Join { inside: 0, moved: false, back: false }, c.now_ms)
             b.enter(view.Node { kind: .Item, look: "roles-room", key: view.mix(room.id.n.to_u64(), 1) | 1 })
             kit.icon(mut b, app.base.room_icon(room), 16)
-            b.words(.Para, "roles-person", c.room_name(room))
+            b.words(.Para, "body-as-is-cut", c.room_name(room))
             b.words(.Para, "field-hint", c.t(if named { lang.roles.UNLOCKS } else { lang.roles.SEES }))
             b.words(.Para, "field-hint", c.t(if !joins { lang.roles.STAYS_OUT } else if voice { if uses { lang.roles.SPEAKS } else { lang.roles.ONLY_LISTENS } } else if uses { lang.roles.WRITES } else { lang.roles.ONLY_READS }))
             b.leave()

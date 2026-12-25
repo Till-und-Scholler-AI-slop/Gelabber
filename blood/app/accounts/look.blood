@@ -3,17 +3,10 @@ namespace app.accounts
 pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "enter", is: kit.Style { w: .Fill, h: .Fill, pad: kit.all(16), gap: 16, align: .Center, justify: .Center, scroll: true, bg: .Bg, ink: .Text, text: .Body } }
     kit.Look { name: "enter-card", is: kit.Style { w: .Fill, max_w: 400, gap: 16 } }
-    kit.Look { name: "enter-mark", is: kit.Style { row: true, w: .Fill, justify: .Center } }
     kit.Look { name: "enter-title", is: kit.Style { w: .Fill, text: .Display, center: true, pad: kit.Pad { b: 8 } } }
     kit.Look { name: "enter-name", is: kit.Style { w: .Fill, text: .Head } }
-    kit.Look { name: "enter-told", is: kit.Style { w: .Fill, gap: 8 } }
-    kit.Look { name: "enter-invite", is: kit.Style { w: .Fill, gap: 12 } }
-    kit.Look { name: "enter-server", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
-    kit.Look { name: "enter-server-words", is: kit.Style { w: .Fill, gap: 4 } }
-    kit.Look { name: "enter-goes-on", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
     kit.Look { name: "banner-door", is: kit.Style { w: .Fill, h: .Px(133), radius: .Lg } }
     kit.Look { name: "banner-door-small", is: kit.Style { w: .Fill, h: .Px(119), radius: .Lg } }
-    kit.Look { name: "enter-ways", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "enter-or", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center, ink: .Muted, text: .Small } }
     kit.Look { name: "enter-code", is: kit.Style { w: .Fill, gap: 12, align: .Center, center: true } }
     kit.Look { name: "enter-letters", is: kit.Style { text: .Display, center: true } }
@@ -24,16 +17,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "enter-other", is: kit.Style { row: true, w: .Fill, gap: 4, align: .Center, justify: .Center, ink: .Muted } }
     kit.Look { name: "enter-end", is: kit.Style { row: true, wrap: true, gap: 16, align: .Center, justify: .Center, pad: kit.Pad { t: 16, b: 32 } } }
     kit.Look { name: "me", is: kit.Style { row: true, w: .Fill, h: .Px(56), pad: kit.sides(8, 0), gap: 8, align: .Center } }
-    kit.Look { name: "me-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
-    kit.Look { name: "me-user", is: kit.Style { w: .Fill, text: .Small, ink: .Muted, cut: true } }
-    kit.Look { name: "leave-list", is: kit.Style { w: .Fill, gap: 4 } }
-    kit.Look { name: "safe-row", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
-    kit.Look { name: "safe-words", is: kit.Style { w: .Fill, gap: 2 } }
-    kit.Look { name: "safe-head", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
     kit.Look { name: "safe-name", is: kit.Style { text: .Body } }
-    kit.Look { name: "safe-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
-    kit.Look { name: "safe-owned", is: kit.Style { w: .Fill, gap: 16 } }
-    kit.Look { name: "safe-own", is: kit.Style { w: .Fill, gap: 8 } }
     kit.Look { name: "safe-key", is: kit.Style { w: .Fill, text: .Body, strong: true } }
     kit.Look { name: "safe-codes", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, justify: .Center } }
     kit.Look { name: "safe-code", is: kit.Style { w: .Px(192), pad: kit.sides(4, 6), radius: .Md, bg: .Field, text: .Body, center: true } }

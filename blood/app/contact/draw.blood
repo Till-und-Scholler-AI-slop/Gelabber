@@ -7,7 +7,7 @@ pub fn draw_notice(c: app.base.Core, mut b: view.Build<Msg>) {
     let title = lang.contact.notice_title(c.language, n.kind, n.starts_ms, n.ends_ms, c.moment(c.now_ms), c.zone())
     b.enter(view.Node { kind: .Row, look: if n.kind is .Outage { "notice-danger" } else { "notice" }, key: 73 })
     kit.icon(mut b, if n.kind is .Outage { "warning" } else { "clock" }, 16)
-    b.enter(view.Node { kind: .Status, look: "contact-notice" })
+    b.enter(view.Node { kind: .Status, look: "col-2" })
     b.words(.Para, "contact-title", title)
     b.words(.Para, "contact-text", if c.language is .German { n.german } else { n.english })
     b.leave()
@@ -28,11 +28,11 @@ pub fn draw_official(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         .None => if s.official_wrong is .Some(why) { failed(c, why, mut b) } else { kit.skeleton(mut b, 3, true) }
         .Some(all) => {
             if all.is_empty() { b.el(.Col, "state") { mut b => kit.message(mut b, "shield", c.t(lang.contact.OFFICIAL_NONE), c.t(lang.contact.OFFICIAL_NONE_TEXT)) } }
-            b.enter(view.Node { kind: .Col, look: "contact-list" })
+            b.enter(view.Node { kind: .Col, look: "col-12" })
             for o in all {
                 let when = c.moment(o.made_ms).full(c.language)
                 b.enter(view.Node { kind: .Article, look: "contact-said", label: "${c.t(lang.contact.OPERATORS)}, $when", key: o.id.n.to_u64() })
-                b.words(.Para, "contact-when", when)
+                b.words(.Para, "small", when)
                 app.text.draw(mut b, c, o.text, app.text.Reading { key: o.id.n.to_u64() })
                 b.leave()
             }
@@ -68,7 +68,7 @@ pub fn draw_feedback(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
             return
         }
         if page.entries.is_empty() { b.words(.Para, "field-hint", c.t(lang.contact.MINE_NONE)) }
-        b.enter(view.Node { kind: .List, look: "contact-list" })
+        b.enter(view.Node { kind: .List, look: "col-12" })
         for e in page.entries { draw_entry(s, c, e, mut b) }
         b.leave()
         if page.all > page.entries.len().to_i64() { kit.button(mut b, kit.Button { label: c.t(lang.contact.MORE) }, Msg.More) }
@@ -140,7 +140,7 @@ pub fn about_lines(a: model.Feedback.About, c: app.base.Core) -> Vec<(str, str)>
 }
 
 fn draw_about(a: model.Feedback.About, c: app.base.Core, mut b: view.Build<Msg>) {
-    b.el(.List, "contact-about") { mut b =>
+    b.el(.List, "col-4") { mut b =>
         for (what, value) in about_lines(a, c) {
             b.el(.Item, "contact-fact") { mut b =>
                 b.words(.Para, "contact-what", what)
@@ -153,11 +153,11 @@ fn draw_about(a: model.Feedback.About, c: app.base.Core, mut b: view.Build<Msg>)
 fn draw_entry(s: State, c: app.base.Core, e: model.Feedback, mut b: view.Build<Msg>) {
     let open = s.open == .Some(e.id)
     b.enter(view.Node { kind: .Item, look: "contact-entry", key: e.id.n.to_u64() })
-    b.el(.Row, "contact-head") { mut b =>
+    b.el(.Row, "wrap-mid") { mut b =>
         b.words(.Para, "contact-title", c.t(kind_name(e.kind)))
         kit.chip(mut b, c.t(if e.done { lang.contact.DONE } else { lang.contact.OPEN }))
         if e.fresh { kit.chip(mut b, c.t(lang.contact.NEW)) }
-        b.words(.Para, "contact-when", c.moment(e.made_ms).full(c.language))
+        b.words(.Para, "small", c.moment(e.made_ms).full(c.language))
     }
     b.words(.Para, "contact-text", e.text)
     if e.picture is .Some(f) && !open { b.leaf(view.Node { kind: .Image, look: "contact-thumb", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: 48, h: 48 }) }
@@ -181,13 +181,13 @@ fn draw_entry(s: State, c: app.base.Core, e: model.Feedback, mut b: view.Build<M
 /// A thread, oldest first. `author` is the name of the one who wrote the entry.
 pub fn draw_lines<Any: std.Storable>(all: Vec<model.Feedback.Line>, c: app.base.Core, author: str, mut b: view.Build<Any>) {
     if all.is_empty() { return }
-    b.enter(view.Node { kind: .List, look: "contact-thread" })
+    b.enter(view.Node { kind: .List, look: "col-8" })
     for i in 0..all.len() {
         let x: view model.Feedback.Line = all[i]
         b.enter(view.Node { kind: .Item, look: if x.operator { "contact-line" } else { "contact-line-own" }, key: i + 1 })
-        b.el(.Row, "contact-head") { mut b =>
+        b.el(.Row, "wrap-mid") { mut b =>
             b.words(.Para, "contact-title", if x.operator { if x.by.is_empty() { c.t(lang.contact.OPERATORS) } else { x.by.clone() } } else { author.clone() })
-            b.words(.Para, "contact-when", c.moment(x.made_ms).full(c.language))
+            b.words(.Para, "small", c.moment(x.made_ms).full(c.language))
         }
         b.words(.Para, "contact-text", x.text)
         if x.mail is .Some(m) { b.words(.Para, if m is .Failed { "field-error" } else { "field-hint" }, c.t(match m { .Pending => lang.operator.MAIL_PENDING, .Sent => lang.operator.MAIL_SENT, .Failed => lang.operator.MAIL_FAILED })) }

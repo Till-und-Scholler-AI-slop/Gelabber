@@ -31,7 +31,7 @@ fn viewer_count(c: app.base.Core, x: app.base.Shot, mut b: view.Build<Msg>) {
     b.run("$n")
     b.leave()
     b.layer(key, view.Node { kind: .Popover, look: "popover", label: lang.watching.viewers(c.language, n) }) { mut b =>
-        b.words(.Heading, "call-name", lang.watching.viewers(c.language, n))
+        b.words(.Heading, "body-as-is-cut", lang.watching.viewers(c.language, n))
         viewer_list(c, v, mut b)
     }
 }
@@ -47,11 +47,11 @@ fn viewer_list(c: app.base.Core, v: Viewers, mut b: view.Build<Msg>) {
 
 fn viewer_rows(c: app.base.Core, people: Vec<model.Id<model.User>>, label: str, key: u64, mut b: view.Build<Msg>) {
     if people.is_empty() { return }
-    b.enter(view.Node { kind: .List, look: "offers-list", key, label: label.clone() })
+    b.enter(view.Node { kind: .List, look: "grow", key, label: label.clone() })
     for id in people {
         b.enter(view.Node { kind: .Item, look: "viewer", key: view.mix(id.n.to_u64(), key) | 1 })
         kit.face(mut b, c.face(id, 24))
-        c.sign(id, "call-name", mut b)
+        c.sign(id, "body-as-is-cut", mut b)
         b.leave()
     }
     b.leave()

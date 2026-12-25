@@ -219,7 +219,7 @@ fn unread_tab(s: Inbox, c: app.base.Core, mut b: view.Build<Msg>) {
     for r in rooms {
         let place = c.place_of(r.id)
         let badge = c.badge(r)
-        b.enter(view.Node { kind: .Section, look: "inbox-room", key: view.mix(r.id.n.to_u64(), 11) | 1, label: place.clone() })
+        b.enter(view.Node { kind: .Section, look: "grow", key: view.mix(r.id.n.to_u64(), 11) | 1, label: place.clone() })
         b.el(.Row, "inbox-place") { mut b =>
             b.words(.Heading, "inbox-name", place)
             kit.badge(mut b, badge.count.to_u64(), lang.notify.badge(c.language, badge.count, badge.dot))

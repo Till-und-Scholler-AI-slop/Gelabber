@@ -78,7 +78,7 @@ pub fn draw_card(s: State, c: app.base.Core, id: model.Id<model.User>, mut b: vi
         if id == c.me { return kit.button(mut b, kit.Button { label: c.t(lang.people.SET_STATUS), wide: true, icon: "edit" }, open_status(c)) }
         if user.bot || user.username.is_empty() || !(user.state is .Here) { return }
         // Two buttons and the menu just fit beside each other, without a second icon.
-        b.el(.Row, "friends-buttons") { mut b =>
+        b.el(.Row, "beside-wrap") { mut b =>
             if c.social.blocks(id) { kit.button(mut b, kit.Button { label: c.t(lang.people.UNBLOCK) }, Msg.Unblock(id)) } else {
                 kit.button(mut b, kit.Button { label: c.t(lang.people.MESSAGE), tone: .Main, icon: "chat" }, Msg.Write(id))
                 if c.social.friend(id) is .None && c.social.ask(id) is .None && c.social.takes_ask(id) == .Some(true) { kit.button(mut b, kit.Button { label: c.t(lang.people.ADD_FRIEND) }, Msg.AskUser(id)) }
@@ -116,29 +116,29 @@ fn top(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
             kit.effect(mut b, p.effect)
         }
     }
-    b.el(.Row, "card-user") { mut b =>
+    b.el(.Row, "row-4") { mut b =>
         kit.name(mut b, .Heading, "card-name", f.name, hand)
         // Whoever shows somebody only the small card does not show them the tag on it either.
         if f.profile.is_some() { app.text.server_tag(mut b, c, id) }
     }
-    if f.user.name != f.name { b.words(.Para, "friend-under", f.user.name) }
-    if f.user.bot { b.el(.Row, "card-user") { mut b => kit.chip(mut b, c.t(lang.bots.BOT)) } }
+    if f.user.name != f.name { b.words(.Para, "small-cut", f.user.name) }
+    if f.user.bot { b.el(.Row, "row-4") { mut b => kit.chip(mut b, c.t(lang.bots.BOT)) } }
     if !f.user.username.is_empty() && !f.user.bot {
-        b.el(.Row, "card-user") { mut b =>
-            b.words(.Para, "friend-under", if p.pronouns.is_empty() { "@${f.user.username}" } else { "@${f.user.username} · ${p.pronouns}" })
+        b.el(.Row, "row-4") { mut b =>
+            b.words(.Para, "small-cut", if p.pronouns.is_empty() { "@${f.user.username}" } else { "@${f.user.username} · ${p.pronouns}" })
             if live { kit.button(mut b, kit.Button { label: c.t(lang.people.COPY_NAME), tone: .Bare, icon: "copy", words: false, small: true }, Msg.CopyName(id)) }
         }
     }
     badges(c, f, live, mut b)
-    if f.user.state is .Resting { return b.words(.Para, "card-status", c.t(lang.profile.RESTING)) }
-    if c.social.status(id) is .Some(s) { b.words(.Para, "card-status", status_line(s)) } else if !f.user.bot { b.words(.Para, "friend-under", c.t(if dot(c, id) is .Hidden { lang.people.INVISIBLE } else { lang.people.presence(c.social.presence(id)) })) }
-    if !p.about.is_empty() { draw_about(c, p.about, "card-about", mut b) }
+    if f.user.state is .Resting { return b.words(.Para, "body", c.t(lang.profile.RESTING)) }
+    if c.social.status(id) is .Some(s) { b.words(.Para, "body", status_line(s)) } else if !f.user.bot { b.words(.Para, "small-cut", c.t(if dot(c, id) is .Hidden { lang.people.INVISIBLE } else { lang.people.presence(c.social.presence(id)) })) }
+    if !p.about.is_empty() { draw_about(c, p.about, "body", mut b) }
     let days: Vec<str> = []
     if f.card is .Some(x) && f.server.is_some() && x.here is .Some(h) && (h != model.Profile.Here {}) { days.push(c.t(lang.profile.HERE)) }
     if !f.user.bot { days.push(lang.profile.account_since(c.language, date(c, id.made_ms()))) }
     if c.social.friend(id) is .Some(since) { days.push(lang.people.friends_since(c.language, date(c, since))) }
     if f.server is .Some(s) && c.member(s, id) is .Some(m) { days.push(lang.profile.member_since(c.language, date(c, m.joined_ms))) }
-    for d in days { b.words(.Para, "friend-under", d) }
+    for d in days { b.words(.Para, "small-cut", d) }
     if f.server is .Some(s) { roles(c, s, id, mut b) }
     if live && f.card is .Some(x) { common(c, x, mut b) }
 }
@@ -181,7 +181,7 @@ fn badges(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
     for (icon, name, how) in all {
         let open = live && f.badge == icon
         if open { told = how.clone() }
-        b.enter(view.Node { kind: .Item, look: "badge-item", key: view.key_of(icon) })
+        b.enter(view.Node { kind: .Item, look: "beside", key: view.key_of(icon) })
         // Neither a finger nor a keyboard can hover, so a press writes the meaning out.
         if live {
             let on = b.on(.Press, Msg.Badge(icon.clone()))
@@ -193,7 +193,7 @@ fn badges(c: app.base.Core, f: Face, live: bool, mut b: view.Build<Msg>) {
         b.leave()
     }
     b.leave()
-    if !told.is_empty() { b.words(.Para, "friend-under", told) }
+    if !told.is_empty() { b.words(.Para, "small-cut", told) }
 }
 
 fn roles(c: app.base.Core, server: model.Id<model.Server>, id: model.Id<model.User>, mut b: view.Build<Msg>) {
@@ -217,9 +217,9 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
     for id in x.servers { if c.server_at(id) is .Some(s) { servers.push((id, s.name.clone())) } }
     if !servers.is_empty() {
         b.words(.Para, "about-title", c.t(lang.profile.COMMON_SERVERS))
-        b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_SERVERS) })
+        b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.profile.COMMON_SERVERS) })
         for (id, name) in servers {
-            b.enter(view.Node { kind: .Item, look: "card-row", key: id.n.to_u64() })
+            b.enter(view.Node { kind: .Item, look: "grow", key: id.n.to_u64() })
             let on = b.on(.Press, Msg.Visit(id))
             let shut = b.shuts(.Press)
             b.enter(view.Node { kind: .Button, look: "card-open", on: [shut, on] })
@@ -228,14 +228,14 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
             b.leave()
             b.leave()
         }
-        if x.servers_more > 0 { b.words(.Item, "friend-under", lang.profile.more(c.language, x.servers_more)) }
+        if x.servers_more > 0 { b.words(.Item, "small-cut", lang.profile.more(c.language, x.servers_more)) }
         b.leave()
     }
     if x.friends.is_empty() { return }
     b.words(.Para, "about-title", c.t(lang.profile.COMMON_FRIENDS))
-    b.enter(view.Node { kind: .List, look: "friends-list", label: c.t(lang.profile.COMMON_FRIENDS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.profile.COMMON_FRIENDS) })
     for f in x.friends {
-        b.enter(view.Node { kind: .Item, look: "card-row", key: f.id.n.to_u64() })
+        b.enter(view.Node { kind: .Item, look: "grow", key: f.id.n.to_u64() })
         let on = b.opens(.Press, app.base.person_card(f.id))
         b.enter(view.Node { kind: .Button, look: "card-open", on: [on] })
         kit.face(mut b, c.face(f.id, 24))
@@ -243,14 +243,14 @@ fn common(c: app.base.Core, x: model.Profile.Card, mut b: view.Build<Msg>) {
         b.leave()
         b.leave()
     }
-    if x.friends_more > 0 { b.words(.Item, "friend-under", lang.profile.more(c.language, x.friends_more)) }
+    if x.friends_more > 0 { b.words(.Item, "small-cut", lang.profile.more(c.language, x.friends_more)) }
     b.leave()
 }
 
 /// The picture of a card over everything else.
 fn draw_large(c: app.base.Core, id: model.Id<model.User>, mut b: view.Build<Msg>) {
     kit.dialog(mut b, c.shape is .Phone, c.person(id), Msg.Unlarge) { mut b =>
-        b.el(.Row, "card-large-row") { mut b =>
+        b.el(.Row, "row-centre") { mut b =>
             b.leaf(view.Node { kind: .Image, look: "card-large", href: whole(c, id), label: lang.profile.picture_of(c.language, c.person(id)), w: 288, h: 288 })
         }
         b.el(.Row, if c.shape is .Phone { "sheet-end" } else { "dialog-end" }) { mut b =>

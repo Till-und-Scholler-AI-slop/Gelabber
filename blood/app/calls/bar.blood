@@ -23,8 +23,8 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let line = status(c, room)
         b.enter(view.Node { kind: .Button, look: "call-place", label: "${c.t(lang.calls.SHOW)}: $name, $line", on: [on] })
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "call-name", if phone || server.is_empty() { name } else { "$server · $name" })
-            b.words(.Para, "call-time", line)
+            b.words(.Para, "body-as-is-cut", if phone || server.is_empty() { name } else { "$server · $name" })
+            b.words(.Para, "small-cut", line)
         }
         b.leave()
         // The state is news to a screen reader only when the call breaks or comes back, not each second.
@@ -33,7 +33,7 @@ pub fn draw_bar(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         float_back(s, c, mut b)
         if !small { faces(c, room, mut b) }
     }
-    b.el(.Row, "call-controls") { mut b =>
+    b.el(.Row, "beside-8") { mut b =>
         if holds(c) { push_button(c, false, mut b) }
         b.el(.Row, "call-pair") { mut b =>
             mic(c, is_roomy(c), mut b)
@@ -67,12 +67,12 @@ fn faces(c: app.base.Core, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
     let on = b.opens(.Press, PEOPLE_PANE)
     b.enter(view.Node { kind: .Button, look: "call-faces", label: "${c.t(lang.calls.PEOPLE)}: ${lang.calls.people(c.language, people.len() + 1)}", flags: if b.is_open(PEOPLE_PANE) { view.EXPANDED } else { 0 }, on: [on] })
     for p in first.slice(0, std.num.min(FACES, first.len())) { face(c, p, 24, .Panel, mut b) }
-    if first.len() > FACES { b.words(.Para, "call-time", "+${first.len() - FACES}") }
+    if first.len() > FACES { b.words(.Para, "small-cut", "+${first.len() - FACES}") }
     b.leave()
     b.layer(PEOPLE_PANE, view.Node { kind: .Popover, look: "popover", label: c.t(lang.calls.PEOPLE) }) { mut b =>
-        b.words(.Heading, "call-name", c.t(lang.calls.PEOPLE))
+        b.words(.Heading, "body-as-is-cut", c.t(lang.calls.PEOPLE))
         for p in people {
-            b.enter(view.Node { kind: .Row, look: "call-loudness", key: key_of(p) })
+            b.enter(view.Node { kind: .Row, look: "row-12", key: key_of(p) })
             face(c, p, 32, .Raised, mut b)
             b.el(.Col, "grow") { mut b => loudness(c, p.user, false, c.person(p.user), mut b) }
             marks(c, p, 16, mut b)

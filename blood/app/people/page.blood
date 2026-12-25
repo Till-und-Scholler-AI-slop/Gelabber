@@ -43,17 +43,17 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let (face, banner) = worn(e, c)
     let free = held(e, c) is .None
     kit.group(mut b, kit.Group { title: c.t(lang.profile.PICTURES) }) { mut b =>
-        b.el(.Row, "profile-row") { mut b =>
+        b.el(.Row, "row-16") { mut b =>
             // Without one of its own the server shows the usual picture.
             let shown = face
             if shown.is_none() && c.people.get_view(c.me) is .Some(u) { shown = u.picture }
             let mine = kit.Face { name: c.person(c.me), id: c.me.n, size: 80, picture: if shown is .Some(f) { picture_at(f, false) } else { "" } }
             c.frame(e.now.wear, mut mine)
             kit.face(mut b, mine)
-            b.el(.Col, "profile-words") { mut b =>
+            b.el(.Col, "col-4") { mut b =>
                 b.words(.Para, "friend-name", c.t(lang.profile.FACE))
                 if free { b.words(.Para, "field-hint", c.t(lang.profile.FACE_HINT)) }
-                if free { b.el(.Row, "friends-buttons") { mut b =>
+                if free { b.el(.Row, "beside-wrap") { mut b =>
                     pick(c, .Face, mut b)
                     if face is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_FACE), tone: .Bare, icon: "delete" }, Msg.Edit(.NoPicture(.Face))) }
                 } }
@@ -80,7 +80,7 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Para, "friend-name", c.t(lang.profile.BANNER))
         if free { b.words(.Para, "field-hint", c.t(lang.profile.BANNER_HINT)) }
         if banner is .Some(f) { b.leaf(view.Node { kind: .Image, look: "profile-banner", href: picture_at(f, false), w: 288, h: 96, flags: view.QUIET }) }
-        if free { b.el(.Row, "friends-buttons") { mut b =>
+        if free { b.el(.Row, "beside-wrap") { mut b =>
             pick(c, .Banner, mut b)
             if banner is .Some(_) { kit.button(mut b, kit.Button { label: c.t(lang.profile.DROP_BANNER), tone: .Bare, icon: "delete" }, Msg.Edit(.NoPicture(.Banner))) }
         } }
@@ -92,9 +92,9 @@ fn pictures(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
 fn from_address(e: Edit, c: app.base.Core, mut b: view.Build<Msg>) {
     let loading = e.fresh is .Some(f) && f.from.is_empty() && f.file is .None
     let send = b.on(.Submit, Msg.Edit(.Load))
-    b.enter(view.Node { kind: .Form, look: "address-form", label: c.t(lang.profile.FROM_ADDRESS), on: [send] })
+    b.enter(view.Node { kind: .Form, look: "col-8", label: c.t(lang.profile.FROM_ADDRESS), on: [send] })
     kit.field(mut b, kit.Field { label: c.t(lang.profile.FROM_ADDRESS), value: e.address.clone(), hint: c.t(lang.profile.FROM_ADDRESS_HINT), error: e.address_wrong.clone(), limit: model.ADDRESS_MOST, kind: "url", key: 7 }, Msg.Edit(.Address { text: "" }))
-    if !e.address.trim().is_empty() || loading { b.el(.Row, "friends-buttons") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.profile.LOAD), flags: view.SENDS | if loading { view.BUSY } else { 0 } }, Msg.Edit(.Load)) } }
+    if !e.address.trim().is_empty() || loading { b.el(.Row, "beside-wrap") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.profile.LOAD), flags: view.SENDS | if loading { view.BUSY } else { 0 } }, Msg.Edit(.Load)) } }
     b.leave()
 }
 
@@ -174,9 +174,9 @@ fn all_badges(c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn badge_row(icon: str, name: str, how: str, mut b: view.Build<Msg>) {
-    b.el(.Row, "profile-row") { mut b =>
+    b.el(.Row, "row-16") { mut b =>
         kit.icon(mut b, icon, 20)
-        b.el(.Col, "profile-words") { mut b =>
+        b.el(.Col, "col-4") { mut b =>
             b.words(.Para, "friend-name", name)
             b.words(.Para, "field-hint", how)
         }

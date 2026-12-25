@@ -372,7 +372,7 @@ fn rules_of(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>)
 /// A button whose question opens over it.
 fn ask_button(mut b: view.Build<Msg>, p: kit.Button, key: u64, ask: kit.Ask, move msg: Msg) {
     let open = b.opens(.Press, key)
-    b.el(.Row, "set-row") { mut b => kit.button_on(mut b, p, [open]) }
+    b.el(.Row, "row-top-8") { mut b => kit.button_on(mut b, p, [open]) }
     kit.ask(mut b, key, ask, move msg)
 }
 
@@ -389,7 +389,7 @@ fn approval(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>)
 fn danger(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
     if !c.can(h.id, .Delete) {
         kit.group(mut b, kit.Group { title: c.t(lang.community.LEAVING), text: c.t(lang.invites.LEAVE_TEXT) }) { mut b =>
-            b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, icon: "sign-out" }, Msg.New(.Leave)) }
+            b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.invites.LEAVE), tone: .Danger, icon: "sign-out" }, Msg.New(.Leave)) }
         }
         return
     }
@@ -404,10 +404,10 @@ fn danger(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg>) {
         let at: Option<u64> = .None
         for i in 0..to.len() { if s.edit.to == .Some(to[i]) { at = .Some(i) } }
         kit.select(mut b, kit.Select { label: c.t(lang.community.TRANSFER_TO), of: move of, at, key: view.key_of("server.to") }) { i => Msg.Edit(.To(to[i])) }
-        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.TRANSFER), flags: if at.is_none() { view.DISABLED } else { 0 } }, Msg.New(.Transfer)) }
+        b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.TRANSFER), flags: if at.is_none() { view.DISABLED } else { 0 } }, Msg.New(.Transfer)) }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.community.DELETE), text: c.t(lang.community.DELETE_TEXT) }) { mut b =>
-        b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger, icon: "delete" }, Msg.New(.DeleteServer)) }
+        b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.community.DELETE), tone: .Danger, icon: "delete" }, Msg.New(.DeleteServer)) }
     }
 }
 
@@ -468,7 +468,7 @@ fn voice_of(s: State, c: app.base.Core, r: model.Room, mut b: view.Build<Msg>) {
         let on = b.on(.Submit, Msg.Edit(.StoreMost))
         b.enter(view.Node { kind: .Form, look: "form", label: c.t(lang.rooms.MOST), key: view.key_of(MOST), on: [on] })
         kit.field(mut b, kit.Field { label: c.t(lang.rooms.MOST), value: text, hint: c.t(lang.rooms.MOST_HINT), error: if why.is_empty() { .None } else { .Some(c.t(lang.rooms.MOST_WRONG)) }, limit: 2, key: 1 }, Msg.Edit(.Most { text: "" }))
-        if s.edit.most.is_some() { b.el(.Row, "set-row") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: view.SENDS }, Msg.Edit(.StoreMost)) } } else if c.is_done(MOST) { kit.saved(mut b) }
+        if s.edit.most.is_some() { b.el(.Row, "row-top-8") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, small: true, flags: view.SENDS }, Msg.Edit(.StoreMost)) } } else if c.is_done(MOST) { kit.saved(mut b) }
         b.leave()
         kit.line(mut b)
         let of: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.rooms.STANDARD), hint: "128 kbit/s" }, kit.Choice { label: c.t(lang.rooms.HIGH), hint: "192 kbit/s" }, kit.Choice { label: c.t(lang.rooms.MUSIC), hint: "256 kbit/s" }]

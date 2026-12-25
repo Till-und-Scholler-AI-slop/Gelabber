@@ -8,7 +8,7 @@ pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<M
     let name = if f.voice is .Some(v) { "${c.t(lang.media.VOICE)}, ${lang.media.clock(v.ms)}" } else { f.name.clone() }
     b.enter(view.Node { kind: .Section, look: "sound", key: f.id.n.to_u64(), label: name.clone() })
     kit.button(mut b, kit.Button { label: "${c.t(if runs { lang.media.PAUSE } else { lang.media.PLAY })}: $name", tone: .Main, icon: if runs { "pause" } else { "play" }, words: false }, Msg.Toggle(f.clone()))
-    b.el(.Col, "sound-middle") { mut b =>
+    b.el(.Col, "col-4") { mut b =>
         if f.voice is .None { b.words(.Para, "sound-name", f.name) }
         let on = b.on(.Input, Msg.Jump { file: f.clone(), text: "" })
         let wave: Vec<view.More> = if f.voice is .Some(v) { [.Wave { bars: v.bars.clone() }] } else { [] }
@@ -17,7 +17,7 @@ pub fn draw_sound(s: State, c: app.base.Core, f: model.File, mut b: view.Build<M
         for w in wave { more.push(w.clone()) }
         b.leaf(view.Node { kind: .Slider, look: if f.voice.is_some() { "sound-wave" } else { "sound-track" }, label: "${c.t(lang.media.PLACE)}: $name", text: lang.media.clock(at), more, on: [on], flags: if all == 0 { view.DISABLED } else { 0 } })
     }
-    b.words(.Para, "sound-time", if runs || at > 0 { if f.voice is .None && all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.media.clock(at) } } else if all > 0 { lang.media.clock(all) } else { lang.size(c.language, f.size) })
+    b.words(.Para, "small", if runs || at > 0 { if f.voice is .None && all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.media.clock(at) } } else if all > 0 { lang.media.clock(all) } else { lang.size(c.language, f.size) })
     save(c, name, f, mut b)
     b.leave()
 }
@@ -30,8 +30,8 @@ pub fn draw_film(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut 
     }
     b.enter(view.Node { kind: .Col, look: "film", key: f.id.n.to_u64() })
     b.leaf(view.Node { kind: .Video, look: "film-picture", w, h, label: f.name.clone(), href: address(f.id), more: [.Film { rate: rate(c).to_i32() }] })
-    b.el(.Row, "film-row") { mut b =>
-        b.words(.Para, "film-name", f.name)
+    b.el(.Row, "row-8") { mut b =>
+        b.words(.Para, "small-cut", f.name)
         speeds(c, f, mut b)
     }
     b.leave()
@@ -60,10 +60,10 @@ fn draw_reel(s: State, c: app.base.Core, f: model.File, w: u32, h: u32, mut b: v
         b.leave()
         b.leave()
     }
-    b.el(.Row, "film-row") { mut b => timing(s, c, f, mut b) }
-    b.el(.Row, "film-row") { mut b =>
+    b.el(.Row, "row-8") { mut b => timing(s, c, f, mut b) }
+    b.el(.Row, "row-8") { mut b =>
         loud(c, mut b)
-        if c.shape is .Phone { b.leaf(view.Node { kind: .Row, look: "grow" }) } else { b.words(.Para, "film-name", f.name) }
+        if c.shape is .Phone { b.leaf(view.Node { kind: .Row, look: "grow" }) } else { b.words(.Para, "small-cut", f.name) }
         speeds(c, f, mut b)
         kit.button(mut b, kit.Button { label: "${c.t(lang.watching.WHOLE)}: ${f.name}", tone: .Bare, icon: "full", words: false, small: true, key: 8 }, Msg.Whole(f.clone()))
         save(c, f.name, f, mut b)
@@ -81,10 +81,10 @@ fn timing(s: State, c: app.base.Core, f: model.File, mut b: view.Build<Msg>) {
     let jump = b.on(.Input, Msg.Jump { file: f.clone(), text: "" })
     b.leaf(view.Node { kind: .Slider, look: "sound-track", key: 4, label: "${c.t(lang.media.PLACE)}: ${f.name}", text: lang.media.clock(at), more: [.Range { least: 0, most, value: std.num.min((at / 1000).to_i32(), most), leap: JUMP_S }], on: [jump], flags: if all == 0 { view.DISABLED } else { 0 } })
     if s.now is .Some(n) && n.file == f.id && n.comes { 
-        b.words(.Status, "sound-time", c.t(lang.media.LOADING))
+        b.words(.Status, "small", c.t(lang.media.LOADING))
         // Beside the notice, so that a screen reader does not read every step of it.
-        if n.percent > 0 { b.words(.Para, "sound-time", "${n.percent} %") }
-    } else { b.words(.Para, "sound-time", if all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.size(c.language, f.size) }) }
+        if n.percent > 0 { b.words(.Para, "small", "${n.percent} %") }
+    } else { b.words(.Para, "small", if all > 0 { "${lang.media.clock(at)} / ${lang.media.clock(all)}" } else { lang.size(c.language, f.size) }) }
 }
 
 fn save(c: app.base.Core, name: str, f: model.File, mut b: view.Build<Msg>) {
@@ -108,11 +108,11 @@ pub fn draw_layers(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(f) = s.whole else { return }
     let dismiss = b.on(.Dismiss, Msg.Small)
     b.enter(view.Node { kind: .Dialog, look: "film-whole", key: 9, label: f.name.clone(), on: [dismiss] })
-    b.leaf(view.Node { kind: .Stream, look: "film-all", key: 1, label: f.name.clone(), href: address(f.id), on: [b.on(.Press, Msg.Toggle(f.clone())), b.on(.Twice, Msg.Small)] })
+    b.leaf(view.Node { kind: .Stream, look: "fill", key: 1, label: f.name.clone(), href: address(f.id), on: [b.on(.Press, Msg.Toggle(f.clone())), b.on(.Twice, Msg.Small)] })
     b.enter(view.Node { kind: .Section, look: if c.shape is .Phone { "film-strip-phone" } else { "film-strip" }, key: 2, label: c.t(lang.watching.CONTROLS) })
     if c.shape is .Phone {
-        b.el(.Row, "film-row") { mut b => timing(s, c, f, mut b) }
-        b.el(.Row, "film-row") { mut b =>
+        b.el(.Row, "row-8") { mut b => timing(s, c, f, mut b) }
+        b.el(.Row, "row-8") { mut b =>
             loud(c, mut b)
             b.leaf(view.Node { kind: .Row, look: "grow" })
             whole_end(c, f, mut b)
@@ -158,7 +158,7 @@ pub fn draw_recorder(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.leaf(view.Node { kind: .Col, look: "recorder-bar", w: 2, h: 2 + level * 26 / 100 })
     }
     b.leave()
-    b.words(.Para, "sound-time", lang.media.clock(if r.ms > 0 { r.ms } else { spoken(r) }))
+    b.words(.Para, "small", lang.media.clock(if r.ms > 0 { r.ms } else { spoken(r) }))
     b.words(if r.phase is .Failed(_) { .Alert } else { .Status }, if r.phase is .Failed(_) { "recorder-wrong" } else { "recorder-words" }, words)
     b.leave()
     if held { draw_button(s, c, mut b) } else {

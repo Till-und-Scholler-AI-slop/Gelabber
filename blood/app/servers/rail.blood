@@ -168,7 +168,7 @@ pub fn draw_rail(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
                 .Server(id) => { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } }
                 .Folder(f) => {
                     let open = !shut.contains(f.id)
-                    b.enter(view.Node { kind: .Col, look: if open { "rail-group" } else { "rail-shut" }, key: view.mix(f.id.to_u64(), 3) | 1 })
+                    b.enter(view.Node { kind: .Col, look: if open { "rail-group" } else { "grow" }, key: view.mix(f.id.to_u64(), 3) | 1 })
                     draw_folder(c, f, open, mut b)
                     if open { for id in f.servers { if c.server_at(id) is .Some(x) { draw_tile(c, x, mut b) } } }
                     b.leave()
@@ -226,7 +226,7 @@ fn tile_menu(c: app.base.Core, x: model.Server, lines: Vec<str>, mut b: view.Bui
     if c.coarse {
         b.el(.Col, "tile-lines") { mut b =>
             b.words(.Para, "tile-name", x.name)
-            for line in lines { b.words(.Para, "tile-line", line) }
+            for line in lines { b.words(.Para, "small", line) }
         }
         kit.menu_line(mut b)
     }

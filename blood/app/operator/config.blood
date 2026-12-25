@@ -87,11 +87,11 @@ fn draw_config(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         }
     }
     kit.group(mut b, kit.Group { title: c.t(lang.operator.FIXED), text: c.t(lang.operator.FIXED_TEXT) }) { mut b =>
-        b.enter(view.Node { kind: .List, look: "op-facts" })
+        b.enter(view.Node { kind: .List, look: "col-8" })
         for f in g.fixed {
             b.enter(view.Node { kind: .Item, look: "op-fixed", key: view.key_of(f.name) })
             b.words(.Para, "op-name", f.name)
-            b.words(.Para, "op-value", if f.hidden && f.given { c.t(lang.operator.HIDDEN) } else if f.value.is_empty() { c.t(lang.operator.EMPTY) } else { f.value.clone() })
+            b.words(.Para, "words-own", if f.hidden && f.given { c.t(lang.operator.HIDDEN) } else if f.value.is_empty() { c.t(lang.operator.EMPTY) } else { f.value.clone() })
             if !f.given && !f.value.is_empty() { b.words(.Para, "field-count", c.t(lang.operator.USUAL)) }
             b.leave()
         }

@@ -163,7 +163,7 @@ fn draw_emojis(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Ms
                     b.words(.Para, "pick-words", c.t(lang.emoji.ADD))
                     b.leave()
                 } else { b.words(.Para, "field-hint", c.t(lang.emoji.FULL)) }
-                b.words(.Para, "emoji-count", "${all.len()} / ${model.EMOJI_MOST}")
+                b.words(.Para, "small", "${all.len()} / ${model.EMOJI_MOST}")
             }
             b.words(.Para, "field-hint", c.t(lang.emoji.HOW))
             if !s.emojis.coming.is_empty() { b.words(.Status, "field-hint", lang.emoji.coming(c.language, s.emojis.coming.len())) }
@@ -172,7 +172,7 @@ fn draw_emojis(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Ms
             kit.message(mut b, "react", c.t(lang.emoji.NONE), c.t(if rules { lang.emoji.NONE_ABOUT } else { lang.emoji.NONE_YET }))
             return
         }
-        b.el(.List, "emoji-all") { mut b =>
+        b.el(.List, "wrap-8") { mut b =>
             for e in all { card(s, c, h, e, rules, mut b) }
         }
     }
@@ -181,16 +181,16 @@ fn draw_emojis(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Ms
 fn card(s: State, c: app.base.Core, h: model.Server, e: model.Emoji, rules: bool, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Item, look: if c.shape is .Phone { "emoji-wide" } else { "emoji-card" }, key: e.id.n.to_u64() })
     b.el(.Col, "emoji-box") { mut b => b.leaf(view.Node { kind: .Image, look: "emoji-picture", href: c.emoji_path(e), flags: view.QUIET }) }
-    b.el(.Col, "emoji-words") { mut b =>
+    b.el(.Col, "col-4") { mut b =>
         let wrong = s.emojis.wrong.lookup(e.id.n)
         let typed = s.emojis.typed.lookup(e.id.n) ?? e.name.clone()
         let hint = wrong.clone() ?? ""
         if rules {
             let on: Vec<view.On> = [b.on(.Input, Msg.Emoji(.Name { id: e.id, text: "" })), b.on(.Settle, Msg.Emoji(.Keep(e.id)))]
             b.leaf(view.Node { kind: .Field, look: "field-box", label: lang.emoji.name_of(c.language, e.name), text: typed, hint, flags: if wrong.is_some() { view.INVALID } else { 0 }, on })
-        } else { b.words(.Para, "emoji-name", ":${e.name}:") }
+        } else { b.words(.Para, "strong-cut", ":${e.name}:") }
         if wrong is .Some(why) { b.words(.Alert, "field-error", why) } else if c.is_done("emoji.${e.id.n}") { kit.saved(mut b) }
-        else if e.by is .Some(who) { b.words(.Para, "emoji-by", lang.emoji.by(c.language, c.person_in(.Some(h.id), who))) }
+        else if e.by is .Some(who) { b.words(.Para, "small-cut", lang.emoji.by(c.language, c.person_in(.Some(h.id), who))) }
     }
     if rules {
         let key = view.mix(view.key_of("emoji.drop"), e.id.n.to_u64()) | 1

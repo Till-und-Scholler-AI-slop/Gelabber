@@ -43,7 +43,7 @@ fn draw_members(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let .Some(server) = c.server else { return }
     let .Some(realm) = c.realms.get_view(server) else { return }
     let moderates = c.can(server, .ManageJoins)
-    b.el(.Row, "mod-head") { mut b =>
+    b.el(.Row, "row-16") { mut b =>
         b.words(.Status, "mod-hint", lang.moderation.people(c.language, realm.members.len()))
         if moderates { kit.button(mut b, kit.Button { label: c.t(lang.moderation.PRUNE) }, .Prune) }
     }
@@ -54,7 +54,7 @@ fn draw_members(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.words(.Status, "field-hint", c.t(lang.moderation.NOBODY))
         return
     }
-    b.enter(view.Node { kind: .List, look: "mod-rows", label: c.t(lang.moderation.MEMBERS) })
+    b.enter(view.Node { kind: .List, look: "grow", label: c.t(lang.moderation.MEMBERS) })
     for i in 0..std.num.min(all.len(), s.members.shown) { row(s, c, server, realm, all[i], mut b) }
     b.leave()
     if all.len() > s.members.shown { kit.button(mut b, kit.Button { label: c.t(lang.moderation.MORE) }, .More) }
@@ -62,7 +62,7 @@ fn draw_members(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
 
 fn filters(s: State, c: app.base.Core, roles: Vec<model.Role>, mut b: view.Build<Msg>) {
     kit.search(mut b, kit.Search { label: c.t(lang.moderation.FIND), value: s.members.find.clone(), key: 5 }, .Find { text: "" })
-    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "mod-filters-phone" } else { "mod-filters" }, key: 6 })
+    b.enter(view.Node { kind: .Row, look: if c.shape is .Phone { "col-12" } else { "row-top-12" }, key: 6 })
     let sorts: Vec<kit.Choice> = [kit.Choice { label: c.t(lang.moderation.OLDEST) }, kit.Choice { label: c.t(lang.moderation.NEWEST) }, kit.Choice { label: c.t(lang.moderation.BY_NAME) }]
     kit.select(mut b, kit.Select { label: c.t(lang.moderation.SORT), of: move sorts, at: .Some(match s.members.sort { .Oldest => 0, .Newest => 1, .Name => 2 }), key: 7101 }) { i => Msg.Sort(SORTS[i]) }
 
@@ -125,10 +125,10 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
         } else { b.leaf(view.Node { kind: .Col, look: "mod-gap", flags: view.QUIET }) }
     }
     kit.face(mut b, c.face(user, 32))
-    b.enter(view.Node { kind: .Row, look: if phone { "mod-cells-phone" } else { "mod-cells" } })
-    b.el(.Col, "mod-lines") { mut b =>
-        b.el(.Row, "mod-names") { mut b =>
-            b.words(.Para, "mod-name", name)
+    b.enter(view.Node { kind: .Row, look: if phone { "col-4" } else { "row-16" } })
+    b.el(.Col, "col-2") { mut b =>
+        b.el(.Row, "row-8") { mut b =>
+            b.words(.Para, "label-cut", name)
             if owner { kit.chip(mut b, c.t(lang.moderation.OWNER)) }
             if bot { kit.chip(mut b, c.t(lang.bots.BOT)) }
             if blocked(s, c, m) { mark(mut b, "warning", c.t(lang.moderation.BLOCKED_NAME)) }
@@ -136,14 +136,14 @@ fn row(s: State, c: app.base.Core, server: model.Id<model.Server>, realm: app.ba
         }
         if c.people.get_view(user) is .Some(p) && !bot { b.words(.Para, "field-hint", "@${p.username}") }
     }
-    b.el(.Col, if phone { "mod-lines" } else { "mod-came" }) { mut b =>
+    b.el(.Col, if phone { "col-2" } else { "mod-came" }) { mut b =>
         b.words(.Para, "mod-small", lang.moderation.joined(c.language, c.moment(m.joined_ms).date(c.language)))
         if s.members.came.get_view(user) is .Some(came) {
             let by = match came { .Link { by: .Some(u), .. } => c.person(u), _ => "" }
             b.words(.Para, "field-hint", lang.moderation.came(c.language, came, by))
         }
     }
-    b.el(.Row, if phone { "mod-roles-phone" } else { "mod-roles" }) { mut b => for r in realm.board.roles { if m.roles.contains(r.id) { role_chip(r, mut b) } } }
+    b.el(.Row, if phone { "wrap-4" } else { "mod-roles" }) { mut b => for r in realm.board.roles { if m.roles.contains(r.id) { role_chip(r, mut b) } } }
     b.leave()
     if has_rows(c, server, user) {
         kit.menu_button(mut b, kit.Button { label: lang.moderation.menu(c.language, name), icon: "more", words: false, tone: .Bare, small: true }, view.mix(user.n.to_u64(), 62)) { mut b => person_rows(c, server, user, mut b) }

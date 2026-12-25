@@ -26,7 +26,7 @@ fn viewer(s: State, c: app.base.Core, v: Viewer, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Dialog, look: "files-viewer", key: 6, label: picture_words(c, f), on: [dismiss] })
     b.el(.Row, "files-head") { mut b =>
         b.el(.Col, "grow") { mut b =>
-            b.words(.Para, "files-title", if many { "${f.name} · ${v.at + 1}/${v.all.len()}" } else { f.name.clone() })
+            b.words(.Para, "strong-as-is-cut", if many { "${f.name} · ${v.at + 1}/${v.all.len()}" } else { f.name.clone() })
             if v.all[v.at].by is .Some(by) { b.words(.Para, "files-by", "${c.person(by.author)} · ${c.moment(by.made_ms).full(c.language)}") }
         }
         if !phone {
@@ -56,7 +56,7 @@ fn large(s: State, c: app.base.Core, v: Viewer, f: model.File, mut b: view.Build
         let along = match v.hold { .Some(g) if v.zoom <= ZOOMS[0] && v.all.len() > 1 => (g.to_x - g.x).to_f64(), _ => 0.0 }
         let x = spot((s.stage.w.to_f64() - w) / 2.0 + v.x + along)
         let y = spot((s.stage.h.to_f64() - h) / 2.0 + v.y)
-        b.leaf(view.Node { kind: .Image, look: "files-zoomed", key: key_of(f), href: address(f, 9), label: picture_words(c, f), w: std.num.max<i32>(spot(w), 1).to_u32(), h: std.num.max<i32>(spot(h), 1).to_u32(), flags: view.QUIET, more: [.Spot { x, y, name: "" }] })
+        b.leaf(view.Node { kind: .Image, look: "plain", key: key_of(f), href: address(f, 9), label: picture_words(c, f), w: std.num.max<i32>(spot(w), 1).to_u32(), h: std.num.max<i32>(spot(h), 1).to_u32(), flags: view.QUIET, more: [.Spot { x, y, name: "" }] })
     }
     b.leave()
 }

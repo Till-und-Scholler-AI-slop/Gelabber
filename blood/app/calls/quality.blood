@@ -39,13 +39,13 @@ fn line_button(c: app.base.Core, mut b: view.Build<Msg>) {
 }
 
 fn line_pane(c: app.base.Core, health: Option<model.Call.Health>, mut b: view.Build<Msg>) {
-    b.el(.Row, "line-verdict") { mut b =>
+    b.el(.Row, "row-8") { mut b =>
         bars(if health is .Some(h) { h.bars() } else { .None }, mut b)
-        b.words(.Heading, "call-name", "${c.t(lang.quality.TITLE)}: ${verdict(c)}")
+        b.words(.Heading, "body-as-is-cut", "${c.t(lang.quality.TITLE)}: ${verdict(c)}")
     }
     if health is .Some(h) {
         b.words(.Para, "field-hint", c.t(way_of(h.way)))
-        b.el(.List, "line-facts") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.quality.PING), ping_of(c, h), mut b)
             fact(c.t(lang.quality.LOSS), loss_of(c, h.lost()), mut b)
             fact(c.t(lang.quality.YOU_SEND), lang.quality.rate(c.language, h.up), mut b)
@@ -59,7 +59,7 @@ fn line_pane(c: app.base.Core, health: Option<model.Call.Health>, mut b: view.Bu
     let settings = b.on(.Press, Msg.Settings)
     let details = b.on(.Press, Msg.Numbers)
     let shut = b.shuts(.Press)
-    b.el(.Row, "line-end") { mut b =>
+    b.el(.Row, "wrap-8") { mut b =>
         kit.button_on(mut b, kit.Button { label: c.t(lang.quality.SETTINGS), icon: "settings" }, [settings, shut])
         kit.button_on(mut b, kit.Button { label: c.t(lang.quality.DETAILS) }, [details, shut])
     }
@@ -71,8 +71,8 @@ fn loss_of(c: app.base.Core, lost: Option<i64>) -> str { if lost is .Some(l) { l
 
 fn fact(what: str, value: str, mut b: view.Build<Msg>) {
     b.el(.Item, "line-fact") { mut b =>
-        b.words(.Para, "line-what", what)
-        b.words(.Para, "line-value", value)
+        b.words(.Para, "words-muted", what)
+        b.words(.Para, "words-own", value)
     }
 }
 
@@ -88,8 +88,8 @@ fn trace(c: app.base.Core, title: str, points: Vec<app.base.CallPoint>, loss: bo
     }
     let .Some(low) = least else { return }
     let say = if loss { (lang.quality.percent(c.language, low), lang.quality.percent(c.language, most)) } else { ("$low", "$most ms") }
-    b.enter(view.Node { kind: .Col, look: "line-trace", key: if loss { 62 } else { 61 } })
-    b.words(.Para, "line-what", title)
+    b.enter(view.Node { kind: .Col, look: "col-4", key: if loss { 62 } else { 61 } })
+    b.words(.Para, "words-muted", title)
     b.enter(view.Node { kind: .Row, look: "line-sticks", flags: view.QUIET })
     for p in points {
         let v: Option<i64> = if loss { p.lost } else { p.ping_ms }
@@ -110,14 +110,8 @@ fn quality_looks() -> Vec<kit.Look> {
     let out = [
         kit.Look { name: "call-line", is: kit.Style { row: true, w: .Px(44), h: .Px(44), align: .Center, justify: .Center, radius: .Md, hover: kit.OVER, pressed: kit.DOWN } }
         kit.Look { name: "line-bars", is: kit.Style { row: true, w: .Px(20), h: .Px(20), gap: 2, align: .End, justify: .Center } }
-        kit.Look { name: "line-verdict", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center } }
-        kit.Look { name: "line-facts", is: kit.Style { w: .Fill, gap: 4 } }
         kit.Look { name: "line-fact", is: kit.Style { row: true, w: .Fill, gap: 8, text: .Body, ink: .Text } }
-        kit.Look { name: "line-what", is: kit.Style { w: .Fill, text: .Body, ink: .Muted } }
-        kit.Look { name: "line-value", is: kit.Style { text: .Body, ink: .Text } }
-        kit.Look { name: "line-trace", is: kit.Style { w: .Fill, gap: 4 } }
         kit.Look { name: "line-sticks", is: kit.Style { row: true, w: .Fill, h: .Px(36), gap: 2, align: .End } }
-        kit.Look { name: "line-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8 } }
         kit.Look { name: "line-flow", is: kit.Style { w: .Fill, gap: 2, text: .Body, ink: .Text } }
         kit.Look { name: "line-moment", is: kit.Style { row: true, w: .Fill, gap: 12, text: .Body, ink: .Text } }
         kit.Look { name: "line-time", is: kit.Style { w: .Px(64), text: .Body, ink: .Muted } }
@@ -138,14 +132,14 @@ fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
     let runs = l.ended_ms.is_none()
     kit.group(mut b, kit.Group { title: c.t(lang.quality.TITLE), text: c.t(if runs { lang.quality.RUNS } else { lang.quality.OVER }) }) { mut b =>
         if runs {
-            b.el(.Row, "line-verdict") { mut b =>
+            b.el(.Row, "row-8") { mut b =>
                 bars(if health_of(c) is .Some(h) { h.bars() } else { .None }, mut b)
-                b.words(.Status, "call-name", verdict(c))
+                b.words(.Status, "body-as-is-cut", verdict(c))
             }
         }
         if l.last is .Some(h) {
             b.words(.Para, "field-hint", c.t(way_of(h.way)))
-            b.el(.List, "line-facts") { mut b =>
+            b.el(.List, "col-4") { mut b =>
                 fact(c.t(lang.quality.PING), ping_of(c, h), mut b)
                 fact(c.t(lang.quality.LOSS_UP), loss_of(c, h.lost_up), mut b)
                 fact(c.t(lang.quality.LOSS_DOWN), loss_of(c, h.lost_down), mut b)
@@ -161,7 +155,7 @@ fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
     }
     let v = c.calls.setup.settings
     kit.group(mut b, kit.Group { title: c.t(lang.quality.MIC) }) { mut b =>
-        b.el(.List, "line-facts") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             fact(c.t(lang.quality.FILTER), filter_of(c, l.cleaning), mut b)
             fact(c.t(lang.quality.ECHO), c.t(if v.echo { lang.quality.ON } else { lang.quality.OFF }), mut b)
             fact(c.t(lang.quality.EVEN), c.t(if v.even_out { lang.quality.ON } else { lang.quality.OFF }), mut b)
@@ -171,7 +165,7 @@ fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(lang.quality.HISTORY) }) { mut b =>
         trace(c, c.t(lang.quality.PING_TRACE), l.points, false, mut b)
         trace(c, c.t(lang.quality.LOSS_TRACE), l.points, true, mut b)
-        b.el(.List, "line-facts") { mut b =>
+        b.el(.List, "col-4") { mut b =>
             for m in l.moments {
                 b.el(.Item, "line-moment") { mut b =>
                     b.words(.Para, "line-time", lang.calls.length(m.at_ms))
@@ -181,7 +175,7 @@ fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
         }
     }
     b.words(.Para, "field-hint", c.t(lang.quality.PRIVATE))
-    b.el(.Row, "line-end") { mut b =>
+    b.el(.Row, "wrap-8") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.quality.KEEP), icon: "download", tone: .Main }, Msg.KeepNumbers)
         kit.button(mut b, kit.Button { label: c.t(lang.quality.COPY), icon: "copy" }, Msg.CopyNumbers)
         // Without an operator there is nobody to tell.
@@ -193,7 +187,7 @@ fn draw_numbers(c: app.base.Core, mut b: view.Build<Msg>) {
 fn flows(c: app.base.Core, title: lang.Text, none: lang.Text, all: Vec<model.Call.Flow>, mut b: view.Build<Msg>) {
     kit.group(mut b, kit.Group { title: c.t(title) }) { mut b =>
         if all.is_empty() { b.words(.Para, "field-hint", c.t(none)) }
-        b.enter(view.Node { kind: .List, look: "line-facts" })
+        b.enter(view.Node { kind: .List, look: "col-4" })
         for f in all {
             let name = c.t(match f.stream { .Voice => lang.quality.VOICE, .LiveSound => lang.quality.LIVE_SOUND, .Camera => lang.quality.CAMERA, .CameraSmall => lang.quality.CAMERA_SMALL, .Live => lang.quality.LIVE, .LiveSmall => lang.quality.LIVE_SMALL })
             let parts: Vec<str> = []
@@ -205,7 +199,7 @@ fn flows(c: app.base.Core, title: lang.Text, none: lang.Text, all: Vec<model.Cal
             if f.waits_ms > 0 { parts.push(lang.quality.waits(c.language, f.waits_ms)) }
             if f.narrow { parts.push(c.t(lang.quality.NARROW)) }
             b.el(.Item, "line-flow") { mut b =>
-                b.words(.Para, "line-value", if f.user is .Some(u) { "${c.person(u)} · $name" } else { name })
+                b.words(.Para, "words-own", if f.user is .Some(u) { "${c.person(u)} · $name" } else { name })
                 b.words(.Para, "field-hint", std.text.join(parts, " · "))
             }
         }

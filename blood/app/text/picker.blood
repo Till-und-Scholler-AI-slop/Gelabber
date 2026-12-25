@@ -6,7 +6,7 @@ const OFTEN_MOST: u64 = 16
 
 /// The button under a field for one emoji, for whoever does not type one.
 pub fn choose_button<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, key: u64, choose: (str) -> Msg) {
-    b.el(.Row, "choose-emoji") { mut b =>
+    b.el(.Row, "beside") { mut b =>
         kit.popover_button(mut b, kit.Button { label: c.t(lang.messages.CHOOSE_EMOJI), icon: "react", small: true }, key) { mut b => picker(mut b, c, Used {}, .None, key) { x => choose(x) } }
     }
 }
@@ -46,7 +46,7 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
     }
     kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
     // Always there, so that a screen reader hears it change.
-    b.words(.Status, if shelves.is_empty() { "state-text" } else { "emoji-count" }, if query.trim().is_empty() { "" } else if shelves.is_empty() { c.t(lang.kit.NOTHING) } else { lang.search.found(c.language, shelves[0].cells.len().to_i64()) })
+    b.words(.Status, if shelves.is_empty() { "state-text" } else { "emoji-hits" }, if query.trim().is_empty() { "" } else if shelves.is_empty() { c.t(lang.kit.NOTHING) } else { lang.search.found(c.language, shelves[0].cells.len().to_i64()) })
     // A title, or some cells of a shelf.
     let rows: Vec<(u64, u64)> = []
     for s in 0..shelves.len() {

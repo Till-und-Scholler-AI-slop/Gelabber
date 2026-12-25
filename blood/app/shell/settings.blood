@@ -73,7 +73,7 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
     notices(s, mut b)
     b.enter(view.Node { kind: .Col, look: if phone { "set-page-phone" } else { "set-page" }, key: view.mix(view.key_of(f.it.key), if app.settings.is_editing(s.settings) { 1 } else { 0 }) })
     b.el(.Col, "set-body") { mut b =>
-        if !phone { b.words(.Heading, "set-name", c.t(f.it.title)) }
+        if !phone { b.words(.Heading, "title", c.t(f.it.title)) }
         draw_section(s, f.of, of, f.it.key, mut b)
     }
     b.leave()
@@ -81,7 +81,7 @@ fn setting_page(s: State, of: app.base.Area, section: str, mut b: view.Build<Msg
     if d is .None { return }
     let busy: u32 = if d is .Storing { view.BUSY } else { 0 }
     b.enter(view.Node { kind: .Col, look: "set-draft" })
-    b.el(.Row, if phone { "set-draft-phone" } else { "set-draft-row" }) { mut b =>
+    b.el(.Row, if phone { "wrap-mid" } else { "set-draft-row" }) { mut b =>
         b.words(.Status, "grow", c.t(lang.settings.UNSAVED))
         kit.button(mut b, kit.Button { label: c.t(lang.settings.RESET), flags: if busy != 0 { view.DISABLED } else { 0 } }, Msg.Reset)
         kit.button(mut b, kit.Button { label: c.t(lang.SAVE), tone: .Main, flags: busy }, Msg.Store)

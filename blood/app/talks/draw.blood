@@ -55,7 +55,7 @@ fn draw_calling(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
 /// The sidebar of home.
 pub fn draw_list(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     b.el(.Row, "head") { mut b =>
-        b.words(.Heading, "head-title", c.t(lang.talks.TALKS))
+        b.words(.Heading, "head-cut", c.t(lang.talks.TALKS))
         kit.menu_button(mut b, kit.Button { label: c.t(lang.talks.NEW), tone: .Bare, icon: "plus", words: false, small: true }, 0x74616c6b) { mut b =>
             kit.menu_item(mut b, "edit", c.t(lang.talks.NEW), false, Msg.Form(.Find))
             kit.menu_item(mut b, "people", c.t(lang.talks.GROUP), false, Msg.Form(.Group { room: .None }))
@@ -104,11 +104,11 @@ fn official_row(c: app.base.Core, o: model.Official, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label: if unread > 0 { "$name, ${lang.notify.badge(c.language, unread, false)}" } else { name }, hint: line.clone(), on: [on] })
     b.el(.Col, "talk-shield") { mut b => kit.icon(mut b, "shield", 20) }
     b.el(.Col, "grow") { mut b =>
-        b.el(.Row, "talk-top") { mut b =>
-            b.words(.Para, if unread > 0 { "talk-name-new" } else { "talk-name" }, c.t(lang.contact.OPERATORS))
+        b.el(.Row, "row-4") { mut b =>
+            b.words(.Para, if unread > 0 { "strong-cut" } else { "body-cut" }, c.t(lang.contact.OPERATORS))
             kit.chip(mut b, c.t(lang.contact.OFFICIAL))
         }
-        if !line.is_empty() { b.words(.Para, "talk-line", line) }
+        if !line.is_empty() { b.words(.Para, "small-cut", line) }
     }
     kit.badge(mut b, unread.to_u64(), "")
     b.leave()
@@ -133,14 +133,14 @@ fn row(c: app.base.Core, t: model.Talk, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .Button, look: "talk-open", flags: if here { view.SELECTED } else { 0 }, label, hint: line.clone(), on: [on] })
     face(c, t, 32, .Panel, mut b)
     b.el(.Col, "grow") { mut b =>
-        b.el(.Row, "talk-top") { mut b =>
-            let look = if badge.is_empty() { "talk-name" } else { "talk-name-new" }
+        b.el(.Row, "row-4") { mut b =>
+            let look = if badge.is_empty() { "body-cut" } else { "strong-cut" }
             if c.partner(id) is .Some(user) { c.sign(user, look, mut b) } else { b.words(.Para, look, title) }
             if t.pinned_ms is .Some(_) { kit.icon(mut b, "pin", 12) }
             if pen { kit.icon(mut b, "edit", 12) }
-            if c.last.get_view(id) is .Some(m) { b.words(.Para, "talk-time", c.moment(m.made_ms).brief(c.language, c.moment(c.now_ms))) }
+            if c.last.get_view(id) is .Some(m) { b.words(.Para, "small", c.moment(m.made_ms).brief(c.language, c.moment(c.now_ms))) }
         }
-        if !line.is_empty() { b.words(.Para, "talk-line", line) }
+        if !line.is_empty() { b.words(.Para, "small-cut", line) }
     }
     kit.badge(mut b, badge.count.to_u64(), "")
     b.leave()
@@ -242,11 +242,11 @@ pub fn draw_members(c: app.base.Core, mut b: view.Build<Msg>) {
     b.enter(view.Node { kind: .List, look: "people-list", label: c.t(lang.talks.MEMBERS) })
     for id in app.people.found(c, "", t.people) {
         let more = b.opens(.Context, app.base.person_menu(id))
-        b.enter(view.Node { kind: .Item, look: "person-item", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
+        b.enter(view.Node { kind: .Item, look: "row-4", key: view.mix(id.n.to_u64(), 1) | 1, on: [more] })
         let on = b.opens(.Press, app.base.person_card(id))
         b.enter(view.Node { kind: .Button, look: "person", on: [on] })
         kit.face(mut b, kit.Face { presence: .Some(app.people.dot(c, id)), on: .Panel, ..c.face(id, 32) })
-        c.sign(id, "person-name", mut b)
+        c.sign(id, "body-cut", mut b)
         b.leave()
         app.text.server_tag(mut b, c, id)
         b.leave()
@@ -281,7 +281,7 @@ pub fn draw_foot(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build
 
 fn foot(text: str, mut b: view.Build<Msg>, tools: (mut view.Build<Msg>) -> ()) {
     b.el(.Row, "talk-foot") { mut b =>
-        b.words(.Status, "talk-foot-text", text)
+        b.words(.Status, "words-muted", text)
         tools(mut b)
     }
 }
@@ -300,7 +300,7 @@ pub fn draw_above(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Buil
     if !empty && left is .None { return }
     b.el(.Row, "talk-above") { mut b =>
         if empty { kit.button(mut b, kit.Button { label: "👋 ${c.t(lang.talks.HELLO)}", small: true }, Msg.Hello) }
-        if left is .Some(n) { b.words(.Status, "talk-left", lang.talks.left(c.language, n)) }
+        if left is .Some(n) { b.words(.Status, "small-wide", lang.talks.left(c.language, n)) }
     }
 }
 
@@ -322,11 +322,11 @@ pub fn draw_requests(c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "grow") { mut b =>
             c.sign(user, "friend-name", mut b)
             let shared = in_common(c, user)
-            if !shared.is_empty() { b.words(.Para, "friend-under", shared) }
-            if c.last.get_view(room) is .Some(m) { b.words(.Para, "request-text", c.gist(m)) }
+            if !shared.is_empty() { b.words(.Para, "small-cut", shared) }
+            if c.last.get_view(room) is .Some(m) { b.words(.Para, "body", c.gist(m)) }
         }
         b.leave()
-        b.el(.Row, "friends-buttons") { mut b => answers(c, room, user, mut b) }
+        b.el(.Row, "beside-wrap") { mut b => answers(c, room, user, mut b) }
         b.leave()
     }
     b.leave()

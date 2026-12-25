@@ -55,7 +55,7 @@ fn stutter_sign(s: State, c: app.base.Core, x: app.base.Shot, mut b: view.Build<
     let words = stutter_words(c, x, why)
     kit.popover_button(mut b, kit.Button { label: words.clone(), icon: "warning", words: false, small: true, look: "shot-viewers" }, view.mix(shot_key(x), 0x59) | 1) { mut b =>
         b.words(.Para, "dialog-text", words)
-        b.el(.Row, "sound-acts") { mut b => stutter_steps(s, c, x, why, mut b) }
+        b.el(.Row, "wrap-8") { mut b => stutter_steps(s, c, x, why, mut b) }
     }
 }
 

@@ -84,7 +84,7 @@ pub fn draw_section(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.el(.Col, "state") { mut b => kit.message(mut b, "flag", c.t(lang.reports.NO_FLAGS), c.t(lang.reports.NO_FLAGS_TEXT)) }
         return
     }
-    b.el(.Col, "flags-page") { mut b =>
+    b.el(.Col, "col-16") { mut b =>
         if f.total > all.len().to_i64() { b.words(.Status, "field-hint", "${lang.reports.open(c.language, f.total)}. ${lang.reports.first(c.language, all.len())}") } else { b.words(.Status, "field-hint", lang.reports.open(c.language, f.total)) }
         b.enter(view.Node { kind: .List, look: "flags", label: c.t(lang.reports.FLAGS) })
         for x in all { flag(c, x, mut b) }
@@ -97,10 +97,10 @@ fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
     let name = if c.people.contains(author.id) { c.person(author.id) } else { author.name.clone() }
     let key = x.id.n.to_u64()
     b.enter(view.Node { kind: .Item, look: "flag", key: view.mix(key, 1) | 1 })
-    b.el(.Row, "flag-head") { mut b =>
+    b.el(.Row, "row-12") { mut b =>
         kit.face(mut b, c.face_of(author, 32))
-        b.el(.Col, "flag-lines") { mut b =>
-            b.words(.Para, "flag-name", name)
+        b.el(.Col, "col-2") { mut b =>
+            b.words(.Para, "label-cut", name)
             // The report holds the name of that time; here the channel is called what everything else calls it.
             let called = match c.room_at(m.room) { .Some(r) => c.room_name(r), .None => room }
             b.words(.Para, "field-hint", lang.reports.place(c.language, called, c.moment(m.made_ms).full(c.language)))
@@ -111,12 +111,12 @@ fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
     for f in m.files {
         b.el(.Row, "flag-file") { mut b =>
             kit.icon(mut b, "file", 16)
-            b.words(.Para, "flag-name", f.name)
+            b.words(.Para, "label-cut", f.name)
         }
     }
     b.words(.Para, "field-hint", match x.by { .Some(u) => lang.reports.by(c.language, c.person(u)), .None => c.t(lang.reports.NO_NAME) })
-    if !x.details.is_empty() { b.words(.Para, "flag-details", x.details) }
-    b.el(.Row, "flag-end") { mut b =>
+    if !x.details.is_empty() { b.words(.Para, "body", x.details) }
+    b.el(.Row, "wrap-mid") { mut b =>
         if x.exists {
             kit.button(mut b, kit.Button { label: c.t(lang.reports.GO), small: true }, .Go { room: x.room, message: m.id })
             if c.may(x.room, .Delete { yours: m.author == c.me }) {
@@ -132,14 +132,8 @@ fn flag(c: app.base.Core, x: model.Report.Flag, mut b: view.Build<Msg>) {
 }
 
 pub fn looks() -> Vec<kit.Look> { [
-    kit.Look { name: "flags-page", is: kit.Style { w: .Fill, gap: 16 } }
     kit.Look { name: "flags", is: kit.Style { w: .Fill, gap: 16 } }
     kit.Look { name: "flag", is: kit.Style { w: .Fill, gap: 12, pad: kit.all(16), radius: .Lg, line: .Line } }
-    kit.Look { name: "flag-head", is: kit.Style { row: true, w: .Fill, gap: 12, align: .Center } }
-    kit.Look { name: "flag-lines", is: kit.Style { w: .Fill, gap: 2 } }
-    kit.Look { name: "flag-name", is: kit.Style { text: .Label, ink: .Text, cut: true } }
     kit.Look { name: "flag-text", is: kit.Style { w: .Fill, pad: kit.sides(12, 8), radius: .Md, bg: .Field, text: .Body, ink: .Text, max_h: 240, scroll: true } }
     kit.Look { name: "flag-file", is: kit.Style { row: true, w: .Fill, gap: 8, align: .Center, ink: .Muted } }
-    kit.Look { name: "flag-details", is: kit.Style { w: .Fill, text: .Body, ink: .Text } }
-    kit.Look { name: "flag-end", is: kit.Style { row: true, wrap: true, w: .Fill, gap: 8, align: .Center } }
 ] }

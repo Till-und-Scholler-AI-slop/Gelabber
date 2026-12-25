@@ -34,7 +34,7 @@ fn draw_invitation(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
         .Unknown => said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED))
     }
     let dead = s.invitation is .Dead
-    b.el(.Col, "enter-ways") { mut b =>
+    b.el(.Col, "col-8") { mut b =>
         kit.button(mut b, kit.Button { label: c.t(lang.accounts.SIGN_IN), tone: if dead { .Quiet } else { .Main }, wide: true }, DoorMsg.To(.SignIn))
         if !dead { kit.button(mut b, kit.Button { label: c.t(lang.accounts.REGISTER), wide: true }, DoorMsg.To(.Register)) }
         if !dead && c.in_program(app.base.Place.Invite { code: invited(c) }.path()) is .Some(href) { link(mut b, c.t(lang.invites.IN_PROGRAM), href) }
@@ -42,11 +42,11 @@ fn draw_invitation(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
 }
 
 fn draw_card(card: model.Invite.Card, c: app.base.Core, mut b: view.Build<DoorMsg>) {
-    b.el(.Col, "enter-invite") { mut b =>
+    b.el(.Col, "col-12") { mut b =>
         if card.banner is .Some(f) { b.leaf(view.Node { kind: .Image, look: if c.shape is .Phone { "banner-door-small" } else { "banner-door" }, href: picture_of(card, f), w: 288, h: 96, flags: view.QUIET }) }
-        b.el(.Row, "enter-server") { mut b =>
+        b.el(.Row, "row-12") { mut b =>
             draw_server(card, 64, mut b)
-            b.el(.Col, "enter-server-words") { mut b =>
+            b.el(.Col, "col-4") { mut b =>
                 b.words(.Heading, "enter-name", card.name)
                 b.words(.Para, "field-hint", lang.servers.member_count(c.language, card.members.to_u64()))
             }
@@ -61,9 +61,9 @@ fn draw_card(card: model.Invite.Card, c: app.base.Core, mut b: view.Build<DoorMs
 fn invited_note(s: Door, c: app.base.Core, mut b: view.Build<DoorMsg>) {
     if invited(c).is_empty() { return }
     let .Open(card) = s.invitation else { return said(mut b, "people", c.t(lang.accounts.YOU_ARE_INVITED)) }
-    b.el(.Row, "enter-server") { mut b =>
+    b.el(.Row, "row-12") { mut b =>
         draw_server(card, 40, mut b)
-        b.words(.Para, "enter-goes-on", lang.accounts.invited_to(c.language, card.name))
+        b.words(.Para, "body", lang.accounts.invited_to(c.language, card.name))
     }
 }
 
