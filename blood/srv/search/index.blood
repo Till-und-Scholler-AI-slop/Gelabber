@@ -37,11 +37,13 @@ priv fn entries_of(m: model.Message) -> Vec<str> {
     out
 }
 
-/// Puts a message into the index, in place of what stood there for it.
+/// Puts a message into the index, in place of what stood there for it. An edit that only the author reads stands
+/// beside the old text, which the other one still finds.
 priv fn put(m: model.Message) needs { sql.Db } fails { sql.Error } {
     let old = entries_in(m.room, m.id.n)?
     let new = entries_of(m)
-    for e in old { if !new.contains(e) { take(m.room, e, m.id.n)? } }
+    let apart = sql"SELECT message FROM own_words WHERE message = ${m.id}".scalar_opt<i64>()? is .Some(_)
+    for e in old { if apart { if !new.contains(e) { new.push(e.clone()) } } else if !new.contains(e) { take(m.room, e, m.id.n)? } }
     for e in new { if !old.contains(e) { let _ = sql"INSERT OR IGNORE INTO found(room, entry, back) VALUES(${m.room}, $e, ${-m.id.n})".exec()? } }
     let all = std.text.join(new, " ")
     let _ = sql"INSERT INTO indexed(room, message, entries) VALUES(${m.room}, ${m.id}, $all) ON CONFLICT(room, message) DO UPDATE SET entries = excluded.entries".exec()?

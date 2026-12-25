@@ -378,3 +378,112 @@ test "ACC-193 MSG-083 files and links of a message that only its author sees rea
         }
     }
 }
+
+/// A conversation of Till and Rafi in which Rafi has read `text` of Till, and blocks Till since then.
+priv fn blocked_after(mut s: srv.live.Stage, text: str) -> (model.Id<model.Room>, model.Message) needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, model.Refusal } {
+    let (till, rafi) = (s.till.clone(), s.rafi.clone())
+    let room: model.Id<model.Room> = s.world.new_id()
+    s.world.act<()>(.None) { mut w =>
+        w.put_room(model.Room { id: room, kind: .Direct, name: "" })?
+        for user in [till.user, rafi.user] { w.put_chair(srv.live.Chair { room, user, added_ms: srv.live.now_ms() })? }
+    }?
+    let m = write_to(mut s, till, room, "first", text)?
+    s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, 1)? }?
+    (room, m)
+}
+
+priv fn write_to(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>, key: str, text: str) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let .Message(.Sent { message, .. }) = ask(mut s, who, .Message(.Send { key: key.clone(), room, text: text.clone() }))? else { assert false }
+    message
+}
+
+priv fn last_of(mut s: srv.live.Stage, who: srv.live.Actor, room: model.Id<model.Room>) -> model.Message needs { sql.Db, std.sys.Clock, std.sys.Random } fails { model.Refusal } {
+    let .Message(.Page { messages, .. }) = ask(mut s, who, .Message(.Read { room, part: .Newest }))? else { assert false }
+    messages[messages.len() - 1].clone()
+}
+
+
+test "ACC-193 what a blocked person makes of a message from before reaches nobody else, until they change it after the block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let (room, m) = blocked_after(mut s, "See you at eight")?
+        let _ = s.heard(rafi)?
+        let _ = s.heard(till)?
+        assert ask(mut s, till, .Message(.Edit { id: m.id, text: "You will regret it" }))? == .Done
+        assert s.heard(till)?.any({ e => e is .Message(.Edited(x)) && x.text == "You will regret it" }) && s.heard(rafi)?.is_empty()
+        assert last_of(mut s, till, room)?.text == "You will regret it" && last_of(mut s, till, room)?.edited_ms is .Some(_)
+        assert last_of(mut s, rafi, room)?.text == "See you at eight" && last_of(mut s, rafi, room)?.edited_ms is .None
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        assert last_of(mut s, rafi, room)?.text == "See you at eight" && last_of(mut s, till, room)?.text == "You will regret it"
+        let _ = ask(mut s, till, .Message(.Edit { id: m.id, text: "Sorry" }))?
+        assert last_of(mut s, rafi, room)?.text == "Sorry" && last_of(mut s, till, room)?.text == "Sorry"
+    }
+}
+
+test "ACC-193 a reaction of a blocked person is seen by nobody else, and one from after the block by both" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let (room, m) = blocked_after(mut s, "See you at eight")?
+        let _ = s.heard(rafi)?
+        assert ask(mut s, till, .Message(.React { id: m.id, emoji: "👎" }))? == .Done
+        assert s.heard(rafi)?.is_empty() && last_of(mut s, rafi, room)?.reactions.is_empty()
+        let own = last_of(mut s, till, room)?.reactions
+        assert own.len() == 1 && own[0].mine && own[0].count == 1 && own[0].first == [till.user]
+        let _ = ask(mut s, till, .Message(.Unreact { id: m.id, emoji: "👎", user: .None }))?
+        assert s.heard(rafi)?.is_empty() && last_of(mut s, till, room)?.reactions.is_empty()
+        let _ = ask(mut s, till, .Message(.React { id: m.id, emoji: "👎" }))?
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        assert last_of(mut s, rafi, room)?.reactions.is_empty()
+        let _ = ask(mut s, till, .Message(.React { id: m.id, emoji: "👎" }))?
+        let both = last_of(mut s, rafi, room)?.reactions
+        assert both.len() == 1 && both[0].count == 1 && !both[0].mine && last_of(mut s, till, room)?.reactions[0].count == 1
+    }
+}
+
+test "ACC-193 a vote of a blocked person counts for nobody else, until they vote after the block" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        let (room, _) = blocked_after(mut s, "Where to?")?
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let .Message(.Sent { message, .. }) = ask(mut s, rafi, .Poll(.Start { key: "p", room, question: "Where to?", options: ["Sea", "Hills"], many: false, hours: 24 }))? else { assert false }
+        let _ = ask(mut s, till, .Poll(.Vote { id: message.id, picks: [0] }))?
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, 1)? }?
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .Poll(.Vote { id: message.id, picks: [1] }))?
+        assert s.heard(rafi)?.is_empty()
+        assert last_of(mut s, rafi, room)?.poll is .Some(p) && p.counts == [1, 0] && p.voters == 1
+        assert last_of(mut s, till, room)?.poll is .Some(p) && p.counts == [0, 1] && p.voters == 1 && p.mine == [1]
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        // The other one votes, and whoever voted alone still counts themselves.
+        let _ = s.heard(till)?
+        let _ = ask(mut s, rafi, .Poll(.Vote { id: message.id, picks: [0] }))?
+        assert s.heard(till)?.any({ e => e is .Poll(.Counted { counts, .. }) && counts == [1, 1] })
+        assert last_of(mut s, rafi, room)?.poll is .Some(p) && p.counts == [2, 0]
+        let _ = ask(mut s, till, .Poll(.Vote { id: message.id, picks: [1] }))?
+        for who in [rafi.clone(), till.clone()] { assert last_of(mut s, who, room)?.poll is .Some(p) && p.counts == [1, 1] && p.voters == 2 }
+    }
+}
+
+test "ACC-193 MSG-062 the words and the cover that a blocked person gives an old picture stay with them" {
+    provide { std.sys.Clock.Test, srv.live.Dice, sql.sqlite.Memory, store.Single } {
+        let s = stage()?
+        let (till, rafi) = (s.till.clone(), s.rafi.clone())
+        store.add_file(file(900), till.user, 0)?
+        let (room, _) = blocked_after(mut s, "Look")?
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let .Message(.Sent { message, .. }) = ask(mut s, till, .Message(.Send { key: "f", room, text: "", files: [file(900).id] }))? else { assert false }
+        s.world.act<()>(.None) { mut w => w.put_block(rafi.user, till.user, 1)? }?
+        let _ = s.heard(rafi)?
+        let _ = ask(mut s, till, .File(.Describe { id: file(900).id, alt: "You" }))?
+        let _ = ask(mut s, till, .File(.Cover { id: file(900).id, spoiler: true }))?
+        assert s.heard(rafi)?.is_empty()
+        let (own, theirs) = (last_of(mut s, till, room)?.files, last_of(mut s, rafi, room)?.files)
+        assert own.len() == 1 && own[0].alt == "You" && own[0].spoiler && theirs == message.files
+        s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
+        let _ = ask(mut s, till, .File(.Describe { id: file(900).id, alt: "A cat" }))?
+        assert last_of(mut s, till, room)?.files[0].alt == "A cat" && last_of(mut s, rafi, room)?.files[0].alt == "A cat"
+    }
+}

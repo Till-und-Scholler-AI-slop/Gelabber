@@ -65,6 +65,8 @@ priv fn check_direct(a: Access, action: Action) fails { model.Refusal } {
     if (calls || writes) && t.peer == .Gone { fail .Denied(.PersonGone) }
     if (calls || changes) && t.block == .Mine { fail .Denied(.Blocked) }
     if calls && (t.block == .Theirs || t.peer == .Away) { fail .Denied(.NotTaken) }
+    // Both see the same pins.
+    if action is .Pin && t.block == .Theirs { fail .Denied(.NotTaken) }
     if !changes { return }
     match t.request {
         .None => ()

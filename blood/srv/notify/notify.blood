@@ -184,7 +184,7 @@ priv fn reacted(mut w: srv.live.World, room: model.Id<model.Room>, id: model.Id<
     if wants is .Off || wants is .Direct && r.server.is_some() { return }
     if !rule_of(author, r)?.announces(true) { return }
     if w.is_limited("reaction-notice", "${id.n}", REACTED) { return }
-    let others = sql"SELECT count(DISTINCT user) FROM reactions WHERE room = $room AND message = $id AND user <> $author AND user <> $by AND user NOT IN (SELECT blocked FROM blocks WHERE user = $author)".scalar_opt<i64>()? ?? 0
+    let others = sql"SELECT count(DISTINCT user) FROM reactions WHERE room = $room AND message = $id AND alone = 0 AND user <> $author AND user <> $by AND user NOT IN (SELECT blocked FROM blocks WHERE user = $author)".scalar_opt<i64>()? ?? 0
     w.tell(.User(author), .Notify(.Reacted { room, message: id, emoji: emoji.clone(), by: from, others }))
 }
 

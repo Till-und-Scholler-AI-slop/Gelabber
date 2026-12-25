@@ -116,16 +116,18 @@ pub fn handle(mut w: srv.live.World, who: srv.live.Actor, move cmd: model.File.C
         .Rename { id, name } => {
             let held = own(w, who, id)?
             if held.message is .Some(_) { fail .Forbidden }
-            changed(mut w, held, model.File { name: model.File.renamed(held.file.name, name)?, ..held.file.clone() })?
+            let file = model.File { name: model.File.renamed(held.file.name, name)?, ..held.file.clone() }
+            store.change_file(file)?
+            .Yes(.File(.File(move file)))
         }
         .Describe { id, alt } => {
             let held = own(w, who, id)?
             if !held.file.mime.starts_with("image/") { fail .Bad { field: .Files, why: .Wrong } }
-            changed(mut w, held, model.File { alt: model.File.clean_alt(alt)?, ..held.file.clone() })?
+            changed(mut w, held, .Some(model.File.clean_alt(alt)?), .None)?
         }
         .Cover { id, spoiler } => {
             let held = own(w, who, id)?
-            changed(mut w, held, model.File { spoiler, ..held.file.clone() })?
+            changed(mut w, held, .None, .Some(spoiler))?
         }
         .Cut { id, how } => cut(mut w, who, id, how)?
         .Load { address } => bring(mut w, who, address)?
@@ -228,7 +230,9 @@ priv fn own(w: srv.live.World, who: srv.live.Actor, id: model.Id<model.File>) ->
     held
 }
 
-priv fn changed(mut w: srv.live.World, held: store.Held, file: model.File) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
+priv fn changed(mut w: srv.live.World, held: store.Held, alt: Option<str>, spoiler: Option<bool>) -> srv.live.Answer needs { sql.Db } fails { sql.Error } {
+    if held.room is .Some(room) && held.message is .Some(message) && srv.post.change_file_alone(mut w, held.owner, room, message, held.file.id, alt, spoiler)? is .Some(own) { return .Yes(.File(.File(own.clone()))) }
+    let file = model.File { alt: alt.clone() ?? held.file.alt.clone(), spoiler: spoiler ?? held.file.spoiler, ..held.file.clone() }
     if file != held.file {
         store.change_file(file)?
         if held.room is .Some(room) && held.message is .Some(message) { w.tell(w.readers_of(room, message)?, .File(.Changed { room, message, file: file.clone() })) }
