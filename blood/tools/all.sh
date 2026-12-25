@@ -14,6 +14,7 @@ tools/trim.sh .blood/*
 # Two parts run at the same time, because one takes several GB of memory: nine at once took the whole computer down.
 # GELABBER_PARTS=1 is for a computer or a container with less than 20 GB, as in tools/full.sh.
 started=0
+# GELABBER_ONCE=1, for a container that goes away afterwards, deletes the database of each part that is done: together they take 16 GB.
 # A part with several commands joins them with &&: `set -e` does not work in here.
 part() {
     name=$1; shift
@@ -22,12 +23,15 @@ part() {
     if [ ! -d ".blood/$name" ] && [ -d .blood/store-main ]; then
         if [ "$(uname)" = Darwin ]; then cp -c -R .blood/store-main ".blood/$name"; else cp --reflink=auto -R .blood/store-main ".blood/$name"; fi
     fi
-    ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; echo "$code $(($(date +%s) - start))" > ".out/all/$name.code" ) &
+    ( start=$(date +%s); code=0; "$@" > ".out/all/$name.log" 2>&1 || code=$?; took=$(($(date +%s) - start))
+      [ -z "${GELABBER_ONCE:-}" ] || rm -rf ".blood/$name"
+      echo "$code $took" > ".out/all/$name.code" ) &
 }
 plain() { name=$1; shift; blood --db ".blood/$name" test --timeout 120 "$@"; }
 
 # One test sends every command there is to a server full of data. It takes a minute on a quiet computer.
-part server tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv
+server() { tools/as-one.py srv test --timeout 120 '--timeout=srv.app.no command reads a whole table=600' srv; c=$?; [ -z "${GELABBER_ONCE:-}" ] || rm -rf .blood/one-srv; return $c; }
+part server server
 # Each test here starts a server, which makes its 250 tables and indexes first. That takes 7 s in a plain program and 0.7 s
 # with --release, but optimising everything after each change takes longer than it saves: 754 s and not 603 s in a full run.
 part edge plain edge edge
