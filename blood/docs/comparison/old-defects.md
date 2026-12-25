@@ -37,11 +37,11 @@ A commit that repairs several things counts for what its subject names first.
 
 For 54 of the 63 that a test covers, the defect was put into the code and the test failed. The ten in the browser were planted one at a time, the others in groups of two to nineteen in one run; a test was counted for the defect whose behaviour it asks about. 3 more failed on the code as it was before the repair.
 
-Kinds of test: the app with the pretend server 31, the server 14, the page in real browsers 12, one part alone 5. Half of these tests take less than 0.3 s, the slowest 16 s, measured while other work ran on the same computer. Building the tests takes minutes and is not in these numbers.
+Kinds of test: the app with the pretend server 31, the server 14, the page in real browsers 12, one part alone 5. Half of these tests take less than 0.4 s, the slowest 19 s, measured while other work ran on the same computer. Building the tests takes minutes and is not in these numbers.
 
 ## What was there
 
-The worst first. All are repaired, each with a test that failed before.
+The worst first. All are repaired, each with a test that fails when the defect is in the code.
 
 1. **A request of the account before went out again in the name of the next one** (27a163e1). Whoever signed out and in as somebody else after a broken connection could have the last message of the first account sent as the second.
 2. **A blocked person learned of the block, or the one who blocked went on reading them** (0c53e96e, 623490a3). New messages of a blocked person stay with them. What they did to messages from before the block did not: a changed text, a reaction, a vote, the words and the cover of a picture, a pin all reached the other one. The old version had refused the edit, which told the blocked person. Now all of it works for them and nobody else sees it.
