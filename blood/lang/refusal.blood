@@ -14,6 +14,9 @@ const FORBIDDEN: Text = Text { de: "Dafür fehlt dir die Berechtigung.", en: "Yo
 const STALE: Text = Text { de: "Das wurde inzwischen auf einem anderen Gerät geändert.", en: "This was changed on another device in the meantime." }
 const BROKEN: Text = Text { de: "Der Server hatte einen Fehler. Versuch es noch einmal.", en: "The server had an error. Try again." }
 
+/// The same in both languages.
+pub fn refused(r: model.Refusal) -> Text { Text { de: refusal(.German, r), en: refusal(.English, r) } }
+
 pub fn refusal(l: model.Language, r: model.Refusal) -> str {
     match r {
         .SignedOut => SIGNED_OUT.to(l)

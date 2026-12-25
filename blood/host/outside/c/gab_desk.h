@@ -66,6 +66,8 @@ void gab_desk_flash(void);
 uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
 // The shape of the pointer, `UI_CURSOR_*`, where the toolkit cannot set it.
+// `GAB_NO_POINTER` hides it, until it moves where the system or the toolkit brings it back.
+#define GAB_NO_POINTER 99
 void gab_desk_point(uint32_t kind);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);
@@ -107,3 +109,5 @@ void gab_desk_call(const uint8_t *lines, size_t len);
 // Draws one emoji `size` pixels high and wide into `out`, RGBA with straight alpha. 0 when it has no picture, or when
 // `pkg/ui` draws emoji on this system itself.
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap);
+// Whether the emoji font of the system has one picture for this emoji. A joined one that it lacks falls apart.
+uint32_t gab_desk_draws(const uint8_t *text, size_t len);

@@ -48,6 +48,8 @@ pub enum News {
     Sound { href: str, bytes: Option<Vec<u8>> }
     /// Where it lies now, or that it failed.
     Downloaded { path: Option<str>, goal: Goal, href: str = "" }
+    /// So much of a file that is to be played is here.
+    Fetched { href: str, percent: i64 }
     /// Another copy of the program was started.
     Called(host.system.Call)
     Probed { address: str, found: app.base.Found }

@@ -1,9 +1,6 @@
 /// Text measurement as a service, so that the same paragraphs are laid out with real fonts and in tests.
 namespace host.desk
 
-pub const FACE_ITALIC: u8 = 16
-pub const FACE_BOLD_ITALIC: u8 = 17
-
 /// Marks a run as a colour emoji in `TextStyle.flags`. `pkg/ui` paints glyphs in one colour, so an emoji
 /// keeps its place in the line and is drawn there as a picture.
 const EMOJI: u8 = 64
@@ -28,6 +25,38 @@ fn is_emoji(cluster: view str) -> bool {
         at += d.len
     }
     false
+}
+
+/// What a run of a line from right to left is made of: letters from left to right, only signs, or anything else.
+@derive(Copy)
+enum Side { Left, Signs, Other }
+
+fn side(text: view str) -> Side {
+    let out: Side = .Signs
+    for c in text.chars() {
+        if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= 0xC0 && c < 0x590 { return .Left }
+        if c >= '0' && c <= '9' || c >= 0x590 && !(c >= 0x2000 && c < 0x2070) { out = .Other }
+    }
+    out
+}
+
+/// The bracket that opens to the other side.
+fn opposite(c: u32) -> u32 {
+    match c {
+        '(' => ')'
+        ')' => '('
+        '[' => ']'
+        ']' => '['
+        '{' => '}'
+        '}' => '{'
+        '<' => '>'
+        '>' => '<'
+        '«' => '»'
+        '»' => '«'
+        '‹' => '›'
+        '›' => '‹'
+        _ => c
+    }
 }
 
 @derive(Copy)
@@ -93,8 +122,7 @@ pub fn BookRef.clear(b: BookRef) {
 fn face_of(s: ui.tokens.TextStyle) -> u8 {
     if s.flags & EMOJI != 0 { return FACE_EMOJI }
     if s.font is .Mono { return ui.FACE_MONO }
-    if s.is_italic() { return if s.weight >= 600 { FACE_BOLD_ITALIC } else { FACE_ITALIC } }
-    if s.weight >= 700 { ui.FACE_BOLD } else if s.weight >= 600 { ui.FACE_SEMIBOLD } else if s.weight >= 500 { ui.FACE_MEDIUM } else if s.weight < 400 { ui.FACE_LIGHT } else { ui.FACE_REGULAR }
+    slot(face_for(s.weight, s.size.raw.to_f32() / 64.0, s.is_italic()))
 }
 
 fn size_key(s: ui.tokens.TextStyle) -> u16 { s.size.raw.to_u16() }
@@ -143,7 +171,7 @@ fn BookRef.fill(b: BookRef) -> bool needs { TextHost } {
     }
     let mets: Vec<(u64, i64, i64)> = []
     for f in faces {
-        let m = TextHost.metrics(f.0.to_f32() / 64.0, if f.1 == FACE_EMOJI { ui.FACE_REGULAR } else { f.1 })
+        let m = TextHost.metrics(f.0.to_f32() / 64.0, if f.1 == FACE_EMOJI { slot(.Regular) } else { f.1 })
         mets.push((f.0.to_u64() << 8 | f.1.to_u64(), (m.ascent * 64.0 + 0.5).to_i64(), (m.descent * 64.0 + 0.5).to_i64()))
     }
     std.hot.with_box_mut<WidthBook, ()>(b.raw) { mut w =>

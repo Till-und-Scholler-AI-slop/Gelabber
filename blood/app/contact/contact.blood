@@ -150,7 +150,7 @@ fn answered(mut s: State, cmd: model.Contact.Command, reply: model.Reply, mut c:
         }
         .Feedback(.Send { .. }) => {
             s.new = New {}
-            c.say(c.t(lang.contact.SENT))
+            c.say(lang.contact.SENT)
             load(mut s, mut c)
         }
         .Feedback(.Mine { skip }) => {

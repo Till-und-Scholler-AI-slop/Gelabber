@@ -109,11 +109,39 @@ fn begin(width: f32) -> app.base.Begin needs { host.outside.Native, std.sys.Cloc
     let now = std.sys.Clock.wall()
     app.base.Begin {
         apart: APART_MOST
-        seed, now_ms: now.ns / 1_000_000, zone_min: std.sys.Clock.zone_offset(now)? / 60, width: width.to_i64(), coarse: false
+        seed, now_ms: now.ns / 1_000_000, zone_min: ahead(SINCE_MS)?, turns: turns(now.ns / 1_000_000)?, width: width.to_i64(), coarse: false
         dark: !mac || setting("AppleInterfaceStyle") == "Dark"
         language: language.replace("_", "-")
         system: if mac { "mac" } else { "linux" }
     }
+}
+
+/// 1 January 2015: older times do not occur.
+const SINCE_MS: i64 = 1_420_070_400_000
+
+/// How many minutes the clock of this computer is ahead of UTC at a time.
+fn ahead(ms: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: ms * 1_000_000 })? / 60 }
+
+/// Every time this clock was or will be put forward or back, until three years from now.
+fn turns(now_ms: i64) -> Vec<lang.Turn> needs { std.sys.Clock } fails { std.sys.IoError } {
+    let month: i64 = 30 * 86_400_000
+    let out: Vec<lang.Turn> = []
+    let at = SINCE_MS
+    let min = ahead(at)?
+    while at < now_ms + 36 * month {
+        if ahead(at + month)? != min {
+            let old = at
+            let next = at + month
+            while next - old > 60_000 {
+                let mid = old + (next - old) / 120_000 * 60_000
+                if ahead(mid)? == min { old = mid } else { next = mid }
+            }
+            min = ahead(next)?
+            out.push(lang.Turn { from_ms: next, min })
+        }
+        at += month
+    }
+    out
 }
 
 /// What a log level in `GELABBER_LOG` means. Without one the person decides in the settings.
@@ -143,7 +171,7 @@ fn listen(folder: str, news: std.sync.Channel<host.net.News>, bell: host.net.Bel
     }
 }
 
-bundle Machine = { host.net.Reach, host.outside.Native, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
+bundle Machine = { host.faces.Native, host.net.Reach, host.outside.Native, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Unix, std.tasks.Tasks, ui.WindowHost, ui.desktop.Host }
 
 /// One life of the program.
 struct Life {
@@ -262,7 +290,7 @@ fn live(move l: Life, bells: Bells, lock: std.os.Fd) needs { Machine, host.call.
             std.tasks.Task.join_ok(move others)
         }
         let r = ui.app.Runner.open<host.desk.Win, host.desk.Msg>()
-        host.desk.fonts(mut r)
+        host.desk.fonts(mut r, "$folder/private/faces")
         while true {
             let open = provide { System.Live(r.window_handle(host.desk.MAIN), system, folder, program) } {
                 let open = turn(mut r, mut c, mut a, orders, line, news, call, told, sound, heard, bells)
@@ -359,7 +387,7 @@ fn system_language() -> str needs { host.outside.Native, std.sys.Env, std.sys.Pr
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.mac.Native, ui.MacUnsafeHost } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, host.faces.Native, host.net.Pipes, host.outside.Native, std.sys.Host, std.tasks.PoolTasks, quic.Native, opus.Native, media.mac.Native, ui.MacUnsafeHost } {
         provide { ui.desktop.Host.Live } {
             let system = this_system()
             let folder = home(system)

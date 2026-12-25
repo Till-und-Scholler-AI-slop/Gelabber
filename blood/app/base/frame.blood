@@ -408,29 +408,30 @@ fn Core.reshape(mut c: Core, was: Shape) {
 }
 
 pub struct Toast {
-    text: str
+    /// In both languages, because it may still stand there when somebody chooses the other one.
+    text: lang.Text
     key: u64
     /// Something went wrong.
     bad: bool = false
     /// Its one button, and the tag that `News.Chosen` brings when somebody presses it.
-    button: Option<(str, str)> = .None
+    button: Option<(lang.Text, str)> = .None
 }
 
 pub const TOAST: str = "toast."
 const TOASTS: u64 = 3
 
 /// Says something for a few seconds at the edge of the screen.
-pub fn Core.say(mut c: Core, move text: str) { c.toast(Toast { text: move text, key: 0 }, 5000) }
+pub fn Core.say(mut c: Core, text: lang.Text) { c.toast(Toast { text: text.clone(), key: 0 }, 5000) }
 /// Says that something did not work. What needs an answer belongs where it happened, and not here.
-pub fn Core.fault(mut c: Core, move text: str) { c.toast(Toast { text: move text, key: 0, bad: true }, 10_000) }
+pub fn Core.fault(mut c: Core, text: lang.Text) { c.toast(Toast { text: text.clone(), key: 0, bad: true }, 10_000) }
 /// Says something with a button such as "Rückgängig".
-pub fn Core.offer(mut c: Core, move text: str, move label: str, move tag: str) { c.toast(Toast { text: move text, key: 0, button: .Some((move label, move tag)) }, 10_000) }
+pub fn Core.offer(mut c: Core, text: lang.Text, label: lang.Text, move tag: str) { c.toast(Toast { text: text.clone(), key: 0, button: .Some((label.clone(), move tag)) }, 10_000) }
 
 const REFERENCE: str = "reference."
 
 /// The server failed. Where it happened, a text says so; this has the digits for the operator.
 fn Core.failed(mut c: Core, reference: str) {
-    c.toast(Toast { text: lang.shell.failed(c.language, reference), key: 0, bad: true, button: .Some((c.t(lang.shell.COPY_REFERENCE), "$REFERENCE$reference")) }, 60_000)
+    c.toast(Toast { text: c.both() { c => lang.shell.failed(c.language, reference) }, key: 0, bad: true, button: .Some((lang.shell.COPY_REFERENCE.clone(), "$REFERENCE$reference")) }, 60_000)
 }
 
 /// Somebody pressed the button of a notice. Copies the digits of a failure, or tells the subjects.
@@ -443,9 +444,11 @@ pub fn Core.press_notice(mut c: Core, key: u64, move tag: str) {
     c.copy_from(key, tag[REFERENCE.len()..].clone())
 }
 
+/// A name at the end may bring its own full stop.
+fn one_stop(text: str) -> str { if text.ends_with("..") && !text.ends_with("...") { text[..text.len() - 1].clone() } else { text.clone() } }
+
 fn Core.toast(mut c: Core, move t: Toast, ms: i64) {
-    // A name at the end may bring its own full stop.
-    if t.text.ends_with("..") && !t.text.ends_with("...") { t.text = t.text[..t.text.len() - 1].clone() }
+    t.text = lang.Text { de: one_stop(t.text.de), en: one_stop(t.text.en) }
     // The same sentence twice is one notice that stays longer.
     c.toasts.retain { x => x.text != t.text }
     while c.toasts.len() >= TOASTS { let _ = c.toasts.try_remove(0) }

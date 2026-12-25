@@ -89,21 +89,21 @@ fn hear_face(mut s: State, news: app.base.News, mut c: app.base.Core) -> bool {
                 return true
             }
             s.face.fresh = .None
-            c.say(c.t(if part is .Face { lang.server_look.PICTURE_KEPT } else { lang.server_look.BANNER_KEPT }))
+            c.say(if part is .Face { lang.server_look.PICTURE_KEPT } else { lang.server_look.BANNER_KEPT })
             true
         }
         .No { command: .Server(.Picture { server, .. }), refusal } => {
             if s.face.making == .Some(server) {
                 s.face.making = .None
-                c.fault(c.t(lang.server_look.NO_PICTURE_YET))
+                c.fault(lang.server_look.NO_PICTURE_YET)
                 return true
             }
-            if !app.cut.refused(mut s.face.fresh, refusal, frame(s.face.part)) { c.fault(lang.refusal(c.language, refusal)) }
+            if !app.cut.refused(mut s.face.fresh, refusal, frame(s.face.part)) { c.fault(lang.refused(refusal)) }
             true
         }
         .Yes { command: .Server(.NoPicture { .. }), .. } => true
         .No { command: .Server(.NoPicture { .. }), refusal } => {
-            c.fault(lang.refusal(c.language, refusal))
+            c.fault(lang.refused(refusal))
             true
         }
         .Went => {

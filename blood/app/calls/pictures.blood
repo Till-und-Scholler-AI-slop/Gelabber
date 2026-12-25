@@ -207,7 +207,7 @@ fn play(mut s: State, m: Scene, mut c: app.base.Core) {
             store(mut c)
             push(false, mut c)
             film_again(mut c)
-            c.say(c.t(lang.pictures.RESET_DONE))
+            c.say(lang.pictures.RESET_DONE)
         }
         .Reload(shot) => {
             s.stage.waits.retain { w => w.shot != shot }
@@ -228,7 +228,7 @@ fn camera(mut s: State, mut c: app.base.Core) {
     }
     let .Some(h) = c.calls.here else { return }
     if !h.rights.camera {
-        c.fault(c.t(lang.pictures.NO_CAMERA_RIGHT))
+        c.fault(lang.pictures.NO_CAMERA_RIGHT)
         return
     }
     s.stage.confirms = c.calls.pictures.look.ask_first
@@ -239,11 +239,11 @@ fn camera(mut s: State, mut c: app.base.Core) {
 fn may_go_live(mut c: app.base.Core) -> bool {
     let .Some(h) = c.calls.here else { return false }
     if !h.rights.live {
-        c.fault(c.t(lang.pictures.NO_LIVE_RIGHT))
+        c.fault(lang.pictures.NO_LIVE_RIGHT)
         return false
     }
     if !c.screens {
-        c.fault(c.t(lang.pictures.NO_LIVE_HERE))
+        c.fault(lang.pictures.NO_LIVE_HERE)
         return false
     }
     true
@@ -431,11 +431,11 @@ fn hear_pictures(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Call(.Rights { rights }) => {
             if !rights.camera && c.calls.pictures.camera.is_on() {
                 c.close_camera()
-                c.fault(c.t(lang.pictures.NO_CAMERA_RIGHT))
+                c.fault(lang.pictures.NO_CAMERA_RIGHT)
             }
             if !rights.live && c.calls.pictures.live.is_on() {
                 end_live(mut c)
-                c.fault(c.t(lang.pictures.NO_LIVE_RIGHT))
+                c.fault(lang.pictures.NO_LIVE_RIGHT)
             }
         }
         .Call(.Camera { shows, why }) => {
@@ -485,23 +485,20 @@ fn camera_words(why: app.base.CallNo) -> lang.Text {
 }
 
 fn no_camera(why: app.base.CallNo, goes_on: bool, mut c: app.base.Core) {
-    let text = c.t(camera_words(why))
+    let words = camera_words(why)
     if why is .EffectSlow | .EffectLate | .EffectBroken {
-        c.offer(move text, c.t(lang.pictures.NO_EFFECT), NO_EFFECT.clone())
+        c.offer(words, lang.pictures.NO_EFFECT, NO_EFFECT.clone())
         return
     }
-    c.fault(if goes_on && !(why is .Quality) { "$text ${c.t(lang.pictures.GOES_ON)}" } else { text })
+    c.fault(if goes_on && !(why is .Quality) { c.both() { c => "${c.t(words)} ${c.t(lang.pictures.GOES_ON)}" } } else { words })
 }
 
 fn no_live(why: app.base.CallNo, goes_on: bool, mut c: app.base.Core) {
     match why {
         // The person did it, in the choice of the browser or by closing the window.
         .Cancelled | .Gone => {}
-        .NextTime => c.say(c.t(lang.pictures.LIVE_NEXT))
-        .Blocked => c.fault(c.t(lang.pictures.LIVE_BLOCKED))
-        _ => {
-            let text = c.t(lang.pictures.LIVE_FAILED)
-            c.fault(if goes_on { "$text ${c.t(lang.pictures.GOES_ON)}" } else { text })
-        }
+        .NextTime => c.say(lang.pictures.LIVE_NEXT)
+        .Blocked => c.fault(lang.pictures.LIVE_BLOCKED)
+        _ => c.fault(if goes_on { c.both() { c => "${c.t(lang.pictures.LIVE_FAILED)} ${c.t(lang.pictures.GOES_ON)}" } } else { lang.pictures.LIVE_FAILED })
     }
 }

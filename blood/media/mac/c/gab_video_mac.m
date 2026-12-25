@@ -1,7 +1,9 @@
 /* Pictures on macOS. A frame is a CVPixelBuffer over an IOSurface, so the encoder, the decoder,
  * ScreenCaptureKit and Metal all work on the same memory. */
 #include "gab_frames.h"
+#include "gab_picture.h"
 #include "gab_streams.h"
+#include "gab_vp8.h"
 #include "gab_worker.h"
 #include <CoreMedia/CoreMedia.h>
 #include <VideoToolbox/VideoToolbox.h>
@@ -105,6 +107,14 @@ int32_t gab_frame_write(uint32_t id, const uint8_t *in, size_t n) {
     gab_table_done(&frames, id); return rc;
 }
 uint32_t gab_frames_alive(void) { return frames.alive; }
+bool gab_frame_look(uint32_t id, bool writes, gab_look *l) {
+    CVPixelBufferRef pb = gab_table_use(&frames, id); if (!pb) return false;
+    bool planar = CVPixelBufferIsPlanar(pb); if (CVPixelBufferLockBaseAddress(pb, writes ? 0 : kCVPixelBufferLock_ReadOnly)) { gab_table_done(&frames, id); return false; }
+    *l = (gab_look){ .data = planar ? CVPixelBufferGetBaseAddressOfPlane(pb, 0) : CVPixelBufferGetBaseAddress(pb), .pairs = planar ? CVPixelBufferGetBaseAddressOfPlane(pb, 1) : NULL,
+        .row = planar ? CVPixelBufferGetBytesPerRowOfPlane(pb, 0) : CVPixelBufferGetBytesPerRow(pb), .pair_row = planar ? CVPixelBufferGetBytesPerRowOfPlane(pb, 1) : 0,
+        .width = (uint32_t)CVPixelBufferGetWidth(pb), .height = (uint32_t)CVPixelBufferGetHeight(pb), .format = planar ? GAB_NV12 : GAB_BGRA, .frame = id, .writes = writes, .of = pb }; return true;
+}
+void gab_frame_looked(gab_look *l) { CVPixelBufferUnlockBaseAddress(l->of, l->writes ? 0 : kCVPixelBufferLock_ReadOnly); gab_table_done(&frames, l->frame); }
 CVPixelBufferRef gab_frame_use(uint32_t id) { return gab_table_use(&frames, id); }
 void gab_frame_done(uint32_t id) { gab_table_done(&frames, id); }
 
@@ -169,7 +179,8 @@ static void run_encoder(gab_job *j) { @autoreleasepool {
 } }
 static void undo_encoder(gab_job *j) { encoder_free(j->object); free(j); }
 uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_error) {
-    *error = GAB_OK; *system_error = 0; if (c->codec > GAB_HEVC) { *error = GAB_NOT_SUPPORTED; return 0; }
+    *error = GAB_OK; *system_error = 0; if (c->codec == GAB_VP8 && c->software) return gab_vp8_encoder_open(c, error);
+    if (c->codec > GAB_HEVC) { *error = GAB_NOT_SUPPORTED; return 0; }
     encoder *e = calloc(1, sizeof *e); encoder_job *k = calloc(1, sizeof *k); if (!e || !k) { free(e); free(k); *error = GAB_NO_MEMORY; return 0; }
     queue_init(&e->done); e->codec = c->codec; *k = (encoder_job){ .job = { .run = run_encoder, .undo = undo_encoder, .object = e }, .config = *c };
     int32_t rc = gab_ask(&video_worker, &k->job); if (rc) { *error = rc; return 0; }
@@ -178,6 +189,7 @@ uint32_t gab_encoder_open(gab_video_config *c, int32_t *error, int32_t *system_e
     return id;
 }
 int32_t gab_encoder_push(uint32_t id, uint32_t frame, int64_t pts_us, uint32_t key) { @autoreleasepool {
+    if (gab_vp8_owns(id)) return gab_vp8_encoder_push(id, frame, pts_us, key);
     encoder *e = gab_table_use(&encoders, id); if (!e) return GAB_BAD_HANDLE; int32_t rc = GAB_BAD_HANDLE;
     CVPixelBufferRef pb = gab_table_use(&frames, frame);
     if (pb) {
@@ -210,6 +222,7 @@ static int64_t write_annex_b(encoder *e, CMSampleBufferRef sb, bool key, uint8_t
     return (int64_t)(at + total);
 }
 int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, uint32_t timeout_ms) {
+    if (gab_vp8_owns(id)) return gab_vp8_encoder_next(id, out, cap, p, timeout_ms);
     encoder *e = gab_table_use(&encoders, id); if (!e) return GAB_BAD_HANDLE; item it; int32_t rc = GAB_TIMEOUT;
     if (queue_peek(&e->done, &it, timeout_ms)) {
         if (!it.obj) { queue_drop(&e->done); *p = (gab_packet){ 0, 0, 0, it.us, 0 }; gab_table_done(&encoders, id); return (int32_t)it.pts_us; }
@@ -219,8 +232,8 @@ int32_t gab_encoder_next(uint32_t id, uint8_t *out, size_t cap, gab_packet *p, u
     }
     gab_table_done(&encoders, id); return rc;
 }
-int32_t gab_encoder_bitrate(uint32_t id, uint32_t bps) { encoder *e = gab_table_use(&encoders, id); if (!e) return GAB_BAD_HANDLE; OSStatus rc = set_bitrate(e, bps); gab_table_done(&encoders, id); return rc; }
-int32_t gab_encoder_close(uint32_t id) { encoder *e = gab_table_take(&encoders, id); if (!e) return GAB_BAD_HANDLE; encoder_free(e); return GAB_OK; }
+int32_t gab_encoder_bitrate(uint32_t id, uint32_t bps) { if (gab_vp8_owns(id)) return gab_vp8_encoder_bitrate(id, bps); encoder *e = gab_table_use(&encoders, id); if (!e) return GAB_BAD_HANDLE; OSStatus rc = set_bitrate(e, bps); gab_table_done(&encoders, id); return rc; }
+int32_t gab_encoder_close(uint32_t id) { if (gab_vp8_owns(id)) return gab_vp8_close(id); encoder *e = gab_table_take(&encoders, id); if (!e) return GAB_BAD_HANDLE; encoder_free(e); return GAB_OK; }
 
 /* ---- decoder: a stream in, frames out. H.264 and HEVC come as Annex B; the session is rebuilt when
  * the parameter sets change (new size), for VP9 and AV1 when the head of a key frame does. ---- */
@@ -229,8 +242,9 @@ static bool decodes(uint32_t codec) {
     static dispatch_once_t once; dispatch_once(&once, ^{ VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9); });
     return VTIsHardwareDecodeSupported(codec == GAB_VP9 ? kCMVideoCodecType_VP9 : kCMVideoCodecType_AV1);
 }
-/* Asking for encoders wakes the sound service, so this says what every Mac with our system has. */
-uint32_t gab_video_can(uint32_t codec) { return (codec <= GAB_VP9 && decodes(codec) ? GAB_SHOWS : 0) | (codec <= GAB_HEVC ? GAB_CODES | GAB_CODES_IN_HARDWARE : 0); }
+/* Asking for encoders wakes the sound service, so this says what every Mac with our system has. None has one for AV1 yet:
+ * VideoToolbox of macOS 27.2 on an M5 Pro names neither one in hardware nor one in software. */
+uint32_t gab_video_can(uint32_t codec) { return codec == GAB_VP8 ? GAB_SHOWS | GAB_CODES : (codec <= GAB_VP9 && decodes(codec) ? GAB_SHOWS : 0) | (codec <= GAB_HEVC ? GAB_CODES | GAB_CODES_IN_HARDWARE : 0); }
 typedef struct { uint8_t *data; size_t len; } blob;
 typedef struct { VTDecompressionSessionRef vt; CMVideoFormatDescriptionRef format; queue done; uint32_t codec, out_format; blob sets[3]; bool dirty; _Atomic int32_t last_error; } decoder;
 static void on_decoded(void *ref, void *frame_ref, OSStatus status, VTDecodeInfoFlags info, CVImageBufferRef img, CMTime pts, CMTime dur) {
@@ -273,6 +287,7 @@ static OSStatus take_stream(decoder *d, const uint8_t *data, size_t n, uint8_t *
     return rc ? rc : start_session(d);
 } }
 uint32_t gab_decoder_open(uint32_t codec, uint32_t format, int32_t *error) {
+    if (codec == GAB_VP8) return gab_vp8_decoder_open(format, error);
     *error = GAB_OK; if (codec > GAB_VP9 || !decodes(codec)) { *error = GAB_NOT_SUPPORTED; return 0; }
     decoder *d = calloc(1, sizeof *d); if (!d) { *error = GAB_NO_MEMORY; return 0; }
     queue_init(&d->done); d->codec = codec; d->out_format = format; d->dirty = true;
@@ -283,6 +298,7 @@ static size_t next_start(const uint8_t *p, size_t n, size_t from, size_t *code) 
     *code = n; return n;
 }
 int32_t gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts_us) {
+    if (gab_vp8_owns(id)) return gab_vp8_decoder_push(id, data, n, pts_us);
     decoder *d = gab_table_use(&decoders, id); if (!d) return GAB_BAD_HANDLE;
     uint8_t *avcc = malloc(n + n / 3 + 16); size_t at = 0, code; OSStatus rc = avcc ? noErr : GAB_NO_MEMORY; bool stream = d->codec > GAB_HEVC;
     if (stream && !rc && n) rc = take_stream(d, data, n, avcc, &at);
@@ -306,11 +322,13 @@ int32_t gab_decoder_push(uint32_t id, const uint8_t *data, size_t n, int64_t pts
     gab_table_done(&decoders, id); return rc;
 }
 int32_t gab_decoder_next(uint32_t id, gab_picture *p, uint32_t timeout_ms) {
+    if (gab_vp8_owns(id)) return gab_vp8_decoder_next(id, p, timeout_ms);
     decoder *d = gab_table_use(&decoders, id); if (!d) return GAB_BAD_HANDLE; item it; int32_t rc = GAB_TIMEOUT;
     if (queue_peek(&d->done, &it, timeout_ms)) { queue_drop(&d->done); uint32_t f = gab_frame_wrap(it.obj); CVPixelBufferRelease(it.obj); rc = f ? GAB_OK : GAB_NO_MEMORY; *p = (gab_picture){ it.pts_us, 0, f, it.us }; }
     gab_table_done(&decoders, id); return rc;
 }
 int32_t gab_decoder_close(uint32_t id) {
+    if (gab_vp8_owns(id)) return gab_vp8_close(id);
     decoder *d = gab_table_take(&decoders, id); if (!d) return GAB_BAD_HANDLE;
     stop_session(d); for (int i = 0; i < 3; i++) free(d->sets[i].data);
     queue_free(&d->done); free(d); return GAB_OK;

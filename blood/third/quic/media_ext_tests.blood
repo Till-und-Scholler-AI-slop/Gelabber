@@ -7,12 +7,25 @@ test "a socket that takes its datagrams one by one, as on Windows, gets the same
         for each in [false, true] {
             let b = UdpSocket.bind(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7F000001), 0))?
             defer b.close()
+            let poller = std.sys.Poll.open()?
+            defer { let _ = try std.sys.Poll.close(mut poller) }
+            b.register(mut poller, 0)?
             assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 0
             assert a.send_batch(b.local_addr(), std.bytes.of_str("onethree").view_of(), [3u32, 0, 5])?
-            // Datagrams of this computer to itself are there when the sender returns.
-            assert (if each { b.recv_each()? } else { b.recv_batch()? }) == 3
-            assert b.packet(0) == std.bytes.of_str("one").view_of() && b.packet(1).len() == 0 && b.packet(2) == std.bytes.of_str("three").view_of()
-            for i in 0..3 { assert b.from(i) == .Some(a.local_addr()) }
+            let events: Vec<std.sys.PollEvent> = []
+            let came: Vec<Vec<u8>> = []
+            while came.len() < 3 {
+                let n = if each { b.recv_each()? } else { b.recv_batch()? }
+                for i in 0..n {
+                    let one: Vec<u8> = []
+                    for x in b.packet(i) { one.push(x) }
+                    came.push(move one)
+                    assert b.from(i) == .Some(a.local_addr())
+                }
+                // A Mac hands over what it sends to itself on a thread of its own, so any of them may come later than the sender returns.
+                if n == 0 { let _ = std.sys.Poll.wait(mut poller, mut events, .None)? }
+            }
+            assert came == [std.bytes.of_str("one"), [], std.bytes.of_str("three")]
         }
     }
 }

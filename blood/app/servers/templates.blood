@@ -45,7 +45,7 @@ fn on_template(mut s: State, move m: TemplateMsg, mut c: app.base.Core) {
         .Copy => {
             if s.templates.own is .Some(.Some(t)) {
                 c.fx.push(.Copy { text: model.Template.link(c.public, t.code) })
-                c.say(c.t(lang.COPIED))
+                c.say(lang.COPIED)
             }
         }
         .Pasted { text } => {
@@ -87,7 +87,7 @@ fn hear_template(mut s: State, cmd: model.Template.Command, reply: model.Reply, 
     match reply {
         .Template(.Own(t)) => {
             s.templates.own = .Some(t.clone())
-            if cmd is .Keep { .. } { c.say(c.t(lang.templates.SYNCED)) }
+            if cmd is .Keep { .. } { c.say(lang.templates.SYNCED) }
         }
         .Template(.Card(card)) => { if cmd is .Look { code } && code == s.templates.code { s.templates.card = .Some(card.clone()) } }
         _ => { if cmd is .Drop { .. } { s.templates.own = .Some(.None) } }
@@ -96,7 +96,7 @@ fn hear_template(mut s: State, cmd: model.Template.Command, reply: model.Reply, 
 
 fn hear_no_template(mut s: State, cmd: model.Template.Command, no: model.Refusal, mut c: app.base.Core) {
     s.templates.busy = false
-    if cmd is .Look { .. } { s.templates.refused = .Some(no.clone()) } else { c.fault(lang.refusal(c.language, no)) }
+    if cmd is .Look { .. } { s.templates.refused = .Some(no.clone()) } else { c.fault(lang.refused(no)) }
 }
 
 /// The owner's page.

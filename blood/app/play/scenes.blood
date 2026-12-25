@@ -15,10 +15,14 @@ pub enum Step {
     Up
 }
 
+/// What the page for visitors shows.
+const VISIT: str = "visit"
+
 /// The screens of `tools/shot`. Each starts from the same small world.
 /// One per line, so that parallel additions merge.
 pub fn scenes() -> Vec<str> {
     [
+        "visit"
         "sign-in"
         "sign-in-wrong"
         "sign-in-app"
@@ -71,6 +75,7 @@ pub fn scenes() -> Vec<str> {
         "join"
         "join-card"
         "talk"
+        "scripts"
         "forum"
         "forum-guide"
         "forum-new"
@@ -488,6 +493,7 @@ fn owned(more: Vec<Step>) -> Vec<Step> {
 
 /// The client in front of the scene, and the steps that lead into it. An unknown name gives `talk`.
 pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
+    if name == VISIT { return (tour(b), []) }
     let s = sample()
     if !b.dark { s.fake.look.active = "light" }
     let outside: Vec<str> = [
@@ -545,6 +551,11 @@ pub fn scene(name: str, b: app.base.Begin) -> (Play, Vec<Step>) {
     }
     if name == "finder-unread" { s.leave_unread() }
     if name == "talk-old" { s.fill(400) }
+    if name == "scripts" {
+        for text in ["中文：今天晚上八点见，**别迟到**！", "日本語：明日の写真をありがとう。", "한국어: 내일 **저녁**에 만나요.", "العربية: أهلاً بكم في **الخيمة** عند الساعة 20:30.", "עברית: נתראה מחר ב-8 (ליד **האגם**).", "Gemischt: 東京 und السلام عليكم und שלום, dann ไทย, हिन्दी → Ende"] {
+            s.message(s.mira, text, [], [])
+        }
+    }
     let friendly = FRIENDLY.to_vec()
     if friendly.contains(name) { s.befriend() }
     if name.starts_with("profile") || name.starts_with("person-card") || name == "card-pane" { s.introduce() }

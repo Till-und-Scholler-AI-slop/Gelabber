@@ -111,6 +111,25 @@ everywhere(it => {
     await page.getByRole('menu').waitFor({ state: 'detached' })
   })
 
+  it('the right mouse button on a mention opens the menu of the message, and on a link that of the browser', {}, async page => {
+    await scene(page, 'talk-more')
+    const feed = page.getByRole('feed', { name: 'Nachrichten' })
+    for (const kind of ['a[class^=mention]', 'a[href^=http]']) {
+      await feed.locator(kind).first().click({ button: 'right' })
+      if (kind.includes('mention')) await page.getByRole('menuitem', { name: 'Antworten', exact: true }).waitFor()
+      else assert.equal(await page.getByRole('menu').count(), 0)
+      await page.keyboard.press('Escape')
+      await page.getByRole('menu').waitFor({ state: 'detached' })
+    }
+  })
+
+  it('a screen reader hears which of all members a row is, headings not counted', {}, async page => {
+    await scene(page, 'members')
+    const rows = await page.locator('[role=article][aria-setsize]:has(> .members-one)').evaluateAll(all => all.map(r => [r.ariaPosInSet, r.ariaSetSize]))
+    assert.ok(rows.length > 2)
+    assert.deepEqual(rows, rows.map((_, i) => [String(i + 1), String(rows.length)]))
+  })
+
   it('a menu that opens from a row of a menu stands where that row was', {}, async page => {
     await scene(page, 'rail')
     await page.getByRole('button', { name: /^Werkstatt/ }).first().click({ button: 'right' })

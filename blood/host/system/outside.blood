@@ -68,12 +68,15 @@ pub service Outside {
     /// One emoji as straight RGBA, `px` high and wide. `.None` when it has no picture, or when the toolkit draws
     /// emoji itself.
     fn emoji(text: str, px: u32) -> Option<Vec<u8>>;
+    /// Those of a list of emoji, set apart by spaces, that the font of the system has no picture for.
+    fn undrawn(list: str) -> str;
     fn flash();
     /// Whether somebody touched the computer in the last `ms`. False also when the system does not say, or when a sign tells.
     fn touched(ms: i64) -> bool;
     /// Brings the window to the front, also out of the tray.
     fn raise();
     /// Gives the pointer over the window the shape `ui.PointerCursor.raw`, where the toolkit cannot: on X11.
+    /// `NO_POINTER` hides it.
     fn point(kind: u32);
     /// Whether the window fills the screen. `.None` where nobody can tell.
     fn is_full() -> Option<bool>;

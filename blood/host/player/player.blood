@@ -18,6 +18,8 @@ pub enum Order {
     Loaded { path: str, at_ms: i64, speaker: str, bytes: Vec<u8> }
     /// The same for `Film`, whose `file` lies on this disk.
     Filmed { path: str, file: str, at_ms: i64, speaker: str, rate: u32, volume: u32 }
+    /// Wants the first picture of the film in this file.
+    Still { path: str, file: str }
     Recorder(app.base.RecordOrder)
 }
 
@@ -25,12 +27,16 @@ pub enum Told {
     Player(app.base.PlayTold)
     /// What the film at `path` shows now. Whoever takes it drops it.
     Picture { path: str, frame: u32 }
+    /// The first picture of a film in RGBA, or nothing when the system cannot read it.
+    Still { path: str, picture: Option<Still> }
     Runs
     Loud { level: i64 }
     /// The voice message as a file.
     Done { bytes: Vec<u8>, ms: i64 }
     No { why: app.base.NoRecording }
 }
+
+pub struct Still { w: u32, h: u32, pixels: Vec<u8> }
 
 linear struct Deck {
     path: str
@@ -113,6 +119,10 @@ pub fn Player.take(mut p: Player, move o: Order, now_ms: i64) needs { Machine } 
             }
             p.reels.push_linear(move r)
             p.roll(at_ms, speaker, rate, volume, now_ms)
+        }
+        .Still { path, file } => {
+            let picture = still(file)
+            p.news.push(.Still { path: path.clone(), picture: move picture })
         }
         .Player(.Rate { percent }) => { if p.reels.len() > 0 { p.reels[0].pass_at(percent, now_ms) } }
         .Player(.Volume { percent }) => { if p.reels.len() > 0 { p.reels[0].volume = percent } }

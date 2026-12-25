@@ -114,7 +114,7 @@ priv fn opened(id: u32, code: i32, system: i32) -> u32 fails { media.host.Troubl
 }
 
 priv fn codec_tag(c: media.host.VideoCodec) -> u32 {
-    match c { .H264 => 0, .Hevc => 1, .Av1 => 2, .Vp9 => 3 }
+    match c { .H264 => 0, .Hevc => 1, .Av1 => 2, .Vp9 => 3, .Vp8 => 4 }
 }
 
 priv fn format_tag(f: media.host.PixelFormat) -> u32 {

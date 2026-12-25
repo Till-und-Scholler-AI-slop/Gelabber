@@ -40,6 +40,8 @@ pub struct Door {
     code: str = ""
     /// What this server offers. None until it answered.
     sight: Option<model.Door.Sight> = .None
+    /// Whether the server has answered what it offers, or did not answer: nothing pushes the end of the card down any more.
+    looked: bool = false
     /// The app that waits for this page to sign it in.
     guest: Option<model.Account.Device> = .None
     busy: bool = false
@@ -357,6 +359,7 @@ pub fn leave_door(mut c: app.base.Core) {
 /// Whether the tag belongs to a request of the card.
 pub fn Door.hear(mut s: Door, tag: str, status: i64, body: str, mut c: app.base.Core) -> bool {
     if !tag.starts_with(TAG) { return false }
+    if tag == LOOK { s.looked = true }
     if tag == INVITE {
         s.told(status, body)
         return true
@@ -439,7 +442,7 @@ fn Door.take(mut s: Door, tag: str, r: model.Door.Reply, mut c: app.base.Core) {
         .Done => { if way(c) is .Move { s.stage = .Moved } }
         // These two end a way that began on the page about security.
         .Connected { .. } | .Renewed => {
-            if r is .Connected { provider } { c.say(lang.accounts.connected(c.language, provider)) }
+            if r is .Connected { provider } { c.say(c.both() { c => lang.accounts.connected(c.language, provider) }) }
             c.turn(.Settings { of: .You, section: "security" })
         }
     }

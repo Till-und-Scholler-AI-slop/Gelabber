@@ -63,7 +63,7 @@ fn Config.refused(mut g: Config, no: model.Refusal, mut c: app.base.Core) {
     if no is .Bad { field: .Setting(of), .. } {
         g.wrong.push((of, no.clone()))
         c.focus(mark(of))
-    } else { c.fault(lang.refusal(c.language, no)) }
+    } else { c.fault(lang.refused(no)) }
 }
 
 fn mark(of: model.Setting) -> str { "setting.${std.json.encode(of)}" }

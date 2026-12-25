@@ -55,7 +55,7 @@ fn canvas(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
     let on = b.on(.Pen, .Pen { text: "" })
     let look = if s.hand is .Pan { "board-held" } else { match s.tool { .Move => "board", .Eraser => "board-rub", _ => "board-draw" } }
     if barred(s, c) is .Some(_) && !(s.hand is .Pan) { look = "board" }
-    b.enter(view.Node { kind: .Canvas, look, key: 1, label: c.t(lang.whiteboard.TITLE), on: [on] })
+    b.enter(view.Node { kind: .Canvas, look, key: 1, label: c.t(lang.whiteboard.TITLE), more: [.Mark { name: BOARD }], on: [on] })
     b.enter(view.Node { kind: .Plane, look: "board-plane", key: 1, more: [.Lens { x: std.f64.round(s.lens.x).to_i32(), y: std.f64.round(s.lens.y).to_i32(), zoom: std.f64.round(s.lens.zoom * 1000.0).to_i32() }] })
     let hide = hidden(s)
     for x in s.all {
@@ -132,7 +132,7 @@ fn note(s: State, c: app.base.Core, key: u64, d: model.Drawing, mut b: view.Buil
         on.push(b.on(.Key, .Key { id: d.id, key: "" }))
     }
     let look = if on.is_empty() || !(s.tool is .Move) { "note" } else if s.hand is .Carry { id, .. } && id == d.id { "note-held" } else { "note-mine" }
-    b.enter(view.Node { kind: .Button, look, key, label: lang.whiteboard.note_of(c.language, c.person(d.by), text), more: [.Spot { x, y, name: "${d.id.n}" }], on })
+    b.enter(view.Node { kind: .Button, look, key, label: lang.whiteboard.note_of(c.language, c.person(d.by), text), more: [.Spot { x, y, name: "${d.id.n}" }, .Mark { name: note_mark(d.id) }], on })
     words(colour, text, mut b)
     b.leave()
 }

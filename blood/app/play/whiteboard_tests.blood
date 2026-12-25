@@ -164,7 +164,7 @@ test "VOX-227 a note is written where the press was, and only its author changes
     assert p.field("Notiz schreiben") == "Ich bringe Holz."
     p.type_into("Notiz schreiben", "Doch nicht")
     p.at(p.control("Notiz schreiben"), .Cancel, "")
-    assert p.notes()[1] == "40 30 Ich bringe Holz."
+    assert p.notes()[1] == "40 30 Ich bringe Holz." && focused(p) == "Notiz von Rafi: Ich bringe Holz."
     p.pull("10 10", "${other.n}")
     p.pull("10 10", "${other.n}")
     assert !p.has("Notiz schreiben")

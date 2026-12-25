@@ -33,6 +33,43 @@ pub const NAMES: [str; 27] = [
     "GELABBER_CALLS_TRY_LARGER"
 ]
 
+/// What the files beside the program and its image read, and not the program.
+priv const OTHERS: [str; 7] = ["GELABBER_IMAGE", "GELABBER_BIND", "GELABBER_PORT", "GELABBER_CALLS_PORT", "GELABBER_BACKUPS_AT", "GELABBER_MEMORY", "GELABBER_GRAFANA_PORT"]
+
+/// A line for every variable with our name in it that nobody reads: most likely it is misspelt.
+fn unread(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in names {
+        if !name.starts_with("GELABBER_") || NAMES[..].any({ x => x == name }) || OTHERS[..].any({ x => x == name }) { continue }
+        let near = ""
+        let best: u64 = 4
+        for known in NAMES {
+            let far = steps(name, known)
+            if far < best {
+                best = far
+                near = known.clone()
+            }
+        }
+        out.push(if near.is_empty() { "$name: there is no such setting, so it does nothing" } else { "$name: there is no such setting, so it does nothing. Did you mean $near?" })
+    }
+    out
+}
+
+/// How many letters have to be put in, taken out or changed to make one word of the other.
+priv fn steps(a: str, b: str) -> u64 {
+    let row: Vec<u64> = [j for j in 0..=b.len()]
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let above = row[j + 1]
+            row[j + 1] = if a.byte(i) == b.byte(j) { corner } else { 1 + std.num.min(corner, std.num.min(above, row[j])) }
+            corner = above
+        }
+    }
+    row[b.len()]
+}
+
 pub struct Settings {
     address: std.sys.SocketAddr
     data: str

@@ -5,7 +5,7 @@ import { launch, control, brittle } from './site.mjs'
 import { serve } from './program.mjs'
 
 const { url, numbers, start, stop } = await serve(process.argv[2], port => ({ GELABBER_CALLS: `[::1]:${port}`, GELABBER_CALLS_PUBLIC: `calls.localhost:${port}` }))
-setTimeout(() => { console.error('FAILED: not done within three minutes'); process.exit(1) }, 180_000)
+setTimeout(() => { console.error('FAILED: not done within four minutes'); process.exit(1) }, 240_000)
 const browser = await launch('chromium')
 const problems = []
 const picture = async (page, name) => { if (process.env.OUT) await page.screenshot({ path: `${process.env.OUT}/${name}.png` }) }
@@ -242,6 +242,42 @@ await step('APP-015 a client that breaks in a call says so in its place, and the
   await press(rafi, 'neue-fotos')
   await press(rafi, 'Reload')
   await rafi.locator('main textarea').waitFor()
+})
+await step('a call whose engine breaks or falls silent goes on by itself with another one, with camera, Live and what is watched', async () => {
+  await press(till, 'Küche')
+  await press(till, 'Beitreten')
+  await press(till, 'Kamera einschalten')
+  await till.getByRole('dialog').getByRole('button', { name: 'Kamera einschalten' }).click()
+  await press(till, 'Live gehen')
+  await press(rafi, 'Küche')
+  await press(rafi, 'Join')
+  await press(rafi, 'Turn microphone on')
+  await press(rafi, 'Watch: Live of Till')
+  await plays(rafi, 'Live')
+  for (const page of [till, rafi]) await page.evaluate(() => { gelabberCall.old = true })
+  // A size that no screen has: the engine stops at a number that does not fit. The other says nothing any more at all.
+  await till.evaluate(() => gelabberCall.wish({ Share: { source: 'Live', width: 4294967295, height: 4294967295, fps: 4294967295, sound: false } }))
+  await rafi.evaluate(() => { gelabberCall.worker.terminate() })
+  await till.waitForFunction(() => !gelabberCall.old)
+  await till.getByText('Der Anruf war unterbrochen. Du bist wieder dabei.').waitFor()
+  await rafi.waitForFunction(() => !gelabberCall.old, null, { timeout: 40_000 })
+  await rafi.getByText('The call was interrupted. You are back in it.').waitFor()
+  await hears(till, 'rafi')
+  await hears(rafi, 'till')
+  await plays(rafi, 'Live')
+  await plays(rafi, 'Camera')
+  await picture(rafi, 'with-another-engine')
+  await press(till, 'Kamera ausschalten')
+  await press(rafi, 'Turn microphone off')
+  await hears(till, 'rafi', false)
+  // Whoever leaves while a Live runs goes on watching it when they come back.
+  await press(till, 'Verlassen')
+  await rafi.waitForFunction(() => !document.querySelector('[data-stream$=Live]'))
+  await press(rafi, 'Leave')
+  await till.getByText('Noch niemand hier').waitFor()
+  problems.splice(0, problems.length, ...problems.filter(p => !/status of 429/.test(p)))
+  await press(till, 'neue-fotos')
+  await press(rafi, 'neue-fotos')
 })
 await step('VOX-159 VOX-164 the browser asks before a call is closed, and a reload comes back into the call', async () => {
   const asked = []

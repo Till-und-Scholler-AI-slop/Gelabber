@@ -45,7 +45,8 @@ pub fn picker<Msg: std.Storable>(mut b: view.Build<Msg>, c: app.base.Core, used:
         }
     }
     kit.search_on(mut b, kit.Search { label: c.t(lang.messages.FIND_EMOJI), value: query.clone(), flags: view.AUTOFOCUS }, on, [])
-    if shelves.is_empty() { b.words(.Status, "state-text", c.t(lang.kit.NOTHING)) }
+    // Always there, so that a screen reader hears it change.
+    b.words(.Status, if shelves.is_empty() { "state-text" } else { "emoji-hits" }, if query.trim().is_empty() { "" } else if shelves.is_empty() { c.t(lang.kit.NOTHING) } else { lang.search.found(c.language, shelves[0].cells.len().to_i64()) })
     // A title, or some cells of a shelf.
     let rows: Vec<(u64, u64)> = []
     for s in 0..shelves.len() {

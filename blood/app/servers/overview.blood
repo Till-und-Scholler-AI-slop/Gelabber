@@ -119,7 +119,7 @@ fn hear_sent(mut s: State, key: str, no: Option<model.Refusal>, mut c: app.base.
         .Some(why) => s.home.wrong = .Some((r, why.clone()))
         .None => {
             s.home.answers.retain { a => a.0 != r }
-            c.say(c.t(lang.overview.SENT))
+            c.say(lang.overview.SENT)
         }
     }
 }
@@ -348,7 +348,7 @@ fn draw_file(c: app.base.Core, x: model.File.Placed, several: bool, mut b: view.
     } else { b.el(.Row, "overview-thumb-none") { mut b => kit.icon(mut b, if covered { "eye-off" } else { app.files.icon_of(f) }, 20) } }
     b.el(.Col, "overview-file-words") { mut b =>
         b.words(.Para, "found-name", name)
-        let day = lang.Moment.at(x.of.made_ms, c.zone_min).day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min))
+        let day = c.moment(x.of.made_ms).day_name(c.language, c.moment(c.now_ms))
         let place = if several && c.room_at(x.room) is .Some(r) { " · #${c.room_name(r)}" } else { "" }
         b.words(.Para, "overview-file-by", "$who · $day$place")
     }

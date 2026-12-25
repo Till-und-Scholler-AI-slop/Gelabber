@@ -25,7 +25,7 @@ priv fn hungry(p: Peer) -> bool {
     match p.mode {
         .Head => p.tx.len() == p.sent
         .Socket { .. } => p.rests_until == 0
-        .Body(_) | .Pieces { .. } | .Upload { .. } | .Lingering => true
+        .Body(_) | .Pieces { .. } | .Upload { .. } | .UploadPieces { .. } | .Lingering => true
         _ => false
     }
 }
@@ -156,6 +156,44 @@ priv fn step(mut e: Edge, i: u64) -> Step needs { sql.Db, jobs.Jobs, std.sys.Clo
             }
             close_file(mut e, i)
             hand_over(mut e, i, move request)
+            .On
+        }
+        .UploadPieces { request, decoder, got, most, ends } => {
+            let decoder = move decoder
+            let bytes = std.bytes.Bytes.new()
+            let wrong: Option<model.Refusal> = .None
+            let used = decoder.feed_bounded(e.peers[i].rx.view_range(at, at + have), mut bytes, most - got) catch {
+                http.BodyTooLarge { .. } => {
+                    wrong = .Some(.File(.TooLarge { most: most.to_i64() }))
+                    0
+                }
+                http.BadReply { .. } => {
+                    wrong = .Some(.Bad { field: .Text, why: .Wrong })
+                    0
+                }
+            }
+            if wrong is .Some(no) {
+                turn_down(mut e, i, request, no)
+                return .On
+            }
+            e.peers[i].at += used
+            let written: Option<()> = match e.files[i] { .Some(f) => try std.sys.Fs.write_all(f, bytes.view_of()), .None => .None }
+            if written is .None {
+                refuse(mut e, i, .Broken)
+                return .On
+            }
+            let all = got + bytes.len()
+            e.peers[i].until = std.num.min(e.now.ms + BODY_MS, ends)
+            if !decoder.is_done() {
+                e.peers[i].mode = .UploadPieces { request: move request, decoder: move decoder, got: all, most, ends }
+                return .Starved
+            }
+            if all == 0 {
+                turn_down(mut e, i, request, .File(.Empty))
+                return .On
+            }
+            close_file(mut e, i)
+            hand_over(mut e, i, srv.live.Request { length: all, ..move request })
             .On
         }
         .Socket { pinged } => {
@@ -299,16 +337,14 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
         page(mut e, i, r.request)
         return
     }
-    // Browsers and curl send a length with every body; one of unknown size could be endless.
-    if head.chunked && !program {
-        refuse(mut e, i, .Bad { field: .Text, why: .Long })
-        return
-    }
+    // Browsers and curl say how long a body is. One that comes in pieces, as from a pipe, has to have room for the
+    // largest there may be until its size is known.
+    if head.chunked && !program { r.request.length = e.app.world.upload_most() }
     let plan = try e.app.expect(r.request)
     match move plan {
         .Err(no) => turn_down(mut e, i, r.request, no)
         .Ok(.Read { most }) => {
-            if r.request.length > most {
+            if !head.chunked && r.request.length > most {
                 turn_down(mut e, i, r.request, .Bad { field: .Text, why: .Long })
                 return
             }
@@ -319,7 +355,7 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
             }
             if r.request.length == 0 { hand_over(mut e, i, move r.request) } else { e.peers[i].mode = .Body(move r.request) }
         }
-        .Ok(.Store { id, .. }) => {
+        .Ok(.Store { id, most }) => {
             let path = e.app.world.settings.part_path(id)
             let got = try std.sys.Fs.open(path, .CreateNew)
             match move got {
@@ -331,8 +367,9 @@ priv fn begin(mut e: Edge, i: u64, head: http.RequestHead, move r: Incoming) nee
             }
             e.peers[i].part = path
             go_on(mut e, i, head)
-            let left = r.request.length
-            e.peers[i].mode = .Upload { request: srv.live.Request { stored: .Some(id), ..move r.request }, left, ends: e.now.ms + store.PLAN_MS.to_u64() }
+            let (left, ends) = (r.request.length, e.now.ms + store.PLAN_MS.to_u64())
+            let request = srv.live.Request { stored: .Some(id), ..move r.request }
+            e.peers[i].mode = if head.chunked { .UploadPieces { request: move request, decoder: http.ChunkedDecoder.new(), got: 0, most, ends } } else { .Upload { request: move request, left, ends } }
         }
     }
 }

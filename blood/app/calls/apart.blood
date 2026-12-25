@@ -68,7 +68,7 @@ fn tell_apart(mut s: State, mut c: app.base.Core) {
 fn lost_apart(mut s: State, key: str, failed: bool, mut c: app.base.Core) {
     s.stage.apart.retain { a => a.key() != key }
     s.apart_told.retain { w => w.key != key }
-    if failed { c.fault(c.t(lang.watching.NO_WINDOW)) }
+    if failed { c.fault(lang.watching.NO_WINDOW) }
 }
 
 /// The button in the menu of a picture.

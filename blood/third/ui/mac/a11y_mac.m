@@ -32,7 +32,8 @@ static NSAccessibilityRole ns_role_for(uint8_t role) {
         case UI_A11Y_ROLE_SCROLL_VIEW: return NSAccessibilityScrollAreaRole;
         case UI_A11Y_ROLE_LIST:        return NSAccessibilityListRole;
         case UI_A11Y_ROLE_LIST_ITEM:   return NSAccessibilityRowRole;
-        case UI_A11Y_ROLE_HEADING:     return NSAccessibilityStaticTextRole;
+        // VoiceOver steps from heading to heading by this role, which AppKit names only since macOS 26.
+        case UI_A11Y_ROLE_HEADING:     return @"AXHeading";
         case UI_A11Y_ROLE_LABEL:       return NSAccessibilityStaticTextRole;
         case UI_A11Y_ROLE_BUTTON:      return NSAccessibilityButtonRole;
         case UI_A11Y_ROLE_TEXT_FIELD:  return NSAccessibilityTextFieldRole;

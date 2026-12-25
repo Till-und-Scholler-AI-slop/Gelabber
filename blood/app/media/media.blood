@@ -13,7 +13,7 @@ const UPLOAD: str = "media.voice"
 const HINT: str = "media.hint"
 
 /// What the player has. It `comes` until the host says where it is. `of_ms` is what the message or the file itself says about its length.
-pub struct Now { file: model.Id<model.File>, ms: i64 = 0, of_ms: i64 = 0, runs: bool = true, comes: bool = false }
+pub struct Now { file: model.Id<model.File>, ms: i64 = 0, of_ms: i64 = 0, runs: bool = true, comes: bool = false, percent: i64 = 0 }
 
 @derive(Eq, Show)
 pub enum Phase {
@@ -155,7 +155,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
             s.hint = false
             // The call has the microphone, and everybody in it would listen.
             if c.calls.here.is_some() {
-                c.say(c.t(lang.media.IN_CALL))
+                c.say(lang.media.IN_CALL)
                 return
             }
             // It would be heard in the recording.
@@ -330,6 +330,7 @@ fn State.told(mut s: State, told: app.base.PlayTold, mut c: app.base.Core) {
                 return
             }
         }
+        .Coming { path, percent } => if path == mine { n.percent = percent }
         .Failed { path } => {
             if path == mine {
                 s.shrink(mut c)
@@ -340,7 +341,7 @@ fn State.told(mut s: State, told: app.base.PlayTold, mut c: app.base.Core) {
             if path == mine {
                 s.places.insert(n.file, n.ms)
                 s.shrink(mut c)
-                c.say(c.t(lang.messages.NOT_DOWNLOADED))
+                c.say(lang.messages.NOT_DOWNLOADED)
                 return
             }
         }
@@ -373,7 +374,7 @@ fn State.taped(mut s: State, told: app.base.RecordTold, mut c: app.base.Core) {
             if r.goes { r.upload(mut c) }
         }
         .No { why } => {
-            c.say(c.t(match why { .Blocked => lang.media.BLOCKED, .NoMicrophone => lang.media.NO_MICROPHONE, .Broken => lang.media.NOT_RECORDED }))
+            c.say(match why { .Blocked => lang.media.BLOCKED, .NoMicrophone => lang.media.NO_MICROPHONE, .Broken => lang.media.NOT_RECORDED })
             return
         }
     }

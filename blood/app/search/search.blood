@@ -258,7 +258,7 @@ fn run(mut s: State, mut c: app.base.Core) {
         .Server => match c.server { .Some(id) => .Server(id), .None => return }
         .Directs => .Directs
     }
-    let to = q.on(move place, s.oldest_first, c.zone_min)
+    let to = q.on(move place, s.oldest_first, c.zone())
     if s.asked == .Some(to.clone()) && s.wrong.is_none() { return }
     ask(mut s, move to, mut c)
 }

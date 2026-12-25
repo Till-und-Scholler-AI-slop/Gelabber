@@ -134,7 +134,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                     s.picking = .None
                     s.wrong = .Some(refusal.clone())
                 }
-                .Keep { .. } | .Unkeep { .. } => c.say(lang.refusal(c.language, refusal))
+                .Keep { .. } | .Unkeep { .. } => c.say(lang.refused(refusal))
                 .Kept => {}
                 _ => {
                     if sought(q) is .Some((text, _)) && text == s.asked {

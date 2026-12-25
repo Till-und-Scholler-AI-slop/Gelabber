@@ -212,7 +212,7 @@ fn App.top_layer(a: App) -> u32 {
 
 /// The host itself has something to say for a few seconds.
 pub fn App.say(mut a: App, text: lang.Text) {
-    a.s.core.say(a.s.core.t(text))
+    a.s.core.say(text)
     a.show()
 }
 

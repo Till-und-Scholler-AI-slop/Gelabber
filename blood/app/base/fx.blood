@@ -87,7 +87,9 @@ pub struct Begin {
     /// Random, for the keys of commands and the pauses between attempts.
     seed: i64
     now_ms: i64
+    /// How many minutes the person's clock is ahead of UTC before the first of `turns`.
     zone_min: i64
+    turns: Vec<lang.Turn> = []
     width: i64
     coarse: bool
     /// The system asks for dark colours.

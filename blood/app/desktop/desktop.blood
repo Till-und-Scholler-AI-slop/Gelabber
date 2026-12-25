@@ -163,7 +163,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
             if tag == OFFER && c.session is .In && c.kept(OFFERED).is_none() {
                 c.save(OFFERED, "yes")
-                c.offer(lang.desktop.also(c.language, system_name(c.system)), c.t(lang.desktop.LOOK), OFFER.clone())
+                c.offer(c.both() { c => lang.desktop.also(c.language, system_name(c.system)) }, lang.desktop.LOOK, OFFER.clone())
             }
         }
         .Chosen { tag } => {
@@ -177,9 +177,9 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Desk(.Link { href }) => follow(mut s, href, mut c)
         .Desk(.Tray(.Quit)) => c.fx.push(.Desk(.Quit))
         .Desk(.Tray(.Open)) => c.fx.push(.Desk(.Raise))
-        .Desk(.NotOpened { href }) => c.say(c.t(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED }))
-        .Desk(.Saved { path }) => c.offer(lang.desktop.saved(c.language, name_of(path)), c.t(lang.desktop.IN_FOLDER), "$REVEAL$path")
-        .Desk(.NotSaved) => c.say(c.t(lang.desktop.NOT_SAVED))
+        .Desk(.NotOpened { href }) => c.say(if href.starts_with("mailto:") { lang.desktop.MAIL_FAILED } else { lang.desktop.BROWSER_FAILED })
+        .Desk(.Saved { path }) => c.offer(c.both() { c => lang.desktop.saved(c.language, name_of(path)) }, lang.desktop.IN_FOLDER, "$REVEAL$path")
+        .Desk(.NotSaved) => c.say(lang.desktop.NOT_SAVED)
         .Desk(.Looked(l)) => looked(mut s, l, mut c)
         .Desk(.Field(f)) => s.field = .Some(f)
         _ => {}
@@ -268,7 +268,7 @@ fn follow(mut s: State, href: str, mut c: app.base.Core) {
     let .Some(d) = c.desk else { return }
     c.fx.push(.Desk(.Raise))
     let .Some(t) = Target.read(href) else {
-        c.say(c.t(lang.desktop.LINK_REFUSED))
+        c.say(lang.desktop.LINK_REFUSED)
         return
     }
     if host_of("https://${t.host}") != host_of(d.address) && t.host != host_of(d.address) {
@@ -276,7 +276,7 @@ fn follow(mut s: State, href: str, mut c: app.base.Core) {
         return
     }
     s.asks = .None
-    if !opens(t.path) { c.say(c.t(lang.desktop.LINK_REFUSED)) } else if t.path != "/" { c.visit(t.path) }
+    if !opens(t.path) { c.say(lang.desktop.LINK_REFUSED) } else if t.path != "/" { c.visit(t.path) }
 }
 
 /// Whether this path is a page that the program has. What runs the instance belongs into the browser.

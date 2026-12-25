@@ -245,8 +245,19 @@ test "VOX-161 a server that takes no calls yet is asked again, and one that says
 test "a call that the engine gives up says so and offers to join again" {
     let s = sample()
     let p = in_call(move s.fake)
+    // The engine is dead and has not said goodbye.
+    let mine = p.fake.seat.clone()
+    p.fake.seat = .None
     p.tell(.Call(.Ended { why: .Lost }))
     assert p.says("Die Verbindung zum Anruf ist abgebrochen.") && p.has("Erneut beitreten")
+    assert mine.is_some() && p.fake.calls.is_empty()
+    p.fake.tell(.Account(.Speaks(.English)))
+    p.settle()
+    assert p.says("The connection to the call was lost.")
+    p.fake.tell(.Account(.Speaks(.German)))
+    p.settle()
+    p.press("Erneut beitreten")
+    assert p.has("Verlassen") && p.fake.seat != mine
 }
 
 test "VOX-165 a phone that was put away is back in the call, unless the call has moved to another device" {
@@ -298,6 +309,85 @@ test "on a phone the call has a page of its own, and a small bar everywhere else
     p.press("Anruf anzeigen: Wohnzimmer, 0:00")
     p.press("Verlassen")
     assert !p.has("Verlassen")
+}
+
+fn revivals(p: Play) -> u64 {
+    let n: u64 = 0
+    for o in orders(p) { if o is .Revive { .. } { n += 1 } }
+    n
+}
+
+test "a call whose engine dies goes on by itself with another one, once" {
+    let s = sample()
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let p = in_call(move s.fake)
+    p.press("Mikrofon ausschalten")
+    p.press("Zuschauen: Live von Mira Lang")
+    let seat = p.fake.person_seat(s.mira)
+    p.tell(.Call(.Died { why: "unreachable" }))
+    assert revivals(p) == 1 && renewals(p) == 0
+    assert p.fake.done.any { x => x is .Call(.Revive { muted, .. }) && muted }
+    assert p.fake.done.any { x => x == .Call(.Watch { seats: [seat] }) }
+    assert p.says("Der Anruf war unterbrochen. Du bist wieder dabei.") && p.has("Verlassen") && !p.has("Erneut beitreten")
+    assert p.app.s.core.calls.here is .Some(h) && h.reach is .In && h.people.any({ x => x.seat == seat })
+    // A second one that breaks soon after would only do so again.
+    p.wait(60_000)
+    p.tell(.Call(.Died { why: "unreachable" }))
+    assert revivals(p) == 1 && p.says("Die Verbindung zum Anruf ist abgebrochen.") && p.has("Erneut beitreten") && !p.has("Verlassen")
+}
+
+test "whoever left while the engine was dead is gone" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(s.mira, s.lounge, model.Call.State {})
+    let p = in_call(move s.fake)
+    let seat = p.fake.person_seat(mira)
+    p.fake.refuse = .Some(.Broken)
+    p.tell(.Call(.Died { why: "unreachable" }))
+    assert revivals(p) == 0 && p.has("Verlassen")
+    p.fake.calls[0].sitters.retain { x => x.seat.user != mira }
+    p.fake.refuse = .None
+    for _ in 0..6 { p.wait(1_000) }
+    assert revivals(p) == 1
+    p.tell(.Call(.Health { health: model.Call.Health { ping_ms: .Some(20) } }))
+    assert p.app.s.core.calls.here is .Some(h) && !h.people.any({ x => x.seat == seat })
+}
+
+test "whoever came back with another seat while the engine was dead is still watched" {
+    let s = sample()
+    let mira = s.mira
+    s.fake.sit(s.mira, s.lounge, model.Call.State { live: true })
+    let p = in_call(move s.fake)
+    p.press("Zuschauen: Live von Mira Lang")
+    let old = p.fake.person_seat(mira)
+    p.fake.refuse = .Some(.Broken)
+    p.tell(.Call(.Died { why: "unreachable" }))
+    for x in mut p.fake.calls[0].sitters { if x.seat.user == mira { x.seat = model.Seat { id: model.Id<model.Seat> { n: x.seat.id.n + 1000 }, ..x.seat.clone() } } }
+    p.fake.refuse = .None
+    for _ in 0..6 { p.wait(1_000) }
+    let seat = p.fake.person_seat(mira)
+    assert revivals(p) == 1 && seat != old && p.app.s.core.calls.pictures.watched == [seat]
+    assert p.app.s.core.calls.here is .Some(h) && !h.people.any({ x => x.seat == old })
+}
+
+test "an engine that says nothing any more counts as dead, and a computer that slept does not" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.fake.silent_calls = true
+    p.wait(25_000)
+    for _ in 0..15 { p.wait(1_000) }
+    assert revivals(p) == 0
+    for _ in 0..15 { p.wait(1_000) }
+    assert revivals(p) == 1 && p.has("Verlassen")
+}
+
+test "a dead engine that gets no seat for another one does not look like a call for ever" {
+    let s = sample()
+    let p = in_call(move s.fake)
+    p.fake.cut(false)
+    p.tell(.Call(.Died { why: "unreachable" }))
+    for _ in 0..200 { p.wait(1_000) }
+    assert revivals(p) == 0 && !p.has("Verlassen") && p.has("Erneut beitreten")
 }
 
 test "with a server that somebody left go its calls and what rang there" {

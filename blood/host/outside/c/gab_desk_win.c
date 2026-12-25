@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wincred.h>
+#include "../../../third/ui/win/dwrite_c.h"
 #include "gab_desk.h"
 
 extern void *ui_win_hwnd_for_host(uint64_t host);
@@ -379,8 +380,8 @@ void gab_desk_flash(void) {
     if (w) FlashWindowEx(&(FLASHWINFO){.cbSize = sizeof(FLASHWINFO), .hwnd = w, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG, .uCount = 3});
 }
 
-// The toolkit does it here.
-void gab_desk_point(uint32_t kind) { (void)kind; }
+// The toolkit does the shapes here, and sets one again with every move.
+void gab_desk_point(uint32_t kind) { if (kind == GAB_NO_POINTER) SetCursor(NULL); }
 
 void gab_desk_raise(void) {
     HWND w = window();
@@ -714,4 +715,59 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
     (void)text; (void)len; (void)size; (void)out; (void)cap;
     return 0;
+}
+
+// `dwrite_c.h` leaves these two open: slots 15 and 18 of the factory, and slot 60 of a text layout.
+typedef HRESULT (STDMETHODCALLTYPE *MakeFormat)(IDWriteFactory3 *f, const wchar_t *family, void *all, int weight, int style, int stretch, float size, const wchar_t *locale, IUnknown **out);
+typedef HRESULT (STDMETHODCALLTYPE *MakeLayout)(IDWriteFactory3 *f, const wchar_t *text, UINT32 len, IUnknown *format, float w, float h, IUnknown **out);
+typedef struct { float left, top, width, width_with_spaces, height, layout_width, layout_height; UINT32 depth, lines; } Extent;
+typedef HRESULT (STDMETHODCALLTYPE *AskExtent)(IUnknown *layout, Extent *out);
+
+// The width of `text` in the emoji font, or 0 when the font lacks a part of it.
+static float emoji_width(IDWriteFactory3 *f, IDWriteFont *font, IUnknown *format, const wchar_t *text) {
+    UINT32 n = (UINT32)wcslen(text);
+    for (UINT32 i = 0; i < n; i++) {
+        UINT32 c = text[i];
+        if (IS_HIGH_SURROGATE(text[i]) && i + 1 < n) c = 0x10000 + ((c - 0xD800) << 10) + ((UINT32)text[++i] - 0xDC00);
+        BOOL has = FALSE;
+        // Neither the joiner nor the sign for colour is a picture. Of flags, Windows only has the letters.
+        if (c == 0x200D || c == 0xFE0F) continue;
+        if ((c >= 0x1F1E6 && c <= 0x1F1FF) || FAILED(font->lpVtbl->HasCharacter(font, c, &has)) || !has) return 0;
+    }
+    IUnknown *layout = NULL;
+    Extent e = {0};
+    if (FAILED(((MakeLayout)f->lpVtbl->slot18_CreateTextLayout)(f, text, n, format, 10000, 1000, &layout))) return 0;
+    HRESULT ok = ((AskExtent)((void **)layout->lpVtbl)[60])(layout, &e);
+    layout->lpVtbl->Release(layout);
+    return SUCCEEDED(ok) ? e.width : 0;
+}
+
+uint32_t gab_desk_draws(const uint8_t *text, size_t len) {
+    static const wchar_t name[] = L"Segoe UI Emoji";
+    static IDWriteFactory3 *f;
+    static IDWriteFont *font;
+    static IUnknown *format;
+    static bool tried;
+    static float one;
+    if (!tried) {
+        tried = true;
+        IDWriteFontCollection *all = NULL;
+        IDWriteFontFamily *family = NULL;
+        UINT32 at = 0;
+        BOOL there = FALSE;
+        if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &UI_IID_IDWriteFactory3, (IUnknown **)&f)) &&
+            SUCCEEDED(f->lpVtbl->GetSystemFontCollection(f, &all, FALSE)) &&
+            SUCCEEDED(all->lpVtbl->FindFamilyName(all, name, &at, &there)) && there &&
+            SUCCEEDED(all->lpVtbl->GetFontFamily(all, at, &family)) &&
+            SUCCEEDED(family->lpVtbl->GetFirstMatchingFont(family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)) &&
+            SUCCEEDED(((MakeFormat)f->lpVtbl->slot15_CreateTextFormat)(f, name, NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20, L"", &format)))
+            one = emoji_width(f, font, format, L"\xD83D\xDE00");
+        if (family) family->lpVtbl->Release(family);
+        if (all) all->lpVtbl->Release(all);
+    }
+    if (one <= 0) return 0;
+    wchar_t *w = wide(text, len);
+    float is = emoji_width(f, font, format, w);
+    free(w);
+    return is > 0 && is < 1.5f * one;
 }

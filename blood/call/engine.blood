@@ -660,6 +660,8 @@ fn Engine.misses(mut e: Engine, seat: u16) needs { opus.Native } {
     e.drop_ear(seat, .Voice)
     e.people.retain() { p => p.seat != seat }
     let _ = e.places.remove(seat)
+    // The number of the seat goes to somebody else one day.
+    let _ = e.keeps.remove(seat)
     e.arrange()
     e.todo.push(.Tell(.Gone { seat }))
 }

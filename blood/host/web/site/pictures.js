@@ -9,6 +9,7 @@ const STILL_SIDE = 640, STILL_BYTES = 102_400
 
 const track = stream => stream.getVideoTracks()[0]
 const shut = stream => { for (const t of stream?.getTracks() ?? []) { t.onended = null; t.stop() } }
+const SYNTHETIC = { width: 1280, height: 720, fps: 30 }
 const wide = lines => Math.round(lines * 8 / 9) * 2
 
 /** Waits until a stream has shown something. */
@@ -114,6 +115,9 @@ export function pictures(tell, synthetic) {
   }
   function over(why) { dark(); mirror(); told(`Effect${why}`) }
 
+  // The call stops the tracks that it has, and our picture may outlive a call.
+  const onAir = () => call.share('Camera', new MediaStream([track(camera.stream).clone()]), camera.shows.rate || 30, settings.background ?? 'Off')
+
   async function Camera({ want, air }) {
     const mine = ++turn
     if (!want) {
@@ -122,7 +126,7 @@ export function pictures(tell, synthetic) {
     }
     if (synthetic) {
       camera = { shows: { width: 1280, height: 720, rate: 30, sound: 'Off', echoes: false }, air }
-      if (air) call?.pretend('Camera', { width: 1280, height: 720, fps: 30 })
+      if (air) call?.pretend('Camera', SYNTHETIC)
       return told()
     }
     const key = JSON.stringify(want)
@@ -145,8 +149,7 @@ export function pictures(tell, synthetic) {
       veil?.terminate()
       veil = null
       camera.air = true
-      // The call stops the tracks that it has, and our picture may outlive a call.
-      call.share('Camera', new MediaStream([track(camera.stream).clone()]), camera.shows.rate || 30, settings.background ?? 'Off')
+      onAir()
       mirror()
     } else dress()
     told(why)
@@ -161,12 +164,20 @@ export function pictures(tell, synthetic) {
     return shot(stream, { sound: !sound ? 'Off' : !ears ? 'NotGiven' : ears.readyState === 'ended' ? 'Ended' : 'On', echoes: Boolean(sound && ears && displaySurface === 'monitor' && !kept) })
   }
 
+  function goLive() {
+    const { stream, fps } = live
+    call.share('Live', stream, fps)
+    call.sound?.live(stream)
+    track(stream).onended = () => { if (live?.stream !== stream) return; call?.stopSharing('Live'); live = null; liveTold('Gone') }
+  }
+
   async function Live({ want, pick }) {
     const mine = ++liveTurn
     if (!want) { call?.stopSharing('Live'); shut(live?.stream); live = null; return }
     const size = { width: wide(want.lines ?? 1080), height: want.lines ?? 1080, fps: want.rate ?? 30 }
     if (synthetic) {
       live = { shows: { width: size.width, height: size.height, rate: size.fps, sound: 'Off', echoes: false } }
+      live.size = size
       call?.pretend('Live', size)
       return liveTold()
     }
@@ -178,6 +189,7 @@ export function pictures(tell, synthetic) {
         const { video } = await (await kit()).constraints('screen', { ...size, sound: false })
         await track(live.stream).applyConstraints(video)
         live.shows = shows(live.stream, want.sound)
+        live.fps = size.fps
         call?.offer('Live', live.stream, size.fps)
         liveTold()
       } catch { liveTold('NextTime') }
@@ -195,11 +207,8 @@ export function pictures(tell, synthetic) {
     }
     if (mine !== liveTurn || !call) return shut(stream)
     shut(live?.stream)
-    live = { stream, shows: shows(stream, want.sound) }
-    const ended = why => { if (live?.stream !== stream) return; call?.stopSharing('Live'); live = null; liveTold(why) }
-    call.share('Live', stream, size.fps)
-    call.sound?.live(stream)
-    track(stream).onended = () => ended('Gone')
+    live = { stream, shows: shows(stream, want.sound), fps: size.fps }
+    goLive()
     for (const t of stream.getAudioTracks()) t.onended = () => { if (live?.stream === stream) { live.shows.sound = 'Ended'; liveTold() } }
     again(name => name === '0 Live')
     liveTold()
@@ -227,6 +236,14 @@ export function pictures(tell, synthetic) {
         return
       }
     } catch { /* The next minute brings another one. */ } finally { if (video) video.srcObject = null }
+  }
+
+  // Shows and receives everything through the call that is there now.
+  function attach() {
+    asked.clear()
+    call.look(settings)
+    again(name => seat(name) !== 0)
+    ask()
   }
 
   return {
@@ -257,11 +274,20 @@ export function pictures(tell, synthetic) {
     /** Another call, or none. */
     join(next) {
       call = next
-      asked.clear()
-      if (!next) { watched = []; Live({}); return Camera({}) }
-      next.look(settings)
-      again(name => seat(name) !== 0)
-      ask()
+      if (!next) { asked.clear(); watched = []; Live({}); return Camera({}) }
+      attach()
+    },
+    /** The same call with another engine: what we show goes on. */
+    revive(next) {
+      call = next
+      attach()
+      if (synthetic) {
+        if (camera?.air) next.pretend('Camera', SYNTHETIC)
+        if (live) next.pretend('Live', live.size)
+        return
+      }
+      if (camera?.air) { onAir(); mirror() }
+      if (live) goLive()
     },
     /** What the call itself says about pictures. */
     heard(name, { seat, source, what, why }) {

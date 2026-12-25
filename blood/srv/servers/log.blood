@@ -36,6 +36,7 @@ fn log_room(mut w: srv.live.World, who: srv.live.Actor, old: model.Room, new: mo
         (.Adult, .Is(is_warned(old)), .Is(is_warned(new)))
         (.Limit, .Count(old.most), .Count(new.most))
         (.Quality, .Count(old.quality.voice_most().to_i64()), .Count(new.quality.voice_most().to_i64()))
+        (.MustTag, .Is(old.tags.required), .Is(new.tags.required))
     ])
     note_text(mut changes, .Topic, old.topic, new.topic)
     let tags = model.Audit.Change { what: .Tags, old: tags_named(old), new: tags_named(new) }

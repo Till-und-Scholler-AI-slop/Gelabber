@@ -5,6 +5,7 @@ pub const MS: u64 = 1_000_000
 /// The time at which a world begins. The fake machine has been on for as long.
 pub const START: u64 = SECOND
 priv const BLOCK_NS: u64 = 10 * MS
+priv const TOGETHER: u64 = 20 * MS
 
 /// One direction of a person's connection.
 @derive(Copy, Eq, Show)
@@ -48,6 +49,8 @@ pub linear struct World {
     /// A sum over the time and the content of every packet that arrived.
     pub trace: u64
     priv next_block: u64
+    /// How many blocks of sound pass at once. With more than one, what is due soon after each other is done together.
+    pub stride: u64
     priv flights: std.BTreeMap<u64, Flight>
     priv flown: u64
     priv rng: std.rand.Rng
@@ -66,7 +69,7 @@ pub fn World.new(seed: u64) -> World needs { quic.Native, std.sys.Random, media.
     media.host.World.pass_blocks(START / BLOCK_NS)
     World {
         node: media.edge.Node.new(test_certificate(), media.wire.Signer.with_key([1, 2, 3]), server_address())?
-        people: Vec.new_linear<Person>(), now_ns: START, news: [], trace: 0, next_block: START + BLOCK_NS, flights: std.BTreeMap.new(), flown: 0
+        people: Vec.new_linear<Person>(), now_ns: START, news: [], trace: 0, next_block: START + BLOCK_NS, stride: 1, flights: std.BTreeMap.new(), flown: 0
         rng: std.rand.seeded(seed), tunnels: []
     }
 }
@@ -83,17 +86,36 @@ pub fn World.close(move w: World) needs { quic.Native, opus.Native, media.host.D
 /// Lets somebody join with sound, and answers their place in `people`.
 pub fn World.joins(mut w: World, rights: model.Call.Rights, up: Pipe, down: Pipe) -> u64
     needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
+    let i = w.enters(rights, up, down)?
+    w.people[i].client.open_sound(media.host.SoundConfig {}, w.now_ns)
+    i
+}
+
+/// The same with neither microphone nor loudspeaker.
+pub fn World.enters(mut w: World, rights: model.Call.Rights, up: Pipe, down: Pipe) -> u64
+    needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
     let i = w.people.len()
-    let n = i.to_i64() + 1
+    let p = w.person(i, i.to_i64() + 1, rights, up, down)?
+    w.people.push_linear(move p)
+    i
+}
+
+/// Somebody else takes the place of person `i`, who has left, with a seat of their own.
+pub fn World.follows(mut w: World, i: u64) needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
+    let p = w.person(i, w.people[i].seat.id.n + 1_000, model.Call.Rights {}, w.people[i].up, w.people[i].down)?
+    let Person { client, .. } = std.mem.replace(mut w.people[i], move p)
+    client.close()
+}
+
+priv fn World.person(w: World, i: u64, n: i64, rights: model.Call.Rights, up: Pipe, down: Pipe) -> Person
+    needs { quic.Native, opus.Native, media.host.Devices } fails { quic.Error, opus.Error } {
     let seat = model.Seat { id: model.Id<model.Seat> { n }, room: model.Id<model.Room> { n: 1 }, user: model.Id<model.User> { n: 100 + n } }
     let ticket = w.node.ticket(seat, rights, w.now_ns)
     let cert = test_certificate()
     let join = model.Call.Join { ticket, udp: 443, hashes: [], certificates: std.bytes.to_str(cert.cert_pem.view_of()) ?? "" }
     let address = media.client.Address { local_main: address(i, .Main), local_sound: address(i, .Sound), server: server_address() }
     let client = media.client.Client.join(join, move address, w.now_ns)?
-    client.open_sound(media.host.SoundConfig {}, w.now_ns)
-    w.people.push_linear(Person { client: move client, seat, measure: Measure.new(), up, down, up_free: 0, down_free: 0, web: false })
-    i
+    Person { client: move client, seat, measure: Measure.new(), up, down, up_free: 0, down_free: 0, web: false }
 }
 
 /// The media server dies without a word and starts anew. It knows nobody.
@@ -166,6 +188,7 @@ pub fn World.run(mut w: World, until: u64) needs { quic.Native, opus.Native, med
         let next = std.num.min(w.node.next_deadline() ?? std.u64.MAX, w.next_block)
         for i in 0..w.people.len() { next = std.num.min(next, w.people[i].client.next_deadline()) }
         if w.flights.first_key_value_cloned() is .Some((k, _)) { next = std.num.min(next, (k >> 20) * 1_000) }
+        if w.stride > 1 { next = (next + TOGETHER - 1) / TOGETHER * TOGETHER }
         if next > until { break }
         w.now_ns = std.num.max(w.now_ns, next)
         while w.flights.first_key_value_cloned() is .Some((k, f)) {
@@ -176,8 +199,8 @@ pub fn World.run(mut w: World, until: u64) needs { quic.Native, opus.Native, med
             if f.to_server { w.node.on_udp(b, address(f.person, f.lane), w.now_ns) } else { w.people[f.person].client.on_udp(f.lane, b, w.now_ns)? }
         }
         if w.now_ns >= w.next_block {
-            w.next_block += BLOCK_NS
-            media.host.World.pass_blocks(1)
+            w.next_block += w.stride * BLOCK_NS
+            media.host.World.pass_blocks(w.stride)
             for i in 0..w.people.len() {
                 w.people[i].client.tick(w.now_ns)?
                 w.people[i].take_measure(w.now_ns)

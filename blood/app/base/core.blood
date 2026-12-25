@@ -164,6 +164,7 @@ pub struct Core {
     news: Vec<News> = []
     now_ms: i64 = 0
     zone_min: i64 = 0
+    turns: Vec<lang.Turn> = []
     saved: Vec<Saved> = []
 
     language: model.Language = .German
@@ -337,6 +338,7 @@ pub fn Core.new(b: Begin) -> Core {
         link: Link { alone: !b.browser, ..Link.new(b.seed.to_u64()) }
         now_ms: b.now_ms
         zone_min: b.zone_min
+        turns: b.turns.clone()
         system_dark: b.dark
         system_strong: b.strong
         system_still: b.still
@@ -400,7 +402,7 @@ pub fn Core.status_page(c: Core) -> str {
 pub fn Core.choose(mut c: Core, key: str, on: bool) { c.save(key, if on { "yes" } else { "no" }) }
 
 /// The person's clock, which every time on the screen goes through.
-pub fn Core.zone(c: Core) -> lang.Zone { lang.Zone { min: c.zone_min, half: c.taste.clock is .Half } }
+pub fn Core.zone(c: Core) -> lang.Zone { lang.Zone { min: c.zone_min, turns: c.turns.clone(), half: c.taste.clock is .Half } }
 pub fn Core.moment(c: Core, ms: i64) -> lang.Moment { c.zone().at(ms) }
 
 /// Shows the app in this language, also the next time it starts.
@@ -411,6 +413,17 @@ pub fn Core.speak(mut c: Core, l: model.Language) {
 }
 
 pub fn Core.t(c: Core, text: lang.Text) -> str { text.to(c.language) }
+
+/// A sentence with names or times in it, in both languages.
+pub fn Core.both(mut c: Core, words: (Core) -> str) -> lang.Text {
+    let mine = c.language
+    c.language = .German
+    let de = words(c)
+    c.language = .English
+    let en = words(c)
+    c.language = mine
+    lang.Text { de: move de, en: move en }
+}
 
 /// Day and time as somebody reads them who knows which day it is: "18:40" today, else with the date.
 pub fn Core.when(c: Core, ms: i64) -> str {
@@ -463,11 +476,11 @@ fn Core.copy_from(mut c: Core, toast: u64, move text: str) {
 fn Core.copied(mut c: Core, ok: bool) {
     let toast: u64 = if c.copying.is_empty() { 0 } else { (try c.copying.remove(0)).ok() ?? 0 }
     if !ok {
-        c.fault(c.t(lang.NOT_COPIED))
+        c.fault(lang.NOT_COPIED)
         return
     }
     if toast != 0 { c.shut_toast(toast) }
-    c.say(c.t(lang.COPIED))
+    c.say(lang.COPIED)
 }
 
 /// Whether the host said why nothing came.
@@ -691,8 +704,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Network { up } => c.link.network(now, up, mut c.fx)
         .Progress { tag, sent } => c.news.push(.Progress { tag: move tag, sent })
         .Call(t) => {
-            c.calls.hear(t)
-            c.calls.write_down(t, now)
+            c.hear_call(t)
             c.news.push(.Call(move t))
         }
         .Newest { newest } => {
@@ -703,7 +715,7 @@ pub fn Core.input(mut c: Core, now: i64, move i: Input) {
         .Drag { over } => { if !over { c.dragged = .No } }
         .Stray => {
             c.dragged = .No
-            if c.session is .In { c.say(c.t(lang.files.NOT_TAKEN)) }
+            if c.session is .In { c.say(lang.files.NOT_TAKEN) }
         }
         .Lost { path } => c.news.push(.Lost { path: move path })
         .Player { told } => c.news.push(.Player(move told))
@@ -952,16 +964,18 @@ fn Core.apply(mut c: Core, e: model.Event) {
         .Server(.Gone { server, user }) => {
             let _ = c.realms.modify(server, { mut r => let _ = r.members.remove(user) })
             c.rev += 1
+            // A bot lives on one server only: it was deleted.
+            if c.is_bot(user) && c.side == .Some(.Profile(user)) { c.close_side() }
         }
         .Server(.PutOut { name, banned, .. }) => {
             // `Left` could only say that the server is gone from the list.
-            let vague = lang.shell.server_gone(c.language, name)
+            let vague = c.both() { c => lang.shell.server_gone(c.language, name) }
             c.toasts.retain { x => x.text != vague }
-            c.fault(lang.shell.put_out(c.language, name, banned))
+            c.fault(c.both() { c => lang.shell.put_out(c.language, name, banned) })
         }
         .Server(.Left(id)) => {
             let open = c.place.server() == .Some(id) || c.server == .Some(id)
-            if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(lang.shell.server_gone(c.language, x.name)) }
+            if open && c.quits != .Some(id) && c.server_at(id) is .Some(x) { c.fault(c.both() { c => lang.shell.server_gone(c.language, x.name) }) }
             c.quits = .None
             c.servers.retain { s => s.id != id }
             c.put_rail(c.rail.clone())
@@ -985,12 +999,12 @@ fn Core.apply(mut c: Core, e: model.Event) {
         // `app.servers` knows whether a change of our own is still on its way.
         .Server(.Arranged(_)) => {}
         .Server(.RoomGone(id)) => {
-            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() && c.drops != .Some(id) { c.fault(lang.shell.room_gone(c.language, c.room_name(r))) }
+            if c.room == .Some(id) && c.room_at(id) is .Some(r) && c.quits.is_none() && c.drops != .Some(id) { c.fault(c.both() { c => lang.shell.room_gone(c.language, c.room_name(r)) }) }
             if c.drops == .Some(id) { c.drops = .None }
             // Of an open post only the forum is known to be gone.
             if c.room is .Some(open) && c.post(open) is .Some(p) && p.forum == id {
                 c.room = .None
-                c.fault(lang.shell.room_gone(c.language, c.post_title(p)))
+                c.fault(c.both() { c => lang.shell.room_gone(c.language, c.post_title(p)) })
                 if c.place.is_settings() { c.behind = .Server(p.server) } else { c.turn(.Server(p.server)) }
             }
             c.lose_posts() { p => p.forum == id }

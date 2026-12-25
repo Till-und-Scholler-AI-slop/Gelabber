@@ -1,0 +1,52 @@
+namespace host.faces
+
+fn u16_at(b: Vec<u8>, at: u64) -> u64 { b[at].to_u64() * 256 + b[at + 1].to_u64() }
+fn u32_at(b: Vec<u8>, at: u64) -> u64 { u16_at(b, at) * 65536 + u16_at(b, at + 2) }
+
+/// The number of the glyph that a font file has for a character of the first plane; 0 is the box.
+fn glyph(b: Vec<u8>, c: u64) -> u64 {
+    let cmap: u64 = 0
+    for i in 0..u16_at(b, 4) {
+        let t = 12 + i * 16
+        if b[t] == 'c' && b[t + 1] == 'm' && b[t + 2] == 'a' && b[t + 3] == 'p' { cmap = u32_at(b, t + 8) }
+    }
+    for i in 0..u16_at(b, cmap + 2) {
+        let sub = cmap + u32_at(b, cmap + 8 + i * 8)
+        if u16_at(b, sub) != 4 { continue }
+        let n = u16_at(b, sub + 6)
+        for s in 0..n / 2 {
+            if u16_at(b, sub + 14 + s * 2) < c { continue }
+            let from = sub + 16 + n
+            if u16_at(b, from + s * 2) > c { return 0 }
+            let shift = u16_at(b, from + n + s * 2)
+            let range = from + 2 * n + s * 2
+            if u16_at(b, range) == 0 { return (c + shift) % 65536 }
+            return u16_at(b, range + u16_at(b, range) + (c - u16_at(b, from + s * 2)) * 2)
+        }
+    }
+    0
+}
+
+test "every face draws the letters, signs and arrows of our texts" {
+    provide { Native } {
+        for f in ALL {
+            let b = file(f)
+            assert b.len() > 100_000
+            for c in [0x41u64, 0xE4, 0xDF, 0x20AC, 0x2026, 0x2013, 0x201E, 0x2191, 0x2193, 0x2192, 0x2318, 0x21E7, 0xB7, 0x142, 0x416, 0x3B1] {
+                assert glyph(b, c) != 0
+            }
+            assert glyph(b, 0x5D0) == 0
+        }
+    }
+}
+
+test "the faces lie in the folder of the program, and a broken file is put right" {
+    provide { Native, std.sys.MemFs } {
+        let paths = lay_out("/home/faces")
+        assert paths.len() == 8
+        assert std.sys.Fs.read(paths[1])? == file(.Medium)
+        std.sys.Fs.write(paths[1], [1, 2, 3])?
+        assert lay_out("/home/faces") == paths
+        assert std.sys.Fs.read(paths[1])? == file(.Medium)
+    }
+}

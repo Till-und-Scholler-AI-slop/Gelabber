@@ -37,7 +37,7 @@ pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<
                     let typed = try request(at, .Post, path, token).with_bytes_body(std.bytes.of_str(text)).with_header("Content-Type", "text/plain; charset=utf-8")
                     ask(if move typed is .Ok(good) { move good } else { request(at, .Post, path, token) }, move tag)
                 }
-                .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder), goal, href: move href }
+                .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder, goal, news, bell), goal, href: move href }
                 .Probe { address } => {
                     let found = probe(address)
                     .Probed { address: move address, found: move found }
@@ -120,18 +120,55 @@ pub fn kind_of(path: str) -> str {
     "application/octet-stream"
 }
 
-fn download(at: Place, href: str, token: str, folder: str) -> Option<str> needs { http.Client, std.sys.Fs } {
+/// The bytes of a file and the line with its name.
+struct Whole { line: str, bytes: Vec<u8> }
+
+fn at_once(at: Place, href: str, token: str) -> Option<Whole> needs { http.Client } {
     let got = try http.Client.execute(request(at, .Get, href, token).with_timeout(PATIENCE).with_max_response_bytes(DOWNLOAD_MOST))
     let .Ok(a) = got else { return .None }
     if a.status != 200 { return .None }
-    let name = file_name(a.header("Content-Disposition") ?? "")
-    host.system.make_room(folder, a.body.len(), host.system.LOADED_MOST)
+    .Some(Whole { line: a.header("Content-Disposition") ?? "", bytes: a.body.clone() })
+}
+
+/// So much of a film comes with one request.
+const PIECE: u64 = 1024 * 1024
+
+/// The same in pieces, and tells how far it is.
+fn in_pieces(at: Place, href: str, token: str, news: std.sync.Channel<News>, bell: Bell) -> Option<Whole> needs { http.Client, Pipes } {
+    let out = Whole { line: "", bytes: [] }
+    while true {
+        let from = out.bytes.len()
+        let asked = try request(at, .Get, href, token).with_timeout(PATIENCE).with_max_response_bytes(DOWNLOAD_MOST).with_header("Range", "bytes=$from-${from + PIECE - 1}")
+        let .Ok(r) = move asked else { return .None }
+        let got = try http.Client.execute(r)
+        let .Ok(a) = got else { return .None }
+        if from == 0 { out.line = a.header("Content-Disposition") ?? "" }
+        // A server that knows no pieces, or an empty file.
+        if a.status == 200 && from == 0 {
+            out.bytes = a.body.clone()
+            return .Some(move out)
+        }
+        if a.status != 206 || a.body.is_empty() { return .None }
+        let .Some(size) = whole(a.header("Content-Range") ?? "") else { return .None }
+        if size > DOWNLOAD_MOST { return .None }
+        out.bytes.push_bytes(a.body.view_of())
+        if out.bytes.len() >= size { return .Some(move out) }
+        let _ = news.try_send(.Fetched { href: href.clone(), percent: (out.bytes.len() * 100 / size).to_i64() })
+        bell.ring()
+    }
+    .None
+}
+
+fn download(at: Place, href: str, token: str, folder: str, goal: Goal, news: std.sync.Channel<News>, bell: Bell) -> Option<str> needs { http.Client, Pipes, std.sys.Fs } {
+    let .Some(a) = (if goal is .Play { in_pieces(at, href, token, news, bell) } else { at_once(at, href, token) }) else { return .None }
+    let name = file_name(a.line)
+    host.system.make_room(folder, a.bytes.len(), host.system.LOADED_MOST)
     // Each file lies alone, so that it keeps its own name.
     for i in 0..100_000 {
         let own = "$folder/$i"
         let made = try std.sys.Fs.create_dir_mode(own, 0x1C0)
         if made is .Err(why) { if why.kind is .Exists { continue } else { return .None } }
-        let kept = try std.sys.Fs.write_atomic("$own/$name", a.body.view_of())
+        let kept = try std.sys.Fs.write_atomic("$own/$name", a.bytes.view_of())
         return if kept is .Ok(_) { .Some("$own/$name") } else { .None }
     }
     .None

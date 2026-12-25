@@ -18,7 +18,8 @@ pub enum Group {
 @derive(Eq, Show)
 pub enum Row {
     Head { group: Group, name: str, count: u64, open: bool }
-    Person(model.Id<model.User>)
+    /// `at` counts the people that show, from 1.
+    Person { user: model.Id<model.User>, at: u32 }
 }
 
 /// What the order was worked out for.
@@ -37,6 +38,8 @@ pub struct State {
     apart: Vec<model.Role> = []
     /// What stands on the screen: headings, and the people of the groups that are open.
     rows: Vec<Row> = []
+    /// How many people `rows` has.
+    shown: u32 = 0
     /// Members without the bots.
     people: u64 = 0
 }
@@ -123,10 +126,15 @@ fn group(mut s: State, c: app.base.Core, server: model.Id<model.Server>) {
         groups[at].2.push(x.user)
     }
     s.rows.clear()
+    s.shown = 0
     for (g, name, users) in groups {
         if users.is_empty() { continue }
         let open = c.chose(kept_as(server, g), !(g is .Offline && users.len() > OFFLINE_OPEN))
         s.rows.push(.Head { group: g.clone(), name: name.clone(), count: users.len(), open })
-        if open { for u in users { s.rows.push(.Person(u)) } }
+        if !open { continue }
+        for user in users {
+            s.shown += 1
+            s.rows.push(.Person { user, at: s.shown })
+        }
     }
 }

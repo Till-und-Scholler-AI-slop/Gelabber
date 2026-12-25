@@ -170,7 +170,7 @@ pub fn draw_talk(s: State, c: app.base.Core, room: model.Room, mut b: view.Build
     b.enter(view.Node { kind: .Section, look: "talk-runs", key: 63, label: c.t(lang.calls.CALL) })
     b.el(.Col, "grow") { mut b =>
         if !people.is_empty() { b.words(.Para, "call-name", "${c.t(lang.calls.CALL)} · ${lang.calls.people(c.language, people.len())} · ${time(c, room.id)}") }
-        if s.over is .Some(o) && o.room == room.id { b.words(.Alert, "error", o.text) } else if no is .Some(r) { b.words(.Para, "call-time", refused(c, r)) } else { b.words(.Para, "call-time", lang.calls.summary(c.language, [c.person(p.user) for p in people])) }
+        if s.over is .Some(o) && o.room == room.id { b.words(.Alert, "error", c.t(o.text)) } else if no is .Some(r) { b.words(.Para, "call-time", refused(c, r)) } else { b.words(.Para, "call-time", lang.calls.summary(c.language, [c.person(p.user) for p in people])) }
     }
     if no.is_none() { kit.button(mut b, kit.Button { label: c.t(if people.is_empty() { lang.calls.CALL_AGAIN } else { lang.calls.JOIN }), icon: "call", tone: .Main, small: true }, Msg.Join(room.id)) }
     if failed { kit.button(mut b, kit.Button { label: c.t(lang.CLOSE), tone: .Bare, icon: "close", words: false, small: true }, Msg.ShutOver) }

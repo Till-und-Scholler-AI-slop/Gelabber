@@ -15,7 +15,7 @@ pub struct Attached {
     made: Option<model.File> = .None
     /// When it had arrived, by the clock of this device. Zero if this device never had the file itself.
     up_ms: i64 = 0
-    failed: Option<str> = .None
+    failed: Option<lang.Text> = .None
     /// The picture as it was uploaded, if `made` is a part of it.
     whole: Option<model.File> = .None
 }
@@ -398,7 +398,7 @@ fn picked(mut s: State, json: str, smaller: bool, mut c: app.base.Core) {
     let .Ok(all) = (try std.json.decode<Vec<app.base.Picked>>(json)) else { return }
     if s.media.recording.is_some() {
         for p in all { c.fx.push(.Forget { file: p.file.clone() }) }
-        c.say(c.t(lang.media.ALONE))
+        c.say(lang.media.ALONE)
         return
     }
     let whole: Vec<app.base.Picked> = []
@@ -540,7 +540,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             if tag.starts_with(SMALL) && (try std.json.decode<app.base.Picked>(body)) is .Ok(p) {
                 attach(mut s, model.Id<model.Room> { n: std.num.parse_i64(tag[SMALL.len()..tag.len()]) ?? 0 }, [p.clone()], mut c)
             }
-            if tag == COPIED { c.say(c.t(if status == 200 { lang.COPIED } else { lang.files.NOT_COPIED })) }
+            if tag == COPIED { c.say(if status == 200 { lang.COPIED } else { lang.files.NOT_COPIED }) }
         }
         .Timer { tag } => {
             if tag.starts_with(AGAIN) {
@@ -584,7 +584,7 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
             }
         }
         .Event(.Message(.Deleted { id, .. })) => { if s.viewer is .Some(v) && v.all[v.at].by is .Some(by) && by.message == id { s.viewer = .None } }
-        .No { command: .File(.Rename { .. } | .Describe { .. } | .Cover { .. }), refusal } => c.say(lang.refusal(c.language, refusal))
+        .No { command: .File(.Rename { .. } | .Describe { .. } | .Cover { .. }), refusal } => c.say(lang.refused(refusal))
         .SignedOut => s = State {}
         _ => {}
     }
@@ -598,9 +598,9 @@ fn uploaded(mut s: State, file: str, status: i64, body: str, mut c: app.base.Cor
         c.fx.push(.After { tag: "$AGAIN$file", ms: 1000 * a.tries.to_i64() })
         return
     }
-    let why: Option<str> = if made.is_some() { .None } else if status == 0 && c.is_lost() { .Some(c.why_lost()) } else {
+    let why: Option<lang.Text> = if made.is_some() { .None } else if status == 0 && c.is_lost() { .Some(c.both() { c => c.why_lost() }) } else {
         let r = (try std.json.decode<model.Refusal>(body)).ok()
-        .Some(match r { .Some(x) => lang.refusal(c.language, x), .None => c.t(lang.files.UPLOAD_BROKE) })
+        .Some(match r { .Some(x) => lang.refused(x), .None => lang.files.UPLOAD_BROKE })
     }
     if made is .Some(f) && s.allowance is .Some(was) { s.allowance = .Some(model.File.Allowance { used: was.used + f.size, ..was }) }
     put(mut s, Attached { made, up_ms: c.now_ms, failed: why, ..a })

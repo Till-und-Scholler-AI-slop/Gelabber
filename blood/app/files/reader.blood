@@ -39,7 +39,7 @@ fn loaded(mut s: State, tag: str, status: i64, body: str, mut c: app.base.Core) 
             asked = true
         }
         // The card of a theme asks by itself, and stays a text file without the answer.
-        if asked { c.say(c.t(lang.files.NOT_READ)) }
+        if asked { c.say(lang.files.NOT_READ) }
     } else { s.texts.insert(key, body.replace("\r\n", "\n")) }
     s.rev += 1
 }

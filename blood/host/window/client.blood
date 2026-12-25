@@ -35,6 +35,8 @@ pub enum Task {
     Write { path: str, text: str }
     /// The text of a file, for the client.
     Read { tag: str, path: str }
+    /// Which of these emoji the system has no picture for, for the client.
+    Undrawn { tag: str, emoji: str }
     Call(host.system.Call)
     /// The installer lies there.
     Install { path: str }
@@ -69,6 +71,8 @@ pub struct Client {
     out: bool = false
     /// The shape that the pointer has.
     point: ui.PointerCursor = .Default
+    /// The pointer is hidden.
+    pointless: bool = false
     pub alarms: Vec<Alarm> = []
     /// The window sends them on after each turn.
     pub orders: Vec<host.net.Order> = []
@@ -113,6 +117,8 @@ pub struct Client {
     pub pictures: Map<str, image.Image> = Map.new()
     hand: Hand = Hand {}
     faceless: Vec<Faceless> = []
+    /// What the lines say that a browser reads out by itself, by their node.
+    lines: Map<u32, str> = Map.new()
     /// When the client last heard that somebody uses the window.
     used: i64 = 0
     /// Answers to orders that the client hears next.
@@ -219,6 +225,7 @@ pub fn Client.hear(mut c: Client, move n: host.net.News, now: i64) {
             // The name that counts is the one the server gave the file.
             if goal is .Open && host.system.may_open(p) { c.tasks.push(.Show { path: move p }) } else { c.tasks.push(.Save { path: move p }) }
         }
+        .Fetched { href, percent } => c.app.input(now, .Player { told: .Coming { path: move href, percent } })
         .Called(call) => c.tasks.push(.Call(move call))
         .Probed { address, found } => c.app.input(now, .Desk(.Probed { address: move address, found: move found }))
         .Newest(o) => {
@@ -254,6 +261,9 @@ fn Client.load(mut c: Client, href: str) { if c.loads.insert(href.clone()) { c.o
 fn Client.loaded_film(mut c: Client, href: str, move file: Option<str>, now: i64) {
     let _ = c.loads.remove(href)
     if file is .Some(f) { c.films.insert(href.clone(), f.clone()) }
+    if c.asked.contains("$href${app.base.STILL}") && !c.pictures.contains("$href${app.base.STILL}") {
+        if file is .Some(f) { c.sound.push(.Still { path: href.clone(), file: f.clone() }) } else { c.hear(.Picture { href: "$href${app.base.STILL}", picture: .None }, now) }
+    }
     let .Some(next) = std.mem.replace(mut c.comes, .None) else { return }
     if next.path != href {
         c.comes = .Some(next)
@@ -303,6 +313,11 @@ pub fn Client.hear_sound(mut c: Client, move n: Heard, now: i64) {
             c.app.input(now, .Player { told: told.clone() })
         }
         .Picture { path, frame } => c.shows.push((move path, .Some(frame)))
+        .Still { path, picture } => {
+            // Perhaps somebody made room on the disk.
+            if picture is .None && path != c.plays { let _ = c.films.remove(path) }
+            c.hear(.Picture { href: "$path${app.base.STILL}", picture: move picture }, now)
+        }
         .Recorder(told) => c.app.input(now, .Recorder { told: told.clone() })
         .Taped { path, size, ms } => {
             let one = c.name_file(path, size)
@@ -386,6 +401,7 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
         for f in move fx { if !c.desk.effect(mut c.app, now, f) { c.perform(move f, now) } }
         for i in std.mem.replace(mut c.told, []) { c.app.input(now, i.clone()) }
     }
+    c.read_out()
     if c.desk.aims(c.app.screen.root) is .Some(key) { cmds.focus(key) }
     let asks = std.mem.replace(mut c.desk.asks, [])
     for a in move asks {
@@ -404,8 +420,22 @@ pub fn Client.calm(mut c: Client, now: i64, mut cmds: ui.Cmds<host.desk.Msg>) ne
         if needs.any({ n => n.href == href }) { c.missed.push(href.clone()) } else { let _ = c.asked.remove(href) }
     }
     for n in needs {
-        if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) { c.orders.push(.Picture { href: n.href.clone(), token: c.token.clone() }) }
+        if !c.pictures.contains(n.href) && c.asked.insert(n.href.clone()) {
+            if n.href.ends_with(app.base.STILL) { c.look_into(n.href[0..n.href.len() - app.base.STILL.len()].clone()) } else { c.orders.push(.Picture { href: n.href.clone(), token: c.token.clone() }) }
+        }
     }
+}
+
+/// Gets the first picture of a film.
+fn Client.look_into(mut c: Client, path: str) { if c.films.lookup(path) is .Some(file) { c.sound.push(.Still { path: path.clone(), file }) } else { c.load(path) } }
+
+/// A browser tells a screen reader by itself when a notice or a count changes. The toolkit does not.
+fn Client.read_out(mut c: Client) {
+    let now: Map<u32, str> = Map.new()
+    let said: Vec<(str, bool)> = []
+    c.app.screen.root.lines(mut now, mut said, c.lines)
+    c.lines = move now
+    for x in said { if !c.tasks.any({ t => t is .Say { text, .. } && text == x.0 }) { c.tasks.push(.Say { text: x.0.clone(), now: x.1 }) } }
 }
 
 fn Client.alarm(mut c: Client, move tag: str, ms: i64) {
@@ -479,13 +509,14 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         .Light { on } => c.light = on
         .Depart { href } => c.tasks.push(.Browse { href: move href })
         // Nothing shares to a window.
+        .Undrawn { tag, emoji } => c.tasks.push(.Undrawn { tag: move tag, emoji: move emoji })
         .TakeShare { tag, .. } => c.told.push(.Http { tag: move tag, status: 404, body: "" })
         .DropShare { .. } => {}
         // Only a browser talks to passkeys, and `Begin.passkeys` said so.
         .Passkey { .. } | .Scan { .. } => {}
         .Call(o) => {
             // Everything else belongs to the call that runs, and its news has to go on arriving.
-            if o is .Join { .. } | .Leave { c.called += 1 }
+            if o is .Join { .. } | .Revive { .. } | .Leave { c.called += 1 }
             c.call.push(host.call.Order.Do { turn: c.called, what: move o })
         }
         // A newer program is on the server's page.
@@ -512,7 +543,7 @@ fn Client.perform(mut c: Client, move f: app.base.Fx, now: i64) {
         }
         // The window follows the system in this; `Desk` does the others.
         .Look { .. } | .Newest | .Write | .Copy { .. } | .Focus { .. } | .Sight { .. } | .Near { .. } | .Visit { .. } | .Go { .. } | .Leave
-        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .Undrawn { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
+        | .Dropper { .. } | .Shrink { .. } | .CopyPicture { .. } | .Share { .. } | .ShareLink { .. } | .ToSystem | .Mark(_) | .Sense { .. } => {}
     }
 }
 
@@ -579,6 +610,10 @@ pub fn Client.dress(mut c: Client, mut win: ui.Window) -> bool needs { ui.Window
         // The toolkit cannot do it on X11, and does not say so when it is asked for the arrow.
         let _ = win.set_cursor(point)
         host.system.Outside.point(point.raw())
+    }
+    if c.desk.hides_pointer() != c.pointless {
+        c.pointless = !c.pointless
+        host.system.Outside.point(if c.pointless { host.system.NO_POINTER } else { point.raw() })
     }
     fresh
 }

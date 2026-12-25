@@ -110,11 +110,13 @@ everywhere(it => {
     await scene(page, 'sounds')
     const slider = control(page, 'Stelle: Sprachnachricht, 0:14')
     await slider.focus()
+    // The client answers every key with the place it knows, which on a busy computer comes a little later.
+    const stands = async at => page.waitForFunction(([el, at]) => el.value === at, [await slider.elementHandle(), `${at}`])
     const was = Number(await slider.inputValue())
     await page.keyboard.press('ArrowRight')
-    assert.equal(Number(await slider.inputValue()), was + 5)
+    await stands(was + 5)
     await page.keyboard.press('Home')
-    assert.equal(await slider.inputValue(), '0')
+    await stands(0)
   })
 
   it('a film starts only by hand, at the chosen speed, and with the volume of the last one', {}, async page => {

@@ -120,7 +120,7 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, errands: Errands, ne
         studio.order(what)
         match what {
             .Look { settings } => look = settings
-            .Join { join, muted, deafened, setup } => {
+            .Join { join, muted, deafened, setup } | .Revive { join, muted, deafened, setup } => {
                 let begun = try begin(at, join, turn, mut poller)
                 match move begun {
                     .Err(why) => give_up(news, bells, turn, why.why)
@@ -135,7 +135,12 @@ fn run(at: host.net.Place, orders: std.sync.Channel<Order>, errands: Errands, ne
                         studio.left()
                         match move run {
                             .Ok(o) => next = move o
-                            .Err(why) => give_up(news, bells, c.turn, "$why")
+                            .Err(why) => {
+                                tell(news, bells, c.turn, .Died { why: "$why" })
+                                // They ended with the engine.
+                                tell(news, bells, c.turn, .Camera { shows: .None, why: .None })
+                                tell(news, bells, c.turn, .Live { shows: .None, why: .None })
+                            }
                         }
                         c.hang_round(round, bells)
                         end(move c)
@@ -182,7 +187,7 @@ fn refuse(orders: std.sync.Channel<Order>, news: std.sync.Channel<News>, bells: 
     while true {
         let got = try orders.recv()
         let .Ok(o) = move got else { return }
-        if o is .Do { turn, what: .Join { .. } } { give_up(news, bells, turn, "the system has no more files to give") }
+        if o is .Do { turn, what: .Join { .. } | .Revive { .. } } { give_up(news, bells, turn, "the system has no more files to give") }
     }
 }
 
@@ -281,7 +286,7 @@ fn serve(at: host.net.Place, mut c: Running, setup: app.base.CallSetup, mut look
                     c.leave(round, bells)?
                     left = true
                 }
-                .Ok(.Do { what: .Join { join, muted, deafened, setup }, turn }) => {
+                .Ok(.Do { what: .Join { join, muted, deafened, setup } | .Revive { join, muted, deafened, setup }, turn }) => {
                     if !left { c.leave(round, bells)? }
                     return .Some(.Do { turn, what: .Join { join: join.clone(), muted, deafened, setup: setup.clone() } })
                 }
@@ -369,7 +374,7 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
             let got = orders.try_recv()
             match move got {
                 .Ok(o) => {
-                    let joins = o is .Do { what: .Join { .. }, .. }
+                    let joins = o is .Do { what: .Join { .. } | .Revive { .. }, .. }
                     todo.push(o.clone())
                     // What comes after it is for the call.
                     if joins { break }
@@ -391,7 +396,7 @@ fn alone(first: Order, mut look: model.Picture.Settings, mut boxes: Vec<Box>, mu
                 .Do { turn: t, what } => {
                     turn = t
                     match what {
-                        .Join { .. } => return .Some(o.clone())
+                        .Join { .. } | .Revive { .. } => return .Some(o.clone())
                         .Devices { .. } => tell(news, bells, turn, .Devices { devices: devices() })
                         .Look { settings } => {
                             look = settings

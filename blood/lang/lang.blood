@@ -8,6 +8,7 @@
 /// missing one as well.
 namespace lang
 
+@derive(Eq, Show)
 pub struct Text { de: str, en: str }
 
 pub fn Text.to(t: Text, l: model.Language) -> str { match l { .German => t.de.clone(), .English => t.en.clone() } }

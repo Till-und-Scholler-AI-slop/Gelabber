@@ -45,9 +45,10 @@ function standing() {
     all: () => [...now.values()],
     note(what) {
       const name = typeof what === 'string' ? what : Object.keys(what)[0], { seat, person, on, source, what: part } = what[name] ?? {}
-      if (name === 'Joined') { drop(['Broken']); now.set(name, what) }
+      if (name === 'Joined') { drop(['Broken', 'Died']); now.set(name, what) }
       // Nobody is heard any more.
       else if (name === 'Broken') { drop(['Speaks ']); put(name, what) }
+      else if (name === 'Died') { drop(['Speaks ', 'Seen ']); put(name, what) }
       else if (name === 'Changed') { drop([`Speaks ${person.seat} `]); put(`Person ${person.seat} `, what) }
       else if (name === 'Gone') drop([`Person ${seat} `, `Speaks ${seat} `, `Seen ${seat} `])
       else if (name === 'Speaks') { drop([`Speaks ${seat} `]); if (on) put(`Speaks ${seat} `, what) }
@@ -106,7 +107,7 @@ export function calls(tell) {
   const say = (name, fields) => heard(fields ? { [name]: fields } : name)
   const told = {
     Joined: ({ seat }) => ({ seat }), Changed: ({ person }) => ({ person }), Gone: ({ seat }) => ({ seat }), Speaks: ({ seat, on }) => ({ seat, on }),
-    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
+    Rights: rights => ({ rights }), Cleaning: cleaning => ({ cleaning }), Broken: () => null, Died: ({ why }) => ({ why }), NeedsTicket: () => null, Returned: () => null, Ended: ({ why }) => ({ why }), Unheard: ({ on }) => ({ on }),
     Health: health => ({ health }), Pictures: flows => ({ flows }), Limits: limits => ({ limits }), Coded: ({ runs, declined, hardware_failed }) => ({ coded: { codec: runs?.codec ?? null, hardware: runs?.hardware ?? false, declined, hardware_failed } }),
     Trouble: ({ what, how, why }) => ({ what: PARTS[what] ?? 'Engine', how: how ?? 'Broken', why: String(why) }),
     Works: ({ what }) => ({ what: PARTS[what] }), Blocked: ({ blocked }) => ({ on: blocked }),
@@ -165,41 +166,52 @@ export function calls(tell) {
     return mine
   }
 
+  // `show` gives the pictures of the page to the call.
+  async function begin({ join, muted, deafened, setup: how }, show) {
+    addEventListener('beforeunload', guard)
+    const mine = turn
+    comes = true
+    wants = { muted, deafened }
+    setup = how
+    let fresh
+    const hear = (name, fields) => {
+      if (name === 'Quiet' && fresh) { fresh.chimes = false; fresh.quiet?.() }
+      if (mine === turn && !seen.heard(name, fields ?? {}) && told[name]) say(name, told[name](fields ?? {}))
+    }
+    try {
+      const { Call } = await engine()
+      // `localhost` is ::1 first for WebTransport, which tries no second address, and the server listens on 127.0.0.1.
+      const host = location.hostname === 'localhost' ? '127.0.0.1' : location.hostname
+      fresh = await Call.join({ join, host, onEvent: hear, synthetic })
+      // The person may have left while the engine was loading.
+      if (mine !== turn) return void fresh.leave()
+      call = fresh
+      show(fresh)
+      if (synthetic) globalThis.gelabberCall = fresh
+      call.set(wants)
+      follow(call, setup)
+      placed = ''
+      listen()
+      call.gauge(gauges)
+      if (!synthetic) call.openSound(devices(setup))
+    } catch (e) {
+      if (mine === turn) comes = false
+      hear('Trouble', { what: 'engine', how: e.how, why: e.message })
+      hear('Ended', { why: 'Lost' })
+    }
+  }
+
   const orders = {
-    async Join({ join, muted, deafened, setup: how }) {
+    Join: (o) => {
       shut()
       leave()
-      addEventListener('beforeunload', guard)
-      const mine = turn
-      comes = true
-      wants = { muted, deafened }
-      setup = how
-      let fresh
-      const hear = (name, fields) => {
-        if (name === 'Quiet' && fresh) { fresh.chimes = false; fresh.quiet?.() }
-        if (mine === turn && !seen.heard(name, fields ?? {}) && told[name]) say(name, told[name](fields ?? {}))
-      }
-      try {
-        const { Call } = await engine()
-        // `localhost` is ::1 first for WebTransport, which tries no second address, and the server listens on 127.0.0.1.
-        const host = location.hostname === 'localhost' ? '127.0.0.1' : location.hostname
-        fresh = await Call.join({ join, host, onEvent: hear, synthetic })
-        // The person may have left while the engine was loading.
-        if (mine !== turn) return void fresh.leave()
-        call = fresh
-        seen.join(fresh)
-        if (synthetic) globalThis.gelabberCall = fresh
-        call.set(wants)
-        follow(call, setup)
-        placed = ''
-        listen()
-        call.gauge(gauges)
-        if (!synthetic) call.openSound(devices(setup))
-      } catch (e) {
-        if (mine === turn) comes = false
-        hear('Trouble', { what: 'engine', how: e.how, why: e.message })
-        hear('Ended', { why: 'Lost' })
-      }
+      return begin(o, next => seen.join(next))
+    },
+    Revive: (o) => {
+      turn++
+      call?.drop()
+      call = null
+      return begin(o, next => seen.revive(next))
     },
     Renew({ join }) { call?.renew(join) },
     Resume() {

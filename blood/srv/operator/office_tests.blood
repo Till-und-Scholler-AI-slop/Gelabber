@@ -115,6 +115,11 @@ test "OPS-011 OPS-012 a disabled account is signed out and told why, by mail and
         let _ = card_of(mut s, .Disable { id: rafi, bar: bar.clone(), tell: true })?
         assert mailed()? == [] && listed(mut s, "", .Disabled)? == "rafi"
         assert card_of(mut s, .Enable { id: rafi })?.account.standing is .Fine
+        let open = mailed()?
+        assert open.len() == 1 && open[0].user == .Some(rafi) && open[0].title_en == "Your Gelabber account is open again"
+        // Whoever was not disabled hears nothing.
+        let _ = card_of(mut s, .Enable { id: rafi })?
+        assert mailed()? == []
         // Without an end it stays.
         let _ = card_of(mut s, .Disable { id: rafi, bar: model.Bar { why: "Spam" } })?
         later(400)

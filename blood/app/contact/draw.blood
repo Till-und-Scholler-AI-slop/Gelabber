@@ -160,6 +160,7 @@ fn draw_entry(s: State, c: app.base.Core, e: model.Feedback, mut b: view.Build<M
         b.words(.Para, "contact-when", c.moment(e.made_ms).full(c.language))
     }
     b.words(.Para, "contact-text", e.text)
+    if e.picture is .Some(f) && !open { b.leaf(view.Node { kind: .Image, look: "contact-thumb", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: 48, h: 48 }) }
     if e.picture is .Some(f) && open { b.leaf(view.Node { kind: .Image, look: "contact-shot", href: "/api/files/${f.id.n}", label: c.t(lang.contact.ATTACHED), w: f.width.to_u32(), h: f.height.to_u32() }) }
     kit.button(mut b, kit.Button { label: c.t(if open { lang.contact.HIDE } else { lang.contact.SHOW }), small: true, flags: if open { view.EXPANDED } else { 0 } }, Msg.Open(e.id))
     if open {

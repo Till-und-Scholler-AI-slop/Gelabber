@@ -287,8 +287,8 @@ void gab_desk_icon(const uint8_t *rgba, size_t rgba_len, uint32_t size) {
 }
 void gab_desk_badge(const uint8_t *text, size_t len) { NSApp.dockTile.badgeLabel = len ? text_of(text, len) : nil; }
 void gab_desk_flash(void) { if (!NSApp.isActive) [NSApp requestUserAttention:NSInformationalRequest]; }
-// The toolkit does it here.
-void gab_desk_point(uint32_t kind) { (void)kind; }
+// The toolkit does the shapes here.
+void gab_desk_point(uint32_t kind) { if (kind == GAB_NO_POINTER) [NSCursor setHiddenUntilMouseMoves:YES]; }
 
 void gab_desk_raise(void) {
     NSWindow *w = window();
@@ -537,6 +537,26 @@ uint32_t gab_desk_keys(const uint8_t *lines, size_t len, uint8_t *out, size_t ca
 uint32_t gab_desk_emoji(const uint8_t *text, size_t len, uint32_t size, uint8_t *out, size_t cap) {
     (void)text; (void)len; (void)size; (void)out; (void)cap;
     return 0;
+}
+
+// The width of `text` in the emoji font, or nothing when a part of it comes from another font.
+static double emoji_width(NSString *text) {
+    static CTFontRef font;
+    if (!font) font = CTFontCreateWithName(CFSTR("AppleColorEmoji"), 20, NULL);
+    NSAttributedString *s = [[NSAttributedString alloc] initWithString:text attributes:@{(id)kCTFontAttributeName: (__bridge id)font}];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)s);
+    double w = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    for (id run in (__bridge NSArray *)CTLineGetGlyphRuns(line)) {
+        CTFontRef used = (__bridge CTFontRef)((__bridge NSDictionary *)CTRunGetAttributes((__bridge CTRunRef)run))[(id)kCTFontAttributeName];
+        if (!(CTFontGetSymbolicTraits(used) & kCTFontTraitColorGlyphs)) w = 0;
+    }
+    CFRelease(line);
+    return w;
+}
+
+uint32_t gab_desk_draws(const uint8_t *text, size_t len) {
+    double w = emoji_width(text_of(text, len));
+    return w > 0 && w < 1.5 * emoji_width(@"\U0001F600");
 }
 
 // ---- media controls -------------------------------------------------------------------------------

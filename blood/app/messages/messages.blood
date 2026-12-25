@@ -343,7 +343,7 @@ fn passed(mut s: State, key: str, refusal: Option<model.Refusal>, mut c: app.bas
     if ask is .Some(a) { c.ask(.Message(.Send { key: a.0.clone(), room: a.1, text: a.2.clone() })) }
     if s.forward is .Some(f) && !f.state.is_empty() && f.state.all({ x => x is .Done }) {
         s.forward = .None
-        c.say(c.t(lang.messages.FORWARDED_DONE))
+        c.say(lang.messages.FORWARDED_DONE)
     }
 }
 
@@ -439,6 +439,7 @@ fn listen(mut s: State, news: app.base.News, mut c: app.base.Core) {
         .Timer { tag } => {
             if tag == SHARE_ENDS { share_ends(mut s, mut c) }
             if tag == SAVE { keep(s, mut c) }
+            if tag == AGAIN { c.rev += 1 }
             if tag == SLOW { for o in mut s.outgoing { if o.failed is .None && c.now_ms - o.made_ms >= SLOW_MS { o.slow = true } } }
             if tag == BEAT {
                 s.beats = false
@@ -559,12 +560,16 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
                     if part is .Around(_) | .At(_) { c.aim = .None }
                     settle_in(mut s, room, mut c)
                 }
+                if s.reacts.clone() is .Some(x) && x.0 == room && side_of(part) is .Newest {
+                    s.reacts = .None
+                    if c.room == .Some(room) { react_last(mut s, x.1, mut c) }
+                }
             }
         }
         .Send { key, .. } => {
             if reply is .Message(.Sent { message: m, notice }) {
                 sent(mut s, key, m, mut c)
-                if notice is .Some(n) { c.say(c.t(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN })) }
+                if notice is .Some(n) { c.say(match n { .LeftOut => lang.messages.LEFT_OUT, .CrowdTooOften => lang.messages.CROWD_TOO_OFTEN }) }
             }
             passed(mut s, key, .None, mut c)
         }
@@ -572,7 +577,7 @@ fn answered(mut s: State, cmd: model.Message.Command, reply: model.Reply, mut c:
         .Edit { id, .. } => {
             if s.edits.any({ e => e.id == id && e.busy }) { update(mut s, .StopEdit(id), mut c) }
         }
-        .Pin { .. } => c.say(c.t(lang.messages.PINNED_DONE))
+        .Pin { .. } => c.say(lang.messages.PINNED_DONE)
         .Pins { room } => {
             if reply is .Message(.Pins { messages, people }) {
                 for u in people { c.meet(u) }
@@ -601,7 +606,7 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
             if part is .Around(_) && c.aim is .Some(_) {
                 // The conversation is there all the same.
                 c.aim = .None
-                c.fault(c.t(lang.messages.GONE))
+                c.fault(lang.messages.GONE)
                 if c.room == .Some(room) { settle_in(mut s, room, mut c) }
                 return
             }
@@ -626,12 +631,12 @@ fn refused(mut s: State, cmd: model.Message.Command, r: model.Refusal, mut c: ap
                     open = true
                 }
             }
-            if !open { c.say(c.why(r)) }
+            if !open { c.say(c.both() { c => c.why(r) }) }
         }
         .Pins { room } => s.pins = .Some(Pins { room, failed: .Some(r.clone()) })
         // Somebody else was faster, or an answer got lost: it is gone, as asked.
-        .Delete { .. } | .Unreact { .. } | .Unpin { .. } => { if !(r is .Missing) { c.say(c.why(r)) } }
+        .Delete { .. } | .Unreact { .. } | .Unpin { .. } => { if !(r is .Missing) { c.say(c.both() { c => c.why(r) }) } }
         .Typing { .. } => {}
-        _ => c.say(c.why(r))
+        _ => c.say(c.both() { c => c.why(r) })
     }
 }

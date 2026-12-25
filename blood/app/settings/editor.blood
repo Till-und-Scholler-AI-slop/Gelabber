@@ -51,7 +51,7 @@ fn State.fresh_id(s: State, c: app.base.Core) -> str {
 /// Whether another own theme fits, and says so if not.
 fn State.has_room(s: State, mut c: app.base.Core) -> bool {
     if s.doc().own.len() < model.THEMES_MOST { return true }
-    c.fault(c.t(lang.themes.TOO_MANY))
+    c.fault(lang.themes.TOO_MANY)
     false
 }
 
@@ -171,7 +171,7 @@ fn State.store(mut s: State, mut c: app.base.Core) {
         return
     }
     let t = e.now.clone()
-    c.say(c.t(lang.themes.WORN).replace("{name}", t.name))
+    c.say(c.both() { c => c.t(lang.themes.WORN).replace("{name}", t.name) })
     c.save(ALONE, "")
     s.change(.Keep(move t), mut c)
 }

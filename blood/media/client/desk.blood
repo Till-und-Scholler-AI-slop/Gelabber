@@ -175,8 +175,7 @@ fn Desk.code(mut d: Desk, slot: media.wire.Slot, coding: call.Coding) -> bool ne
         return true
     }
     d.stop(slot)
-    let .Some(codec) = known(coding.coder.codec) else { return false }
-    let config = media.host.VideoConfig { codec, width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits, software: !coding.coder.hardware, spares: coding.spares }
+    let config = media.host.VideoConfig { codec: known(coding.coder.codec), width: coding.width, height: coding.height, fps: coding.fps, bitrate: coding.bits, software: !coding.coder.hardware, spares: coding.spares }
     match (try media.host.Devices.encoder_open(config)) {
         .Ok(id) => {
             d.coders.push(Coder { slot, id, coding, key: true })
@@ -196,17 +195,16 @@ fn Desk.stop(mut d: Desk, slot: media.wire.Slot) needs { media.host.Devices } {
     d.coders.retain() { c => c.slot != slot }
 }
 
-/// The codec as the machine calls it. `.None`: no machine has it.
-priv fn known(c: media.wire.Codec) -> Option<media.host.VideoCodec> {
-    match c { .H264 => .Some(.H264), .Hevc => .Some(.Hevc), .Av1 => .Some(.Av1), .Vp9 => .Some(.Vp9), .Vp8 => .None }
+/// The codec as the machine calls it.
+priv fn known(c: media.wire.Codec) -> media.host.VideoCodec {
+    match c { .H264 => .H264, .Hevc => .Hevc, .Av1 => .Av1, .Vp9 => .Vp9, .Vp8 => .Vp8 }
 }
 
 /// What this machine can do with pictures.
 fn gear() -> call.Gear needs { media.host.Devices } {
     let g = call.Gear {}
-    for c in [media.wire.Codec.H264, .Av1, .Vp9, .Hevc] {
-        let .Some(codec) = known(c) else { continue }
-        let can = media.host.Devices.video_can(codec)
+    for c in [media.wire.Codec.H264, .Av1, .Vp8, .Vp9, .Hevc] {
+        let can = media.host.Devices.video_can(known(c))
         if can.shows { g.shows.push(c) }
         if can.codes_in_hardware { g.codes.push(call.Coder { codec: c, hardware: true }) }
         if can.codes { g.codes.push(call.Coder { codec: c }) }
@@ -234,8 +232,7 @@ fn Desk.decode(mut d: Desk, seat: u16, source: media.wire.Source, fresh: bool, c
         }
         d.screens[at].decoder = .None
         d.screens[at].due.clear()
-        let .Some(kind) = known(codec) else { return .Never }
-        let .Ok(id) = (try media.host.Devices.decoder_open(kind, .Bgra)) else { return .Never }
+        let .Ok(id) = (try media.host.Devices.decoder_open(known(codec), .Bgra)) else { return .Never }
         d.screens[at].decoder = .Some(id)
     }
     let .Some(id) = d.screens[at].decoder else { return .Never }
@@ -266,6 +263,8 @@ fn Desk.picture(d: Desk, seat: u16, source: media.wire.Source) -> Option<u32> {
 priv fn Desk.collect(mut d: Desk, i: u64) needs { media.host.Devices } {
     let .Some(id) = d.screens[i].decoder else { return }
     while (try media.host.Devices.decoder_next(id, 0)) is .Ok(next) && next is .Some(p) {
+        // What came before it and is still missing never comes: a decoder may leave pictures out.
+        for t in d.screens[i].due.keys() { if t < p.pts_us { let _ = d.screens[i].due.remove(t) } }
         match d.screens[i].due.remove(p.pts_us) {
             .Some(at) => d.screens[i].waiting.push(Waiting { frame: p.frame, time: p.pts_us, at })
             .None => media.host.Devices.frame_drop(p.frame)

@@ -187,6 +187,20 @@ test "ACC-148 ACC-149 a status has an emoji, a text and an end, and an end that 
     assert p.has("Rafi, 😴 Müde")
 }
 
+test "ACC-149 a status for today ends at midnight, also on a day whose clock is changed" {
+    let s = sample()
+    s.befriend()
+    let two_hours_on = NOW + 120 * MINUTE
+    let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: "/d", turns: [lang.Turn { from_ms: two_hours_on, min: 0 }], ..begin_wide() })
+    p.press("Rafi, 🎬 Im Kino")
+    p.press("Status setzen")
+    p.type_into("Was machst du gerade?", "Beim Bäcker")
+    p.press("Speichern")
+    // It is 14:20 now, and the hour from 16 to 17 o'clock comes twice.
+    let midnight = NOW + 640 * MINUTE
+    assert p.fake.social.shown.any({ x => x.user == s.rafi && x.status is .Some(y) && y.until_ms == .Some(midnight) })
+}
+
 test "ACC-172 a presence set by hand says until when it holds" {
     let (p, _) = friendly("/d", 1280)
     p.press("Rafi, 🎬 Im Kino")
@@ -273,5 +287,19 @@ test "ACC-177 a sentence that ends with a name has one full stop, whatever the n
     p.press("Add")
     p.type_into("Username or friend code", "kim.r")
     p.press("Send request")
-    assert p.app.s.core.toasts.any({ t => t.text == "Request sent to Kim R." })
+    assert p.app.s.core.toasts.any({ t => t.text.en == "Request sent to Kim R." })
+}
+
+test "a notice that stands there already changes with the language" {
+    let s = sample()
+    let _ = s.fake.add_person("Kim", "kim")
+    let p = Play.start(move s.fake, app.base.Begin { path: "/d/friends", ..begin_wide() })
+    p.press("Hinzufügen")
+    p.type_into("Benutzername oder Freundescode", "kim")
+    p.press("Anfrage senden")
+    p.app.s.core.offer(lang.talks.CLOSED, lang.talks.UNDO, "none")
+    p.fake.tell(.Account(.Speaks(.English)))
+    p.settle()
+    assert p.says("Request sent to Kim.") && p.says(lang.talks.CLOSED.en) && p.has(lang.talks.UNDO.en)
+    assert !p.says("Anfrage") && !p.says(lang.talks.CLOSED.de)
 }
