@@ -30,8 +30,7 @@ priv fn chime_in_microphone(settings: model.Voice.Settings) -> (f32, f32) needs 
     e.tune(settings)
     let d = Desk.new()
     defer d.close()
-    d.keep_echo(!settings.echo, 0)
-    d.open_sound(media.host.SoundConfig {}, 0)
+    d.open_sound(media.host.SoundConfig { raw: !settings.echo }, 0)
     media.host.World.room(0.5)
     e.chime([(0.4 * std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / 48_000.0)).to_f32() for i in 0u64..48_000])
     let heard: f32 = 0.0

@@ -1,0 +1,9 @@
+namespace host.call
+
+test "VOX-043 the desktop takes the echo out of the microphone unless the person switched that off" {
+    provide { media.host.Fake } {
+        for echo in [true, false] {
+            assert voice(app.base.CallSetup { settings: model.Voice.Settings { echo } }).raw != echo
+        }
+    }
+}

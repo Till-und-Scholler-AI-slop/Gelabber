@@ -168,8 +168,6 @@ pub fn Node.close_all(mut n: Node, now_ns: u64) needs { quic.Native } {
 pub fn Node.news(mut n: Node) -> Vec<model.Call.News> { std.mem.take(mut n.news) }
 
 pub fn Node.seats(n: Node) -> u64 { n.rooms.seats() }
-/// Pictures a viewer did not get because it was behind or waited for a key frame.
-pub fn Node.left_out(n: Node) -> u64 { n.rooms.left_out }
 pub fn Node.connections(n: Node) -> u64 { n.links.len() + n.ws.len() }
 
 // ---- UDP in ----

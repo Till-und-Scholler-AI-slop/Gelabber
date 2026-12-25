@@ -68,12 +68,6 @@ pub fn Client.close(move c: Client) needs { quic.Native, opus.Native, media.host
 /// `trouble` says why.
 pub fn Client.open_sound(mut c: Client, config: media.host.SoundConfig, now_ns: u64) needs { media.host.Devices } { c.desk.open_sound(config, us(now_ns)) }
 
-/// Follows the voice settings of this device, also where the system does the work.
-pub fn Client.tune(mut c: Client, settings: model.Voice.Settings, now_ns: u64) needs { media.host.Devices } {
-    c.engine.tune(settings)
-    c.desk.keep_echo(!settings.echo, us(now_ns))
-}
-
 pub fn Client.sound(c: Client) -> Option<u32> { c.desk.sound }
 /// Whether nobody hears us because there is no microphone.
 pub fn Client.listens(c: Client) -> bool { c.desk.listens }
