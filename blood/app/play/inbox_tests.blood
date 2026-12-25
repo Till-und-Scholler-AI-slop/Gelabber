@@ -109,3 +109,11 @@ test "SRV-054 a card and the inbox say nothing of a text behind a warning until 
     p.press("Kanal anzeigen")
     assert p.says("Der Gärtner war es.")
 }
+
+test "MSG-056 a conversation of two stands in the inbox under the name of the other person" {
+    let (p, s) = friendly(begin_wide().path, 1280)
+    let (talk, mira) = (s.mira_talk(p.fake), s.mira)
+    p.press("Eingang öffnen")
+    says(mut p, talk, mira, "Noch da?", .None)
+    assert p.app.screen.root.find(.Section, "Mira Lang") != 0 && p.has("Mira Lang als gelesen markieren")
+}

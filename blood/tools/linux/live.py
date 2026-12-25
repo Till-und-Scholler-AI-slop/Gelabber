@@ -6,7 +6,7 @@ import signal
 import subprocess
 import urllib.request
 
-from desktop import Desk, answers, click, front, keys, picture, run, shines, until, window, write
+from desktop import Desk, answers, click, front, keys, picture, pointer, run, shines, until, window, write
 
 PORT = 27463
 SERVER = f"http://127.0.0.1:{PORT}"
@@ -81,6 +81,9 @@ try:
     # The launcher finds the window by its class, and the title bar follows the theme.
     assert '= "gelabber-blood", ' in run("xprop", "-id", w, "WM_CLASS"), run("xprop", "-id", w, "WM_CLASS")
     until("the sign-in is drawn", lambda: shines(560, 450))
+    arrow = pointer(w, 100, 100)
+    until("the pointer is a hand over a button", lambda: pointer(w, 560, 450) != arrow)
+    until("and an arrow again beside it", lambda: pointer(w, 100, 100) == arrow)
     picture("1-start")
     until("the title bar is dark", lambda: '"dark"' in run("xprop", "-id", w, "_GTK_THEME_VARIANT"))
     click(w, 614, 673)
@@ -94,6 +97,9 @@ try:
     click(w, 699, 613)
     until("the form for a new account is drawn", lambda: shines(560, 642))
     # The user name comes from the name.
+    write("Nobody")
+    # Ctrl is here what Command is on a Mac.
+    keys("ctrl+a")
     for text in ["Till", "", "till@example.org"]:
         write(text)
         keys("Tab")
@@ -116,14 +122,14 @@ try:
     until("Escape says no", lambda: not shines(850, 494))
 
     # A server with a channel, and in it a file that is chosen with the dialog of the desktop.
-    until("the page behind is back", lambda: shines(790, 514))
-    click(w, 792, 457)
+    until("the page behind is back", lambda: shines(790, 505))
+    click(w, 694, 438)
     until("the dialog for a new server is drawn", lambda: shines(830, 540, 160))
     write("Sofa")
     keys("Return")
-    until("it offers a link for others", lambda: shines(775, 350))
+    until("it offers a link for others", lambda: shines(800, 350))
     keys("Escape")
-    until("the server is open", lambda: not shines(775, 350))
+    until("the server is open", lambda: not shines(800, 350))
     click(w, 142, 154)
     until("its channel is open", lambda: "allgemein" in run("xdotool", "getwindowname", w))
     click(w, 343, 763)
@@ -144,7 +150,7 @@ try:
     picture("4-menu")
     keys("Escape")
     desk.portal.files = ["/tmp/desk/home/saved ü.txt"]
-    click(w, 959, 351)
+    click(w, 959, 390)
     until("the desktop is asked where to save", lambda: desk.portal.asked[-1][0] == "SaveFile")
     assert desk.portal.asked[-1][2]["current_name"] == "a b.txt", desk.portal.asked
     until("the file is saved there", lambda: os.path.exists(desk.portal.files[0]) and open(desk.portal.files[0]).read() == "from Linux\n")
@@ -168,7 +174,8 @@ try:
     until("closing hides the window", gone)
     assert p.poll() is None
     desk.click_icon()
-    until("a click on the icon brings it back", lambda: window() == front() and front())
+    w = until("a click on the icon brings it back", lambda: window() == front() and front())
+    until("to the place where it was", lambda: run("xdotool", "getwindowgeometry", w).split("\n")[1:] == before)
     run("wmctrl", "-ic", w)
     until("closing hides it again", gone)
     desk.pick("Gelabber öffnen")

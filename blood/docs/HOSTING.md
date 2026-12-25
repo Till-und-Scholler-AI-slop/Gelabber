@@ -72,7 +72,9 @@ docker compose exec server mkdir -p /data/legal
 docker compose exec -T server sh -c 'cat > /data/legal/privacy.de.html' < privacy.html
 ```
 
-A page appears with its file and goes with it.
+Each file is a piece of HTML that starts with its text, such as `<h2>Who we are</h2><p>…</p>`: the page around it, with
+the title, comes from Gelabber. A page appears within a minute after its file and goes with it, as long as "Public pages"
+is on under Operator area > Configuration. With one language only, readers of the other one see that text too.
 
 ## Notices while the app is closed
 
@@ -90,8 +92,8 @@ sign up again when the app is next opened. The server contacts only the services
 ## Backups
 
 The server copies its data once a day while it runs, into the volume `backups`, and keeps the last 14
-(`GELABBER_BACKUPS_KEEP`). The folder holds one database for each day and one folder `files` for all of them, because
-an upload never changes. When a backup fails, the operator area and the log say so, and the server tries again after
+(`GELABBER_BACKUPS_KEEP`). The folder holds one database for each day, one folder `files` for all of them, because
+an upload never changes, and your legal texts as they are now in `legal`. When a backup fails, the operator area and the log say so, and the server tries again after
 an hour.
 
 These copies are on the same disk, so they help after a mistake and not after a broken disk. Put them on another one
@@ -124,11 +126,14 @@ Into an empty installation, or over a broken one. This replaces what is there.
 docker compose stop
 docker compose run --rm --no-deps server sh -c 'ls /backups'
 docker compose run --rm --no-deps server sh -euc '
-    rm -rf /data/gelabber.db* /data/files
-    cp /backups/gelabber-2026-01-31T040000Z.db /data/gelabber.db
-    cp -R /backups/files /data/files'
+    rm -rf /data/gelabber.db* /data/files /data/legal
+    cp /backups/gelabber-2026-01-31T040000.db /data/gelabber.db
+    cp -R /backups/files /data/files
+    [ ! -d /backups/legal ] || cp -R /backups/legal /data/legal'
 docker compose up -d
 ```
+
+The second command shows the names of the databases; take one of them for the `cp`.
 
 From an encrypted file:
 
@@ -178,6 +183,9 @@ in, and only `admin` with the password changes it. With `compose.proxy.yaml`, ad
 
 - `docker compose ps` says whether the server is healthy. It counts as healthy when its database and its folder for
   uploads work, which is what `/ready` answers.
+- When the disk is full, the server runs on, but messages and uploads fail, `/ready` answers 503, and the operator area
+  says so. Make room: `docker system df` shows what Docker holds, and `GELABBER_BACKUPS_KEEP` says how many backups stay.
+  The server goes on by itself.
 - `docker compose logs server` has one line of JSON for each request, with a reference of 16 digits. When the server
   fails, the person who sees the error sees such a reference too: search the log for it.
 - The operator area lists what needs attention, and has the numbers of the last days.

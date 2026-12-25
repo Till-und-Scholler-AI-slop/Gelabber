@@ -1,0 +1,54 @@
+/// The toolkit says `cmd` for Command on a Mac and for Ctrl on Linux and Windows.
+namespace host.desk
+
+fn with(c: u32) -> ui.KeyIn { .Char { ch: c } }
+
+test "Ctrl on Linux and Windows does what Command does on a Mac: select all, copy, cut, paste, undo and redo" {
+    for mac in [true, false] {
+        let main = ui.Mods { cmd: true }
+        assert key_edit(with('a'), main, mac) is .Some(.All)
+        assert key_edit(with('c'), main, mac) is .Some(.Copy)
+        assert key_edit(with('x'), main, mac) is .Some(.Cut)
+        assert key_edit(with('v'), main, mac) is .Some(.Paste)
+        assert key_edit(with('z'), main, mac) is .Some(.Undo)
+        assert key_edit(with('z'), ui.Mods { cmd: true, shift: true }, mac) is .Some(.Redo)
+        assert key_edit(with('k'), main, mac) is .None && key_edit(with('a'), ui.Mods { ctrl: true }, mac) is .None
+        assert key_edit(with('a'), ui.Mods {}, mac) is .Some(.Type { .. })
+    }
+}
+
+test "the keys go and delete by words: with Option on a Mac, with Ctrl elsewhere" {
+    for (mac, word) in [(true, ui.Mods { opt: true }), (false, ui.Mods { cmd: true })] {
+        assert key_edit(.Left, word, mac) is .Some(.Move { to: .WordLeft, .. })
+        assert key_edit(.Right, word, mac) is .Some(.Move { to: .WordRight, .. })
+        assert key_edit(.Backspace, word, mac) is .Some(.Clear { to: .WordLeft })
+        assert key_edit(.Delete, word, mac) is .Some(.Clear { to: .WordRight })
+        assert key_edit(.Backspace, ui.Mods {}, mac) is .Some(.Backspace)
+    }
+    assert key_edit(.Backspace, ui.Mods { cmd: true }, true) is .Some(.Clear { to: .LineStart })
+    assert key_edit(.Home, ui.Mods { cmd: true }, false) is .Some(.Move { to: .Start, .. })
+}
+
+test "a shortcut with Ctrl is asked of the toolkit under the name it has for Ctrl" {
+    let ctrl = app.base.Key { key: "k", ctrl: true, alt: true }
+    let meta = app.base.Key { key: "k", meta: true }
+    assert held(ctrl, true) == ui.Mods { ctrl: true, opt: true } && held(ctrl, false) == ui.Mods { cmd: true, opt: true }
+    assert held(meta, true) == ui.Mods { cmd: true } && held(meta, false) == ui.Mods { ctrl: true }
+}
+
+test "a word is deleted from the middle, and undo brings it back" {
+    provide { TextHost.Fixed } {
+        let book = BookRef.open()
+        defer book.close()
+        let text = "eins zwei drei"
+        let e = Editor { id: 1, caret: 9, anchor: 9 }
+        let r = e.rich(text, Env {}, false, [])
+        r.layout(400.0, book)
+        let out = e.edit(text, r, .Clear { to: .WordLeft })
+        assert out.text == .Some("eins  drei") && e.caret == 5
+        assert e.edit("eins  drei", r, .Undo).text == .Some(text.clone())
+        e.anchor = 0
+        e.caret = 5
+        assert e.edit(text, r, .Clear { to: .WordRight }).text == .Some("zwei drei")
+    }
+}

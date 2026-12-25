@@ -26,7 +26,7 @@ pub fn main() -> u8 {
                 2
             }
             std.sys.IoError { kind, path } => {
-                say("cannot use $path: ${std.text.show(kind)}")
+                say("cannot use the disk: ${jobs.disk_said(kind, path)}")
                 1
             }
             NoCalls { why } => {
@@ -38,7 +38,7 @@ pub fn main() -> u8 {
                 1
             }
             no => {
-                say("the database does not work: $no")
+                say("the database ${of(vars, "GELABBER_DATA") ?? "data"}/gelabber.db does not work: $no. If the file is damaged, put a backup in its place, as docs/HOSTING.md says under Restore")
                 1
             }
         }

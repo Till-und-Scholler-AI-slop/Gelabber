@@ -20,6 +20,8 @@ pub struct Flow {
     icons: Set<(str, u32, kit.Color, bool)> = Set.new()
     /// How much higher the rows of lists are than usual.
     dense: i32 = 0
+    /// The effects that play once: the id and the key of each.
+    shows: Vec<(u32, u64)> = []
     /// The lines of a canvas, and the size of the notes under its lens where that is not their own.
     inks: Map<u32, Inked> = Map.new()
     zooms: Map<u32, i32> = Map.new()
@@ -39,6 +41,7 @@ fn Flow.screen(mut f: Flow, root: view.Node, w: f32, h: f32) needs { TextHost } 
     f.inner.clear()
     f.icons.clear()
     f.zooms.clear()
+    f.shows.clear()
     f.turn += 1
     f.put(root.id, ui.Rect.new(0.0, 0.0, w, h))
     let _ = f.place(root, Env { read: f.read }, w, h)
@@ -66,7 +69,7 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
         if s.min_h > 0 { s.min_h = (s.min_h.to_i32() + f.dense).to_u16() }
     }
     // A picture keeps the size the client gave it unless its look says otherwise.
-    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button && n.w > 0 || n.kind is .Image && s.w is .Auto
+    let sized = n.kind is .Icon | .Col | .Cutter | .Row | .Aside | .Button | .Stream && n.w > 0 || n.kind is .Image && s.w is .Auto
     if sized {
         s.w = .Px(n.w.to_u16())
         if n.h > 0 { s.h = .Px(n.h.to_u16()) }
@@ -76,7 +79,7 @@ fn Flow.style(f: Flow, n: view.Node) -> kit.Style {
 }
 
 /// A box with a size of its own. Where there is less room it keeps its shape.
-fn boxed(n: view.Node) -> bool { n.w > 0 && n.h > 0 && n.kind is .Col | .Button }
+fn boxed(n: view.Node) -> bool { n.w > 0 && n.h > 0 && n.kind is .Col | .Button | .Stream }
 
 fn Env.enter(up: Env, n: view.Node, s: kit.Style) -> Env {
     let e = up
@@ -149,7 +152,7 @@ fn Flow.put(mut f: Flow, id: u32, r: ui.Rect) {
 
 /// The paragraph of `n`, from the last layout if nothing about it has changed.
 fn Flow.rich(mut f: Flow, n: view.Node, e: Env) -> Rich {
-    let stamp = view.mix(stamp_of(n), e.hash())
+    let stamp = view.mix(stamp_of(n), e.stamp())
     if move f.texts.remove(n.id) is .Some(old) && old.stamp == stamp {
         old.turn = f.turn
         return move old
@@ -330,7 +333,7 @@ fn Flow.row(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
         left = if open > 0 { std.num.min<f32>(left, 0.0) } else { left }
     }
     if left < 0.0 {
-        // Only a paragraph gives way.
+        // Only a paragraph gives way, and what may be cut.
         let soft: f32 = 0.0
         for k in kids { if soft_kid(n.kids[k.i], k.s) { soft += k.w } }
         if soft > 0.0 { for k in mut kids { if soft_kid(n.kids[k.i], k.s) { k.w = std.num.max<f32>(0.0, k.w + left * k.w / soft) } } }
@@ -355,7 +358,7 @@ fn Flow.row(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
     high
 }
 
-fn soft_kid(n: view.Node, s: kit.Style) -> bool { s.w is .Auto && n.kind is .Run | .Para | .Heading | .Time }
+fn soft_kid(n: view.Node, s: kit.Style) -> bool { s.w is .Auto && (s.cut || n.kind is .Run | .Para | .Heading) }
 
 /// How far the first line of text stands below the top.
 fn Flow.baseline(f: Flow, n: view.Node) -> f32 {
@@ -470,6 +473,12 @@ fn Flow.pins(mut f: Flow, n: view.Node, e: Env, w: f32, h: f32) needs { TextHost
     for k in n.kids {
         let s = f.style(k)
         if s.pin is .No || k.kind.is_layer() { continue }
+        if s.pin is .Cover {
+            let line = edge(n, f.style(n))
+            f.put(k.id, ui.Rect.new(line, line, w - 2.0 * line, h - 2.0 * line))
+            if kit.art_of(k.look) is .Some(a) && a.plays() { f.shows.push((k.id, k.key)) }
+            continue
+        }
         let (l, t, r, b) = (s.inset.l.to_f32(), s.inset.t.to_f32(), s.inset.r.to_f32(), s.inset.b.to_f32())
         let most = w - l - r
         let kw = if s.w is .Fill { most } else { std.num.min<f32>(f.wide(k, e), most) }

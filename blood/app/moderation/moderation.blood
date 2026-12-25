@@ -360,6 +360,7 @@ fn save_guard(mut s: State, server: model.Id<model.Server>, mut c: app.base.Core
 
 pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
+        .Ban { server, user } => { if c.server == .Some(server) { update(mut s, .Act { deed: .Ban, users: [user] }, mut c) } }
         .Yes { command: .Member(cmd), reply } => member_done(mut s, cmd, reply, mut c)
         .No { command: .Member(cmd), refusal } => {
             if cmd is .Bans { .. } { s.failed = .Some(refusal.clone()) }

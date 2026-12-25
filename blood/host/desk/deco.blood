@@ -1,0 +1,192 @@
+/// Draws what people put around their picture and on their card: `kit.Art`.
+namespace host.desk
+
+/// An effect on the screen, and when it began by the clock of the window. It has not begun before the window told the time.
+@derive(Copy)
+struct Playing { id: u32, key: u64, since: Option<i64> = .None }
+
+/// Tells the time. True while something moves, so that the window draws again at once.
+pub fn Desk.tick(mut d: Desk, clock: i64) -> bool {
+    d.clock = .Some(clock)
+    let busy = false
+    for x in mut d.shows {
+        let from = x.since ?? clock
+        x.since = .Some(from)
+        if clock - from < kit.ART_MS { busy = true }
+    }
+    busy && !d.still
+}
+
+/// Takes up the effects that the last layout found. One that is there already goes on.
+fn Desk.take_shows(mut d: Desk) {
+    let next: Vec<Playing> = []
+    for (id, key) in d.flow.shows {
+        let old: Option<i64> = .None
+        for x in d.shows { if x.id == id && x.key == key { old = x.since } }
+        next.push(Playing { id, key, since: old })
+    }
+    d.shows = move next
+}
+
+/// How long the effect has been playing. Without a clock, as in a picture of the window, it rests.
+fn Desk.played(d: Desk, id: u32) -> i64 {
+    let .Some(clock) = d.clock else { return kit.ART_MS }
+    if d.still { return kit.ART_MS }
+    for x in d.shows { if x.id == id { return clock - (x.since ?? clock) } }
+    kit.ART_MS
+}
+
+/// Whether the drawing needs a box of its own. A line around a picture does not, so that a list of people stays as cheap as it is.
+fn needs_box(n: view.Node) -> bool { kit.art_of(n.look) is .Some(a) && a is .Rainbow | .Spark | .Gradient | .Shimmer | .Stars | .Confetti }
+
+fn paint_of(rgb: Option<u32>, alpha: f32) -> ui.Color { match rgb { .Some(x) => ui.Color.from_rgb(x, alpha), .None => ui.Color.clear() } }
+
+fn grown_by(r: ui.Rect, by: f32) -> ui.Rect { ui.Rect.new(r.x - by, r.y - by, std.num.max<f32>(0.0, r.w + 2.0 * by), std.num.max<f32>(0.0, r.h + 2.0 * by)) }
+
+fn border(at: ui.Rect, radius: f32, border_w: f32, border_color: ui.Color, mut v: ui.View<Msg>) {
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: std.num.max<f32>(0.0, radius), border_w, border_color })
+}
+
+/// The drawings that are lines only.
+fn Desk.outline(d: Desk, n: view.Node, s: kit.Style, at: ui.Rect, mut v: ui.View<Msg>) {
+    let .Some(a) = kit.art_of(n.look) else { return }
+    let ink = paint_of(n.tint().0, 1.0)
+    let line = n.w.to_f32()
+    let r = d.radius(s, at)
+    match a {
+        .Ring | .Line => border(at, r, line, ink, mut v)
+        .Double => {
+            border(at, r, line / 3.0, ink, mut v)
+            border(grown_by(at, -line * 2.0 / 3.0), r - line * 2.0 / 3.0, line / 3.0, ink, mut v)
+        }
+        .Glow => for i in 0..n.w {
+            let part = (i + 1).to_f32() / line
+            border(grown_by(at, -i.to_f32()), r - i.to_f32(), 1.0, paint_of(n.tint().0, part * part), mut v)
+        }
+        _ => {}
+    }
+}
+
+const SEGMENTS_ROUND: u64 = 42
+const PI: f32 = 3.1415927
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+fn blend(a: u32, b: u32, t: f32) -> ui.Color { ui.Color.from_rgb(kit.mix(a, b, std.num.clamp<f32>(t, 0.0, 1.0).to_f64()), 1.0) }
+
+/// A star of four points around `at`, as `kit` cuts it for a browser.
+fn star(mut x: ui.canvas.Ctx, at: ui.canvas.Pt, half: f32, ink: ui.Color) {
+    let last = pt(at.x, at.y - half)
+    for i in 1u32..=8 {
+        let turn = i.to_f32() * PI / 4.0
+        let far = if i % 2 == 0 { half } else { half * 0.31 }
+        let next = pt(at.x + std.f32.sin(turn) * far, at.y - std.f32.cos(turn) * far)
+        x.tri_solid(at, last, next, ink, 0)
+        last = next
+    }
+}
+
+fn circle(mut x: ui.canvas.Ctx, r: ui.Rect, line: f32, ink: ui.Color) {
+    x.arc(pt(r.w / 2.0, r.h / 2.0), (r.w - line) / 2.0, 0.0, 2.0 * PI, ui.canvas.StrokeStyle { width: line, ..ui.canvas.StrokeStyle.plain(ink) })
+}
+
+/// All colours once around, from the top on.
+fn rainbow(mut x: ui.canvas.Ctx, r: ui.Rect, line: f32) {
+    let stops = kit.RAINBOW.len() - 1
+    for i in 0..SEGMENTS_ROUND {
+        let part = i.to_f32() / SEGMENTS_ROUND.to_f32()
+        let at = part * stops.to_f32()
+        let k = std.num.min(at.to_u64(), stops - 1)
+        let from = part * 2.0 * PI - PI / 2.0
+        // A little longer than its part, so that no gap shows between two.
+        x.arc(pt(r.w / 2.0, r.h / 2.0), (r.w - line) / 2.0, from, from + 2.2 * PI / SEGMENTS_ROUND.to_f32(), ui.canvas.StrokeStyle { width: line, ..ui.canvas.StrokeStyle.plain(blend(kit.RAINBOW[k], kit.RAINBOW[k + 1], at - k.to_f32())) })
+    }
+}
+
+/// A frame whose colour runs from the upper left corner to the lower right one.
+fn running(mut x: ui.canvas.Ctx, r: ui.Rect, line: f32, radius: f32, n: view.Node) {
+    let first = n.tint().0 ?? 0
+    let second = first
+    for m in n.more { if m is .Tint { to: .Some(rgb), .. } { second = rgb } }
+    let half = line / 2.0
+    let round = std.num.max<f32>(radius - half, 0.0)
+    let (l, t, right, b) = (half, half, r.w - half, r.h - half)
+    let way: Vec<ui.canvas.Pt> = []
+    let corners: [(f32, f32, f32); 4] = [(right - round, t + round, -0.5), (right - round, b - round, 0.0), (l + round, b - round, 0.5), (l + round, t + round, 1.0)]
+    for (cx, cy, from) in corners {
+        for i in 0u32..=6 {
+            let turn = (from + i.to_f32() / 12.0) * PI
+            way.push(pt(cx + std.f32.cos(turn) * round, cy + std.f32.sin(turn) * round))
+        }
+    }
+    way.push(way[0])
+    for i in 1..way.len() {
+        let (a, z) = (way[i - 1], way[i])
+        // A side is one long piece, and its colour changes along it.
+        let cuts: u32 = if ui.canvas.Pt.dist(a, z) > 24.0 { 14 } else { 1 }
+        for k in 0..cuts {
+            let p = along(a, z, k.to_f32() / cuts.to_f32())
+            let q = along(a, z, (k + 1).to_f32() / cuts.to_f32())
+            x.line(p, q, ui.canvas.StrokeStyle { width: line, caps: ui.CAP_ROUND, ..ui.canvas.StrokeStyle.plain(blend(first, second, (p.x + q.x + p.y + q.y) / 2.0 / (r.w + r.h))) })
+        }
+    }
+}
+
+fn along(a: ui.canvas.Pt, b: ui.canvas.Pt, k: f32) -> ui.canvas.Pt { pt(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k) }
+
+/// An effect `t` milliseconds after it began.
+fn Desk.pieces(d: Desk, mut x: ui.canvas.Ctx, a: kit.Art, t: i64, r: ui.Rect) {
+    if a is .Shimmer {
+        let (middle, bright) = kit.sweep(t)
+        let half = kit.HALF.to_f32() / 100.0 * r.w
+        let lean = 0.325 * r.h / 2.0
+        let at = middle * r.w
+        let clear = ui.Color.from_rgb(0xffffff, 0.0)
+        let light = ui.Color.from_rgb(0xffffff, bright)
+        for (far, near) in [(at - half, at), (at + half, at)] {
+            x.tri(pt(far + lean, 0.0), pt(near + lean, 0.0), pt(far - lean, r.h), clear, light, clear, 0)
+            x.tri(pt(near + lean, 0.0), pt(near - lean, r.h), pt(far - lean, r.h), light, clear, clear, 0)
+        }
+        return
+    }
+    for b in a.bits() {
+        let p = b.at(a, t)
+        if p.clear <= 0.0 { continue }
+        let ink = ui.Color.from_rgb(kit.RAINBOW[b.colour], p.clear)
+        let at = pt(b.x.to_f32() / 100.0 * r.w, b.y.to_f32() / 100.0 * r.h - p.up)
+        let w = b.size.to_f32() / 2.0 * p.scale
+        if a is .Stars {
+            star(mut x, at, w, ink)
+            continue
+        }
+        let h = w * 0.6
+        let turn = p.turn / 180.0 * PI
+        let c = [pt(at.x - w, at.y - h).rotate(at, turn), pt(at.x + w, at.y - h).rotate(at, turn), pt(at.x + w, at.y + h).rotate(at, turn), pt(at.x - w, at.y + h).rotate(at, turn)]
+        x.tri_solid(c[0], c[1], c[2], ink, 0)
+        x.tri_solid(c[0], c[2], c[3], ink, 0)
+    }
+}
+
+/// The drawings with more than one colour, and what moves.
+fn Desk.deco(d: Desk, n: view.Node, s: kit.Style, r: ui.Rect, mut v: ui.View<Msg>) {
+    let .Some(a) = kit.art_of(n.look) else { return }
+    let size = ui.Size { w: r.w, h: r.h }
+    let line = n.w.to_f32()
+    let ink = paint_of(n.tint().0, 1.0)
+    let g = v.open_stack("b", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: v.style(ui.Style { blocks_input: false, clip_children: a.plays(), radius: d.radius(s, r), transition: .Snap }) })
+    match a {
+        .Rainbow => v.canvas_static("art", size) { mut x => rainbow(mut x, r, line) }
+        .Spark => v.canvas_static("art", size) { mut x =>
+            circle(mut x, r, line, ink)
+            star(mut x, pt(r.w * 0.83, r.h * 0.17), r.w * 0.17, ink)
+            star(mut x, pt(r.w * 0.15, r.h * 0.85), r.w * 0.13, ink)
+        }
+        .Gradient => v.canvas_static("art", size) { mut x => running(mut x, r, line, d.radius(s, r), n) }
+        _ => {
+            let t = d.played(n.id)
+            v.canvas_static("art", size) { mut x => d.pieces(mut x, a, t, r) }
+        }
+    }
+    v.decorative()
+    v.end(g)
+}

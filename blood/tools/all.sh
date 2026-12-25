@@ -47,7 +47,7 @@ part calls plain calls sfu call opus dsp veil media/wire media/host media/edge m
 bad_network="media.sim.five people on a bad network hear and see each other while they come, go and lose rights"
 part sim-a blood --db .blood/sim-a test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 0:4
 part sim-b blood --db .blood/sim-b test "--timeout=$bad_network=600" media/sim/long_tests.blood --seeds 4:4
-part deps env BLOOD_DB=.blood/deps python3 tools/deps.py
+part deps sh -c 'python3 tools/deploy-env.py && BLOOD_DB=.blood/deps python3 tools/deps.py'
 # mark/ colours 16,000 letters in every language: 42 s in a plain program, 3 s in an optimised one.
 rest() {
     plain rest store jobs host/gelabber model rights notice &&

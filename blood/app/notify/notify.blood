@@ -295,23 +295,17 @@ fn hear_telling(mut s: State, news: app.base.News, mut c: app.base.Core) {
     match news {
         .Started => {
             s.telling.window = .None
+            s.telling.strange.clear()
             see_lives(mut s.telling, c)
             // A subscription can end without a word, and this person may be another one than before.
             if push_on(c) { join(mut s, mut c) }
         }
         .Following { endpoint, p256dh, auth } => joined(mut s, endpoint, p256dh, auth, mut c)
         .Tell(t) => tell(mut s.telling, t, mut c)
-        .Event(.Message(.New { message, .. })) => if of_message(c, message) is .Some(t) {
-            if t.direct { offer(mut s, mut c) }
-            tell(mut s.telling, t, mut c)
-        }
+        .Event(.Message(.New { message, .. })) => tell_message(mut s, message, false, mut c)
         // The message may be old. That it calls this person is new.
-        .Event(.Message(.Named(message))) => if c.is_called(message) && of_message(c, message) is .Some(t) {
-            t.made_ms = message.edited_ms ?? message.made_ms
-            // Where nothing is unread, reading would take the card away at once.
-            if !c.unread.contains(message.room) { t.tag = "$NAMED${message.id.n}" }
-            tell(mut s.telling, t, mut c)
-        }
+        .Event(.Message(.Named(message))) => tell_message(mut s, message, true, mut c)
+        .Yes { command: .Post(.Know { posts }), .. } | .No { command: .Post(.Know { posts }), .. } => tell_strange(mut s, posts, mut c)
         .Event(.Contact(.Official(o))) => {
             offer(mut s, mut c)
             tell(mut s.telling, app.base.Tell {

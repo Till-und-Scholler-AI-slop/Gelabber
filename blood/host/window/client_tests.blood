@@ -32,6 +32,37 @@ fn redial(c: Client) -> i64 {
     found[0]
 }
 
+/// The window's own scene in memory, for what only shows when the toolkit takes part.
+struct Glasses { w: ui.Scene<host.desk.Msg>, c: Client, sh: ui.FakeShell }
+
+fn Glasses.step(mut g: Glasses) { let _ = g.w.step_with(g.c, mut g.sh, ui.OutlineText {}, { c, mut v => c.desk.draw(c.app, mut v) }) }
+
+fn Glasses.tell(mut g: Glasses, move m: host.desk.Msg) {
+    ui.dispatch_with(mut g.w, mut g.c, move m, { c, mut v => c.desk.draw(c.app, mut v) }, { mut c, move m, move cmds =>
+        provide { host.desk.TextHost.Fixed } { c.on(move m, app.play.NOW, mut cmds) }
+        cmds
+    })
+}
+
+test "the first field takes what somebody types as soon as the window is there" {
+    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, Kept { address: "https://chat.example.org" }, "", app.play.begin_wide(), 800.0, "/tmp/downloads")
+    let g = Glasses { w: ui.Scene.open<host.desk.Msg>(4096, 1280.0, 800.0), c: move c, sh: ui.FakeShell {} }
+    // The size comes before anything is drawn.
+    g.tell(.Sized { w: 1280.0, h: 800.0 })
+    g.step()
+    assert g.c.desk.seeks()
+    g.tell(.Bell)
+    g.step()
+    g.w.input_with(mut g.c, .Commit { text: "till@example.org" }, { c, mut v => c.desk.draw(c.app, mut v) }, { mut c, move m, move cmds =>
+        provide { host.desk.TextHost.Fixed } { c.on(move m, app.play.NOW, mut cmds) }
+        cmds
+    })
+    g.step()
+    let root: view view.Node = g.c.app.screen.root
+    assert root.at(app.play.control(root, "E-Mail-Adresse")) is .Some(n) && n.text == "till@example.org"
+    assert !g.c.desk.seeks()
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
@@ -95,6 +126,9 @@ test "APP-275 a web link to this server opens in the window, its files, operator
     c.step(.Open { href: "https://chat.example.org/settings/language" })
     assert browsed(c).is_empty()
     assert app.desktop.at_home(c.app.s.core, "https://chat.example.org/settings/language") == .Some("gelabber://chat.example.org/settings/language")
+    // The server names itself by another address than the one this program goes to.
+    c.app.s.core.public = "https://gelabber.example.org"
+    assert app.desktop.at_home(c.app.s.core, "https://gelabber.example.org/settings/language") == .Some("gelabber://chat.example.org/settings/language")
     for href in ["https://chat.example.org/operator/reports", "https://chat.example.org/api/files/7", "https://chat.example.org/quatsch", "https://chat.example.org.evil.example/settings", "https://example.org/settings/language", "mailto:till@example.org"] {
         c.tasks.clear()
         c.step(.Open { href: href.clone() })
@@ -281,4 +315,47 @@ test "VOX-131 the window is switched to the whole screen and back, and a person 
     assert !c.fill(.Some(true), app.play.NOW) && !c.fill(.Some(true), app.play.NOW)
     c.perform(.Whole { on: false }, app.play.NOW)
     assert !c.fill(.Some(true), app.play.NOW)
+}
+
+test "MSG-077 a film is loaded once onto the disk, plays from there, and is loaded again when its file is gone" {
+    let c = start(Kept {}, "abc")
+    c.orders.clear()
+    let href = "/api/files/7"
+    let play = app.base.PlayOrder.Film { path: href.clone(), at_ms: 1000, speaker: "Regal", rate: 100, volume: 80 }
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.orders[0] is .Download { href: h, token, goal, .. } && h == href && token == "abc" && goal is .Play
+    // What changes while it loads holds when it begins.
+    c.sounds(.Volume { percent: 0 })
+    c.sounds(.Rate { percent: 150 })
+    c.sound.clear()
+    c.news(.Downloaded { path: .Some("/tmp/downloads/a.mp4"), goal: .Play, href: href.clone() })
+    assert c.sound.len() == 1 && c.sound[0] is .Filmed { file, at_ms, speaker, rate, volume, .. } && file == "/tmp/downloads/a.mp4" && at_ms == 1000 && speaker == "Regal" && rate == 150 && volume == 0
+    c.sounds(.End)
+    c.sound.clear()
+    c.sounds(play.clone())
+    assert c.orders.len() == 1 && c.sound.len() == 1
+    // Somebody emptied the folder in the meantime.
+    c.hear_sound(.Player(.Failed { path: href.clone() }), app.play.NOW)
+    assert c.orders.len() == 2 && c.orders[1] is .Download { .. }
+    // Whoever stops and starts it while it loads does not load it twice.
+    c.sounds(.Pause)
+    c.sounds(play.clone())
+    assert c.orders.len() == 2
+    c.sound.clear()
+    c.news(.Downloaded { path: .None, goal: .Play, href: href.clone() })
+    c.sounds(play.clone())
+    assert c.orders.len() == 3 && c.sound.is_empty()
+}
+
+test "pictures wait for the window in a limited memory, and one that made room is asked for again" {
+    let c = start(Kept {})
+    for i in 0..3 {
+        let _ = c.asked.insert("/p$i")
+        c.pictures.insert("/p$i", image.Image { w: 5, h: 5, pixels: Vec.filled(100, 0u8) })
+    }
+    c.make_room(250)
+    assert !c.pictures.contains("/p0") && !c.asked.contains("/p0")
+    assert c.pictures.contains("/p1") && c.asked.contains("/p2")
+    c.make_room(10)
+    assert c.pictures.len() == 1 && c.pictures.contains("/p2")
 }

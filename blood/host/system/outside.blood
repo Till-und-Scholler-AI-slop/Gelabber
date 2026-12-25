@@ -32,6 +32,8 @@ pub enum Sign {
     Notices { may: app.base.May }
     /// From now on somebody is at the computer, or nobody.
     Hands { on: bool }
+    /// No program took the file or the address.
+    Unopened { path: str }
     /// The person pressed the notice that leads there.
     Notice { path: str }
     /// What the desktop asks of every program; what is missing it did not say now.
@@ -71,6 +73,8 @@ pub service Outside {
     fn touched(ms: i64) -> bool;
     /// Brings the window to the front, also out of the tray.
     fn raise();
+    /// Gives the pointer over the window the shape `ui.PointerCursor.raw`, where the toolkit cannot: on X11.
+    fn point(kind: u32);
     /// Whether the window fills the screen. `.None` where nobody can tell.
     fn is_full() -> Option<bool>;
     /// Keeps the screen from going dark while `on`. False when the system refuses, and `Sign.Dark` when it does so later.

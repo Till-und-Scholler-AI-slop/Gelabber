@@ -192,6 +192,9 @@ priv fn toned_name(name: str, tones: str) -> str {
 /// the person's tone. Where a word is one of a tone's name, the variants named so.
 pub fn EmojiTable.find(t: EmojiTable, query: str, language: model.Language, tone: u64) -> Vec<Glyph> {
     let terms = std.text.split_whitespace(std.text.lower(query))
+    let want = std.text.join(terms, " ")
+    // What is called so comes before what the words only have to do with.
+    let ranks: Vec<Vec<Glyph>> = [[], [], []]
     let out: Vec<Glyph> = []
     for row in t.rows {
         if row.undrawn { continue }
@@ -199,12 +202,15 @@ pub fn EmojiTable.find(t: EmojiTable, query: str, language: model.Language, tone
         let others: Vec<str> = []
         for term in terms { if !words.all.contains(term) && !row.emoji.contains(term) { others.push(term.clone()) } }
         if others.is_empty() {
-            out.push(Glyph { emoji: row.in_tone(tone), name: words.name.clone() })
+            let name = std.text.lower(words.name)
+            let rank: u64 = if name == want { 0 } else if name.starts_with(want) { 1 } else { 2 }
+            ranks[rank].push(Glyph { emoji: row.in_tone(tone), name: words.name.clone() })
             continue
         }
         if row.toned.is_empty() || !names_tone(others) { continue }
-        for v in row.variants(language) { if v.emoji.contains(others[0]) || names_variant(v.name, others) { out.push(v.clone()) } }
+        for v in row.variants(language) { if v.emoji.contains(others[0]) || names_variant(v.name, others) { ranks[2].push(v.clone()) } }
     }
+    for r in ranks { out.append_cloned(r) }
     out
 }
 

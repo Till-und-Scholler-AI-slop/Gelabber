@@ -3,7 +3,8 @@ namespace app.desktop
 
 pub const SECTION: str = "app"
 
-const RELEASES: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest/download"
+const LATEST: str = "https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest"
+const RELEASES: str = "$LATEST/download"
 const WINDOWS_SETUP: str = "$RELEASES/gelabber-blood-windows-x64-setup.exe"
 const LINUX_ARCHIVE: str = "$RELEASES/gelabber-blood-linux-x64.tar.gz"
 const ARCH_COMMAND: str = "curl -fsSL https://till-und-scholler-ai-slop.github.io/Gelabber/install-blood.sh | sudo sh"

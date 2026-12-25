@@ -44,6 +44,14 @@ pub enum Change {
     /// One of `lang.profile.HUES`, or None for the usual one.
     Hue { accent: bool, to: Option<u32> }
     OwnHue { accent: bool, text: str }
+    Ring(model.Ring)
+    Font(model.Font)
+    /// The number of a colour, up to `model.INKS`.
+    Ink(u8)
+    /// The card takes on some of the accent colour, or no longer.
+    Tint
+    Edge(model.Edge)
+    Effect(model.Effect)
     /// 0 is the profile for everywhere, the others are the servers in their order.
     Where(u64)
     Cut { part: model.Profile.Part, what: app.cut.Msg }
@@ -115,6 +123,12 @@ pub fn change(mut e: Edit, move m: Change, mut c: app.base.Core) {
             if hue(text) is .Some(n) { paint(mut e.now, accent, .Some(n)) }
             if accent { e.now.own.accent = move text } else { e.now.own.ground = move text }
         }
+        .Ring(to) => e.now.wear.ring = to
+        .Font(to) => e.now.wear.font = to
+        .Ink(to) => e.now.wear.ink = to
+        .Tint => e.now.profile.tint = !e.now.profile.tint
+        .Edge(to) => e.now.profile.edge = to
+        .Effect(to) => e.now.profile.effect = to
         .Where(n) => {
             e.server = if n == 0 { .None } else { .Some(c.servers[n - 1].id) }
             e.wrong = []

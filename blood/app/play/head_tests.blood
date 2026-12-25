@@ -6,6 +6,7 @@ test "APP-041 the bar of a channel has its icon, name, topic and buttons, and ma
     let (mira, sofa, plans, lounge) = (s.mira, s.sofa, s.plans, s.lounge)
     for r in mut s.fake.rooms { if r.id == plans { r.topic = "Wohin am **Samstag**?" } }
     let id = s.fake.write(mira, plans, "Um acht am Bahnhof")
+    let forum = s.fake.add_room(sofa, .Forum, "fragen")
     let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${plans.n}", ..begin_wide() })
     // The heading is the name alone; the button in it says that it opens something.
     assert p.says("Wohin am Samstag?") && p.app.screen.root.find(.Heading, "pläne") != 0
@@ -13,6 +14,11 @@ test "APP-041 the bar of a channel has its icon, name, topic and buttons, and ma
     p.press("pläne, Details")
     assert p.says("Textkanal in Sofa") && p.has("Kanal bearbeiten")
     p.press_away()
+    p.tell(.Went { path: "/s/${sofa.n}/c/${forum.n}" })
+    p.press("fragen, Details")
+    assert p.says("Forum in Sofa")
+    p.press_away()
+    p.tell(.Went { path: "/s/${sofa.n}/c/${plans.n}" })
     p.fake.pin(mira, id)
     p.settle()
     assert p.has("Angeheftete Nachrichten, eine neue")

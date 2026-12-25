@@ -65,6 +65,7 @@ pub fn sheet(looks: Vec<Look>) -> str {
         out.push(";--lr-fill-panel:var(--ls-fill-panel)}\n")
     }
     for l in looks { l.is.css(l.name, mut out) }
+    art_css(mut out)
     out
 }
 
@@ -131,16 +132,22 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
         if s.text is .Caps { out.push("letter-spacing:.06em;text-transform:uppercase;") }
     }
     if s.strong { out.push("font-weight:600;") }
+    if s.weight > 0 { out.push("font-weight:${s.weight};") }
+    // The last letter leans over its end, where a name that is cut would lose it.
+    if s.lean { out.push("font-style:italic;padding-inline-end:.15em;") }
     if s.center { out.push("text-align:center;") }
     if s.gauge { out.push("container-type:inline-size;") }
     // The factor makes one point too few hide everything.
     if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((100cqw - ${px(s.roomy - 1)})*999);") }
+    if s.cut && s.w is .Auto { out.push("flex-shrink:1;") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
-    if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
+    // A box that is only as high as what it holds lies in something that scrolls too, and hands the wheel on.
+    if s.scroll { out.push(if s.max_h > 0 { "overflow-y:auto;" } else { "overflow-y:auto;overscroll-behavior:contain;" }) }
     match s.pin {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")
         .BottomStart => out.push("position:absolute;bottom:0;inset-inline-start:0;")
+        .Cover => out.push("position:absolute;inset:0;")
         .Middle => out.push("position:absolute;inset:0;margin:auto;width:fit-content;height:fit-content;")
         .TopStart => out.push("position:absolute;top:0;inset-inline-start:0;")
         .BottomEnd => out.push("position:absolute;bottom:0;inset-inline-end:0;")

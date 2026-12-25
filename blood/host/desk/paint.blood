@@ -54,6 +54,7 @@ fn Desk.radius(d: Desk, s: kit.Style, r: ui.Rect) -> f32 { std.num.min<f32>(s.ra
 
 /// Whether the node needs a box of its own.
 fn Desk.solid(d: Desk, n: view.Node, s: kit.Style) -> bool {
+    if n.kind is .Art { return needs_box(n) }
     button_like(n) || n.kind is .Field | .Area | .Image | .Icon | .Stream | .Canvas | .Feed | .Slider | .Progress | .Grip | .Cutter || n.more.any({ m => m is .Tint { .. } }) || s.scroll || s.shadow > 0
         || !(s.pin is .No) || n.kind.is_layer() || n.id == d.seen || d.hides(n) || !n.more.is_empty() && n.spot().is_some()
 }
@@ -101,19 +102,24 @@ pub fn Desk.draw(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     let root: view view.Node = a.screen.root
     let back = v.style(ui.Style { bg: .Some(d.ink(.Bg)) })
     let g = v.open_stack("root", ui.Box { w: .Fill, h: .Fill, style: back })
+    d.asks_point.store(0, .Relaxed)
     // Before the window told its size nothing is laid out.
     if !d.flow.at.is_empty() {
         v.key(.Escape, ui.Mods {}, .Escape)
         d.shortcuts(a, mut v)
         d.marks(root, Ctx {}, mut v)
+        // Below every control, and after the marks, which have to come before the first box.
+        v.rect("nowhere", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Nowhere)
+        v.decorative()
         d.nodes(root, Ctx {}, mut v)
-        for k in root.kids { if k.kind.is_layer() { d.layer(k, mut v) } }
+        for k in root.kids { if k.kind.is_layer() { d.layer(a, k, mut v) } }
         d.over_all(root, mut v)
     }
     v.end(g)
 }
 
-fn Desk.layer(d: Desk, n: view.Node, mut v: ui.View<Msg>) {
+fn Desk.layer(d: Desk, a: app.shell.App, n: view.Node, mut v: ui.View<Msg>) {
     let s = d.flow.style(n)
     if n.has(view.ASIDE) {
         let g = v.open_stack_ix(n.id.to_u64(), ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) })
@@ -124,6 +130,8 @@ fn Desk.layer(d: Desk, n: view.Node, mut v: ui.View<Msg>) {
     let whole = s.w is .Fill && s.h is .Fill
     let veil = v.style(ui.Style { overlay: true, blocks_input: true, bg: if n.kind is .Menu | .Popover && d.w >= 720.0 || whole { .None } else { .Some(d.ink(.Scrim)) } })
     let g = v.open_stack_ix(n.id.to_u64(), ui.Box { w: .Fill, h: .Fill, style: veil })
+    // The veil keeps the keys of what lies below it from the focus, and the toolkit's own Tab stops at boxes without a name.
+    d.shortcuts(a, mut v)
     v.rect("outside", ui.Box { w: .Fill, h: .Fill })
     v.on_click(.Escape)
     v.decorative()
@@ -165,6 +173,7 @@ fn Desk.marks(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
     let c = up.into(n, s, r)
     if n.kind is .Article { c.near = d.near(n, up) }
     let at = ui.Rect.new(c.x, c.y, r.w, r.h)
+    if n.kind is .Art { return d.outline(n, s, at, mut v) }
     let was = d.enter(s)
     d.skin(n, s, at, c, mut v)
     d.inside(n, s, c, mut v)
@@ -174,7 +183,10 @@ fn Desk.marks(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
 fn Desk.inside(d: Desk, n: view.Node, s: kit.Style, c: Ctx, mut v: ui.View<Msg>) {
     if is_text(n, s) {
         let (l, t, _, _) = insets(n, s)
-        if d.flow.texts.get_view(n.id) is .Some(p) { d.words(p, c, c.x + l, c.y + t, n.kind is .Pre, mut v) }
+        if d.flow.texts.get_view(n.id) is .Some(p) {
+            d.paint_marks(n.id, p.stamp, c.x + l, c.y + t, mut v)
+            d.words(p, c, c.x + l, c.y + t, n.kind is .Pre, mut v)
+        }
         return
     }
     for k in n.kids {
@@ -233,6 +245,7 @@ fn Desk.words(d: Desk, p: Rich, c: Ctx, x: f32, y: f32, block: bool, mut v: ui.V
 
 /// Opens the boxes below `n`.
 fn Desk.nodes(d: Desk, n: view.Node, up: Ctx, mut v: ui.View<Msg>) {
+    if n.kind is .Art { return }
     let s = d.flow.style(n)
     let c = up.into(n, s, d.flow.at[n.id.to_u64()])
     if n.kind is .Article { c.near = d.near(n, up) }
@@ -286,7 +299,7 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
         if tag & T_EMOJI != 0 {
             let size = ui.Size { w: rw, h: rw }
             if p.picture(run) is .Some(href) {
-                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(id) { v.image("e", size, id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
+                if d.pictures.lookup(picture_key(href, rw, rw)) is .Some(x) { v.image("e", size, x.id) } else { v.rect("e", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rw } }) }
             } else {
                 match d.emoji.lookup(emoji_key(p.run(run), emoji_px(run))) ?? .None {
                     .Some(id) => v.image("e", size, id)
@@ -302,8 +315,9 @@ fn Desk.live(d: Desk, n: view.Node, p: Rich, c: Ctx, x: f32, y: f32, mut v: ui.V
                 v.end(g)
                 continue
             }
-            let over = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.14, ..d.ink(.AccentText) }), color: .Some(ui.Color.clear()), radius: 3.0, font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
+            let over = v.style(ui.Style { focus_for: d.ring(v.scope_id().child("b")), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color { a: 0.14, ..d.ink(.AccentText) }), color: .Some(ui.Color.clear()), radius: 3.0, font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
             v.button_box("b", l.name, .Fixed { pt: rw }, .Fixed { pt: rh }, over, if l.href.is_empty() { Msg.Press { id: l.id } } else if l.foreign { Msg.Follow { href: l.href.clone() } } else { Msg.Open { href: l.href.clone() } })
+            d.point(v.scope_id().child("b"), .Pointer, mut v)
             let id = l.id
             let resting = d.rest == id
             let walks = c.walks
@@ -358,6 +372,7 @@ fn Desk.box(d: Desk, n: view.Node, s: kit.Style, up: Ctx, mut v: ui.View<Msg>) {
     else if n.kind is .Field | .Area { d.text_field(n, s, c, r, mut v) }
     else if n.kind is .Feed { d.list(n, c, r, mut v) }
     else if n.kind is .Slider | .Grip { d.slider(n, s, c, r, mut v) }
+    else if n.kind is .Art { d.deco(n, s, r, mut v) }
     else if n.kind is .Cutter { d.cutter(n, s, c, r, mut v) }
     else if n.kind is .Progress { d.progress(n, s, r, mut v) }
     else if n.kind is .Canvas { d.board(n, s, c, r, mut v) }

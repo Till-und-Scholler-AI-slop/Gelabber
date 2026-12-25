@@ -40,7 +40,7 @@ test "MSG-068 a file whose content is not what it claims to be is refused" {
     provide { std.sys.MemFs } {
         std.sys.write_text("/8.part", "<html>")?
         assert alone(.Keep { part: "/8.part", path: "/8", claimed: "image/gif" }) == .Refused(.File(.NotWhatItSays))
-        assert alone(.Keep { part: "/none.part", path: "/none", claimed: "" }) == .Refused(.Broken)
+        assert alone(.Keep { part: "/none.part", path: "/none", claimed: "" }) == .Broke("no such file: /none.part")
         assert !std.sys.Fs.exists("/8")?
     }
 }

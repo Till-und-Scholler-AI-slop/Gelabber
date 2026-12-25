@@ -283,6 +283,25 @@ pub fn Sample.introduce(mut s: Sample) {
     s.fake.common.insert(s.mira, [s.till])
 }
 
+/// Everybody looks as they like. Mira's card has one of each kind; `double` and `shine` give it others.
+fn Sample.dress_up(mut s: Sample, double: bool, shine: bool) {
+    s.introduce()
+    let wears: [model.Wear; 5] = [
+        model.Wear { ring: .Glow, font: .Normal, ink: 3, accent: .Some(0x4C8F4F) }
+        model.Wear { ring: if double { .Glow } else { .Stars }, font: .Bold, ink: 5, accent: .Some(if double { 0xC9762B } else { 0x7E57C2 }) }
+        model.Wear { ring: .Rainbow, font: .Italic, ink: 2 }
+        model.Wear { ring: .Plain, font: .Light, accent: .Some(0xBF4F8F) }
+        model.Wear { ring: .Stars, ink: 8 }
+    ]
+    for i in 0..wears.len() {
+        let user = s.fake.people[i].user.id
+        let own = s.fake.cards.get_cloned(user) ?? model.Profile {}
+        let edge: model.Edge = if double { .Double } else if shine { .Line } else { .Gradient }
+        let effect: model.Effect = if double { .Stars } else if shine { .Shimmer } else { .Confetti }
+        s.fake.write_card(user, wears[i], if user == s.mira { model.Profile { tint: true, edge, effect, ..own } } else { own })
+    }
+}
+
 /// The client of Rafi with friends and conversations, opened at an address.
 fn friendly(path: str, width: i64) -> (Play, Sample) {
     let s = sample()

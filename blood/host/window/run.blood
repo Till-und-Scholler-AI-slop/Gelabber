@@ -73,7 +73,7 @@ pub fn Bells.new() -> Bells needs { host.net.Pipes } fails { std.os.Errno } {
 }
 
 /// Everything behind the window, until `hang_up`. Requests that are on their way then are waited for.
-pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard: std.sync.Channel<Heard>, loaded: str, bells: Bells) needs { host.call.Machine, std.tasks.Tasks } {
+pub fn network(at: host.net.Place, folder: str, orders: std.sync.Channel<host.net.Order>, line: std.sync.Channel<host.net.LineOrder>, news: std.sync.Channel<host.net.News>, call: std.sync.Channel<host.call.Order>, told: std.sync.Channel<host.call.News>, sound: std.sync.Channel<host.player.Order>, heard: std.sync.Channel<Heard>, loaded: str, bells: Bells) needs { host.call.Machine, media.host.Films, std.tasks.Tasks } {
     scope {
         let talk = fork { host.net.hold_line(at, line, bells.line, news, bells.news) }
         let voice = fork { host.call.hold(at, folder, call, told, host.call.Bells { orders: bells.call, news: bells.news, main: bells.main, sound: bells.sound }) }
@@ -109,12 +109,20 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     let handle = r.window_handle(ui.app.MAIN)
     if handle != 0 && !c.shown {
         c.shown = true
+        c.out = !a.hidden
         let info = r.window(ui.app.MAIN) ?? ui.WindowInfo { w: c.desk.w, h: c.desk.h }
         tell(mut r, mut c, .Sized { w: info.w, h: info.h })
         host.system.Outside.attach(handle)
-        if c.kept.place is .Some(p) && host.system.is_reachable(p, host.system.Outside.screens()) { host.system.Outside.move_to(p) }
+        put_back(c)
     }
+    // The bell ends the wait below as soon as everything is drawn.
+    if handle != 0 && c.desk.seeks() { bells.news.ring() }
     let hidden = a.hidden
+    if hidden && c.out {
+        settle(mut c)
+        c.out = false
+    }
+    let moves = c.desk.tick((r.now_ns() / 1_000_000).to_i64())
     let open = provide { host.desk.TextHost.Live(handle) } {
         r.next(mut c,
             { c, mut sh =>
@@ -123,7 +131,8 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
                 sh.on_change { info => .Sized { w: info.w, h: info.h } }
                 sh.fd(bells.news.hears, .Bell)
                 for l in c.alarms { sh.at(l.tag, l.at.to_u64() * 1_000_000, .Timer { tag: l.tag.clone() }) }
-                // `Desk` moves nothing by itself, so a frame is only due when something came in.
+                // Beside an effect on a card nothing moves by itself, so a frame is only due when something came in.
+                if moves { sh.frame() }
             },
             { _w, c, mut v => c.desk.draw(c.app, mut v) },
             { mut c, move m, mut cmds =>
@@ -178,6 +187,11 @@ pub fn turn(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut
     if a.raise && handle != 0 {
         a.raise = false
         host.system.Outside.raise()
+        // The desktop gives a window that comes out of the tray a new place.
+        if !c.out {
+            c.out = true
+            put_back(c)
+        }
     }
     let asked = std.mem.replace(mut c.orders, [])
     if a.desk.log_verbose { for o in asked { System.log(ordered(o)) } }
@@ -218,8 +232,12 @@ pub fn tell(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mov
     }
 }
 
+fn put_back(c: Client) needs { host.system.Outside } { if c.kept.place is .Some(p) && host.system.is_reachable(p, host.system.Outside.screens()) { host.system.Outside.move_to(p) } }
+
 /// Keeps where the window stands. Nobody tells when it was moved, so this is asked when it closes or leaves.
+/// In the tray it stands nowhere.
 pub fn settle(mut c: Client) needs { host.system.Outside, System } {
+    if !c.out { return }
     let p = host.system.Outside.place()
     if p is .None || p == c.kept.place { return }
     c.kept.place = p
@@ -236,11 +254,9 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
         match move t {
             .Keep => keep = true
             .Copy { text } => c.app.input(now_ms(), .Copied { ok: System.copy(text) })
+            .Clip { text } => if !System.copy(text) { c.app.input(now_ms(), .Copied { ok: false }) }
             .Paste { id } => if System.paste() is .Some(text) { tell(mut r, mut c, .Edit { id, op: .Type { text } }) }
-            .Browse { href } => if may_browse(href) && !System.browse(href) {
-                let _ = System.copy(href)
-                c.app.input(now_ms(), .Desk(.NotOpened { href: move href }))
-            }
+            .Browse { href } => if may_browse(href) && !System.browse(href) { unopened(mut c, mut a, href) }
             .Drop { path } => System.drop(path)
             .Order(o) => a.order(mut c, move o, now_ms())
             .Notice { banner, face } => host.system.Outside.show(banner, face)
@@ -255,7 +271,8 @@ fn serve(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, mut a:
                 if c.token.is_empty() { System.forget_files() }
                 keep = true
             }
-            .Show { path } => if !System.show(path) { save(mut c, mut a, path) }
+            .Show { path } => if !System.show(path) { unopened(mut c, mut a, path) }
+            .Unopened { path } => unopened(mut c, mut a, path)
             .Save { path } => save(mut c, mut a, path)
             .Put { path, to } => tell_put(mut c, System.put_at(path, to))
             .Attach { id, paths } => attach(mut r, mut c, id, paths)
@@ -277,6 +294,14 @@ fn attach(mut r: ui.app.Runner<ui.app.Main, host.desk.Msg>, mut c: Client, id: u
     if files.is_empty() { return }
     let m = c.picked(id, files)
     tell(mut r, mut c, move m)
+}
+
+/// A web address goes to the clipboard. A loaded file can still be saved. Nobody asked for more with a folder.
+fn unopened(mut c: Client, mut a: Around, path: str) needs { System, host.system.Outside, std.sys.Clock } {
+    if may_browse(path) {
+        let _ = System.copy(path)
+        c.app.input(now_ms(), .Desk(.NotOpened { href: path.clone() }))
+    } else if path.starts_with(c.loaded) { save(mut c, mut a, path) }
 }
 
 fn save(mut c: Client, mut a: Around, path: str) needs { System, host.system.Outside, std.sys.Clock } {

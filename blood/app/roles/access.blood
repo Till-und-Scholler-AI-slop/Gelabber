@@ -76,7 +76,7 @@ pub fn draw_access(s: State, c: app.base.Core, id: model.Id<model.Room>, mut b: 
         for i in 0..std.num.min(seen.len(), NAMES) {
             let name = c.person(seen[i])
             b.enter(view.Node { kind: .Row, look: "access-name", key: view.mix(seen[i].n.to_u64(), 1) | 1 })
-            kit.avatar(mut b, name, seen[i].n, 24)
+            kit.face(mut b, c.face(seen[i], 24))
             b.words(.Para, "roles-name", name)
             b.leave()
         }

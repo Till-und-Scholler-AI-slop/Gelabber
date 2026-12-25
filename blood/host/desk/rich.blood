@@ -3,7 +3,7 @@
 namespace host.desk
 
 /// What a node hands down to its text.
-@derive(Copy, Eq, Hash, Show)
+@derive(Copy, Eq, Show)
 pub struct Env {
     text: kit.Type = .Body
     /// The size of what people wrote, in thousandths, and that of the text here.
@@ -23,6 +23,16 @@ pub struct Env {
     tint: Option<u32> = .None
     /// The size of everything below the lens of a canvas, in permille.
     zoom: i32 = 1000
+}
+
+/// A number for everything here. A derived `Hash` gives strong text in `.Text` that of plain text in `.Muted`, see docs/upstream.md.
+fn Env.stamp(e: Env) -> u64 {
+    let flags: u64 = 0
+    for on in [e.strong, e.center, e.line, e.cut, e.apart, e.tint.is_some()] { flags = flags * 2 + (if on { 1 } else { 0 }) }
+    let (size, line, weight) = e.text.font()
+    let h = view.mix(size.to_u64() * 1_000_000 + line.to_u64() * 1000 + weight.to_u64(), flags)
+    for part in [kit.place(e.ink), kit.place(e.over), (e.tint ?? 0).to_u64(), e.read.to_u64(), e.grown.to_u64(), e.zoom.to_u64()] { h = view.mix(h, part) }
+    h
 }
 
 /// Size and height of a line, and the weight: under the lens, and as large as the person reads.
@@ -83,7 +93,7 @@ pub struct Rich {
 }
 
 @derive(Copy)
-struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, under: bool = false, tag: u32 = 0 }
+struct Mark { bold: bool = false, italic: bool = false, strike: bool = false, under: bool = false, tag: u32 = 0, weight: u16 = 0 }
 
 fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
     let (size, line, weight) = e.font()
@@ -95,7 +105,7 @@ fn Env.style(e: Env, m: Mark) -> ui.tokens.TextStyle {
         line_height: ui.tokens.Pt64 { raw: ui.engine.units(line) }
         letter_spacing: ui.tokens.Pt64 { raw: if e.text is .Caps { ui.engine.units(size * 0.06) } else { 0 } }
         font: if code { .Mono } else { .Ui }
-        weight: if m.bold || e.strong { std.num.max(weight, 600) } else { weight }
+        weight: if m.weight > 0 { m.weight } else if m.bold || e.strong { std.num.max(weight, 600) } else { weight }
         align: if e.center { .Center } else { .Start }
         wrap: if e.line || e.cut { .NoWrap } else { .Words }
         overflow: if e.cut { .EllipsisEnd } else { .Clip }
@@ -193,7 +203,7 @@ fn Mark.looking(m: Mark, n: view.Node, looks: Map<str, kit.Style>) -> Mark {
     let tag = m.tag
     if !(s.ink is .None) { tag = tag & ~(0xff << INK) | ink_tag(s.ink) }
     if s.bg is .TintAccent { tag |= T_MENTION } else if !(s.bg is .None) { tag |= T_FILL }
-    Mark { bold: m.bold || s.strong, tag, ..m }
+    Mark { bold: m.bold || s.strong, italic: m.italic || s.lean, weight: if s.weight > 0 { s.weight } else { m.weight }, tag, ..m }
 }
 
 /// Takes a control up. Returns the tag of its text: a control inside another one takes over.

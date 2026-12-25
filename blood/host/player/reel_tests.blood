@@ -1,0 +1,114 @@
+namespace host.player
+
+fn roll(mut p: Player, mut now: i64, ms: i64, mut said: Vec<app.base.PlayTold>, mut shown: Vec<u32>, mut out: Vec<f32>) needs { Machine, media.host.World } {
+    for _ in 0..ms / 10 {
+        p.tick(now)
+        for t in p.told() {
+            if t is .Player(x) { said.push(x.clone()) }
+            if t is .Picture { frame, .. } {
+                shown.push(media.host.World.frame_step(frame))
+                media.host.Devices.frame_drop(frame)
+            }
+        }
+        if p.reels.len() > 0 && p.reels[0].out is .Some(id) { for x in media.host.World.heard(id) { out.push(x) } }
+        media.host.World.pass_blocks(1)
+        now += 10
+    }
+}
+
+fn film(at_ms: i64, rate: u32 = 100) -> Order { .Filmed { path: "a", file: "/a.mp4", at_ms, speaker: "", rate, volume: 100 } }
+
+fn place(said: Vec<app.base.PlayTold>) -> i64 {
+    let last: i64 = -1
+    for t in said { if t is .At { ms, .. } { last = ms } }
+    last
+}
+
+test "a film shows its pictures with its sound, stands still, jumps, and closes everything at its end" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        let now: i64 = 0
+        let (said, shown, out): (Vec<app.base.PlayTold>, Vec<u32>, Vec<f32>) = ([], [], [])
+        media.host.World.film("/a.mp4", media.host.Reel { ms: 3000, fps: 25 })
+        p.take(film(0), now)
+        roll(mut p, mut now, 1000, mut said, mut shown, mut out)
+        // One second of a film with 25 pictures a second, in their order, and the loudspeaker lags a little.
+        assert shown[0] == 1 && shown.len() >= 20 && shown.len() <= 26
+        for i in 1..shown.len() { assert shown[i] == shown[i - 1] + 1 }
+        let pitch = crossings(out)
+        assert pitch >= 420 && pitch <= 445
+        assert place(said) >= 600 && place(said) <= 1000
+        p.take(.Player(.Pause), now)
+        roll(mut p, mut now, 20, mut said, mut shown, mut out)
+        let still = shown.len()
+        roll(mut p, mut now, 300, mut said, mut shown, mut out)
+        assert shown.len() == still
+        // A jump while it stands shows the picture of that place, and nothing plays.
+        p.take(.Player(.Go { at_ms: 2000 }), now)
+        roll(mut p, mut now, 300, mut said, mut shown, mut out)
+        assert shown.len() == still + 1 && shown[still] == 51
+        p.take(film(2000), now)
+        said.clear()
+        roll(mut p, mut now, 1500, mut said, mut shown, mut out)
+        assert shown.contains(75) && said.any { t => t is .Ended { .. } }
+        assert !p.busy()
+        p.close()
+        assert media.host.World.left_open() == 0
+    }
+}
+
+test "a film plays faster at the same pitch, and its volume changes while it runs" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        let now: i64 = 0
+        let (said, shown, out): (Vec<app.base.PlayTold>, Vec<u32>, Vec<f32>) = ([], [], [])
+        media.host.World.film("/a.mp4", media.host.Reel { ms: 20_000, fps: 25 })
+        p.take(film(0, 200), now)
+        roll(mut p, mut now, 2000, mut said, mut shown, mut out)
+        assert place(said) >= 3200 && place(said) <= 4000
+        let pitch = crossings(out)
+        assert pitch >= 840 && pitch <= 900
+        p.take(.Player(.Rate { percent: 50 }), now)
+        let from = p.reels[0].place_us(now)
+        out.clear()
+        roll(mut p, mut now, 1000, mut said, mut shown, mut out)
+        let gone = p.reels[0].place_us(now) - from
+        assert gone >= 400_000 && gone <= 510_000
+        pitch = crossings(out)
+        assert pitch >= 415 && pitch <= 450
+        p.take(.Player(.Volume { percent: 0 }), now)
+        roll(mut p, mut now, 300, mut said, mut shown, mut out)
+        out.clear()
+        roll(mut p, mut now, 300, mut said, mut shown, mut out)
+        assert out.all { x => x == 0.0 }
+        p.close()
+        assert media.host.World.left_open() == 0
+    }
+}
+
+test "a film without sound runs by the clock, a file with only sound plays, and what the system cannot read is said" {
+    provide { media.host.Fake, opus.Native } {
+        let p = Player.new()
+        let now: i64 = 0
+        let (said, shown, out): (Vec<app.base.PlayTold>, Vec<u32>, Vec<f32>) = ([], [], [])
+        media.host.World.film("/a.mp4", media.host.Reel { ms: 1000, heard: false, fps: 10 })
+        p.take(film(0), now)
+        roll(mut p, mut now, 1200, mut said, mut shown, mut out)
+        assert shown.slice(0, 10) == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        assert out.is_empty() && said.any { t => t is .Ended { .. } }
+        media.host.World.film("/b.mp3", media.host.Reel { ms: 1000 })
+        said.clear()
+        shown.clear()
+        p.take(.Filmed { path: "b", file: "/b.mp3", at_ms: 500, speaker: "", rate: 100, volume: 100 }, now)
+        roll(mut p, mut now, 900, mut said, mut shown, mut out)
+        assert shown.is_empty() && said.any { t => t is .Ended { path } && path == "b" }
+        let pitch = crossings(out)
+        assert pitch >= 205 && pitch <= 230
+        said.clear()
+        p.take(.Filmed { path: "c", file: "/c.avi", at_ms: 0, speaker: "", rate: 100, volume: 100 }, now)
+        roll(mut p, mut now, 100, mut said, mut shown, mut out)
+        assert said == [app.base.PlayTold.Failed { path: "c" }]
+        p.close()
+        assert media.host.World.left_open() == 0
+    }
+}

@@ -57,6 +57,9 @@ pub enum Kind {
     Cutter
     /// A page of another site that is shown in its place. Only a browser has it.
     Frame
+    /// A drawing over the node around it that takes no room and hears nothing: a ring, a border, confetti. Its look says
+    /// which (`kit.Art`), `w` how thick its line is, and `More.Tint` its colours: `fill` and `to` are two of them, not a ground.
+    Art
 }
 
 /// Whether the node stands over the rest.
@@ -74,6 +77,7 @@ pub fn Kind.code(k: Kind) -> u8 {
         .Canvas => 50, .Ink => 51, .Plane => 52
         .Cutter => 53
         .Frame => 54
+        .Art => 55
     }
 }
 
@@ -98,7 +102,7 @@ pub enum Event {
     Twice
     /// The button is held down, and let go. For keys that only work while pressed.
     Hold, Free
-    /// While a field offers suggestions: the arrow keys (`-1`, `1`), and Enter or Tab.
+    /// While a field offers suggestions: the arrow keys (`-1`, `1`), and Enter or Tab. Without `Walk` only Enter.
     Walk, Take
     /// A plain key on a row that has the focus, such as `e` or `Delete`.
     Key

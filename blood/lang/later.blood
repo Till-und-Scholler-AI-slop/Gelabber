@@ -65,6 +65,7 @@ pub const NO_VOTES: lang.Text = lang.Text { de: "Noch keine Stimmen", en: "No vo
 pub const ENDED: lang.Text = lang.Text { de: "Beendet", en: "Ended" }
 pub const ENDS_NOW: lang.Text = lang.Text { de: "Endet gleich", en: "Ends in a moment" }
 pub const WON: lang.Text = lang.Text { de: "Gewonnen", en: "Winner" }
+pub const TIED: lang.Text = lang.Text { de: "Unentschieden", en: "Tie" }
 pub const END_POLL: lang.Text = lang.Text { de: "Umfrage beenden", en: "End poll" }
 pub const END_TITLE: lang.Text = lang.Text { de: "Umfrage beenden?", en: "End poll?" }
 pub const END_TEXT: lang.Text = lang.Text { de: "Danach kann niemand mehr abstimmen.", en: "Nobody can vote after that." }

@@ -37,7 +37,7 @@ pub fn fetch(at: Place, orders: std.sync.Channel<Order>, news: std.sync.Channel<
                     let typed = try request(at, .Post, path, token).with_bytes_body(std.bytes.of_str(text)).with_header("Content-Type", "text/plain; charset=utf-8")
                     ask(if move typed is .Ok(good) { move good } else { request(at, .Post, path, token) }, move tag)
                 }
-                .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder), goal }
+                .Download { href, token, folder, goal } => .Downloaded { path: download(at, href, token, folder), goal, href: move href }
                 .Probe { address } => {
                     let found = probe(address)
                     .Probed { address: move address, found: move found }
@@ -67,12 +67,17 @@ pub fn get(at: Place, path: str, most: u64) -> Option<Vec<u8>> needs { Reach } {
 }
 
 fn request(at: Place, method: http.Method, path: str, token: str) -> http.ClientRequest {
-    let r = http.ClientRequest.new(method, "${at.address()}$path")
+    let plain = http.ClientRequest.new(method, "${at.address()}$path")
+    let named = try plain.with_header("User-Agent", agent(std.os.target()))
+    let r = if move named is .Ok(good) { move good } else { http.ClientRequest.new(method, "${at.address()}$path") }
     if token.is_empty() { return r }
     // A cookie from our own store, so it always fits into a header.
     let signed = try r.with_header("Cookie", "sid=$token")
     if move signed is .Ok(good) { move good } else { request(at, method, path, "") }
 }
+
+/// What the server shows in the list of devices, see `model.Account.Device.kind`.
+fn agent(of: std.os.Os) -> str { "Gelabber-Desktop/${model.RELEASE} (${match of { .MacOs => "macos", .Windows => "windows", _ => "linux" }})" }
 
 const PATIENCE: http.ClientTimeout = http.ClientTimeout { connect_ms: 10_000, headers_ms: 600_000, total_ms: 600_000, idle_ms: 60_000 }
 
@@ -138,6 +143,15 @@ fn file_name(line: str) -> str {
     let name = ""
     if (try line.find(mark)) is .Ok(i) { std.enc.push_percent_decode_lossy(mut name, line[i + mark.len()..]) }
     host.system.safe_name(name)
+}
+
+test "ACC-068 the server reads from every request which program and system it is" {
+    for x in [(std.os.Os.Linux, model.System.Linux), (.Windows, .Windows), (.MacOs, .MacOs)] {
+        let (program, system, version) = model.Account.Device.kind(agent(x.0))
+        assert program is .Desktop && system == x.1 && model.RELEASE.starts_with(version) && !version.is_empty()
+    }
+    let r = request(Place { host: "chat.example.org", port: 443, secure: true }, .Get, "/api/me", "abc")
+    assert r.headers.get("User-Agent") == .Some(agent(std.os.target()))
 }
 
 test "a download cannot leave its folder or hide" {

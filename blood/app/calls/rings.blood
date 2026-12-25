@@ -107,7 +107,7 @@ pub fn draw_rings(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         let (title, text) = ring_words(c, x.ring)
         b.enter(view.Node { kind: .Section, look: "ring-card", key: view.mix(x.ring.room.n.to_u64(), 0x72696e67) | 1, label: title.clone() })
         b.el(.Row, "ring-who") { mut b =>
-            kit.face(mut b, kit.Face { name: c.person_in(room.server, x.ring.by), id: x.ring.by.n, size: 40, picture: c.picture_of(x.ring.by), on: .Raised })
+            kit.face(mut b, kit.Face { name: c.person_in(room.server, x.ring.by), on: .Raised, ..c.face(x.ring.by, 40) })
             b.el(.Col, "ring-words") { mut b =>
                 b.words(.Para, "ring-title", title)
                 if !text.is_empty() { b.words(.Para, "ring-place", text) }
@@ -128,7 +128,7 @@ fn callees(c: app.base.Core, room: model.Id<model.Room>, mut b: view.Build<Msg>)
     for x in c.calls.calling[i].people {
         let name = c.person(x.user)
         b.enter(view.Node { kind: .Item, look: "callee", key: view.mix(x.user.n.to_u64(), 3) | 1 })
-        kit.face(mut b, kit.Face { name: name.clone(), id: x.user.n, size: 24, picture: c.picture(x.user) })
+        kit.face(mut b, c.face(x.user, 24))
         b.words(.Status, "callee-words", "$name: ${c.t(match x.now { .Rings => lang.calls.RINGS, .Silent => lang.calls.NO_ANSWER, .Declined => lang.calls.DECLINED, .TooSoon => lang.calls.TOO_SOON })}")
         b.leave()
     }

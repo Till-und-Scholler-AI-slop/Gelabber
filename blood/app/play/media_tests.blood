@@ -58,7 +58,7 @@ test "MSG-079 sound files play in the message, one at a time, on the loudspeaker
 
 test "MSG-077 MSG-078 a film plays in the message at a speed that holds for all, and is a file where it does not play" {
     let film = model.File { id: model.Id<model.File> { n: 71 }, name: "see.mp4", mime: "video/mp4", size: 9000, width: 1920, height: 1080 }
-    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [film.clone()], [], "")
+    let p = shown_in(app.base.Begin { browser: true, ..begin_wide() }, [film], [], "")
     assert p.app.screen.root.at(p.app.screen.root.find(.Video, "see.mp4")) is .Some(n) && n.kind is .Video && n.w <= 420 && n.h <= 240 && n.more == [view.More.Film { rate: 100 }]
     p.press("Geschwindigkeit 1-fach")
     for r in ["0,5-fach", "0,75-fach", "1,25-fach", "1,5-fach", "2-fach"] { assert p.has(r) }
@@ -67,8 +67,6 @@ test "MSG-077 MSG-078 a film plays in the message at a speed that holds for all,
     assert p.app.s.core.kept("film-rate") == .Some("150")
     p.tell(.Player { told: .Failed { path: "/api/files/71" } })
     assert p.has("see.mp4, 9,0 KB")
-    // Our own window has no player for films and offers the file at once.
-    assert with_files([film.clone()], [], "").has("see.mp4, 9,0 KB")
 }
 
 test "MSG-086 the recorder shows how loud it is and how long" {
@@ -176,4 +174,57 @@ test "in a call nobody records a voice message, and a call that begins ends the 
     p.tell(.Recorder { told: .Done { file: picked_voice(), ms: 2_000 } })
     // It waits for the person.
     assert p.says("Aufnahme beendet") && p.has("Senden")
+}
+
+fn see() -> model.File { model.File { id: model.Id<model.File> { n: 71 }, name: "see.mp4", mime: "video/mp4", size: 9000, width: 1920, height: 1080 } }
+
+test "MSG-077 our own window plays a film in the message, with its place, its volume and its speed" {
+    let p = with_files([see()], [], "")
+    assert p.app.screen.root.count(.Stream) == 0
+    p.press("Abspielen: see.mp4")
+    assert plays(p) == [app.base.PlayOrder.Film { path: "/api/files/71", at_ms: 0, speaker: "", rate: 100, volume: 100 }]
+    assert p.says("Wird geladen") && p.app.screen.root.count(.Stream) == 1
+    p.tell(.Player { told: .At { path: "/api/files/71", ms: 7_400, of_ms: 65_000 } })
+    assert p.says("0:07 / 1:05") && !p.says("Wird geladen")
+    p.at(p.control("Stelle: see.mp4"), .Input, "30")
+    p.at(p.control("Lautstärke"), .Input, "40")
+    p.press("Ton ausschalten")
+    p.press("Ton einschalten")
+    p.press("Geschwindigkeit 1-fach")
+    p.press("1,5-fach")
+    assert plays(p).slice(1, 6) == [app.base.PlayOrder.Go { at_ms: 30_000 }, .Volume { percent: 40 }, .Volume { percent: 0 }, .Volume { percent: 40 }, .Rate { percent: 150 }]
+    p.press("Pausieren: see.mp4")
+    p.press("Abspielen: see.mp4")
+    // The next film is as loud and as fast.
+    assert plays(p)[7] == app.base.PlayOrder.Film { path: "/api/files/71", at_ms: 30_000, speaker: "", rate: 150, volume: 40 }
+}
+
+test "MSG-077 MSG-079 what cannot be played is said under the file, and a file that did not come can be tried again" {
+    let p = with_files([see(), song(72)], [], "")
+    p.press("Abspielen: lied72.mp3")
+    // The system reads MP3; what Gelabber records is for our own decoder.
+    assert plays(p)[0] is .Film { rate, volume, .. } && rate == 100 && volume == 100
+    p.tell(.Player { told: .Lost { path: "/api/files/72" } })
+    assert p.says("Die Datei wurde nicht heruntergeladen") && p.has("Abspielen: lied72.mp3")
+    p.press("Abspielen: see.mp4")
+    p.tell(.Player { told: .Failed { path: "/api/files/71" } })
+    assert p.has("see.mp4, 9,0 KB") && p.says("Dieses Format lässt sich hier nicht abspielen. Herunterladen geht.")
+    assert !p.has("Abspielen: see.mp4")
+}
+
+test "MSG-077 a film of our own window fills the screen, and gives it back at Escape, by the button and when the system wants it" {
+    let p = with_files([see()], [], "")
+    p.press("Abspielen: see.mp4")
+    p.press("Vollbild: see.mp4")
+    assert p.fake.done.any { x => x is .Whole { on: true } }
+    // It shows in one place at a time.
+    assert p.app.screen.root.count(.Stream) == 1
+    p.press("Vollbild beenden")
+    assert p.fake.done.any { x => x is .Whole { on: false } } && !p.has("Vollbild beenden")
+    p.press("Vollbild: see.mp4")
+    p.app.input(NOW, .Whole { on: false })
+    assert !p.has("Vollbild beenden") && p.has("Pausieren: see.mp4")
+    p.press("Vollbild: see.mp4")
+    p.press("allgemein")
+    assert !p.has("Vollbild beenden")
 }
