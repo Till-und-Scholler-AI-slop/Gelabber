@@ -28,7 +28,7 @@ pub const LIVE_MENU: lang.Text = lang.Text { de: "Dein Live", en: "Your Live" }
 pub const NO_LIVE_RIGHT: lang.Text = lang.Text { de: "In diesem Server darfst du nicht live gehen.", en: "You may not go live on this server." }
 pub const NO_LIVE_HERE: lang.Text = lang.Text { de: "Live gehen geht nur am Computer. Zuschauen kannst du auch hier.", en: "Going live works only on a computer. You can still watch here." }
 pub const ECHOES: lang.Text = lang.Text { de: "Andere hören ihre Stimmen in deinem Live.", en: "Others hear their own voices in your Live." }
-pub const SOUND_OFF: lang.Text = lang.Text { de: "Ton ausschalten", en: "Turn the sound off" }
+pub const SOUND_OFF: lang.Text = lang.Text { de: "Ohne Ton senden", en: "Send without sound" }
 pub const WITH_SOUND: lang.Text = lang.Text { de: "Mit Ton", en: "With sound" }
 pub fn silent(l: model.Language, program: str) -> str { if l is .German { "Kein Ton von „$program“" } else { "No sound from “$program”" } }
 pub const STANDING: lang.Text = lang.Text { de: "Die Videowiedergabe ist blockiert.", en: "Video playback is blocked." }

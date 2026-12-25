@@ -101,7 +101,10 @@ fn device(c: app.base.Core, kind: app.base.CallKind, short: bool, mut b: view.Bu
     let at: Option<u64> = .None
     for i in 0..all.len() { if all[i].0 == chosen { at = .Some(i) } }
     if short { kit.radios(mut b, kit.Radios { label, of: move of, at }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } } else { kit.select(mut b, kit.Select { label, of: move of, at, key: if speaker { 0xca11_0211 } else { 0xca11_0210 } }) { i => Msg.Set(.Device { kind, key: all[i].0.clone() }) } }
-    if !speaker && !c.calls.devices.named { kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+    if !speaker && !c.calls.devices.named {
+        b.el(.Row, "sound-acts") { mut b => kit.button(mut b, kit.Button { label: c.t(lang.sound.SHOW_NAMES), small: true }, .Set(.Names)) }
+        if c.calls.devices.denied { b.words(.Alert, "field-error", c.t(lang.calls.MIC_DENIED)) }
+    }
 }
 
 fn gain(c: app.base.Core, mut b: view.Build<Msg>) {

@@ -206,13 +206,16 @@ test "VOX-026 a microphone that is pulled out gives way to the default one, and 
     assert p.says("Mikrofon getrennt. Du hörst weiter zu.") && p.app.s.core.calls.here.is_some()
 }
 
-test "VOX-070 a browser without device names offers to ask for them" {
+test "VOX-070 a browser without device names offers to ask for them, and says so when it may not" {
     let (p, s) = with_mira(begin_wide())
     p.fake.plugged = app.base.CallDevices { list: [app.base.CallDevice { kind: .Microphone, key: "x", name: "" }], named: false }
     audio(mut p)
     p.wait(3_000)
+    let no = "Gelabber darf dein Mikrofon nicht benutzen. Erlaube es im Browser oder in den Systemeinstellungen."
+    assert !p.says(no)
+    p.fake.plugged.denied = true
     p.press("Gerätenamen anzeigen")
-    assert p.fake.done.any { x => x is .Call(.Devices { ask: true }) }
+    assert p.fake.done.any { x => x is .Call(.Devices { ask: true }) } && p.says(no) && p.has("Gerätenamen anzeigen")
 }
 
 test "VOX-071 where the phone decides the speaker, the settings say so and offer none" {

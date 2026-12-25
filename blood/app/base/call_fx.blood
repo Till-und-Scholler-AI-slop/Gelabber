@@ -237,6 +237,8 @@ pub struct CallDevices {
     list: Vec<CallDevice> = []
     /// The browser tells no names before it was allowed the microphone.
     named: bool = true
+    /// It was asked, and it or the person said no.
+    denied: bool = false
     /// Somebody else, the browser or the phone, decides where the sound comes out.
     speakers: bool = true
     can: CallCan = CallCan {}

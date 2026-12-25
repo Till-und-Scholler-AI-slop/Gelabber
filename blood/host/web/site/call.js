@@ -22,14 +22,15 @@ async function plugged(ask) {
   if (synthetic) return { list: [{ kind: 'Microphone', key: 'synthetic', name: 'Synthetic', preferred: true }], named: true, speakers: false }
   const media = navigator.mediaDevices
   if (!media) return { list: [], named: true, speakers: false }
-  if (ask) await media.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop())).catch(() => {})
+  let denied = false
+  if (ask) await media.getUserMedia({ audio: true }).then((s) => s.getTracks().forEach((t) => t.stop())).catch(e => { denied = e.name === 'NotAllowedError' || e.name === 'SecurityError' })
   const all = await media.enumerateDevices()
   // "Default - Headset": the browser says behind the dash which one the system prefers.
   const favourites = all.filter((d) => d.deviceId === 'default').map((d) => ({ kind: d.kind, group: d.groupId }))
   const list = all.filter((d) => KINDS[d.kind] && !PREFERRED.has(d.deviceId)).map((d) => ({
     kind: KINDS[d.kind], key: d.deviceId, name: d.label, preferred: favourites.some((f) => f.kind === d.kind && f.group === d.groupId),
   }))
-  return { list, named: list.every((d) => d.name), speakers: 'setSinkId' in AudioContext.prototype }
+  return { list, named: list.every((d) => d.name), denied, speakers: 'setSinkId' in AudioContext.prototype }
 }
 
 /** What holds until the engine says something else. A client that takes the call over hears it again. */

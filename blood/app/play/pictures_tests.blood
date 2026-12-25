@@ -151,7 +151,7 @@ test "VOX-098 a Live that sends the others their own voices warns and offers to 
     p.press("Dein Live")
     p.press("Ton mitsenden")
     assert p.says("Andere hören ihre Stimmen in deinem Live.")
-    p.press("Ton ausschalten")
+    p.press("Ohne Ton senden")
     assert !p.says("Andere hören ihre Stimmen in deinem Live.")
 }
 
