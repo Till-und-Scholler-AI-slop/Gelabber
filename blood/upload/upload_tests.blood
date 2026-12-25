@@ -344,3 +344,24 @@ test "tape: no upload upsets the readers of pictures and films" (_seed: u64, mut
     let _ = try cut(b, .Face, .None)
     for reads in [(try heif_size(b)).is_ok(), (try clean_heif(b)).is_ok(), (try clean_film(b)).is_ok(), (try film_size(b)).is_ok(), (try webm_size(b)).is_ok(), (try clean_jpeg(b)).is_ok(), (try clean_png(b)).is_ok(), (try clean_webp(b)).is_ok(), (try walk_gif(b)).is_ok()] { assert reads || !reads }
 }
+
+test "the memory for a picture is counted by its points, and a plain JPEG takes the least" {
+    let p = halves(400, 300)
+    let png = image.png_encode(p)?
+    let jpeg = image.jpeg_encode(p, 80)?
+    assert need_to_open(png) == 1_200_000 && need_to_take(png) == 1_200_000
+    assert need_to_open(jpeg) == 1_200_000 && need_to_take(jpeg) == 120_000
+    // The mark of a progressive one in the place of the plain one.
+    let progressive = jpeg.clone()
+    for i in 0..progressive.len() - 1 { if progressive[i] == 0xFF && progressive[i + 1] == 0xC0 { progressive[i + 1] = 0xC2 } }
+    assert need_to_take(progressive) == 1_200_000
+    assert need_to_take("hello") == 0 && need_to_open([]) == 0
+}
+
+test "a picture taken in without opening it is cleaned and refused by the same rules, and has no smaller versions" {
+    let b = image.png_encode(halves(2000, 100))?
+    let (open, shut) = (take(b, "image/png")?, take_shut(b, "image/png")?)
+    assert open.small.len() > 0 && shut.small.is_empty()
+    assert shut.bytes == open.bytes && shut.look == Look { colour: .None, ..open.look }
+    assert (try take_shut("hello", "image/png")) is .Err(e) && e == .File(.NotWhatItSays)
+}

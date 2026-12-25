@@ -12,8 +12,9 @@ What protects a Gelabber server, what it depends on, and how it was checked. To 
   reachable only from Caddy's network.
 - **The first registration with an operator's address becomes operator** when no mail is set up, because nobody can
   confirm the address then. Register your own account before you tell others the address, or set up mail first.
-- **Set a limit for memory** if other things run on the machine. The Compose file sets none. Two large pictures at a
-  time can be open as a whole, each up to 67 million pixels.
+- **Set a limit for memory** (`GELABBER_MEMORY`) if other things run on the machine. A picture of 23 KB can take 530 MB while it
+  is open, and ten threads open pictures, also those that other websites send for link previews. `jobs/memory.blood` counts
+  what they take together: the limit without 224 MB for the rest of the server, or half of the machine's memory.
 - **Keep the file `secret` of the data folder apart from the backups.** It opens the second factors that are in the
   database, so no backup holds it. [HOSTING.md](HOSTING.md#backups) says how to copy it.
 

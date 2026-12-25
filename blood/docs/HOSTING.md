@@ -12,7 +12,12 @@ cd Gelabber/blood/deploy && cp env.example .env
 docker compose up -d
 ```
 
-The first start builds the server from the source, which takes some minutes. Without changes to `.env`, Gelabber then
+`docker buildx version` has to answer: without that plugin the build stops with "COPY failed". Docker's own packages bring it,
+Debian's need `apt install docker-buildx`. Where there is none, run `../tools/image.sh` before the last line.
+
+The first start builds the server from the source. That takes 5 minutes on 12 processors and up to 4.7 GB of memory, more than
+running it: for a smaller machine build on another one, and bring the image over with `docker save gelabber | ssh SERVER docker
+load`. Without changes to `.env`, Gelabber then
 answers at <http://localhost>, and only on this machine.
 
 For a server that others reach:
@@ -25,6 +30,11 @@ For a server that others reach:
 
 Set up mail (`GELABBER_MAIL`) before you invite people. Without it nobody can get back into an account whose password
 is lost, and nobody gets the mail that confirms an address. With mail on, an operator's address has to be confirmed too.
+
+The server itself runs with 512 MB of memory and one processor. When other things run on the machine, set `GELABBER_MEMORY=512m`
+in `.env`, so that it can never take more. A picture that needs more memory than there is, from about 29 million points with that
+limit, is still taken in: it only gets no smaller versions, so everybody loads it whole. It cannot become a profile picture or be
+cut, and the app says so. Photos of cameras are JPEG files that need a tenth of it, and stay below that.
 
 ## Settings
 

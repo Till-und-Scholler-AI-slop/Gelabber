@@ -59,13 +59,13 @@ priv fn Trip.load(mut t: Trip, raw: str, wants: Vec<Want>) -> Option<(std.url.Ur
     .None
 }
 
-priv fn unfold(l: Link) -> Unfolded needs { std.sys.Fs, Outside } {
+priv fn unfold(l: Link) -> Unfolded needs { std.sys.Fs, Outside, Memory } {
     let t = Trip { closed: l.closed.clone() }
     let found = look_at(mut t, l)
     Unfolded { found, dead: t.dead }
 }
 
-priv fn look_at(mut t: Trip, l: Link) -> Option<Found> needs { std.sys.Fs, Outside } {
+priv fn look_at(mut t: Trip, l: Link) -> Option<Found> needs { std.sys.Fs, Outside, Memory } {
     let .Some(first) = cards.allowed(l.url, l.closed) else { return .None }
     if !l.bare && cards.youtube_video(first) is .Some(video) {
         let page = youtube(mut t, video)
@@ -113,7 +113,7 @@ priv fn youtube(mut t: Trip, video: str) -> cards.Page needs { Outside } {
 }
 
 /// A card is worth showing without its pictures, so one that fails is left out.
-priv fn pictures_of(mut t: Trip, l: Link, p: cards.Page) -> Vec<(i64, Kept)> needs { std.sys.Fs, Outside } {
+priv fn pictures_of(mut t: Trip, l: Link, p: cards.Page) -> Vec<(i64, Kept)> needs { std.sys.Fs, Outside, Memory } {
     let out: Vec<(i64, Kept)> = []
     let left = PICTURE_MOST
     for i in 0..std.num.min(p.pictures.len(), l.ids.len()) {
@@ -126,8 +126,8 @@ priv fn pictures_of(mut t: Trip, l: Link, p: cards.Page) -> Vec<(i64, Kept)> nee
 }
 
 /// Goes the way of an upload, so what the site sends is a picture without hidden data, or nothing.
-priv fn store_as(files: str, id: i64, bytes: Vec<u8>, side_most: i64) -> Option<Kept> needs { std.sys.Fs } {
-    let taken: Option<upload.Taken> = try upload.take(bytes, "")
+priv fn store_as(files: str, id: i64, bytes: Vec<u8>, side_most: i64) -> Option<Kept> needs { std.sys.Fs, Memory } {
+    let taken: Option<upload.Taken> = try taken_in(bytes, "")
     let .Some(got) = taken else { return .None }
     if !got.look.mime.starts_with("image/") || got.look.width > side_most || got.look.height > side_most { return .None }
     let part = std.path.join(files, "$id.part")

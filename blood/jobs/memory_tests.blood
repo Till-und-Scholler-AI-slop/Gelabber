@@ -1,0 +1,35 @@
+namespace jobs
+
+const MB: u64 = 1_048_576
+
+test "what jobs may take leaves the rest of the server its part of the container and of the machine" {
+    // Nothing known, as on a Mac, or more than anybody needs.
+    assert share_of(0, 0) == 2_048 * MB && share_of(0, 65_536 * MB) == 2_048 * MB
+    assert share_of(512 * MB, 24_000 * MB) == 288 * MB
+    // Without a limit the machine has other things to do as well.
+    assert share_of(0, 1_024 * MB) == 512 * MB
+    assert share_of(4_096 * MB, 1_024 * MB) == 512 * MB
+    assert share_of(128 * MB, 0) == 48 * MB
+}
+
+/// Gives a job no more than `room`, and wants back what it gave.
+layer Tight(room: u64): Memory {
+    let out: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec.new<u64>())
+    fn most() -> u64 { room }
+    fn take(bytes: u64) { out.with { mut o => o.push(bytes) } }
+    fn give(bytes: u64) { out.with { mut o => assert o.try_pop() == .Some(bytes) } }
+}
+
+test "a picture that needs more memory than there is stays as it came, and nobody cuts it" {
+    let b = image.png_encode(image.Image { w: 1000, h: 1000, pixels: std.Vec.filled(4_000_000, 200u8) })?
+    for (room, opens) in [(10_000_000u64, true), (9_999_999, false)] {
+        provide { std.sys.MemFs, Tight(room), Alone, std.sys.Random.Fixed } {
+            std.sys.Fs.make_dir_all("files")?
+            std.sys.Fs.write("files/1.part", b)?
+            let kept = keep("files/1.part", "files/1", "image/png")?
+            assert kept.look.width == 1000 && kept.small > 0 == opens
+            let face = run(.Cut { id: 2, from: "files/1", to: "files/2", part: .Face, cut: .Some(model.Cut { x: 0, y: 0, w: 500 }) }, 64)
+            if opens { assert face is .Cut { kept, .. } && kept.look.width > 0 } else { assert face == .Refused(.File(.NoMemory)) }
+        }
+    }
+}

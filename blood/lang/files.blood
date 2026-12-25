@@ -10,6 +10,7 @@ pub fn problem(l: model.Language, p: model.File.Problem) -> str {
             .English => "The files are too large together. At most ${lang.size(l, most)} per message."
         }
         .TooManyPoints => lang.Text { de: "Das Bild ist zu groß. Höchstens 16.384 Pixel pro Seite und 67 Millionen insgesamt.", en: "The picture is too large. At most 16,384 pixels per side and 67 million in total." }.to(l)
+        .NoMemory => lang.Text { de: "Für ein so großes Bild hat dieser Server nicht genug Speicher. Nimm ein kleineres.", en: "This server does not have enough memory for a picture this large. Choose a smaller one." }.to(l)
         .NotWhatItSays => lang.Text { de: "Der Inhalt der Datei passt nicht zu ihrem Typ, oder sie ist beschädigt.", en: "The content of the file does not match its type, or it is damaged." }.to(l)
         .UsedUp { .. } => lang.Text { de: "Dafür reicht dein Tageslimit für Uploads nicht mehr. Es beginnt um Mitternacht (UTC) neu.", en: "Too little is left of your upload limit for today. It starts anew at midnight (UTC)." }.to(l)
         .VoiceTooShort => lang.Text { de: "Die Aufnahme ist zu kurz.", en: "The recording is too short." }.to(l)
