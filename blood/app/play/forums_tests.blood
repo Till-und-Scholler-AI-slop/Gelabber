@@ -300,9 +300,21 @@ test "MSG-192 a media channel shows pictures and films, and its posts their file
     p.press("Neuer Beitrag")
     p.press("Veröffentlichen")
     assert p.says("mindestens ein Bild") && p.fake.posts.len() == 10
+    assert looks_in(p.app.screen.root, "field-error") == 1 && looks_in(p.app.screen.root, "field-hint") == 0
     p.pick("Text", "steg.png")
+    assert looks_in(p.app.screen.root, "field-error") == 0
     p.press("Veröffentlichen")
     assert p.fake.posts.len() == 11
+}
+
+test "MSG-192 a browser shows how a film in the grid begins, and our own window, which has no player, its name" {
+    for browser in [true, false] {
+        let s = sample()
+        let h = s.open_forums()
+        let sofa = s.sofa
+        let p = Play.start(move s.fake, app.base.Begin { path: "/s/${sofa.n}/c/${h.media.n}", browser, ..begin_wide() })
+        assert hrefs(p).contains("/api/files/9325") == browser && p.says("sprung.mp4") == !browser
+    }
 }
 
 test "MSG-161 the search names posts by their title above the messages" {

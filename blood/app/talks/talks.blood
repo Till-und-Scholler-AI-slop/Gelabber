@@ -46,6 +46,7 @@ pub enum Msg {
     DeclineAndBlock { room: model.Id<model.Room>, user: model.Id<model.User> }
     Unblock(model.Id<model.User>)
     Hello
+    Side(app.base.Side)
     /// Shows or hides the beginning of the last message in the list.
     Preview
     Read(model.Notify.Area)
@@ -72,6 +73,7 @@ pub fn update(mut s: State, move m: Msg, mut c: app.base.Core) {
         }
         .Go(p) => c.go(p)
         .Read(area) => c.mark_read(area.clone())
+        .Side(side) => c.open_side(side)
         .Who => { if who(c) is .Some(side) { c.flip_side(side) } }
         .Open(room) => c.go(.Talk(room))
         .Write(user) => c.ask(.Talk(.Open { user }))
@@ -172,6 +174,8 @@ pub fn hear(mut s: State, news: app.base.News, mut c: app.base.Core) {
                 c.go(.Talk(room))
             }
             if cmd is .Add { .. } | .Rename { .. } { s.form = .None }
+            // From the list of requests the way goes on into the conversation; elsewhere nobody is moved.
+            if cmd is .Answer { room, yes: true } && c.place == .Requests { c.go(.Talk(room)) }
             if cmd is .Close { room } && c.partner(room) is .Some(user) { c.offer(c.t(lang.talks.CLOSED), c.t(lang.talks.UNDO), "$REOPEN${user.n}") }
         }
         .Chosen { tag } => { if tag.starts_with(REOPEN) { c.ask(.Talk(.Open { user: model.Id<model.User> { n: std.num.parse_i64(tag[REOPEN.len()..]) ?? 0 } })) } }

@@ -32,6 +32,7 @@ test "a file size is short and uses the language's decimal sign" {
 test "a refused field says what it wants" {
     assert refusal(.German, .Bad { field: .Password, why: .Short }) == "Das Passwort braucht mindestens 8 Zeichen."
     assert refusal(.English, .TooOften { wait_ms: 1200 }) == "That was too often. Wait 2 s."
+    assert refusal(.German, .TooOften { wait_ms: 2_990_000 }) == "Das war zu oft. Warte 50 Minuten."
 }
 
 test "a typed day and time become the moment they name, and nothing else is one" {

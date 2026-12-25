@@ -63,6 +63,29 @@ everywhere(it => {
     assert.equal(await path(page), here)
   })
 
+  it('back closes a menu or a question without an address of its own, and only the next one leaves the page', {}, async page => {
+    await enter(page)
+    await control(page, 'Nachricht an #allgemein').waitFor()
+    const first = await path(page)
+    await button(page, 'pläne').click()
+    await control(page, 'Nachricht an #pläne').waitFor()
+    const here = await path(page)
+    const over = page.locator('dialog')
+    for (const go of ['goBack', 'goBack', 'goForward']) {
+      if (go === 'goForward') { await page.goBack(); await control(page, 'Nachricht an #allgemein').waitFor() }
+      const stay = await path(page)
+      await button(page, 'Mehr zur Nachricht').click()
+      await page.getByRole('menu').waitFor()
+      await page[go]()
+      await over.waitFor({ state: 'detached' })
+      assert.equal(await path(page), stay, go)
+    }
+    assert.equal(await path(page), first)
+    await page.goForward()
+    await control(page, 'Nachricht an #pläne').waitFor()
+    assert.equal(await path(page), here)
+  })
+
   it('whoever opens a link signed out goes there after signing in', {}, async page => {
     await enter(page, '/settings/language')
     await page.getByRole('heading', { name: 'Sprache und Zeit' }).waitFor()

@@ -140,7 +140,8 @@ pub fn Style.css(s: Style, name: str, mut out: str) {
     // The factor makes one point too few hide everything.
     if s.roomy > 0 { out.push("overflow:hidden;max-width:calc((100cqw - ${px(s.roomy - 1)})*999);") }
     if s.cut { out.push("display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;") }
-    if s.scroll { out.push("overflow-y:auto;overscroll-behavior:contain;") }
+    // A box that is only as high as what it holds lies in something that scrolls too, and hands the wheel on.
+    if s.scroll { out.push(if s.max_h > 0 { "overflow-y:auto;" } else { "overflow-y:auto;overscroll-behavior:contain;" }) }
     match s.pin {
         .No => {}
         .TopEnd => out.push("position:absolute;top:0;inset-inline-end:0;")

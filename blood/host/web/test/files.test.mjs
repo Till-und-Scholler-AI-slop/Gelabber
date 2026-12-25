@@ -4,6 +4,32 @@ import assert from 'node:assert/strict'
 import { control, everywhere, ORIGIN, scene, serve } from './site.mjs'
 
 everywhere(it => {
+  it('the wheel goes on through the messages when the pointer comes to lie over the lines of a file', {}, async page => {
+    await scene(page, 'files')
+    const lines = page.locator('[role=feed] .files-code').first(), feed = page.locator('[role=feed]').first()
+    await lines.scrollIntoViewIfNeeded()
+    // There is more above, and nothing to scroll in the lines themselves.
+    await feed.evaluate((f, el) => { f.scrollTop = Math.max(f.scrollTop, 40); el.scrollTop = 0 }, await lines.elementHandle())
+    const from = await feed.evaluate(f => f.scrollTop), b = await lines.boundingBox()
+    assert.ok(from > 0)
+    await page.mouse.move(b.x + 60, Math.max(b.y + 20, 120))
+    await page.mouse.wheel(0, -30)
+    await page.waitForFunction(from => document.querySelector('[role=feed]').scrollTop < from, from)
+  })
+
+  it('the edges of a cut follow the arrow keys, and Escape leaves the cutting', {}, async page => {
+    await scene(page, 'file-cut')
+    const box = page.locator('.cut-box'), at = () => box.evaluate(e => e.style.translate.split(' ').map(parseFloat))
+    await page.locator('.cut-grip-nw').focus()
+    const [left, top] = await at()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Shift+ArrowDown')
+    const [x, y] = await at()
+    assert.ok(x > left && y > top, `${left} ${top} to ${x} ${y}`)
+    await page.keyboard.press('Escape')
+    await box.waitFor({ state: 'detached' })
+  })
+
   it('MSG-063 the right button on a file in a message opens the menu of the file', {}, async page => {
     await scene(page, 'files')
     await page.getByText('900 B').click({ button: 'right' })
@@ -97,6 +123,25 @@ everywhere(it => {
     await page.waitForFunction(() => document.querySelector('video').playbackRate === 1.5)
     await film.evaluate(v => { v.volume = .25 })
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('g.film'))?.volume === .25)
+  })
+
+  for (const [width, height, touch] of [[1280, 800, false], [390, 844, true]]) it(`the recording and its buttons stand in one row, ${width} wide`, { width, height, touch }, async page => {
+    await page.addInitScript(() => {
+      const none = () => {}, part = { connect: none, disconnect: none, getFloatTimeDomainData: none }
+      globalThis.AudioContext = class { createAnalyser() { return { ...part } } createMediaStreamSource() { return part } close() {} }
+      globalThis.MediaRecorder = class { static isTypeSupported = () => true; state = 'inactive'; start() { this.state = 'recording' } stop() { this.state = 'inactive' } }
+      Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop: none }] }), enumerateDevices: async () => [], addEventListener: none } })
+    })
+    await scene(page, 'recorder', touch)
+    if (touch) {
+      const { x, y, width: w, height: h } = await control(page, 'Sprachnachricht aufnehmen').boundingBox()
+      await page.mouse.move(x + w / 2, y + h / 2)
+      await page.mouse.down()
+    }
+    await page.locator('.recorder-words').waitFor()
+    const [strip, button, words] = await page.locator('.composer-row').evaluate(e => [e.firstElementChild, e.lastElementChild, e.querySelector('.recorder-words')].map(x => ({ ...x.getBoundingClientRect().toJSON(), cut: x.scrollWidth > x.clientWidth })))
+    assert.ok(strip.right <= button.left && button.top < strip.bottom, JSON.stringify([strip, button]))
+    assert.ok(!words.cut, 'the words are cut')
   })
 
   it('the recorder asks for the microphone of calls, never for all echo, and closes it', {}, async page => {

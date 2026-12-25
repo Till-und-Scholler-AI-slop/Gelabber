@@ -239,7 +239,7 @@ test "MSG-140 a long press on a link offers to open, copy and share it, and lead
 test "MSG-140 a long press on a picture offers the same, and leads on to the message" {
     let p = shown_in(app.base.Begin { width: 390, coarse: true, browser: true, ..begin_wide() }, [picture(73, "see.png")], [], "")
     press_long(mut p, "Bild see.png")
-    assert p.link("Herunterladen") == "/api/files/73" && p.has("Link kopieren")
+    assert p.link("Herunterladen") == "/api/files/73?save" && p.has("Link kopieren")
     p.press("Teilen")
     assert p.fake.done.any({ x => x is .Share { name, .. } && name == "see.png" })
     press_long(mut p, "Bild see.png")

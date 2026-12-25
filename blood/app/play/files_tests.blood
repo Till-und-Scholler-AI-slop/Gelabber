@@ -80,6 +80,20 @@ test "MSG-066 an upload shows how far it is, can be cancelled, and tries again b
     assert p.has("Bild see.png")
 }
 
+test "MSG-066 whoever cancels an upload that a message waits for has the text back in the field and can send it" {
+    let s = sample()
+    let p = plans(mut s)
+    p.fake.hold_uploads = true
+    let one: Vec<(str, str, i64)> = [("a", "see.png", 48_200)]
+    attach(mut p, one)
+    p.type_into("Nachricht an #pläne", "Der See")
+    p.press("Senden")
+    p.press("Hochladen von see.png abbrechen")
+    assert p.messages() == [] && p.field("Nachricht an #pläne") == "Der See"
+    p.press("Senden")
+    assert p.messages() == ["Der See"]
+}
+
 test "a message sent during an upload goes once the file has arrived" {
     let s = sample()
     let p = plans(mut s)
@@ -261,13 +275,13 @@ fn hrefs(p: Play) -> Vec<str> {
 }
 
 fn gather_hrefs(n: view.Node, mut out: Vec<str>) {
-    if n.kind is .Image { out.push(n.href.clone()) }
+    if n.kind is .Image | .Video { out.push(n.href.clone()) }
     for k in n.kids { gather_hrefs(k, mut out) }
 }
 
 test "MSG-082 a file shows its name and size and is saved under its name" {
     let p = with_files([model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 48_200 }], [], "")
-    assert p.app.screen.root.at(p.control("liste.pdf, 48 KB")) is .Some(n) && n.href == "/api/files/72"
+    assert p.app.screen.root.at(p.control("liste.pdf, 48 KB")) is .Some(n) && n.href == "/api/files/72?save"
 }
 
 fn card(kind: model.Card.Kind) -> model.Card { model.Card { url: "https://www.garten.example/beet", kind, title: "Das Beet", text: "Was im Dezember wächst", site: "Garten", author: "Ada", day: "2026-12-01", pictures: [picture(81, "")] } }
@@ -284,6 +298,30 @@ test "MSG-105 a link shows what it leads to, and asks nobody else for it" {
     for h in hrefs(p) { assert h.starts_with("/api/") }
     p.press("Bild: Das Beet")
     assert p.has("Schließen")
+}
+
+test "MSG-042 MSG-063 covered files and cards show without a click where that is chosen" {
+    for (choice, mine, theirs) in [("Beim Anklicken", false, false), ("Auf Servern, die ich moderiere", true, false), ("Immer", true, true)] {
+        for owner in [true, false] {
+            let s = sample()
+            let home = chat_page(s)
+            let id = s.fake.write(s.till, s.general, "||https://www.garten.example/beet||")
+            for m in mut s.fake.messages {
+                if m.id == id {
+                    m.files = [model.File { spoiler: true, ..picture(71, "see.png") }, model.File { id: model.Id<model.File> { n: 72 }, name: "liste.pdf", mime: "application/pdf", size: 9, spoiler: true }]
+                    m.cards = [model.Card { hidden: true, ..card(.Page) }]
+                }
+            }
+            if !owner { s.fake.me = .Some(s.mira) }
+            let p = Play.start(std.mem.replace(mut s.fake, app.fake.Fake.new(NOW)), app.base.Begin { path: CHAT.clone(), ..begin_wide() })
+            p.press(choice)
+            go(mut p, home)
+            let open = if owner { mine } else { theirs }
+            assert p.has("Bild, Spoiler") == open
+            assert p.has("liste.pdf, 9 B") == open
+            assert p.says("Das Beet") == open
+        }
+    }
 }
 
 test "MSG-109 the card of a link in a spoiler is covered until it is pressed" {
@@ -499,7 +537,8 @@ test "MSG-075 a picture is copied, linked, saved and found again, from its menu 
     p.press("Link kopieren")
     assert asked(p)[1] is .Copy { text } && text.ends_with("/api/files/71")
     p.at(p.control("Bild eins.png"), .Context, "")
-    assert p.app.screen.root.at(p.control("Herunterladen")) is .Some(n) && n.href == "/api/files/71"
+    assert p.app.screen.root.at(p.control("Herunterladen")) is .Some(n) && n.href == "/api/files/71?save"
+    assert p.app.screen.root.at(p.control("Original öffnen")) is .Some(n) && n.href == "/api/files/71"
     p.press("Groß anzeigen")
     p.press("Aktionen zum Bild")
     p.press("Bild kopieren")
@@ -587,7 +626,7 @@ test "MSG-070 OPS-113 the limit of a day is known before an upload starts, and t
     let p = plans(mut s)
     let two: Vec<(str, str, i64)> = [("a", "klein.txt", 30_000), ("b", "gross.txt", 30_000)]
     attach(mut p, two)
-    assert p.says("Dein Tageslimit für Uploads ist aufgebraucht. Es beginnt um Mitternacht (UTC) neu.")
+    assert p.says("Dafür reicht dein Tageslimit für Uploads nicht mehr. Es beginnt um Mitternacht (UTC) neu.")
     assert uploads(p) == ["/api/files?name=klein.txt"]
     p.fake.used = 212_000_000
     p.went("/settings/security")
@@ -638,7 +677,7 @@ test "MSG-072 pictures have their size and colour before they load, and one that
     assert images(one) == []
     assert one.says("Bild nicht geladen")
     assert one.app.screen.root.at(one.app.screen.root.find(.Section, "Bild see.png")) is .Some(n) && n.w == 480 && n.h == 270
-    assert one.app.screen.root.at(one.control("Herunterladen: see.png")) is .Some(n) && n.href == "/api/files/71"
+    assert one.app.screen.root.at(one.control("Herunterladen: see.png")) is .Some(n) && n.href == "/api/files/71?save"
     one.press("Neu laden")
     assert images(one).len() == 1 && !one.says("Bild nicht geladen")
     // After a break of the connection it is tried again by itself.

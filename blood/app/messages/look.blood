@@ -48,7 +48,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "quick", is: QUICK }
     kit.Look { name: "quick-large", is: kit.Style { w: .Px(36), h: .Px(36), text: .Title, ..QUICK } }
     kit.Look { name: "menu-quick", is: kit.Style { row: true, w: .Fill, gap: 4, pad: kit.sides(4, 4), justify: .Between } }
-    kit.Look { name: "emoji-list", is: kit.Style { w: .Px(356), h: .Px(320), scroll: true } }
+    kit.Look { name: "emoji-list", is: kit.Style { w: .Fill, h: .Px(320), scroll: true } }
     kit.Look { name: "emoji-row", is: kit.Style { row: true, w: .Fill, gap: 2 } }
     kit.Look { name: "emoji-title", is: kit.Style { w: .Fill, pad: kit.Pad { t: 12, r: 4, b: 4, l: 4 }, text: .Small, strong: true, ink: .Muted } }
     kit.Look { name: "emoji-cell", is: kit.Style { row: true, w: .Px(36), h: .Px(36), align: .Center, justify: .Center, radius: .Md, text: .Title, hover: kit.OVER, pressed: kit.DOWN } }
@@ -59,7 +59,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "message-time", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-mark", is: kit.Style { text: .Small, ink: .Muted } }
     kit.Look { name: "message-waits", is: kit.Style { gap: 4, align: .Start, ink: .Muted } }
-    kit.Look { name: "message-again", is: kit.Style { row: true, gap: 8, align: .Center } }
+    kit.Look { name: "message-again", is: kit.Style { row: true, wrap: true, gap: 8, align: .Center } }
     kit.Look { name: "file-name", is: kit.Style { w: .Fill, text: .Body, strong: true, cut: true } }
     kit.Look { name: "file-size", is: kit.Style { text: .Small, ink: .Muted } }
 
@@ -81,6 +81,7 @@ pub fn looks() -> Vec<kit.Look> { [
     kit.Look { name: "attached", is: ATTACHED }
     kit.Look { name: "attached-gone", is: kit.Style { ink: .Muted, line: .DangerText, ..ATTACHED } }
 
+    kit.Look { name: "composer-under", is: kit.Style { row: true, w: .Fill, pad: kit.Pad { r: 12, b: 8, l: 12 } } }
     kit.Look { name: "composer-count", is: kit.Style { pad: kit.Pad { r: 12, b: 6, l: 12 }, text: .Small, ink: .Muted } }
     kit.Look { name: "answer-bar", is: kit.Style { row: true, w: .Fill, h: .Px(40), pad: kit.sides(12, 0), gap: 8, align: .Center, ink: .Muted } }
     kit.Look { name: "answer-to", is: kit.Style { w: .Fill, text: .Label, cut: true } }

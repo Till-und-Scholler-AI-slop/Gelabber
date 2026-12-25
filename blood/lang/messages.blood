@@ -62,6 +62,7 @@ pub const TIME_WRONG: lang.Text = lang.Text { de: "Dieses Datum oder diese Uhrze
 pub const INSERT: lang.Text = lang.Text { de: "Einfügen", en: "Insert" }
 pub const HERE_ABOUT: lang.Text = lang.Text { de: "Alle, die gerade online sind", en: "Everybody who is online" }
 pub const EVERYONE_ABOUT: lang.Text = lang.Text { de: "Alle, die den Kanal sehen", en: "Everybody who sees the channel" }
+pub const SPOILER_FORMAT: lang.Text = lang.Text { de: "Spoiler", en: "Spoiler" }
 pub const SPOILER_ABOUT: lang.Text = lang.Text { de: "Den Text verdecken", en: "Hide the text" }
 pub const ME_ABOUT: lang.Text = lang.Text { de: "Den Text kursiv senden", en: "Send the text in italics" }
 pub const SHRUG_ABOUT: lang.Text = lang.Text { de: "¯\\_(ツ)_/¯ anhängen", en: "Add ¯\\_(ツ)_/¯" }
@@ -108,6 +109,8 @@ pub const PIN_TEXT: lang.Text = lang.Text { de: "Alle hier finden sie dann unter
 pub const PINNED: lang.Text = lang.Text { de: "Angeheftet", en: "Pinned" }
 pub const PINNED_DONE: lang.Text = lang.Text { de: "Angeheftet.", en: "Pinned." }
 pub const PINS: lang.Text = lang.Text { de: "Angeheftete Nachrichten", en: "Pinned messages" }
+pub const PANES: lang.Text = lang.Text { de: "Angeheftetes und Dateien", en: "Pins and files" }
+pub const PANES_NEW: lang.Text = lang.Text { de: "Angeheftetes und Dateien, neu angeheftet", en: "Pins and files, new pin" }
 pub const PINS_NEW: lang.Text = lang.Text { de: "Angeheftete Nachrichten, eine neue", en: "Pinned messages, a new one" }
 pub const NO_PINS: lang.Text = lang.Text { de: "Nichts angeheftet", en: "Nothing pinned" }
 pub const NO_PINS_TEXT: lang.Text = lang.Text { de: "Hefte eine Nachricht über ihr Menü an.", en: "Pin a message from its menu." }
@@ -144,7 +147,7 @@ pub fn answers(l: model.Language, who: str, text: str) -> str { match l { .Germa
 pub fn answering(l: model.Language, who: str) -> str { match l { .German => "Antwort an $who", .English => "Reply to $who" } }
 pub fn by(l: model.Language, who: str) -> str { match l { .German => "Von $who:", .English => "By $who:" } }
 pub fn trust(l: model.Language, host: str) -> str { match l { .German => "$host immer vertrauen", .English => "Always trust $host" } }
-pub fn react_with(l: model.Language, name: str) -> str { match l { .German => "Mit $name reagieren", .English => "React with $name" } }
+pub fn react_with(l: model.Language, name: str) -> str { match l { .German => "Reaktion: $name", .English => "React with $name" } }
 pub fn take_off(l: model.Language, who: str) -> str { match l { .German => "Reaktion von $who entfernen", .English => "Remove $who's reaction" } }
 pub const ASKED_FRIEND: lang.Text = lang.Text { de: "Deine Freundschaftsanfrage wartet auf eine Antwort.", en: "Your friend request is waiting for an answer." }
 pub fn asks_friend(l: model.Language, name: str) -> str { match l { .German => "$name möchte mit dir befreundet sein.", .English => "$name wants to be friends with you." } }

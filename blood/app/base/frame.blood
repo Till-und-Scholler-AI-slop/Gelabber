@@ -339,6 +339,7 @@ const WHO: str = "who"
 /// Shows one message with those around it. On a small screen the pane with the list it came from makes
 /// room, and going back leads there again.
 pub fn Core.open_message(mut c: Core, room: model.Id<model.Room>, id: model.Id<model.Message>) {
+    if c.room_at(room) is .None { return c.seek_message(room, id) }
     c.aim = .Some(.At { room, id })
     if !(c.shape is .Wide) && c.side.is_some() { c.travel(Address { place: c.place.clone() }, .Step) }
     if c.room == .Some(room) && !c.place.is_settings() {

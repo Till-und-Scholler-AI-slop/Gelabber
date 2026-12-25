@@ -6,6 +6,7 @@ import { sounds } from './sound.js'
 import { canvases } from './canvas.js'
 import { passkey } from './passkey.js'
 import { scan, scans } from './scan.js'
+import * as past from './steps.js'
 import { dropShare, takeShare, told as toldBy } from './share.js'
 
 import { calls } from './call.js'
@@ -41,6 +42,7 @@ const SVG = 'http://www.w3.org/2000/svg'
 const FOCUSABLE = 'button:not(:disabled),a[href],input:not(:disabled),textarea:not(:disabled),[tabindex]'
 const PRESSED = [BUTTON, MENTION, SPOILER, SWITCH, CHECK, RADIO, TAB]
 const LAYERS = 'dialog'
+const PARTS = 'main,nav,aside,dialog'
 /** Whether a control takes no presses. One with a reason in its tooltip still takes the focus. */
 export const off = el => el.disabled || el.getAttribute('aria-disabled') === 'true'
 const text = new TextDecoder(), bytes = new TextEncoder()
@@ -261,8 +263,9 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     for (const [name, v] of [['--zoom', percent / 100], ['--zoom-x', `${(5000 - x) * percent / 10000}%`], ['--zoom-y', `${(5000 - y) * percent / 10000}%`]]) percent > 100 ? el.style.setProperty(name, v) : el.style.removeProperty(name)
   }
 
-  // A text area draws all its text alike, so a copy of the text in colour lies behind it. Nothing in
-  // the copy may be wider than in the field, or the cursor would stand beside its letter.
+  // A text area draws all its text alike, so a copy of the text in colour lies on it: behind it, a field
+  // with a background would cover the copy. Nothing in the copy may be wider than in the field, or the
+  // cursor would stand beside its letter.
   const INKS = ['strong', 'em', 'under', 'strike', 'spoiler', 'code', 'mark', 'unit']
   function colour(el, inks) {
     if (!inks) { el._copy?.remove(); el._copy = undefined; attr(el, 'data-inked', false); return }
@@ -279,7 +282,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       piece.className = INKS.filter((_, i) => look >> i & 1).map(x => `ink-${x}`).join(' ')
       return piece
     }), '\u200b')
-    if (el.previousSibling !== el._copy) el.before(el._copy)
+    if (el.nextSibling !== el._copy) el.after(el._copy)
     attr(el, 'data-inked', true)
     follow(el)
   }
@@ -529,10 +532,14 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   function before() {
     const el = document.activeElement
     if (!el || el === document.body || !root.contains(el)) return null
-    const near = []
-    for (let up = el; up && up !== root; up = up.parentNode) near.push(up.nextElementSibling, up.previousElementSibling, up.parentNode)
+    // Only what lies in the same part of the page is near. A page itself is not: it may show something else now.
+    const near = [], part = el.closest(PARTS)
+    for (let up = el; up && up !== part && up !== root; up = up.parentNode) {
+      near.push(up.nextElementSibling, up.previousElementSibling)
+      if (!up.parentNode.matches('main')) near.push(up.parentNode)
+    }
     const range = el.selectionStart === undefined || el.selectionStart === null ? null : [el.selectionStart, el.selectionEnd]
-    return { el, near, range, layer: el.closest(LAYERS), land: el.closest(`${LAYERS},nav,main,aside`) }
+    return { el, near, range, layer: el.closest(LAYERS) }
   }
   const usable = el => el?.isConnected && !el.disabled && el.getClientRects().length > 0
 
@@ -577,15 +584,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     }
     const back = was.layer && !was.layer.isConnected && [was.layer._from, was.layer._opener].find(el => usable(el) && el.matches(FOCUSABLE))
     if (back) { back.focus({ preventScroll: true }); return }
-    // A neighbour takes over inside the same part of the window. Where a whole part is gone, the new page does.
     for (const el of was.near) {
-      if (!usable(el) || was.land && !was.land.contains(el)) continue
+      if (!usable(el)) continue
       const hit = el.matches(FOCUSABLE) ? el : el.querySelector(FOCUSABLE)
       // The link past the lists shows while it has the focus, and nobody asked for it.
       if (usable(hit) && !hit.classList.contains('skip')) { hit.focus({ preventScroll: true }); return }
     }
-    const page = root.querySelector('main')
-    if (usable(page)) { page.tabIndex = -1; page.focus({ preventScroll: true }) }
+    // The place is gone, for example with its page. Reading goes on with the title of the new one.
+    const page = [root.querySelector('main h2'), root.querySelector('main')].find(usable)
+    if (page) { page.tabIndex = -1; page.focus({ preventScroll: true }) }
   }
 
   // ---- what calls from out of sight --------------------------------------------------------
@@ -713,7 +720,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     // Only now the lists stand where the client wants them.
     sight()
   }
-  const here = () => location.pathname + location.search + location.hash
+  const here = past.here
   const tell = message => turn(() => { const [p, n] = put(JSON.stringify(message)); const len = x.app_input(handle, Date.now(), p, n) >>> 0; if (len !== UNKNOWN) return len; console.error('no such input', Object.keys(message)[0]); return 0 })
   const act = (el, event, s = '') => turn(() => { const [p, n] = put(s); return el._id && nodes[el._id] === el ? x.app_act(handle, Date.now(), el._id, event, p, n) : 0 })
   // After a trap the module's memory is not to be trusted any more.
@@ -889,7 +896,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       if (still) return
       const goal = el.matches(FOCUSABLE) ? el : el.querySelector('article') ?? el.querySelector('h2')
       if (goal) { goal.tabIndex = goal.tabIndex < 0 ? -1 : 0; goal.focus({ preventScroll: true }) }
-      delete el.dataset.lit; void el.offsetWidth; el.dataset.lit = ''
+      el.removeAttribute('data-seen'); void el.offsetWidth; el.setAttribute('data-seen', '')
     },
     Watch({ keys }) { theHands.watch(keys) },
     Announce({ text, now }) {
@@ -899,9 +906,8 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       document.getElementById(now ? 'say-now' : 'say')?.append(line)
       setTimeout(() => line.remove(), 3000)
     },
-    // Each step knows where it came from, so that closing something and going back are the same step.
-    Go({ path, replace }) { if (path !== here()) replace ? history.replaceState(history.state, '', path) : history.pushState({ from: here() }, '', path) },
-    Leave({ to }) { if (history.state?.from === to) history.back(); else if (to !== here()) history.pushState({ from: here() }, '', to) },
+    Go({ path, replace }) { if (path !== here()) (replace ? past.turn : past.step)(path) },
+    Leave({ to }) { past.back(to) },
     Visit({ href }) { open(href, '_blank', 'noopener,noreferrer') },
     Write() { root.querySelector('main textarea')?.focus({ preventScroll: true }) },
     Reload() { theCall.unguard(); location.reload() },
@@ -1026,8 +1032,15 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     act(el, CONTEXT)
     return true
   }
+  // Whether the press began on marked text. Safari marks the word under a right click by itself, and nobody chose that.
+  let marked = false
+  const isMarked = (x, y) => {
+    const chosen = getSelection()
+    return !chosen.isCollapsed && [...chosen.getRangeAt(0).getClientRects()].some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+  }
   addEventListener('pointerdown', e => {
     held = true
+    marked = isMarked(e.clientX, e.clientY)
     const menu = [...root.querySelectorAll('dialog:popover-open')].at(-1)
     if (menu && !menu.contains(e.target) && !menu._button?.contains(e.target) && !(menu._flags & ASIDE && document.activeElement?.contains(e.target))) act(menu, DISMISS)
     if (e.pointerType !== 'touch') return
@@ -1097,8 +1110,9 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     const finger = e.pointerType === 'touch', own = e.target.closest('a,input,textarea')
     // On bars and lists a finger that stays means our menu or none, also on a link.
     if (finger && !e.target.closest('input,textarea') && e.target.closest(LISTS)) { e.preventDefault(); if (!wants(e.target, CONTEXT)) return }
-    else if (own && !(own._on >> CONTEXT & 1) || !getSelection().isCollapsed || !wants(e.target, CONTEXT)) return
+    else if (own && !(own._on >> CONTEXT & 1) || (held || finger ? marked : !getSelection().isCollapsed) || !wants(e.target, CONTEXT)) return
     e.preventDefault()
+    if (held && !marked && !getSelection().isCollapsed) getSelection().removeAllRanges()
     if (finger) { clearTimeout(press?.timer); press = null }
     const keyboard = e.button !== 2 && !finger, at = keyboard || finger ? null : [e.clientX, e.clientY]
     // The button is still down here, and its release would press the item under it.
@@ -1151,8 +1165,6 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
       e.preventDefault()
       return
     }
-    // Without suggestions Enter is meant, and Tab goes on.
-    if (e.key === 'Enter' && !suggests && writes(el) && el._on >> TAKE & 1 && !(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) { act(el, TAKE); e.preventDefault(); return }
     if (e.key === 'Escape' && top) { act(top, DISMISS); e.preventDefault(); return }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !writes(el) && use(el, NUDGE, e.key === 'ArrowUp' ? '-1' : '1')) { e.preventDefault(); return }
     if (el.role === 'menu' || layer?.role === 'menu') { if (inMenu(e, layer, el)) e.preventDefault(); return }
@@ -1165,6 +1177,7 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     if (el.dataset?.spot && !(e.ctrlKey || e.metaKey || e.altKey) && el._on >> KEY & 1 && /^(Arrow.*|Delete|Backspace)$/.test(e.key)) { act(el, KEY, e.shiftKey ? `Shift+${e.key}` : e.key); e.preventDefault(); return }
     if (shortcut(e, (layer || root.querySelector('[data-canvas]')) && !writes(el))) { e.preventDefault(); return }
     if (el.tagName === 'ARTICLE' && e.altKey && e.key === 'Enter' && el._on >> KEY & 1) { e.preventDefault(); act(el, KEY, 'Alt+Enter'); return }
+    if (writes(el) && e.key === 'Enter' && !(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) && use(el, TAKE)) { e.preventDefault(); return }
     if (writes(el) && e.key === 'ArrowDown' && layer) {
       const first = layer.querySelector('.emoji-list button')
       if (first) { e.preventDefault(); first.focus(); return }
@@ -1286,7 +1299,11 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
   const sized = () => tell({ Sized: { width: wide(), ...wishes() } })
   addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; sized() } })
   for (const m of Object.values(asks)) m.addEventListener('change', sized)
-  addEventListener('popstate', () => tell({ Went: { path: here() } }))
+  past.steps({
+    covered: () => !!root.querySelector(LAYERS),
+    close: () => { const top = [...root.querySelectorAll(LAYERS)].at(-1); if (top) act(top, DISMISS) },
+    went: path => tell({ Went: { path } }),
+  })
   addEventListener('storage', e => { if (e.key?.startsWith('g.')) tell({ Kept: { key: e.key.slice(2), value: e.newValue ?? '' } }) })
   addEventListener('offline', () => tell({ Network: { up: false } }))
   addEventListener('online', () => tell({ Network: { up: true } }))

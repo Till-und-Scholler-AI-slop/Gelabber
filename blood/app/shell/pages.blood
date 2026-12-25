@@ -201,7 +201,7 @@ fn new_post(s: State, id: model.Id<model.Room>, mut b: view.Build<Msg>) {
             b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_text_label(c, room, mut b) }
             b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_text(s.messages, c, room, mut b) }
         }
-        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), mut b) }
+        b.part({ move x => Msg.Forums(move x) }) { mut b => app.forums.draw_end(s.forums, c, room, app.messages.is_waiting(s.messages, id), app.messages.has_nothing(s.messages, id, room.gallery), mut b) }
     }
     b.leave()
 }
@@ -276,18 +276,16 @@ fn is_full(c: app.base.Core) -> bool { c.shape is .Phone && c.room is .Some(id) 
 /// The panes with what the messages hold. During a call a phone has them over the chat of the voice channel.
 fn chat_tools(s: State, mut b: view.Build<Msg>) {
     b.part({ move x => Msg.Messages(move x) }) { mut b => app.messages.draw_actions(s.messages, s.core, mut b) }
-    b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) }
+    if !(s.core.shape is .Phone) { b.part({ move x => Msg.Messages(.Files(move x)) }) { mut b => app.files.draw_pane_button(s.core, mut b) } }
 }
 
 const TOOLS: u64 = 0x7001
 /// In a narrower window the tools go into a menu, and the name of the channel keeps the room.
 const TOOLS_FROM: i64 = 960
 
-/// The tools that fit no more, in a menu. A phone has the rest under the list of channels.
+/// The tools that fit no more, in a menu. A phone has one of its own for what the messages hold.
 fn more_tools(s: State, without: bool, mut b: view.Build<Msg>) {
     let c = s.core
-    let phone = c.shape is .Phone
-    if phone && without { return }
     let new = !without && c.room is .Some(id) && c.histories.get_view(id) is .Some(h) && h.new_pin
     let label = if new { "${c.t(lang.people.MORE)}, ${c.t(lang.messages.PINS_NEW)}" } else { c.t(lang.people.MORE) }
     b.el(.Row, "tools-more") { mut b =>
@@ -296,11 +294,9 @@ fn more_tools(s: State, without: bool, mut b: view.Build<Msg>) {
                 kit.menu_item(mut b, "pin", c.t(if new { lang.messages.PINS_NEW } else { lang.messages.PINS }), false, Msg.Messages(.Pins))
                 kit.menu_item(mut b, "file", c.t(if c.side == .Some(.Files) { lang.files.HIDE_ALL } else { lang.files.SHOW_ALL }), false, Msg.Messages(.Files(.Pane)))
             }
-            if !phone {
-                kit.menu_item(mut b, "inbox", c.t(if c.side == .Some(.Inbox) { lang.notify.CLOSE_INBOX } else { lang.notify.OPEN_INBOX }), false, Msg.Notify(.Inbox(.Flip)))
-                kit.menu_item(mut b, "bookmark", lang.later.button(c.language, c.later.due()), false, Msg.Later(.Flip))
-                if c.room is .Some(id) && c.room_at(id) is .Some(r) { kit.menu_item(mut b, "bell", c.t(if c.rule(r).muted_ms > 0 { lang.notify.BELL_MUTED } else { lang.notify.BELL }), false, Msg.Notify(.In { place: .Room(id), a: .More })) }
-            }
+            kit.menu_item(mut b, "inbox", c.t(if c.side == .Some(.Inbox) { lang.notify.CLOSE_INBOX } else { lang.notify.OPEN_INBOX }), false, Msg.Notify(.Inbox(.Flip)))
+            kit.menu_item(mut b, "bookmark", lang.later.button(c.language, c.later.due()), false, Msg.Later(.Flip))
+            if c.room is .Some(id) && c.room_at(id) is .Some(r) { kit.menu_item(mut b, "bell", c.t(if c.rule(r).muted_ms > 0 { lang.notify.BELL_MUTED } else { lang.notify.BELL }), false, Msg.Notify(.In { place: .Room(id), a: .More })) }
         }
         if new { b.leaf(view.Node { kind: .Col, look: "tools-dot", flags: view.QUIET }) }
     }
@@ -310,22 +306,23 @@ fn more_tools(s: State, without: bool, mut b: view.Build<Msg>) {
 fn room_tools(s: State, mut b: view.Build<Msg>) {
     if !(s.core.shape is .Phone) { airing(s, mut b) }
     let phone = s.core.shape is .Phone
-    let tight = s.core.width < TOOLS_FROM
+    let tight = !phone && s.core.width < TOOLS_FROM
     // During a call its own buttons need the room.
     let full = is_full(s.core)
-    // A forum has no messages of its own to pin or to list files from. On a phone a post has both in its menu.
-    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && s.core.post(id).is_some())
+    // A forum has no messages of its own to pin or to list files from. On a phone a post and a group have both in their menus.
+    let without = s.core.room is .Some(id) && (s.core.is_forum(id) || phone && (s.core.post(id).is_some() || s.core.open_talk() is .Some(t) && t.room.kind is .Group))
     if !tight && !full && !without { chat_tools(s, mut b) }
-    if !tight { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
-    if !tight { b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_button(s.core, mut b) } }
+    // On a phone they stand under the list of channels, and here the name needs the room.
+    if !tight && !phone { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_inbox_button(s.core, mut b) } }
+    if !tight && !phone { b.part({ move x => Msg.Later(move x) }) { mut b => app.later.draw_button(s.core, mut b) } }
     let voice = s.core.room is .Some(id) && s.core.is_voice(id)
     // The messages of a voice channel stand beside the call, under a header of their own.
     if !voice && !full { b.part({ move x => Msg.Search(move x) }) { mut b => app.search.draw_button(s.core, mut b) } }
-    if !tight && s.core.room is .Some(id) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bell(s.core, id, mut b) } }
+    if !tight && !phone && s.core.room is .Some(id) { b.part({ move x => Msg.Notify(move x) }) { mut b => app.notify.draw_bell(s.core, id, mut b) } }
     if s.core.room is .Some(id) { b.part({ move x => Msg.Calls(move x) }) { mut b => app.calls.draw_tools(s.calls, s.core, id, mut b) } }
     if s.core.room is .Some(id) && s.core.room_at(id) is .Some(room) && voice { chat_button(s.core, room, mut b) }
     b.part({ move x => Msg.Servers(move x) }) { mut b => app.servers.draw_people_button(s.core, mut b) }
-    if tight && !full { more_tools(s, without, mut b) }
+    if tight { more_tools(s, without, mut b) }
     b.part({ move x => Msg.Talks(move x) }) { mut b => app.talks.draw_tools(s.core, mut b) }
 }
 

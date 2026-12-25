@@ -257,7 +257,7 @@ fn person(s: State, c: app.base.Core, u: model.Id<model.User>, off: bool, mut b:
     kit.tick(mut b, on, false)
     kit.face(mut b, c.face(u, 24))
     b.words(.Para, "roles-person", name)
-    if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", "@${p.username}") }
+    if c.people.get_view(u) is .Some(p) { b.words(.Para, "field-hint", c.handle(p)) }
     b.leave()
 }
 

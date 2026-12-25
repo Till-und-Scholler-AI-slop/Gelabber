@@ -337,14 +337,15 @@ fn draw_files(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<Msg
 
 fn draw_file(c: app.base.Core, x: model.File.Placed, several: bool, mut b: view.Build<Msg>) {
     let f = x.of.file.clone()
+    let covered = f.spoiler && !c.shows_spoilers(.Some(x.room))
     let who = c.person(x.of.author)
-    let name = if f.voice.is_some() { c.t(lang.overview.VOICE) } else if f.spoiler { "Spoiler" } else if !f.gif.is_empty() { "GIF" } else { f.name.clone() }
+    let name = if f.voice.is_some() { c.t(lang.overview.VOICE) } else if covered { "Spoiler" } else if !f.gif.is_empty() { "GIF" } else { f.name.clone() }
     let on = b.on(.Press, Msg.Home(.File { room: x.room, message: x.of.message }))
     b.enter(view.Node { kind: .Item, look: "overview-file-item", key: f.id.n.to_u64() })
     b.enter(view.Node { kind: .Button, look: "overview-file", label: lang.overview.file(c.language, name, who), on: [on] })
-    if app.files.is_picture(f) && !f.spoiler {
+    if app.files.is_picture(f) && !covered {
         b.leaf(view.Node { kind: .Image, look: "overview-thumb", href: app.files.address(f, 0), w: 48, h: 48, flags: view.QUIET })
-    } else { b.el(.Row, "overview-thumb-none") { mut b => kit.icon(mut b, if f.spoiler { "eye-off" } else { app.files.icon_of(f) }, 20) } }
+    } else { b.el(.Row, "overview-thumb-none") { mut b => kit.icon(mut b, if covered { "eye-off" } else { app.files.icon_of(f) }, 20) } }
     b.el(.Col, "overview-file-words") { mut b =>
         b.words(.Para, "found-name", name)
         let day = lang.Moment.at(x.of.made_ms, c.zone_min).day_name(c.language, lang.Moment.at(c.now_ms, c.zone_min))
@@ -375,7 +376,7 @@ fn draw_line(c: app.base.Core, m: model.Message, mut b: view.Build<Msg>) {
     let who = c.writer(m.author, m.hook)
     let text = c.line_of(m).replace("\n", " ")
     b.el(.Row, "missed-line") { mut b =>
-        kit.face(mut b, if m.hook.is_none() { c.face(m.author, 24) } else { kit.Face { name: who.clone(), id: m.author.n, size: 24 } })
+        kit.face(mut b, kit.Face { name: who.clone(), ..c.face(m.author, 24) })
         if m.line is .None { b.words(.Para, "missed-who", who) }
         b.words(.Para, "missed-text", if text.is_empty() { c.t(lang.overview.FILE) } else { text })
     }

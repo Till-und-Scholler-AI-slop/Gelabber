@@ -148,3 +148,6 @@ fn blocked(l: model.Language, b: model.Bar) -> str {
     let end = if b.until_ms is .Some(ms) { match l { .German => " Bis ${Moment.at(ms, 0).date(l)}.", .English => " Until ${Moment.at(ms, 0).date(l)}." } } else { "" }
     "${BLOCKED.to(l)} ${b.why}$end"
 }
+
+/// How long something takes, in the shortest words that are exact enough to wait by.
+pub fn wait(ms: u64) -> str { if ms <= 90_000 { "${(ms + 999) / 1000} s" } else { "${(ms + 59_999) / 60_000} min" } }
