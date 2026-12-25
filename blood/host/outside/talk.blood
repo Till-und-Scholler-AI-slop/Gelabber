@@ -114,10 +114,13 @@ fn Talk.begin(name: str, flatpak: bool) -> Talk {
     t.follow("type='signal',interface='$REQUEST'")
     t.follow("type='signal',interface='$SHORTCUTS'")
     t.follow("type='signal',interface='$NOTICES'")
+    // Some desktops start this service later than the programs.
+    t.follow("type='signal',sender='${host.dbus.BUS}',member='NameOwnerChanged',arg0='$NOTICES'")
     t.follow("type='signal',interface='$SETTINGS',member='SettingChanged'")
     // Has to be the first word to the portal. Older ones do not know it, and in a sandbox it is known already.
     if !flatpak { let _ = t.say(host.dbus.call(PORTAL, PORTAL_AT, "org.freedesktop.host.portal.Registry", "Register", [text(app_id(false)), host.dbus.options([])])) }
     for (space, key) in LOOKED_AT { t.read(space, key, false) }
+    t.ask(.Notices)
     t
 }
 
@@ -311,6 +314,10 @@ fn Talk.signal(mut t: Talk, m: host.dbus.Message) {
     if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(WATCHER.clone()) {
         // The panel started, or it is gone.
         if m.body[2].str() == .Some("") { t.signs.push(.TrayGone) } else if !t.panel.items.is_empty() { t.enter() }
+    } else if m.interface == host.dbus.BUS && m.member == "NameOwnerChanged" && m.body.len() == 3 && m.body[0].str() == .Some(NOTICES.clone()) {
+        // Who goes away takes what it shows along; the next one is asked, and one that the bus starts by itself too.
+        t.stands.clear()
+        t.ask(.Notices)
     } else if m.interface == SETTINGS && m.member == "SettingChanged" && m.body.len() == 3 { t.wants(m.body[0].str() ?? "", m.body[1].str() ?? "", m.body[2]) } else if m.interface == NOTICES && m.body.len() == 2 {
         let id = m.body[0].number() ?? 0
         for s in t.stands { if s.id.to_i64() == id && m.member == "ActionInvoked" { t.signs.push(.Notice { path: s.path.clone() }) } }

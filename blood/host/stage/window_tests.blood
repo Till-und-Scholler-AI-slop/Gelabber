@@ -21,6 +21,8 @@ fn Win.tell(mut t: Win, move m: host.desk.Msg) {
         c
     })
     t.step()
+    // As the window does it, see `host.window.turn`.
+    if t.s.desk.seeks() { t.tell(.Bell) }
 }
 
 fn Win.feed(mut t: Win, ev: ui.Input) {
@@ -29,6 +31,7 @@ fn Win.feed(mut t: Win, ev: ui.Input) {
         c
     })
     t.step()
+    if t.s.desk.seeks() { t.tell(.Bell) }
 }
 
 struct Seen { id: u64, role: str, label: str, value: str, flags: u8, at: ui.Rect, depth: u64 }
@@ -138,6 +141,12 @@ test "MSG-230 APP-100 the open conversation takes what is typed, and its field g
     let t = win("talk", 1280.0, 800.0)
     t.type("Guten")
     assert t.s.play.field(BOX) == "Guten"
+    // From a button too, wherever it stands.
+    t.tell(.Next { by: 1 })
+    assert t.focused() != BOX
+    t.type(" ")
+    t.type("!")
+    assert t.s.play.field(BOX) == "Guten!" && t.focused() == BOX
     let low = height(t)
     for _ in 0..4 { t.feed(.Key { key: .Enter, mods: ui.Mods { shift: true } }) }
     assert height(t) > low + 60.0
@@ -157,7 +166,7 @@ test "MSG-015 a field has a menu that cuts, copies, pastes and marks its text" {
     assert t.find("button", "Ausschneiden") is .None && t.focused() == BOX
     t.field_menu()
     t.click("button", "Ausschneiden")
-    assert t.s.play.field(BOX) == "" && t.s.asks.contains(host.desk.Ask.Copy { text: "Bis morgen" })
+    assert t.s.play.field(BOX) == "" && t.s.asks.contains(host.desk.Ask.Clip { text: "Bis morgen" })
     t.field_menu()
     // Nothing is marked now.
     t.click("button", "Kopieren")
@@ -555,6 +564,30 @@ test "APP-123 in a list the arrows, Home and End move, right and left unfold and
     assert t.find("button", "Link zum Kanal kopieren").is_some()
 }
 
+test "the menu of a category shows under the pointer and for the keyboard, and not before" {
+    let t = win("rooms", 1280.0, 800.0)
+    let menu = "Menü von Projekte"
+    let at = t.find("button", "Projekte") ?? ui.Rect.zero()
+    if t.find("button", "garten") is .None { t.click("button", "Projekte") }
+    t.feed(.Move { x: 900.0, y: 300.0 })
+    assert t.find("button", "garten").is_some() && t.find("button", menu) is .None
+    t.feed(.Move { x: at.x + 20.0, y: at.y + 10.0 })
+    assert t.find("button", menu).is_some()
+    t.click("button", menu)
+    assert t.s.play.app.screen.root.count(.Menu) == 1
+    t.feed(.Move { x: 900.0, y: 300.0 })
+    t.key(.Escape)
+    assert t.focused() == menu
+    // The arrows go on in the row and below it, and the button goes away behind them.
+    t.key(.Right)
+    assert t.focused() != menu && t.find("button", menu).is_some()
+    t.key(.Down)
+    assert t.focused() == "garten" && t.find("button", menu) is .None
+    t.key(.Up)
+    t.key(.Right)
+    assert t.focused() == menu
+}
+
 test "APP-034 rail, channels, page and members stand beside each other with the own row at the bottom left, and a narrow window lays the members over the page" {
     let t = win("talk", 1280.0, 800.0)
     let zero = ui.Rect.zero()
@@ -594,4 +627,87 @@ test "a list of posts keeps its place when the guidelines open above it, and sho
     t.tell(.Out { id: t.s.list() })
     t.tell(.Pages { id: t.s.list(), n: 0 })
     assert t.post_at("Was wir mitnehmen") >= 0.0 && t.post_at("Brauchen wir") > t.post_at("Was wir mitnehmen") && t.post_at("Brauchen wir") < t.post_at("Hat jemand")
+}
+
+test "text of messages can be marked with the pointer, over several messages, and copied" {
+    let t = win("talk", 1280.0, 800.0)
+    let list = t.find("group", "Nachrichten") ?? ui.Rect.zero()
+    let all: Vec<Seen> = []
+    for n in t.seen() { if n.role == "text" && !n.label.contains("curl") && n.label.split(" ").len() > 3 && n.at.h < 30.0 && n.at.y > list.y && n.at.y + n.at.h < list.y + list.h && n.at.x > list.x && n.at.x < list.x + 100.0 { all.push(n.clone()) } }
+    assert all.len() >= 2
+    let (a, b) = (all[0].clone(), all[1].clone())
+    t.feed(.Down { x: a.at.x + 1.0, y: a.at.y + 5.0 })
+    t.feed(.Move { x: a.at.x + a.at.w + 40.0, y: a.at.y + 5.0 })
+    t.feed(.Up { x: a.at.x + a.at.w + 40.0, y: a.at.y + 5.0 })
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert t.s.asks.contains(.Clip { text: a.label.clone() })
+    // Backwards from the second into the first.
+    t.feed(.Down { x: b.at.x + b.at.w + 20.0, y: b.at.y + 5.0 })
+    t.feed(.Move { x: a.at.x + 1.0, y: a.at.y + 5.0 })
+    t.feed(.Up { x: a.at.x + 1.0, y: a.at.y + 5.0 })
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    let last = t.s.asks[t.s.asks.len() - 1].clone()
+    assert last is .Clip { text } && text.starts_with(a.label) && text.ends_with(b.label)
+    // A click takes the mark away, and a second one marks the word.
+    let asked = t.s.asks.len()
+    t.click_at(a.at.x + 1.0, a.at.y + 5.0)
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert t.s.asks.len() == asked
+    t.click_at(a.at.x + 1.0, a.at.y + 5.0)
+    t.feed(.Key { key: .Char { ch: 'c' }, mods: ui.Mods { cmd: true } })
+    assert t.s.asks[t.s.asks.len() - 1] == .Clip { text: a.label.split(" ")[0].clone() }
+    // The list is still one for a screen reader, and what is typed now goes into the message.
+    assert t.find("group", "Nachrichten") is .Some(_)
+    t.type("J")
+    t.type("a")
+    assert t.s.play.field(BOX) == "Ja" && t.focused() == BOX
+}
+
+/// The faces that a text is painted with.
+fn Win.faces(t: Win, text: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for p in t.w.slab.v.decl.paint_texts {
+        if p.byte_len.to_u64() != text.len() { continue }
+        let same = true
+        for i in 0..text.len() { if t.w.slab.v.decl.bytes[p.byte_off.to_u64() + i] != text.byte(i) { same = false } }
+        if same { out.push(p.face) }
+    }
+    out
+}
+
+test "the open line of the settings is the only bold one" {
+    let t = win("chat-settings-end", 1280.0, 800.0)
+    let (chat, themes) = (t.faces("Chat"), t.faces("Themes"))
+    t.click("button", "Themes")
+    assert chat[0] != themes[0] && t.faces("Themes")[0] == chat[0] && t.faces("Chat")[0] == themes[0]
+}
+
+/// Whether something shows that it has the focus.
+fn Win.ringed(t: Win) -> bool { t.w.slab.shown.focus_anchor != ui.NO_NODE }
+
+test "whoever goes by keyboard sees which button has the focus, and whoever clicks sees no ring" {
+    let t = win("rooms", 1280.0, 800.0)
+    t.key(.Tab)
+    assert t.focused() != "" && t.ringed()
+    t.key(.Down)
+    assert t.ringed()
+    t.click("button", "Dein Konto")
+    assert t.s.play.app.screen.root.count(.Menu) == 1 && !t.ringed()
+    t.key(.Down)
+    assert t.ringed()
+}
+
+test "Tab goes round the buttons of a dialog and stops nowhere else" {
+    let t = win("rooms", 1280.0, 800.0)
+    t.click("button", "Dein Konto")
+    t.key(.Up)
+    t.key(.Enter)
+    assert t.s.play.app.screen.root.count(.Dialog) == 1
+    let way: Vec<str> = []
+    for _ in 0..5 {
+        t.key(.Tab)
+        way.push(t.focused())
+    }
+    let quietly = "Nicht mehr fragen, wenn nichts verloren geht"
+    assert std.text.join(way, "|") == "$quietly|Abbrechen|Abmelden|$quietly|Abbrechen"
 }

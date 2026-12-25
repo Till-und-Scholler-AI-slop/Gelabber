@@ -1,0 +1,149 @@
+/// Text in a list that somebody marks with the pointer and copies, as a browser lets them.
+namespace host.desk
+
+/// What the pointer did: went down once, twice or three times, went on while it was down, or came up.
+@derive(Copy, Eq, Show)
+pub enum MarkDid { Once, Word, All, Go, Done }
+
+@derive(Copy, Eq)
+struct Place { node: u32 = 0, at: u64 = 0 }
+
+/// The marked part of one text. The boxes are against its first line. `stamp` is that of the paragraph: another text
+/// under the same number is not marked.
+struct Part { node: u32, stamp: u64, text: str, boxes: Vec<ui.Rect> }
+
+struct Marking {
+    list: u32 = 0
+    from: Place = Place {}
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// The button is down.
+    held: bool = false
+    /// The hand moved so far that it does not only click.
+    moved: bool = false
+    /// In the order they are read.
+    parts: Vec<Part> = []
+}
+
+fn Desk.mark(mut d: Desk, root: view.Node, id: u32, did: MarkDid, x: f32, y: f32) needs { TextHost } {
+    match did {
+        .Once => {
+            d.unmark()
+            d.marking.list = id
+            d.marking.from = d.text_at(root, id, x, y)
+            d.marking.x = x
+            d.marking.y = y
+            d.marking.moved = false
+            d.marking.held = true
+        }
+        .Done => d.marking.held = false
+        .Go => {
+            let (from, near) = (d.marking.from, std.f32.abs(x - d.marking.x) < SHAKE && std.f32.abs(y - d.marking.y) < SHAKE)
+            if d.marking.list != id || from.node == 0 || !d.marking.moved && near { return }
+            d.marking.moved = true
+            let to = d.text_at(root, id, x, y)
+            d.span(root, id, from, to)
+        }
+        .Word | .All => {
+            let s = d.text_at(root, id, x, y)
+            let .Some(p) = d.flow.texts.get_view(s.node) else { return }
+            let text = p.doc.text.clone()
+            let none: u64 = 0
+            let (a, z) = if did is .All { (none, text.len()) } else { word_at(text, s.at) }
+            d.span(root, id, Place { node: s.node, at: a }, Place { node: s.node, at: z })
+        }
+    }
+}
+
+fn Desk.unmark(mut d: Desk) { d.marking.parts = [] }
+
+/// The word around the byte `at`, without the blanks beside it.
+fn word_at(text: str, at: u64) -> (u64, u64) {
+    let (a, z) = (at, at)
+    while a > 0 && !blank(text.byte(a - 1)) { a -= 1 }
+    while z < text.len() && !blank(text.byte(z)) { z += 1 }
+    (a, z)
+}
+
+/// The texts of a list with their places in the window, in the order they are read. Names on buttons are not among them,
+/// nor what only shows under the pointer.
+fn Desk.texts_in(d: Desk, n: view.Node, x: f32, y: f32, mut out: Vec<(u32, ui.Rect)>) {
+    if n.id.to_u64() >= d.flow.at.len() || n.kind.is_layer() || button_like(n) || n.kind is .Field | .Area | .Canvas | .Time { return }
+    let s = d.flow.style(n)
+    if s.reveal || s.rests { return }
+    let r = d.flow.at[n.id.to_u64()].offset(x, y)
+    if is_text(n, s) {
+        let (l, t, _, _) = insets(n, s)
+        if d.flow.texts.get_view(n.id) is .Some(p) && !p.doc.text.is_empty() { out.push((n.id, ui.Rect.new(r.x + l, r.y + t, p.w, p.h()))) }
+        return
+    }
+    let up = d.pane(n.id)
+    for k in n.kids { d.texts_in(k, r.x, r.y - up, mut out) }
+}
+
+fn Desk.texts_of(d: Desk, root: view.Node, list: u32) -> Vec<(u32, ui.Rect)> {
+    let out: Vec<(u32, ui.Rect)> = []
+    let .Some(n) = root.at(list) else { return out }
+    let .Some(r) = d.rect_of(root, list) else { return out }
+    for k in n.kids { d.texts_in(k, r.x, r.y - d.pane(list), mut out) }
+    out
+}
+
+fn beyond_edge(v: f32, from: f32, long: f32) -> f32 { if v < from { from - v } else if v > from + long { v - from - long } else { 0.0 } }
+
+/// The place in the nearest text: the line counts more than the column.
+fn Desk.text_at(d: Desk, root: view.Node, list: u32, x: f32, y: f32) -> Place needs { TextHost } {
+    let hit = Place {}
+    let least: f32 = 1.0e12
+    for t in d.texts_of(root, list) {
+        let far = beyond_edge(y, t.1.y, t.1.h) * 10_000.0 + beyond_edge(x, t.1.x, t.1.w)
+        if far >= least { continue }
+        least = far
+        if d.flow.texts.get_view(t.0) is .Some(p) { hit = Place { node: t.0, at: p.hit(x - t.1.x, y - t.1.y) } }
+    }
+    hit
+}
+
+fn Desk.span(mut d: Desk, root: view.Node, list: u32, from: Place, to: Place) needs { TextHost } {
+    let parts: Vec<Part> = []
+    let all = d.texts_of(root, list)
+    let (i, j): (Option<u64>, Option<u64>) = (.None, .None)
+    for k in 0..all.len() {
+        if all[k].0 == from.node { i = .Some(k) }
+        if all[k].0 == to.node { j = .Some(k) }
+    }
+    // The text where it began has left the list.
+    let .Some(first) = i else { return }
+    let .Some(last) = j else { return }
+    let back = first > last || first == last && from.at > to.at
+    let (a, z) = if back { (to, from) } else { (from, to) }
+    for k in std.num.min(first, last)..=std.num.max(first, last) {
+        let .Some(p) = d.flow.texts.get_view(all[k].0) else { continue }
+        let begin = if all[k].0 == a.node { a.at } else { 0 }
+        let end = if all[k].0 == z.node { z.at } else { p.doc.text.len() }
+        if begin >= end { continue }
+        let boxes: Vec<ui.Rect> = []
+        p.marks(begin, end, mut boxes)
+        parts.push(Part { node: all[k].0, stamp: p.stamp, text: p.doc.text[begin..end].clone(), boxes: move boxes })
+    }
+    d.marking.parts = move parts
+}
+
+/// What is marked, a line for each text. Pictures that stand like letters have no text.
+pub fn Desk.marked(d: Desk) -> str {
+    let lines: Vec<str> = []
+    for p in d.marking.parts {
+        let line = ""
+        for c in p.text.chars() { if c < PICTURE || c > PICTURE + 255 { line.push_char(std.text.Char(c)) } }
+        lines.push(move line)
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Paints the mark under the text of `n`, whose first line is at `x`, `y`.
+fn Desk.paint_marks(d: Desk, id: u32, stamp: u64, x: f32, y: f32, mut v: ui.View<Msg>) {
+    for p in d.marking.parts {
+        if p.node != id || p.stamp != stamp { continue }
+        for b in p.boxes { let _ = v.paint_rect(ui.PaintRect { at: b.offset(x, y), fill: ui.Color { a: 0.35, ..d.ink(.Accent) } }) }
+    }
+}

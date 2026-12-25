@@ -73,9 +73,18 @@ test "signing out shows the form and forgets the conversation" {
     assert !p.says("Wer kommt am Samstag")
     assert p.has("Anmelden")
     assert p.app.s.core.histories.len() == 0
+    assert !p.says("Du wurdest auf einem anderen Gerät abgemeldet.")
     // An address opened now asks for nothing in the name of whoever signs in next.
     p.tell(.Visit { path: "/settings/feedback" })
     assert p.app.s.core.link.asked.is_empty()
+}
+
+test "whoever was signed out from another device reads so" {
+    let s = sample()
+    let p = Play.start(move s.fake, begin_wide())
+    p.fake.me = .None
+    p.tell(.Text { text: std.json.encode(model.FromServer.No { id: 0, refusal: .Account(.Ended(.SignedOut)) }) })
+    assert p.has("Anmelden") && p.says("Du wurdest auf einem anderen Gerät abgemeldet.")
 }
 
 test "the language changes every word on the screen at once and is kept" {

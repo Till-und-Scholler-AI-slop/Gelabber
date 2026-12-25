@@ -311,10 +311,12 @@ test "SRV-149 a server for adults and one that the operator took out cannot be l
     let t = sample()
     t.fake.directory = true
     t.fake.delisted = .Some(model.Delisted { reason: "Werbung" })
+    t.fake.contact.reach = "hilfe@example.test"
     for x in mut t.fake.servers { if x.id == t.sofa { x.about = "Wir." } }
     let q = Play.start(move t.fake, begin_wide())
     q.settings("Verzeichnis")
     assert q.says("Der Betreiber hat den Server aus dem Verzeichnis genommen: Werbung") && q.has("Betreiber kontaktieren")
+    assert !q.says("Alle auf dieser Installation finden den Server")
     q.press_disabled("Im Verzeichnis zeigen")
 }
 

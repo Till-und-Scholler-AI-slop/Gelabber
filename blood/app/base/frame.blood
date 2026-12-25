@@ -139,10 +139,19 @@ fn Core.point(mut c: Core, mark: str, from: Option<model.Id<model.Room>>) {
     if message_of(mark) is .Some(message) && conversation_of(c.place) is .Some(room) { c.news.push(.Jump { room, message, from }) } else { c.sight(mark) }
 }
 
+/// The addresses of this server: its public one, and the one the desktop program goes to, which may be another.
+pub fn Core.homes(c: Core) -> Vec<str> {
+    let out: Vec<str> = []
+    if !c.public.is_empty() { out.push(c.public.clone()) }
+    if c.desk is .Some(d) && !d.address.is_empty() && d.address != c.public { out.push(d.address.clone()) }
+    out
+}
+
 /// Somebody pressed a link. A place of ours is a step in the history, everything else is for the subject
 /// that asks before it leads away.
 fn Core.follow(mut c: Core, move href: str) {
-    let path = if !c.public.is_empty() && href.starts_with("${c.public}/") { href[c.public.len()..href.len()].clone() } else { href.clone() }
+    let path = href.clone()
+    for home in c.homes() { if href.starts_with("$home/") { path = href[home.len()..href.len()].clone() } }
     let to = Address.of(path)
     if !path.starts_with("/") || path.starts_with("/api/") || to.place is .Lost { .. } {
         c.news.push(.Follow { href: move href })

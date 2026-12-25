@@ -6,6 +6,8 @@ priv const JSON: str = "application/json"
 /// An answer about the state is good for this long, so that asking costs nothing.
 priv const READY_MS: u64 = 1_000
 priv const WARN_EVERY_MS: u64 = 600_000
+/// A full disk often still takes a few bytes.
+priv const PROBE: u64 = 65_536
 
 /// Answers `/health`, `/ready` and `/metrics`. False for every other path.
 priv fn watch(mut e: Edge, i: u64, r: Incoming) -> bool needs { sql.Db, std.sys.Clock, std.sys.Fs } {
@@ -36,7 +38,7 @@ priv fn is_inside(e: Edge, i: u64, r: Incoming) -> bool {
 priv fn gauges(e: Edge) -> Vec<(str, u64)> needs { sql.Db } {
     let (calls, people, _) = e.app.world.call_counts()
     let out = [
-        ("gelabber_live_connections", e.sockets()), ("gelabber_people", e.app.world.people.len()), ("gelabber_servers", e.app.world.servers.len())
+        ("gelabber_live_connections", e.sockets()), ("gelabber_people", people_here(e.app.world)), ("gelabber_servers", e.app.world.servers.len())
         ("gelabber_jobs_waiting", e.app.jobs_waiting()), ("gelabber_calls", calls), ("gelabber_call_people", people)
     ].to_vec()
     let pages: Option<i64> = try sql"PRAGMA page_count".scalar<i64>()
@@ -46,6 +48,12 @@ priv fn gauges(e: Edge) -> Vec<(str, u64)> needs { sql.Db } {
     if uploads is .Some(n) { out.push(("gelabber_uploads_bytes", n.to_u64())) }
     for g in e.gauges { out.push(g.clone()) }
     out
+}
+
+priv fn people_here(w: srv.live.World) -> u64 {
+    let n: u64 = 0
+    for u in w.people.values_view() { if u.has_account() { n += 1 } }
+    n
 }
 
 /// Whether the database answers and an upload could be written. The reason is a word here and a
@@ -59,10 +67,11 @@ priv fn look_around(mut e: Edge) -> (u64, u16, str) needs { sql.Db, std.sys.Cloc
     }
     let probe = "${e.app.world.settings.files}/ready.part"
     let written: Option<()> = try {
-        std.sys.write_text(probe, "ready")?
+        std.sys.write_text(probe, "ready ".repeat(PROBE / 6))?
         std.sys.Fs.remove(probe)?
     }
     let files = if written is .Some(_) { "ok" } else { "unavailable" }
+    e.app.world.files_broken = written is .None
     let fine = database == "ok" && files == "ok"
     if !fine { e.app.world.note(.Error, "not ready", [("database", database.clone()), ("files", files.clone())].to_vec()) }
     (e.now.ms, if fine { 200 } else { 503 }, "{\"status\":\"${if fine { "ready" } else { "not_ready" }}\",\"database\":\"$database\",\"files\":\"$files\"}")

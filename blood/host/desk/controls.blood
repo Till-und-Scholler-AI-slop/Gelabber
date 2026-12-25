@@ -32,14 +32,14 @@ fn Desk.button(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let on = chosen(n)
     let bg = if n.tint().0 is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else if on { d.fill(s.selected, s) ?? d.ink(s.bg) } else { d.ink(s.bg) }
     let (bw, line) = d.border(n, s)
+    let me = v.scope_id().child("b")
     let st = v.style(ui.Style {
-        bg: .Some(bg)
+        bg: .Some(bg), focus_for: d.ring(me)
         hover_bg: if off { .Some(bg) } else { .Some(d.fill(s.hover, s) ?? bg) }
         pressed_bg: if off { .Some(bg) } else { .Some(d.fill(s.pressed, s) ?? d.fill(s.hover, s) ?? bg) }
         border_w: bw, border: .Some(line), hover_border: .Some(line), pressed_border: .Some(line)
         radius: d.radius(s, r), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap
     })
-    let me = v.scope_id().child("b")
     // What the pointer does on a note is for its canvas.
     let noted = n.spot().is_some()
     let msg = if n.kind is .Link && !n.href.is_empty() { Msg.Open { href: n.href.clone() } } else if noted { Msg.Focus { id: n.id } } else { Msg.Press { id: n.id } }
@@ -110,6 +110,7 @@ fn button_input(id: u32, ears: u32, takes: bool, folds: Fold, c: Ctx, holds: boo
         .Leave => if resting { .Send(.Unrest { id }) } else { .Pass }
         .Focus => .Send(.Focus { id })
         .Blur => .Send(.Blur { id })
+        .Text { text } => if takes || text == " " { .Pass } else { .Send(.Typed { text: text.clone() }) }
         .Key { key, .. } => {
             // `Desk.took` gets it: here nobody knows where on the keyboard it is.
             if takes && !(key is .Tab && plain(e.mods)) { return .Take }
@@ -192,7 +193,7 @@ fn typed(id: u32, many: bool, move e: ui.InputEvent, x: f32, y: f32) -> ui.Reply
         .Key { key, .. } => {
             if key is .F { n: 10 } && e.mods.shift { return .Send(.FieldMenu { id, x: e.rect.x, y: e.rect.y + e.rect.h + 4.0 }) }
             if key is .Enter { return if many && e.mods.shift { .Send(.Edit { id, op: .Type { text: "\n" } }) } else { .Send(.Enter { id }) } }
-            if key_edit(key, e.mods) is .Some(op) { .Send(.Edit { id, op: move op }) } else { .Pass }
+            if key_edit(key, e.mods, mac()) is .Some(op) { .Send(.Edit { id, op: move op }) } else { .Pass }
         }
         _ => .Pass
     }
@@ -221,15 +222,20 @@ fn Desk.list(d: Desk, n: view.Node, up: Ctx, r: ui.Rect, mut v: ui.View<Msg>) {
     let over = roll.over
     let id = n.id
     let stood = d.stood_in(n, roll.cursor)
+    let held = d.marking.held && d.marking.list == id
     let root: view view.Node = n
     v.on_input() { move e =>
         match e.kind {
             .Wheel { dy, .. } => .Send(.Scroll { id, dy })
-            .Move => if d.key_under(root, e.y) == over { .Pass } else { .Send(.Over { id, y: e.y }) }
+            .Move => if held { .Send(.Mark { id, did: .Go, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else if d.key_under(root, e.y) == over { .Pass } else { .Send(.Over { id, y: e.y }) }
             .Leave => if over == 0 { .Pass } else { .Send(.Out { id }) }
             .Focus => .Send(.Focus { id })
             .Blur => .Send(.Blur { id })
+            .Text { text } => if stood || text == " " { .Pass } else { .Send(.Typed { text: text.clone() }) }
             .Down { button: .Right, .. } => .Send(.ContextRow { id, x: e.x, y: e.y })
+            // A finger moves the list instead.
+            .Down { button: .Left, clicks } => if d.coarse { .Pass } else { .Send(.Mark { id, did: if clicks == 1 { .Once } else if clicks == 2 { .Word } else { .All }, x: e.rect.x + e.x, y: e.rect.y + e.y }) }
+            .Up { button: .Left } | .Cancel => if held { .Send(.Mark { id, did: .Done, x: 0.0, y: 0.0 }) } else { .Pass }
             .Key { key, .. } => match key {
                 .PageUp => .Send(.Pages { id, n: -1 })
                 .PageDown => if e.mods.shift { .Pass } else { .Send(.Pages { id, n: 1 }) }
@@ -290,7 +296,7 @@ fn Desk.panel(d: Desk, n: view.Node, s: kit.Style, up: Ctx, r: ui.Rect, mut v: u
     let a: f32 = if d.dark { 0.3 } else { 0.14 }
     let scrolls = scrolls(n, s)
     let c = if scrolls { Ctx { pane: n.id, ..up } } else { up }
-    if d.hides(n) { c.near = c.near || v.hover_within(v.scope_id().child("b")) || opened(n) }
+    if d.hides(n) { c.near = c.near || v.hover_within(v.scope_id().child("b")) || d.focus != 0 && n.at(d.focus).is_some() }
     let st = v.style(ui.Style {
         bg: .Some(if n.id == d.seen { d.ink(.TintAccent) } else if n.tint().0 is .Some(rgb) { ui.Color.from_rgb(rgb, 1.0) } else { d.ink(s.bg) }), border_w: bw, border: .Some(line), radius: rad
         radii: if low { .Some(ui.CornerRadii { tl: rad, tr: rad }) } else { .None }
@@ -350,7 +356,7 @@ fn Desk.slider(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
     let (least, most, value, _) = n.range() ?? (0, 1, 0, 1)
     let grip = n.kind is .Grip
     let off = n.has(view.DISABLED)
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if grip { d.ink(.AccentText) } else { ui.Color.clear() }), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
+    let st = v.style(ui.Style { focus_for: d.ring(v.scope_id().child("b")), bg: .Some(ui.Color.clear()), hover_bg: .Some(if grip { d.ink(.AccentText) } else { ui.Color.clear() }), color: .Some(ui.Color.clear()), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
     let id = n.id
     v.button_box("b", n.label, .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, if grip { Msg.Press { id } } else { Msg.Focus { id } })
     v.describe(if off { ui.DISABLED } else { 0 }, if n.text.is_empty() { "$value" } else { n.text.clone() })
@@ -407,14 +413,18 @@ fn Desk.shortcuts(d: Desk, a: app.shell.App, mut v: ui.View<Msg>) {
     v.key(.F { n: 6 }, ui.Mods {}, .Panes { by: 1 })
     v.key(.F { n: 6 }, ui.Mods { shift: true }, .Panes { by: -1 })
     if std.os.target() is .MacOs { v.key(.Char { ch: '[' }, ui.Mods { cmd: true }, .Back) } else { v.key(.Left, ui.Mods { opt: true }, .Back) }
+    if !d.marking.parts.is_empty() { v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .CopyMarked) }
     for k in a.keys() {
         // Escape alone closes something first; `Desk.draw` has it.
         if k.key == "Escape" && !k.shift { continue }
         // A key alone belongs to the text that somebody writes, and Space to the button that has the focus.
         if !(k.meta || k.alt || k.ctrl) && k.key.len() == 1 && (d.flow.editor.id != 0 || k.key == " " && d.focus != 0) { continue }
-        if key_in(k.key) is .Some(key) { v.key(key, ui.Mods { cmd: k.meta, shift: k.shift, opt: k.alt, ctrl: k.ctrl }, .Short { key: k.clone() }) }
+        if key_in(k.key) is .Some(key) { v.key(key, held(k, mac()), .Short { key: k.clone() }) }
     }
 }
+
+/// What the toolkit reports for the keys that are held with this one. See `key_edit`.
+pub fn held(k: app.base.Key, mac: bool) -> ui.Mods { ui.Mods { cmd: if mac { k.meta } else { k.ctrl }, shift: k.shift, opt: k.alt, ctrl: if mac { k.ctrl } else { k.meta } } }
 
 /// The key of the window for the name that a browser gives it.
 fn key_in(name: str) -> Option<ui.KeyIn> {
@@ -482,7 +492,7 @@ fn Desk.cutter(d: Desk, n: view.Node, s: kit.Style, c: Ctx, r: ui.Rect, mut v: u
         }
     }
     v.end(g)
-    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: d.radius(s, r), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
+    let st = v.style(ui.Style { focus_for: d.ring(v.scope_id().child("b")), bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: d.radius(s, r), font: ui.Font.sized(1.0, ui.FACE_REGULAR), pad: ui.Insets.zero(), skip_text_measure: true, transition: .Snap })
     let id = n.id
     v.button_box("b", n.label, .Fixed { pt: r.w }, .Fixed { pt: r.h }, st, Msg.Focus { id })
     v.on_input() { move e => match e.kind {

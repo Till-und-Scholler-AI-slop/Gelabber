@@ -57,7 +57,7 @@ test "OPS-010 accounts are found by name, user name, address and id, by what is 
         let s = office()?
         let rafi = s.rafi.user
         assert listed(mut s, "", .All)? == "eva rafi till"
-        assert listed(mut s, " RAF", .All)? == "rafi" && listed(mut s, "eva@", .All)? == "eva" && listed(mut s, "${rafi.n}", .All)? == "rafi"
+        assert listed(mut s, " RAF", .All)? == "rafi" && listed(mut s, "@rafi", .All)? == "rafi" && listed(mut s, "eva@", .All)? == "eva" && listed(mut s, "${rafi.n}", .All)? == "rafi"
         // What means something to a search in the database is only a character here.
         assert listed(mut s, "%", .All)? == "" && listed(mut s, "_", .All)? == ""
         assert (try listed(mut s, "x".repeat(101), .All)) is .Err(.Bad { field: .Name, why: .Long })
@@ -248,7 +248,9 @@ test "OPS-026 a blocked server shows nobody anything but the reason, and everyth
         assert server_of(mut s, .Block { server: s.server, bar: bar.clone(), tell: true })?.blocked == .Some(bar.clone())
         assert (try srv.live.need_room(s.world, rafi, s.text, .See)) is .Err(.Blocked(b)) && b == bar
         let events = s.heard(rafi)?
-        assert events.any({ e => e is .Server(.Blocked { bar: .Some(b), .. }) && b.why == "Spam" }) && events.any({ e => e is .Server(.RoomGone(_)) })
+        // The reason comes before the channels go, or the app would say that a channel is gone.
+        let told = events.find_index({ e => e is .Server(.Blocked { bar: .Some(b), .. }) && b.why == "Spam" }) ?? 99
+        assert told < (events.find_index({ e => e is .Server(.RoomGone(_)) }) ?? 0)
         let mails = mailed()?
         assert mails.len() == 1 && mails[0].user == .Some(s.till.user) && mails[0].body_en.contains("Your server ‘Home’ is blocked")
         assert card_of(mut s, .Account { id: s.till.user })?.written.len() == 1
@@ -344,7 +346,7 @@ test "OPS-016 an operator deletes an account at once, after a decision about eac
         assert !s.world.servers.contains(second) && server_of(mut s, .Server { id: server })?.owner.id == till.user
         assert listed(mut s, "rafi", .All)? == "" && srv.accounts.email_of(rafi)? is .None
         let mails = mailed()?
-        assert mails.len() == 2 && mails.any({ m => m.user == .Some(till.user) && m.title_en == "You now own a server on Gelabber" }) && mails.any({ m => m.address == email })
+        assert mails.len() == 2 && mails.any({ m => m.user == .Some(till.user) && m.title_en == "You now own a server on Gelabber" }) && mails.any({ m => m.address == email && m.body_en.contains("The operators of") && m.body_en.contains("Then contact: ") })
         assert audited()?.any({ a => a.act == "accounts.delete" && a.detail.starts_with("Fraud; ") && a.detail.contains("server ${second.n} deleted") })
     }
 }
@@ -356,7 +358,8 @@ test "ACC-225 whoever is disabled learns whom to ask: the contact the operator n
         let bar = model.Bar { why: "Spam" }
         let _ = sql"UPDATE accounts SET language = 'en' WHERE user = $rafi".exec()?
         let _ = mailed()?
-        for (contact, shown, back) in [("", "/en/imprint", "till@example.org"), ("help@example.org", "help@example.org", "help@example.org"), ("https://example.org/ask", "https://example.org/ask", "till@example.org")] {
+        let imprint: Vec<(model.Setting, str)> = [(.PublicPages, "yes"), (.OperatorName, "Till"), (.OperatorStreet, "Weg 1"), (.OperatorCity, "1 Ort"), (.OperatorEmail, "till@example.org")]
+        for (contact, shown, back) in [("", ": till@example.org", "till@example.org"), ("help@example.org", "help@example.org", "help@example.org"), ("https://example.org/ask", "https://example.org/ask", "till@example.org")] {
             s.world.set(.Contact, contact)?
             let _ = card_of(mut s, .Disable { id: rafi, bar: bar.clone() })?
             let got = mailed()?
@@ -364,5 +367,9 @@ test "ACC-225 whoever is disabled learns whom to ask: the contact the operator n
             let _ = card_of(mut s, .Enable { id: rafi })?
             let _ = mailed()?
         }
+        s.world.set(.Contact, "")?
+        for (of, value) in imprint { s.world.set(of, value)? }
+        let _ = card_of(mut s, .Disable { id: rafi, bar })?
+        assert mailed()?[0].body_en.contains("/en/imprint")
     }
 }

@@ -144,11 +144,30 @@ test "paths go to the portal and come back whole" {
 }
 
 test "the dialog programs get the title and the name as one word each" {
-    assert tools(Dialog { title: "Save file", save_as: "a b.png" }, "/home/x")[0].1 == ["--file-selection", "--save", "--confirm-overwrite", "--title=Save file", "--filename=/home/x/Downloads/a b.png"]
+    assert tools(Dialog { title: "Save file", save_as: "a b.png" }, "/home/x/Downloads")[0].1 == ["--file-selection", "--save", "--confirm-overwrite", "--title=Save file", "--filename=/home/x/Downloads/a b.png"]
     assert tools(Dialog { title: "T", save_as: "" }, "/home/x")[1].1.len() == 6
 }
 
 fn notice(text: str, quiet: bool) -> app.base.Banner { app.base.Banner { tag: "room.4", title: "Mira", text: text.clone(), path: "/d/4?m=7", quiet } }
+
+test "the desktop is asked for its service for notices at the start, and again when one comes or goes" {
+    let t = Talk.begin(":1.42", false)
+    answers(mut t, "GetServerInformation", [text("dunst")])
+    assert takes(mut t) == [.Notices { may: .Yes }]
+    t.ask(.Show { banner: notice("Hallo", false), face: .None })
+    answers(mut t, "Notify", [.U32(9)])
+    t.out.clear()
+    t.hear(host.dbus.signal(BUS_AT, host.dbus.BUS, "NameOwnerChanged", [text(NOTICES), text(":1.9"), text("")]))
+    fails(mut t, "GetServerInformation")
+    assert takes(mut t) == [.Notices { may: .No }]
+    t.out.clear()
+    t.hear(host.dbus.signal(BUS_AT, host.dbus.BUS, "NameOwnerChanged", [text(NOTICES), text(""), text(":1.50")]))
+    answers(mut t, "GetServerInformation", [text("mako")])
+    assert takes(mut t) == [.Notices { may: .Yes }]
+    // The new one does not know the notice of the old one.
+    t.ask(.Show { banner: notice("Noch da?", false), face: .None })
+    assert said(t, "Notify").body[1] == .U32(0)
+}
 
 test "a notice takes the place of the one before, leads somewhere when it is pressed, and goes away" {
     let t = starting()

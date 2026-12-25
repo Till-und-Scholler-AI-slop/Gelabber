@@ -26,8 +26,8 @@ pub fn World.block(mut w: World, server: model.Id<model.Server>, bar: Option<mod
     }
     w.touched = true
     let _ = w.servers.modify(server, { mut c => c.blocked = bar.clone() })
+    mark(mut w, server, .Bar)
     mark(mut w, server, .Board)
-    w.tell(.Server(server), .Server(.Blocked { server, bar: bar.clone() }))
 }
 
 pub fn World.blocked(w: World, server: model.Id<model.Server>) -> Option<model.Bar> { match w.servers.get_view(server) { .Some(c) => c.blocked.clone(), .None => .None } }

@@ -91,6 +91,11 @@ test "OPS-045 the overview counts accounts, servers, messages, files and connect
         let _ = sql"INSERT INTO files(id, owner, name, mime, size, width, height, state, at_ms, room, message) VALUES($file, 1, 'a', 'b', 700, 1, 1, 1, 0, 1, 1)".exec()?
         let _ = sql"INSERT INTO sign_ins(id, user, token, made_ms, seen_ms) VALUES(1, ${s.till.user}, 'a', 0, 0), (2, ${s.till.user}, 'b', 0, 0)".exec()?
         let _ = sql"INSERT INTO waiting(id, email, password, language, name, username, invite, made_ms) VALUES(1, 'neu@example.org', '', 'de', '', '', '', 0)".exec()?
+        // Neither a bot nor what is left of a deleted account is one.
+        let bot: model.Id<model.User> = s.world.new_id()
+        s.world.people.insert(bot, model.User { id: bot, name: "Uhr", username: "uhr", bot: true })
+        let gone: model.Id<model.User> = s.world.new_id()
+        s.world.people.insert(gone, model.User { id: gone, name: "", username: "", state: .Gone })
         let (till, rafi) = (s.till.clone(), s.rafi.clone())
         sit(mut s, till, true, true)?
         sit(mut s, till, false, true)?
@@ -125,6 +130,8 @@ test "OPS-005 every operator hears at the start and on the overview what was set
         let .Operator(.Overview(p)) = ask(mut s, s.till.clone(), .Overview)? else { assert false }
         assert p.warnings == [model.Operator.Warning.ProxySilent]
         assert start(s.world, s.till)? is .Some(x) && x.warnings == p.warnings
+        s.world.files_broken = true
+        assert start(s.world, s.till)? is .Some(x) && x.warnings == [model.Operator.Warning.FilesBroken, .ProxySilent]
     }
 }
 

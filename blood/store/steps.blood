@@ -102,6 +102,12 @@ pub layer Reported: sql.Db needs { sql.Db, std.sys.Stdio } {
         if got is .Err(e) && e != .UniqueViolation { std.sys.Stdio.eprintln("database: $e in $s") }
         got?
     }
+    fn commit(tx_id: u64) fails { sql.Error } {
+        // On a full disk every statement may work, and only this one not.
+        let got = try sql.Db.commit(tx_id)
+        if got is .Err(e) { std.sys.Stdio.eprintln("database: $e while it kept a change") }
+        got?
+    }
     ..
 }
 

@@ -229,7 +229,7 @@ fn draw_listing(s: State, c: app.base.Core, h: model.Server, mut b: view.Build<M
     if s.finding.standing is .Some(d) { kit.notice(mut b, kit.Notice { text: lang.joining.delisted(c.language, d, c.zone()), mood: .Danger, inside: true }) { mut _ => {} }; app.contact.reach(c, mut b) }
     let off = !on && (!why.is_empty() || s.finding.standing.is_some())
     b.el(.Col, "set-group") { mut b =>
-        kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
+        kit.switch(mut b, kit.Switch { label: c.t(lang.joining.LISTED), hint: if off && !why.is_empty() { why.clone() } else if s.finding.standing.is_some() { "" } else { c.t(lang.joining.LISTED_HINT) }, on, saved: c.is_done("server.listing"), error: s.edit.why(c, "server.listing"), flags: if off { view.DISABLED } else { 0 } }, if on { Msg.Find(.Unlist) } else { Msg.Find(.List(now.clone())) })
     }
     if !on { return }
     kit.group(mut b, kit.Group { title: c.t(lang.joining.DOOR) }) { mut b =>

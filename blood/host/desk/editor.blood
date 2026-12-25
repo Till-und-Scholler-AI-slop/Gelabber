@@ -15,6 +15,8 @@ pub enum EditOp {
     Click { x: f32, y: f32, extend: bool, clicks: u32 }
     DragTo { x: f32, y: f32 }
     Backspace, Delete, All, Copy, Cut, Paste, Undo, Redo
+    /// Deletes from the caret to here, or what is selected.
+    Clear { to: Go }
 }
 
 struct Snap { text: str, at: u64 }
@@ -195,6 +197,13 @@ pub fn Editor.edit(mut e: Editor, text: str, r: Rich, op: EditOp) -> Edited need
             e.remember(text, false)
             return e.replace(text, a, if a != z { z } else { ui.next_utf8_cluster(text, z, text.len()) }, "")
         }
+        .Clear { to } => {
+            let end = if a != z { a } else { e.target(text, r, to) }
+            let (from, till) = if a != z { (a, z) } else { (std.num.min(z, end), std.num.max(z, end)) }
+            if from == till { return Edited {} }
+            e.remember(text, false)
+            return e.replace(text, from, till, "")
+        }
         .All => {
             e.anchor = 0
             e.caret = text.len()
@@ -272,22 +281,25 @@ fn Editor.place(mut e: Editor, text: str, r: Rich, w: f32, h: f32) needs { TextH
     e.dy = std.num.max<f32>(0.0, std.num.min<f32>(e.dy, r.h() - h))
 }
 
+/// Whether the keyboard is one of a Mac: Command there does what Ctrl does elsewhere.
+pub fn mac() -> bool { std.os.target() is .MacOs }
+
 /// What a key does in a text, or `.None` if it is no key for texts. The systems send a letter as text
 /// while an input method is on and as a key otherwise, and the space bar always as a key.
-fn key_edit(key: ui.KeyIn, mods: ui.Mods) -> Option<EditOp> {
-    let mac = std.os.target() is .MacOs
-    let cmd = if mac { mods.cmd } else { mods.ctrl }
-    let word = if mac { mods.opt } else { mods.ctrl }
+/// The toolkit calls Command on a Mac and Ctrl elsewhere `cmd`, and Ctrl on a Mac and the Windows key elsewhere `ctrl`.
+fn key_edit(key: ui.KeyIn, mods: ui.Mods, mac: bool) -> Option<EditOp> {
+    let cmd = mods.cmd
+    let word = if mac { mods.opt } else { cmd }
     let extend = mods.shift
     let op: EditOp = match key {
         .Left => .Move { to: if mac && cmd { .LineStart } else if word { .WordLeft } else { .Left }, extend }
         .Right => .Move { to: if mac && cmd { .LineEnd } else if word { .WordRight } else { .Right }, extend }
         .Up => .Move { to: if mac && cmd { .Start } else { .Up }, extend }
         .Down => .Move { to: if mac && cmd { .End } else { .Down }, extend }
-        .Home => .Move { to: .LineStart, extend }
-        .End => .Move { to: .LineEnd, extend }
-        .Backspace => .Backspace
-        .Delete => .Delete
+        .Home => .Move { to: if !mac && cmd { .Start } else { .LineStart }, extend }
+        .End => .Move { to: if !mac && cmd { .End } else { .LineEnd }, extend }
+        .Backspace => if word { .Clear { to: .WordLeft } } else if mac && cmd { .Clear { to: .LineStart } } else { .Backspace }
+        .Delete => if word { .Clear { to: .WordRight } } else { .Delete }
         .Space => if cmd { return .None } else { .Type { text: " " } }
         .Char { ch } => {
             if !cmd {

@@ -238,6 +238,7 @@ priv fn settings(w: srv.live.World) -> model.Operator.Reply {
 
 /// All of them or none.
 priv fn set(mut w: srv.live.World, me: Operator, values: Vec<model.Setting.Value>) needs { sql.Db, std.sys.Clock } fails { sql.Error, model.Refusal } {
+    let reach = w.reach()
     for v in values {
         let s = v.of
         let value = if v.value.trim().is_empty() { s.usual() } else { s.clean(v.value)? }
@@ -246,7 +247,9 @@ priv fn set(mut w: srv.live.World, me: Operator, values: Vec<model.Setting.Value
         w.set(s, value)?
         record(mut w, me, "settings.change", 0, "${std.json.encode(s)}: ${std.json.encode(old)} -> ${std.json.encode(value)}")?
         let on = value == "yes"
-        if s is .Contact { w.tell(.Everyone, .Contact(.Reach(value))) } else if s is .Directory { w.tell(.Everyone, .Join(.Directory(on))) }
+        if s is .Directory { w.tell(.Everyone, .Join(.Directory(on))) }
         if s is .InvitedOnly { for id in srv.accounts.operators(w)? { w.tell(.User(id), .Operator(.InvitedOnly(on))) } }
     }
+    // The imprint stands in for a contact, so its fields count as well.
+    if w.reach() != reach { w.tell(.Everyone, .Contact(.Reach(w.reach()))) }
 }
