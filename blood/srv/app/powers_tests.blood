@@ -456,6 +456,8 @@ test "ACC-193 a vote of a blocked person counts for nobody else, until they vote
         assert s.heard(rafi)?.is_empty()
         assert last_of(mut s, rafi, room)?.poll is .Some(p) && p.counts == [1, 0] && p.voters == 1
         assert last_of(mut s, till, room)?.poll is .Some(p) && p.counts == [0, 1] && p.voters == 1 && p.mine == [1]
+        // Their archive says the same, because another answer in it would tell them of the block.
+        assert srv.live.shared_words(srv.polls.share(till.user))?.contains("\"answers\":[1]}")
         s.world.act<()>(.None) { mut w => w.drop_block(rafi.user, till.user)? }?
         // The other one votes, and whoever voted alone still counts themselves.
         let _ = s.heard(till)?

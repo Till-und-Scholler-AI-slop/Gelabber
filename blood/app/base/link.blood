@@ -24,7 +24,7 @@ pub struct Asked { id: u64, command: model.Command, sent_ms: i64 = 0 }
 pub struct Link {
     phase: Phase = .Off
     asked: Vec<Asked> = []
-    /// Attempts since the last time the connection stood for a while.
+    /// Attempts since the last time the connection stood.
     tries: u64 = 0
     /// Whose session it was when it stood last.
     priv whose: Option<model.Id<model.User>> = .None
@@ -38,6 +38,8 @@ pub struct Link {
     /// said something. 0 for never.
     priv gone_ms: i64 = 0
     priv back_ms: i64 = 0
+    /// So many times in a row it broke soon after it stood.
+    priv brief: u64 = 0
     /// Since when it stands.
     priv stood_ms: i64 = 0
     priv heard_ms: i64 = 0
@@ -57,6 +59,8 @@ const BEAT_MS: i64 = 15_000
 /// The first attempt after a break starts at once, and each later one after twice the time.
 const PAUSE_FIRST: i64 = 200
 const PAUSE_MOST: i64 = 2000
+/// A connection that breaks earlier did not really stand.
+const BRIEF_MS: i64 = 3000
 /// Another window has to be closed first.
 const FULL_MS: i64 = 30_000
 /// Before the server ever answered. The person sees how long it takes.
@@ -189,7 +193,10 @@ pub fn Link.closed(mut l: Link, now: i64, mut fx: Vec<Fx>) {
 
 fn Link.pause(mut l: Link, now: i64, mut fx: Vec<Fx>) {
     // A server that greets and hangs up at once must not be asked again and again without a pause.
-    if l.phase is .Live && now - l.stood_ms >= BEAT_MS { l.tries = 0 }
+    if l.phase is .Live {
+        l.brief = if now - l.stood_ms >= BRIEF_MS { 0 } else { l.brief + 1 }
+        l.tries = if l.brief > 1 { l.brief - 1 } else { 0 }
+    }
     let tries = l.tries
     l.tries += 1
     l.full = false
@@ -310,6 +317,7 @@ fn Link.live(mut l: Link, now: i64, mut fx: Vec<Fx>) {
         fx.push(.After { tag: SHOWN.clone(), ms: QUIET_MS })
     }
     l.phase = .Live
+    l.tries = 0
     l.stood_ms = now
     l.full = false
     l.gone_ms = 0

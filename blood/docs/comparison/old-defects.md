@@ -72,7 +72,7 @@ Missing without a decision about it in [decisions.tsv](../functions/decisions.ts
 - **Rules between two functions are where the new version was wrong**: a block and an old message, a warning and a notice, a change of account and a lost connection. Each function alone was right and tested. The old version had its defects in the same places.
 - **Some tests looked at nothing.** In the browser tests a helper that should say which element has the focus returned the text of the whole page when none had it, and three waits were given a function that always counts as true. Five tests passed whatever the page did. Planting a defect showed it; reading had not.
 - **The pretend server is a second place to be wrong.** The app's tests are fast because they talk to a stand-in. Where it is more patient than the server, a defect passes.
-- **A test about cost found a mistake in one of these repairs.** The repair of the search read a whole table, and the test that counts the pages each command reads refused it.
+- **Tests about rules for everything found three mistakes in these repairs.** One repair read a whole table for each search, and the test that counts the pages each command reads refused it. The repair for blocked people brought a table of its own, and the tests that go through all tables asked what becomes of its rows when a person leaves and whether they are in the archive. Nobody had to think of these questions again.
 - **Most of what is "impossible" comes from three decisions, not from the language**: one connection on which everything comes in order, one process that holds the state, and one client for web and desktop. A version in Rust and TypeScript could have made the same three.
 
 ## What the numbers do not show

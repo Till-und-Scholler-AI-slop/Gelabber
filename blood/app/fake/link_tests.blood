@@ -123,8 +123,8 @@ test "a server that greets and hangs up at once is not asked without a pause" {
         f.cut(true)
         f.settle(mut c)
     }
-    // The first break after a good while is mended at once, and what follows it at once waits.
-    assert f.attempts == before + 1
+    // One break soon after another is still mended at once, and from then on the client waits.
+    assert f.attempts == before + 2
     f.pass(mut c, 2000)
     assert c.link.phase == .Live
 }
