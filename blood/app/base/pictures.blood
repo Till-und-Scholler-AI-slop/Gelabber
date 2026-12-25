@@ -129,6 +129,7 @@ fn Pictures.hear(mut p: Pictures, t: CallTold) {
             p.seen.retain { x => x != shot }
             if on { p.seen.push(shot) }
         }
+        .Died { .. } => p.seen.clear()
         .Gone { seat } => {
             p.seen.retain { x => x.seat != seat }
             p.watched.retain { x => x != seat }

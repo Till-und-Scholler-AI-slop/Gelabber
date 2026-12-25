@@ -50,6 +50,7 @@ fn arranged(o: host.call.Order) -> Option<str> {
     let does = match what {
         .Join { join, muted, deafened, .. } => "join over port ${join.udp}, muted $muted, deafened $deafened"
         .Renew { .. } => "go on in another seat"
+        .Revive { .. } => "go on in another seat with a new engine"
         .Resume => "say again how the call stands"
         .Leave => "leave"
         .Set { muted, deafened } => "muted $muted, deafened $deafened"

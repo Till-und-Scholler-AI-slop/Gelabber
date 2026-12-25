@@ -92,6 +92,8 @@ const DO = {
     // What carries nothing is only its name.
     const [name, fields] = typeof event === "string" ? [event, {}] : Object.entries(event)[0];
     if (name === "Ended") end();
+    // The next one with this number brings a canvas of their own.
+    if (name === "Gone") for (const source of ["Camera", "Live"]) { tiles.get(`${fields.seat} ${source}`)?.shut(); tiles.delete(`${fields.seat} ${source}`); }
     // The server has ended what is not allowed any more; the devices have to go dark too.
     if (name === "Rights") { const r = fields[0]; if (!r.camera) dark("Camera"); if (!r.live) dark("Live"); }
     const size = (seat, source) => tiles.get(`${seat} ${source}`)?.size;
@@ -148,11 +150,13 @@ function finish() {
 // Nobody would hear anything any more, and the page would show a call that goes on.
 function broke(e) {
   if (!engine) return;
-  // Only Chromium's stack begins with the message.
-  tell("Trouble", { what: "engine", why: `${e}\n${e.stack}` });
   engine.call = 0n;
   for (const lane of ["Main", "Sound"]) { links[lane]?.link?.close(); links[lane] = null; }
-  tell("Ended", { why: "Lost" });
+  // Without a word: the page goes on with its camera and its Live in the next call.
+  drop("Camera");
+  drop("Live");
+  // Only Chromium's stack begins with the message.
+  tell("Died", { why: `${e}\n${e.stack}` });
   finish();
 }
 

@@ -63,7 +63,12 @@ fn Calls.note(mut c: Calls, what: CallHappened, now_ms: i64) {
     c.log = .Some(move l)
 }
 
-/// Writes down what the call engine tells.
+/// Takes the news of the call engine and writes it down.
+pub fn Core.hear_call(mut c: Core, t: CallTold) {
+    c.calls.hear(t)
+    c.calls.write_down(t, c.now_ms)
+}
+
 fn Calls.write_down(mut c: Calls, t: CallTold, now_ms: i64) {
     // On the way to another call the log is that one's already.
     if c.here is .None || c.going.is_some() { return }
@@ -74,6 +79,7 @@ fn Calls.write_down(mut c: Calls, t: CallTold, now_ms: i64) {
             c.measured(CallPoint {})
         }
         .Returned => c.note(.Slept, now_ms)
+        .Died { .. } => c.note(.Trouble { what: .Engine, how: .Broken }, now_ms)
         .Trouble { what, how, .. } => c.note(.Trouble { what, how }, now_ms)
         .Works { what } => c.note(.Works { what }, now_ms)
         .Unheard { on } => c.note(.Unheard { on }, now_ms)
