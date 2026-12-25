@@ -30,6 +30,9 @@ pub struct World {
     pub frames: AtomicU64,
     pub bytes: AtomicU64,
     pub storm: AtomicBool,
+    /// Rooms that people opened later, and those of them that the Rust server confirmed.
+    pub asked: AtomicU64,
+    pub opened: AtomicU64,
 }
 
 impl World {
@@ -77,6 +80,18 @@ fn cpu_s() -> f64 {
     s(u.ru_utime) + s(u.ru_stime)
 }
 
+/// Everybody opens a room with so many readers, and what the last measurement left unfinished ends.
+async fn open(w: &Arc<World>, readers: usize) -> Value {
+    side::open_rooms(w, readers).await;
+    let begin = now_ns();
+    loop {
+        let seen = w.frames.load(Relaxed);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if w.frames.load(Relaxed) - seen < 100 || now_ns() - begin > 60_000_000_000 { break }
+    }
+    json!({"waited_s": (now_ns() - begin) as f64 / 1e9})
+}
+
 /// `rate` messages a second for `secs` seconds into the rooms with `readers` readers, sent whether or not the earlier ones arrived.
 async fn steady(w: &Arc<World>, readers: usize, rate: f64, secs: f64) -> Value {
     let groups: Vec<(usize, Vec<usize>)> = w.of(readers).iter().map(|g| (g.at, g.members.clone())).collect();
@@ -118,7 +133,7 @@ async fn steady(w: &Arc<World>, readers: usize, rate: f64, secs: f64) -> Value {
 
 /// `writers` people write `count` messages into the first room with `readers` readers, each the next one after its answer.
 async fn fill(w: &Arc<World>, readers: usize, count: usize, writers: usize) -> Value {
-    let (g, members) = { let g = w.of(readers)[0]; (g.at, g.members.clone()) };
+    let Some((g, members)) = w.of(readers).first().map(|g| (g.at, g.members.clone())) else { return json!({"error": "no such rooms"}) };
     let first = w.used.fetch_add(count as u64, Relaxed) as usize;
     if first + count > w.slots.len() { return json!({"error": "no numbers left"}) }
     // On both servers the writers are connected and hear what is written.
@@ -178,6 +193,7 @@ async fn run(w: &Arc<World>, line: &str) -> Value {
         "connect" => connect(w, n(1)).await,
         "leave" => { for p in w.people() { p.leave().await } tokio::time::sleep(Duration::from_millis(500)).await; json!({}) }
         "idle" => { let cpu = cpu_s(); tokio::time::sleep(Duration::from_secs_f64(f(1))).await; json!({"own_cpu_s": cpu_s() - cpu}) }
+        "open" => open(w, n(1)).await,
         "steady" => steady(w, n(1), f(2), f(3)).await,
         "fill" => fill(w, n(1), n(2), n(3)).await,
         "pages" => { let (near, far) = side::pages(w, n(1), n(2)).await; json!({"next_page_ms": spread(near), "jump_ms": spread(far)}) }
@@ -202,7 +218,7 @@ fn main() {
         let port: u16 = port.parse().unwrap();
         let w = Arc::new(World {
             side: Side::new(side, state), http: Http::new(port), slots: (0..2_000_000).map(|_| Slot::default()).collect(), used: AtomicU64::new(0),
-            people: OnceLock::new(), groups: OnceLock::new(), broken: AtomicU64::new(0), refused: AtomicU64::new(0), frames: AtomicU64::new(0), bytes: AtomicU64::new(0), storm: AtomicBool::new(false),
+            people: OnceLock::new(), groups: OnceLock::new(), broken: AtomicU64::new(0), refused: AtomicU64::new(0), frames: AtomicU64::new(0), bytes: AtomicU64::new(0), storm: AtomicBool::new(false), asked: AtomicU64::new(0), opened: AtomicU64::new(0),
         });
         let mut lines = BufReader::new(tokio::io::stdin()).lines();
         while let Ok(Some(line)) = lines.next_line().await {

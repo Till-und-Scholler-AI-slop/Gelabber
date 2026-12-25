@@ -1,14 +1,14 @@
 //! What the two servers do differently: how one signs in, writes, reads and hears.
 //!
 //! Blood: everything after signing in is a command on the one WebSocket. The server sends every event of every server of a person.
-//! Rust: commands are HTTP requests, events come over `/ws` for the topics a client asks for. The web client asks for those of the
-//! server that is open; here everybody asks for all of theirs, because a reader has to hear the room.
+//! Rust: commands are HTTP requests, events come over `/ws` for the topics a client asks for. As the web client does, everybody asks for
+//! all their servers and for the room that they have open; whoever has to read a room opens it first (`open_rooms`).
 use crate::net::{Reader, Writer, now_ns, socket, unix_ms};
 use crate::{World, text_of};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify, Semaphore, oneshot};
 
@@ -20,7 +20,7 @@ impl Side {
 }
 
 /// A server with one room to write in. `at` is its place in the list; `members` are places in `World.people`.
-pub struct Group { pub at: usize, pub readers: usize, pub members: Vec<usize>, server: String, room: String, voice: String, code: String }
+pub struct Group { pub at: usize, pub readers: usize, pub members: Vec<usize>, server: String, room: String, code: String }
 
 pub struct Person {
     n: usize,
@@ -28,6 +28,8 @@ pub struct Person {
     csrf: String,
     /// The groups this person is in.
     groups: Vec<usize>,
+    /// Which of them is on the screen.
+    open: AtomicUsize,
     writer: Mutex<Option<Writer>>,
     asked: std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>,
     ids: AtomicU64,
@@ -41,7 +43,7 @@ pub struct Person {
 
 impl Person {
     fn new(n: usize, cookie: String, csrf: String, groups: Vec<usize>) -> Person {
-        Person { n, cookie, csrf, groups, writer: Mutex::new(None), asked: Default::default(), ids: AtomicU64::new(1 << 40), live: Notify::new(), state: AtomicU64::new(0), back_ms: AtomicU64::new(0), loaded_ms: AtomicU64::new(0), tries: AtomicU64::new(0) }
+        Person { n, cookie, csrf, open: AtomicUsize::new(groups.first().copied().unwrap_or(0)), groups, writer: Mutex::new(None), asked: Default::default(), ids: AtomicU64::new(1 << 40), live: Notify::new(), state: AtomicU64::new(0), back_ms: AtomicU64::new(0), loaded_ms: AtomicU64::new(0), tries: AtomicU64::new(0) }
     }
     fn headers(&self) -> String { if self.csrf.is_empty() { format!("Cookie: sid={}\r\n", self.cookie) } else { format!("Cookie: gelabber_session={}; gelabber_csrf={}\r\nX-CSRF-Token: {}\r\n", self.cookie, self.csrf, self.csrf) } }
     pub async fn wait_live(&self) { while self.state.load(Relaxed) != 2 { let _ = tokio::time::timeout(Duration::from_millis(50), self.live.notified()).await; } }
@@ -124,7 +126,11 @@ async fn listen(w: &Arc<World>, p: &Arc<Person>, r: &mut Reader, topics: usize, 
             } else if b.starts_with(b"{\"Welcome\"") || b.starts_with(b"{\"Back\"") { if let Some(t) = ready.take() { let _ = t.send(()); } }
         } else if b.starts_with(b"{\"op\":\"e\"") { w.heard(b, came) }
         else if b.starts_with(b"{\"op\":\"h\"") { p.say("{\"op\":\"h\"}").await; }
-        else if b.starts_with(b"{\"op\":\"ok\"") { left -= 1; if left == 0 && let Some(t) = ready.take() { let _ = t.send(()); } }
+        else if b.starts_with(b"{\"op\":\"ok\"") {
+            if left == 0 { w.opened.fetch_add(1, Relaxed); continue }
+            left -= 1;
+            if left == 0 && let Some(t) = ready.take() { let _ = t.send(()); }
+        }
         else if b.starts_with(b"{\"op\":\"err\"") || b.starts_with(b"{\"op\":\"resync\"") { w.refuse(&String::from_utf8_lossy(b)) }
     }
 }
@@ -140,11 +146,30 @@ async fn open(w: &Arc<World>, p: &Person) -> std::io::Result<(Reader, usize)> {
     let (mut x, r) = socket(w.http.port, "/ws", &p.headers()).await?;
     for g in p.groups.iter().map(|g| &w.groups.get().unwrap()[*g]) {
         let s = &g.server;
-        for t in [format!("{{\"op\":\"s\",\"s\":\"{s}\"}}"), format!("{{\"op\":\"s\",\"s\":\"{s}\",\"c\":\"{}\"}}", g.room), format!("{{\"op\":\"s\",\"s\":\"{s}\",\"c\":\"{}\"}}", g.voice)] { x.text(&t).await? }
+        x.text(&format!("{{\"op\":\"s\",\"s\":\"{s}\"}}")).await?;
     }
+    x.text(&room_topic("s", &w.groups.get().unwrap()[p.open.load(Relaxed)])).await?;
     x.text("{\"op\":\"f\",\"on\":true}").await?;
     *p.writer.lock().await = Some(x);
-    Ok((r, p.groups.len() * 3))
+    Ok((r, p.groups.len() + 1))
+}
+
+fn room_topic(op: &str, g: &Group) -> String { format!("{{\"op\":\"{op}\",\"s\":\"{}\",\"c\":\"{}\"}}", g.server, g.room) }
+
+/// Everybody who is in a room with so many readers has it on the screen afterwards. Blood's server sends every room anyway.
+pub async fn open_rooms(w: &Arc<World>, readers: usize) {
+    if w.side.kind == Kind::Blood { return }
+    let all = w.groups.get().unwrap();
+    for p in w.people.get().unwrap() {
+        let (old, Some(new)) = (p.open.load(Relaxed), p.groups.iter().copied().find(|g| all[*g].readers == readers)) else { continue };
+        if old == new || p.is_away() { continue }
+        p.open.store(new, Relaxed);
+        w.asked.fetch_add(1, Relaxed);
+        p.say(&room_topic("u", &all[old])).await;
+        p.say(&room_topic("s", &all[new])).await;
+    }
+    let until = now_ns() + 60_000_000_000;
+    while w.opened.load(Relaxed) < w.asked.load(Relaxed) && now_ns() < until { tokio::time::sleep(Duration::from_millis(20)).await }
 }
 
 /// What a client shows after it is connected: the newest page of the open room. Rust also asks for its lists, which Blood's first text has.
@@ -181,7 +206,7 @@ pub fn stay(w: Arc<World>, p: Arc<Person>) {
                 if w2.storm.load(Relaxed) {
                     // The Rust web client spreads its questions over a second.
                     if w2.side.kind == Kind::Rust { tokio::time::sleep(Duration::from_millis(p2.n as u64 * 7919 % 1000)).await }
-                    first_page(&w2, &p2, &w2.groups.get().unwrap()[p2.groups[0]]).await;
+                    first_page(&w2, &p2, &w2.groups.get().unwrap()[p2.open.load(Relaxed)]).await;
                 }
                 p2.loaded_ms.store(unix_ms(), Relaxed);
                 tokio::time::sleep(Duration::from_secs(3)).await;
@@ -337,13 +362,13 @@ async fn make(w: &Arc<World>, p: &Arc<Person>, at: usize, readers: usize, member
         let first: Value = loop { let (k, b) = r.next().await.unwrap(); if k == 1 { let v: Value = serde_json::from_slice(r.bytes(b)).unwrap(); if !v["Welcome"].is_null() { break v } } };
         x.close().await;
         let room = |kind: &str| first["Welcome"]["start"]["servers"]["rooms"].as_array().unwrap().iter().find(|x| x["kind"] == kind && (x["server"] == server || x["server"]["0"] == server)).unwrap_or_else(|| panic!("no {kind} room: {}", first["Welcome"]["start"]["servers"]["rooms"])) ["id"].to_string();
-        return Group { at, readers, members, server: server.to_string(), room: room("Text"), voice: room("Voice"), code: made["Invite"]["0"]["Made"]["invite"]["code"].as_str().unwrap().to_owned() };
+        return Group { at, readers, members, server: server.to_string(), room: room("Text"), code: made["Invite"]["0"]["Made"]["invite"]["code"].as_str().unwrap().to_owned() };
     }
     let s = api(w, p, "POST", "/api/servers", Some(json!({"name": name}))).await;
     let server = s["id"].as_str().unwrap().to_owned();
     let i = api(w, p, "POST", &format!("/api/servers/{server}/invites"), Some(json!({}))).await;
     let room = |kind: &str| s["channels"].as_array().unwrap().iter().find(|c| c["kind"] == kind).unwrap()["id"].as_str().unwrap().to_owned();
-    Group { at, readers, members, room: room("text"), voice: room("voice"), server, code: i["code"].as_str().unwrap().to_owned() }
+    Group { at, readers, members, room: room("text"), server, code: i["code"].as_str().unwrap().to_owned() }
 }
 
 async fn join(w: &World, p: &Person, code: &str) {
@@ -391,7 +416,7 @@ pub async fn seed(w: &Arc<World>, n: usize) -> Value {
     for t in tasks { t.await.unwrap() }
     let out = json!({
         "people": people.iter().map(|p| json!([p.cookie, p.csrf])).collect::<Vec<_>>(),
-        "groups": made.iter().map(|g| json!([g.readers, g.members[0], g.server, g.room, g.voice, g.code])).collect::<Vec<_>>(),
+        "groups": made.iter().map(|g| json!([g.readers, g.members[0], g.server, g.room, g.code])).collect::<Vec<_>>(),
     });
     std::fs::write(&w.side.state, out.to_string()).unwrap();
     load(w).await;
@@ -404,7 +429,7 @@ pub async fn load(w: &Arc<World>) -> Value {
     let text = |v: &Value| v.as_str().unwrap().to_owned();
     let groups: Vec<Group> = s["groups"].as_array().unwrap().iter().enumerate().map(|(at, g)| {
         let (readers, first) = (g[0].as_u64().unwrap() as usize, g[1].as_u64().unwrap() as usize);
-        Group { at, readers, members: (first..first + readers).collect(), server: text(&g[2]), room: text(&g[3]), voice: text(&g[4]), code: text(&g[5]) }
+        Group { at, readers, members: (first..first + readers).collect(), server: text(&g[2]), room: text(&g[3]), code: text(&g[4]) }
     }).collect();
     let people: Vec<_> = s["people"].as_array().unwrap().iter().enumerate().map(|(n, p)| Arc::new(Person::new(n, text(&p[0]), text(&p[1]), groups.iter().filter(|g| g.members.contains(&n)).map(|g| g.at).collect()))).collect();
     let n = people.len();

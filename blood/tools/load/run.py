@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """usage: run.py blood|rust WHAT [WHAT...] : one server with a new database, the load, and what every process of it needs.
 
-WHAT: people=N (makes the people, then the parts that follow), idle, steady, most, storm, history=N, read, signin, why=READERS:RATE (what the server waits for)
+WHAT: people=N (makes the people, then the parts that follow), idle, steady, most, storm, history=N, read, many (somebody joins 40 servers), signin, run=LABEL, restart, why=READERS:RATE (what the server waits for)
 Prints one line of JSON for each part and appends it to $LOAD_OUT. Environment:
   BLOOD   the program of the Blood server (.out/gelabber)
   RUST    a checkout of the Rust version with backend/target/release built
   LOAD    the load generator (cargo build --release in this folder)
-  LINUX   a folder with `load`, `gelabber-api` and the Blood program (BLOOD names it) for Linux: then everything runs in containers on one
+  LINUX   a folder with `load`, `gelabber-api` and the Blood program (BLOOD names it) for Linux, from linux.sh: then everything runs in containers on one
           network, as in production. Without it the servers run on this computer and reach the databases over Docker's port forward,
           which Colima sends through SSH: that slows the Rust server down, not Blood.
   LOAD_STEPS  the steps of `most`, as READERS:RATE,RATE,...;READERS:...
@@ -47,6 +47,14 @@ def vm():
     """The virtual machine of Docker: what its containers cost the Mac, with all others in it."""
     pids = subprocess.run(["pgrep", "-f", "com.apple.Virtualization.VirtualMachine"], stdout=subprocess.PIPE, text=True).stdout.split()
     return max((native(int(p)) or {"cpu": 0} for p in pids), key=lambda u: u["cpu"], default={"cpu": 0})["cpu"]
+
+class Ticks(ctypes.Structure): _fields_ = [(n, ctypes.c_uint32) for n in ("user", "system", "idle", "nice")]
+libc.mach_host_self.restype = ctypes.c_uint32
+def busy():
+    """Seconds of processor time that the whole Mac has used, each processor counted by itself."""
+    t, n = Ticks(), ctypes.c_uint32(4)
+    libc.host_statistics(libc.mach_host_self(), 3, ctypes.byref(t), ctypes.byref(n))
+    return (t.user + t.system + t.nice) / os.sysconf("SC_CLK_TCK")
 
 def free_port():
     with socket.socket() as s:
@@ -104,9 +112,9 @@ IMAGE = "public.ecr.aws/docker/library/rust:1.100.1-slim-trixie"  # only for its
 class BoxedBlood(Boxed):
     main = "gelabber"
     def begin(s):
-        os.makedirs(f"{s.dir}/web"); open(f"{s.dir}/web/index.html", "w").write("<!doctype html><title>x</title>")
-        env = {"GELABBER_ADDRESS": "0.0.0.0:8080", "GELABBER_PUBLIC": "http://localhost:8080", "GELABBER_DATA": "/data", "GELABBER_WEB": "/web", "GELABBER_OPERATORS": "op@example.org"}
-        s.put("gelabber", "gelabber:latest", ["/linux/" + BLOOD], *[x for k, v in env.items() for x in ("-e", f"{k}={v}")], "-v", f"{LINUX}:/linux:ro", "-v", f"{s.dir}/web:/web:ro", "-v", "/data", "--memory", "3g")
+        # The image has the web client, which the server holds in its memory.
+        env = {"GELABBER_ADDRESS": "0.0.0.0:8080", "GELABBER_PUBLIC": "http://localhost:8080", "GELABBER_OPERATORS": "op@example.org"}
+        s.put("gelabber", "gelabber:latest", ["/linux/" + BLOOD], *[x for k, v in env.items() for x in ("-e", f"{k}={v}")], "-v", f"{LINUX}:/linux:ro", "--memory", "3g")
         until("the server", s.ready)
 class BoxedRust(Boxed):
     main = "api"
@@ -155,6 +163,7 @@ class Rust(Server):
 # ---- the parts
 
 side, parts = sys.argv[1], sys.argv[2:]
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # takes the containers away as well
 COMPOSE = open(f"{RUST}/deploy/compose/compose.yaml").read() if side == "rust" else ""
 def command_of(service):
     """The command that compose.yaml gives a service, so that its database is set up as in production."""
@@ -180,22 +189,26 @@ try:
         crowd.stdin.write(line + "\n"); crowd.stdin.flush()
         got = crowd.stdout.readline()
         if not got: sys.exit("the load generator ended")
-        return json.loads(got)
+        got = json.loads(got)
+        if "error" in got: sys.exit(f"{line}: {got['error']}")
+        return got
     def measured(part, line, **more):
         """Runs one command of the generator and tells what each process of the server used meanwhile."""
-        a, m, t = server.look(), vm(), time.monotonic()
+        a, m, t, all_of_it = server.look(), vm(), time.monotonic(), busy()
         most, done = {}, threading.Event()
         def watch():
             while not done.wait(0.5):
                 for n, p in list(server.programs.items()):
                     if (u := native(p.pid)): most[n] = max(most.get(n, 0), u["mb"])
                 if LINUX and not done.wait(1.5) and server.main in server.boxes: most[server.main] = max(most.get(server.main, 0), (box(server.boxes[server.main]) or {"mb": 0})["mb"])
-        w = threading.Thread(target=watch); w.start()
-        got = ask(line); done.set(); w.join()
-        b, took = server.look(), time.monotonic() - t
+        w = threading.Thread(target=watch, daemon=True); w.start()
+        try: got = ask(line)
+        finally: done.set(); w.join()
+        b, took, m, all_of_it = server.look(), time.monotonic() - t, vm() - m, busy() - all_of_it
         use = {n: {"cpu_percent": round((b[n]["cpu"] - a[n]["cpu"]) / took * 100, 2), "mb": round(b[n]["mb"], 1), "most_mb": round(max(most.get(n, 0), b[n]["mb"]), 1)} for n in b if n in a and a[n] and b[n]}
-        tell(part, **{"seconds": round(took, 1), **got, **more, "processes": use, "vm_cpu_percent": round((vm() - m) / took * 100, 1)})
+        tell(part, **{"seconds": round(took, 1), **got, **more, "processes": use, "vm_cpu_percent": round(m / took * 100, 1), "others_cpu_percent": round((all_of_it - m) / took * 100)})
         return got
+    def largest(people): return 500 if people >= 500 else 50 if people >= 50 else people
     def settle():
         """Postgres counts its tables by itself some minutes after they grew, and plans badly until then. In production that is long past."""
         if side == "rust": subprocess.run(["docker", "exec", server.boxes["postgres"], "psql", "-qU", "gelabber", "-c", "VACUUM ANALYZE"], check=True)
@@ -227,19 +240,19 @@ try:
         elif name == "connect": measured("connect", f"connect {people}", people=people)
         elif name == "steady":
             rate = value or "20"
-            for readers in ([5, 50, 500] if people >= 500 else [5, 50] if people >= 50 else [people]): measured("steady", f"steady {readers} {rate} 15", people=people)
+            for readers in ([5, 50, 500] if people >= 500 else [5, 50] if people >= 50 else [people]):
+                ask(f"open {readers}"); measured("steady", f"steady {readers} {rate} 15", people=people)
         elif name == "most":
             for group in STEPS.split(";"):
                 readers, rates = group.split(":")
                 if int(readers) > people: continue
                 for rate in rates.split(","):
-                    got = measured("most", f"steady {readers} {rate} 6", people=people)
+                    ask(f"open {readers}"); got = measured("most", f"steady {readers} {rate} 6", people=people)
                     if got.get("unfinished") or got.get("refused") or (got.get("last_ms") or {}).get("p99", 0) > 1000: break
-                    time.sleep(0.5)
         elif name == "why":
             readers, rate = value.split(":")
-            seen, done = collections.Counter(), threading.Event()
-            w = threading.Thread(target=lambda: waits(seen, done)); w.start()
+            ask(f"open {readers}"); seen, done = collections.Counter(), threading.Event()
+            w = threading.Thread(target=lambda: waits(seen, done), daemon=True); w.start()
             got = ask(f"steady {readers} {rate} 8"); done.set(); w.join()
             tell("why", people=people, readers=int(readers), rate=int(rate), confirmed_ms=got.get("ack_ms"), waits=dict(seen.most_common(12)), sync=sync_ms())
         elif name == "storm":
@@ -248,13 +261,14 @@ try:
             tell("storm-times", people=people, after_ready_ms={k: round(got[k] - up) for k in ("first_back", "half_back", "last_back", "last_loaded") if got.get(k)})
         elif name == "history":
             ask("leave")
-            measured("fill", f"fill 500 {value} 32" if people >= 500 else f"fill {people} {value} 32", people=people)
+            measured("fill", f"fill {largest(people)} {value} 32", people=people)
             settle()
         elif name == "read":
-            room = 500 if people >= 500 else people
+            room = largest(people)
             measured("pages", f"pages {room} 100"); measured("search", f"search {room} 60 laterne quittenmus Kuchen+Umzug")
-        elif name == "signin":
-            measured("many", "many 40"); measured("signin", "signin 20")
+        elif name == "many": measured("many", "many 40")
+        elif name == "signin": measured("signin", "signin 20")
+        elif name == "run": os.environ["LOAD_RUN"] = value
         elif name == "restart": server.end(server.main); server.begin_main()
         else: sys.exit(f"{part}: no such part")
     crowd.stdin.close(); crowd.wait(10)
