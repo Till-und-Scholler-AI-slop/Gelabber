@@ -4,7 +4,7 @@ namespace host.outside
 
 /// The person as the bus wants them, and how this program is kept.
 @derive(Eq, Show)
-pub struct Who { uid: u32, flatpak: bool, bus: str, home: str }
+pub struct Who { uid: u32, flatpak: bool, bus: str, home: str, downloads: str }
 
 fn dial(who: Who) -> Option<host.dbus.Bus> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Unix } {
     host.dbus.Bus.open(who.bus, who.uid)

@@ -16,6 +16,7 @@ enum {
     GAB_NEWS_NOTICES = 8, // whether notices can be shown: "0" there is no service, "1" yes, "2" the person is not asked yet, "3" they said no
     GAB_NEWS_NOTICE = 9,  // the address of the notice that was pressed
     GAB_NEWS_MEDIA = 10,  // a key of the media controls: "mute" or "leave"
+    GAB_NEWS_UNOPENED = 12, // the path or address that `gab_desk_open` took, and no program did
     GAB_NEWS_PRESS = 11,  // a key of our window, see gab_desk_listen: "DOWN\tMODS\tCODE\tSIGN"
 };
 

@@ -94,6 +94,9 @@ try:
     click(w, 699, 613)
     until("the form for a new account is drawn", lambda: shines(560, 642))
     # The user name comes from the name.
+    write("Nobody")
+    # Ctrl is here what Command is on a Mac.
+    keys("ctrl+a")
     for text in ["Till", "", "till@example.org"]:
         write(text)
         keys("Tab")
@@ -168,7 +171,8 @@ try:
     until("closing hides the window", gone)
     assert p.poll() is None
     desk.click_icon()
-    until("a click on the icon brings it back", lambda: window() == front() and front())
+    w = until("a click on the icon brings it back", lambda: window() == front() and front())
+    until("to the place where it was", lambda: run("xdotool", "getwindowgeometry", w).split("\n")[1:] == before)
     run("wmctrl", "-ic", w)
     until("closing hides it again", gone)
     desk.pick("Gelabber öffnen")

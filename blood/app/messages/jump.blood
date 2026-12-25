@@ -146,7 +146,7 @@ pub fn trust(mut c: app.base.Core, host: str, on: bool) {
 /// Somebody pressed a link that leads out of the app.
 fn follow(mut s: State, href: str, mut c: app.base.Core) {
     // Mail does not lead to another page.
-    if host_of(href) is .Some(h) && !trusted(c).contains(h) && host_of(c.public) != .Some(h.clone()) { s.leaving = .Some((href.clone(), false)) } else { c.fx.push(.Visit { href: href.clone() }) }
+    if host_of(href) is .Some(h) && !trusted(c).contains(h) && !c.homes().any({ x => host_of(x) == .Some(h.clone()) }) { s.leaving = .Some((href.clone(), false)) } else { c.fx.push(.Visit { href: href.clone() }) }
 }
 
 test "MSG-040 an address is trusted by its domain" {

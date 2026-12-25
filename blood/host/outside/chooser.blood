@@ -25,7 +25,7 @@ pub fn keep_choosing(picks: std.sync.Channel<Pick>, signs: std.sync.Channel<host
 /// `.None`: there is no program to choose with.
 fn pick(who: Who, p: Dialog) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix } {
     if portal(who, p) is .Some(paths) { return .Some(paths) }
-    for tool in tools(p, who.home) {
+    for tool in tools(p, who.downloads) {
         let cmd = std.sys.command(tool.0)
         cmd.args = tool.1.clone()
         let .Ok(ran) = (try std.sys.run_bytes(cmd, 1024 * 1024)) else { continue }
@@ -39,9 +39,9 @@ fn pick(who: Who, p: Dialog) -> Option<Vec<str>> needs { std.sys.Clock, std.sys.
     .None
 }
 
-fn tools(p: Dialog, home: str) -> Vec<(str, Vec<str>)> {
+fn tools(p: Dialog, downloads: str) -> Vec<(str, Vec<str>)> {
     if p.save_as.is_empty() { return [("zenity", ["--file-selection", "--title=${p.title}", "--multiple", "--separator=\n"]), ("kdialog", ["--title", p.title.clone(), "--multiple", "--separate-output", "--getopenfilename", "."])] }
-    let to = "$home/Downloads/${p.save_as}"
+    let to = "$downloads/${p.save_as}"
     [("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=${p.title}", "--filename=$to"]), ("kdialog", ["--title", p.title.clone(), "--getsavefilename", to.clone()])]
 }
 

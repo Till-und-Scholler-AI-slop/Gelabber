@@ -32,6 +32,37 @@ fn redial(c: Client) -> i64 {
     found[0]
 }
 
+/// The window's own scene in memory, for what only shows when the toolkit takes part.
+struct Glasses { w: ui.Scene<host.desk.Msg>, c: Client, sh: ui.FakeShell }
+
+fn Glasses.step(mut g: Glasses) { let _ = g.w.step_with(g.c, mut g.sh, ui.OutlineText {}, { c, mut v => c.desk.draw(c.app, mut v) }) }
+
+fn Glasses.tell(mut g: Glasses, move m: host.desk.Msg) {
+    ui.dispatch_with(mut g.w, mut g.c, move m, { c, mut v => c.desk.draw(c.app, mut v) }, { mut c, move m, move cmds =>
+        provide { host.desk.TextHost.Fixed } { c.on(move m, app.play.NOW, mut cmds) }
+        cmds
+    })
+}
+
+test "the first field takes what somebody types as soon as the window is there" {
+    let c = Client.new(host.net.Place { host: "chat.example.org", port: 443, secure: true }, Kept { address: "https://chat.example.org" }, "", app.play.begin_wide(), 800.0, "/tmp/downloads")
+    let g = Glasses { w: ui.Scene.open<host.desk.Msg>(4096, 1280.0, 800.0), c: move c, sh: ui.FakeShell {} }
+    // The size comes before anything is drawn.
+    g.tell(.Sized { w: 1280.0, h: 800.0 })
+    g.step()
+    assert g.c.desk.seeks()
+    g.tell(.Bell)
+    g.step()
+    g.w.input_with(mut g.c, .Commit { text: "till@example.org" }, { c, mut v => c.desk.draw(c.app, mut v) }, { mut c, move m, move cmds =>
+        provide { host.desk.TextHost.Fixed } { c.on(move m, app.play.NOW, mut cmds) }
+        cmds
+    })
+    g.step()
+    let root: view view.Node = g.c.app.screen.root
+    assert root.at(app.play.control(root, "E-Mail-Adresse")) is .Some(n) && n.text == "till@example.org"
+    assert !g.c.desk.seeks()
+}
+
 test "the session of the last time opens the connection, and news of an older connection is dropped" {
     let c = start(Kept { address: "https://chat.example.org" }, "abc")
     assert opened(c) == ["abc"]
@@ -95,6 +126,9 @@ test "APP-275 a web link to this server opens in the window, its files, operator
     c.step(.Open { href: "https://chat.example.org/settings/language" })
     assert browsed(c).is_empty()
     assert app.desktop.at_home(c.app.s.core, "https://chat.example.org/settings/language") == .Some("gelabber://chat.example.org/settings/language")
+    // The server names itself by another address than the one this program goes to.
+    c.app.s.core.public = "https://gelabber.example.org"
+    assert app.desktop.at_home(c.app.s.core, "https://gelabber.example.org/settings/language") == .Some("gelabber://chat.example.org/settings/language")
     for href in ["https://chat.example.org/operator/reports", "https://chat.example.org/api/files/7", "https://chat.example.org/quatsch", "https://chat.example.org.evil.example/settings", "https://example.org/settings/language", "mailto:till@example.org"] {
         c.tasks.clear()
         c.step(.Open { href: href.clone() })

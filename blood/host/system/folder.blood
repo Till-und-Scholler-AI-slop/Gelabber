@@ -39,3 +39,19 @@ fn what(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
     let .Ok(to) = (try std.sys.Fs.resolve(path)) else { return .None }
     (try std.sys.Fs.stat(to)).ok()
 }
+
+/// The person's folder for downloads. Linux keeps its name, which depends on the language, in `settings`.
+pub fn downloads(home: str, settings: str) -> str needs { std.sys.Fs } {
+    let names = (try std.sys.Fs.read_text("$settings/user-dirs.dirs")).ok() ?? ""
+    for line in names.lines() {
+        let l = line.trim()
+        if !l.starts_with(DOWNLOADS) { continue }
+        let at = l[DOWNLOADS.len()..].clone().replace("\"", "")
+        if at.starts_with(HOME) { return "$home${at[HOME.len()..]}" }
+        if at.starts_with("/") { return at }
+    }
+    "$home/Downloads"
+}
+
+const DOWNLOADS: str = "XDG_DOWNLOAD_DIR="
+const HOME: str = "$$HOME"

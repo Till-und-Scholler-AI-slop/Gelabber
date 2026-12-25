@@ -7,8 +7,8 @@ pub fn draw_notices(s: State, c: app.base.Core, mut b: view.Build<Msg>) {
         b.enter(view.Node { kind: .Row, look: "notice", key: 71 })
         kit.icon(mut b, "warning", 16)
         b.words(.Status, "grow", c.t(if f is .AppOld { lang.desktop.APP_OLD } else { lang.desktop.SERVER_OLD }))
-        // The page of an update is known only after a search, so without one this only says it.
-        if f is .AppOld && waiting(s, c) is .Some(n) { offer(s, c, n, mut b) }
+        // Before a search has found it, the page of the newest version does.
+        if f is .AppOld { offer(s, c, waiting(s, c) ?? Newest { version: "", page: LATEST.clone(), installs: false }, mut b) }
         kit.button(mut b, kit.Button { label: c.t(lang.desktop.LATER), tone: .Bare, small: true }, Msg.UnfitLater)
         b.leave()
         return
