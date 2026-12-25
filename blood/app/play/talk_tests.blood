@@ -696,7 +696,8 @@ test "MSG-001 what somebody writes goes out into a channel, the chat of a voice 
         if room == lounge { p.press("Chat öffnen") }
         let field = "Nachricht an $name"
         p.type_into(field, "   ")
-        p.press_disabled("Senden")
+        // Beside a call the button for a voice message stands there until something can be sent.
+        if room == lounge { assert !p.has("Senden") && p.has("Sprachnachricht aufnehmen") } else { p.press_disabled("Senden") }
         p.type_into(field, "Bis gleich")
         p.press("Senden")
         assert last_sent(p) == "Bis gleich" && p.fake.messages[p.fake.messages.len() - 1].room == room
