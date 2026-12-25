@@ -62,9 +62,13 @@ pub enum Msg {
     Undrag
     /// The pointer marks text in a list, at this place of the window.
     Mark { id: u32, did: MarkDid, x: f32, y: f32 }
+    /// The pointer came upon text in a list, or left it.
+    OnText { on: bool }
     CopyMarked
     /// Somebody types while no field has the focus.
     Typed { text: str }
+    /// A click on empty space.
+    Nowhere
     /// The pointer on a canvas or on a note that lies there, at a place of the window. While the space bar
     /// is down it moves the view.
     Pen { id: u32, did: PenDid, x: f32, y: f32 }
@@ -124,6 +128,10 @@ pub struct Desk {
     side: Option<kit.Theme> = .None
     /// The painter is beside the page now. Painting reads the window only, and this is its one note to itself.
     beside: std.sync.Atomic<bool>
+    /// The shape that the control under the pointer asks for, noted while it is drawn.
+    asks_point: std.sync.Atomic<u32>
+    /// The pointer is over text of a list that can be marked.
+    on_text: bool = false
     corners: model.Theme.Corners = .Clear
     stripes: Vec<app.base.Stripe> = []
     /// The size of everything, 1000 for 100 %.
@@ -211,8 +219,16 @@ const REST_MS: i64 = 3000
 /// Whether a timer belongs to the window and not to the client.
 pub fn own_timer(tag: str) -> bool { tag.starts_with("desk.") }
 
+/// The shape of the pointer now, the same as in a browser.
+pub fn Desk.pointer(d: Desk) -> ui.PointerCursor {
+    let asked = ui.PointerCursor.from_raw(d.asks_point.load(.Relaxed)) ?? .Default
+    if asked is .Default && d.on_text { .Text } else { asked }
+}
+
+fn Desk.point(d: Desk, id: ui.Id, shape: ui.PointerCursor, mut v: ui.View<Msg>) { if v.is_hovered(id) { d.asks_point.store(shape.raw(), .Relaxed) } }
+
 pub fn Desk.new(w: f32, h: f32, dark: bool) -> Desk {
-    Desk { flow: Flow.new(app.shell.looks()), w, h, dark, asked_dark: dark, main: kit.derive(if dark { kit.DARK } else { kit.LIGHT }), beside: std.sync.Atomic.new<bool>(false) }
+    Desk { flow: Flow.new(app.shell.looks()), w, h, dark, asked_dark: dark, main: kit.derive(if dark { kit.DARK } else { kit.LIGHT }), beside: std.sync.Atomic.new<bool>(false), asks_point: std.sync.Atomic.new<u32>(0) }
 }
 
 /// Puts the clothes on that the client chose.
@@ -525,7 +541,12 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
             d.hover_row(a.screen.root, id, key_at(d.row_at(a.screen.root, id, y)))
             return
         }
+        .OnText { on } => {
+            d.on_text = on
+            return
+        }
         .Out { id } => {
+            d.on_text = false
             d.hover_row(a.screen.root, id, 0)
             return
         }
@@ -622,6 +643,11 @@ pub fn Desk.on(mut d: Desk, mut a: app.shell.App, now: i64, move m: Msg) needs {
         .CopyMarked => {
             d.asks.push(.Clip { text: d.marked() })
             return
+        }
+        // Without a focus the toolkit drops what is typed, so the messages take it. They pass letters on.
+        .Nowhere => if d.focus == 0 && d.layers.is_empty() && !d.coarse {
+            let main = find_kind(a.screen.root, .Main)
+            if a.screen.root.at(main) is .Some(n) { d.want = find_kind(n, .Feed) }
         }
         // Whoever starts to type means the message.
         .Typed { text } => {

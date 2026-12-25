@@ -65,6 +65,8 @@ void gab_desk_flash(void);
 // How many milliseconds nobody has touched the computer. 0 when the system does not say.
 uint32_t gab_desk_rests(uint64_t *ms);
 void gab_desk_raise(void);
+// The shape of the pointer, `UI_CURSOR_*`, where the toolkit cannot set it.
+void gab_desk_point(uint32_t kind);
 // Whether the window fills the screen: 0 when nobody can tell, 1 no, 2 yes.
 uint32_t gab_desk_full(void);
 // Keeps the screen from going dark or locking while `on`, and says why where the system shows that. 0 when it refuses.

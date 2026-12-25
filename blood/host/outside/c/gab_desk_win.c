@@ -379,6 +379,9 @@ void gab_desk_flash(void) {
     if (w) FlashWindowEx(&(FLASHWINFO){.cbSize = sizeof(FLASHWINFO), .hwnd = w, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG, .uCount = 3});
 }
 
+// The toolkit does it here.
+void gab_desk_point(uint32_t kind) { (void)kind; }
+
 void gab_desk_raise(void) {
     HWND w = window();
     if (!w) return;

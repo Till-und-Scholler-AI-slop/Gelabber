@@ -91,6 +91,12 @@ fn Desk.texts_of(d: Desk, root: view.Node, list: u32) -> Vec<(u32, ui.Rect)> {
 
 fn beyond_edge(v: f32, from: f32, long: f32) -> f32 { if v < from { from - v } else if v > from + long { v - from - long } else { 0.0 } }
 
+/// Whether a text is at this place of the list `n`, counted from its corner.
+fn Desk.over_text(d: Desk, n: view.Node, x: f32, y: f32) -> bool {
+    let r = d.flow.at[n.id.to_u64()]
+    d.texts_of(n, n.id).any({ t => t.1.contains(r.x + x, r.y + y) })
+}
+
 /// The place in the nearest text: the line counts more than the column.
 fn Desk.text_at(d: Desk, root: view.Node, list: u32, x: f32, y: f32) -> Place needs { TextHost } {
     let hit = Place {}

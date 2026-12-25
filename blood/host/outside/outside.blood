@@ -23,6 +23,7 @@ pub shareable extern service Native {
     priv fn flash() = "gab_desk_flash"
     priv fn rests(mut ms: u64) -> u32 = "gab_desk_rests"
     priv fn raise() = "gab_desk_raise"
+    priv fn point(kind: u32) = "gab_desk_point"
     priv fn full() -> u32 = "gab_desk_full"
     priv fn light(on: u32, reason: [u8]) -> u32 = "gab_desk_light"
     priv fn place(mut out: [f32]) -> u32 = "gab_desk_place"
@@ -112,6 +113,7 @@ pub layer Live(system: app.base.System): host.system.Outside needs { Native } {
     fn flash() { Native.flash() }
     fn touched(ms: i64) -> bool { (rests() ?? ms) < ms }
     fn raise() { Native.raise() }
+    fn point(kind: u32) { Native.point(kind) }
     fn is_full() -> Option<bool> { full_now() }
     fn keep_light(on: bool, reason: str) -> bool { Native.light(if on { 1 } else { 0 }, std.bytes.of_str(reason).view_of()) == 1 }
     fn place() -> Option<host.system.Place> { place_of() }

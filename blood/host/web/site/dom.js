@@ -478,28 +478,42 @@ export async function start(root, wasm, { carry = {}, begin = {}, again = null, 
     el._opener = opener
     el._button = pressed ? opener : null
     if (el._kind === DIALOG) { el.removeAttribute('popover'); el.showModal(); return }
-    const writing = document.activeElement
-    const aside = el._flags & ASIDE, by = aside ? document.activeElement?.closest('form') : opener
+    const writing = document.activeElement ?? document.body
+    const aside = el._flags & ASIDE, by = aside ? writing.closest('form') ?? writing : opener
     if (el._kind === MENU) for (const b of el.querySelectorAll('button,a')) if (b.role !== 'radio') b.role = b.role === 'checkbox' || b.role === 'switch' ? 'menuitemcheckbox' : 'menuitem'; else b.role = 'menuitemradio'
     const sheet = innerWidth / (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) < 720 && !aside
     if (sheet) el.dataset.sheet = ''
     // Everything outside of a modal dialog is dead, so what opens over one has to be modal as well.
     if (root.querySelector('dialog:modal')) { el.removeAttribute('popover'); el.showModal() } else el.showPopover()
     // A dialog takes the focus when it opens, but whoever reads suggestions goes on typing.
-    if (aside && writing) writing.focus({ preventScroll: true })
+    if (aside) { writing.focus({ preventScroll: true }); holdTo(el, by) }
     if (!sheet) stand(el, aside || by === used ? by : null, aside)
     point = null
     if (!aside) wanted = el.querySelector('input,textarea') ?? el.querySelector('[aria-checked=true]') ?? el.querySelector(FOCUSABLE) ?? el
   }
+  // Suggestions get fewer while somebody types, the field gets higher, and the keyboard of a phone takes half the window.
+  let followed = null
+  const settle = () => { if (followed?.el.isConnected) stand(followed.el, followed.by, true) }
+  const moves = new ResizeObserver(settle)
+  addEventListener('resize', settle)
+  function holdTo(el, by) {
+    moves.disconnect()
+    followed = { el, by }
+    moves.observe(el)
+    moves.observe(by)
+  }
+
   // Below its button, or at the pointer, and inside the window. A field's suggestions stand above it.
   // What opens from a menu that closes stands where its row was.
   function openedBy(el) { opener = el; stood = el.getBoundingClientRect() }
 
   function stand(el, by, above) {
     const box = el.getBoundingClientRect(), at = by?.isConnected ? by.getBoundingClientRect() : stood ?? { left: 8, right: 8, top: 8, bottom: 8 }
-    let left = point ? point[0] : at.left, top = point ? point[1] : above ? at.top - 4 - box.height : at.bottom + 4
+    // A list over its field leaves the label in sight, and beside it that the last choice was saved.
+    const label = by?.isConnected && by.closest('.field')?.getBoundingClientRect().top, over = (label >= 12 + box.height ? label : at.top) - 4 - box.height
+    let left = point ? point[0] : at.left, top = point ? point[1] : above ? over : at.bottom + 4
     if (!point && left + box.width > innerWidth - 8) left = at.right - box.width
-    if (top + box.height > innerHeight - 8) top = point || at.top - 4 - box.height < 8 ? innerHeight - 8 - box.height : at.top - 4 - box.height
+    if (top + box.height > innerHeight - 8) top = point || over < 8 ? innerHeight - 8 - box.height : over
     el.style.left = `${Math.max(8, Math.min(left, innerWidth - 8 - box.width))}px`
     el.style.top = `${Math.max(8, top)}px`
   }

@@ -345,7 +345,7 @@ fn Flow.row(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
         left = if open > 0 { std.num.min<f32>(left, 0.0) } else { left }
     }
     if left < 0.0 {
-        // Only a paragraph gives way.
+        // Only a paragraph gives way, and what may be cut.
         let soft: f32 = 0.0
         for k in kids { if soft_kid(n.kids[k.i], k.s) { soft += k.w } }
         if soft > 0.0 { for k in mut kids { if soft_kid(n.kids[k.i], k.s) { k.w = std.num.max<f32>(0.0, k.w + left * k.w / soft) } } }
@@ -370,7 +370,7 @@ fn Flow.row(mut f: Flow, n: view.Node, s: kit.Style, e: Env, l: f32, t: f32, iw:
     high
 }
 
-fn soft_kid(n: view.Node, s: kit.Style) -> bool { s.w is .Auto && n.kind is .Run | .Para | .Heading | .Time }
+fn soft_kid(n: view.Node, s: kit.Style) -> bool { s.w is .Auto && (s.cut || n.kind is .Run | .Para | .Heading) }
 
 /// How far the first line of text stands below the top.
 fn Flow.baseline(f: Flow, n: view.Node) -> f32 {
