@@ -153,10 +153,8 @@ pub fn Node.next_stop(n: Node, from: u32, by: i64) -> u32 {
     if stops.is_empty() { return 0 }
     let last = stops.len() - 1
     // From within a `Nav` or a group the way leads out of it.
-    let around: Vec<u32> = []
-    let _ = gather_trail(n, from, mut around)
     let group = from
-    for id in around { if n.at(id) is .Some(k) && k.kind is .Nav | .Group | .Tabs { group = id } }
+    for id in n.trail(from) { if n.at(id) is .Some(k) && k.kind is .Nav | .Group | .Tabs { group = id } }
     let order: Vec<u32> = []
     gather_ids(n, mut order)
     let start: Option<u64> = .None
@@ -182,6 +180,13 @@ pub fn Node.next_stop(n: Node, from: u32, by: i64) -> u32 {
 priv fn gather_ids(n: Node, mut out: Vec<u32>) {
     out.push(n.id)
     for k in n.kids { gather_ids(k, mut out) }
+}
+
+/// The ids from here to the node `id`, both with it. None if it is not below.
+pub fn Node.trail(n: Node, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let _ = gather_trail(n, id, mut out)
+    out
 }
 
 priv fn gather_trail(n: Node, id: u32, mut out: Vec<u32>) -> bool {

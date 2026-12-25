@@ -337,8 +337,7 @@ fn Desk.mount(mut d: Desk, mut a: app.shell.App, list: u64, row: u64) -> bool ne
 /// Scrolls everything around the node `id` until it is in sight; with `middle` a row of a list goes to
 /// the middle of it, and anything else to the top of its pane.
 fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
-    let way: Vec<u32> = []
-    let _ = trail(a.screen.root, id, mut way)
+    let way = a.screen.root.trail(id)
     // A link in a text has no place of its own.
     let at = id
     for up in way { if d.flow.texts.contains(up) { at = up } }
@@ -355,13 +354,4 @@ fn Desk.reach(mut d: Desk, a: app.shell.App, id: u32, middle: bool) {
         let dy: f32 = if middle { if feed { y - std.num.max<f32>(0.0, (box.h - r.h) / 2.0) } else { y - 8.0 } } else if y < 0.0 { y - 4.0 } else if y + r.h > box.h { std.num.min<f32>(y, y + r.h - box.h + 4.0) } else { 0.0 }
         if dy != 0.0 { d.scroll(a, up, dy) }
     }
-}
-
-/// The ids from the root to the node `id`.
-fn trail(n: view.Node, id: u32, mut out: Vec<u32>) -> bool {
-    out.push(n.id)
-    if n.id == id { return true }
-    for k in n.kids { if trail(k, id, mut out) { return true } }
-    out.truncate(out.len() - 1)
-    false
 }

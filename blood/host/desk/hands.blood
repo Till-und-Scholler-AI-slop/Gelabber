@@ -64,8 +64,7 @@ fn controls(n: view.Node, mut out: Vec<u32>) { for k in n.kids { if control(k) {
 
 /// The nearest node around `id` of one of these kinds.
 fn around(root: view.Node, id: u32, fits: (view.Kind) -> bool) -> u32 {
-    let way: Vec<u32> = []
-    let _ = trail(root, id, mut way)
+    let way = root.trail(id)
     let hit: u32 = 0
     for up in way { if root.at(up) is .Some(n) && fits(n.kind) { hit = up } }
     hit
@@ -200,8 +199,7 @@ fn Desk.slid(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
 
 /// The nearest node around `id` that can be dragged.
 fn dragged(root: view.Node, id: u32) -> Option<(u32, Hold)> {
-    let way: Vec<u32> = []
-    let _ = trail(root, id, mut way)
+    let way = root.trail(id)
     let hit: Option<(u32, Hold)> = .None
     for up in way {
         let .Some(n) = root.at(up) else { continue }
@@ -260,8 +258,7 @@ fn Desk.drop(mut d: Desk, mut a: app.shell.App, now: i64, id: u32) {
 /// Into the corner of the pane that the middle of the view is nearest to.
 fn Desk.corner(mut d: Desk, mut a: app.shell.App, now: i64, h: Held) {
     let .Some(r) = d.rect_of(a.screen.root, h.id) else { return }
-    let way: Vec<u32> = []
-    let _ = trail(a.screen.root, h.id, mut way)
+    let way = a.screen.root.trail(h.id)
     if way.len() < 2 { return }
     let .Some(pane) = d.rect_of(a.screen.root, way[way.len() - 2]) else { return }
     let (x, y) = (h.x - h.dx + r.w / 2.0, h.y - h.dy + r.h / 2.0)
