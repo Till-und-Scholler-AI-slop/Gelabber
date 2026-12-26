@@ -25,7 +25,7 @@ The rewrite does what the old version does: all 1,644 functions of the [table](.
 | | Rust version | Blood version |
 |---|---|---|
 | Own code | about 536,000 lines | 129,057 Blood, 4,827 JavaScript, 8,698 C |
-| Own tests | about 355,000 lines, about 12,000 tests | 55,159 lines Blood and 4,696 JavaScript; 2,685 tests in Blood, more in browsers |
+| Own tests | about 355,000 lines, about 12,000 tests | 55,159 lines Blood and 4,696 JavaScript; 2,687 tests in Blood, more in browsers |
 | Packages from others | 516 (server), 724 (desktop), about 296 (web); several of them shared | Blood libraries for UI, QUIC and HTTP/3 (about 80,000 lines), Opus and libvpx in C; the systems' own codecs |
 
 The counts are not of the same kind. The old version keeps code for the version before it and for updates between versions. The new one has no users and no old data. Rust lines are counted without empty lines, the Blood ones with them.
@@ -57,7 +57,7 @@ Measured on a Mac with an M5 Pro while other work ran on it, one clean sample ea
 | Check after a small change | 5.8 s | about 1 s |
 | One test after a small change | 16.7 s, 2 GB | 51 s, 13 GB |
 | Development program after a small change | 8.1 s, 2 GB | 30 s, 4.5 GB |
-| All tests | not measured here | 11 minutes on this Mac, without Firefox and WebKit |
+| All tests | not measured here | 11 to 16 minutes on this Mac, without Firefox and WebKit |
 
 The desktop app in Rust was not measured; it builds libwebrtc, so its numbers would be larger. **The check is faster in Blood, everything that has to run is slower.** One test process needed 4 to 17 GB, once 35 GB. That decided how many agents could work at the same time.
 
