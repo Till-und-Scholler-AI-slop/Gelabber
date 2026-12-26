@@ -85,7 +85,7 @@ pub layer Single: sql.Db needs { sql.Db } {
 
 /// Runs `work` so that everything it writes is kept, or nothing if it fails.
 /// Needs the layer `Single`; without it the first statement fails with `Busy`.
-pub fn whole<T>(work: () -> T from { work } fails E) -> T needs { sql.Db } fails { sql.Error, E } {
+pub fn whole<T>(work: () -> T from {} fails E) -> T needs { sql.Db } fails { sql.Error, E } {
     let id = sql.Db.begin(.Deferred)?
     let kept = false
     defer { if !kept { let _ = (try sql.Db.rollback(id)).ok() } }

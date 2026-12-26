@@ -13,7 +13,7 @@ priv fn check_layout(l: model.Layout) fails { model.Refusal } {
         if r.self_assignable && r.flags.has(.Administrator) { fail wrong }
     }
     for i in 0..l.rooms.len() {
-        let r = l.rooms[i]
+        let r = l.rooms[i].clone()
         if !(r.kind is .Text | .Voice | .Forum | .Category) || r.gallery && r.kind != .Forum { fail wrong }
         if (r.tags.required || !r.tags.all.is_empty()) && r.kind != .Forum { fail wrong }
         let _ = tags_of(r)?

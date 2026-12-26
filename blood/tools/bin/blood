@@ -72,6 +72,6 @@ if heavy and not os.environ.get("GELABBER_LANDING") and not os.environ.get("GELA
     os.set_inheritable(mine, True)
     os.environ["GELABBER_TURN"] = "1"
     # Before it works in a database, because nobody else does then.
-    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), os.environ.get("BLOOD_DB", ".blood/store-main"))
+    db = next((b for a, b in zip(args, args[1:]) if a == "--db"), os.environ.get("BLOOD_DB", ""))
     subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "trim.sh"), db], stdout=subprocess.DEVNULL)
 os.execv(program, [program, *args])

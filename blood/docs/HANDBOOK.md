@@ -1,6 +1,6 @@
-# Handbook: writing Blood in this project (Blood 0.0.22)
+# Handbook: writing Blood in this project (Blood 0.0.24)
 
-Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 to 0.0.22, except where it says "(read)":
+Read this before your first line of Blood. Everything here ran on this Mac on 0.0.20 to 0.0.24, except where it says "(read)":
 that comes from Blood's guides or issues and was not tried. The times at 150,000 lines are from 0.0.19 and 0.0.20; a
 sample at 10,000 and 50,000 lines showed no difference between the two.
 `tools/testkit` holds a running example of every test tool.
@@ -162,7 +162,7 @@ engine (the default); `--engine vm` misses some allocations (read).
 
 ## 5. Traps
 
-**Wrong result, no message.** Tests of these fail on 0.0.22 (`tools/canary`). Change values only through their full
+**Wrong result, no message.** Tests of these fail on 0.0.24 (`tools/canary`), except that the compiler refuses the fourth now. Change values only through their full
 path, never through a new name for a part.
 
 | Do not write | Write |
@@ -176,10 +176,8 @@ path, never through a new name for a part.
 | `UPDATE` or `DELETE` whose `WHERE` needs another index than the primary key: right, but reads the whole table | `store.ids` finds the rows, then write by primary key |
 | a slice `[T]` or a closure stored in a struct (release note 61; I could not trigger it) | own the data: `Vec<T>` |
 
-**Old code in the program.** After two calls or two constants change places, `blood build`, `blood run` and
-`blood test --release` can link the old order (issue 2519). It spreads to other worktrees through the shared cache and
-survives deleting `.blood`. Always use `tools/build.sh`. Plain `blood test` is right on the Mac, wrong on Linux, so
-Linux tests start in a fresh container.
+**Old code in the program.** Until 0.0.22 a rebuild could link old code after two calls changed places (issue 2519). It is
+fixed; `tools/stale-objects.sh` tries it again with each new version.
 
 **The compiler says no.**
 
@@ -189,7 +187,7 @@ Linux tests start in a fresh container.
   `let r = try f()` and look at `r`.
 - `needs { ... }` comes before `fails { ... }`, both after the return type.
 - A slice of a text you keep needs `.clone()`: `s[a..b].clone()`. `str` has no `.to_owned()`.
-- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (still so on 0.0.22).
+- `view Vec<T>` given to a generic that wants `[T]` needs `.view_of()` (so on 0.0.22, not tried since).
 - A closure that ends a `for` or `if` header needs parentheses. Closures cannot sit in locals or fields.
 - Live layers are called `std.sys.Clock.Live`. `sql.sqlite.Memory` needs `std.sys.Clock` (new in 0.0.20, read).
 - `host effects require native execution`: a test with a `std.Tape` parameter runs in the VM, which has no SIMD, and
@@ -212,9 +210,9 @@ Docker makes them once for each version of Blood; nothing is fetched from a regi
 
 | Image | What for | Command | Size |
 |---|---|---|---|
-| `blood-linux:0.0.22` | the compiler alone: first stage of `deploy/Dockerfile`, and the start of the next one | `docker build -t blood-linux:0.0.22 --target toolchain - < deploy/Dockerfile` | 1.3 GB |
-| `blood-linux-desk:0.0.22` | `tools/full.sh`, and the desktop program with a screen (`tools/linux/desk.sh`) | `docker build -t blood-linux-desk:0.0.22 -f tools/linux/Dockerfile.desk tools/linux` | 3.5 GB |
-| `blood-linux-release:0.0.22` | only the desktop program that people download (`packaging/linux/tarball.sh`), on an old Debian | `docker build -t blood-linux-release:0.0.22 packaging/linux` | 1.9 GB |
+| `blood-linux:0.0.24` | the compiler alone: first stage of `deploy/Dockerfile`, and the start of the next one | `docker build -t blood-linux:0.0.24 --target toolchain - < deploy/Dockerfile` | 1.3 GB |
+| `blood-linux-desk:0.0.24` | `tools/full.sh`, and the desktop program with a screen (`tools/linux/desk.sh`) | `docker build -t blood-linux-desk:0.0.24 -f tools/linux/Dockerfile.desk tools/linux` | 3.5 GB |
+| `blood-linux-release:0.0.24` | only the desktop program that people download (`packaging/linux/tarball.sh`), on an old Debian | `docker build -t blood-linux-release:0.0.24 packaging/linux` | 1.9 GB |
 | `gelabber:latest` | the server as people run it. It needs none of the others: `deploy/Dockerfile` has its own compiler | `tools/image.sh` | 236 MB |
 | `blood-age` | `age` for `tools/deploy-test.sh` on a computer that has none; that script makes it | | 33 MB |
 
@@ -267,16 +265,16 @@ it there and say so in the commit.
 ## 7. Worktrees, versions, upgrades
 
 ```sh
-tools/new-worktree.sh /absolute/path/agent7 blood/agent7   # worktree + copied store, 10 s
+tools/new-worktree.sh /absolute/path/agent7 blood/agent7   # worktree + first check, 16 s
 ```
 
-- Run it in a main checkout where `blood check && blood test` is done and nothing runs. The copy takes no space until
-  it changes: 15 worktrees used 1.4 GB in total. Without it, the first check takes 10 s alone and 23 s when 10 start at once.
+- Since 0.0.23 a database may not lie in the checkout. `tools/env.sh` gives each worktree its own below
+  `~/.cache/gelabber-blood/stores`. `git worktree remove` leaves it there: delete that folder too.
 - 15 agents with `BLOOD_JOBS=4` worked at the same time without a failure. Two commands in *one* store cancel each
   other (`source was superseded by a newer owner`).
 - Full suites on the Mac need 2 to 3 GB each. Do not run them in every worktree; that is `tools/full.sh`.
 
-**The pin.** `toolchain: "0.0.22"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
+**The pin.** `toolchain: "0.0.24"` stands in `workspace.blood`, so git carries it and each worktree uses the version of
 its own branch. The machine default does not matter. Blood tries to download a version that is
 missing. Two versions work side by side
 in two worktrees. Changing the version in a worktree throws its store away: 10 s for the check, then all tests again.
@@ -286,17 +284,17 @@ The default may be newer than the pin (0.0.21 with worktrees at 0.0.20 worked).
 
 ```sh
 tools/third.sh OLD_SOURCE NEW_SOURCE   # carries our changes in third/ over, see third/README.md
-tools/upgrade.sh 0.0.23                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
+tools/upgrade.sh 0.0.25                # install, release notes, pin, lock, check, tests, known bugs, issue 2519
 ```
 
-It ran from 0.0.19 to 0.0.22. When a package asks for a new ability, everything above it has to grant it, and each package's own `caps` too. By hand after it: put the version and hashes into `deploy/Dockerfile` and
+It ran from 0.0.19 to 0.0.24. When a package asks for a new ability, everything above it has to grant it, and each package's own `caps` too. By hand after it: put the version and hashes into `deploy/Dockerfile` and
 `packaging/linux/Dockerfile`, build the images, run `tools/full.sh`, and land. Then every worktree merges.
 `tools/env.sh` starts its database anew, because one that 0.0.20 made refused code of `http` that 0.0.21 no longer has.
 
 | What `tools/upgrade.sh` prints | What can go |
 |---|---|
 | a canary passes or is refused | its line in the table of section 5 |
-| issue 2519 `fixed` (0.0.22: still there) | `BLOOD_QUERY_V2_COLD=1` in `tools/build.sh` |
+| issue 2519 `still there` (fixed since 0.0.24) | nothing: `tools/build.sh` needs `BLOOD_QUERY_V2_COLD=1` again |
 | `tools/deps.py` | stays until Blood refuses cycles and undeclared uses itself |
 
 ## 8. How to add a subject to the server

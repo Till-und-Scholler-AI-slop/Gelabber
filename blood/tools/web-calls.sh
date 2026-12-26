@@ -8,7 +8,7 @@ if [ "$(uname)" = Darwin ]; then
 fi
 mkdir -p .out/calls-web
 . tools/env.sh
-BLOOD_QUERY_V2_COLD=1 blood build media.wasm --target wasm32-unknown-unknown --emit cdylib -o .out/calls-web/calls.wasm
+blood build media.wasm --target wasm32-unknown-unknown --emit cdylib -o .out/calls-web/calls.wasm
 cp media/web/js/*.js media/web/js/*.html .out/calls-web/
 cp dsp/rnnoise.weights .out/calls-web/standard.weights
 cp dsp/strong.weights .out/calls-web/strong.weights

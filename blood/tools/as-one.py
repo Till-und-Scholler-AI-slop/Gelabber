@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: tools/as-one.py FOLDER[:PART] ARGS... : runs `blood ARGS` where all packages below FOLDER are a single one called FOLDER.
-Two at the same time need a PART each, any word: it gives them a mirror and a database of their own.
+Source tools/env.sh first: it says where databases are. Two at the same time need a PART each, any word: it gives them a mirror and a database of their own.
 
 Blood links one test program per package and compiles all that it reaches again for each. The server has thirty packages on one
 common core, so its tests took 648 s apart and 203 s as one. The packages stay what they are: this works in a mirror of the
@@ -78,7 +78,7 @@ made["workspace.blood"] = read("workspace.blood").replace(f'"{folder}/*"', f'"{f
 for d in out: made["workspace.blood"] = re.sub(rf'"{re.escape(d)}",?', "", made["workspace.blood"])
 
 for base, dirs, names in os.walk(mirror):
-    if base == mirror: dirs[:] = [d for d in dirs if d not in (".blood", ".out")]
+    if base == mirror: dirs[:] = [d for d in dirs if d not in (".out",)]
     for n in names:
         f = os.path.relpath(os.path.join(base, n), mirror)
         if f != "package.lock" and (f not in files or made.get(f, "") is None): os.remove(os.path.join(base, n))
@@ -91,4 +91,4 @@ for f, text in made.items():
     if text is not None: write(os.path.join(mirror, f), text)
 os.chdir(mirror)
 if subprocess.run(["blood", "pkg", "lock"], stdout=subprocess.DEVNULL).returncode: sys.exit("`blood pkg lock` fails in the mirror")
-os.execvp("blood", ["blood", "--db", os.path.join(root, ".blood", one), *args])
+os.execvp("blood", ["blood", "--db", os.path.join(os.environ["GELABBER_STORES"], one), *args])

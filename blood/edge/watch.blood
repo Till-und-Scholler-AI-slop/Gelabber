@@ -21,7 +21,7 @@ priv fn watch(mut e: Edge, i: u64, r: Incoming) -> bool needs { sql.Db, std.sys.
     else if r.request.path == "/metrics" { plain(mut e, i, 200, "text/plain; version=0.0.4", e.app.world.meters.text(gauges(e))) }
     else {
         if !(e.is_ready is .Some(r) && e.now.ms - r.0 < READY_MS) { e.is_ready = .Some(look_around(mut e)) }
-        let (_, status, body) = e.is_ready ?? (0, 503, "{}")
+        let (_, status, body) = e.is_ready.clone() ?? (0, 503, "{}")
         plain(mut e, i, status, JSON, body)
     }
     true

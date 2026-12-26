@@ -16,7 +16,7 @@ with the Skill tool before you write Blood.
 - The old app is in the same worktree next to `blood/` (`backend/`, `web/`, `desktop/`, `docs/native/*.md`). Read only.
 - The function list is the specification: `docs/functions/*.tsv` (id, surface, function, rules, source), `slices.tsv`,
   `decisions.tsv`, `merge-notes.tsv`.
-- Blood's source at v0.0.22, read only: `~/.local/share/gelabber-blood/blood-0.0.22`.
+- Blood's source at v0.0.24, read only: `~/.local/share/gelabber-blood/blood-0.0.24`.
 - Keep nothing you need tomorrow in `/private/tmp` or `$TMPDIR`: a restart empties both.
 
 ## Memory is what this computer runs out of
@@ -30,7 +30,7 @@ projects run here too.
    `blood test app/play/bots_tests.blood`, not `blood test app/play`. The landing runs everything.
 3. Server tests of more than one package: `python3 tools/as-one.py srv test --timeout 120 FILES...`.
 4. Pictures: `export GELABBER_QUICK=1` before `tools/web.sh demo` and `tools/build.sh tools.shot.main`. All browser tests at once (`tools/web-test.sh`): `tools/web.sh demo` without it, or they run out of memory.
-5. `tools/trim.sh .blood/store-main` when it is above 5 GB. Below 9 GB free on the disk wait ten minutes and look again.
+5. `tools/trim.sh "$BLOOD_DB"` when it is above 5 GB. Below 9 GB free on the disk wait ten minutes and look again.
 6. Never `blood cache prune`, and never prune Docker: other projects need both.
 7. Never `pkill` or `killall`: twice such a pattern matched every process of this user. Stop only a PID that you started and
    looked at. Stop a script before the programs it started, or it starts the next one.

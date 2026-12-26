@@ -17,7 +17,7 @@ start=$(date +%s)
 docker create --name "$box" gelabber:latest >/dev/null
 docker cp -q "$box:/srv/web" .out/full/web; docker rm "$box" >/dev/null; cp .out/full/web/demo/demo.wasm .out/full/
 BLOOD_OUT="$PWD/.out/full" IN_DOCKER=1 tools/web-test.sh > .out/full/browsers.log 2>&1 & browsers=$!
-docker run -d --init --memory "${MEMORY:-14g}" --memory-swap "${MEMORY:-14g}" -e GELABBER_PARTS="${GELABBER_PARTS:-1}" -e GELABBER_JOBS="${GELABBER_JOBS:-8}" -e GELABBER_ONCE=1 --name "$box" -w /w "${1:-blood-linux-desk:0.0.22}" sleep infinity >/dev/null
+docker run -d --init --memory "${MEMORY:-14g}" --memory-swap "${MEMORY:-14g}" -e GELABBER_PARTS="${GELABBER_PARTS:-1}" -e GELABBER_JOBS="${GELABBER_JOBS:-8}" -e GELABBER_ONCE=1 --name "$box" -w /w "${1:-blood-linux-desk:0.0.24}" sleep infinity >/dev/null
 COPYFILE_DISABLE=1 tar $flags --exclude .blood --exclude .out --exclude .git --exclude node_modules -cf - . | docker exec -i "$box" tar -xf - --no-same-owner -C /w
 # tools/as-one.py asks git for the files. The check fills the database that every part starts with.
 docker exec "$box" sh -euc 'git init -q; . tools/env.sh; blood pkg fetch; tools/native.sh; blood check; tools/all.sh' > .out/full/all.log 2>&1 || bad=1
