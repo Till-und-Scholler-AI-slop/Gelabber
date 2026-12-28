@@ -949,6 +949,7 @@ export function MessagePane({
                             items={items}
                             onAtLatest={setAtLatest}
                             latestRequest={latestRequest}
+                            underPills={pills}
                             pillSpace={places.length > 0}
                             meId={user?.id}
                             newAfter={newAfter}
@@ -1058,7 +1059,7 @@ export function MessagePane({
                               placeRef={contextPlace}
                               listed={listed}
                               onJoin={showInList}
-                              pillSpace
+                              underPills
                               renderMessage={(message) => (
                                 <ListRow
                                   message={message}
@@ -1175,6 +1176,7 @@ export function MessageList({
   onRetry,
   onAtLatest,
   latestRequest,
+  underPills = false,
   pillSpace = false,
   focusRequest,
   restoreRequest,
@@ -1210,6 +1212,8 @@ export function MessageList({
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
+  /** The jump pills lie over the list. */
+  underPills?: boolean;
   /** The way back stays at the end of the list too: room under the last
    * row, so it covers none. The pill to the newest is gone there. */
   pillSpace?: boolean;
@@ -1352,6 +1356,7 @@ export function MessageList({
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
       className={[
         "relative flex min-h-0 flex-1 flex-col overflow-y-auto",
+        underPills ? "lr-under-pills" : "",
         pillSpace ? "lr-pill-space" : "",
       ].join(" ")}
     >

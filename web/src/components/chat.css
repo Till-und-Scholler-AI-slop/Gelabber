@@ -223,11 +223,24 @@ button.dm-peer-button:hover {
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
 }
-/* The messages run on behind them (GEL-765). Where they stay at the end of
-   the list, there is room for them below its last row, so they cover none
-   of it (GEL-213): their height, their distance from the bottom and a gap. */
+/* The messages run on behind them (GEL-765). A message the arrow keys or a
+   jump bring into view stops above them: their height, their distance from
+   the bottom and a gap. */
+.lr-under-pills,
 .lr-pill-space {
-  padding-bottom: calc(32px + 10px + 10px);
+  --pill-room: calc(32px + 10px + 10px);
+}
+.lr-under-pills {
+  scroll-padding-bottom: var(--pill-room);
+}
+/* Where they stay at the end of the list, the same room is below its last
+   row, so they cover none of it (GEL-213). A box, not padding: not every
+   browser scrolls to the padding of a flex container. */
+.lr-pill-space::after {
+  content: "";
+  display: block;
+  flex: none;
+  height: var(--pill-room);
 }
 .lr-jump-pill {
   display: inline-flex;

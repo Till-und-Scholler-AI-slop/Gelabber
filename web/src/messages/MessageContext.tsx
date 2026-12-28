@@ -34,7 +34,7 @@ export function MessageContextView({
   placeRef,
   listed,
   onJoin,
-  pillSpace = false,
+  underPills = false,
 }: {
   channelId: string;
   /** The message the view is read around. */
@@ -60,7 +60,7 @@ export function MessageContextView({
    * list has: the list takes over at that row (GEL-314). */
   onJoin?: (anchor: Anchor) => void;
   /** The jump pills lie over the view: room for them below the last row. */
-  pillSpace?: boolean;
+  underPills?: boolean;
 }) {
   const t = useT(chat);
   const day = useLocalDay();
@@ -223,7 +223,7 @@ export function MessageContextView({
       ) : null}
       <div
         ref={list}
-        className={`min-h-0 flex-1 overflow-y-auto py-3 ${pillSpace ? "lr-pill-space" : ""}`}
+        className={`min-h-0 flex-1 overflow-y-auto py-3 ${underPills ? "lr-under-pills lr-pill-space" : ""}`}
         style={{ overflowAnchor: "none" }}
         aria-busy={query.isFetching || undefined}
         onScroll={() => {
