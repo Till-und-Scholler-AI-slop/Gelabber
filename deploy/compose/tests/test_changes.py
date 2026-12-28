@@ -66,6 +66,9 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/desktop-flatpak.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
+                # The package jobs run in the container these start (GEL-757).
+                ('.github/workflows/scripts/start-build-container.sh', {'desktop', 'deploy'}),
+                ('.github/workflows/scripts/pull-official-images.sh', {'desktop', 'deploy'}),
                 # The rust job picks and checks the upgrade test's release with them (GEL-444).
                 ('.github/workflows/scripts/previous_release.sh', {'backend', 'deploy'}),
                 ('.github/workflows/scripts/upgrade-from.sh', {'backend', 'deploy'}),
