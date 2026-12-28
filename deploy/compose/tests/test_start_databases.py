@@ -35,19 +35,25 @@ elif args[0] == 'run':
 '''
 
 
+def run_with_docker(refused, command, **env):
+    """The command's result and its `docker run`s, while the registries
+    `refused` names give no image."""
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        for name, text in {'docker': DOCKER, 'sleep': '#!/bin/sh\n'}.items():
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+        calls = folder / 'calls'
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=60,
+            env={**os.environ, 'PATH': f'{folder}:{os.environ["PATH"]}', 'CALLS': str(calls),
+                 'REFUSED': refused, **env})
+        return result, [call for call in calls.read_text().splitlines() if call.startswith('run ')]
+
+
 class StartDatabasesTest(unittest.TestCase):
     def start(self, refused):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            for name, text in {'docker': DOCKER, 'sleep': '#!/bin/sh\n'}.items():
-                (folder / name).write_text(text)
-                (folder / name).chmod(0o755)
-            calls = folder / 'calls'
-            result = subprocess.run(
-                [SCRIPT], capture_output=True, text=True, timeout=60,
-                env={**os.environ, 'PATH': f'{folder}:{os.environ["PATH"]}', 'CALLS': str(calls),
-                     'REFUSED': refused})
-            return result, [call for call in calls.read_text().splitlines() if call.startswith('run ')]
+        return run_with_docker(refused, [SCRIPT])
 
     def test_one_refusing_registry_stops_neither_server(self):
         services = yaml.safe_load((workflow_data.ROOT / 'deploy/compose/compose.yaml').read_text())['services']

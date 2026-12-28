@@ -28,22 +28,29 @@ jobs:
   flatpak:
     name: Flatpak and repository
     runs-on: ubuntu-26.04
-    # AWS's copy of the official image: Docker Hub limits the runners (GEL-621).
-    # bwrap, the sandbox of flatpak-builder and of the app, needs the
-    # namespaces a privileged container may create.
-    container:
-      image: public.ecr.aws/docker/library/ubuntu:26.04
-      options: --privileged
     timeout-minutes: 30
     env:
       # Releases sign with the pacman repository's key; everything else with
       # a throwaway key that only this job trusts.
       ARCH_REPO_GPG_KEY: ${{ inputs.release_tag != '' && secrets.ARCH_REPO_GPG_KEY || '' }}
+    # The steps run as root in the container the second one starts, with the
+    # shell of a job that has a `container:`. A variable they read, their
+    # scripts included, is named with -e; the key only where it signs, as
+    # repo.sh test finds it in the container (GEL-757).
+    defaults:
+      run:
+        shell: docker exec gelabber-build sh -e {0}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # bwrap, the sandbox of flatpak-builder and of the app, needs the
+      # namespaces a privileged container may create.
+      - name: Start the Ubuntu container
+        shell: bash
+        run: .github/workflows/scripts/start-build-container.sh ubuntu:26.04 --privileged
 
       - name: Download the native app
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -66,6 +73,7 @@ jobs:
         env:
           TAG: ${{ env.RELEASE_TAG }}
           PUBLISH: ${{ vars.FLATPAK_PUBLISH }}
+        shell: docker exec -e TAG -e PUBLISH -e ARCH_REPO_GPG_KEY -e GITHUB_ACTIONS -e GITHUB_REF -e GITHUB_RUN_NUMBER gelabber-build sh -e {0}
         run: |
           set -euo pipefail
           if [ -n "$TAG" ]; then
