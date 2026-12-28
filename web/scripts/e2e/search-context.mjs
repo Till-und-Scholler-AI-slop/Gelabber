@@ -1,4 +1,4 @@
-/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel, getComputedStyle */
+/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
