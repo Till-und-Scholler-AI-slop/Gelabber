@@ -4372,8 +4372,8 @@ atomic-waker 1.1.2 | Linux, Windows | Apache-2.0 OR MIT | R004, R003, R020
 atspi 0.29.0 | Linux | Apache-2.0 OR MIT | R004, R021
 atspi-common 0.13.0 | Linux | Apache-2.0 OR MIT | R004, R021
 atspi-proxies 0.13.0 | Linux | Apache-2.0 OR MIT | R004, R021
-aws-lc-rs 1.19.0 | Linux, Windows | ISC AND (Apache-2.0 OR ISC) | R022
-aws-lc-sys 0.47.0 | Linux, Windows | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | R023, R024
+aws-lc-rs 1.20.0 | Linux, Windows | ISC AND (Apache-2.0 OR ISC) | R022
+aws-lc-sys 0.48.0 | Linux, Windows | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | R023, R024
 base64 0.23.1 | Linux, Windows | MIT OR Apache-2.0 | R004, R025
 bit-set 0.10.0 | Linux, Windows | Apache-2.0 OR MIT | R004, R026
 bit-vec 0.9.1 | Linux, Windows | Apache-2.0 OR MIT | R004, R027
@@ -4510,7 +4510,7 @@ itertools 0.15.0 | Linux, Windows | MIT OR Apache-2.0 | R004, R065
 itoa 1.0.19 | Linux, Windows | MIT OR Apache-2.0 | R009, R003
 keyboard-types 0.8.3 | Windows | MIT OR Apache-2.0 | R004, R116
 khronos-egl 6.0.0 | Linux, Windows | MIT/Apache-2.0 | R004, R003
-ksni 0.3.8 | Linux | Unlicense | R008
+ksni 0.3.9 | Linux | Unlicense | R008
 kurbo 0.13.1 | Linux, Windows | Apache-2.0 OR MIT | R004, R074
 lazy_static 1.5.1 | Linux, Windows | MIT OR Apache-2.0 | R004, R003
 libc 0.2.191 | Linux, Windows | MIT OR Apache-2.0 | R009, R117
@@ -4613,7 +4613,7 @@ rustc-hash 2.1.4 | Linux, Windows | Apache-2.0 OR MIT | R009, R003
 rustfft 6.4.1 | Linux, Windows | MIT OR Apache-2.0 | R044, R182
 rustix 0.38.44 | Linux | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | R183, R004, R121, R003
 rustix 1.1.6 | Linux | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | R183, R004, R121, R003
-rustls 0.23.48 | Linux, Windows | Apache-2.0 OR ISC OR MIT | R004, R105, R106
+rustls 0.23.49 | Linux, Windows | Apache-2.0 OR ISC OR MIT | R004, R105, R106
 rustls-native-certs 0.8.5 | Linux | Apache-2.0 OR ISC OR MIT | R184, R004, R105, R106
 rustls-pki-types 1.16.0 | Linux, Windows | MIT OR Apache-2.0 | R185, R186
 rustls-platform-verifier 0.7.1 | Linux, Windows | MIT OR Apache-2.0 | R004, R187
@@ -4677,7 +4677,7 @@ time-core 0.1.9 | Linux, Windows | MIT OR Apache-2.0 | R009, R214
 tiny-skia 0.12.0 | Linux, Windows | BSD-3-Clause | R215
 tiny-skia-path 0.12.0 | Linux, Windows | BSD-3-Clause | R215
 tinystr 0.8.5 | Linux, Windows | Unicode-3.0 | R110
-tokio 1.54.1 | Linux, Windows | MIT | R216
+tokio 1.55.0 | Linux, Windows | MIT | R216
 tokio-rustls 0.26.6 | Linux, Windows | MIT OR Apache-2.0 | R217, R218
 tokio-tungstenite 0.30.0 | Linux, Windows | MIT | R219
 tokio-util 0.7.20 | Linux, Windows | MIT | R216
@@ -4892,10 +4892,10 @@ Crates under MPL, LGPL, GPL, AGPL, EPL, CDDL or EUPL
 Below the root
   Licence files, prebuilt libraries and fonts that lie below the root of a
   linked crate, outside its tests and examples:
-  - aws-lc-sys 0.47.0: aws-lc/LICENSE, aws-lc/third_party/fiat/LICENSE. The
+  - aws-lc-sys 0.48.0: aws-lc/LICENSE, aws-lc/third_party/fiat/LICENSE. The
     licence files of AWS-LC, the C library that the crate compiles and links
     statically into the application.
-  - aws-lc-sys 0.47.0: builder/prebuilt-nasm/aes128gcmsiv-x86_64.obj,
+  - aws-lc-sys 0.48.0: builder/prebuilt-nasm/aes128gcmsiv-x86_64.obj,
     builder/prebuilt-nasm/aesni-gcm-avx512.obj,
     builder/prebuilt-nasm/aesni-gcm-x86_64.obj,
     builder/prebuilt-nasm/aesni-sha1-x86_64.obj,
@@ -4972,7 +4972,6 @@ Build time only
   enumflags2_derive 0.7.12 | MIT OR Apache-2.0
   fearless_simd_macros 0.1.0 | Apache-2.0 OR MIT
   find-msvc-tools 0.1.18 | MIT OR Apache-2.0
-  fs_extra 1.3.0 | MIT
   futures-macro 0.3.34 | MIT OR Apache-2.0
   gl_generator 0.14.0 | Apache-2.0
   jobserver 0.1.35 | MIT OR Apache-2.0
@@ -5340,7 +5339,7 @@ R004  LICENSE, LICENSE-APACHE, LICENSE-APACHE2.txt
       publicsuffix 2.3.0, rawpointer 0.2.1, rayon 1.12.0, rayon-core 1.13.0,
       regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9,
       regex-syntax 0.8.12, renderdoc-sys 1.1.0, roxmltree 0.21.2,
-      rustc-hash 1.1.0, rustix 0.38.44, rustix 1.1.6, rustls 0.23.48,
+      rustc-hash 1.1.0, rustix 0.38.44, rustix 1.1.6, rustls 0.23.49,
       rustls-native-certs 0.8.5, rustls-platform-verifier 0.7.1,
       safetensors 0.8.0, scoped-tls 1.0.1, scopeguard 1.2.0, self_cell 1.3.0,
       sha1 0.11.0, signal-hook-registry 1.4.9, simplecss 0.2.2,
@@ -5631,7 +5630,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 R008  UNLICENSE
-      aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, ksni 0.3.8,
+      aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, ksni 0.3.9,
       memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
 ------------------------------------------------------------------------------
 This is free and unencumbered software released into the public domain.
@@ -6438,7 +6437,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 R022  LICENSE
-      aws-lc-rs 1.19.0
+      aws-lc-rs 1.20.0
 ------------------------------------------------------------------------------
 SPDX-License-Identifier: ISC AND (Apache-2.0 OR ISC)
 
@@ -6646,7 +6645,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ------------------------------------------------------------------------------
 R023  LICENSE
-      aws-lc-sys 0.47.0
+      aws-lc-sys 0.48.0
 ------------------------------------------------------------------------------
 AWS Libcrypto (AWS-LC)
 
@@ -6968,7 +6967,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ------------------------------------------------------------------------------
 R024  LICENSE
-      aws-lc-sys 0.47.0
+      aws-lc-sys 0.48.0
 ------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -12278,7 +12277,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 R105  LICENSE-ISC
-      hyper-rustls 0.27.10, rustls 0.23.48, rustls-native-certs 0.8.5
+      hyper-rustls 0.27.10, rustls 0.23.49, rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
 ISC License (ISC)
 Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
@@ -12299,7 +12298,7 @@ THIS SOFTWARE.
 
 ------------------------------------------------------------------------------
 R106  LICENSE-MIT
-      hyper-rustls 0.27.10, rustls 0.23.48, rustls-native-certs 0.8.5
+      hyper-rustls 0.27.10, rustls 0.23.49, rustls-native-certs 0.8.5
 ------------------------------------------------------------------------------
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -17682,7 +17681,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ------------------------------------------------------------------------------
 R216  LICENSE
-      tokio 1.54.1, tokio-util 0.7.20
+      tokio 1.55.0, tokio-util 0.7.20
 ------------------------------------------------------------------------------
 MIT License
 
