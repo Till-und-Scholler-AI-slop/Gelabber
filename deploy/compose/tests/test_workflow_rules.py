@@ -4,7 +4,8 @@ on every job that runs steps, and runners named by version, never `-latest`,
 so that an image change is a reviewed change. Rust comes from
 rust-toolchain.toml through the runner's rustup (GEL-545), as its only
 toolchain. Dependabot's pull requests, which are never merged, start no
-build or test (GEL-578). Service containers come from ghcr.io only (GEL-752)."""
+build or test (GEL-578). The images GitHub pulls for a job, its `container:` and
+its `services:`, come from ghcr.io only (GEL-752, GEL-757)."""
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,15 @@ def jobs():
             if 'uses' not in job]
 
 
+def limited_images(job):
+    """The images of a job's `container:` and `services:` from a registry
+    that limits the runners: every one but ghcr.io."""
+    container = job.get('container')
+    images = [container['image'] if isinstance(container, dict) else container] if container else []
+    images += [service['image'] for service in job.get('services', {}).values()]
+    return [image for image in images if not image.startswith('ghcr.io/')]
+
+
 class WorkflowRulesTest(unittest.TestCase):
     def test_every_workflow_sets_top_level_permissions(self):
         missing = [name for name in workflow_data.names() if 'permissions' not in workflow_data.load(name)]
@@ -45,15 +55,31 @@ class WorkflowRulesTest(unittest.TestCase):
                   if re.search(r'-latest\b', str(job.get('runs-on', '')))]
         self.assertEqual(latest, [], 'Name runners by version (ubuntu-26.04), never -latest.')
 
-    def test_service_containers_come_from_ghcr(self):
+    def test_containers_and_services_come_from_ghcr(self):
         # The runner pulls them before the first step, from the one registry
-        # named: when that refuses, the job fails before any test (GEL-752).
-        found = [f'{name}: {job_id}: {service["image"]}' for name, job_id, job in jobs()
-                 for service in job.get('services', {}).values()
-                 if not service['image'].startswith('ghcr.io/')]
-        self.assertEqual(found, [], 'Docker Hub and public.ecr.aws limit the runners. Start the service in a step '
-                                    'that pulls with .github/workflows/scripts/pull-official-images.sh, as '
-                                    'start-databases.sh does.')
+        # named: when that refuses, the job fails before any test (GEL-752)
+        # or package (GEL-757).
+        found = [f'{name}: {job_id}: {image}' for name, job_id, job in jobs() for image in limited_images(job)]
+        self.assertEqual(found, [], 'Docker Hub and public.ecr.aws limit the runners. Start the image in a step that '
+                                    'pulls with .github/workflows/scripts/pull-official-images.sh: a service as '
+                                    'start-databases.sh does, the container of a job with start-build-container.sh.')
+
+    def test_the_rule_reads_every_place_of_an_image(self):
+        # No workflow has a `container:` of its own any more.
+        ghcr, ecr = 'ghcr.io/${{ github.repository }}/ci:1', 'public.ecr.aws/docker/library/ubuntu:26.04'
+        for job, expected in (({}, []),
+                              ({'container': ecr}, [ecr]),
+                              ({'container': 'ubuntu:26.04'}, ['ubuntu:26.04']),
+                              ({'container': {'image': ecr, 'options': '--privileged'}}, [ecr]),
+                              # Where it comes from cannot be read here.
+                              ({'container': '${{ matrix.image }}'}, ['${{ matrix.image }}']),
+                              ({'container': ghcr}, []),
+                              ({'container': {'image': ghcr}}, []),
+                              ({'services': {'redis': {'image': ecr}, 'minio': {'image': ghcr}}}, [ecr]),
+                              ({'container': 'ubuntu:26.04', 'services': {'redis': {'image': ecr}}},
+                               ['ubuntu:26.04', ecr])):
+            with self.subTest(job=job):
+                self.assertEqual(limited_images(job), expected)
 
     def test_rust_comes_from_rust_toolchain_toml(self):
         # An action's pin goes stale when its upstream branch is rebuilt, and
