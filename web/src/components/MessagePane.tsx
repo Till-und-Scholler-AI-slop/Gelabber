@@ -949,7 +949,7 @@ export function MessagePane({
                             items={items}
                             onAtLatest={setAtLatest}
                             latestRequest={latestRequest}
-                            pillSpace={pills}
+                            pillSpace={places.length > 0}
                             meId={user?.id}
                             newAfter={newAfter}
                             unreadJump={unreadJump}
@@ -1048,7 +1048,7 @@ export function MessagePane({
                           </div>
                         ) : null}
                         {showingContext && !searching && !showing ? (
-                          <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
+                          <div className="lr-search-overlay absolute inset-0 flex min-h-0 flex-col">
                             <MessageContextView
                               key={contextTarget.n}
                               channelId={channelId}
@@ -1058,6 +1058,7 @@ export function MessagePane({
                               placeRef={contextPlace}
                               listed={listed}
                               onJoin={showInList}
+                              pillSpace
                               renderMessage={(message) => (
                                 <ListRow
                                   message={message}
@@ -1209,7 +1210,8 @@ export function MessageList({
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
-  /** The jump pills show: room under the last row, so they cover none. */
+  /** The way back stays at the end of the list too: room under the last
+   * row, so it covers none. The pill to the newest is gone there. */
   pillSpace?: boolean;
   /** Scroll to this loaded row and highlight it (a reply's original). */
   focusRequest: { id: string; n: number } | null;

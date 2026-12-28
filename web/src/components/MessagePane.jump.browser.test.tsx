@@ -547,6 +547,34 @@ describe("jumping in a conversation", () => {
     await expect.element(backPill()).not.toBeInTheDocument();
   });
 
+  it("runs the messages on behind the pills (GEL-765)", async () => {
+    const screen = await renderPane();
+    const latest = page.getByRole("button", {
+      name: "Zu den neuesten Nachrichten",
+    });
+    const behind = (scroller: HTMLElement) =>
+      scroller.getBoundingClientRect().bottom -
+      latest.element().getBoundingClientRect().bottom;
+    // In the view around a message the list does not have.
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
+      .click();
+    await expect.poll(contextShown).toBe(true);
+    expect(behind(contextList()!)).toBeGreaterThan(0);
+    await backPill().click();
+    await expect.poll(contextShown).toBe(false);
+    // And in the list, away from its end.
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+        expect(latest.query()).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(behind(log)).toBeGreaterThan(0);
+  });
+
   it("keeps the last message clear of the pills", async () => {
     const screen = await renderPane();
     await screen
