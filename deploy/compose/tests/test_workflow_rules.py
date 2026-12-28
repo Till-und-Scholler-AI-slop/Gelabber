@@ -94,10 +94,11 @@ class WorkflowRulesTest(unittest.TestCase):
                                     '[component...]`; it takes the version from rust-toolchain.toml.')
 
 
-# Notes the workflow it reads from stdin; fails on the one FAULTY names.
+# Notes the workflow it reads from stdin, if it is given the shellcheck that
+# reads the scripts; fails on the one FAULTY names.
 FAKE_ACTIONLINT = r'''#!/usr/bin/env python3
 import json, os, sys
-if sys.argv[-1] == '-':
+if sys.argv[-1] == '-' and '-shellcheck' in sys.argv:
     name = sys.argv[sys.argv.index('-stdin-filename') + 1]
     with open(os.environ['LOG'], 'a') as log:
         log.write(json.dumps([os.path.basename(name), sys.stdin.read()]) + '\n')
