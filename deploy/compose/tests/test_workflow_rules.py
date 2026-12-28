@@ -18,6 +18,7 @@ from test_changes import areas_outputs, areas_step
 from test_e2e_jobs import e2e_jobs
 import workflow_data
 from workflow_expressions import condition, evaluate
+import yaml
 
 # An action that installs Rust: dtolnay/rust-toolchain, actions-rs/toolchain,
 # actions-rust-lang/setup-rust-toolchain and the like.
@@ -91,6 +92,65 @@ class WorkflowRulesTest(unittest.TestCase):
                  if RUST_ACTION.search(step.get('uses', '')) or channel in str(step)]
         self.assertEqual(found, [], 'Install Rust with `.github/workflows/scripts/rust-toolchain.sh '
                                     '[component...]`; it takes the version from rust-toolchain.toml.')
+
+
+# Notes the workflow it reads from stdin; fails on the one FAULTY names.
+FAKE_ACTIONLINT = r'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[-1] == '-':
+    name = sys.argv[sys.argv.index('-stdin-filename') + 1]
+    with open(os.environ['LOG'], 'a') as log:
+        log.write(json.dumps([os.path.basename(name), sys.stdin.read()]) + '\n')
+    sys.exit(os.path.basename(name) == os.environ['FAULTY'])
+'''
+
+
+def run_scripts(name, workflow):
+    """(workflow file, shell, script) of every `run:` step; the shell is None
+    where GitHub picks it."""
+    def shell(owner):
+        return owner.get('defaults', {}).get('run', {}).get('shell')
+    return [(name, step.get('shell') or shell(job) or shell(workflow), step['run'])
+            for job in workflow['jobs'].values() for step in job.get('steps', []) if 'run' in step]
+
+
+class ActionlintShells(unittest.TestCase):
+    """actionlint hands shellcheck the scripts of the shells it knows and
+    leaves out the others without a word, such as those that `docker exec`
+    runs in a container (GEL-757). ci.yml shows it these workflows again with
+    bash in that place."""
+
+    def lint(self, faulty=''):
+        step = next(step for step in workflow_data.load('ci.yml')['jobs']['deploy']['steps']
+                    if step.get('name') == 'Check workflows with actionlint')
+        with tempfile.TemporaryDirectory() as tmp:
+            tools, log = Path(tmp) / 'tools', Path(tmp) / 'log'
+            tools.mkdir()
+            for name, text in (('actionlint', FAKE_ACTIONLINT), ('shellcheck', '#!/bin/sh\n')):
+                (tools / name).write_text(text)
+                (tools / name).chmod(0o755)
+            log.touch()
+            result = subprocess.run(['bash', '-e', '-c', step['run']], cwd=workflow_data.ROOT, capture_output=True,
+                                    text=True, env={**os.environ, 'RUNNER_TEMP': tmp, 'LOG': str(log),
+                                                    'FAULTY': faulty})
+            return result, [json.loads(line) for line in log.read_text().splitlines()]
+
+    def test_the_scripts_of_every_custom_shell_are_checked_as_bash(self):
+        custom = {(name, script) for name in workflow_data.names()
+                  for _, shell, script in run_scripts(name, workflow_data.load(name)) if '{0}' in (shell or '')}
+        self.assertTrue(custom)
+        result, linted = self.lint()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checked = {(name, script) for name, text in linted
+                   for _, shell, script in run_scripts(name, yaml.safe_load(text)) if shell == 'bash'}
+        self.assertEqual(custom - checked, set())
+
+    def test_a_fault_in_any_of_them_fails_the_step(self):
+        linted = self.lint()[1]
+        self.assertTrue(linted)
+        for name, _ in linted:
+            with self.subTest(workflow=name):
+                self.assertNotEqual(self.lint(faulty=name)[0].returncode, 0)
 
 
 # rustup as the runner has it: its own stable beside what is installed.

@@ -557,14 +557,21 @@ jobs:
 
       # Expressions, needs/outputs, runner labels and shell scripts in the
       # workflows, and the workflows' own scripts (scripts/*.sh); shellcheck
-      # at warning level, its style notes are not gated.
+      # at warning level, its style notes are not gated. actionlint leaves out
+      # the scripts of a shell it does not know, without a word: workflows
+      # whose steps run in a container (start-build-container.sh) are checked
+      # again with bash in its place (GEL-757).
       - name: Check workflows with actionlint
         env:
           SHELLCHECK_OPTS: --severity=warning
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/tools"
-          "$tools/actionlint" -shellcheck "$tools/shellcheck" -pyflakes=
+          lint=("$tools/actionlint" -shellcheck "$tools/shellcheck" -pyflakes=)
+          "${lint[@]}"
+          for workflow in $(grep -l '^ *shell: docker exec ' .github/workflows/*.yml); do
+            sed 's/^\( *shell:\) docker exec .*/\1 bash/' "$workflow" | "${lint[@]}" -stdin-filename "$workflow" -
+          done
           "$tools/shellcheck" .github/workflows/scripts/*.sh
 
       # The deployment tests read the workflows with this PyYAML (GEL-403);

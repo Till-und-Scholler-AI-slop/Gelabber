@@ -42,6 +42,7 @@ BUILD = 'desktop-native.yml'
 ARCH = 'desktop-arch-repo.yml'
 FLATPAK = 'desktop-flatpak.yml'
 PUBLISHED = 'https://till-und-scholler-ai-slop.github.io/Gelabber'
+START = '.github/workflows/scripts/start-build-container.sh'
 
 
 def load(name):
@@ -280,6 +281,68 @@ class UntouchedFlatpakRepository(UntouchedRepository):
     STEPS = ('Install, update and remove like a user', 'The repository is as built')
 
 
+def variables_read(script):
+    """The upper-case variables a step's script reads, itself or through the
+    packaging scripts it calls."""
+    texts = [script]
+    todo = [ROOT / path for path in re.findall(r'desktop/packaging/[\w./-]+\.sh', script)]
+    seen = set()
+    while todo:
+        path = todo.pop().resolve()
+        if path not in seen:
+            seen.add(path)
+            texts.append(path.read_text())
+            todo += [path.parent / called for called in re.findall(r'\$here/([\w./-]+\.sh)', texts[-1])]
+    return set(re.findall(r'\$\{?([A-Z][A-Z0-9_]*)', '\n'.join(texts)))
+
+
+class BuildContainer(unittest.TestCase):
+    """Both package jobs work as root in the container that a step starts
+    (start-build-container.sh, GEL-757). A `run:` gets there only through its
+    shell, and sees only the variables that shell names. No pull request runs
+    these jobs, and a missing name shows only in a release."""
+    KEY = 'ARCH_REPO_GPG_KEY'
+    # What runs on the runner itself.
+    HOST = {'Start the Arch container', 'Start the Ubuntu container'}
+
+    def runs(self, name, job_id):
+        """(step, its shell) for every `run:` of the job."""
+        spec = job(name, job_id)
+        default = spec.get('defaults', {}).get('run', {}).get('shell')
+        return [(s, s.get('shell', default)) for s in spec['steps'] if 'run' in s]
+
+    def test_every_step_runs_in_the_container_with_the_variables_it_reads(self):
+        container = re.search(r'--name (\S+)', (ROOT / START).read_text()).group(1)
+        for name, job_id in ((ARCH, 'arch-repo'), (FLATPAK, 'flatpak')):
+            owner = {**load(name).get('env', {}), **job(name, job_id)['env']}
+            for spec, shell in self.runs(name, job_id):
+                with self.subTest(workflow=name, step=spec['name']):
+                    if spec['name'] in self.HOST:
+                        self.assertEqual(shell, 'bash')
+                        continue
+                    # `sh -e`, as the runner runs a step of a job in a container.
+                    inside = re.fullmatch(rf'docker exec((?: -e \w+)*) {container} sh -e \{{0\}}', shell or '')
+                    self.assertTrue(inside, f'runs on the runner: {shell}')
+                    given = {*owner, *spec.get('env', {})}
+                    needed = {read for read in variables_read(spec['run'])
+                              if read in given or read == 'CI' or read.startswith(('GITHUB_', 'RUNNER_'))}
+                    if 'repo.sh build ' not in spec['run']:
+                        # repo.sh test takes the key the build left in the container.
+                        needed.discard(self.KEY)
+                    self.assertEqual(set(inside.group(1).split(' -e ')[1:]), needed)
+
+    def test_the_container_starts_after_the_checkout_and_before_its_steps(self):
+        for name, job_id in ((ARCH, 'arch-repo'), (FLATPAK, 'flatpak')):
+            with self.subTest(workflow=name):
+                steps = job(name, job_id)['steps']
+                start = next(index for index, s in enumerate(steps) if START in s.get('run', ''))
+                self.assertEqual([s.get('uses', '').split('@')[0] for s in steps[:start]], ['actions/checkout'])
+
+    def test_the_arch_container_is_not_privileged(self):
+        self.assertEqual(step(job(ARCH, 'arch-repo'), 'Start the Arch container')['run'],
+                         f'{START} archlinux:base-devel')
+
+
 def ancestors(name, job_id):
     """Every job `job_id` waits for, directly or not."""
     found, todo = set(), list(needs(name, job_id))
@@ -358,7 +421,7 @@ class FlatpakWiring(unittest.TestCase):
         self.assertEqual(artifacts(flatpak, 'upload'), ['flatpak-repo'])
         self.assertEqual(step(flatpak, 'Upload the repository')['with']['path'], 'flatpak')
         # bwrap needs namespaces in the container.
-        self.assertEqual(flatpak['container']['options'], '--privileged')
+        self.assertEqual(step(flatpak, 'Start the Ubuntu container')['run'], f'{START} ubuntu:26.04 --privileged')
         self.assertEqual(flatpak['env']['ARCH_REPO_GPG_KEY'],
                          "${{ inputs.release_tag != '' && secrets.ARCH_REPO_GPG_KEY || '' }}")
 
