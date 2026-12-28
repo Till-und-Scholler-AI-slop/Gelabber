@@ -461,6 +461,21 @@ export function useMessageScroll({
         scrollRef.current.scrollTop = top;
         heldTop.current = scrollRef.current.scrollTop;
         heldLanded.current = Math.abs(heldTop.current - top) < 1;
+        // Rows vanished (or one was folded) and the browser clamps the held
+        // position: the list stands at its end, and nothing is left to hold.
+        // A hold kept would take the reader's next scroll for the browser's
+        // (movedByReader) and pull the list back at the next change
+        // (GEL-518). Not while rows measured in this commit still wait to be
+        // laid out: the clamp may be theirs, and the commit that lays them
+        // out runs this again and decides.
+        if (
+          heldAfterVanish.current &&
+          !heldLanded.current &&
+          virtualizer.getTotalSize() === totalSize
+        ) {
+          hold.current = null;
+          heldTop.current = null;
+        }
       }
     }
 
