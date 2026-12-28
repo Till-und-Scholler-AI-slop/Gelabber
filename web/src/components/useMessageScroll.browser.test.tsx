@@ -33,6 +33,9 @@ let asks = 0;
 let setReading: (value: boolean) => void = nothing;
 // Whether the virtual list takes the list as scrolling.
 let scrolling = () => false;
+// Called before a row grows or shrinks because the reader pressed a control
+// in it, as a text attachment's "Einklappen".
+let keepPlace: (control: Element, grows: boolean) => void = nothing;
 
 // The message list's scrolling with plain 40 px rows. The spacer below the
 // rows, inside the observed content, stands for a row that grew (a picture
@@ -68,7 +71,7 @@ function List({
     setRows = (change) => flushSync(() => setItems(change));
     setReading = (value) => flushSync(() => setReadingNow(value));
   }, []);
-  const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
+  const scroll = useMessageScroll({
     active: true,
     items,
     newAfter,
@@ -85,9 +88,11 @@ function List({
     onOpened: nothing,
     estimateSize: rowSize,
   });
+  const { scrollRef, contentRef, virtualizer, handlers } = scroll;
   useEffect(() => {
     scrolling = () => virtualizer.isScrolling;
-  }, [virtualizer]);
+    keepPlace = scroll.keepPlace;
+  }, [virtualizer, scroll.keepPlace]);
   return (
     <div
       ref={scrollRef}
@@ -478,6 +483,115 @@ describe("message list: where it stands after messages below were deleted (GEL-4
     await settled();
     expect(gap(list)).toBe(440);
     expect(state.atLatest).toBe(false);
+  });
+});
+
+describe("message list: a reader's scroll up after deletions clamped the list (GEL-518)", () => {
+  /** The reader is 300 px above the end, deletions below clamp the list to
+   * its end, and the reader scrolls up 300 px again: a move that raises only
+   * scroll events (a script's, a screen reader's). Row 35 of 50 is on top. */
+  async function upAfterClamp() {
+    const { state, list } = await mount();
+    await above(list, 300);
+    deleteNewest(10);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    await above(list, 300);
+    return { state, list };
+  }
+
+  it("keeps the reader's place when a new message arrives", async () => {
+    const { state, list } = await upAfterClamp();
+    newMessage();
+    await settled();
+    expect(gap(list)).toBe(340);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("keeps the reader's place when a row below them is measured larger", async () => {
+    const { state, list } = await upAfterClamp();
+    const top = list.scrollTop;
+    growRow(47, 100);
+    await settled();
+    expect(list.scrollTop).toBe(top);
+    expect(gap(list)).toBe(400);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("keeps the reader's place when a row above them is measured larger", async () => {
+    const { state, list } = await upAfterClamp();
+    growRow(30, 100);
+    await settled();
+    // The list moved with the row on top: 100 px more above it.
+    const m35 = list.querySelector<HTMLElement>('[data-index="35"]');
+    expect(m35!.offsetTop).toBe(1500);
+    expect(list.scrollTop).toBe(1500);
+    expect(gap(list)).toBe(300);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it.each(upInput)(
+    "keeps the reader's place when %s up left the very end before the deletions",
+    async (_, input) => {
+      const { state, list } = await mount();
+      // The input unpins the list; its scroll is still to come. So few
+      // messages go that the row on top is not one of them, and the clamp
+      // moves the list from its very end to its very end.
+      input(list);
+      expect(state.atLatest).toBe(false);
+      deleteNewest(5);
+      await settled();
+      expect(gap(list)).toBe(0);
+      // The reader is on the way up: the clamp does not take that back.
+      expect(state.atLatest).toBe(false);
+      await above(list, 300);
+      newMessage();
+      await settled();
+      expect(gap(list)).toBe(340);
+      expect(state.atLatest).toBe(false);
+    },
+  );
+
+  it("keeps the reader's place after a row folded from below the view clamped the list", async () => {
+    const { state, list } = await mount();
+    growRow(55, 600);
+    await settled();
+    // Inside the tall row: what it is folded with is below the view.
+    await above(list, 400);
+    keepPlace(list.querySelector('[data-index="57"]')!, false);
+    growRow(55, -600);
+    await settled();
+    expect(gap(list)).toBe(0);
+    expect(state.atLatest).toBe(true);
+    await above(list, 300);
+    newMessage();
+    await settled();
+    expect(gap(list)).toBe(340);
+    expect(state.atLatest).toBe(false);
+  });
+
+  it("holds the row on top while rows added above are laid out, though the browser clamps the list meanwhile", async () => {
+    state.atLatest = null;
+    const older = Array.from({ length: 20 }, (_, i) => message(i - 20));
+    const screen = await render(<List older={older} />);
+    const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    await expect.poll(() => state.atLatest).toBe(true);
+    setRows((rows) => rows.slice(0, 10));
+    await settled();
+    // At rest, rows are measured as they are committed, before the list's
+    // height follows.
+    await expect.poll(scrolling).toBe(false);
+    upInput[0]![1](list);
+    // 20 rows the list did not ask for come above, as where the server's
+    // page reaches further back than the rows this device kept. Each is
+    // 200 px tall instead of the estimated 40.
+    setRows((rows) => [...older, ...rows]);
+    await settled();
+    // m2 was on top, its first 20 px out of view.
+    const m2 = list.querySelector<HTMLElement>('[data-index="22"]');
+    expect(m2!.offsetTop - list.scrollTop).toBe(-20);
+    expect(gap(list)).toBe(0);
   });
 });
 
