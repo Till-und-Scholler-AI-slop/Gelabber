@@ -547,6 +547,65 @@ describe("jumping in a conversation", () => {
     await expect.element(backPill()).not.toBeInTheDocument();
   });
 
+  it("runs the messages on behind the pills (GEL-765)", async () => {
+    const screen = await renderPane();
+    const latest = page.getByRole("button", {
+      name: "Zu den neuesten Nachrichten",
+    });
+    const behind = (scroller: HTMLElement) =>
+      scroller.getBoundingClientRect().bottom -
+      latest.element().getBoundingClientRect().bottom;
+    // In the view around a message the list does not have.
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
+      .click();
+    await expect.poll(contextShown).toBe(true);
+    expect(behind(contextList()!)).toBeGreaterThan(0);
+    await backPill().click();
+    await expect.poll(contextShown).toBe(false);
+    // And in the list, away from its end.
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+        expect(latest.query()).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    expect(behind(log)).toBeGreaterThan(0);
+  });
+
+  it("keeps a message the arrow keys go to clear of the pills (GEL-765)", async () => {
+    await renderPane();
+    const latest = page.getByRole("button", {
+      name: "Zu den neuesten Nachrichten",
+    });
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+        expect(latest.query()).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    await rowsMeasured();
+    const pillTop = () => latest.element().getBoundingClientRect().top;
+    const bottom = (row: Element) => row.getBoundingClientRect().bottom;
+    // From the last message above the pill to the ones below it.
+    const from = [
+      ...log.querySelectorAll<HTMLElement>(".lr-message-row"),
+    ].findLast((row) => bottom(row) <= pillTop())!;
+    from.focus({ preventScroll: true });
+    const index = (row: Element | null) =>
+      Number(row?.closest<HTMLElement>("[data-index]")?.dataset.index);
+    const start = index(from);
+    for (let step = 1; step <= 4; step++) {
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(() => index(document.activeElement)).toBe(start + step);
+      expect(bottom(document.activeElement!)).toBeLessThanOrEqual(pillTop());
+    }
+  });
+
   it("keeps the last message clear of the pills", async () => {
     const screen = await renderPane();
     await screen
