@@ -16,20 +16,18 @@ import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 
 export function AltTextDialog({
-  open,
   name,
   preview,
   initial,
-  pending = false,
+  pending,
   onSave,
   onClose,
 }: {
-  open: boolean;
   /** The picture's file name, for the label. */
   name: string;
   preview?: string;
   initial: string;
-  pending?: boolean;
+  pending: boolean;
   onSave: (text: string) => void;
   onClose: () => void;
 }) {
@@ -43,7 +41,7 @@ export function AltTextDialog({
   };
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       title={t("altText.title")}
       dirty={text.trim() !== initial.trim()}

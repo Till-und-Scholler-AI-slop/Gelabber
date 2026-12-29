@@ -1,6 +1,5 @@
 // The sections of the server settings page, the one place that decides who
-// sees which (mirrored natively in `server_settings/mod.rs`). Later packages
-// add their line here.
+// sees which (mirrored natively in `server_settings/mod.rs`).
 
 import { isFlagModerator } from "../reports/rules.ts";
 import { can } from "../servers/permissions.ts";

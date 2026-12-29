@@ -9,8 +9,8 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { FOLDER_NAME_MAX } from "../servers/railLayout.ts";
 import type { RailFolder, Server } from "../servers/types.ts";
 import { Field } from "./Field.tsx";
-import { GhostButton, Modal } from "./Modal.tsx";
-import { Button } from "./ui/Button.tsx";
+import { Modal } from "./Modal.tsx";
+import { Button, GhostButton } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 
 export type RailFolderAsk =

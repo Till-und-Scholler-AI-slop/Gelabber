@@ -22,8 +22,6 @@ import "./ui/ui.css";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 
-export { GhostButton } from "./ui/Button.tsx";
-
 type ModalProps = {
   open: boolean;
   onClose: () => void;

@@ -6,8 +6,6 @@ import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 const fixture = vi.hoisted(() => ({
   kickPending: false,
   banPending: false,
-  kick: vi.fn(),
-  ban: vi.fn(),
 }));
 vi.mock("../auth/session.ts", () => ({
   useSession: (select: (state: unknown) => unknown) =>
@@ -16,9 +14,9 @@ vi.mock("../auth/session.ts", () => ({
 vi.mock("../servers/queries.ts", () => ({
   useKickMember: () => ({
     isPending: fixture.kickPending,
-    mutate: fixture.kick,
+    mutate: vi.fn(),
   }),
-  useBanMember: () => ({ isPending: fixture.banPending, mutate: fixture.ban }),
+  useBanMember: () => ({ isPending: fixture.banPending, mutate: vi.fn() }),
   useTimeoutMember: () => ({ isPending: false, mutate: vi.fn() }),
   useLiftTimeout: () => ({ isPending: false, mutate: vi.fn() }),
   useResetNickname: () => ({ isPending: false, mutate: vi.fn() }),
@@ -82,8 +80,6 @@ describe("member actions", () => {
   beforeEach(() => {
     fixture.kickPending = false;
     fixture.banPending = false;
-    fixture.kick.mockReset();
-    fixture.ban.mockReset();
   });
 
   it("keeps kick and ban in a closed Moderation section", () => {

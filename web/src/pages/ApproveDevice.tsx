@@ -42,9 +42,9 @@ import { ActionRow } from "../components/ActionRow.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { CameraIcon, KeyIcon } from "../components/Icons.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -339,8 +339,8 @@ export function ApproveDeviceDialog({
 
 /** "gerade eben" within the first minute, then "vor 2 Minuten": a code
  * lives two minutes. */
-function sinceWords(createdAt: string, now = serverNow()): string {
-  const minutes = Math.floor((now - Date.parse(createdAt)) / 60_000);
+function sinceWords(createdAt: string): string {
+  const minutes = Math.floor((serverNow() - Date.parse(createdAt)) / 60_000);
   return minutes < 1 || Number.isNaN(minutes)
     ? translate(account, "devices.lastActive.now")
     : formatRelative(-minutes, "minute");

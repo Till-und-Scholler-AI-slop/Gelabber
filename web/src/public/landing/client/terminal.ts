@@ -50,7 +50,7 @@ export function terminal(root: HTMLElement) {
     root.toggleAttribute("data-up", true);
   };
   const toEnd = () => {
-    if (screen) screen.scrollTop = screen.scrollHeight;
+    screen.scrollTop = screen.scrollHeight;
   };
 
   /** All containers at once, then each one ready in its turn. */

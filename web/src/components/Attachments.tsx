@@ -784,7 +784,6 @@ function AltTextEditor({
   const edit = useEditAltText(target.channelId);
   return (
     <AltTextDialog
-      open
       name={attachment.filename}
       preview={
         attachment.thumbnail
