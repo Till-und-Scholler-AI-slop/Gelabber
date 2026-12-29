@@ -2132,7 +2132,7 @@ async fn suppress_previews(
             .fetch_one(&mut *tx)
             .await?;
         let mut message = Message::from(row);
-        message.attachments = current.attachments;
+        message.attachments = attachments::for_message(&mut *tx, message_id).await?;
         persist_event(
             &mut tx,
             access.event_server_id(),
