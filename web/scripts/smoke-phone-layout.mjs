@@ -522,7 +522,7 @@ const VOICE_STATES = {
     serverId: SERVER,
     channelId: VOICE,
     channelName: "Sofa",
-    sourceSubscriptions: { [JONAS]: { l: true } },
+    sourceSubscriptions: { [JONAS]: { s: true } },
   },
   "in a call": {
     status: "joined",
@@ -600,6 +600,14 @@ async function blockedSound() {
       );
       const seen = await call(page);
       const where = `${width}x${height}, ${name}`;
+      assert.equal(
+        await page
+          .locator(CALL_BAR)
+          .getByRole("button", { name: "Live-Ton", exact: true })
+          .count(),
+        state.sourceSubscriptions ? 1 : 0,
+        `${where}: "Live-Ton" is there while a Live is watched, and only then`,
+      );
       assert.ok(
         seen.reachable,
         `${where}: "Ton starten" at ${seen.button} is not on a screen ${seen.height}px high`,

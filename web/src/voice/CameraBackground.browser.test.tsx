@@ -207,6 +207,7 @@ describe("the camera with a background effect on air", () => {
       await expect.poll(() => room.readyState).toBe("ended");
       expect(onAir()!.getVideoTracks()[0]!.enabled).toBe(true);
       expect(onAir()).not.toBe(cameras[1]);
+      expect(published.length > 0).toBe(connection === "with");
       for (const track of published)
         expect(cameras.flatMap((c) => c.getTracks())).not.toContain(track);
 

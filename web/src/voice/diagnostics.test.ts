@@ -1103,48 +1103,54 @@ describe("source-audio diagnostics", () => {
     ]);
   });
   it("separates microphone and music send caps and reports received Live audio", () => {
-    const result = reduceConnection({
-      role: "voice",
-      previous: new Map(),
-      caps: defaultCaps(),
-      videoSources: {},
-      audioSources: { "native-capture": "screen-audio" },
-      entries: [
-        {
-          id: "mic",
-          type: "outbound-rtp",
-          kind: "audio",
-          trackIdentifier: "microphone",
-          bytesSent: 100,
-        },
-        {
-          id: "music",
-          type: "outbound-rtp",
-          kind: "audio",
-          trackIdentifier: "native-capture",
-          bytesSent: 200,
-        },
-        {
-          id: "screen",
-          type: "inbound-rtp",
-          kind: "audio",
-          trackIdentifier: "u-bob:sa-123",
-          packetsReceived: 30,
-        },
-      ],
+    const reduce = (sendCaps: Partial<Caps>) =>
+      reduceConnection({
+        role: "voice",
+        previous: new Map(),
+        caps: { ...defaultCaps(), ...sendCaps },
+        videoSources: {},
+        audioSources: { "native-capture": "screen-audio" },
+        entries: [
+          {
+            id: "mic",
+            type: "outbound-rtp",
+            kind: "audio",
+            trackIdentifier: "microphone",
+            bytesSent: 100,
+          },
+          {
+            id: "music",
+            type: "outbound-rtp",
+            kind: "audio",
+            trackIdentifier: "native-capture",
+            bytesSent: 200,
+          },
+          {
+            id: "screen",
+            type: "inbound-rtp",
+            kind: "audio",
+            trackIdentifier: "u-bob:sa-123",
+            packetsReceived: 30,
+          },
+        ],
+      });
+    const result = reduce({
+      audioLimits: { voice: 64_000, "screen-audio": 128_000 },
     });
     expect(result.snapshot.flows.map((flow) => flow.source)).toEqual([
       "voice",
       "screen-audio",
       "screen-audio",
     ]);
-    expect(result.snapshot.flows[0]?.configuredMaxBitrateBps).toBeNull();
-    expect(result.snapshot.flows[1]?.configuredMaxBitrateBps).toBeNull();
+    const limits = ({ snapshot }: typeof result) =>
+      snapshot.flows.map((flow) => flow.configuredMaxBitrateBps);
+    expect(limits(result)).toEqual([64_000, 128_000, null]);
+    // Before a sender reports its own limits, the settings' ones count.
     expect(
-      result.snapshot.flows
-        .slice(2)
-        .every((flow) => flow.configuredMaxBitrateBps === null),
-    ).toBe(true);
+      limits(
+        reduce({ audioMaxBitrate: 32_000, sourceAudioMaxBitrate: 96_000 }),
+      ),
+    ).toEqual([32_000, 96_000, null]);
   });
 });
 

@@ -142,6 +142,9 @@ describe("friends page", () => {
   it("opens Alle for an unknown tab while nobody is online", async () => {
     await renderAt("/d/friends?tab=blocked");
     await expect
+      .element(page.getByRole("radio", { name: "Alle" }))
+      .toBeChecked();
+    await expect
       .element(page.getByText("Noch keine Freunde.", { exact: false }))
       .toBeVisible();
   });
