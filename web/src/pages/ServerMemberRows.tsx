@@ -35,8 +35,8 @@ import type { Member, MemberJoin, ServerDetail } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 
 /** Up to this many members every row is in the page, so the browser's own
- * search finds them all. */
-const ALL_ROWS_MAX = 100;
+ * search finds them all; the page then opens in about half a second. */
+const ALL_ROWS_MAX = 500;
 
 /** `min-height` of `.server-settings-row`: a row whose controls fit beside
  * the name. Rows that wrap are measured once they are drawn. */

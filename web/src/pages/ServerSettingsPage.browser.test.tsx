@@ -1599,9 +1599,9 @@ describe("the members of a big server", () => {
     }
   });
 
-  it("draws every row of a server of 100", async () => {
-    await openBig(100);
-    expect(drawn()).toHaveLength(100);
+  it("draws every row of a server of up to 500", async () => {
+    await openBig(500);
+    expect(drawn()).toHaveLength(500);
   });
 
   it("keeps the selection of members out of view", async () => {
