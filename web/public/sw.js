@@ -529,10 +529,25 @@ self.addEventListener("push", (event) => {
   );
 });
 
+// Whether this device wants push and of which kinds, as the app left it
+// (`keepChoice` in src/pwa/push.ts); nothing where it has not yet.
+async function pushChoice() {
+  try {
+    const cache = await caches.open("gelabber-push-choice");
+    const kept = await cache.match("/push-choice");
+    if (!kept) return {};
+    const { enabled, kinds } = await kept.json();
+    return { enabled, kinds };
+  } catch {
+    return {};
+  }
+}
+
 // The browser replaced this device's push subscription, or let it run out
 // (Firefox does so; Chromium and Safari rarely or never tell). Without this
 // the server would keep pushing to the old one until the app is opened
-// again (`syncPush` in src/pwa/push.ts). A session that has ended in the
+// again (`syncPush` in src/pwa/push.ts). The device's choice goes along:
+// the server gives a new subscription without one every push. A session that has ended in the
 // meantime answers 401 and nothing changes.
 async function renewSubscription(event) {
   let fresh = event.newSubscription ?? null;
@@ -551,7 +566,7 @@ async function renewSubscription(event) {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
-    body: JSON.stringify({ endpoint, keys }),
+    body: JSON.stringify({ endpoint, keys, ...(await pushChoice()) }),
   });
 }
 
