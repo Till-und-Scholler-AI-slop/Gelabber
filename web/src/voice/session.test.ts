@@ -1,6 +1,14 @@
 import * as callSounds from "./callSounds.ts";
 import { retryNoiseFilter, useAudioProcessing } from "./audioProcessing.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import type {
   AccountFrame,
@@ -49,6 +57,10 @@ import type {
   MediaPublication,
   MediaSender,
   ReceivedSource,
+} from "./mediasoupConnection.ts";
+import {
+  createMediaConnection,
+  setBrowserSdkImportForTests,
 } from "./mediasoupConnection.ts";
 import { switchLiveSource } from "./liveSource.ts";
 import type { TrackKind } from "../ws/protocol.ts";
@@ -778,6 +790,20 @@ describe("voice session", () => {
     trackSeq = 0;
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  // GEL-820: the first call of a page waited for the SDK after its ticket.
+  it("fetches the media SDK while a call's ticket is requested", () => {
+    const load = vi.fn(() => new Promise<never>(() => {}));
+    setBrowserSdkImportForTests(load);
+    onTestFinished(() => setBrowserSdkImportForTests(undefined));
+    const ticket = deferred();
+    const gateTicket = vi.fn(() => ticket.promise);
+    install({ gateTicket });
+    configureVoice({ createMediaConnection });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    expect(gateTicket).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledOnce();
   });
 
   it("sounds only for new room arrivals and known departures, not snapshots or reconnect replays", () => {
