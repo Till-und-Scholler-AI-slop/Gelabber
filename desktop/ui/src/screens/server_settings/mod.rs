@@ -86,6 +86,8 @@ struct State {
     shown_in: u64,
     /// The pages the caller sees.
     pages: Vec<Page>,
+    /// Whether the instance has yet to say that it runs a directory.
+    directory_unanswered: bool,
     /// A page something on this one leads to.
     go: Option<Page>,
     /// The leave question's "Speichern" runs: these pages were sent.
@@ -310,6 +312,8 @@ fn enter(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, detail: &ServerDe
         };
     }
     s.shown_in = frame;
+    // Before the pages: an answer that comes in between is in them.
+    s.directory_unanswered = crate::screens::discover::enabled(ctx, app).is_none();
     s.pages = pages::shown(&detail.server, crate::screens::discover::answered(ctx, app));
     // The address says which page; a link that names it again needs nothing.
     app.nav.take_part();
@@ -453,9 +457,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let page = named(app, st);
     // An answer can have led away from the settings in this frame.
     let here = *app.nav.route() == Route::ServerSettings(server);
+    // "Verzeichnis" is among the pages once the instance has answered.
+    let unanswered = detail.server.role == Role::Owner
+        && Page::of_fragment(&app.nav.location().fragment) == Some(Page::Directory)
+        && st.directory_unanswered;
     if page.is_none()
         && here
         && !levels
+        && !unanswered
         && let Some(first) = st.first_page(ctx.input(|i| i.time))
     {
         app.nav.replace(&first.href(server));

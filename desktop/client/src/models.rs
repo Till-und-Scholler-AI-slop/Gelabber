@@ -2540,7 +2540,7 @@ pub struct InviteServer {
     pub id: Uuid,
     pub name: String,
     pub icon_url: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub member_count: i64,
 }

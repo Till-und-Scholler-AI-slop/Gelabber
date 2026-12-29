@@ -2,6 +2,7 @@
 //! "Offen", against the stand-in API.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -10,6 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::directory::{Form, validate_language, validate_tag};
+use super::pages::Page;
 use super::testing::at;
 use crate::app::testkit::{
     FakeApi, HOME, Reply, click_last, click_role, launcher, wait_for, wait_for_label,
@@ -90,6 +92,8 @@ struct Stand {
     approval: Value,
     /// The link of Kai's request.
     invite: Value,
+    /// `GET /directory` is answered once this is `false`.
+    held: Arc<AtomicBool>,
 }
 
 fn settings(listed: bool, description: &str, language: Value, delisted: bool) -> Value {
@@ -108,15 +112,15 @@ fn owner(settings: Value) -> Stand {
         settings,
         approval: json!({}),
         invite: Value::Null,
+        held: Arc::default(),
     }
 }
 
 /// Wohnzimmer as `stand` says, with Kai's request in the queue until it
 /// is answered.
 fn api(stand: Stand, sent: Sent) -> FakeApi {
-    let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answered = Arc::new(AtomicBool::new(false));
     FakeApi::start(true, move |method, path, body| {
-        use std::sync::atomic::Ordering;
         let base = format!("/servers/{HOME}");
         let fill = |server: &mut Value| {
             server["role"] = json!(stand.role);
@@ -130,6 +134,9 @@ fn api(stand: Stand, sent: Sent) -> FakeApi {
             sent.lock()
                 .push((format!("{method} {path}"), body.to_owned()));
         };
+        while path == "/directory" && stand.held.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         match (method, path) {
             ("GET", "/directory") if stand.directory == Some(true) => Some(Reply::json(json!({
                 "enabled": true,
@@ -191,11 +198,15 @@ fn api(stand: Stand, sent: Sent) -> FakeApi {
     })
 }
 
-/// Wohnzimmer's page `id`, once its loads are through.
+/// Wohnzimmer's page `id`, once its loads are through. "Verzeichnis" shows
+/// another page until the instance has said that it runs a directory.
 fn page(api: &FakeApi, id: &str) -> Harness {
+    let title = Page::of_id(id).expect("a page").label();
     let mut harness = launcher(api, &at(id));
     wait_for(&mut harness, "the page", |h| {
-        h.query_all_by_role(Role::Heading).next().is_some()
+        h.query_all_by_role_and_label(Role::Heading, title)
+            .next()
+            .is_some()
             && h.query_all_by_label_contains("Lade ").next().is_none()
     });
     wait_until_idle(&mut harness);
@@ -275,6 +286,31 @@ fn sent_to(sent: &Sent, line: &str) -> Option<String> {
         .iter()
         .find(|(l, _)| l == line)
         .map(|(_, b)| b.clone())
+}
+
+/// A link to "Verzeichnis" waits for the instance's answer instead of
+/// leading to another page (GEL-912).
+#[test]
+fn a_link_to_the_directory_waits_for_its_answer() {
+    let _config = TempConfig::new("directory-late");
+    let mut stand = owner(settings(true, "Gemütlich.", json!("de"), false));
+    let held = Arc::new(AtomicBool::new(true));
+    stand.held = Arc::clone(&held);
+    let api = api(stand, Sent::default());
+    let mut harness = launcher(&api, &at("verzeichnis"));
+    wait_for(&mut harness, "the list of pages", |h| {
+        h.query_by_role_and_label(Role::Link, "Auftritt").is_some()
+    });
+    // Past the time a page without a name in the address takes to choose.
+    harness.run_steps(120);
+    let app = harness.state_mut().app().expect("app");
+    let fragment = &app.nav().location().fragment;
+    assert_eq!(Page::of_fragment(fragment), Some(Page::Directory));
+    held.store(false, Ordering::SeqCst);
+    wait_for(&mut harness, "the page", |h| {
+        h.query_by_role_and_label(Role::Heading, "Verzeichnis")
+            .is_some()
+    });
 }
 
 /// An 18+ server cannot be listed, and the page says why (GEL-264).
@@ -669,6 +705,7 @@ fn a_moderator_accepts_a_request() {
         settings: settings(true, "Gemütlich.", json!("de"), false),
         approval: json!({}),
         invite: Value::Null,
+        held: Arc::default(),
     };
     let api = api(stand, Arc::clone(&sent));
     let mut harness = page(&api, "offen");
@@ -701,6 +738,7 @@ fn a_moderator_bans_the_account_of_a_request() {
         settings: settings(true, "Gemütlich.", json!("de"), false),
         approval: json!({}),
         invite: Value::Null,
+        held: Arc::default(),
     };
     let api = api(stand, Arc::clone(&sent));
     let mut harness = page(&api, "offen");
@@ -736,6 +774,7 @@ fn the_page_is_for_the_owner_once_answered() {
             settings: settings(false, "", Value::Null, false),
             approval: json!({}),
             invite: Value::Null,
+            held: Arc::default(),
         },
         Stand {
             directory: None,
