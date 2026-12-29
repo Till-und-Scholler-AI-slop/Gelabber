@@ -2,8 +2,8 @@
 //! NotificationPrivacy.tsx, NotificationPermission.tsx).
 
 use egui::{Role, Sense, Ui};
-use gelabber_client::{NotificationPrivacy, ReactionNotices};
-use gelabber_i18n::notifications as texts;
+use gelabber_client::{NotificationPrivacy, OpState, ReactionNotices};
+use gelabber_i18n::{notifications as texts, server_settings};
 
 use super::controls::{self, Scope};
 use super::{Section, op_pending, prefs, settled};
@@ -11,7 +11,7 @@ use crate::app::AppCtx;
 use crate::platform::notify::rules::Kind;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, announce};
+use crate::widgets::{Button, announce, load_error};
 
 #[derive(Default)]
 pub struct State {
@@ -33,6 +33,9 @@ enum Part {
     #[default]
     HideContent,
 }
+
+/// The operation of [`gelabber_client::Client::load_notification_privacy`].
+const LOAD: &str = "privacy-load";
 
 /// The choices for reactions to my messages (GEL-231), in their order.
 const REACTIONS: [ReactionNotices; 3] = [
@@ -186,13 +189,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         s.failed = result.is_err().then_some(s.part);
     }
     let known = app.client.with_state(|st| st.notification_privacy);
-    let busy = known.is_none() && !app.client.with_state(|st| st.bootstrapped)
-        || s.saving
-        || op_pending(app, "privacy");
+    // Each PUT carries every setting: none before the server said what the
+    // others are.
+    let busy = known.is_none() || s.saving || op_pending(app, "privacy");
     // Until the server answered, the default.
     let stored = known.unwrap_or_default();
 
     ui.add_space(32.0);
+    if known.is_none() {
+        unknown(ui, app);
+    }
     controls::section_legend(
         ui,
         Section::Reactions,
@@ -206,11 +212,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     ];
     let shown = s.reactions.unwrap_or(stored.reactions);
     let current = REACTIONS.iter().position(|r| *r == shown).unwrap_or(1);
-    // The PUT carries every setting: not before the server said what the
-    // other one is.
-    if let Some(i) = controls::chips(ui, "reaction-notices", &labels, current, 36.0, None)
+    let chips = |ui: &mut Ui| controls::chips(ui, "reaction-notices", &labels, current, 36.0, None);
+    if let Some(i) = ui.add_enabled_ui(known.is_some(), chips).inner
         && !busy
-        && known.is_some()
     {
         s.saving = true;
         s.failed = None;
@@ -277,6 +281,26 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
     }
     failed_note(ui, s, Part::HideContent);
+}
+
+/// The workspace loaded without the account's settings: reads them once
+/// more, then says so and offers to try again.
+fn unknown(ui: &mut Ui, app: &AppCtx) {
+    let (bootstrapped, last) = app
+        .client
+        .with_state(|st| (st.bootstrapped, st.op(LOAD).cloned()));
+    let retry = match last {
+        Some(OpState::Failed(_)) => {
+            let pressed = load_error(ui, server_settings::safety_load_failed(), false);
+            ui.add_space(20.0);
+            pressed
+        }
+        Some(_) => false,
+        None => bootstrapped,
+    };
+    if retry {
+        app.client.load_notification_privacy();
+    }
 }
 
 /// `ServerNotificationLevels`: the servers with a setting of their own, each
@@ -495,6 +519,84 @@ mod tests {
                 "reactions": "dms",
                 "live_notices": false,
             })]
+        );
+    }
+
+    /// GEL-838: a PUT carries every setting of the account, so none goes out
+    /// while they are unknown: it would switch "hide content" off. Read
+    /// again, a switch changes only its own.
+    #[test]
+    fn unknown_account_settings_are_read_before_they_can_change() {
+        use parking_lot::Mutex;
+        use serde_json::{Value, json};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _config = TempConfig::new("settings-privacy-unknown");
+        let up = Arc::new(AtomicBool::new(false));
+        let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let (serve, sent) = (up.clone(), puts.clone());
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/notification-privacy") if !serve.load(Ordering::SeqCst) => {
+                Some(Reply::error(503, "unavailable"))
+            }
+            ("GET", "/notification-privacy") => Some(Reply::json(
+                json!({"hide_content": true, "reactions": "all", "live_notices": true}),
+            )),
+            ("PUT", "/notification-privacy") => {
+                let body: Value = serde_json::from_str(body).ok()?;
+                sent.lock().push(body.clone());
+                Some(Reply::json(body))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/notifications");
+        let live = "Live-Hinweise";
+        let hide = gelabber_i18n::notifications::privacy_hide_content();
+        fn state(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> (Option<Toggled>, bool) {
+            let node = h
+                .get_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .expect(label);
+            let node = node.accesskit_node();
+            (node.toggled(), node.is_disabled())
+        }
+        wait_for(&mut harness, live, |h| {
+            h.query_all_by_role_and_label(Role::Switch, live)
+                .next()
+                .is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert!(state(&harness, live).1, "Live notices cannot change yet");
+        assert!(state(&harness, hide).1, "nor can the hidden content");
+        let everywhere = gelabber_i18n::notifications::reactions_all();
+        let chip = harness.get_by_role_and_label(Role::RadioButton, everywhere);
+        assert!(chip.accesskit_node().is_disabled(), "nor the reactions");
+
+        harness
+            .get_by_role_and_label(Role::Button, "Erneut versuchen")
+            .scroll_to_me();
+        harness.run_steps(3);
+        up.store(true, Ordering::SeqCst);
+        crate::app::testkit::click_role_now(&mut harness, Role::Button, "Erneut versuchen");
+        wait_for(&mut harness, "the stored settings", |h| {
+            state(h, hide) == (Some(Toggled::True), false)
+        });
+        harness
+            .get_all_by_role_and_label(Role::Switch, live)
+            .next()
+            .expect(live)
+            .scroll_to_me();
+        harness.run_steps(3);
+        click_node(&mut harness, live, |h| {
+            h.query_all_by_role_and_label(Role::Switch, live)
+                .next()
+                .map(id_of)
+        });
+        wait_for(&mut harness, "the save", |_| !puts.lock().is_empty());
+        assert_eq!(
+            *puts.lock(),
+            [json!({"hide_content": true, "reactions": "all", "live_notices": false})]
         );
     }
 
