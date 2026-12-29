@@ -50,10 +50,11 @@ def gh(*args):
     return subprocess.check_output(('gh', *args), text=True)
 
 
-def record(areas, sha, tree, candidate=False, crates=None):
+def record(areas, sha, tree, candidate=False, crates=None, target=None):
     """What a pull request's run passed, as stored in the artifact. `crates`:
-    those whose tests ran (rust_tests.py), None for all."""
-    return {'schema': 1, 'sha': sha, 'tree': tree, 'candidate': candidate,
+    those whose tests ran (rust_tests.py), None for all. `target`: the branch
+    it was to be merged into, which picks the upgrade test's release."""
+    return {'schema': 1, 'sha': sha, 'tree': tree, 'target': target, 'candidate': candidate,
             'crates': 'all' if crates is None else sorted(crates),
             'areas': sorted(area for area, touched in areas.items()
                             if touched == 'true' and area != 'minio-build')}
@@ -91,6 +92,8 @@ def stands_for(tested, tree, candidate=False):
     and with `candidate` also its release packages."""
     return (tested.get('schema') == 1 and tested.get('tree') == tree
             and set(AREAS) <= set(tested.get('areas', ()))
+            # Records before GEL-771 name no crates.
+            and tested.get('crates', 'all') == 'all'
             and (tested.get('candidate') is True or not candidate))
 
 
@@ -127,15 +130,16 @@ def find(repo, sha, tree, candidate=False):
     return None
 
 
-def reusable(tested, tree, crates, cache_keys):
-    """The areas of REUSABLE a push of `tree` need not run again. `crates`:
-    those whose tests its changes need, None for all."""
+def reusable(tested, tree, branch, crates, cache_keys):
+    """The areas of REUSABLE a push of `tree` to `branch` need not run again.
+    `crates`: those whose tests its changes need, None for all."""
     if tested.get('schema') != 1 or tested.get('tree') != tree:
         return set()
     areas = {area for area, prefixes in REUSABLE.items() if area in tested.get('areas', ())
              and all(any(key.startswith(prefix) for key in cache_keys) for prefix in prefixes)}
     ran = tested.get('crates', ())
-    if ran != 'all' and (crates is None or not crates <= set(ran)):
+    # A pull request retargeted after its run tested the upgrade from another release.
+    if tested.get('target') != branch or ran != 'all' and (crates is None or not crates <= set(ran)):
         areas.discard('backend')
     return areas
 
@@ -156,7 +160,8 @@ def passed(repo, branch, sha, tree, paths):
         if tested.get('tree') != tree:
             continue
         caches = json.loads(gh('api', f'repos/{repo}/actions/caches?ref=refs/heads/{branch}&per_page=100'))
-        areas = reusable(tested, tree, affected_crates(paths), [cache['key'] for cache in caches['actions_caches']])
+        keys = [cache['key'] for cache in caches['actions_caches']]
+        areas = reusable(tested, tree, branch, affected_crates(paths), keys)
         print(f'run {run} of #{number} passed this tree with {tested.get("areas")}; '
               f'not run again: {sorted(areas) or "none"}', file=sys.stderr)
         return areas
@@ -197,7 +202,7 @@ def main(argv):
             except (OSError, KeyError, TypeError, ValueError) as error:
                 print(f'cannot place the changes ({error}): all tests', file=sys.stderr)
         record_ = record(json.loads(os.environ['AREAS']), os.environ['GITHUB_SHA'], git('rev-parse', 'HEAD^{tree}'),
-                         os.environ.get('CANDIDATE') == 'true', crates)
+                         os.environ.get('CANDIDATE') == 'true', crates, os.environ.get('GITHUB_BASE_REF'))
         Path(f'{ARTIFACT}.json').write_text(json.dumps(record_, indent=2) + '\n')
         print(json.dumps(record_))
     elif argv[:1] == ['find']:
