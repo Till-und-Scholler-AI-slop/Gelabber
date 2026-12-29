@@ -54,17 +54,16 @@ impl Widget for Switch<'_> {
                 *self.on,
                 motion::time(ui.ctx(), motion::SMALL),
             );
-            let alpha = if self.disabled { 0.5 } else { 1.0 };
-            let track = lerp(c.surface, c.text, t).gamma_multiply(alpha);
-            let border = lerp(c.border_strong, c.text, t).gamma_multiply(alpha);
-            // `opacity` dims the switch as one picture: the knob shows the
-            // page under it, not the dimmed track.
-            let knob = lerp(c.muted, c.bg, t);
-            let knob = if self.disabled {
-                crate::theme::mix(c.bg, knob, f64::from(alpha))
+            // One that cannot be turned is quiet, on or off: what is on
+            // still stands out from it.
+            let (on, edge, knob_off, knob_on) = if self.disabled {
+                (c.border_strong, c.border_strong, c.border_strong, c.bg)
             } else {
-                knob
+                (c.text, c.border_strong, c.muted, c.bg)
             };
+            let track = lerp(c.surface, on, t);
+            let border = lerp(edge, on, t);
+            let knob = lerp(knob_off, knob_on, t);
             let painter = ui.painter();
             if response.has_focus() && keyboard_focus(ui.ctx()) {
                 focus_ring(painter, rect, 11.0, &theme);

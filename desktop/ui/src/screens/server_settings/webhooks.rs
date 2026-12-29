@@ -222,7 +222,7 @@ impl Webhooks {
     pub(crate) fn section(&mut self, ui: &mut Ui, app: &mut AppCtx, detail: &ServerDetail) {
         let Some(list) = &self.list else {
             if !self.failed {
-                super::hint(ui, texts::webhooks_loading());
+                controls::hint(ui, texts::webhooks_loading());
             } else if crate::widgets::load_error(
                 ui,
                 texts::webhooks_load_failed(),
@@ -264,7 +264,7 @@ impl Webhooks {
             ui.add_space(space::S3);
         }
         if list.is_empty() {
-            super::hint(ui, texts::webhooks_empty());
+            controls::hint(ui, texts::webhooks_empty());
             return;
         }
         list_top(ui);
@@ -545,8 +545,7 @@ impl Dialog {
         let turned = controls::switch_row(
             ui,
             "server-webhook-mentions",
-            texts::webhooks_mentions(),
-            Some(texts::webhooks_mentions_hint()),
+            controls::Named::new(texts::webhooks_mentions()).hint(texts::webhooks_mentions_hint()),
             &mut on,
             self.mentions.is_some(),
         );

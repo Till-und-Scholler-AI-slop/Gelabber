@@ -192,8 +192,8 @@ fn a_message_link_asks_for_its_message_once() {
 fn settings_return_to_the_place_they_were_opened_from() {
     let channel = format!("/s/{PLACE}/c/{ROOM}");
     let mut nav = Nav::new(&channel);
-    nav.navigate("/settings/audio");
-    nav.navigate("/settings/video");
+    nav.navigate("/settings/media");
+    nav.navigate("/settings/security");
     nav.replace("/settings/appearance");
     assert_eq!(nav.settings_origin(), Some(channel));
     let dm = format!("/d/{ROOM}");
@@ -208,7 +208,7 @@ fn settings_return_to_the_place_they_were_opened_from() {
 
 #[test]
 fn a_settings_page_opened_first_has_no_origin() {
-    assert_eq!(Nav::new("/settings/audio").settings_origin(), None);
+    assert_eq!(Nav::new("/settings/media").settings_origin(), None);
 }
 
 /// After a sign-in, the place before it may be another account's.
@@ -233,11 +233,11 @@ fn a_sign_in_in_place_of_settings_leaves_no_origin() {
     // What was opened since counts again.
     let dm = format!("/d/{ROOM}");
     nav.navigate(&dm);
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(dm));
     // So does the old place once the way back led there.
     assert!(nav.back() && nav.back() && nav.back());
-    nav.navigate("/settings/audio");
+    nav.navigate("/settings/media");
     assert_eq!(nav.settings_origin(), Some(channel));
 }
 

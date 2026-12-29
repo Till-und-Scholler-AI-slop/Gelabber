@@ -350,7 +350,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, st: &mut State, view: &View
             return false;
         }
         None => {
-            super::hint(ui, texts::directory_loading());
+            controls::hint(ui, texts::directory_loading());
             return false;
         }
     };
@@ -369,11 +369,11 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, st: &mut State, view: &View
     let mut submitted = false;
     ui.add_enabled_ui(d.save.is_none(), |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        controls::switch_row_open(
+        controls::switch_row(
             ui,
             "directory-listed",
-            texts::directory_listed(),
-            server.adult.then(texts::directory_adult),
+            controls::Named::new(texts::directory_listed())
+                .hint(server.adult.then(texts::directory_adult)),
             &mut form.listed,
             server.adult,
         );
@@ -505,7 +505,7 @@ fn listed(ui: &mut Ui, app: &AppCtx, d: &mut Directory, view: &View<'_>, form: &
     ];
     let current = modes.iter().position(|mode| *mode == form.join_mode);
     let id = "directory-join-mode";
-    if let Some(i) = controls::chips_wrapped(ui, id, &names, current.unwrap_or(0), 32.0) {
+    if let Some(i) = controls::chips(ui, id, &names, current.unwrap_or(0), 32.0) {
         form.join_mode = modes[i];
     }
     edit

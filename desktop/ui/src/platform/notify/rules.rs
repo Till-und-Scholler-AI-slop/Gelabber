@@ -210,6 +210,10 @@ impl Kinds {
         self.0[kind as usize]
     }
 
+    pub fn any(self) -> bool {
+        self.0.contains(&true)
+    }
+
     pub fn set(&mut self, kind: Kind, on: bool) {
         self.0[kind as usize] = on;
     }

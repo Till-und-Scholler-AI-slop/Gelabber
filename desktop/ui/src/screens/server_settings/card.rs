@@ -2,31 +2,28 @@
 //! changes it: the banner and the picture open the file chooser, name and
 //! description are typed where they stand (GEL-130).
 
-use egui::{
-    Align2, Color32, Frame, Margin, Rect, Response, Sense, Stroke, StrokeKind, TextBuffer,
-    TextEdit, Ui, UiBuilder, pos2, text::LayoutJob, vec2,
-};
+use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::ServerDetail;
 use gelabber_i18n::{discovery, server_settings as texts};
 
 use super::description;
 use super::pictures::{Part, Picture};
 use crate::app::AppCtx;
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::images::ImageState;
 use crate::initials::{tile_initials, tile_tone};
 use crate::rules::FormErrors;
 use crate::screens::settings::controls;
+use crate::screens::settings::in_place::{InPlace, Lines, cover, label_over, remove_button};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix, space};
+use crate::widgets::field::field_id;
 use crate::widgets::{IconButton, eased, focus_ring_inset, keyboard_focus};
 
 const TILE: f32 = 72.0;
 /// How far the picture stands in the banner.
 const OVERLAP: f32 = 32.0;
 const NAME: TextStyle = text::PAGE;
-/// Fields stand this far in, so that their text lines up with the card's.
-const FIELD_INSET: f32 = 8.0;
 
 /// What is typed in the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,13 +66,13 @@ pub(super) fn show(
     );
     col.spacing_mut().item_spacing = egui::Vec2::ZERO;
     let name = InPlace {
-        id: "server-name",
+        id: field_id(("server-settings", "server-name")),
         label: texts::general_name_label(),
         placeholder: texts::general_name_label(),
         style: NAME,
         color: c.text,
         limit: Some(100),
-        lines: false,
+        lines: Lines::One,
     };
     let error = errors.field("name").map(str::to_owned);
     let field = name.show(&mut col, &mut typed.name, error.as_deref());
@@ -102,13 +99,13 @@ pub(super) fn show(
         .then(|| texts::directory_description_count(length, description::MAX));
     let error = errors.field("description").map(str::to_owned).or(over);
     let field = InPlace {
-        id: "server-description",
+        id: field_id(("server-settings", "server-description")),
         label: texts::directory_description(),
         placeholder: texts::description_add(),
         style: text::BODY,
         color: c.text,
         limit: None,
-        lines: true,
+        lines: Lines::Wrapped,
     }
     .show(&mut col, &mut typed.description, error.as_deref());
     super::lead_to(errors, &["description"], &field);
@@ -261,146 +258,5 @@ fn icon_button(
         if ui.add(remove).clicked() {
             picture.remove(app, detail.server.id, Part::Icon);
         }
-    }
-}
-
-/// "Banner hinzufügen" in the empty place, where the picture leaves room.
-fn label_over(ui: &Ui, rect: Rect, said: &str, color: Color32) {
-    let block = Block::single(ui, said, text::UI.weight(600.0), color);
-    let row = 16.0 + space::S2 + block.width();
-    let min = pos2(rect.center().x - row / 2.0, rect.center().y);
-    icons::paint(ui.painter(), Icon::Image, min - vec2(0.0, 8.0), 16.0, color);
-    block.paint(
-        ui.painter(),
-        pos2(min.x + 16.0 + space::S2, min.y - block.height() / 2.0),
-    );
-}
-
-/// The dark veil with `icon` over a picture that a click would change.
-fn cover(ui: &Ui, rect: Rect, round: egui::CornerRadius, id: egui::Id, active: bool, icon: Icon) {
-    let t = crate::widgets::motion::toggled(ui.ctx(), id.with("cover"), active);
-    if t > 0.0 {
-        let veil = Color32::from_black_alpha((110.0 * t) as u8);
-        ui.painter().rect_filled(rect, round, veil);
-        let color = Color32::from_white_alpha((255.0 * t) as u8);
-        icons::paint_centered(ui.painter(), icon, rect, 22.0, color);
-    }
-}
-
-/// The round button in the banner's corner, whose top right is `at`.
-fn remove_button(ui: &mut Ui, at: egui::Pos2, label: &str) -> bool {
-    let size = egui::Vec2::splat(crate::theme::control::XS);
-    let rect = Align2::RIGHT_TOP.anchor_size(at, size);
-    let response = ui.interact(
-        rect,
-        egui::Id::unique(("gelabber-server-card-remove", label)),
-        Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let idle = Color32::from_black_alpha(140);
-    let hover = Color32::from_black_alpha(200);
-    let over = response.hovered();
-    let fill = eased(ui.ctx(), response.id.with("hover"), over, idle, hover);
-    let radius = size.x / 2.0;
-    ui.painter().rect_filled(rect, corner(radius), fill);
-    icons::paint_centered(ui.painter(), Icon::Trash, rect, 16.0, Color32::WHITE);
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        let theme = Theme::of(ui.ctx());
-        crate::widgets::focus_ring(ui.painter(), rect, radius, &theme);
-    }
-    if over {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.on_hover_text(label).clicked()
-}
-
-/// A text of the card that turns into its field where it stands.
-struct InPlace<'a> {
-    id: &'a str,
-    label: &'a str,
-    placeholder: &'a str,
-    style: TextStyle,
-    color: Color32,
-    limit: Option<usize>,
-    /// Goes on in more lines, as tall as they are.
-    lines: bool,
-}
-
-impl InPlace<'_> {
-    fn show(self, ui: &mut Ui, value: &mut String, error: Option<&str>) -> Response {
-        let theme = Theme::of(ui.ctx());
-        let c = &theme.c;
-        let id = crate::widgets::field::field_id(("server-settings", self.id));
-        let (style, color) = (self.style, self.color);
-        let lines = self.lines;
-        let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
-            let mut job = LayoutJob::single_section(buf.as_str().to_owned(), style.format(color));
-            job.wrap.max_width = if lines { wrap } else { f32::INFINITY };
-            ui.fonts_mut(|f| f.layout_job(job))
-        };
-        let row = ui.cursor().min;
-        let width = ui.available_width();
-        let outer = Rect::from_min_size(
-            pos2(row.x - FIELD_INSET, row.y),
-            vec2(width + 2.0 * FIELD_INSET, f32::INFINITY),
-        );
-        let frame = ui.painter().add(egui::Shape::Noop);
-        let edit = if lines {
-            // One line of text, however it wraps: Enter leaves it.
-            TextEdit::multiline(value).desired_rows(1).return_key(None)
-        } else {
-            TextEdit::singleline(value).clip_text(true)
-        };
-        let mut edit = edit
-            .id(id)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(FIELD_INSET as i8, 4)))
-            .desired_width(outer.width())
-            .hint_text(LayoutJob::single_section(
-                self.placeholder.to_owned(),
-                style.format(c.subtle),
-            ))
-            .layouter(&mut layouter);
-        if let Some(limit) = self.limit {
-            edit = edit.char_limit(limit);
-        }
-        // In place: it reaches over the column's edges, which stay.
-        let response = controls::place(ui, UiBuilder::new().max_rect(outer), |ui| ui.add(edit))
-            .accessible_name(self.label);
-        let rect = Rect::from_min_max(outer.min, pos2(outer.right(), response.rect.bottom()));
-        let focused = response.has_focus();
-        let fill = eased(
-            ui.ctx(),
-            id.with("hover"),
-            response.hovered() || focused,
-            Color32::TRANSPARENT,
-            c.hover,
-        );
-        let border = if error.is_some() {
-            c.danger
-        } else if focused {
-            theme.field.border_focus
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().set(
-            frame,
-            egui::epaint::RectShape::new(
-                crate::widgets::snap(ui.ctx(), rect),
-                corner(theme.field.radius),
-                fill,
-                Stroke::new(1.0, border),
-                StrokeKind::Inside,
-            ),
-        );
-        if response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-        }
-        ui.advance_cursor_after_rect(Rect::from_min_max(row, pos2(row.x + width, rect.bottom())));
-        if let Some(error) = error {
-            ui.ctx()
-                .accesskit_node_builder(id, |node| node.set_description(error));
-            controls::paragraph(ui, error, text::META, c.danger, width);
-        }
-        response
     }
 }

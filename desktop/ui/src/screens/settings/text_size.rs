@@ -263,7 +263,7 @@ mod app_tests {
         prefs::update(&h.ctx, |p| p.ui_scale = UiScale::Percent175);
         strg(&mut h, Key::Plus);
         assert_eq!(select(&h).as_deref(), Some("200 %"));
-        let narrow = "Dieses Fenster ist zu schmal für 200 %. Bis es breiter ist, gilt 150 %.";
+        let narrow = "Fenster zu schmal: 150 % statt 200 %.";
         assert!(h.query_by_label(narrow).is_none());
         resize(&mut h, 480.0, 360.0);
         wait_for(&mut h, "the narrow window's size", |h| {

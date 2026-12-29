@@ -6,8 +6,7 @@ use egui::{Context, Id, Ui};
 use gelabber_client::{Client, DisplayChange, DisplaySettings};
 use gelabber_i18n::{common, settings as texts};
 
-use super::controls::{self, Scope, Status};
-use super::section::Section;
+use super::controls::{self, Named, Status};
 use super::settled;
 use crate::app::AppCtx;
 
@@ -39,6 +38,7 @@ pub fn shown(ctx: &Context) -> DisplaySettings {
 
 /// The switches, once read; a choice shows at once.
 pub(super) fn group(ui: &mut Ui, app: &AppCtx, s: &mut State) {
+    controls::group_legend(ui, texts::appearance_messages());
     let Some(known) = app.client.with_state(|st| st.display_settings) else {
         return;
     };
@@ -51,39 +51,30 @@ pub(super) fn group(ui: &mut Ui, app: &AppCtx, s: &mut State) {
             Err(_) => s.status.error(ui, common::not_saved()),
         }
     }
-    ui.add_space(32.0);
-    controls::section_legend(
-        ui,
-        Section::MessageContent,
-        texts::appearance_messages(),
-        Scope::Account,
-    );
     let mut change = DisplayChange::default();
-    for (id, label, hint, on, changed) in [
+    for (id, named, on, changed) in [
         (
             "autoplay-gifs",
-            texts::appearance_autoplay_gifs(),
-            texts::appearance_autoplay_gifs_hint(),
+            Named::new(texts::appearance_autoplay_gifs())
+                .hint(texts::appearance_autoplay_gifs_hint()),
             known.autoplay_gifs,
             &mut change.autoplay_gifs,
         ),
         (
             "link-previews",
-            texts::appearance_link_previews(),
-            texts::appearance_link_previews_hint(),
+            texts::appearance_link_previews().into(),
             known.link_previews,
             &mut change.link_previews,
         ),
         (
             "show-reactions",
-            texts::appearance_show_reactions(),
-            texts::appearance_show_reactions_hint(),
+            texts::appearance_show_reactions().into(),
             known.reactions,
             &mut change.reactions,
         ),
     ] {
         let mut on = on;
-        if controls::switch_row(ui, id, label, Some(hint), &mut on, false) {
+        if controls::switch_row(ui, id, named, &mut on, false) {
             *changed = Some(on);
         }
     }

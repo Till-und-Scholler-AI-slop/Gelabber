@@ -359,11 +359,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     in_sidebar(ui, |ui| rail::show(ui, app, rail, active_server, dm_active));
     // Before the pages: an open row menu takes Esc and the arrows first.
     row_menu::show(ui, app);
-    // Server settings have their pages in the channel list's place; what
-    // comes there fades in.
-    let lists_pages = matches!(route, Route::ServerSettings(s) if server_settings::has_pages(app, s))
-        && blocked_route(app, &route).is_none();
-    let list = if lists_pages { "settings" } else { "channels" };
+    // The settings have their pages in the channel list's place; what comes
+    // there fades in.
+    let list = match route {
+        Route::Settings(_) => "settings",
+        Route::ServerSettings(s)
+            if server_settings::has_pages(app, s) && blocked_route(app, &route).is_none() =>
+        {
+            "server-settings"
+        }
+        _ => "channels",
+    };
+    let lists_pages = list != "channels";
     let list_shown = page_nav::enter(ui.ctx(), "shell-sidebar", list, None).shown;
     let channels = |ui: &mut Ui, app: &mut AppCtx, s, channel, overview| {
         in_sidebar(ui, |ui| {
@@ -500,6 +507,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             if open {
                 in_sidebar(ui, |ui| {
                     let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                    side.multiply_opacity(list_shown);
                     settings::sidebar(&mut side, app, area.as_deref());
                 });
             }
@@ -1356,7 +1364,7 @@ mod tests {
             ..Default::default()
         });
         press(&mut harness, Row::Settings, 0);
-        wait_for_path(&mut harness, "/settings/audio");
+        wait_for_path(&mut harness, "/settings/media");
         press(&mut harness, Row::CallChannel, 0);
         wait_for_path(&mut harness, &format!("/s/{HOME}/c/{VOICE}"));
 

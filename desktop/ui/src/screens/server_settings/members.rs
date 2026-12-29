@@ -472,7 +472,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         &s.members.query,
     );
     if shown.is_empty() {
-        super::hint(ui, texts::members_none_match());
+        controls::hint(ui, texts::members_none_match());
         return;
     }
     list_top(ui);
