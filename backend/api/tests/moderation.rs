@@ -13,6 +13,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::COOKIE;
 
 use common::{Client, SESSION, serve_ws};
+use gelabber_api::AppState;
+use gelabber_api::gateway::delivery;
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -1178,6 +1180,183 @@ async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let mut expected = vec![first, second];
     expected.sort();
     assert_eq!(gone, expected);
+}
+
+/// Bob, a member of Ada's server, with two messages in its text channel,
+/// and Ada's socket on that channel.
+struct Spam {
+    ada: Client,
+    bob: Client,
+    server: String,
+    channel: String,
+    messages: Vec<String>,
+    ws: Ws,
+}
+
+async fn spam(state: &AppState) -> Spam {
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ada = Client::with_state(state.clone());
+    ada.bootstrap().await;
+    ada.register("owner@example.com", "test-pass-123", "Ada")
+        .await;
+    let mut bob = Client::with_state(state.clone());
+    bob.bootstrap().await;
+    bob.register("member@example.com", "test-pass-123", "Bob")
+        .await;
+    let team = server_with_member(&mut ada, &mut bob).await;
+    let server = team["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&team);
+    let mut messages = vec![
+        post(&mut bob, &channel, "eins").await,
+        post(&mut bob, &channel, "zwei").await,
+    ];
+    messages.sort();
+    let cookie = ada.jar.get(SESSION).cloned().expect("session");
+    let mut ws = connect_ws(addr, &cookie).await;
+    send_json(&mut ws, json!({ "op": "s", "s": server, "c": channel })).await;
+    recv_until(&mut ws, |f| f["op"] == "ok").await;
+    Spam {
+        ada,
+        bob,
+        server,
+        channel,
+        messages,
+        ws,
+    }
+}
+
+impl Spam {
+    /// Waits for the delete events of both messages.
+    async fn gone(&mut self) {
+        let mut gone = Vec::new();
+        while gone.len() < self.messages.len() {
+            let event = tokio::time::timeout(
+                common::ws::WAIT,
+                recv_until(&mut self.ws, |f| {
+                    f["op"] == "e" && f["t"] == "d" && f["c"] == self.channel.as_str()
+                }),
+            )
+            .await
+            .expect("a delete event for each message");
+            gone.push(event["i"].as_str().unwrap().to_owned());
+        }
+        gone.sort();
+        assert_eq!(gone, self.messages);
+    }
+}
+
+/// Keeps the deletion waiting until the transaction ends.
+async fn hold_channel<'a>(
+    pool: &'a PgPool,
+    channel: &str,
+) -> sqlx::Transaction<'a, sqlx::Postgres> {
+    let mut held = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut held, channel.parse().unwrap())
+        .await
+        .unwrap();
+    held
+}
+
+/// Waits until no ban's deletion is stored any more.
+async fn deletions_done(pool: &PgPool) {
+    tokio::time::timeout(common::ws::WAIT, async {
+        while sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ban_deletions")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            > 0
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the deletion ends");
+}
+
+/// GEL-879: the moderator's client gave up while the messages were being
+/// deleted. What Bob writes after an unban in the middle stays.
+#[sqlx::test]
+async fn a_bans_deletion_outlives_its_request(pool: PgPool) {
+    let state = common::ws_state(pool.clone());
+    let mut w = spam(&state).await;
+    let bob_id = w.bob.user_id().to_owned();
+    let created = w
+        .ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/channels", w.server),
+            Some(json!({ "name": "zwei", "kind": "text" })),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let other = created.body["id"].as_str().unwrap().to_owned();
+
+    let held = hold_channel(&pool, &w.channel).await;
+    let body = json!({ "user_id": bob_id, "delete_messages_seconds": 86400 });
+    tokio::select! {
+        res = ban(&mut w.ada, &w.server, body) => panic!("answered early: {}", res.status),
+        () = common::advisory_waiters(&pool, 1, || false) => {}
+    }
+
+    let unbanned = w
+        .ada
+        .send(
+            Method::DELETE,
+            &format!("/api/servers/{}/bans/{bob_id}", w.server),
+            None,
+        )
+        .await;
+    assert_eq!(unbanned.status, StatusCode::NO_CONTENT, "{}", unbanned.body);
+    invite_and_join(&mut w.ada, &mut w.bob, &w.server).await;
+    let later = post(&mut w.bob, &other, "wieder da").await;
+
+    held.rollback().await.unwrap();
+    w.gone().await;
+    deletions_done(&pool).await;
+    assert!(message_exists(&pool, &later).await, "a later message went");
+}
+
+/// GEL-879: a deletion that takes long does not keep the moderator waiting.
+#[sqlx::test]
+async fn a_ban_answers_while_a_long_deletion_goes_on(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.ban_deletion_wait = Duration::ZERO;
+    let mut w = spam(&state).await;
+    let held = hold_channel(&pool, &w.channel).await;
+    let body = json!({ "user_id": w.bob.user_id(), "delete_messages_seconds": 86400 });
+    let res = ban(&mut w.ada, &w.server, body).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(message_exists(&pool, &w.messages[0]).await);
+    held.rollback().await.unwrap();
+    w.gone().await;
+}
+
+/// GEL-879: the API stopped in the middle of a deletion; the next one
+/// finishes it.
+#[sqlx::test]
+async fn a_restarted_server_finishes_a_bans_deletion(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.workers.ban_deletions = None;
+    let mut w = spam(&state).await;
+    sqlx::query("UPDATE messages SET created_at = now() - interval '5 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ban_deletions (server_id, user_id, written_from, written_to) \
+         VALUES ($1::uuid, $2::uuid, now() - interval '1 hour', now() - interval '2 minutes')",
+    )
+    .bind(&w.server)
+    .bind(w.bob.user_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut restarted = common::ws_state(pool.clone());
+    restarted.workers.ban_deletions = Some(Duration::from_millis(50));
+    let _app = gelabber_api::app(restarted);
+    w.gone().await;
+    deletions_done(&pool).await;
 }
 
 fn voice_channel_id(server: &Value) -> String {
