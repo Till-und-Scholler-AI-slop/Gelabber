@@ -48,7 +48,7 @@ fn moved(client: &Client, state: &AppState) -> Client {
     moved
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn anonymous_callers_get_401_and_other_accounts_404(pool: PgPool) {
     let state = operator_state(pool);
     let mut anonymous = Client::from_state(state.clone());
@@ -66,7 +66,7 @@ async fn anonymous_callers_get_401_and_other_accounts_404(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     // Listed in another spelling: the address is matched case-insensitively.
@@ -135,7 +135,7 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
     assert_eq!(rows, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_session_says_who_is_an_operator(pool: PgPool) {
     let state = operator_state(pool);
     let mut lena = Client::from_state(state.clone());
@@ -157,7 +157,7 @@ async fn the_session_says_who_is_an_operator(pool: PgPool) {
     assert_eq!(res.body["operator"], false);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn with_mail_on_an_unconfirmed_operator_address_is_no_operator(pool: PgPool) {
     // Registered while the instance had no mail: signed in, never confirmed.
     let lena = registered(&operator_state(pool.clone()), LENA, "Lena").await;
@@ -184,7 +184,7 @@ async fn with_mail_on_an_unconfirmed_operator_address_is_no_operator(pool: PgPoo
     assert_eq!(res.body["operator"], true, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn record_writes_one_audit_row(pool: PgPool) {
     let state = operator_state(pool.clone());
     let lena = registered(&state, LENA, "Lena").await;
@@ -235,7 +235,7 @@ async fn record_writes_one_audit_row(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reports_take_only_the_known_reasons(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -298,7 +298,7 @@ async fn enable(op: &mut Client, id: &str) -> common::Response {
     .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     let state = operator_state(pool.clone());
     let tom = registered(&state, TOM, "Tom").await;
@@ -355,7 +355,7 @@ async fn the_account_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     assert!(!disabled);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn disabling_ends_every_session_and_refuses_sign_in(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -447,7 +447,7 @@ async fn disabling_ends_every_session_and_refuses_sign_in(pool: PgPool) {
 /// The account is disabled together with the end of its sessions, or not
 /// at all (#694): never disabled with sessions left that sockets and voice
 /// leases still renew on.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn disabling_is_refused_whole_when_its_sessions_cannot_end(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -500,7 +500,7 @@ async fn disabling_is_refused_whole_when_its_sessions_cannot_end(pool: PgPool) {
 /// retry. Such a round is rolled back, Tom is enabled and signed in again,
 /// and the deadlock is built once more, until the disable was the side
 /// aborted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn disabling_tries_again_after_a_deadlock_with_a_socket(pool: PgPool) {
     const ROUNDS: usize = 5;
     let state = operator_state(pool.clone());
@@ -569,7 +569,7 @@ async fn disabling_tries_again_after_a_deadlock_with_a_socket(pool: PgPool) {
     panic!("Postgres aborted the socket's side in all {ROUNDS} rounds; the retry never ran");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operators_cannot_disable_themselves_or_each_other(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     state.operators = Arc::new(HashSet::from([
@@ -623,7 +623,7 @@ async fn operators_cannot_disable_themselves_or_each_other(pool: PgPool) {
 
 /// An account under deletion waits only for its purge: the console neither
 /// lists nor counts it, and disabling or enabling it answers 404.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_under_deletion_leaves_the_console(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     // The purge worker would remove Tom's row on its next tick; the test
@@ -664,7 +664,7 @@ async fn an_account_under_deletion_leaves_the_console(pool: PgPool) {
     assert!(disabled.is_none());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_list_searches_filters_and_pages(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -819,7 +819,7 @@ async fn account_action(op: &mut Client, id: &str, action: &str) -> common::Resp
     .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unconfirmed_accounts_show_as_such_and_can_be_filtered(pool: PgPool) {
     let (mut lena, state, _mailer, tom_id) = unconfirmed_tom(&pool).await;
     sqlx::query(
@@ -881,7 +881,7 @@ async fn unconfirmed_accounts_show_as_such_and_can_be_filtered(pool: PgPool) {
     assert_eq!(res.body["accounts"][0]["email_verified"], false);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_resends_the_confirmation_mail(pool: PgPool) {
     let (mut lena, state, mailer, tom_id) = unconfirmed_tom(&pool).await;
     let lena_id = lena.user_id().to_owned();
@@ -956,7 +956,7 @@ async fn an_operator_resends_the_confirmation_mail(pool: PgPool) {
 
 /// The operator's mails come out of the address's registration mails, so
 /// the console cannot flood an inbox either.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn resending_keeps_to_the_hourly_mails(pool: PgPool) {
     let (mut lena, _state, mailer, tom_id) = unconfirmed_tom(&pool).await;
     for _ in 0..5 {
@@ -977,7 +977,7 @@ async fn resending_keeps_to_the_hourly_mails(pool: PgPool) {
 }
 
 /// Betrieb notes when the last mail the relay was handed failed.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_overview_says_when_mail_fails(pool: PgPool) {
     let (lena, state, _mailer, tom_id) = unconfirmed_tom(&pool).await;
     let mut lena = moved(&lena, &state);
@@ -1001,7 +1001,7 @@ async fn the_overview_says_when_mail_fails(pool: PgPool) {
     assert_eq!(res.body["mail_failing"], true, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
     let (mut lena, _state, mailer, tom_id) = unconfirmed_tom(&pool).await;
     let res = account_action(&mut lena, &tom_id, "resend-confirmation").await;
@@ -1081,7 +1081,7 @@ async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
 }
 
 /// A disabled account stays unconfirmed, as its own link leaves it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_turns_two_factor_off_for_a_locked_out_owner(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     authenticator::available(&mut state);
@@ -1144,7 +1144,7 @@ async fn an_operator_turns_two_factor_off_for_a_locked_out_owner(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_account_is_not_marked_confirmed(pool: PgPool) {
     let (mut lena, _state, _mailer, tom_id) = unconfirmed_tom(&pool).await;
     let res = disable(&mut lena, &tom_id, json!({ "reason": "Spam" })).await;
@@ -1168,7 +1168,7 @@ async fn a_disabled_account_is_not_marked_confirmed(pool: PgPool) {
     assert_eq!(confirms, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_account_cannot_confirm_or_reset_by_mail(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
@@ -1319,7 +1319,7 @@ async fn invite(op: &mut Client, body: serde_json::Value) -> common::Response {
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_invitation_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -1352,7 +1352,7 @@ async fn the_invitation_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     assert!(invitation_audit(&pool).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_creates_lists_and_revokes_invitations(pool: PgPool) {
     let mut state = operator_state(pool.clone());
     state.public_url = Some(url::Url::parse("https://chat.example.org/").unwrap());
@@ -1496,7 +1496,7 @@ async fn an_operator_creates_lists_and_revokes_invitations(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invitation_links_without_a_public_url_use_the_requests_host(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -1510,7 +1510,7 @@ async fn invitation_links_without_a_public_url_use_the_requests_host(pool: PgPoo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invitation_requests_are_validated(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -1592,7 +1592,7 @@ async fn invitation_requests_are_validated(pool: PgPool) {
     assert_eq!(actions, ["invitations.create"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invitation_is_mailed_in_the_operators_language(pool: PgPool) {
     let lena = registered(&operator_state(pool.clone()), LENA, "Lena").await;
     sqlx::query("UPDATE users SET email_verified_at = now(), locale = 'en' WHERE email = $1")
@@ -1751,7 +1751,7 @@ fn unread_of(rows: &common::Response, channel: &str) -> Option<i64> {
         .map(|row| row["unread_count"].as_i64().unwrap())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_server_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -1810,7 +1810,7 @@ async fn the_server_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     assert!(!changed);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn blocking_a_server_locks_its_members_out_until_unblocked(pool: PgPool) {
     let state = ws_operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -2029,7 +2029,7 @@ async fn blocking_a_server_locks_its_members_out_until_unblocked(pool: PgPool) {
     assert_eq!(audit[3].2, json!({ "changed": false }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_blocked_server_can_still_be_left_and_deleted(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -2075,7 +2075,7 @@ async fn a_blocked_server_can_still_be_left_and_deleted(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn blocking_ends_seats_and_subscriptions(pool: PgPool) {
     let state = ws_operator_state(pool.clone());
     let addr = common::serve_ws_state(state.clone()).await;
@@ -2146,7 +2146,7 @@ async fn blocking_ends_seats_and_subscriptions(pool: PgPool) {
     .await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn delisting_closes_reports_and_relisting_clears_it(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -2251,7 +2251,7 @@ async fn delisting_closes_reports_and_relisting_clears_it(pool: PgPool) {
     assert_eq!(server_audit(&pool).await.len(), 5);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_server_list_searches_filters_and_counts_storage(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -2416,7 +2416,7 @@ async fn report_audit(
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_report_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -2449,7 +2449,7 @@ async fn the_report_routes_answer_401_and_404_like_the_area(pool: PgPool) {
     assert_eq!(status, "open");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_report_a_server_once_while_it_is_open(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, TOM, "Tom").await;
@@ -2780,7 +2780,7 @@ async fn operators_list_and_resolve_reports(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn usage_counts_the_instance(pool: PgPool) {
     use gelabber_api::gateway::protocol::{ServerFrame, TrackKind};
 
@@ -3084,7 +3084,7 @@ async fn audit_of(
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_deletes_an_account_after_deciding_on_its_servers(pool: PgPool) {
     let Owners {
         mailer,
@@ -3164,7 +3164,7 @@ async fn an_operator_deletes_an_account_after_deciding_on_its_servers(pool: PgPo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_an_account_is_refused_until_everything_is_said(pool: PgPool) {
     let Owners {
         state,
@@ -3262,7 +3262,7 @@ async fn transfer(op: &mut Client, server: &str, body: serde_json::Value) -> com
     operate(op, server, "transfer", Some(body)).await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
     let Owners {
         mailer,
@@ -3383,7 +3383,7 @@ async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
     let Owners {
         mut lena,
@@ -3479,7 +3479,7 @@ async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
 
 // ---- What waits for the operators (GEL-172) ----
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_overview_shows_what_the_api_warned_about_at_start(pool: PgPool) {
     let mut state = common::state_with(
         pool,
@@ -3520,7 +3520,7 @@ async fn set_report_mail(client: &mut Client, body: serde_json::Value) -> common
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_turns_report_mails_off_and_on(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -3560,7 +3560,7 @@ async fn an_operator_turns_report_mails_off_and_on(pool: PgPool) {
     assert_eq!(res.body["report_mail"], true, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_report_list_filters_by_server_and_names_the_operators_servers(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -3626,7 +3626,7 @@ async fn the_report_list_filters_by_server_and_names_the_operators_servers(pool:
     assert_eq!(servers, [None, runde, abend, abend, Some(elsewhere)]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operator_sockets_hear_when_reports_are_filed_and_closed(pool: PgPool) {
     use gelabber_api::gateway::protocol::UserFrame;
 
@@ -3713,7 +3713,7 @@ async fn with_report_mail(pool: &PgPool) -> (AppState, Mailer, [Client; 4]) {
     (state, mailer, clients)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn report_mails_go_out_at_most_once_per_window(pool: PgPool) {
     use gelabber_api::operator::report_mail;
 

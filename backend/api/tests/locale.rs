@@ -54,7 +54,7 @@ async fn put_locale(client: &mut Client, body: Value) -> common::Response {
     client.send(Method::PUT, "/api/me/locale", Some(body)).await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registration_takes_the_field_then_the_header_then_german(pool: PgPool) {
     let (_, res) = register(&pool, "a@example.com", Some("en"), Some("de-DE")).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -78,7 +78,7 @@ async fn registration_takes_the_field_then_the_header_then_german(pool: PgPool) 
     assert_eq!(session.body["user"]["locale"], "de");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unknown_language_fails_registration(pool: PgPool) {
     for locale in ["fr", "", "EN", "en-GB"] {
         let (client, res) = register(&pool, "a@example.com", Some(locale), Some("en")).await;
@@ -94,7 +94,7 @@ async fn an_unknown_language_fails_registration(pool: PgPool) {
     assert_eq!(count, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_changes_its_language(pool: PgPool) {
     let (mut ada, _) = register(&pool, "ada@example.com", None, None).await;
     let (mut bob, _) = register(&pool, "bob@example.com", None, None).await;
@@ -121,7 +121,7 @@ async fn the_account_changes_its_language(pool: PgPool) {
     assert_eq!(session.body["user"]["locale"], "de");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_language_change_is_validated_and_guarded(pool: PgPool) {
     let (mut ada, _) = register(&pool, "ada@example.com", None, None).await;
 
@@ -153,7 +153,7 @@ async fn a_language_change_is_validated_and_guarded(pool: PgPool) {
     assert_eq!(session.body["user"]["locale"], "de");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_sockets_hear_the_new_language(pool: PgPool) {
     let (mut ada, _) = register(&pool, "ada@example.com", None, None).await;
     let (bob, _) = register(&pool, "bob@example.com", None, None).await;
@@ -174,7 +174,7 @@ async fn the_account_sockets_hear_the_new_language(pool: PgPool) {
 
 /// GEL-260: the time format follows the language until the account picks a
 /// clock, and each of the two changes without the other.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_picks_its_time_format(pool: PgPool) {
     let (mut ada, res) = register(&pool, "ada@example.com", Some("en"), None).await;
     let (mut bob, _) = register(&pool, "bob@example.com", None, None).await;
@@ -212,7 +212,7 @@ async fn the_account_picks_its_time_format(pool: PgPool) {
     assert_eq!(me.body["locale"], "en");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_account_sockets_hear_the_new_time_format(pool: PgPool) {
     let (mut ada, _) = register(&pool, "ada@example.com", None, None).await;
     let (bob, _) = register(&pool, "bob@example.com", None, None).await;

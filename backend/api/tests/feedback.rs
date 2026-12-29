@@ -132,7 +132,7 @@ async fn pending_entry(pool: &PgPool) -> Uuid {
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn off_without_operators(pool: PgPool) {
     let state = state_with(pool, false, &[]);
     let mut anonymous = Client::from_state(state.clone());
@@ -167,7 +167,7 @@ async fn off_without_operators(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn on_with_operators_and_signed_in_only(pool: PgPool) {
     let state = feedback_state(pool);
     let mut anonymous = Client::from_state(state.clone());
@@ -186,7 +186,7 @@ async fn on_with_operators_and_signed_in_only(pool: PgPool) {
     assert_eq!(res.body, json!({ "enabled": true, "unread": 0 }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn images_are_staged_by_their_bytes(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -232,7 +232,7 @@ async fn images_are_staged_by_their_bytes(pool: PgPool) {
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn uploads_count_in_the_up_bucket_and_the_quota(pool: PgPool) {
     let png = fixtures::png(64, 64);
     let quota = (2 * png.len() + 10).to_string();
@@ -260,7 +260,7 @@ async fn uploads_count_in_the_up_bucket_and_the_quota(pool: PgPool) {
     assert_eq!(body["error"], "rate_limited");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn entries_are_created_with_and_without_an_image(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -316,7 +316,7 @@ async fn entries_are_created_with_and_without_an_image(pool: PgPool) {
     assert_eq!(res.body["fields"]["image"], "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_callers_live_staged_image_is_taken(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -354,7 +354,7 @@ async fn only_the_callers_live_staged_image_is_taken(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bad_fields_are_named(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -446,7 +446,7 @@ async fn bad_fields_are_named(pool: PgPool) {
     assert_eq!(stored, 1, "refused entries store nothing");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sixth_entry_of_the_hour_is_refused(pool: PgPool) {
     let state = feedback_state(pool);
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -468,7 +468,7 @@ async fn the_sixth_entry_of_the_hour_is_refused(pool: PgPool) {
     create(&mut tom, entry("Tom")).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_holds_own_entries_newest_activity_first(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -540,7 +540,7 @@ async fn the_list_holds_own_entries_newest_activity_first(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replies_build_the_thread_and_reopen_a_done_entry(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -612,7 +612,7 @@ async fn replies_build_the_thread_and_reopen_a_done_entry(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_thread_holds_at_most_200_messages(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -640,7 +640,7 @@ async fn a_thread_holds_at_most_200_messages(pool: PgPool) {
     assert_eq!(res.body["fields"]["text"], "too_many");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_31st_reply_of_the_hour_is_refused(pool: PgPool) {
     let state = feedback_state(pool);
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -662,7 +662,7 @@ async fn the_31st_reply_of_the_hour_is_refused(pool: PgPool) {
     assert_eq!(res.body["error"], "rate_limited");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reading_clears_unread(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -711,7 +711,7 @@ async fn reading_clears_unread(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_image_is_served_to_its_owner_only(pool: PgPool) {
     let state = feedback_state(pool);
     let mut ada = signed_in(&state, "ada@example.test").await;
@@ -755,7 +755,7 @@ async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
     sent
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operator_notices_go_to_confirmed_enabled_operators_in_their_language(pool: PgPool) {
     // Accounts made while mail was off, then confirmed or not by hand.
     let plain = feedback_state(pool.clone());
@@ -891,7 +891,7 @@ async fn operator_notices_go_to_confirmed_enabled_operators_in_their_language(po
     purging.rollback().await.unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_read_keeps_replies_the_list_never_held(pool: PgPool) {
     let state = feedback_state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.test").await;

@@ -67,7 +67,7 @@ async fn confirmed_ada(state: &AppState, mailer: &Mailer) -> Client {
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registration_waits_for_the_confirmation_link(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut client = client(&state).await;
@@ -136,7 +136,7 @@ async fn registration_waits_for_the_confirmation_link(pool: PgPool) {
 /// GEL-243: the "check your inbox" card asks whether the address is
 /// confirmed by now. The check never mails and uses none of the address's
 /// mails; only a sign-in asks for a new link.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn checking_for_the_confirmation_sends_no_link(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut card = client(&state).await;
@@ -175,7 +175,7 @@ async fn checking_for_the_confirmation_sends_no_link(pool: PgPool) {
     assert_eq!(common::settled_mails(&mailer).await.len(), 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_known_address_gets_the_same_answer_and_keeps_its_account(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     confirmed_ada(&state, &mailer).await;
@@ -202,7 +202,7 @@ async fn a_known_address_gets_the_same_answer_and_keeps_its_account(pool: PgPool
     assert_eq!(res.body["user"]["name"], "Ada");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_confirms_a_pending_address_gets_the_password_they_typed(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     // A stranger registers the address first; its owner ignores that mail.
@@ -272,7 +272,7 @@ async fn whoever_confirms_a_pending_address_gets_the_password_they_typed(pool: P
     assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn past_the_mail_limit_a_registration_changes_nothing(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut stranger = client(&state).await;
@@ -301,7 +301,7 @@ async fn past_the_mail_limit_a_registration_changes_nothing(pool: PgPool) {
     assert_eq!(res.body["user"]["name"], "Ada");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reset_link_sets_the_password_once_and_ends_every_session(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -380,7 +380,7 @@ async fn a_reset_link_sets_the_password_once_and_ends_every_session(pool: PgPool
     assert_eq!(res.body["error"], "token_invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reset_confirms_an_unconfirmed_address(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut client = client(&state).await;
@@ -408,7 +408,7 @@ async fn a_reset_confirms_an_unconfirmed_address(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changing_the_password_kills_open_reset_links(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -439,7 +439,7 @@ async fn changing_the_password_kills_open_reset_links(pool: PgPool) {
 
 /// Registration mails and reset mails have five an hour each, so an inbox
 /// gets at most ten, however many requests name it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_inbox_gets_at_most_five_mails_an_hour_per_budget(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     confirmed_ada(&state, &mailer).await;
@@ -468,7 +468,7 @@ async fn an_inbox_gets_at_most_five_mails_an_hour_per_budget(pool: PgPool) {
 
 /// A reset asked for with the Unicode spelling of the domain reaches the
 /// account stored with its ASCII form.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reset_finds_the_account_by_either_spelling(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut client = client(&state).await;
@@ -537,7 +537,7 @@ async fn accounts_from_before_mail_must_confirm_once_mail_is_on(pool: PgPool) {
     assert_eq!(res.body["user"]["name"], "Ada");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn malformed_links_are_refused_without_touching_accounts(pool: PgPool) {
     let (state, _mailer) = mail_state(pool);
     let mut client = client(&state).await;
@@ -561,7 +561,7 @@ async fn malformed_links_are_refused_without_touching_accounts(pool: PgPool) {
 
 /// Issue #515: every account mail is in the account's language, whatever
 /// language the request that caused it carried.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mails_follow_the_account_language(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = client(&state).await;
@@ -669,7 +669,7 @@ async fn mails_follow_the_account_language(pool: PgPool) {
 /// Registration with mail on, on an invitation-only instance (#517): the
 /// answer stays `202` either way, and only a new or pending account uses
 /// up the invitation.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn with_mail_only_a_new_or_pending_account_uses_an_invitation(pool: PgPool) {
     let (open, mailer) = mail_state(pool.clone());
     confirmed_ada(&open, &mailer).await;
@@ -761,7 +761,7 @@ async fn resend(client: &mut Client, email: &str) -> common::Response {
     .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unconfirmed_account_gets_a_new_link_on_request(pool: PgPool) {
     legacy_ada(&pool).await;
     let (state, mailer) = mail_state(pool);
@@ -796,7 +796,7 @@ async fn an_unconfirmed_account_gets_a_new_link_on_request(pool: PgPool) {
     assert_eq!(common::settled_mails(&mailer).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn asking_for_a_link_tells_nothing_about_an_address(pool: PgPool) {
     let (state, mailer) = mail_state(pool.clone());
     confirmed_ada(&state, &mailer).await;
@@ -823,7 +823,7 @@ async fn asking_for_a_link_tells_nothing_about_an_address(pool: PgPool) {
     assert_eq!(res.body["fields"]["email"], "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_mail_there_is_no_link_to_ask_for(pool: PgPool) {
     legacy_ada(&pool).await;
     let mut client = Client::new(pool);
@@ -834,7 +834,7 @@ async fn without_mail_there_is_no_link_to_ask_for(pool: PgPool) {
 
 /// Asked-for links share the address's registration mails: five an hour,
 /// whoever asks.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn asked_for_links_count_against_the_registration_mails(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut stranger = client(&state).await;
@@ -861,7 +861,7 @@ async fn asked_for_links_count_against_the_registration_mails(pool: PgPool) {
 
 /// GEL-689: a new link ends the earlier ones only once the relay took its
 /// mail. While the relay refuses mail, the link already in the inbox works.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_mail_leaves_the_link_in_the_inbox_working(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = client(&state).await;
@@ -916,7 +916,7 @@ async fn a_refused_mail_leaves_the_link_in_the_inbox_working(pool: PgPool) {
 
 /// A relay that refuses every mail shows up in `/metrics`, not only in the
 /// log.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn failed_mails_are_counted(pool: PgPool) {
     legacy_ada(&pool).await;
     let mut state = common::state(pool);
@@ -986,7 +986,7 @@ async fn session_email(client: &mut Client) -> Value {
     client.bootstrap().await.body["user"]["email"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_address_takes_over_once_its_link_is_opened(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -1061,7 +1061,7 @@ async fn a_new_address_takes_over_once_its_link_is_opened(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_taken_address_gets_the_same_answer_and_its_owner_a_notice(pool: PgPool) {
     let (state, mailer) = mail_state(pool.clone());
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -1096,7 +1096,7 @@ async fn a_taken_address_gets_the_same_answer_and_its_owner_a_notice(pool: PgPoo
     assert_eq!(session_email(&mut ada).await, ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_change_link_works_for_a_day(pool: PgPool) {
     let (state, mailer) = mail_state(pool.clone());
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -1128,7 +1128,7 @@ async fn a_change_link_works_for_a_day(pool: PgPool) {
     assert_eq!(session_email(&mut ada).await, ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_address_taken_before_the_link_is_opened_stays_with_its_account(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = confirmed_ada(&state, &mailer).await;
@@ -1148,7 +1148,7 @@ async fn an_address_taken_before_the_link_is_opened_stays_with_its_account(pool:
 
 /// An account its owner deactivated (GEL-287) keeps its address: the link
 /// answers `403 account_deactivated` and works once the account is back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deactivated_account_keeps_its_address_and_its_link(pool: PgPool) {
     let (state, mailer) = mail_state(pool.clone());
     let mut ada = confirmed_ada(&state, &mailer).await;

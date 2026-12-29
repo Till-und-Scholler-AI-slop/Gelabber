@@ -129,7 +129,7 @@ async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
     sent
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_needs_a_reason_and_an_end_after_now(pool: PgPool) {
     let state = measure_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -194,7 +194,7 @@ async fn a_measure_needs_a_reason_and_an_end_after_now(pool: PgPool) {
     assert!(!changed);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_measure_mails_whom_it_affects_and_replies_reach_the_operators(pool: PgPool) {
     let plain = measure_state(pool.clone());
     let lena = registered(&plain, LENA, "Lena").await;
@@ -338,7 +338,7 @@ async fn a_measure_mails_whom_it_affects_and_replies_reach_the_operators(pool: P
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_end_date_lifts_the_measure_on_its_own(pool: PgPool) {
     let mut state = measure_state(pool.clone());
     state.workers.measure_expiry = None;
@@ -437,7 +437,7 @@ async fn an_end_date_lifts_the_measure_on_its_own(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_read_the_block_and_managers_the_delisting(pool: PgPool) {
     let mut state = measure_state(pool.clone());
     state.directory = true;
@@ -530,7 +530,7 @@ async fn members_read_the_block_and_managers_the_delisting(pool: PgPool) {
     assert!(listing(&mut tom, &kino).await["delisting"].is_null());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_account_learns_why_only_with_its_password(pool: PgPool) {
     let state = measure_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;

@@ -126,7 +126,7 @@ async fn publish(state: &AppState, sid: Uuid, cid: Uuid) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn logout_closes_only_exact_session_across_api_instances(pool: PgPool) {
     let (addr, socket_state) = common::serve_ws(pool.clone()).await;
     let state = common::ws_state(pool);
@@ -161,7 +161,7 @@ async fn logout_closes_only_exact_session_across_api_instances(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn session_expiry_closes_open_socket_without_client_action(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -247,20 +247,20 @@ async fn removal(pool: PgPool, mode: &str) {
         until(&mut ws, |f| f["op"] == "err" && f["e"] == "bad_request").await;
     }
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leave_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
     removal(pool, "leave").await;
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
     removal(pool, "kick").await;
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
     removal(pool, "ban").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voice_followups_cannot_forge_server_channel_pair(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = register(&state, "owner").await;
@@ -335,18 +335,18 @@ async fn deletion(pool: PgPool, whole_server: bool) {
     .await;
     until(&mut ws, |f| f["op"] == "err" && f["e"] == "not_found").await;
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_channel_cleans_open_voice_and_ticket_authority(pool: PgPool) {
     deletion(pool, false).await;
 }
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_server_cleans_open_voice_and_ticket_authority(pool: PgPool) {
     deletion(pool, true).await;
 }
 
 /// A channel row that disappears without a push (another API process, a
 /// manual delete) is dropped by the once-a-second recheck, and only that one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn silently_deleted_channel_rows_are_dropped_and_only_those(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -409,7 +409,7 @@ async fn silently_deleted_channel_rows_are_dropped_and_only_those(pool: PgPool) 
 /// A server delete revokes every member, not only the owner, while it reads
 /// the server's channels once for all of them, and tells the server once per
 /// member that they went offline, however many sockets they had (#294).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn server_delete_revokes_every_member(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = register(&state, "owner").await;
@@ -527,7 +527,7 @@ async fn server_delete_revokes_every_member(pool: PgPool) {
     assert_eq!(denied.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_invites_for_same_user_consume_one_use(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let mut owner = register(&state, "owner").await;
@@ -560,7 +560,7 @@ async fn concurrent_invites_for_same_user_consume_one_use(pool: PgPool) {
     assert_eq!(uses, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     // The ban waits for the server row as long as the join holds it, not
@@ -653,7 +653,7 @@ async fn logout_stays_revoked_when_redis_cleanup_fails(pool: PgPool) {
     assert!(session::resolve(&pool, &raw).await.unwrap().is_none());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn media_session_lease_dies_when_renewal_stops(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let mut owner = register(&state, "owner").await;
@@ -678,7 +678,7 @@ async fn media_session_lease_dies_when_renewal_stops(pool: PgPool) {
     .expect("lease expires without logout notification");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_connection_pool_supports_concurrent_auth_join_ticket_and_cleanup(pool: PgPool) {
     use sqlx::postgres::PgPoolOptions;
     let small = PgPoolOptions::new()
@@ -742,7 +742,7 @@ async fn one_connection_pool_supports_concurrent_auth_join_ticket_and_cleanup(po
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn idle_media_authority_stops_and_a_new_mint_restarts_it(pool: PgPool) {
     let mut state = common::ws_state(pool);
     // A ticket keeps the authority renewed for 1 s instead of 35 s.
@@ -763,7 +763,7 @@ async fn idle_media_authority_stops_and_a_new_mint_restarts_it(pool: PgPool) {
     assert_eq!(redis_get(key).await.as_deref(), Some(owner.user_id()));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -830,7 +830,7 @@ async fn set_roles(owner: &mut Client, sid: Uuid, user: &str, roles: Value) {
 }
 
 /// v0.10: the same as above when the voice flags come from a custom role.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -891,7 +891,7 @@ async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: Pg
 
 /// GEL-84: losing `speak` or `camera` cuts the seat like losing `go_live`,
 /// so no ticket keeps the old grant; losing `voice_activity` cuts nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_speak_or_camera_revokes_voice_but_voice_activity_does_not(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -962,7 +962,7 @@ async fn losing_speak_or_camera_revokes_voice_but_voice_activity_does_not(pool: 
 
 /// v0.10: losing the role a voice room is limited to leaves the seat at once,
 /// although the voice flags stay.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_sight_of_a_voice_room_leaves_it(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -1007,7 +1007,7 @@ async fn losing_sight_of_a_voice_room_leaves_it(pool: PgPool) {
 }
 
 /// GEL-88: the same when the role loses several members in one call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_a_role_in_bulk_leaves_its_voice_room(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -1070,7 +1070,7 @@ async fn leaving_a_role_in_bulk_leaves_its_voice_room(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn go_live_with_one_pool_connection_keeps_bootstrap_responsive(pool: PgPool) {
     let small = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -1140,7 +1140,7 @@ async fn serve_slow_checks(pool: PgPool) -> (std::net::SocketAddr, AppState) {
 
 /// A kick on another API process reaches an idle socket without a seat at
 /// once, through the `gb:rv` notice, not at its next periodic check.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_on_another_process_reaches_an_idle_socket_without_waiting(pool: PgPool) {
     let (addr, _) = serve_slow_checks(pool.clone()).await;
     let state = common::ws_state(pool);
@@ -1168,7 +1168,7 @@ async fn kick_on_another_process_reaches_an_idle_socket_without_waiting(pool: Pg
 
 /// Logout on another API process closes an idle socket of that session at
 /// once, with nothing published on its topics.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn logout_on_another_process_closes_an_idle_socket_without_waiting(pool: PgPool) {
     let (addr, _) = serve_slow_checks(pool.clone()).await;
     let state = common::ws_state(pool);
@@ -1196,7 +1196,7 @@ async fn disable_leaving_sessions(pool: &PgPool, client: &Client) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_accounts_socket_closes_on_its_next_frame(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -1209,7 +1209,7 @@ async fn a_disabled_accounts_socket_closes_on_its_next_frame(pool: PgPool) {
     closed_without_events(&mut ws).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_disabled_accounts_media_lease_is_not_renewed(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let mut owner = register(&state, "owner").await;
@@ -1244,7 +1244,7 @@ async fn talk_in(owner: &mut Client, room: Uuid, roles: Value) {
 /// GEL-92: a change of a voice room's "who speaks" list that takes speaking
 /// away cuts the seat and voids the ticket, as losing `speak` does; a grant,
 /// or a change that leaves the member speaking, cuts nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_speaking_in_a_voice_room_revokes_voice(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -1289,7 +1289,7 @@ async fn losing_speaking_in_a_voice_room_revokes_voice(pool: PgPool) {
 /// GEL-92: a seat on another API process that sends the microphone leaves
 /// when the room's list takes speaking away; the recheck notice reaches it,
 /// and the media connection of the old ticket was voided by the authority.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_speaking_on_another_process_leaves_a_speaking_seat(pool: PgPool) {
     let (addr, _) = serve_slow_checks(pool.clone()).await;
     let state = common::ws_state(pool);
@@ -1324,7 +1324,7 @@ async fn losing_speaking_on_another_process_leaves_a_speaking_seat(pool: PgPool)
 /// role that gave it, leaves the voice seat, voids the ticket's authority
 /// and stops the text channel's events at once, though every voice flag
 /// stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_view_channels_leaves_voice_and_the_channels(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;

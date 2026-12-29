@@ -174,7 +174,7 @@ impl Team {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_move_puts_a_channel_anywhere_in_the_list(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     for (name, category, after, order) in [
@@ -201,7 +201,7 @@ async fn a_move_puts_a_channel_anywhere_in_the_list(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_move_takes_a_category_with_its_channels(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     team.create("categories", json!({ "name": "Z" })).await;
@@ -217,7 +217,7 @@ async fn a_move_takes_a_category_with_its_channels(pool: PgPool) {
 
 /// Also after moves, and for a channel whose category is changed in its
 /// dialog.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_channel_or_category_goes_last(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     let to = team.channel_move("c", "X", "").await;
@@ -247,7 +247,7 @@ async fn a_new_channel_or_category_goes_last(pool: PgPool) {
     assert_eq!(team.order().await, "v u w o | Y d | X c a b n t | Z");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_see_a_move_at_once(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut team = team(&state).await;
@@ -278,7 +278,7 @@ async fn members_see_a_move_at_once(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_who_manages_channels_moves_them(pool: PgPool) {
     let state = common::state(pool);
     let mut team = team(&state).await;
@@ -294,7 +294,7 @@ async fn only_who_manages_channels_moves_them(pool: PgPool) {
     assert_eq!(team.order().await, "t v u w | X a b c | Y d");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_place_that_is_not_there_is_refused(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     let body = json!({ "name": "Anderswo" });
@@ -353,7 +353,7 @@ async fn a_place_that_is_not_there_is_refused(pool: PgPool) {
 
 /// A manager who does not see everything moves what they see; the rest keeps
 /// its place, and a refusal does not tell it from what does not exist.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hidden_channels_keep_their_place(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     team.promote_bob().await;
@@ -380,7 +380,7 @@ async fn hidden_channels_keep_their_place(pool: PgPool) {
 }
 
 /// Two managers at once: neither move undoes the other.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moves_at_once_both_stay(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     team.promote_bob().await;
@@ -398,7 +398,7 @@ async fn moves_at_once_both_stay(pool: PgPool) {
 /// A move locks the server and then writes many channels. A rename that held
 /// its channel while it waits for the server would end one of the two in a
 /// deadlock.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rename_waits_for_a_move_without_holding_its_channel(pool: PgPool) {
     let mut team = team(&common::state(pool.clone())).await;
     let path = format!("/api/channels/{}", team.id("a").await);
@@ -424,7 +424,7 @@ async fn a_rename_waits_for_a_move_without_holding_its_channel(pool: PgPool) {
     assert_eq!(team.order().await, "t v u w | X neu b c | Y d");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_names_each_move_and_a_change_of_category(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     for to in [
@@ -465,7 +465,7 @@ async fn the_log_names_each_move_and_a_change_of_category(pool: PgPool) {
 
 /// A server made from a template link (GEL-142) has the order its original
 /// was given.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_template_keeps_the_order(pool: PgPool) {
     let mut team = team(&common::state(pool)).await;
     let to = team.channel_move("c", "X", "").await;

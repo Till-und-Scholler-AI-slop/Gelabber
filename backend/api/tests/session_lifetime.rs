@@ -84,7 +84,7 @@ const COOKIE_MAX_AGE: &str = "Max-Age=34560000";
 
 /// The cookie outlives the row, whose end moves with use and waits for a
 /// call (GEL-83), also with an absolute lifetime set.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cookie_outlives_the_row(pool: PgPool) {
     let mut client = Client::with_state(lifetime_state(pool, "4", "1"));
     client.bootstrap().await;
@@ -97,7 +97,7 @@ async fn cookie_outlives_the_row(pool: PgPool) {
 
 /// A request that moves the session's end sends the cookie again, so a
 /// session in use never loses it; one within the renewal step does not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_renewal_sends_the_cookie_again(pool: PgPool) {
     let mut client = signed_in(idle_only_state(pool.clone(), "1")).await;
     let token = client.jar[SESSION].clone();
@@ -119,7 +119,7 @@ async fn a_renewal_sends_the_cookie_again(pool: PgPool) {
 
 /// GEL-83: without `API_SESSION_TTL_HOURS` a session in use is never
 /// signed out on a schedule; one past the old 30-day mark still renews.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_active_session_passes_the_old_thirty_day_mark(pool: PgPool) {
     let mut client = signed_in(idle_only_state(pool.clone(), "1")).await;
     set_row(&pool, 31 * 24 * 3600, 300).await;
@@ -131,7 +131,7 @@ async fn an_active_session_passes_the_old_thirty_day_mark(pool: PgPool) {
 }
 
 /// Without an absolute lifetime the idle window still ends a session.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_idle_session_ends_without_an_absolute_lifetime(pool: PgPool) {
     let mut client = signed_in(idle_only_state(pool.clone(), "1")).await;
     set_row(&pool, 7200, -1).await;
@@ -140,14 +140,14 @@ async fn an_idle_session_ends_without_an_absolute_lifetime(pool: PgPool) {
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sign_in_starts_with_the_idle_window(pool: PgPool) {
     signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     let (created_at, expires_at) = row(&pool).await;
     assert_near(expires_at, created_at + chrono::Duration::hours(1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_slides_the_expiry(pool: PgPool) {
     let mut client = signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     set_row(&pool, 600, 300).await;
@@ -162,7 +162,7 @@ async fn a_request_slides_the_expiry(pool: PgPool) {
 /// worker fetches with the session while the app is closed (GEL-201). That
 /// is no use of the session: its end, its "last active" and the cookie
 /// stay as they are, or messages alone would keep an idle device signed in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn fetching_an_avatar_is_no_use_of_the_session(pool: PgPool) {
     // A 64×64 PNG header (signature + IHDR): enough for the size check.
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
@@ -213,7 +213,7 @@ async fn fetching_an_avatar_is_no_use_of_the_session(pool: PgPool) {
 
 /// Mutations renew too, not only reads (they may resolve the session in the
 /// rate-limit gate before the handler's extractor runs).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mutation_slides_the_expiry(pool: PgPool) {
     let mut client = signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     set_row(&pool, 600, 300).await;
@@ -230,7 +230,7 @@ async fn a_mutation_slides_the_expiry(pool: PgPool) {
     assert_near(expires_at, Utc::now() + chrono::Duration::hours(1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn renewal_never_passes_the_absolute_end(pool: PgPool) {
     let mut client = signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     // Signed in 3 h 50 min ago: 10 minutes of absolute lifetime are left,
@@ -243,7 +243,7 @@ async fn renewal_never_passes_the_absolute_end(pool: PgPool) {
     assert_eq!(expires_at, created_at + chrono::Duration::hours(4));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_fresh_expiry_is_not_written_again(pool: PgPool) {
     let mut client = signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     set_row(&pool, 600, 300).await;
@@ -261,7 +261,7 @@ async fn a_fresh_expiry_is_not_written_again(pool: PgPool) {
 
 /// Lower settings apply to sessions that already exist: the API caps every
 /// row at its start, since renewal only ever moves an expiry forward.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn shorter_settings_cap_existing_sessions(pool: PgPool) {
     let long = lifetime_state(pool.clone(), "48", "24");
     signed_in(long).await;
@@ -300,7 +300,7 @@ async fn shorter_settings_cap_existing_sessions(pool: PgPool) {
     assert_eq!(capped, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_idle_session_ends_and_stays_ended(pool: PgPool) {
     let mut client = signed_in(lifetime_state(pool.clone(), "4", "1")).await;
     set_row(&pool, 7200, -1).await;
@@ -348,7 +348,7 @@ async fn stay_connected(ws: &mut Ws, span: Duration) {
 
 /// Opening the socket is a use. Activity frames renew through the same
 /// `touch` afterwards (unit test in `gateway::conn`); heartbeats do not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_upgrade_renews_and_heartbeats_do_not(pool: PgPool) {
     let state = lifetime_state(pool.clone(), "4", "1");
     let client = signed_in(state.clone()).await;
@@ -379,7 +379,7 @@ async fn the_upgrade_renews_and_heartbeats_do_not(pool: PgPool) {
     assert_near(row(&pool).await.1, Utc::now() + chrono::Duration::hours(1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn socket_outlives_an_expiry_that_was_renewed_elsewhere(pool: PgPool) {
     let state = lifetime_state(pool.clone(), "1", "1");
     let client = signed_in(state.clone()).await;
@@ -400,7 +400,7 @@ async fn socket_outlives_an_expiry_that_was_renewed_elsewhere(pool: PgPool) {
 /// The close frame's code when the session ended (GEL-83).
 const SESSION_ENDED: u16 = 4401;
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_close_frame_says_the_session_expired(pool: PgPool) {
     let state = lifetime_state(pool.clone(), "1", "1");
     let client = signed_in(state.clone()).await;
@@ -437,7 +437,7 @@ async fn create_voice(client: &mut Client) -> (String, String) {
 
 /// GEL-83: a session never ends while its socket holds a voice seat, not
 /// even past the absolute end; the end waits until the call is left.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_seat_holds_the_session_past_its_end(pool: PgPool) {
     let state = lifetime_state(pool.clone(), "1", "1");
     let mut client = signed_in(state.clone()).await;

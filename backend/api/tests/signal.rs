@@ -96,7 +96,7 @@ fn owner_id(server: &Value) -> Uuid {
     server["owner_id"].as_str().unwrap().parse().unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Voice").await;
@@ -135,7 +135,7 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
     assert_eq!(err["e"], "bad_request");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
     let (mut owner, member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Private").await;
@@ -153,7 +153,7 @@ async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
     assert_eq!(err["e"], "not_found");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Call").await;
@@ -244,7 +244,7 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
 /// GEL-290: a client that died in a call without closing its socket (power
 /// loss, a network gone) leaves the call within seconds, long before the
 /// heartbeat's silent death. One that only answers the seat's pings stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Ghost").await;
@@ -304,7 +304,7 @@ async fn a_silent_seat_leaves_within_seconds_and_pongs_keep_one(pool: PgPool) {
     assert_eq!(replayed["c"], voice_id.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Live").await;
@@ -373,7 +373,7 @@ async fn settle(ws: &mut Ws, server_id: Uuid, voice_id: Uuid, on: bool) {
 }
 
 /// Going live shows in the voice room and roster only: nothing in the chat.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Quiet").await;
@@ -421,7 +421,7 @@ async fn going_live_posts_nothing_in_the_chat(pool: PgPool) {
     assert_eq!(messages, 0, "no message in any channel");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Badge").await;
@@ -463,7 +463,7 @@ async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     assert_eq!(snap[0]["s"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_socket_leave_does_not_evict_another_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Tabs").await;
@@ -510,7 +510,7 @@ async fn one_socket_leave_does_not_evict_another_seat(pool: PgPool) {
     assert_eq!(left["u"], ada.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_mute_deafen_reach_server_watchers_not_in_the_room(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Watch").await;
@@ -568,7 +568,7 @@ async fn join_mute_deafen_reach_server_watchers_not_in_the_room(pool: PgPool) {
     assert_eq!(left["u"], ada.to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Snap").await;
@@ -685,7 +685,7 @@ async fn several_can_be_live_in_one_channel(pool: PgPool) {
     assert_eq!(second["op"], "sig", "{second}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn source_audio_requires_its_same_socket_parent_and_parent_stop_cleans_it(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Source audio").await;
@@ -798,7 +798,7 @@ async fn watch_set(ws: &mut Ws, watcher: &str) -> Value {
 
 /// Who watches a Live reaches everyone in the room, and a late joiner gets
 /// every occupant's set in its replay.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watching_a_live_reaches_the_room_and_late_joiners(pool: PgPool) {
     let (mut owner, member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Kino").await;
@@ -881,7 +881,7 @@ async fn refused(ws: &mut Ws) -> Value {
     until(ws, |f| f["op"] == "err").await["e"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Regeln").await;
@@ -955,7 +955,7 @@ async fn live_word(ws: &mut Ws, owner: &str) -> Value {
 
 /// What limits a Live (GEL-226) reaches the people in the call, also on
 /// another API process and whoever comes later, and ends with the Live.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Kino").await;
@@ -1022,7 +1022,7 @@ async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
     assert_eq!(next["t"], "w", "{next}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_who_is_live_says_what_limits_the_live(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Regeln").await;
@@ -1074,7 +1074,7 @@ fn moved(f: &Value) -> bool {
 /// GEL-304: the device that takes the call over keeps its seat; the
 /// account's other device loses its own at once and hears where the call
 /// went.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Move").await;
@@ -1127,7 +1127,7 @@ async fn taking_the_call_over_drops_the_other_device_seat(pool: PgPool) {
 
 /// "Zusätzlich beitreten", and every rejoin, is a plain join: both devices
 /// stay in the call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Both").await;
@@ -1155,7 +1155,7 @@ async fn a_plain_second_join_keeps_the_other_device_seated(pool: PgPool) {
 }
 
 /// Two take-overs in a row: the later one wins, the earlier taker leaves.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_later_take_over_wins(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Twice").await;
@@ -1203,7 +1203,7 @@ async fn the_later_take_over_wins(pool: PgPool) {
 /// A device gone offline mid-call reads nothing, yet its seat leaves the
 /// room as soon as another device takes the call over, long before its
 /// silence or its lease would end it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_offline_device_loses_its_seat_at_once(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Offline").await;

@@ -71,7 +71,7 @@ pub async fn entries(client: &mut Client, server_id: &str, kind: &str) -> Vec<Va
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_ban_and_unban_are_logged_with_their_reason(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -118,7 +118,7 @@ async fn kick_ban_and_unban_are_logged_with_their_reason(pool: PgPool) {
     assert_eq!(log[1]["reason"], Value::Null);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_refused_kick_or_ban_writes_no_entry(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -158,7 +158,7 @@ async fn a_refused_kick_or_ban_writes_no_entry(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_is_for_the_owner_and_managers_and_moderators(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -209,7 +209,7 @@ async fn seed(pool: &PgPool, server_id: &str, actor: &str, action: &str, count: 
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_log_pages_by_fifty_newest_first_and_filters(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -271,7 +271,7 @@ async fn the_log_pages_by_fifty_newest_first_and_filters(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn entries_outlive_deleted_accounts(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;
@@ -309,7 +309,7 @@ async fn entries_outlive_deleted_accounts(pool: PgPool) {
     assert_eq!(log[0]["reason"], "Spam");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sweep_removes_entries_older_than_ninety_days(pool: PgPool) {
     let mut owner = user(&pool, "owner@example.com", "Ada").await;
     let mut member = user(&pool, "member@example.com", "Bob").await;

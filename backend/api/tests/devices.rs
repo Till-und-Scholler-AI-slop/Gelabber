@@ -107,7 +107,7 @@ async fn set_last_used(pool: &PgPool, device: &Device, ago_secs: i64) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_names_each_device_this_one_first(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -176,7 +176,7 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
     assert_eq!(sessions[0]["current"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_expired_session_is_not_listed(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -205,7 +205,7 @@ async fn an_expired_session_is_not_listed(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_needs_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -218,7 +218,7 @@ async fn connect(addr: std::net::SocketAddr, device: &Device) -> Ws {
     ws::connect(addr, &device.client).await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_another_device_ends_it_and_closes_its_socket(pool: PgPool) {
     let (addr, _socket_state) = common::serve_ws(pool.clone()).await;
     let state = common::ws_state(pool.clone());
@@ -266,7 +266,7 @@ async fn live(pool: &PgPool, device: &Device) -> bool {
 
 /// A stolen session cannot sign the owner out: another device needs the
 /// current password, missing (as from an app of v0.14) or wrong.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_another_device_needs_the_password(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -291,7 +291,7 @@ async fn signing_out_another_device_needs_the_password(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_all_other_devices_keeps_this_one(pool: PgPool) {
     let (addr, _socket_state) = common::serve_ws(pool.clone()).await;
     let state = common::ws_state(pool.clone());
@@ -338,7 +338,7 @@ async fn signing_out_all_other_devices_keeps_this_one(pool: PgPool) {
     assert_eq!(firefox.sessions().await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_all_other_devices_needs_the_password(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -369,7 +369,7 @@ async fn signing_out_all_other_devices_needs_the_password(pool: PgPool) {
 
 /// Wrong guesses share the count of the account's signed-in guesses with a
 /// password change: a stolen session cannot try passwords here without end.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn wrong_passwords_count_like_a_password_change(pool: PgPool) {
     let config = Config::from_source(|key| match key {
         "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
@@ -419,7 +419,7 @@ async fn wrong_passwords_count_like_a_password_change(pool: PgPool) {
 
 /// An account without a password (it signs in through a provider) sends
 /// none, but only from a session signed in less than ten minutes ago.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_without_a_password_needs_a_recent_sign_in(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -467,7 +467,7 @@ async fn an_account_without_a_password_needs_a_recent_sign_in(pool: PgPool) {
     assert!(live(&pool, &desktop).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_this_device_is_a_logout(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -494,7 +494,7 @@ async fn signing_out_this_device_is_a_logout(pool: PgPool) {
     assert_eq!(desktop.sessions().await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn another_accounts_session_is_not_found(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = register(&state, FIREFOX_WINDOWS).await;
@@ -523,7 +523,7 @@ async fn another_accounts_session_is_not_found(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_out_a_device_needs_the_csrf_token(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut firefox = register(&state, FIREFOX_WINDOWS).await;
@@ -597,7 +597,7 @@ fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
     assert!(off <= 5, "expected about {expected}, got {actual}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn last_use_moves_only_with_renewal(pool: PgPool) {
     let mut firefox = register(&lifetime_state(pool.clone()), FIREFOX_WINDOWS).await;
 
@@ -617,7 +617,7 @@ async fn last_use_moves_only_with_renewal(pool: PgPool) {
     assert_eq!((client.as_str(), os.as_str()), ("firefox", "windows"));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unknown_device_is_filled_on_the_next_renewal(pool: PgPool) {
     let mut firefox = register(&lifetime_state(pool.clone()), FIREFOX_WINDOWS).await;
     // A session from before devices were recorded.
@@ -649,7 +649,7 @@ async fn an_unknown_device_is_filled_on_the_next_renewal(pool: PgPool) {
 /// The version follows the browser's updates with the renewal, also of a
 /// session from before versions were recorded; another browser's request
 /// leaves it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_version_follows_the_same_browser_at_renewal(pool: PgPool) {
     const FIREFOX_133: &str =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
@@ -746,7 +746,7 @@ async fn age_devices(pool: &PgPool, days: i32) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_sign_in_from_a_new_device_is_mailed_and_marked_for_a_day(pool: PgPool) {
     let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
     // Neither the first sign-in nor another one from the same device.
@@ -776,7 +776,7 @@ async fn a_sign_in_from_a_new_device_is_mailed_and_marked_for_a_day(pool: PgPool
     assert_eq!(new_sign_in_mails(&mailer).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_new_device_an_hour_is_mailed_and_each_is_marked(pool: PgPool) {
     let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
     login(&state, "ada@example.com", DESKTOP_LINUX).await;
@@ -790,7 +790,7 @@ async fn one_new_device_an_hour_is_mailed_and_each_is_marked(pool: PgPool) {
 }
 
 /// 90 days count from the last use, not from the last sign-in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_device_unused_for_90_days_is_new_again(pool: PgPool) {
     let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
     age_devices(&pool, 89).await;
@@ -813,7 +813,7 @@ async fn a_device_unused_for_90_days_is_new_again(pool: PgPool) {
     assert_eq!(new_sign_in_mails(&mailer).await.len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_sign_in_never_fails_over_its_notice(pool: PgPool) {
     let (mut state, _, _) = confirmed(&pool, FIREFOX_WINDOWS).await;
     state.mail = Some(Mailer::refusing(
