@@ -20,7 +20,7 @@ use super::attachments::{
 use super::code_tokens::code_tokens;
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::files::extension;
-use super::{actions, clipboard, pane};
+use super::{actions, clipboard, pane, side_scroll};
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::images::{Images, TextState};
@@ -94,8 +94,6 @@ fn language(filename: &str) -> String {
 #[derive(Default)]
 struct Cards {
     expanded: HashSet<Uuid>,
-    /// How far each card's lines are scrolled to the side.
-    scroll: HashMap<Uuid, f32>,
 }
 
 fn cards(ctx: &egui::Context) -> Arc<Mutex<Cards>> {
@@ -318,8 +316,12 @@ impl TextCard {
         ui.painter().rect_filled(rule, 0.0, c.border);
         let p = pos2(left, pre.top() + PAD.y);
         if let Some(lines) = lines {
-            let p = p - vec2(self.scroll(ui, pre, size.x), 0.0);
-            let response = text::selectable_in(ui, lines, id.with("preview"), p, pre);
+            let view = pre.shrink2(vec2(PAD.x, 0.0));
+            let slide = id.with("slide");
+            let offset = side_scroll::offset(ui, view, size.x, slide);
+            let p = p - vec2(offset, 0.0);
+            let response = text::selectable_in(ui, lines, id.with("preview"), p, view);
+            side_scroll::edges(ui, view, size.x, offset, c.panel, slide);
             text::join(text, response);
         } else {
             let loading = texts::attachment_preview_loading();
@@ -342,23 +344,6 @@ impl TextCard {
             }
         }
         action
-    }
-
-    /// Long lines scroll to the side in `pre`; the wheel stays the list's.
-    fn scroll(&self, ui: &Ui, pre: Rect, width: f32) -> f32 {
-        let max = (width - (pre.width() - 2.0 * PAD.x)).max(0.0);
-        let cards = cards(ui.ctx());
-        let mut cards = cards.lock();
-        let offset = cards.scroll.entry(self.att.id).or_default();
-        if ui.rect_contains_pointer(pre) {
-            let delta = ui.input(|i| i.smooth_scroll_delta.x);
-            let next = (*offset - delta).clamp(0.0, max);
-            if next != *offset {
-                *offset = next;
-                ui.input_mut(|i| i.smooth_scroll_delta.x = 0.0);
-            }
-        }
-        offset.min(max)
     }
 
     fn control(

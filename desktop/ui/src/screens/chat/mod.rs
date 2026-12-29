@@ -57,6 +57,7 @@ pub(crate) mod schedule;
 mod search;
 mod search_filters;
 mod search_suggest;
+mod side_scroll;
 mod start_note;
 pub(crate) mod suggest;
 mod system;

@@ -25,6 +25,7 @@ use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message, parse_profile_text};
 use super::mentions::Channels;
 use super::own_emoji::{self, OwnEmoji};
+use super::side_scroll;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
 use crate::text::{self, Block, TextStyle};
@@ -239,6 +240,8 @@ pub struct TextPart {
 pub struct CodePart {
     lang: Option<Block>,
     lines: Block,
+    /// Its lines are broken to fit (`true`) or longer than the box.
+    wrap: Option<bool>,
     pub text: String,
     /// Index among the message's code blocks (copy feedback).
     pub index: usize,
@@ -781,6 +784,37 @@ fn mono_size(body: TextStyle) -> f32 {
     }
 }
 
+/// Beside a code block's lines, its border too.
+const CODE_PAD: f32 = 11.0;
+
+/// The code blocks whose lines the reader had broken, by their text.
+#[derive(Clone, Default)]
+struct Wrapped(HashSet<egui::Id>);
+
+fn wrapped_id() -> egui::Id {
+    egui::Id::unique("gelabber-wrapped-code")
+}
+
+fn is_wrapped(ctx: &egui::Context, code: &str) -> bool {
+    let key = egui::Id::unique(code);
+    ctx.data(|d| {
+        d.get_temp::<Wrapped>(wrapped_id())
+            .is_some_and(|w| w.0.contains(&key))
+    })
+}
+
+fn set_wrapped(ctx: &egui::Context, code: &str, on: bool) {
+    let key = egui::Id::unique(code);
+    ctx.data_mut(|d| {
+        let set = &mut d.get_temp_mut_or_default::<Wrapped>(wrapped_id()).0;
+        if on {
+            set.insert(key)
+        } else {
+            set.remove(&key)
+        }
+    });
+}
+
 /// A code block's line at `scale`, in Blink's 1/64 px layout units.
 fn pre_line(scale: f32) -> f32 {
     (BODY.size * scale * PRE_HEIGHT * 64.0).floor() / 64.0
@@ -1180,8 +1214,14 @@ fn layout_blocks(
                     ..Default::default()
                 };
                 let tokens = highlighted(ui, lang.as_deref(), code);
-                let job = code_job(theme, &tokens, &format);
+                let mut job = code_job(theme, &tokens, &format);
+                let room = width - 2.0 * CODE_PAD;
+                let wrapped = !hit && is_wrapped(ui.ctx(), code);
+                if wrapped {
+                    job.wrap.max_width = room;
+                }
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
+                let long = !hit && lines.width() > room;
                 let height = if hit {
                     // Border, padding 6 … 6, at most 8em of lines.
                     2.0 + 12.0 + (lines.rows() as f32 * line).min(HIT_CODE_MAX)
@@ -1196,6 +1236,7 @@ fn layout_blocks(
                     PartKind::Code(CodePart {
                         lang: lang_block,
                         lines,
+                        wrap: (wrapped || long).then_some(wrapped),
                         text: code.clone(),
                         index: counts.codes.replace(counts.codes.get() + 1),
                     }),
@@ -1869,11 +1910,54 @@ impl Laid {
                     );
                     // The code's text first, so the button lies on top of it.
                     let pre_top = rect.top() + 1.0 + 22.5 + 2.0;
-                    let lines_at = pos2(rect.left() + 11.0, pre_top - 3.0);
-                    let lines_ui = crate::text::clipped(ui, rect.shrink(1.0));
+                    let view = Rect::from_min_max(
+                        pos2(rect.left() + CODE_PAD, pre_top - 2.0),
+                        pos2(rect.right() - CODE_PAD, rect.bottom() - 1.0),
+                    );
+                    let long = code.lines.width();
+                    let slide = id.with(("code-slide", code.index));
+                    let offset = side_scroll::offset(ui, view, long, slide);
+                    let lines_at = pos2(view.left() - offset, pre_top - 3.0);
+                    let lines_ui = crate::text::clipped(ui, view);
                     let lines =
                         code.lines
                             .select(&lines_ui, id.with(("code", code.index)), lines_at);
+                    if let Some(on) = code.wrap.filter(|_| interactive) {
+                        let wrap = Block::single(ui, texts::content_wrap(), style, c.muted);
+                        let size = egui::vec2(wrap.width() + 12.0, button.height());
+                        let left = button.left() - 2.0 - size.x;
+                        let at = Rect::from_min_size(pos2(left, button.top()), size);
+                        let response =
+                            ui.interact(at, id.with(("wrap", code.index)), Sense::click());
+                        response.widget_info(|| {
+                            let label = texts::content_wrap();
+                            egui::WidgetInfo::selected(egui::Role::Button, true, on, label)
+                        });
+                        let lit = response.hovered();
+                        if lit || on {
+                            let fill = if lit { c.hover } else { c.selected };
+                            let radius = corner(theme.radius.xs);
+                            ui.painter().rect_filled(at, radius, fill);
+                        }
+                        if lit {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                            crate::widgets::focus_ring_edge(
+                                ui.painter(),
+                                at,
+                                theme.radius.xs,
+                                &theme,
+                            );
+                        }
+                        let ink = if lit || on { c.text } else { c.muted };
+                        let place = at.min + egui::vec2(6.0, 2.0);
+                        wrap.paint_tinted(ui.painter(), place, Some(ink));
+                        if response.clicked() {
+                            set_wrapped(ui.ctx(), &code.text, !on);
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     let mut hovered = false;
                     if interactive {
                         let response =
@@ -1907,6 +1991,7 @@ impl Laid {
                     }
                     label_block.paint_tinted(ui.painter(), pos2(x, button.top() + 2.0), Some(fg));
                     code.lines.paint_selectable(&lines_ui, &lines, lines_at);
+                    side_scroll::edges(ui, view, long, offset, c.panel, slide);
                     crate::text::join(&mut text, lines);
                 }
                 PartKind::Spoiler(spoiler) => {
@@ -2317,6 +2402,45 @@ mod tests {
         press(&mut harness, at, false);
         harness.run_steps(2);
         assert_eq!(harness.state().asked, vec![line]);
+    }
+
+    /// Lines longer than the box scroll to the side, and "Umbrechen" breaks
+    /// them so that all of it is in sight; short code has no such button.
+    #[test]
+    fn long_code_scrolls_to_the_side_or_wraps() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let line = "wort ".repeat(60) + "ende";
+        let mut harness = harness(format!("```\n{line}\n```"));
+        harness.run();
+        let place = |h: &Harness<'static, State>| h.get_by_label(&line).rect();
+        let before = place(&harness);
+        assert!(before.width() > 600.0, "{before:?}");
+        harness.hover_at(before.left_center() + egui::vec2(100.0, 0.0));
+        harness.run();
+        harness.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(-4000.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        // The wheel eases out over some frames.
+        harness.run_steps(30);
+        // The last word stands at the box's right edge.
+        assert!((place(&harness).right() - (610.0 - CODE_PAD)).abs() < 1.0);
+
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        let wrapped = place(&harness);
+        assert!(wrapped.right() <= 610.0 && wrapped.left() >= 10.0);
+        assert!(wrapped.height() > 2.0 * before.height());
+        harness.get_by_label("Umbrechen").click();
+        harness.run();
+        assert_eq!(place(&harness).height(), before.height());
+
+        let mut harness = self::harness("```\nkurz\n```".into());
+        harness.run();
+        assert!(harness.query_by_label("Umbrechen").is_none());
     }
 
     /// GEL-334: code in a known language has several colours, in search hits
