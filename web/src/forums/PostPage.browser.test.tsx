@@ -1,8 +1,9 @@
 // A post of a forum (GEL-272): a chat under its title, on the real channel
 // page.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
+import { clearToasts, useToasts } from "../components/toasts.ts";
 import {
   accountDeleted,
   card,
@@ -282,6 +283,26 @@ describe("the menu", () => {
     await expect.element(item("Link kopieren")).toBeVisible();
     await expect.element(item("Als gelesen markieren")).toBeDisabled();
     expect(offered()).toEqual([]);
+  });
+
+  it("says so when the post could not be marked read", async () => {
+    world.rows = [followed(world.posts[0]!, 2)];
+    world.instead = ({ path }) =>
+      path === "/api/channels/frage/read"
+        ? { status: 500, body: { error: "internal" } }
+        : undefined;
+    // In the background: the post marks nothing read by itself.
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await world.open("frage");
+    await openMenu();
+    await item("Als gelesen markieren").click();
+    await expect
+      .poll(() => useToasts.getState().toasts.map(({ message }) => message))
+      .toEqual([
+        "Nicht als gelesen markiert. Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
+      ]);
+    clearToasts();
+    focus.mockRestore();
   });
 
   it("lets the author change title and tags", async () => {
