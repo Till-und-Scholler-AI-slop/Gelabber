@@ -9,6 +9,7 @@ import type { ReadState } from "../messages/readState.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { parseInvite, type ForeignInvite } from "../servers/inviteCode.ts";
 import { contentNotice } from "../servers/contentWarning.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { translate } from "../i18n/catalog.ts";
 import { friends as friendTexts } from "../i18n/catalogs/friends.ts";
@@ -183,7 +184,7 @@ export function switchEntries({
       const badge = badges.get(channel.id) ?? NO_BADGE;
       count += badge.count;
       dot ||= badge.dot;
-      if (channel.id.startsWith("tmp:")) continue;
+      if (isPendingId(channel.id)) continue;
       entries.push({
         id: `channel:${channel.id}`,
         kind: channel.kind,
