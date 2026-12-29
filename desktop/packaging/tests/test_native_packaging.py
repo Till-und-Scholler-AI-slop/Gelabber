@@ -115,6 +115,19 @@ class Installer(unittest.TestCase):
             with self.subTest(removed=removed):
                 self.assertIn(f'Delete "$INSTDIR\\{name}"', self.text)
 
+    def test_deleting_the_sign_in_deletes_its_credentials(self):
+        # GEL-816: the cookies are in the Credential Manager, not in the
+        # folders. That they go, and only they, is install-test.ps1's.
+        session = (DESKTOP / 'ui/src/platform/session.rs').read_text()
+        prefix = re.search(r'format!\("([^"{]+)\{origin\}"\)', session).group(1)
+        self.assertEqual(self.defined['CREDENTIALS'], prefix)
+        self.assertIn('CredEnumerateW(w "${CREDENTIALS}*"', self.text)
+        # Only behind the question, which a silent run answers with no.
+        before, asked = self.text.split('MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 '
+                                        '"$(deleteData)" /SD IDNO IDNO keep\n')
+        self.assertNotIn('Call un.DeleteCredentials', before)
+        self.assertIn('Call un.DeleteCredentials', asked.split('keep:')[0])
+
     def test_only_cmd_expands_environment_variables(self):
         # nsExec starts programs directly: a %VAR% reaches them as it is.
         for line in re.findall(r'^\s*nsExec::\w+ (.*)$', self.text, re.M):

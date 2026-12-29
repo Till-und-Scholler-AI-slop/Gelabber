@@ -54,6 +54,9 @@ RequestExecutionLevel user
 ; value, and Task Manager's switch for it.
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define STARTUPKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+; The sign-ins in the Credential Manager (ui/src/platform/session.rs): one
+; generic credential per server and waiting account, by this prefix.
+!define CREDENTIALS "Gelabber/"
 
 Name "${PRODUCTNAME}"
 OutFile "${OUTFILE}"
@@ -358,6 +361,37 @@ FunctionEnd
   Pop $0
 !macroend
 
+; Deletes the app's sign-ins of this account. CredEnumerateW takes a name
+; prefix with an asterisk and hands out an array of pointers to CREDENTIALW,
+; of which Flags, Type and TargetName are read; one CredFree frees it all.
+Function un.DeleteCredentials
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  System::Call 'advapi32::CredEnumerateW(w "${CREDENTIALS}*", i 0, *i 0 r0, *p 0 r1) i .r2'
+  ${If} $2 <> 0
+    StrCpy $2 $1
+    ${While} $0 > 0
+      System::Call '*$2(p .r3)'
+      System::Call '*$3(i, i .r4, p .r3)'
+      ; CRED_TYPE_GENERIC, the only type the app writes.
+      ${If} $4 = 1
+        System::Call 'advapi32::CredDeleteW(p r3, i 1, i 0)'
+      ${EndIf}
+      IntPtrOp $2 $2 + ${NSIS_PTR_SIZE}
+      IntOp $0 $0 - 1
+    ${EndWhile}
+    System::Call 'advapi32::CredFree(p r1)'
+  ${EndIf}
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Function un.onInit
   SetRegView 64
   StrCpy $PassiveMode 0
@@ -388,6 +422,7 @@ Section "Uninstall"
 
   ; Settings and sign-in stay unless the user asks, never in a silent run.
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" /SD IDNO IDNO keep
+  Call un.DeleteCredentials
   RMDir /r "$APPDATA\${BUNDLEID}"
   RMDir /r "$LOCALAPPDATA\${BUNDLEID}"
   DeleteRegKey HKCU "${MANUPRODUCTKEY}"
