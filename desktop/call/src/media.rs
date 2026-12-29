@@ -4285,6 +4285,16 @@ fn received_pan(k: Kind, owner: Uuid, inner: &Inner, settings: &CallSettings) ->
 }
 
 impl Received {
+    /// Applies a `consumerState`.
+    fn follow(&mut self, event: &Value) {
+        if event["op"] == "consumerState"
+            && let Some(paused) = event["paused"].as_bool()
+        {
+            self.paused = paused;
+            let _ = self.consumer.lock().set_paused(paused);
+        }
+    }
+
     fn place(&self, inner: &Inner, settings: &CallSettings) {
         if self.kind == "audio" {
             let pan = received_pan(self.k, self.owner, inner, settings);
@@ -5136,22 +5146,15 @@ impl Seat {
             });
             return;
         }
-        let paused = frame["paused"].as_bool();
         let mut consumers = self.consumers.lock();
         let Some(received) = consumers.get_mut(&id) else {
-            drop(consumers);
-            // An event for a consumer still being made: after it.
+            // For a consumer still being made: `consume` applies it, which
+            // takes the queue under the consumers' lock too.
             self.queued.lock().push(frame);
             return;
         };
-        if received.generation != generation {
-            return;
-        }
-        if op == "consumerState"
-            && let Some(paused) = paused
-        {
-            received.paused = paused;
-            let _ = received.consumer.lock().set_paused(paused);
+        if received.generation == generation {
+            received.follow(&frame);
         }
     }
 
@@ -5236,7 +5239,7 @@ impl Seat {
         if paused {
             let _ = consumer.set_paused(true);
         }
-        let received = Received {
+        let mut received = Received {
             consumer: Arc::new(Mutex::new(consumer)),
             owner,
             k,
@@ -5255,6 +5258,11 @@ impl Seat {
         }
         {
             let mut consumers = self.consumers.lock();
+            // What came while it was made, before anything newer reaches it
+            // in the map (GEL-822).
+            for event in self.take_queued(&id, &generation) {
+                received.follow(&event);
+            }
             received.place(&inner, &inner.settings());
             received.duck(&session.ducking.lock());
             consumers.insert(id.clone(), received);
@@ -5279,20 +5287,17 @@ impl Seat {
             {
                 self.consumer_failed(&id, &generation).await;
             }
-            return;
         }
-        // Events that came while it was made.
-        let later: Vec<Value> = {
-            let mut queued = self.queued.lock();
-            let (mine, rest): (Vec<Value>, Vec<Value>) = queued.drain(..).partition(|q| {
-                q["consumerId"] == id.as_str() && q["generation"] == generation.as_str()
-            });
-            *queued = rest;
-            mine
-        };
-        for event in later {
-            self.clone().handle_event(event);
-        }
+    }
+
+    /// The queued events of one consumer, oldest first.
+    fn take_queued(&self, id: &str, generation: &str) -> Vec<Value> {
+        let mut queued = self.queued.lock();
+        let (mine, rest) = queued
+            .drain(..)
+            .partition(|q| q["consumerId"] == id && q["generation"] == generation);
+        *queued = rest;
+        mine
     }
 
     /// Whether this client still wants `owner`'s `k`: a Live and its sound
