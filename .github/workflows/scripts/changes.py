@@ -95,9 +95,10 @@ NOT_BUILT = (re.compile(r'backend/[^/]+/tests/.+'), WEB_UNIT_TESTS,
              re.compile(r'web/scripts/(?!public-pages/).+'))
 # Sources of the api and web images: a pull request that changes nothing else
 # of an image does not build it, because the Rust test build and
-# web-lint-build compile the same files. The push after the merge does
-# (image-cache in ci.yml), so a file that the Dockerfile fails to copy shows
-# there (GEL-773). The media image always builds: ci.yml also starts it.
+# web-lint-build compile the same files. Only the image build of the push
+# after the merge (image-cache in ci.yml) finds a file the Dockerfile fails to
+# copy, or a dependency feature that only another crate or the tests turn on
+# (GEL-773). The media image always builds: ci.yml also starts it.
 SOURCES = {'api': re.compile(r'backend/(?:api|shared)/src/.+|backend/api/migrations/.+'),
            'web': re.compile(r'web/src/.+')}
 # The app images a pull request builds (without pushing). Each builds when
