@@ -3,7 +3,15 @@ import {
   QueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { takeStamp } from "../auth/scope.ts";
@@ -126,6 +134,32 @@ describe("bounded live message retention", () => {
       deleted!.id,
     );
     expect(flattenPages(pages("idle"))[0]?.id).toBe(kept!.id);
+  });
+
+  it("keeps the object of every message a new one shifts in the open channel", async () => {
+    history.set(
+      "open",
+      Array.from({ length: PAGE_SIZE }, (_, n) => row("open", n)),
+    );
+    const observer = new InfiniteQueryObserver(client, options("open"));
+    onTestFinished(observer.subscribe(() => {}));
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().data).toBeTruthy(),
+    );
+    const before = flattenPages(pages("open"));
+    expect(before).toHaveLength(PAGE_SIZE);
+
+    create("open", PAGE_SIZE);
+    const after = flattenPages(pages("open"));
+    expect(after).toHaveLength(PAGE_SIZE + 1);
+    // An unchanged object is what keeps its row from rendering again.
+    expect(before.filter((message, i) => message !== after[i])).toEqual([]);
+
+    // A reconnect reads both pages again.
+    await observer.refetch();
+    const again = flattenPages(pages("open"));
+    expect(again).toHaveLength(PAGE_SIZE + 1);
+    expect(after.filter((message, i) => message !== again[i])).toEqual([]);
   });
 
   it("bounds tombstones and the floors of open channels", async () => {
