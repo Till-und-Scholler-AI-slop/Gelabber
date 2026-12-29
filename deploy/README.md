@@ -906,6 +906,21 @@ Check free disk first when a backup fails: `backup.sh` writes the dump and the M
 
 An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
 
+## Container logs
+
+Compose limits the log of every container: 10 files of 20 MB, 200 MB in all, and the full files are compressed. After that Docker deletes the oldest file, so an old error reference may no longer be found. `docker compose logs` reads the compressed files too. Recreating a container, as an update does, also deletes its log.
+
+The setting overrides the log driver and limits in the host's `daemon.json`. To keep your own, set them in an override file and add it to your `-f` files or `COMPOSE_FILE`, for each service:
+
+```yaml
+services:
+  api:
+    logging:
+      driver: journald
+```
+
+A running container gets the limit only when it is recreated. The first `docker compose up -d` with this setting recreates every container once, PostgreSQL, Redis, MinIO and coturn included, so plan a short interruption; the volumes stay. The commands in "Rollout and rollback with exact digests" recreate only the services they name: PostgreSQL and Redis keep an unlimited log until a plain `docker compose up -d`.
+
 ## Images and release gate
 
 The API and media Docker builds keep compiled external Rust dependencies in a layer cache stage of their own. The recipe takes the manifests, the lockfile and the toolchain, but contains only placeholder sources. Only the versions of the three local workspace packages are set to `0.0.0` in this temporary recipe; external versions, checksums and features stay as they are. The member manifests lose what a release build never reads: dev-dependencies, test, bench and example targets, the switches that find them, and comments. Cargo then drops the dev-dependencies from the recipe's copy of the lockfile, so this one stage builds without `--locked`. Source changes, pure app version bumps and test-only changes therefore do not invalidate the dependency layer, and the root `.dockerignore` keeps the crates' `tests/` folders out of the image builds. Before the actual build, the placeholder artifacts are removed with a per-package `cargo clean`, and all original manifests, the original lockfile and the real sources are taken over. The finished build still uses `--locked` and the actual release version. API source changes do not invalidate the media build and vice versa; changes to `shared` affect both.
