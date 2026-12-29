@@ -19,7 +19,6 @@ vi.mock("../api/client.ts", async (original) => ({
   api: server.api,
 }));
 
-import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import {
   resetDisplaySettingsForTests,
@@ -30,6 +29,7 @@ import { AttachmentList } from "./Attachments.tsx";
 import GifPicker from "./GifPicker.tsx";
 import { OpenViewer } from "./openViewer.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const upload: Attachment = {
   id: "katze",
@@ -152,19 +152,7 @@ it("shows stills in the GIF picker and plays the one pointed at", async () => {
       ? { gifs: [], max: 100 }
       : { gifs: [gif("Hund"), gif("Katze")], next_page: null },
   );
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   await render(
     <QueryClientProvider client={new QueryClient()}>
       <GifPicker onSelect={() => {}} />

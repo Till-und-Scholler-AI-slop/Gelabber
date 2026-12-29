@@ -15,12 +15,12 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   useBlockedIds: () => new Set<string>(),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import type { Message } from "../messages/types.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 // Tailwind does not run in these tests: what makes the panes scroll and the
 // list hide under an open context.
@@ -141,30 +141,14 @@ beforeEach(() => {
   all = full;
   reads = [];
   unread = [];
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input), location.href);
       if (url.pathname.startsWith("/api/channels/c1/messages"))
         reads.push(`${url.pathname}${url.search}`);
-      return Promise.resolve(
-        new Response(JSON.stringify(answer(url)), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(answer(url)));
     }),
   );
 });
@@ -178,24 +162,10 @@ afterEach(() => {
 });
 
 async function renderPane(shown = "Nachricht 199") {
-  const screen = await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>allgemein</h1>}
-          channelId="c1"
-          channelName="allgemein"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  const screen = await renderMessagePane({
+    channelName: "allgemein",
+    path: "/servers/s1/c1",
+  });
   await expect.element(screen.getByText(shown)).toBeVisible();
   return screen;
 }

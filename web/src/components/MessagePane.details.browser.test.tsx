@@ -1,6 +1,5 @@
 // What a conversation shared (GEL-148), in the real message pane against a
 // server that answers its lists page by page.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   afterEach,
   beforeEach,
@@ -11,7 +10,6 @@ import {
   vi,
 } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -20,12 +18,13 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
-import type { ReadState } from "../messages/readState.ts";
 import type { SharedAttachment, SharedLink } from "../messages/sharedLists.ts";
 import type { Message } from "../messages/types.ts";
 import { DetailsTitle } from "./DetailsTitle.tsx";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 // Tailwind does not run in these tests: the utilities that make a list
 // scroll inside the pane. One as tall as its rows has its end in view and
@@ -77,20 +76,7 @@ const message: Message = {
   created_order: 1,
 };
 
-/** Read to its end: no notice moves what a test clicks. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2026-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead();
 
 type Page = { rows: unknown[]; before?: string };
 /** The pages of each list; `before` is the index of the next one. */
@@ -98,11 +84,7 @@ let lists: Record<"media" | "files" | "links" | "pins", Page[]>;
 let failing = false;
 
 function answer(url: URL): Response {
-  const json = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
   const list = url.pathname.replace("/api/channels/c1/", "");
   if (list === "messages")
     return json({ messages: [message], has_more: false });
@@ -127,19 +109,7 @@ beforeEach(() => {
   failing = false;
   const none = [{ rows: [] }];
   lists = { media: none, files: none, links: none, pins: none };
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) =>
@@ -154,31 +124,16 @@ afterEach(() => {
 });
 
 function show({ dm = false } = {}) {
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={
-            <h1>
-              <DetailsTitle name="eins" />
-            </h1>
-          }
-          channelId="c1"
-          channelName="eins"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-          peer={
-            dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined
-          }
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  return renderMessagePane({
+    title: (
+      <h1>
+        <DetailsTitle name="eins" />
+      </h1>
+    ),
+    channelName: "eins",
+    path: "/servers/s1/c1",
+    peer: dm ? { id: "u2", name: "blocked", avatar_url: null } : undefined,
+  });
 }
 
 const toggle = () => page.getByRole("button", { name: "Details", exact: true });

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import type { ReactNode } from "react";
 
 import {
   askedKey,
@@ -16,24 +15,7 @@ import { useVoice } from "../voice/voiceStore.ts";
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
 
-// Outside a router: a link is its address (GEL-247).
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    params,
-    className,
-    children,
-  }: {
-    to: string;
-    params?: { area?: string };
-    className?: string;
-    children: ReactNode;
-  }) => (
-    <a href={to.replace("$area", params?.area ?? "")} className={className}>
-      {children}
-    </a>
-  ),
-}));
+vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 // No push service in a test browser.
 vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
 vi.mock("../auth/scope.ts", async (original) => ({

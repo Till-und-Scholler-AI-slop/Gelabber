@@ -9,24 +9,13 @@ import { render } from "vitest-browser-react";
 import "../index.css";
 import type { Badge } from "../messages/notifyLevel.ts";
 import { sidebarRows } from "../servers/rows.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Channel } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({ badges: {} as Record<string, Badge> }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
@@ -35,68 +24,25 @@ vi.mock("../messages/useBadge.ts", () => ({
 }));
 
 import { ChannelList } from "./ChannelSidebar.tsx";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
 
 beforeEach(() => {
   fixture.badges = {};
 });
 
 const created_at = "2026-09-13T00:00:00Z";
-const channel = (id: string): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
+const channel = (id: string): Channel => fakeChannel(id, { created_at });
 // 30 text channels, far more than the 300 px column holds.
-const long: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const long = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
   channels: Array.from({ length: 30 }, (_, index) => channel(`kanal-${index}`)),
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const TAILWIND = `
   .relative { position: relative; }
@@ -117,7 +63,6 @@ const inView = (name: string) => {
 };
 
 async function renderLong() {
-  const noop = () => {};
   await render(
     <QueryClientProvider client={new QueryClient()}>
       {/* The tests run without Tailwind: the two utilities the list uses. */}
@@ -128,16 +73,7 @@ async function renderLong() {
           rows={sidebarRows(long)}
           activeChannelId="kanal-0"
           voiceChannelId={null}
-          liveChannels={{}}
-          manageChannels={false}
-          onEditChannel={noop}
-          onDuplicateChannel={() => {}}
-          onCreateChannel={noop}
-          onEditCategory={noop}
-          onOpenProfile={noop}
-          onSetStatus={noop}
-          onChannelNotifications={noop}
-          onCategoryNotifications={noop}
+          {...quietList}
         />
       </aside>
     </QueryClientProvider>,

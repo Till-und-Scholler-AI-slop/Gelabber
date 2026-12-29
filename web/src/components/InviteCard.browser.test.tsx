@@ -22,9 +22,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => remote.navigate,
 }));
 
-import { useSession } from "../auth/store.ts";
 import type { Message } from "../messages/types.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const CODE = "k7xm2pqrstuv";
 const server = { id: "s1", name: "Spieleabend", member_count: 3 };
@@ -63,19 +63,7 @@ beforeEach(() => {
   remote.previewInvite.mockReset();
   remote.joinInvite.mockReset();
   remote.navigate.mockReset();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 describe("an invite in a message", () => {

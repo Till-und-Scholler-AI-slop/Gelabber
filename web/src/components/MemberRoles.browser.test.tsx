@@ -6,36 +6,19 @@ import { render } from "vitest-browser-react";
 import { useSession } from "../auth/session.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { MemberRolePicker } from "./MemberRoles.tsx";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, role_ids: string[]): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
+const member = (user_id: string, role_ids: string[]): Member =>
+  fakeMember(user_id, user_id, {
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
 const NAMES = [
   "Admins",
   "Moderation",
@@ -48,47 +31,15 @@ const NAMES = [
 ];
 
 function server(count: number): ServerDetail {
-  return {
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
+  return fakeServerDetail({
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
-    created_at,
     role: "owner",
     permissions: ["manage_server"],
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    categories: [],
-    channels: [],
     members: [member("lena", []), member("mira", [])],
     roles: NAMES.slice(0, count).map((name, at) => role(`r-${at}`, name, at)),
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-  };
+  });
 }
 
 beforeEach(() => {
@@ -98,13 +49,7 @@ beforeEach(() => {
   });
   vi.stubGlobal(
     "fetch",
-    vi.fn(() =>
-      Promise.resolve(
-        new Response(JSON.stringify({ csrf_token: "csrf" }), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
-    ),
+    vi.fn(() => Promise.resolve(Response.json({ csrf_token: "csrf" }))),
   );
 });
 

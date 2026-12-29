@@ -15,17 +15,12 @@ import { useSession } from "../auth/store.ts";
 import type { User } from "../auth/types.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { UsernamePrompt } from "./UsernamePrompt.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const LENA: User = {
-  id: "lena",
-  email: "lena@example.com",
-  name: "Lena",
+const LENA = fakeUser("lena", "Lena", {
   username: "lena4821",
   username_chosen: false,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00.000Z",
-  locale: "de",
-};
+});
 
 const dialog = () =>
   page.getByRole("dialog", { name: "Wähle deinen Benutzernamen" });

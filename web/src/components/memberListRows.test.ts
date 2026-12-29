@@ -12,6 +12,7 @@ import {
   membersByName,
   type MemberGroup,
 } from "./memberListRows.ts";
+import { fakeRole } from "../servers/fixtures.testing.ts";
 
 const member = (user_id: string, name = user_id, role_ids: string[] = []) => ({
   user_id,
@@ -19,21 +20,13 @@ const member = (user_id: string, name = user_id, role_ids: string[] = []) => ({
   role_ids,
   bot: false,
 });
-const role = (id: string, position: number, hoist: boolean): ServerRole => ({
-  id,
-  server_id: "s",
-  name: id,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: "2026-01-01T00:00:00Z",
-});
+const role = (id: string, position: number, hoist: boolean): ServerRole =>
+  fakeRole(id, id, {
+    server_id: "s",
+    position,
+    hoist,
+    created_at: "2026-01-01T00:00:00Z",
+  });
 const group = (
   key: string,
   ...ids: string[]

@@ -11,45 +11,32 @@ import type {
 import { InServer } from "../people/InServer.tsx";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
+import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
 
 const SERVER = "server-1";
 const at = "2026-11-17T00:00:00Z";
 
 function member(n: number): Member {
-  return {
-    user_id: `user-${String(n).padStart(5, "0")}`,
-    name: `Member ${String(n).padStart(5, "0")}`,
-    username: `member.${n}`,
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: at,
-    deactivated: false,
-    bot: false,
-    role: "member",
-    role_ids: [],
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-  } as Member;
+  return fakeMember(
+    `user-${String(n).padStart(5, "0")}`,
+    `Member ${String(n).padStart(5, "0")}`,
+    {
+      username: `member.${n}`,
+      joined_at: at,
+      status_text: null,
+      accent_color: null,
+      avatar_decoration: null,
+    },
+  ) as Member;
 }
 
 function role(id: string, position: number, hoist: boolean): ServerRole {
-  return {
-    id,
+  return fakeRole(id, id, {
     server_id: SERVER,
-    name: id,
-    color: "blue",
-    color2: null,
-    icon: null,
-    permissions: [],
     position,
     hoist,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
     created_at: at,
-  };
+  });
 }
 
 function server(members: Member[], roles: ServerRole[] = []): ServerDetail {

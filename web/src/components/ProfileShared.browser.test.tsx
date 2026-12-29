@@ -26,6 +26,7 @@ import type { PublicProfile } from "../auth/types.ts";
 import { closeProfile } from "../people/requests.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { ProfileHost, UserProfileDialog } from "./UserProfileDialog.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const card = (
   id: string,
@@ -69,19 +70,7 @@ const CARDS: Record<string, PublicProfile> = {
 };
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u-ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u-ada", "Ada");
   useLastChannel.setState({ byUser: { "u-ada": { "s-wohn": "c-sofa" } } });
   server.api.mockImplementation(async (path) => {
     if (path === "/friends")

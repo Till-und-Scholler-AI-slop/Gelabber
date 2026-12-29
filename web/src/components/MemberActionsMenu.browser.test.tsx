@@ -21,35 +21,17 @@ import type {
   ServerDetail,
 } from "../servers/types.ts";
 import { MemberActionsMenu } from "./MemberActions.tsx";
+import { fakeChannel, fakeMember } from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-01-01T00:00:00Z";
-const member = (user_id: string, name: string): Member => ({
-  user_id,
-  name,
-  username: user_id,
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids: [],
-});
-const channel = (id: string, kind: Channel["kind"]): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
+const member = (user_id: string, name: string): Member =>
+  fakeMember(user_id, name, {
+    username: user_id,
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+  });
+const channel = (id: string, kind: Channel["kind"]): Channel =>
+  fakeChannel(id, { kind, created_at });
 const jonas = member("jonas", "Jonas");
 
 const menu = (permissions: Permission[], channels: Channel[]) => {

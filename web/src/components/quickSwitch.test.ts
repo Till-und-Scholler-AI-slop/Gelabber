@@ -16,63 +16,20 @@ import {
   switcherResults,
   type SwitchEntry,
 } from "./quickSwitch.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
-const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const channel = (id: string, kind: Channel["kind"] = "text"): Channel =>
+  fakeChannel(id, { kind, created_at });
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
   channels: [channel("allgemein"), channel("wohnzimmer", "voice")],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 const dm: DirectMessage = {
   id: "d1",
   kind: "dm",

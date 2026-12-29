@@ -1,22 +1,18 @@
 // GEL-339 in the real message pane: what this device kept shows before the
 // server answers and while it cannot, to read only, and the server's answer
 // takes its place without moving what the reader looks at.
-import {
-  onlineManager,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { applyMessageCreated, showSavedCopy } from "../messages/queries.ts";
 import type { Message } from "../messages/types.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 // The utility classes the layout uses: tests run without Tailwind.
 const layout = `
@@ -58,19 +54,7 @@ beforeEach(() => {
   history = Promise.withResolvers();
   marked.length = 0;
   lastRead = newest = 60;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal(
     "fetch",
@@ -96,9 +80,7 @@ beforeEach(() => {
             mention_count: 0,
           },
         ];
-      return new Response(JSON.stringify(body), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json(body);
     }),
   );
 });
@@ -118,22 +100,9 @@ async function renderPane() {
     messages: rows(11, 60),
     has_more: true,
   });
-  await render(
-    <QueryClientProvider client={client}>
-      <style>{layout}</style>
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canReact
-          canPin
-          canModerate
-        />
-      </div>
-    </QueryClientProvider>,
+  await renderMessagePane(
+    { canPin: true, canModerate: true },
+    { client, beside: <style>{layout}</style> },
   );
   await expect.element(page.getByText("Nachricht 60.")).toBeVisible();
   return client;
