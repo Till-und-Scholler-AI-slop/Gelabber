@@ -17,7 +17,8 @@ import {
   useUserId,
   type ScopeStamp,
 } from "../auth/scope.ts";
-import { getGateway, type Gateway } from "../ws/client.ts";
+import { getGateway } from "../ws/client.ts";
+import { refreshOnFrame, type RefreshGateway } from "../ws/refreshOnFrame.ts";
 import {
   listBookmarks,
   listMarks,
@@ -114,20 +115,9 @@ export async function changeBookmark(
 export function attachBookmarksRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: RefreshGateway,
 ): () => void {
-  const refresh = () =>
-    void client.invalidateQueries({ queryKey: bookmarksKey(stamp) });
-  const off = [
-    gateway.onAccount((frame) => {
-      if (frame.op === "bm") refresh();
-    }),
-    gateway.onReady(refresh),
-    gateway.onResync(refresh),
-  ];
-  return () => {
-    for (const stop of off) stop();
-  };
+  return refreshOnFrame(client, bookmarksKey(stamp), "bm", gateway);
 }
 
 /** Mounted once in the app shell. */
