@@ -859,10 +859,21 @@ jobs:
           key: ${{ steps.core-key.outputs.key }}
 
       # The app (desktop/gelabber); its build script puts gelabber_media.dll
-      # next to the binary.
+      # next to the binary. Without packages nothing ships, and only the smoke
+      # test and the binary checks read it: then the app's own crates stay
+      # unoptimised, as in app-tests-windows. The dependencies keep the release
+      # profile of this job's cache (GEL-774).
       - name: Native app (gelabber.exe)
         id: native
-        run: cargo build --release --locked --manifest-path desktop/Cargo.toml -p gelabber
+        env:
+          PACKAGED: ${{ inputs.package }}
+        run: |
+          $unoptimised = @()
+          if ($env:PACKAGED -ne 'true') {
+            $unoptimised = 'gelabber', 'gelabber-ui', 'gelabber-call', 'gelabber-client', 'gelabber-i18n' |
+              ForEach-Object { '--config', "profile.release.package.$_.opt-level=0" }
+          }
+          cargo build --release @unoptimised --locked --manifest-path desktop/Cargo.toml -p gelabber
 
       # What the installer holds, in a folder of its own.
       - name: Stage the native installer
