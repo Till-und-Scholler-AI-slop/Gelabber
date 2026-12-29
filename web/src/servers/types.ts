@@ -113,10 +113,10 @@ export type Server = {
   /** The accent colour the server suggests (GEL-232), `#rrggbb`, `null` for
    * none. */
   accent: string | null;
-  /** The server has a whiteboard (GEL-284): every one does. */
-  whiteboard: boolean;
-  /** The server has webhooks (GEL-337): every one does. */
-  webhooks: boolean;
+  /** Always true and read by nobody, like `webhooks`; the server sends them
+   * for v0.33 web clients (remove in v0.35). */
+  whiteboard?: boolean;
+  webhooks?: boolean;
 };
 
 /** A folder of servers on the account's rail. */
@@ -356,8 +356,9 @@ export type ServerDetail = Server & {
   /** The channels whose content warning the caller has not confirmed yet
    * (GEL-264). */
   channel_notices: string[];
-  /** The server has forum channels (GEL-272): every one does. */
-  forums: boolean;
+  /** Always true and read by nobody; the server sends it for v0.33 web
+   * clients (remove in v0.35). */
+  forums?: boolean;
 };
 
 export type Rules = {

@@ -147,6 +147,10 @@ describe("what the server hands over", () => {
       [{ text: "Seid nett", required: true }, false],
     ] as const)
       expect(isServerDetail({ ...detail, rules })).toBe(ok);
+    // A v0.35 server sends none of these.
+    const { whiteboard, webhooks, forums, ...later } = detail;
+    expect([whiteboard, webhooks, forums]).toEqual([true, true, true]);
+    expect(isServerDetail(later)).toBe(true);
     expect(() =>
       whole(without(detail, "roles"), isServerDetail, "server detail"),
     ).toThrow(ApiError);
