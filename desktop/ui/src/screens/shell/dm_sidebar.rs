@@ -297,7 +297,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 .collect();
             let preferred = dms.iter().position(|dm| active == Some(dm.id()));
             let roved = common::rove(ui, Id::unique("dm-list"), &nav, preferred);
-            common::list_hint(ui, area, Id::unique("dm-list"), common::list_hint_text());
+            common::list_hint(ui, area, Id::unique("dm-list"), shell::channels_key_hint());
             let drafts = crate::screens::chat::with_drafts(ui.ctx());
             for (i, conversation) in dms.iter().enumerate() {
                 let id = conversation.id();

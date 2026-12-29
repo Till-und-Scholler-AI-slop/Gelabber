@@ -471,7 +471,6 @@ pub struct Room {
     /// At its user limit for this account (GEL-158): not `allowed`, and the
     /// page says so.
     pub full: bool,
-    pub can_live: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -479,7 +478,6 @@ pub struct Room {
     /// Names of the others (`Jemand` without a member), for the summary.
     pub others: Vec<String>,
     pub others_live: Vec<String>,
-    pub own_live: bool,
     /// The own camera sends and the stage leaves its picture out (GEL-180).
     pub own_picture_hidden: bool,
     /// A watched Live of someone else plays (the stream sound control).
@@ -570,10 +568,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let here = current == Some((server, channel));
     let elsewhere = current.is_some() && !here;
     let elsewhere_name = current.and_then(|(server, channel)| s.call_name(server, channel));
-    let view = s.server(server);
     let may_join = may_join(s, server);
     let full = may_join && !here && s.kept_out(server, channel);
-    let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
     let live_order: Vec<Uuid> = s
         .live
         .get(&server)
@@ -603,9 +599,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         allowed: may_join && !full,
         full,
         preview: s.previewing(server),
-        can_live,
         me,
-        own_live: here && call.live,
         ..Room::default()
     };
     for (id, flags) in seats {

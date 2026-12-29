@@ -1202,9 +1202,9 @@ impl Notifier {
         if event.t == EventKind::E && !mentioned {
             return None;
         }
-        let addressed = mentioned
-            || (!own && (event.personal != Personal::No || rules::followed_post(state, channel)));
-        if !rules::wants_notification(Some(setting), dm, addressed, cx.server_now) {
+        let addressed =
+            mentioned || (!own && (event.personal != Personal::No || state.follows(channel)));
+        if !rules::wants_notification(setting, dm, addressed, cx.server_now) {
             return None;
         }
         let live = (cx.server_now - at).num_milliseconds() < rules::LIVE_WINDOW_MS;

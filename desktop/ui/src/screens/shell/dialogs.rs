@@ -1054,7 +1054,7 @@ fn shown_terms(s: &InviteState) -> &Terms {
 
 /// Draws the invite dialog; `false` once it closes (then
 /// [`close_invite`]). As it opens it asks once for the caller's own links;
-/// the chips' terms show one of them, else a new link (decisions 4 to 6).
+/// the chips' terms show one of them, else a new link.
 pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -3052,7 +3052,7 @@ mod tests {
         assert!(!api.saw("DELETE /invites/vonvorher222"));
     }
 
-    /// Decision 5: whatever the lookup answers, the dialog ends with a link.
+    /// Whatever the lookup answers, the dialog ends with a link.
     #[test]
     fn a_failed_lookup_still_makes_a_link() {
         use crate::app::testkit::{HOME, wait_for};

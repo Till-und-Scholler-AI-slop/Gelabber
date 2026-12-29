@@ -132,7 +132,7 @@ pub fn avatar(
 /// between: the closed microphone, else the `speaker` colour's speaker
 /// where one is shown, then the closed headset. A moderator's mute or
 /// deafen (GEL-145) is marked in the danger colour, the person's own in
-/// `mark`. Returns the right edge of the last mark (`min.x` without any).
+/// `mark`.
 pub fn state_icons(
     painter: &Painter,
     theme: &Theme,
@@ -141,7 +141,7 @@ pub fn state_icons(
     p: &Person,
     speaker: Option<Color32>,
     mark: Color32,
-) -> f32 {
+) {
     let held = |by_moderator: bool| if by_moderator { theme.c.danger } else { mark };
     let mut shown: Vec<(Icon, Color32)> = Vec::new();
     if p.mic_off() {
@@ -160,7 +160,6 @@ pub fn state_icons(
         icons::paint(painter, icon, pos2(x, min.y), size, color);
         x += size;
     }
-    x
 }
 
 /// A dashed circle (`border: 1.5px dashed`), as Chromium dashes a round

@@ -631,7 +631,6 @@ fn join_request_toast(
     server: Uuid,
     new: &gelabber_client::JoinRequestNotice,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let at = app.client.http().server_now();
     app.client.with_state(|s| {
         let name = s.server(server)?.name.clone();
@@ -654,7 +653,6 @@ fn join_request_toast(
 /// The decline of the account's own request to join (GEL-150) as a popup
 /// under the server's name, with when it may ask again.
 fn decline_toast(decline: gelabber_client::JoinDecline) -> Incoming {
-    use crate::platform::notify::rules;
     let retry = rules::decline_retry(&decline);
     Incoming {
         channel: decline.server,
@@ -684,7 +682,6 @@ fn reaction_toast(
     device: crate::platform::notify::rules::LiveDevice,
     quiet: bool,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let (toast, _) = rules::reaction_decision(notice.channel, device, quiet, false);
     if !toast {
         return None;
@@ -719,7 +716,6 @@ fn reminder_toast(
     device: crate::platform::notify::rules::LiveDevice,
     quiet: bool,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let (toast, _) = rules::reminder_decision(device, quiet);
     if !toast {
         return None;
@@ -753,7 +749,6 @@ fn event_toast(
 ) -> Incoming {
     use gelabber_client::EventNews;
 
-    use crate::platform::notify::rules;
     let (title, body) = rules::event_text(false, notice, now);
     Incoming {
         channel: notice.channel,
@@ -815,7 +810,6 @@ fn server_place(s: &State, server: Uuid, channel: Uuid) -> (String, bool) {
 /// dir eine Freundschaftsanfrage geschickt" under "Freundschaftsanfrage".
 /// A request stacks on its DM, a friend request on the person.
 fn request_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
-    use crate::platform::notify::rules;
     app.client.with_state(|s| {
         // A new account counts anew.
         if s.request_arrived.last().is_none_or(|a| a.seq < *seen) {
@@ -1032,7 +1026,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: Personal) -
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
         let mentioned = personal == Personal::Named
             || rules::mentions_me(message, me, suppress_everyone, roles);
-        let addressed = mentioned || personal != Personal::No || rules::followed_post(s, channel);
+        let addressed = mentioned || personal != Personal::No || s.follows(channel);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,

@@ -15,7 +15,7 @@ use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Avatar, AvatarSize, Button, IconButton, Modal, ModalWidth, mention_badge};
 
@@ -452,7 +452,6 @@ fn mentions_tab(ui: &mut Ui, app: &mut AppCtx, now: Timestamp, act: &mut Option<
     }
 }
 
-const META_STYLE: TextStyle = text::META;
 /// Message lines shown at most.
 const TEXT_ROWS: usize = 3;
 
@@ -469,8 +468,8 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     let author = common::line(ui, head, text::UI.weight(700.0), c.text, inner * 0.6);
     let bot = writer.and_then(|writer| BotLabel::of(ui, writer.kind));
     let author_w = author.width() + bot_label::width(bot.as_ref());
-    let when = common::line(ui, &row.when, META_STYLE, c.muted, inner - author_w - 8.0);
-    let place = writer.map(|_| common::line(ui, &row.place, META_STYLE, c.muted, inner));
+    let when = common::line(ui, &row.when, text::META, c.muted, inner - author_w - 8.0);
+    let place = writer.map(|_| common::line(ui, &row.place, text::META, c.muted, inner));
     let place_h = place.as_ref().map_or(0.0, |place| 2.0 + place.height());
     let mut job = text::job(&row.text, text::BODY, c.text, Some(inner));
     job.wrap.max_rows = TEXT_ROWS;
@@ -683,7 +682,7 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
     }
     let x = sign.right() + 12.0;
     let title = common::line(ui, &name, text::UI.weight(600.0), c.text, right - x);
-    let detail = common::line(ui, &count, META_STYLE, c.muted, right - x);
+    let detail = common::line(ui, &count, text::META, c.muted, right - x);
     common::paint_mid(&painter, &title, x, rect.center().y - 9.0);
     common::paint_mid(&painter, &detail, x, rect.center().y + 10.0);
     if ui.put(mark_rect, mark).clicked() {

@@ -713,7 +713,7 @@ fn a_video_opens_in_a_window_of_its_own() {
     h.get_by_label("Eigenes Fenster").click();
     h.run_steps(6);
     assert!(!window::is_open(&h.ctx, key));
-    h.get_by_label(window::failed_text());
+    h.get_by_label(gelabber_i18n::voice::window_failed());
 }
 
 #[test]
@@ -1089,7 +1089,6 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
 
 /// The label of the node with the focus.
 pub(super) fn focused(h: &H) -> Option<String> {
-    use egui_kittest::kittest::NodeT;
     h.query_all(egui_kittest::kittest::By::new().predicate(|n| n.is_focused()))
         .next()
         .map(|n| n.accesskit_node().label().unwrap_or_default())
@@ -2479,7 +2478,6 @@ fn a_narrow_stage_header_has_one_view_menu() {
     use crate::screens::voice::session::Room;
     use crate::screens::voice::{page, stage};
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
 
     let draw = |width: f32| {
         let (jonas, camera) = jonas_camera();

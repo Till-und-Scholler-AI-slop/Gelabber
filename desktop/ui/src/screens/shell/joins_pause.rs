@@ -62,7 +62,7 @@ pub fn banner(ctx: &Context, app: &mut AppCtx, route: &Route) {
         primary: true,
         external: false,
     }];
-    if update::paint_notice(ctx, KEY, top, &text, None, &resume, !busy).is_some() && !busy {
+    if update::paint_notice(ctx, KEY, top, &text, None, &resume, !busy).is_some() {
         app.client.resume_joins(server);
     }
 }

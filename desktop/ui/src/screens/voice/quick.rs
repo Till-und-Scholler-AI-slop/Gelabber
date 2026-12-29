@@ -347,8 +347,6 @@ fn caption(ui: &mut Ui, s: &str, width: f32) {
     ui.add_space(6.0);
 }
 
-/// A warning under a field (`.voice-quick-warning`): the icon, 6px, then
-/// the words in the text colour.
 /// A warning under a field (`.voice-quick-warning`): the mark, then the
 /// words; `role` a label, or a status where it comes while one looks.
 pub(super) fn warning(ui: &mut Ui, words: &str, width: f32, role: egui::Role) {

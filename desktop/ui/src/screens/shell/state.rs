@@ -293,7 +293,7 @@ pub enum Dialog {
     },
     /// The status of a voice channel's call (GEL-162).
     CallStatus(super::call_status::Edit),
-    /// The account's nickname in one server (GEL-91).
+    /// What the account shows in one server (GEL-91, GEL-94).
     ServerProfile(Box<super::server_profile::Edit>),
     /// "Rollen wählen" (GEL-163).
     RoleChoice(super::role_choice::Edit),
