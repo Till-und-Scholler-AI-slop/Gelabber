@@ -2761,7 +2761,7 @@ INSERT INTO channel_members (channel_id, user_id)
 /// The gateway's check reads a user's access to many channels and servers at
 /// once. On random servers it answers for everyone, members or not, what the
 /// SQL functions say channel by channel and server by server.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
     use gelabber_api::servers::membership::{ChannelAccess, channel_access, revisions};
     type Revision = (Uuid, chrono::DateTime<chrono::Utc>, i32);
@@ -2845,7 +2845,7 @@ async fn access_read_at_once_is_what_the_functions_say(pool: PgPool) {
 /// Every subscribe checks all the socket's topics again. That reads the
 /// user's roles once: the number of rule checks grows with the subscribes,
 /// not with subscribes times channels, seats in the server or not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn subscribes_do_not_check_each_channel_on_its_own(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
