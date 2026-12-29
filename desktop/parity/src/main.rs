@@ -13,10 +13,10 @@
 //!
 //! Reads web/scripts/parity/{scenes,fixture}.json from the repository.
 //! A scene's actions (click, link, menuitem, rightclick, clicktext, hover,
-//! focus, key, type, say, wait, back, placeholder, call) mean the same in
-//! shots.mjs; a name written `/…/` is a regular expression. `before` runs
-//! say.mjs words ahead of the page, posts and `after` are undone with say.mjs
-//! once the screenshot is taken. A scene with `page` shows the Tauri app's
+//! focus, key, type, say, wait, back, placeholder, select, call) mean the
+//! same in shots.mjs; a name written `/…/` is a regular expression.
+//! `before` runs say.mjs words ahead of the page, posts and `after` are
+//! undone with say.mjs once the screenshot is taken. A scene with `page` shows the Tauri app's
 //! setup page (kept in desktop/parity/reference/setup) instead of a route:
 //! the Launcher here. A scene with `update` shows the update notice over the
 //! page: the Tauri app's BANNER (reference/update-banner.js) there,
@@ -66,10 +66,6 @@ struct Scene {
     /// The system's colour scheme, "light" (Playwright's default) or "dark".
     scheme: Option<String>,
     user: Option<String>,
-    /// The web shot shows the web client as the Tauri app did (shots.mjs);
-    /// this one always is the desktop app.
-    #[serde(default, rename = "desktop")]
-    _desktop: bool,
     /// `channel people` for call.mjs: people kept in a voice channel.
     call: Option<String>,
     /// Steps after the page settled, the same in both shot tools.
@@ -633,16 +629,6 @@ fn render(out: &Path, only: Option<Vec<String>>) {
                     }
                     Action::Clicktext(label) => {
                         reveal(&mut harness, size.y, label, &[]);
-                        if std::env::var_os("PARITY_DEBUG").is_some() {
-                            use egui_kittest::kittest::{NodeT, Queryable};
-                            for n in harness.query_all_by_label(label) {
-                                eprintln!(
-                                    "{label}: {:?} {:?}",
-                                    n.accesskit_node().role(),
-                                    n.rect()
-                                );
-                            }
-                        }
                         // getByText skips aria-labels, such as a rail icon's: links
                         // only when nothing else carries the text.
                         find_text(&harness, label)
