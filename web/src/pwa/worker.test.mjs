@@ -1056,6 +1056,26 @@ describe("PWA push: the author's picture and the count", () => {
     });
   });
 
+  it("no longer counts a deleted message under a newer one", async () => {
+    const w = worker();
+    await w.push(pushed());
+    const newer = pushed({ message: "m3", at: "2026-10-17T10:00:00.000003Z" });
+    await w.push(newer);
+    const { data } = shownOptions(w);
+    expect(data).toMatchObject({ message: "m3", count: 2 });
+
+    const recalled = worker({
+      notifications: [{ title: "Ada", body: "", tag: "gelabber:u1:c1", data }],
+    });
+    await recalled.push(
+      pushed({ recall: true, more: undefined, body: "Nachricht gelöscht" }),
+    );
+    expect(shownOptions(recalled).data).toMatchObject({
+      message: "m3",
+      count: 1,
+    });
+  });
+
   it("shows a notification again with the picture it had", async () => {
     const w = worker({
       notifications: [
