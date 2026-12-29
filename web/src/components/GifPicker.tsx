@@ -185,7 +185,7 @@ export default function GifPicker({
   const settled = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
   // Only typing waits: a topic and the emptied field answer at once.
   const query = typed === topic || typed === "" ? typed : settled;
-  const feed = useGifFeed(query, true);
+  const feed = useGifFeed(query);
   const favourites = useGifFavourites().gifs;
   const [allShown, setAllShown] = useState(false);
   const [starFailure, setStarFailure] = useState<string | null>(null);

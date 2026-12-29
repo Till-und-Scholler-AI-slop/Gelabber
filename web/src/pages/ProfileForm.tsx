@@ -46,7 +46,7 @@ import {
   useProfileWrites,
 } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { AvatarDecoration, ProfilePatch, User } from "../auth/types.ts";
+import type { ProfilePatch, User } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { normaliseUsername } from "../auth/username.ts";
 import {
@@ -746,12 +746,7 @@ export function ProfileForm({ user }: { user: User }) {
                   name="avatar_decoration"
                   value={decoration}
                   checked={shownDecoration === decoration}
-                  onChange={() =>
-                    edit(
-                      "avatar_decoration",
-                      decoration as AvatarDecoration | "",
-                    )
-                  }
+                  onChange={() => edit("avatar_decoration", decoration)}
                 />
                 <AvatarFrame
                   decoration={decoration || null}

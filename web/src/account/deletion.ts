@@ -2,7 +2,7 @@
 // deactivating it (GEL-287): which servers stand in the way, and how the
 // dialog confirms it is the person.
 
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { ApiError, api, type AccountEnd } from "../api/client.ts";
 import { needsReauth } from "../auth/signInMethods.ts";
@@ -55,13 +55,11 @@ export function deletionTermsKey(userId: string) {
 
 /** The terms the deletion dialog states, read as it opens. */
 export function useDeletionTerms(userId: string, enabled: boolean) {
-  return useQuery(
-    queryOptions({
-      queryKey: deletionTermsKey(userId),
-      queryFn: ({ signal }) => api<DeletionTerms>("/me/deletion", { signal }),
-      enabled,
-    }),
-  );
+  return useQuery({
+    queryKey: deletionTermsKey(userId),
+    queryFn: ({ signal }) => api<DeletionTerms>("/me/deletion", { signal }),
+    enabled,
+  });
 }
 
 /**
@@ -86,23 +84,6 @@ export async function leaveAccount(
   });
 }
 
-/** What the dialog does with a refused deletion or deactivation. */
-export type DeletionRefusal =
-  | { kind: "owned"; servers: OwnedServer[] }
-  | { kind: "reauth" }
-  | { kind: "emailWrong" }
-  | { kind: "other" };
-
-export function deletionRefusal(error: unknown): DeletionRefusal {
-  const servers = ownedServersOf(error);
-  if (servers) return { kind: "owned", servers };
-  if (needsReauth(error)) return { kind: "reauth" };
-  // Any refusal of the address but "required" means it is not this one.
-  const email = error instanceof ApiError ? error.fields.email : undefined;
-  if (email && email !== "required") return { kind: "emailWrong" };
-  return { kind: "other" };
-}
-
 /** What the dialog does for each refusal. */
 export type DeletionSteps = {
   owned: (servers: OwnedServer[]) => void;
@@ -113,17 +94,13 @@ export type DeletionSteps = {
 
 /** Hands a refused deletion to the dialog's step for it. */
 export function onDeletionRefused(error: unknown, steps: DeletionSteps): void {
-  const refusal = deletionRefusal(error);
-  switch (refusal.kind) {
-    case "owned":
-      return steps.owned(refusal.servers);
-    case "reauth":
-      return steps.reauth();
-    case "emailWrong":
-      return steps.emailWrong();
-    case "other":
-      return steps.other(error);
-  }
+  const servers = ownedServersOf(error);
+  if (servers) return steps.owned(servers);
+  if (needsReauth(error)) return steps.reauth();
+  // Any refusal of the address but "required" means it is not this one.
+  const email = error instanceof ApiError ? error.fields.email : undefined;
+  if (email && email !== "required") return steps.emailWrong();
+  return steps.other(error);
 }
 
 /**

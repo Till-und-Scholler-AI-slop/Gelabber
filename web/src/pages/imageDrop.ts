@@ -52,7 +52,6 @@ export function useImageDrop(onFile: (file: File) => void, enabled: boolean) {
         depth.current -= 1;
         if (depth.current === 0) setOver(false);
       },
-      onDragEnd: reset,
       onDrop: (event: DragEvent) => {
         const taken = takes(event);
         reset();

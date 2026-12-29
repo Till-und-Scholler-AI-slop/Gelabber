@@ -279,9 +279,6 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.poll(() => getComputedStyle(label()).display).toBe("none");
   });
 
-  // Design review F20 (GEL-512): beside the members drawer's button the
-  // narrow column keeps its word "Chat"; the search folds away first, and
-  // still opens over the title from the keys.
   // Design review F20 (GEL-512): beside the members drawer's button a
   // narrow column keeps its title, its search button and its bell; the
   // members button drops its word.

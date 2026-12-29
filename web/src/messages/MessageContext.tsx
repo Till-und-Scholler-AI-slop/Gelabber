@@ -29,7 +29,6 @@ export function MessageContextView({
   at,
   onBack,
   onClose,
-  closeLabel,
   renderMessage,
   placeRef,
   listed,
@@ -48,8 +47,6 @@ export function MessageContextView({
   onBack?: () => void;
   /** "Zurück zum Chat"; absent, the view has no bar. */
   onClose?: () => void;
-  /** By default "Zurück zum Chat". */
-  closeLabel?: string;
   renderMessage: (message: Message) => ReactNode;
   /** The row on top as the reader leaves it, for "Zurück zur vorherigen
    * Stelle". */
@@ -215,9 +212,7 @@ export function MessageContextView({
             <Button onClick={onBack}>{t("context.backToResults")}</Button>
           ) : null}
           {onClose ? (
-            <Button onClick={onClose}>
-              {closeLabel ?? t("pane.backToChat")}
-            </Button>
+            <Button onClick={onClose}>{t("pane.backToChat")}</Button>
           ) : null}
         </div>
       ) : null}

@@ -32,10 +32,10 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { CodeField } from "../components/CodeField.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { QrCode } from "../components/QrCode.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -161,7 +161,7 @@ type SetUpDialogProps = {
   provider: AuthProvider | null;
   /** The sign-in of an account without a password is too old: ask for a
    * fresh one first. */
-  confirmFirst?: boolean;
+  confirmFirst: boolean;
   onClose: () => void;
   onTurnedOn: () => void;
 };
@@ -171,11 +171,11 @@ type SetUpDialogProps = {
  * the owner out), the QR code with a first code of the app, the recovery
  * codes.
  */
-export function SetUpDialog({
+function SetUpDialog({
   open,
   hasPassword,
   provider,
-  confirmFirst = false,
+  confirmFirst,
   onClose,
   onTurnedOn,
 }: SetUpDialogProps) {
@@ -350,7 +350,7 @@ function groups(secret: string): string {
 }
 
 /** Step 2: the app scans the QR code and answers with its first code. */
-export function ScanStep({
+function ScanStep({
   setup,
   onCancel,
   onConfirmed,
@@ -390,7 +390,7 @@ export function ScanStep({
 }
 
 /** Step 3, and the end of "Neue Codes": the codes, shown only now. */
-export function RecoveryCodes({
+function RecoveryCodes({
   codes,
   onSaved,
   onDone,
@@ -467,7 +467,7 @@ function downloadCodes(codes: string[], email: string): void {
 }
 
 /** "Neue Codes": a code, then the ten new recovery codes. */
-export function NewCodesDialog({
+function NewCodesDialog({
   open,
   onClose,
   onCreated,
@@ -524,7 +524,7 @@ export function NewCodesDialog({
 }
 
 /** "Abschalten", with a code. */
-export function TurnOffDialog({
+function TurnOffDialog({
   open,
   onClose,
   onTurnedOff,

@@ -928,7 +928,7 @@ export function HoldToTalk() {
       type="button"
       className={`voice-hold-to-talk${held ? " is-held" : ""}`}
       onPointerDown={(event) => {
-        event.currentTarget.setPointerCapture?.(event.pointerId);
+        event.currentTarget.setPointerCapture(event.pointerId);
         holdToTalk(true);
       }}
       onPointerUp={release}

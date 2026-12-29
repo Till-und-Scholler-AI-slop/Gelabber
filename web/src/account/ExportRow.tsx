@@ -6,8 +6,8 @@ import { useId, useState, type FormEvent } from "react";
 
 import { ActionRow } from "../components/ActionRow.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";

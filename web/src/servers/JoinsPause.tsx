@@ -23,10 +23,11 @@ import type { JoinsPause, Server } from "./types.ts";
 /** The pause while it runs, else `null`. */
 function activeJoinsPause(
   pause: JoinsPause | null | undefined,
-  now: number = serverNow(),
 ): JoinsPause | null {
   if (!pause) return null;
-  return pause.until === null || Date.parse(pause.until) > now ? pause : null;
+  return pause.until === null || Date.parse(pause.until) > serverNow()
+    ? pause
+    : null;
 }
 
 /** "Beitritte pausiert bis 18:30 Uhr" and "Fortsetzen", while a pause

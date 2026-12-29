@@ -31,10 +31,7 @@ export function SignInCodePage() {
   const { redirect } = useSearch({ from: "/auth/sign-in/code" });
   // Read before `useLinkToken` takes the fragment out of the address.
   const [passkeyOffered] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      offersPasskey(window.location.hash) &&
-      passkeysSupported(),
+    () => offersPasskey(window.location.hash) && passkeysSupported(),
   );
   const ticket = useLinkToken("ticket");
   const [code, setCode] = useState("");

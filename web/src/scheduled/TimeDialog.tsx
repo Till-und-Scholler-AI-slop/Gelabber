@@ -5,8 +5,8 @@ import { useId, useState, type FormEvent } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { Field } from "../components/Field.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Modal } from "../components/Modal.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";

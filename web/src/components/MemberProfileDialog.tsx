@@ -27,12 +27,12 @@ import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ChatIcon } from "./Icons.tsx";
 import { MemberActions } from "./MemberActions.tsx";
 import { MemberRolePicker, RoleChips } from "./MemberRoles.tsx";
-import { GhostButton, Modal } from "./Modal.tsx";
+import { Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { ProfilePlace } from "./ProfilePlace.tsx";
 import { ProfileDate, ProfileShared } from "./ProfileShared.tsx";
 import { inServer, withCard } from "./profileStyle.ts";
-import { Button } from "./ui/Button.tsx";
+import { Button, GhostButton } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 
 export function MemberProfileDialog({

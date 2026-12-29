@@ -1,5 +1,3 @@
-// The dialogs of the directory "Entdecken" (v0.10).
-
 import { useRequestJoin } from "../discover/queries.ts";
 import type { Listing } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";

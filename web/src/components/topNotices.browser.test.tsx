@@ -17,7 +17,7 @@ const nothing = () => {};
 async function stack(versionUp: boolean) {
   await render(
     <div className="gel-top-notices">
-      <VersionNoticeView show={versionUp} inCall={false} onReload={nothing} />
+      <VersionNoticeView show={versionUp} inCall={false} />
       <NotificationOfferView show onAccept={nothing} onDismiss={nothing} />
     </div>,
   );

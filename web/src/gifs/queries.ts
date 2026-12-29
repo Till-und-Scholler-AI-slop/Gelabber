@@ -38,7 +38,7 @@ export function useGifStatus() {
 }
 
 /** Trending for an empty query, else search. Pages in the provider's order. */
-export function useGifFeed(query: string, enabled: boolean) {
+export function useGifFeed(query: string) {
   const userId = useUserId();
   const generation = scopeGeneration();
   const q = query.trim();
@@ -47,7 +47,7 @@ export function useGifFeed(query: string, enabled: boolean) {
     queryFn: ({ pageParam, signal }) => gifPage(q, pageParam, signal),
     initialPageParam: 1,
     getNextPageParam: (page) => page.next_page ?? undefined,
-    enabled: enabled && userId.length > 0,
+    enabled: userId.length > 0,
     staleTime: 60_000,
     retry: false,
   });

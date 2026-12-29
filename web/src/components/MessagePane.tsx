@@ -760,7 +760,7 @@ export function MessagePane({
     const { viewed } = viewer;
     const id = "file" in viewed ? viewed.file.attachment.id : viewed.image.id;
     const listed = items.some((message) =>
-      (message.attachments ?? []).some((attachment) => attachment.id === id),
+      message.attachments.some((attachment) => attachment.id === id),
     );
     if (listed && !viewer.listed) setViewer({ ...viewer, listed });
     else if (!listed && viewer.listed) setViewer(null);
@@ -1539,7 +1539,6 @@ function confirmDelete(
   });
 }
 
-/** Pins the message once the user confirmed which one, or unpins it. */
 async function setBookmark(
   client: QueryClient,
   messageId: string,
@@ -1563,6 +1562,7 @@ async function setBookmark(
   }
 }
 
+/** Pins the message once the user confirmed which one, or unpins it. */
 async function changePin(
   client: QueryClient,
   message: Message,

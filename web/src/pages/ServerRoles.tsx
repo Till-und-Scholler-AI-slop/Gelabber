@@ -497,7 +497,7 @@ export function RolesEditor({
   );
 }
 
-/** The switches of `flags` (by default all ten), in canonical order. */
+/** The switches of `flags` (by default all), in canonical order. */
 function PermissionSwitches({
   flags = PERMISSIONS,
   checked,
