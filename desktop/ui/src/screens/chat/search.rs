@@ -286,7 +286,7 @@ fn scope_switch(
     let rect = Rect::from_min_size(at, vec2(width, SWITCH));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let id = ("gelabber-search-scope", place.channel);
-    let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH, None);
+    let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH);
     (rect.right(), chosen.map(|i| i == 0))
 }
 
@@ -471,7 +471,7 @@ fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::
     };
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -1024,7 +1024,7 @@ fn count_and_order(
     let rect = Rect::from_min_size(pos2(right - width, top), vec2(width, SWITCH));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let id = ("gelabber-search-order", channel);
-    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, SWITCH, None) {
+    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, SWITCH) {
         state.oldest_first = chosen == 1;
     }
 }

@@ -1,13 +1,14 @@
 //! `/forgot-password` (pages/ForgotPasswordPage.tsx).
 
 use egui::Ui;
+use gelabber_client::LegalPageKind;
 use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
     RESEND_COOLDOWN_S, Request, fail, focus_invalid, form_error, layout, result_lines,
-    result_with_strong, seconds_left, submit_after, wide_button,
+    seconds_left, submit_after, wide_button,
 };
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -76,7 +77,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let pending = s.request.is_some();
     layout::frame(ui, app, "forgot-password", |ui, app| {
         layout::heading(ui, auth::forgot_title());
-        layout::lead(ui, auth::forgot_lead());
         ui.add_space(space::S6);
         let email = TextField::new("email", &mut s.email)
             .label(auth::field_label_email())
@@ -117,13 +117,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     });
 }
 
-/// `ResetNeedsOperator`: without mail there is no link to send, the person
-/// who runs the instance resets the password.
+/// Without mail there is no link to send: the operator resets the
+/// password, and the imprint, where there is one, says how to reach them.
 fn needs_operator(ui: &mut Ui, app: &mut AppCtx) {
     layout::frame(ui, app, "forgot-password-no-mail", |ui, app| {
         layout::heading(ui, auth::forgot_title());
         layout::message_lead(ui, auth::forgot_no_mail());
         ui.add_space(space::S6);
+        let contact = Button::new(auth::forgot_contact())
+            .large()
+            .fill()
+            .external();
+        if let Some(imprint) = layout::legal_page(app, LegalPageKind::Imprint)
+            && ui.add(contact).clicked()
+        {
+            crate::platform::open_link(ui.ctx(), &imprint);
+        }
+        ui.add_space(space::S2);
         if layout::link_line(ui, auth::page_back_to_sign_in()) {
             app.nav.navigate("/login");
         }
@@ -152,8 +162,13 @@ fn sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let pending = s.resend.is_some();
     layout::frame(ui, app, "forgot-password-sent", |ui, app| {
         layout::focused_heading(ui, auth::page_check_inbox());
-        result_with_strong(ui, auth::forgot_mail_sent(), &email);
-        result_lines(ui, &[(auth::page_no_mail(), true)]);
+        result_lines(
+            ui,
+            &[
+                (auth::forgot_mail_sent(), false),
+                (auth::page_no_mail(), true),
+            ],
+        );
         ui.add_space(space::S6);
         let label = if seconds > 0 {
             auth::page_resend_in(seconds)

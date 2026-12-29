@@ -210,7 +210,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     ];
     let shown = s.reactions.unwrap_or(stored.reactions);
     let current = REACTIONS.iter().position(|r| *r == shown).unwrap_or(1);
-    let chips = |ui: &mut Ui| controls::chips(ui, "reaction-notices", &labels, current, 36.0, None);
+    let chips = |ui: &mut Ui| controls::chips(ui, "reaction-notices", &labels, current, 36.0);
     if let Some(i) = ui.add_enabled_ui(known.is_some(), chips).inner
         && !busy
     {
@@ -770,6 +770,7 @@ mod tests {
         wait_for_path(&mut harness, &server);
         let id = HOME.parse().expect("id");
         open_notifications(&harness.ctx.clone(), Target::server(id, "Wohnzimmer"));
+        click(&mut harness, "Mehr");
         let link = "Alle Benachrichtigungseinstellungen";
         wait_for_label(&mut harness, link);
         harness.get_by_label(link).scroll_to_me();

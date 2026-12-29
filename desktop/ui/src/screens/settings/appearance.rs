@@ -250,11 +250,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         let fill = eased(ui.ctx(), wid, pointed, c.panel, c.hover);
         let painter = ui.painter();
         if response.has_focus() && keyboard_focus(ui.ctx()) {
-            focus_ring(painter, rect, theme.radius.md, &theme);
+            focus_ring(painter, rect, theme.radius.sm, &theme);
         }
         painter.rect(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             fill,
             Stroke::new(1.0, if checked { c.accent } else { c.border_strong }),
             StrokeKind::Inside,
@@ -262,7 +262,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         if checked {
             painter.rect_stroke(
                 rect.shrink(1.0),
-                corner(theme.radius.md - 1.0),
+                corner(theme.radius.sm - 1.0),
                 Stroke::new(1.0, c.accent),
                 StrokeKind::Inside,
             );
@@ -495,7 +495,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     stacked_row(ui, "app-icon-hint", name, hint, |ui| {
         controls::row(ui, 10.0, 37.0, |ui| {
             let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(37.0), Sense::hover());
-            app_icon::paint(ui, rect, corner(Theme::of(ui.ctx()).radius.md));
+            app_icon::paint(ui, rect, corner(Theme::of(ui.ctx()).radius.sm));
             let options = AppIcon::ALL.map(|i| (i.key().to_owned(), i.label().to_owned()));
             let mut key = p.app_icon.key().to_owned();
             if stacked_select(ui, "app-icon", name, &options, &mut key) {
@@ -693,11 +693,11 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
         let fill = eased(ui.ctx(), wid, response.hovered(), c.panel, c.hover);
         let painter = ui.painter();
         if response.has_focus() && keyboard_focus(ui.ctx()) {
-            focus_ring(painter, rect, theme.radius.md, &theme);
+            focus_ring(painter, rect, theme.radius.sm, &theme);
         }
         painter.rect(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             fill,
             Stroke::new(1.0, if checked { c.accent } else { c.border_strong }),
             StrokeKind::Inside,
@@ -705,7 +705,7 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) 
         if checked {
             painter.rect_stroke(
                 rect.shrink(1.0),
-                corner(theme.radius.md - 1.0),
+                corner(theme.radius.sm - 1.0),
                 Stroke::new(1.0, c.accent),
                 StrokeKind::Inside,
             );

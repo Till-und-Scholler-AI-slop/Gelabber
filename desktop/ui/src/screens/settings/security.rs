@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Local, Utc};
-use egui::{Sense, Ui, Vec2, vec2};
+use egui::{Sense, Ui, vec2};
 use gelabber_client::{
     AccountClosed, ApiError, AuthProvider, DeleteConfirmation, Deletion, DeletionTerms,
     DeviceClient, DeviceOs, DeviceSession, DownloadError, EXPORT_POLL, ExportFailure,
@@ -553,21 +553,16 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
                 }
                 dialog_error(ui, &dialog.errors);
                 let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        out.1 = ui
-                            .add(
-                                Button::new(submit_label)
-                                    .danger()
-                                    .pending(pending.then_some(texts::devices_signing_out())),
-                            )
-                            .clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    out.1 = ui
+                        .add(
+                            Button::new(submit_label)
+                                .danger()
+                                .pending(pending.then_some(texts::devices_signing_out())),
+                        )
+                        .clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 (out.0, out.1 || submitted)
             },
             None,
@@ -950,24 +945,18 @@ fn export_dialog(ctx: &egui::Context, app: &AppCtx, row: &mut ExportRow, replace
                 ui.add_space(20.0);
                 announced_hint(ui, texts::export_dialog_replaces(), c.muted);
             }
-            ui.add_space(20.0);
             let mut out = (false, false);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    out.1 = ui
-                        .add(
-                            Button::new(texts::export_request())
-                                .primary()
-                                .disabled(options.is_empty())
-                                .pending(pending.then_some(texts::export_building())),
-                        )
-                        .clicked();
-                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                out.1 = ui
+                    .add(
+                        Button::new(texts::export_request())
+                            .primary()
+                            .disabled(options.is_empty())
+                            .pending(pending.then_some(texts::export_building())),
+                    )
+                    .clicked();
+                out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
             out
         },
         None,
@@ -1287,14 +1276,9 @@ fn owned_dialog(
                     None => {}
                 }
             }
-            ui.add_space(20.0);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    close = ui.add(Button::new(common::close())).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                close = ui.add(Button::new(common::close())).clicked();
+            });
         },
         None,
     );
@@ -1469,22 +1453,17 @@ fn confirm_dialog(
                 }
                 dialog_error(ui, &dialog.errors);
                 let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        out.1 = ui
-                            .add(
-                                Button::new(wording.submit)
-                                    .danger()
-                                    .disabled(waiting)
-                                    .pending(pending.then_some(wording.submitting)),
-                            )
-                            .clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    out.1 = ui
+                        .add(
+                            Button::new(wording.submit)
+                                .danger()
+                                .disabled(waiting)
+                                .pending(pending.then_some(wording.submitting)),
+                        )
+                        .clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 (out.0, out.1 || input.submitted || code)
             },
             None,
@@ -2603,7 +2582,7 @@ mod drawn {
                 wait_for_label(
                     &mut h,
                     &format!(
-                        "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+                        "Dein Konto wird am {day} gelöscht. Melde dich an, um es zu behalten."
                     ),
                 );
                 assert_eq!(
@@ -2734,7 +2713,7 @@ mod drawn {
         press_last(&mut h, "Deaktivieren");
         wait_for_label(
             &mut h,
-            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+            "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
         );
         assert_eq!(href(&mut h), "/login?reason=deactivated");
         assert!(done.load(Ordering::SeqCst));
@@ -2782,7 +2761,7 @@ mod drawn {
         press_last(&mut h, "Deaktivieren");
         wait_for_label(
             &mut h,
-            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+            "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
         );
         assert_eq!(href(&mut h), "/login?reason=deactivated");
         assert!(done.load(Ordering::SeqCst));

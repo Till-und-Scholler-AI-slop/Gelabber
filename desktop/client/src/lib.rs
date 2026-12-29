@@ -65,9 +65,10 @@ pub use privacy::{FriendRequestsFrom, Privacy, PrivacyPatch, SET_PRIVACY};
 pub use rail::{ARRANGE_RAIL, FOLDER_NAME_MAX, RailItem, RailLayout, RailPlace};
 pub use server_tag::{SET_SERVER_TAG, ServerTagChoice, ServerTagChoices};
 pub use store::{
-    AccountClosed, ChannelMessages, LivePicture, Notice, Occupancy, OpState, OutgoingFile,
-    PendingMessage, ProfileOf, SendError, SendStatus, Session, SessionEnd, State, StatusRights,
-    StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf, Whiteboard, profile_op,
+    AccountClosed, ChannelMessages, Declined, LivePicture, Notice, Occupancy, OpState,
+    OutgoingFile, PendingMessage, PersonCall, ProfileOf, SendError, SendStatus, Session,
+    SessionEnd, State, StatusRights, StoredSend, Undo, View, VoiceCall, VoiceOccupant, VoiceSelf,
+    Whiteboard, profile_op,
 };
 pub use voice::Voice;
 pub use whiteboard::{

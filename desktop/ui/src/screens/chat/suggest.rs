@@ -550,7 +550,9 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
         icons::paint(ui.painter(), icon, at, 14.0, c.muted);
         left += 14.0 + 8.0;
     }
-    let label = Block::single(ui, &row.label, style, c.text);
+    // A role in its own colour.
+    let ink = row.role.and_then(|role| theme.role_name(role));
+    let label = Block::single(ui, &row.label, style, ink.unwrap_or(c.text));
     label.paint(
         &ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))),
         pos2(left, r.top() + 6.0),
@@ -559,11 +561,6 @@ pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool)
     if let Some(bot) = BotLabel::of(ui, row.bot) {
         bot.paint(ui, pos2(after, r.top() + 6.0 + style.line_px() / 2.0));
         after += bot.width();
-    }
-    if let Some(color) = row.role {
-        // As a name's role dot.
-        let center = pos2(after + 6.0 + 4.0, r.top() + 6.0 + style.line_px() / 2.0);
-        crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
     }
     if let Some(note) = &row.note {
         let style = TextStyle::new(12.0, 400.0, 1.5);

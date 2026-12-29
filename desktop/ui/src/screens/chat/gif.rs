@@ -3,7 +3,7 @@
 //! typing, three columns of 150×112 tiles, "Weitere GIFs anzeigen" and the
 //! KLIPY attribution. And the star a GIF has here and in a message.
 
-use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Client, Gif, GifFavourites, GifPage, GifPick, PickedGif};
 use gelabber_i18n::{chat as texts, common};
 
@@ -16,9 +16,9 @@ use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Modal, ModalWidth};
 
 const DEBOUNCE: f64 = 0.55;
-const LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0);
-const INPUT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const SMALL: TextStyle = TextStyle::new(12.0, 400.0, 16.0 / 12.0);
+const LABEL: TextStyle = crate::text::UI;
+const INPUT: TextStyle = crate::text::BODY;
+const SMALL: TextStyle = crate::text::META;
 const TILE_H: f32 = 112.0;
 const GAP: f32 = 6.0;
 /// Favourites shown before "Alle … anzeigen": two rows, so the topics and
@@ -140,8 +140,11 @@ impl Star {
         if self != Self::Kept && !focused && !ui.rect_contains_pointer(picture) {
             return false;
         }
-        ui.painter()
-            .rect_filled(r, corner(5.0), Color32::from_black_alpha(166));
+        ui.painter().rect_filled(
+            r,
+            corner(Theme::of(ui.ctx()).radius.sm),
+            Color32::from_black_alpha(166),
+        );
         let color = match self {
             Self::Add => Color32::WHITE,
             Self::Kept => Color32::from_rgb(0xff, 0xd2, 0x4a),
@@ -240,12 +243,7 @@ pub fn paint_picture(
         }
         Some(ImageState::Loading) => {}
         Some(ImageState::Failed) | None => {
-            let block = Block::single(
-                ui,
-                "GIF",
-                TextStyle::new(13.0, 700.0, 1.5).tracking(0.04),
-                c.muted,
-            );
+            let block = Block::single(ui, "GIF", crate::text::UI, c.muted);
             block.paint(ui.painter(), r.center() - block.size() / 2.0);
         }
     }
@@ -317,7 +315,7 @@ fn grid(
 
 fn heading(ui: &mut Ui, text: &str) {
     let color = Theme::of(ui.ctx()).c.text;
-    let resp = crate::text::label(ui, text, TextStyle::new(13.0, 600.0, 1.5), color);
+    let resp = crate::text::label(ui, text, crate::text::UI, color);
     crate::widgets::announce(&resp, egui::Role::Heading, text);
 }
 
@@ -354,8 +352,8 @@ fn topics(ui: &mut Ui) -> Option<&'static str> {
         );
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, word));
         let fill = if resp.hovered() { c.hover } else { c.surface };
-        ui.painter().rect_filled(r, corner(7.0), fill);
-        let block = Block::single(ui, word, TextStyle::new(14.0, 600.0, 1.5), c.text);
+        ui.painter().rect_filled(r, corner(theme.radius.sm), fill);
+        let block = Block::single(ui, word, crate::text::UI, c.text);
         block.paint(ui.painter(), r.center() - block.size() / 2.0);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -519,7 +517,7 @@ pub fn show(
                 let note = Block::single(
                     ui,
                     "Powered by KLIPY", // i18n-ok: the provider's attribution
-                    TextStyle::new(11.0, 400.0, 1.5),
+                    crate::text::TIME,
                     c.muted,
                 );
                 let (r, _) = ui.allocate_exact_size(vec2(width, note.height()), Sense::hover());
@@ -546,14 +544,14 @@ pub fn show(
 fn retry_button(ui: &mut Ui, width: f32, label: &str) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let block = Block::single(ui, label, TextStyle::new(14.0, 400.0, 20.0 / 14.0), c.text);
+    let block = Block::single(ui, label, crate::text::UI, c.text);
     let (r, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     ui.painter().rect(
         r,
-        corner(4.0),
+        corner(theme.radius.xs),
         Color32::TRANSPARENT,
-        Stroke::new(1.0, c.text),
+        crate::widgets::line(ui.ctx(), c.text),
         StrokeKind::Inside,
     );
     block.paint(

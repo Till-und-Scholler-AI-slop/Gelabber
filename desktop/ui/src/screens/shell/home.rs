@@ -1,19 +1,30 @@
 //! `/` (pages/WorkspaceIndexPage.tsx): back to the last server or DM, or
-//! the first server; someone without servers gets the welcome with
-//! "Server erstellen" and "Server beitreten".
+//! the first server; someone without servers names their own here.
 
-use egui::{Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_i18n::{common, shell};
+use egui::{Rect, Ui, pos2, vec2};
+use gelabber_client::{ChannelKind, OpState};
+use gelabber_i18n::{servers, shell};
+use uuid::Uuid;
 
+use super::first_steps;
+use super::new_server::{Form, first_channel};
 use super::state::{self, Place};
 use crate::app::AppCtx;
+use crate::screens::voice::session;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
-use crate::widgets::{Button, ButtonSize};
+use crate::theme::{Theme, space};
+use crate::widgets::{Button, Link, TextField, travel};
 
 /// `startPlace`: sends "/" on. True when it did or still waits for the
 /// lists, false when the welcome is to be drawn.
 pub fn redirect(ui: &Ui, app: &mut AppCtx) -> bool {
+    // The first server is in the list a moment before its page here takes
+    // the user into its room.
+    if state::with(ui.ctx(), |s| {
+        s.first_server.as_ref().is_some_and(Form::pending)
+    }) {
+        return false;
+    }
     let (servers_loaded, servers, dms_loaded, dms, user) = app.client.with_state(|s| {
         (
             s.servers_loaded,
@@ -67,7 +78,6 @@ pub fn bootstrap_failed(
     client: &gelabber_client::Client,
     loaded: bool,
 ) -> bool {
-    use gelabber_client::OpState;
     let id = egui::Id::unique("gelabber-bootstrap-failed");
     let op = client.with_state(|s| s.op("bootstrap").cloned());
     let failed = match op {
@@ -85,142 +95,136 @@ pub fn loading(ctx: &egui::Context, app: &AppCtx) -> bool {
     app.client.with_state(|s| !s.servers_loaded) && !failed(ctx, app)
 }
 
-/// `.welcome__error`: the alert and "Erneut versuchen" in one row under
-/// the greeting (margin-top 20, padding 10 12, the 3px danger bar).
-fn welcome_error(ui: &mut Ui, app: &mut AppCtx, left: f32, top: f32, width: f32) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let message = shell::welcome_load_failed();
-    let block = Block::single(ui, message, text::BODY, c.danger);
-    let width = width.min(2.0 * 360.0 + 16.0);
-    let rect = Rect::from_min_size(pos2(left, top), Vec2::new(width, 10.0 + 32.0 + 10.0));
-    let painter = ui.painter().clone();
-    painter.rect_filled(
-        rect,
-        corner(theme.radius.sm),
-        crate::theme::over(c.bg, c.danger_bg, 0.18),
-    );
-    painter
-        .with_clip_rect(Rect::from_min_max(
-            rect.min,
-            pos2(rect.left() + 3.0, rect.bottom()),
-        ))
-        .rect_filled(rect, corner(theme.radius.sm), c.danger);
-    let text_top = rect.center().y - block.height() / 2.0;
-    block.paint(&painter, pos2(rect.left() + 15.0, text_top));
-    let alert = ui.interact(
-        Rect::from_min_size(pos2(rect.left() + 15.0, text_top), block.size()),
-        egui::Id::unique("welcome-error"),
-        egui::Sense::hover(),
-    );
-    crate::widgets::announce(&alert, egui::Role::Alert, message);
-    let pending = app
-        .client
-        .with_state(|s| matches!(s.op("bootstrap"), Some(gelabber_client::OpState::Pending)));
-    let label = common::try_again();
-    let bw = Block::single(ui, label, text::UI, c.text).width() + 26.0;
-    let button = Rect::from_min_size(
-        pos2(rect.left() + 15.0 + block.width() + 12.0, rect.top() + 10.0),
-        Vec2::new(bw, 32.0),
-    );
-    if ui
-        .put(
-            button,
-            Button::new(label)
-                .small()
-                .pending(pending.then_some(common::loading())),
-        )
-        .clicked()
-        && !pending
-    {
-        app.client.bootstrap();
+/// The page before the first server: its name, the seats that wait in it,
+/// and one click to sit down. Below that the ways to someone else's.
+pub fn first_server(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
+    crate::gradient::paint_page(ui.painter(), rect);
+    if failed(ui.ctx(), app) {
+        let pending = app
+            .client
+            .with_state(|s| matches!(s.op("bootstrap"), Some(OpState::Pending)));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(space::S6)));
+        if crate::widgets::load_error(&mut child, shell::welcome_load_failed(), pending) {
+            app.client.bootstrap();
+        }
+        return;
     }
-    rect.height() + 20.0
+    let me = app.client.with_state(|s| s.me().map(|m| m.name.clone()));
+    let mut form = state::with(ui.ctx(), |s| s.first_server.take())
+        .unwrap_or_else(|| Form::first(shell::first_server_name(&me.unwrap_or_default())));
+    if let Some(server) = form.made(ui.ctx(), app) {
+        enter(ui.ctx(), app, server);
+        return;
+    }
+    let width = COLUMN.min(rect.width() - 2.0 * space::S6);
+    let column = Rect::from_center_size(rect.center(), vec2(width, rect.height()));
+    let id = egui::Id::unique("first-server-height");
+    let height: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(column));
+    egui::ScrollArea::vertical()
+        .id_salt("first-server")
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // A little above the middle, where the eye looks for it.
+            ui.add_space(((rect.height() - height) * 0.42).max(space::S5));
+            let top = ui.cursor().top();
+            form_page(ui, app, &mut form);
+            let now = ui.cursor().top() - top + space::S5;
+            ui.add_space(space::S5);
+            if (now - height).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(id, now));
+                ui.ctx().request_discard("height of the first page"); // i18n-ok
+            }
+        });
+    state::with(ui.ctx(), |s| s.first_server = Some(form));
 }
 
-/// `.welcome`: the header line, then padding 40 32 32, the greeting and two
-/// 360px cards.
-pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    crate::gradient::paint_page(ui.painter(), rect);
-    // The header line other pages have, with the channel list's button.
-    crate::screens::settings::controls::header(ui, rect, "", None);
-    let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
-    let name = app.client.with_state(|s| s.me().map(|m| m.name.clone()));
-    let title = match name {
-        Some(name) => shell::welcome_title_named(&name),
-        None => shell::welcome_title().to_owned(),
-    };
-    let left = rect.left() + 32.0;
-    let width = rect.width() - 64.0;
-    let h1 = Block::wrapped(ui, &title, text::HERO.tracking(-0.035), c.text, width);
-    h1.paint(ui.painter(), pos2(left, rect.top() + 40.0));
-    let mut top = rect.top() + 40.0 + h1.height() + 32.0;
-    if failed(ui.ctx(), app) {
-        top += welcome_error(ui, app, left, rect.top() + 40.0 + h1.height() + 20.0, width) - 20.0
-            + 12.0;
+/// The widest the page's column gets.
+const COLUMN: f32 = 400.0;
+
+fn own_seat_id() -> egui::Id {
+    egui::Id::unique("first-server-seat")
+}
+
+fn form_page(ui: &mut Ui, app: &mut AppCtx, form: &mut Form) {
+    let c = Theme::of(ui.ctx()).c;
+    let title = shell::first_server_title();
+    let block = Block::wrapped(ui, title, text::PAGE, c.text, ui.available_width());
+    let (at, heading) = ui.allocate_exact_size(block.size(), egui::Sense::hover());
+    block.paint(ui.painter(), at.min);
+    crate::widgets::announce(&heading, egui::Role::Heading, title);
+    ui.add_space(space::S4);
+    let field = TextField::new(FIELD, &mut form.name)
+        .name(title)
+        .autofocus(true)
+        .char_limit(100)
+        .error(form.error.as_deref())
+        .show(ui);
+    if crate::widgets::field::mounted(ui.ctx(), egui::Id::unique("first-server-name")) {
+        select(ui.ctx(), &form.name);
     }
-    let card_w = ((width - 16.0) / 2.0).min(360.0);
-    let card_h = 20.0 + 20.8 + 8.0 + 21.0 + 12.0 + 44.0 + 20.0;
-    for i in 0..2 {
-        let card = Rect::from_min_size(
-            pos2(left + i as f32 * (card_w + 16.0), top),
-            Vec2::new(card_w, card_h),
-        );
-        ui.painter().rect(
-            card,
-            corner(theme.radius.lg),
-            c.panel,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
-        let inner = card.shrink(21.0);
-        let (h2, p) = if i == 0 {
-            (
-                shell::welcome_create_title(),
-                Some(shell::welcome_create_lead()),
-            )
-        } else {
-            (shell::welcome_join_title(), None)
-        };
-        let block = Block::single(ui, h2, text::TITLE_SM, c.text);
-        block.paint(ui.painter(), inner.min);
-        if let Some(p) = p {
-            let y = inner.top() + block.height() + 8.0;
-            let block = Block::wrapped(ui, p, text::BODY, c.muted, inner.width());
-            block.paint(ui.painter(), pos2(inner.left(), y));
-        }
-        let action = Rect::from_min_max(pos2(inner.left(), inner.bottom() - 44.0), inner.max);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(action));
-        if i == 0 {
-            if child
-                .add(
-                    Button::new(shell::welcome_create_action())
-                        .primary()
-                        .size(ButtonSize::Lg)
-                        .fill(),
-                )
-                .clicked()
-            {
-                super::dialogs::open_add(ui.ctx(), state::AddStep::Create);
-            }
-        } else if child
-            .add(
-                Button::new(shell::welcome_join_title())
-                    .size(ButtonSize::Lg)
-                    .fill(),
-            )
-            .clicked()
-        {
-            super::dialogs::open_add(ui.ctx(), state::AddStep::Join);
-        }
+    if field.response.changed() {
+        form.error = None;
     }
-    // `.welcome__next`, under the cards: in a narrow window it is wider
-    // than one of them.
-    let next = Rect::from_min_size(pos2(left, top + card_h + 24.0), Vec2::new(width, 20.0));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(next));
-    super::dialogs::discover_link(&mut child, app);
+    ui.add_space(space::S5);
+    let side = SEAT.min((ui.available_width() - 3.0 * space::S4) / 4.0);
+    let size = vec2(ui.available_width(), first_steps::seats_height(ui, side));
+    let (row, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let at = pos2(
+        row.center().x - first_steps::seats_width(side) / 2.0,
+        row.top(),
+    );
+    let own = first_steps::seats(ui, app, at, side, None);
+    first_steps::sit(ui, app, own, None);
+    ui.data_mut(|d| d.insert_temp(own_seat_id(), own));
+    ui.add_space(space::S5);
+    let create = Button::new(shell::first_server_create())
+        .primary()
+        .large()
+        .fill()
+        .pending(form.pending().then_some(servers::form_creating()));
+    if ui.add(create).clicked() || field.submitted {
+        form.create(app);
+    }
+    ui.add_space(space::S3);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(space::S5, space::S1);
+        let invited = Link::new(shell::first_server_invited()).style(text::UI);
+        if ui.add(invited).clicked() {
+            super::join::open(ui.ctx());
+        }
+        super::dialogs::discover_link(ui, app);
+    });
+}
+
+/// The seats' side where there is room for it.
+const SEAT: f32 = 64.0;
+const FIELD: &str = "first-server-name";
+
+/// The suggested name is selected: typing puts another in its place.
+fn select(ctx: &egui::Context, name: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let id = crate::widgets::field::field_id(FIELD);
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    let all = CCursorRange::two(CCursor::new(0), CCursor::new(name.chars().count()));
+    state.cursor.set_char_range(Some(all));
+    state.store(ctx, id);
+}
+
+/// Into the new server's room; the own seat moves along to its overview.
+fn enter(ctx: &egui::Context, app: &mut AppCtx, server: Uuid) {
+    if let Some(seat) = ctx.data(|d| d.get_temp::<Rect>(own_seat_id())) {
+        travel::leave(ctx, first_steps::own_seat(server), seat);
+    }
+    app.nav.navigate(&format!("/s/{server}"));
+    let room = app.client.with_state(|s| {
+        let detail = s.detail(server)?;
+        first_channel(detail, ChannelKind::Voice).map(|c| c.id)
+    });
+    if let Some(room) = room {
+        session::join(ctx, app, server, room);
+    }
 }
 
 #[cfg(test)]

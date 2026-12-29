@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use super::State;
+use super::{Declined, State};
 use crate::models::{FriendPerson, RequestEvent};
 
 /// Arrivals kept for the consumers that have not seen them yet.
@@ -46,11 +46,31 @@ impl State {
     }
 
     /// The requests that wait for the account's answer: incoming friend
-    /// requests and message requests, as "Freunde" and "Anfragen" count
-    /// them.
+    /// requests and message requests, as "Leute" counts them, without
+    /// those just declined.
     pub fn pending_requests(&self) -> i64 {
-        let friends = self.friends.as_ref().map_or(0, |f| f.incoming.len());
-        let messages = self.dm_requests.as_ref().map_or(0, Vec::len);
-        (friends + messages) as i64
+        let open = |request| !self.declined.contains(&request);
+        let friends = self.friends.iter().flat_map(|f| &f.incoming);
+        let friends = friends.filter(|r| open(Declined::Friend(r.user.id)));
+        let messages = self.dm_requests.iter().flatten();
+        let messages = messages.filter(|dm| open(Declined::Message(dm.id)));
+        (friends.count() + messages.count()) as i64
+    }
+
+    /// Takes a declined request off its list.
+    pub(crate) fn drop_request(&mut self, declined: Declined) {
+        match declined {
+            Declined::Friend(user) => {
+                if let Some(list) = &mut self.friends {
+                    list.incoming.retain(|r| r.user.id != user);
+                }
+            }
+            Declined::Message(channel) => {
+                if let Some(list) = &mut self.dm_requests {
+                    list.retain(|d| d.id != channel);
+                }
+                self.dms.retain(|d| d.id() != channel);
+            }
+        }
     }
 }

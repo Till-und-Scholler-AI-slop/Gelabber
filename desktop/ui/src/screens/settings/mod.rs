@@ -474,25 +474,9 @@ pub fn sidebar(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             );
             let fill = if on { c.selected } else { hover };
             let painter = ui.painter();
-            painter.rect_filled(rect, corner(theme.radius.md), fill);
-            if on {
-                let bar = Rect::from_min_max(
-                    pos2(rect.left(), rect.top() + 7.0),
-                    pos2(rect.left() + 3.0, rect.bottom() - 7.0),
-                );
-                painter.rect_filled(
-                    bar,
-                    egui::CornerRadius {
-                        nw: 0,
-                        sw: 0,
-                        ne: 3,
-                        se: 3,
-                    },
-                    c.accent,
-                );
-            }
+            painter.rect_filled(rect, corner(theme.radius.sm), fill);
             if response.has_focus() && keyboard_focus(ui.ctx()) {
-                focus_ring_inset(painter, rect, theme.radius.md, &theme);
+                focus_ring_inset(painter, rect, theme.radius.sm, &theme);
             }
             let style = if on {
                 text::BODY.weight(600.0)

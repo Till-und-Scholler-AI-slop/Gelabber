@@ -10,7 +10,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::announce;
 
-const TAG: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const TAG: TextStyle = crate::text::META;
 pub const HEIGHT: f32 = 20.0;
 pub const GAP: f32 = 4.0;
 

@@ -209,7 +209,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
         return;
     };
 
-    let rooms = calls(app, &detail);
+    let mut rooms = calls(app, &detail);
     let streams = streams(app, &detail);
     // Before the read state is in, "Alles gelesen." would not be known.
     let read_loaded = app.client.with_state(|s| {
@@ -223,6 +223,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let single = unread.len() == 1;
     let (cards, more_channels) = cards(unread);
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
+    let body = super::rules::row(ui, app, server, body);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     egui::ScrollArea::vertical()
@@ -270,7 +271,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let top = notices(ui, app, &theme, (left, top, left_w));
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
-            let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            let mut y = greet(
+                ui,
+                app,
+                &theme,
+                (left, top, left_w),
+                all_read && !steps.shown(),
+            );
+            rooms.retain(|room| !steps.shows_room(room.channel));
             if let Some(mode) = detail.directory_join_mode {
                 y = listed(ui, &theme, mode, (left, y + 10.0, left_w));
             }
@@ -281,7 +289,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
             }
-            y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
+            y = welcome::show(ui, app, &detail, (left, y, left_w), GAP);
             y = super::rules::link(ui, &detail, (left, y), GAP);
             y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
@@ -342,14 +350,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             s.text_view = view;
         }
     });
-
-    // A server just created asks for its first invite once its page is up.
-    let prompt = state::with(ui.ctx(), |s| {
-        s.invite_prompt.take_if(|(id, _)| *id == server)
-    });
-    if let Some((id, name)) = prompt {
-        super::dialogs::open_invite(ui.ctx(), id, &name);
-    }
 }
 
 /// The bar: the chat icon and "Übersicht", then on the right the search
@@ -418,7 +418,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
     crate::widgets::announce(&response, egui::Role::Button, label);
     painter.rect(
         field,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(
             1.0,
@@ -448,7 +448,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
         kbd.left() - 8.0 - (field.left() + 33.0),
     );
     paint_mid(&painter, &words, field.left() + 33.0, cy);
-    common::focus_visible(ui, &response, field, theme.radius.md);
+    common::focus_visible(ui, &response, field, theme.radius.sm);
     if response.clicked() {
         super::overlays::open_switcher(ui.ctx());
     }
@@ -490,7 +490,7 @@ fn greet(
         .with_state(|s| s.me().map(|m| m.name.clone()))
         .unwrap_or_default();
     let words = greeting(&name, Local::now().hour());
-    let style = text::TITLE.tracking(-0.01);
+    let style = text::PAGE;
     let block = Block::wrapped(ui, &words, style, c.text, width);
     block.paint(ui.painter(), pos2(left, top));
     let r = Rect::from_min_size(pos2(left, top), block.size());
@@ -530,7 +530,7 @@ fn greet(
     bottom
 }
 
-/// "In Entdecken gelistet · Beitritt offen" (`.overview-listed`, GEL-168).
+/// "In Entdecken, Beitritt offen" (`.overview-listed`, GEL-168).
 /// Returns the bottom.
 fn listed(ui: &mut Ui, theme: &Theme, mode: JoinMode, (left, top, width): (f32, f32, f32)) -> f32 {
     let words = crate::screens::discover::listed_notice(mode);
@@ -577,7 +577,7 @@ fn notices(ui: &mut Ui, app: &AppCtx, theme: &Theme, (left, top, width): (f32, f
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -1228,7 +1228,7 @@ fn streams_block(
     let cols = (((width + STREAM_GAP) / (STREAM_W + STREAM_GAP)).floor() as usize).max(1);
     let card_w = STREAM_W.min(width);
     let card_h = STREAM_PIC.y + 16.0;
-    let radius = theme.radius.md;
+    let radius = theme.radius.sm;
     for (i, st) in streams.iter().enumerate() {
         let at = pos2(
             left + (i % cols) as f32 * (STREAM_W + STREAM_GAP),
@@ -2207,7 +2207,7 @@ fn message_row(
             fill,
             egui::epaint::RectShape::filled(
                 row,
-                corner(theme.radius.md),
+                corner(theme.radius.sm),
                 mix(c.surface, c.warning, 0.13),
             ),
         );
@@ -2322,11 +2322,11 @@ fn reply_field(
         rect,
         corner(f.radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused {
-        crate::widgets::field_focus_ring(&painter, rect, f.radius, border);
+        crate::widgets::field_focus_ring(&painter, rect, f.radius, theme, false);
     }
     let kbd = kbd(
         ui,
@@ -2553,7 +2553,7 @@ fn shared_column(
     let cols = (((width + TILE_GAP_X) / (TILE.x + TILE_GAP_X)).floor() as usize).max(1);
     // The tile and, 7 under it, the 18-high sender line.
     let item_h = TILE.y + 7.0 + 18.0;
-    let radius = theme.radius.md;
+    let radius = theme.radius.sm;
     let now = Utc::now();
     let spoilers_shown = spoilers_shown(ui, detail);
     for (n, f) in files.iter().enumerate() {
@@ -2779,7 +2779,7 @@ fn skeleton(ui: &Ui, rect: Rect) {
         let bar = Rect::from_min_size(pos2(left, rect.top() + top), Vec2::new(w, h));
         ui.painter().rect_filled(
             bar,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             theme.c.surface.gamma_multiply(k),
         );
     }

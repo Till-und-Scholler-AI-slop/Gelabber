@@ -218,7 +218,7 @@ crate::strings! {
     composer_take_back_blocked = "Sende oder entferne zuerst, was hier angehängt ist."
         | "Send or remove what is attached here first.";
     composer_remove_gif = "GIF entfernen" | "Remove GIF";
-    composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
+    composer_gifs_off = "Dein Betreiber hat GIFs ausgeschaltet." | "Your operator has switched GIFs off.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 

@@ -370,14 +370,14 @@ mod tests {
         }
     }
 
-    /// The colours cardStyle.test.ts expects of the web.
+    /// A card is a share of its accent over the theme's panel.
     #[test]
-    fn a_tinted_card_has_the_webs_colours() {
+    fn a_tinted_card_mixes_its_accent_into_the_panel() {
         for (id, accent, background, border) in [
-            ("dark", 0xffffff, 0x3d3f40, 0x808384),
-            ("dark", 0xff5500, 0x4a2b1a, 0x803f1e),
-            ("light", 0xffffff, 0xf6f3ed, 0xeae6e0),
-            ("rose-pine", 0x7c6cf2, 0xe2dbe3, 0xb7aee3),
+            ("dark", 0xffffff, 0x3c3e3f, 0x85898b),
+            ("dark", 0xff5500, 0x472717, 0x854525),
+            ("light", 0xffffff, 0xf2eee8, 0xeae6e0),
+            ("rose-pine", 0x7c6cf2, 0xddd6e3, 0xb7aee3),
         ] {
             assert_eq!(
                 surface(&preset(id), Some(hex(accent)), None),

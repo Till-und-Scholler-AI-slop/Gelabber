@@ -16,7 +16,7 @@ use crate::widgets::{Link, link};
 
 const ROW: f32 = 20.0;
 const GAP: f32 = 8.0;
-const STYLE: TextStyle = TextStyle::new(13.0, 500.0, 1.35);
+const STYLE: TextStyle = crate::text::UI;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Line {

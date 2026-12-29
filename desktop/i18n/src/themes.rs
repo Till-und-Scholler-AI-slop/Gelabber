@@ -7,6 +7,8 @@
 use crate::{Locale, get};
 
 crate::strings! {
+    color_shade = "Sättigung und Helligkeit" | "Saturation and brightness";
+    color_hue = "Farbton" | "Hue";
     color_background = "Hintergrund" | "Background";
     color_panel = "Seitenleiste" | "Sidebar";
     color_surface = "Flächen" | "Surfaces";

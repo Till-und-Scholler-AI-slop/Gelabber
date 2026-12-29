@@ -5,7 +5,6 @@
 //! its owner deleted waits deactivated for its deletion (GEL-291): the
 //! question names the day.
 
-use egui::Vec2;
 use gelabber_client::{ApiError, Timestamp};
 use gelabber_i18n::auth;
 
@@ -55,27 +54,21 @@ pub fn dialog(ctx: &egui::Context, refused: Refused) -> Option<Answer> {
                 theme.c.muted,
                 width,
             );
-            ui.add_space(20.0);
             let mut answer = None;
-            ui.allocate_ui_with_layout(
-                Vec2::new(width, 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if ui
-                        .add(Button::new(auth::restore_submit()).primary())
-                        .clicked()
-                    {
-                        answer = Some(Answer::Restore);
-                    }
-                    if ui
-                        .add(Button::new(auth::restore_cancel()).ghost())
-                        .clicked()
-                    {
-                        answer = Some(Answer::Cancel);
-                    }
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                if ui
+                    .add(Button::new(auth::restore_submit()).primary())
+                    .clicked()
+                {
+                    answer = Some(Answer::Restore);
+                }
+                if ui
+                    .add(Button::new(auth::restore_cancel()).ghost())
+                    .clicked()
+                {
+                    answer = Some(Answer::Cancel);
+                }
+            });
             answer
         },
         None,

@@ -3921,11 +3921,11 @@ mod tests {
             ),
             (
                 "join_request_declined",
-                "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen.",
+                "Nicht angenommen. Frag in ein paar Tagen wieder.",
             ),
             (
                 "join_requests_full",
-                "Gerade sind zu viele Anfragen offen. Bitte später noch einmal versuchen.",
+                "Zu viele offene Anfragen. Versuche es später.",
             ),
             ("already_member", "Du bist schon Mitglied dieses Servers."),
         ] {

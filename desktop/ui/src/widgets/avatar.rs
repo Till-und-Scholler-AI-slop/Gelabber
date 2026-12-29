@@ -285,7 +285,7 @@ impl<'a> Avatar<'a> {
         } else {
             let tint = theme.tile(person_tone(self.id, self.name));
             painter.circle_filled(rect.center(), radius, tint);
-            let style = text::TextStyle::new(self.size.font(), 600.0, 1.5);
+            let style = text::glyph(self.size.font());
             let block = Block::single(ui, &initials(self.name), style, theme.c.text);
             block.paint(
                 painter,

@@ -42,7 +42,7 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -
         } else {
             1.0
         },
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::MICRO),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     let shown = snap(
         ui.ctx(),
@@ -135,7 +135,7 @@ pub fn view_switch(
     );
     ui.painter().rect(
         frame,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -252,7 +252,7 @@ fn header_button(
     );
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -271,7 +271,7 @@ fn header_button(
         center_y,
     );
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     response
 }
@@ -410,7 +410,7 @@ pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<Sta
     );
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -436,7 +436,7 @@ pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<Sta
         icons::paint_centered(ui.painter(), Icon::More, rect, 16.0, c.text);
     }
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     let open = if response.clicked() { !open } else { open };
     if response.clicked() {
@@ -656,7 +656,7 @@ fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let t = ui.ctx().animate_bool_with_time(
         id.with("track"),
         on,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     let mix = |from, to| crate::widgets::lerp(from, to, t);
     ui.painter().rect(
@@ -746,7 +746,7 @@ impl LeftOut {
         );
         let theme = Theme::of(ui.ctx());
         ui.painter()
-            .rect_filled(rect, corner(theme.radius.md), pill(0.72));
+            .rect_filled(rect, corner(theme.radius.sm), pill(0.72));
         let mut x = rect.left() + 10.0;
         if let Some(w) = mark_w {
             self.camera_mark(
@@ -818,7 +818,7 @@ pub fn kino_bar(ui: &mut Ui, room: Rect, label: Option<(bool, String, String)>) 
     });
     let alpha = if response.hovered() { 0.88 } else { 0.72 };
     ui.painter()
-        .rect_filled(exit, corner(theme.radius.md), pill(alpha));
+        .rect_filled(exit, corner(theme.radius.sm), pill(alpha));
     icons::paint(
         ui.painter(),
         Icon::TheaterExit,
@@ -864,7 +864,7 @@ pub fn kino_bar(ui: &mut Ui, room: Rect, label: Option<(bool, String, String)>) 
             vec2((content + 24.0).min(max.max(60.0)), 34.0),
         );
         ui.painter()
-            .rect_filled(chip, corner(theme.radius.md), pill(0.72));
+            .rect_filled(chip, corner(theme.radius.sm), pill(0.72));
         let painter = ui.painter().with_clip_rect(chip.shrink2(vec2(12.0, 0.0)));
         x += 12.0;
         if let Some(b) = badge {

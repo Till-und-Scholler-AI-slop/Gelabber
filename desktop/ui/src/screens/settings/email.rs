@@ -242,16 +242,11 @@ fn show_dialog(
                         ui.add_space(GAP);
                         dialog_error(ui, &d.errors);
                         let mut sure = false;
-                        ui.allocate_ui_with_layout(
-                            vec2(ui.available_width(), 36.0),
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                let submit = Button::new(texts::security_email_submit());
-                                sure = ui.add(submit.primary().pending(pending)).clicked();
-                                back = ui.add(Button::new(common::back()).ghost()).clicked();
-                            },
-                        );
+                        crate::widgets::modal::footer(ui, |ui| {
+                            let submit = Button::new(texts::security_email_submit());
+                            sure = ui.add(submit.primary().pending(pending)).clicked();
+                            back = ui.add(Button::new(common::back()).ghost()).clicked();
+                        });
                         return (false, sure);
                     }
                     Step::Form => {
@@ -300,13 +295,10 @@ fn show_dialog(
                 ui.add_space(4.0);
                 let width = ui.available_width();
                 tagged(ui, template, email, Some(width));
-                ui.add_space(GAP);
                 let mut close = false;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| close = ui.add(Button::new(common::close()).primary()).clicked(),
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    close = ui.add(Button::new(common::close()).primary()).clicked()
+                });
                 (close, false)
             },
             None,
@@ -532,7 +524,7 @@ mod tests {
         wait_for_label(&mut h, "Zum Anmelden mit deiner E-Mail-Adresse.");
         change_to(&mut h, NEW);
         click_role(&mut h, Role::Button, "Weiter");
-        wait_for_text(&mut h, "Dieser Server verschickt keine E-Mails");
+        wait_for_text(&mut h, "Die neue Adresse wird nicht bestätigt.");
         h.get_by_label(NEW);
         assert!(sent.lock().is_empty(), "nothing is sent before");
         // "Zurück" keeps what was typed.

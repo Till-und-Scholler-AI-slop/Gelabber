@@ -7,9 +7,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    RESEND_COOLDOWN_S, Request, SignInRequest, banner, device_sign_in, fail, focus_invalid,
-    invite_banner, layout, oidc, oidc_error_line, restore, seconds_left,
-    sign_in_code::after_sign_in, sign_in_error, submit_after,
+    RESEND_COOLDOWN_S, Request, SignInRequest, device_sign_in, fail, focus_invalid, invite_banner,
+    layout, oidc, oidc_error_line, restore, seconds_left, sign_in_code::after_sign_in,
+    sign_in_error, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -172,9 +172,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         if invited {
             invite_banner(ui);
         }
-        if let Some(notice) = &ended {
-            banner(ui, notice, false);
-        }
         layout::heading(ui, auth::login_title());
         signed_in_accounts(ui, &accounts);
         let register = with_query(
@@ -190,6 +187,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             {
                 app.nav.navigate(&register);
             }
+        } else if let Some(notice) = &ended {
+            // Why the session ended, in the place of the way to a new account.
+            layout::notice_lead(ui, notice);
         } else if layout::lead_with_link(ui, auth::login_no_account(), auth::login_register()) {
             app.nav.navigate(&register);
         }
@@ -261,14 +261,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
         focus_invalid(ui, &mut s.errors);
         ui.add_space(space::S3);
-        if super::wide_button(ui, auth::device_sign_in(), false) {
-            // A sign-in in the browser gives way.
-            s.provider.cancel();
-            s.device = Some(device_sign_in::DeviceSignIn::open(app));
+        match layout::small_links(ui, &[auth::page_forgot_password(), auth::device_sign_in()]) {
+            Some(0) => {
+                let typed = s.email.trim();
+                app.nav
+                    .navigate(&with_query("/forgot-password", &[("email", typed)]));
+            }
+            Some(_) => {
+                // A sign-in in the browser gives way.
+                s.provider.cancel();
+                s.device = Some(device_sign_in::DeviceSignIn::open(app));
+            }
+            None => {}
         }
-
-        ui.add_space(space::S5);
-        recovery(ui, app, &s.email);
     });
 }
 
@@ -387,35 +392,6 @@ fn confirmation_help(ui: &mut Ui, app: &mut AppCtx, s: &mut State, reason: HelpR
             let typed = s.email.trim().to_owned();
             app.nav
                 .navigate(&with_query("/forgot-password", &[("email", &typed)]));
-        }
-    }
-}
-
-/// `.auth-recovery`: the "Passwort vergessen?" link when the server sends
-/// mail, the hint when it does not, an empty 20px line while unknown.
-fn recovery(ui: &mut Ui, app: &mut AppCtx, email: &str) {
-    let theme = Theme::of(ui.ctx());
-    let style = text::META.size(13.0);
-    match app.account_mail {
-        Some(true) => {
-            if layout::recovery_link(ui, auth::page_forgot_password()) {
-                let typed = email.trim();
-                app.nav
-                    .navigate(&with_query("/forgot-password", &[("email", typed)]));
-            }
-        }
-        Some(false) => {
-            let block = Block::wrapped(
-                ui,
-                auth::login_forgot_password_no_mail(),
-                style,
-                theme.c.muted,
-                ui.available_width(),
-            );
-            layout::show_block(ui, &block);
-        }
-        None => {
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
         }
     }
 }

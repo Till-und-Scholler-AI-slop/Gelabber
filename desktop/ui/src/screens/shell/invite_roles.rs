@@ -51,12 +51,7 @@ impl InviteRoles {
         given: &BTreeSet<Uuid>,
     ) -> Option<Uuid> {
         let c = Theme::of(ui.ctx()).c;
-        text::label(
-            ui,
-            &servers::invite_roles().to_uppercase(),
-            text::CAPS,
-            c.muted,
-        );
+        text::label(ui, servers::invite_roles(), text::GROUP, c.muted);
         let mut pressed = None;
         egui::ScrollArea::vertical()
             .id_salt("invite-roles")

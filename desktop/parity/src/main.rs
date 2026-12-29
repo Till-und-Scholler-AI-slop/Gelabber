@@ -804,6 +804,11 @@ fn page_app(cc: &eframe::CreationContext<'_>, page: &str, query: &str) -> gelabb
     let query = gelabber_ui::Location::parse(&format!("/{query}"));
     gelabber_ui::Launcher::setup(
         cc,
+        // Nothing listens there: a render never reaches gelabber.com.
+        gelabber_ui::setup::Hosted {
+            name: "gelabber.com",
+            origin: "http://127.0.0.1:9",
+        },
         query.query("server").map(str::to_owned),
         query.query("error").map(|message| {
             gelabber_ui::setup::Failure::new(message, query.query("detail").map(str::to_owned))

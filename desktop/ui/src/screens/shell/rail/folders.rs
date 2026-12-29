@@ -13,7 +13,6 @@ use crate::icons::{self, Icon};
 use crate::initials::tile_initials;
 use crate::screens::shell::common;
 use crate::screens::shell::row_menu::{self, Owner};
-use crate::text::TextStyle;
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::count_badge;
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -195,7 +194,7 @@ impl<'a> Folder<'a> {
                 Rect::from_min_size(corner + at, Vec2::splat(FACE)),
                 theme.radius.lg * 0.85,
                 server,
-                (&initial, TextStyle::new(9.0, 600.0, 1.0)),
+                (&initial, crate::text::glyph(9.0)),
                 1.0,
             );
         }

@@ -1156,10 +1156,9 @@ fn popovers_open_with_the_focus_where_the_web_puts_it() {
     assert_eq!(focused(&h).as_deref(), Some("Mikrofon wählen"));
 }
 
-/// The sidebar column's right border runs on down between the user panel
-/// and the call bar (`.user-panel` sits inside `.channel-sidebar`), and
-/// every separator is one whole device pixel, as Chromium draws `1px`, at
-/// the standard text size (1.125) and at 150 % too.
+/// No line parts the sidebar from the page, whose surfaces differ; the line
+/// over the bottom strip is one whole device pixel, at the standard text
+/// size (1.125) and at 150 % too.
 #[test]
 fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
     let border = crate::theme::Theme::dark().c.border;
@@ -1171,14 +1170,9 @@ fn separators_run_through_the_bottom_strip_one_device_pixel_wide() {
         let image = h.render().expect("render");
         let is_border = |x: u32, y: u32| image.get_pixel(x, y).0[..3] == border.to_array()[..3];
         let device = |v: f32| (v * ppp).round() as u32;
-        // The column 287: in the sidebar, the user panel's strip, and only there.
         let x = device(287.0);
         for y in [device(400.0), device(772.0), device(799.0)] {
-            assert!(is_border(x, y), "{ppp}: border at {x},{y}");
-            assert!(
-                !is_border(x - 1, y) && !is_border(x + 1, y),
-                "{ppp}: one pixel at {x},{y}"
-            );
+            assert!(!is_border(x, y), "{ppp}: no border at {x},{y}");
         }
         // The bottom strip's top line, over the user panel and the call bar.
         let y = device(744.0);

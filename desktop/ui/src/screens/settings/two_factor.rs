@@ -589,17 +589,12 @@ fn codes_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut CodesStep) -> Next {
                         s.saved.store(true, Ordering::Release);
                     }
                 });
-                ui.add_space(GAP);
                 let mut done = false;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        done = ui
-                            .add(Button::new(texts::security_two_factor_codes_done()).primary())
-                            .clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    done = ui
+                        .add(Button::new(texts::security_two_factor_codes_done()).primary())
+                        .clicked();
+                });
                 done
             },
             None,
@@ -615,7 +610,7 @@ fn codes_list(ui: &mut Ui, codes: &[String]) {
     let theme = Theme::of(ui.ctx());
     egui::Frame::new()
         .fill(theme.c.surface)
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .inner_margin(12.0)
         .show(ui, |ui| {
             let width = ui.available_width();

@@ -80,10 +80,9 @@ pub fn show(
     rights: &Rights,
     page: &mut Page,
 ) {
-    let held = rights.held.as_deref();
-    let tools = tools(ui, client, theme, area, held, page);
+    let tools = tools(ui, client, theme, area, rights, page);
     let mut top = tools.top();
-    if page.scene.full && held.is_none() {
+    if page.scene.full && !rights.held {
         top = notice(ui, theme, area, top - GAP).top();
     }
     let bottom = if area.width() > STACKED {
@@ -159,11 +158,11 @@ fn tools(
     client: &Client,
     theme: &Theme,
     area: Rect,
-    held: Option<&str>,
+    rights: &Rights,
     page: &mut Page,
 ) -> Rect {
     let max = (area.width() - 2.0 * (EDGE + PAD)).max(BUTTON);
-    let now = page.tool_now(held.is_some());
+    let now = page.tool_now(rights.held);
     let all = area.width() > STACKED;
     let colors = if all || now.draws() {
         &BoardColor::ALL[..]
@@ -175,14 +174,14 @@ fn tools(
     } else {
         &[]
     };
-    let tools = if held.is_some() { &TOOLS[..1] } else { &TOOLS };
-    let reason = held.map(|held| {
+    let tools = if rights.held { &TOOLS[..1] } else { &TOOLS };
+    let reason = rights.reason.as_deref().map(|reason| {
         let room = (max - BUTTON - GROUP_GAP - 8.0).max(80.0);
-        Block::wrapped(ui, held, text::UI, theme.c.muted, room)
+        Block::wrapped(ui, reason, text::UI, theme.c.muted, room)
     });
-    let (places, mut size) = match &reason {
-        Some(_) => flow(&[1], max),
-        None => flow(&[TOOLS.len(), colors.len(), sizes.len(), 1], max),
+    let (places, mut size) = match rights.held {
+        true => flow(&[1], max),
+        false => flow(&[TOOLS.len(), colors.len(), sizes.len(), 1], max),
     };
     if let Some(reason) = &reason {
         size.x += GROUP_GAP + reason.width() + 8.0;
@@ -231,7 +230,13 @@ fn tools(
         reason.paint(ui.painter(), at);
         let id = Id::unique("gelabber-whiteboard-reason");
         let line = ui.interact(Rect::from_min_size(at, reason.size()), id, Sense::hover());
-        announce(&line, Role::Label, held.unwrap_or_default());
+        announce(
+            &line,
+            Role::Label,
+            rights.reason.as_deref().unwrap_or_default(),
+        );
+    }
+    if rights.held {
         return rect;
     }
     for &color in colors {

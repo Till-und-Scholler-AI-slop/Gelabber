@@ -1969,7 +1969,7 @@ mod tests {
         assert_eq!(error.code(), "update_required");
         assert_eq!(
             error.text(),
-            "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
+            "Diese Version ist zu alt. Lade die neue herunter."
         );
         assert_eq!(refusals.load(Ordering::SeqCst), 2);
         // Other refusals leave it alone.
@@ -2272,11 +2272,11 @@ mod tests {
         }
         assert_eq!(
             api("password_required").text(),
-            "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden."
+            "Lege zuerst ein Passwort fest."
         );
         assert_eq!(
             api("last_sign_in_method").text(),
-            "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
+            "Lege zuerst ein Passwort fest."
         );
     }
 
@@ -2570,7 +2570,7 @@ mod tests {
         assert_eq!(api("owns_servers").code(), "owns_servers");
         assert_eq!(
             api("owns_servers").text(),
-            "Dir gehören noch Server. Übergib sie an ein anderes Mitglied oder lösche sie zuerst."
+            "Übergib oder lösche zuerst deine Server."
         );
         assert_eq!(api("export_pending").code(), "export_pending");
         assert_eq!(

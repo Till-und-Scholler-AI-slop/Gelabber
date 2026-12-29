@@ -307,13 +307,7 @@ mod tests {
             channels: HashMap::from([(s, c)]),
             dm: Some(d),
             recent: vec![d, c],
-            first_steps: HashMap::from([(
-                s,
-                Kept {
-                    hidden: true,
-                    opened_settings: false,
-                },
-            )]),
+            first_steps: HashMap::from([(s, Kept { hidden: true })]),
             collapsed_welcome: HashMap::from([(s, DateTime::UNIX_EPOCH)]),
             settings_area: Some("security".into()),
         };

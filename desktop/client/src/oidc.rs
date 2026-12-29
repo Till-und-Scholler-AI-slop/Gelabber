@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(error.code(), "expired");
         assert_eq!(
             error.to_string(),
-            "Die Anmeldung ist abgelaufen oder wurde in einem anderen Browser gestartet. Bitte noch einmal versuchen."
+            "Anmeldung abgelaufen. Versuche es noch einmal."
         );
         assert!(TcpStream::connect(("127.0.0.1", port)).await.is_err());
     }

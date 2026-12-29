@@ -219,6 +219,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("username", "taken") => return auth::field_error_username_taken().into(),
         ("username", "unknown") => return auth::field_error_username_unknown().into(),
         ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
+        ("email", "required") => return auth::field_error_email_required().into(),
+        ("password", "required") => return auth::field_error_password_required().into(),
         ("email", "unchanged") => return auth::field_error_email_unchanged().into(),
         // The code of a device waiting for approval (GEL-266).
         ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
@@ -749,7 +751,7 @@ impl FormErrors {
     /// `setFields`: client-side check results, in form order.
     pub fn set_fields(&mut self, fields: Vec<(&str, String)>) {
         self.focus = fields.first().map(|(f, _)| (*f).to_owned());
-        self.form = (fields.len() > 1).then(|| auth::error_validation_failed().to_owned());
+        self.form = None;
         self.reference = None;
         self.fields = fields.into_iter().map(|(f, m)| (f.to_owned(), m)).collect();
     }
@@ -798,10 +800,10 @@ impl FormErrors {
         self.disabled = failure.disabled.clone().filter(|_| fields.is_empty());
         self.form = if fields.is_empty() {
             Some(failure_message(failure, chrono::Utc::now()))
-        } else if fields.len() > 1 {
-            Some(auth::error_validation_failed().to_owned())
         } else {
-            None
+            // What the form has no field for is said for the whole of it.
+            let homeless = fields.iter().find(|(f, _)| !order.contains(&f.as_str()));
+            homeless.map(|(_, message)| message.clone())
         };
         self.focus = order
             .iter()
@@ -845,10 +847,7 @@ mod tests {
         let now = chrono::Utc::now();
         let slow = Failure::from_api(&ApiError::timeout("search"));
         assert_eq!(slow.code, "timeout");
-        assert_eq!(
-            failure_message(&slow, now),
-            "Der Server antwortet nicht. Bitte noch einmal versuchen."
-        );
+        assert_eq!(failure_message(&slow, now), "Gelabber antwortet nicht.");
         let lost = Failure::from_api(&ApiError::network(
             gelabber_client::NetworkFault::Interrupted,
             "reset",
@@ -870,7 +869,7 @@ mod tests {
         );
         assert_eq!(
             field_message("password", "required"),
-            "Passwort: Angabe fehlt."
+            "Gib dein Passwort ein."
         );
         assert_eq!(
             field_message("password", "too_short"),
@@ -895,11 +894,9 @@ mod tests {
         let mut errors = FormErrors::default();
         errors.set_fields(vec![("email", "x".into())]);
         assert_eq!(errors.form, None);
+        // Each field says what is wrong with it; no line repeats that.
         errors.set_fields(vec![("email", "x".into()), ("password", "y".into())]);
-        assert_eq!(
-            errors.form.as_deref(),
-            Some("Bitte die markierten Felder prüfen.")
-        );
+        assert_eq!(errors.form, None);
         errors.clear_field("email");
         assert_eq!(errors.form, None);
         let mut errors = FormErrors::default();
@@ -954,7 +951,7 @@ mod tests {
         assert_eq!(plain.cooldown(), 0);
         assert_eq!(
             plain.form.as_deref(),
-            Some("Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.")
+            Some("Zu viele Anfragen. Warte kurz.")
         );
     }
 
@@ -1010,13 +1007,13 @@ mod tests {
         );
         assert_eq!(
             field_message("role_ids", "invalid"),
-            "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal."
+            "Eine Rolle wurde gelöscht. Prüfe die Auswahl."
         );
         {
             let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
             assert_eq!(
                 field_message("role_ids", "invalid"),
-                "A role was deleted in the meantime. Check the selection and save again."
+                "A role was deleted. Check the selection."
             );
         }
         assert_eq!(
@@ -1124,8 +1121,8 @@ mod tests {
         let cases = [
             (
                 "role_hierarchy",
-                "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
-                "You can only do this for roles and members ranked below your highest role.",
+                "Geht nur unter deiner höchsten Rolle.",
+                "Only works below your highest role.",
             ),
             (
                 "permission_not_held",
@@ -1182,9 +1179,7 @@ mod tests {
         assert!(day.ends_with("November 2026"), "{day}");
         assert_eq!(
             failure_message(&declined, now),
-            format!(
-                "Deine Anfrage wurde nicht angenommen. Du kannst ab dem {day} wieder anfragen."
-            )
+            format!("Nicht angenommen. Wieder möglich ab {day}.")
         );
         // Without the wait it is the plain line.
         let plain = Failure {
@@ -1266,7 +1261,7 @@ mod tests {
         let mut said = Vec::new();
         for field in ["before", "after", "limit", "offset", "filter"] {
             let text = field_message(field, "invalid");
-            assert_eq!(text, "Diese Liste konnte nicht geladen werden.", "{field}");
+            assert_eq!(text, "Liste nicht geladen.", "{field}");
             said.push(text);
         }
         said.push(field_message("user_id", "required"));
@@ -1328,18 +1323,12 @@ mod tests {
         );
         assert_eq!(
             field_message("attachment_ids.1", "too_long"),
-            "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
+            "Bild zu groß, höchstens 64 Megapixel."
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         let english = [
-            (
-                field_message("before", "invalid"),
-                "This list could not be loaded.",
-            ),
-            (
-                field_message("limit", "invalid"),
-                "This list could not be loaded.",
-            ),
+            (field_message("before", "invalid"), "List not loaded."),
+            (field_message("limit", "invalid"), "List not loaded."),
             (
                 field_message("user_id", "required"),
                 "This person could not be found.",
@@ -1428,7 +1417,7 @@ mod tests {
         assert_eq!(
             sent,
             SendFailure {
-                text: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.".into(),
+                text: "Höchstens 20 Erwähnungen pro Nachricht.".into(),
                 retry: false,
             }
         );
@@ -1436,14 +1425,11 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             failure_message(&Failure::from_api(&refused), now),
-            "This server allows at most 20 mentions per message."
+            "At most 20 mentions per message."
         );
         // A refusal without its limit still says why.
         let plain = Failure::from_api(&api(422, "too_many_mentions", serde_json::json!({})));
-        assert_eq!(
-            failure_message(&plain, now),
-            "This message has more mentions than this server allows."
-        );
+        assert_eq!(failure_message(&plain, now), "Too many mentions.");
         let blocked = Failure::from_api(&api(403, "name_blocked", serde_json::json!({})));
         assert_eq!(
             failure_message(&blocked, now),
@@ -1467,10 +1453,7 @@ mod tests {
                 "joins_paused",
                 "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
             ),
-            (
-                "dms_paused",
-                "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
-            ),
+            ("dms_paused", "Neue Direktnachrichten sind gerade pausiert."),
             (
                 "waiting_period",
                 "Du kannst auf diesem Server bald schreiben.",
@@ -1501,7 +1484,7 @@ mod tests {
         );
         assert_eq!(
             send("dms_paused").text,
-            "New direct messages are paused right now in a server you share."
+            "New direct messages are paused right now."
         );
     }
 
@@ -1525,7 +1508,7 @@ mod tests {
         assert_eq!(shown_reference(&fault), Some("9f2c41d07ab3e815"));
         assert_eq!(
             failure_message(&fault, now),
-            "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
+            "Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"
         );
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1566,7 +1549,7 @@ mod tests {
         assert_eq!(errors.reference.as_deref(), Some("9f2c41d07ab3e815"));
         assert_eq!(
             errors.form.as_deref(),
-            Some("Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
+            Some("Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815")
         );
         let mut fields = fault.clone();
         fields.fields.insert("name".into(), "too_long".into());
@@ -1600,7 +1583,7 @@ mod tests {
                 &api(422, "validation_failed", json!({ "gif": "unavailable" })),
                 true
             ),
-            ("GIFs are switched off on this instance.".into(), false)
+            ("Your operator has switched GIFs off.".into(), false)
         );
         let mut busy = api(429, "rate_limited", json!({}));
         assert_eq!(
@@ -1710,7 +1693,7 @@ mod tests {
         for (fields, text) in [
             (
                 json!({ "content": "request_link" }),
-                "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
+                "Noch keine Links, bis die Anfrage angenommen ist.",
             ),
             (
                 json!({ "content": "request_mention" }),
@@ -1718,11 +1701,11 @@ mod tests {
             ),
             (
                 json!({ "gif": "request_text_only" }),
-                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+                "In einer Nachrichtenanfrage geht nur Text.",
             ),
             (
                 json!({ "attachment_ids": "request_text_only" }),
-                "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+                "In einer Nachrichtenanfrage geht nur Text.",
             ),
         ] {
             assert_eq!(
@@ -1733,10 +1716,7 @@ mod tests {
         }
         assert_eq!(
             case(409, "message_request_limit", json!({})),
-            (
-                "Mehr Nachrichten gehen erst, wenn die Anfrage angenommen ist.".to_owned(),
-                false
-            )
+            ("Warte, bis die Anfrage angenommen ist.".to_owned(), false)
         );
     }
 

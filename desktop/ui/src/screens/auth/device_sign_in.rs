@@ -181,8 +181,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut DeviceSignIn, redirect: Optio
                     ui.add_space(space::S5);
                 }
                 code_line(ui, &format_device_code(&shown.code.code));
-                ui.add_space(space::S3);
-                muted_line(ui, auth::device_sign_in_renewed());
             }
         }
         ui.add_space(space::S6);
@@ -288,14 +286,9 @@ mod tests {
         });
         let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
         wait_for_label(&mut harness, OPEN);
-        click_role(&mut harness, Role::Button, OPEN);
+        click_role(&mut harness, Role::Link, OPEN);
         wait_for_label(&mut harness, "ABCD-2345");
-        for label in [
-            "QR-Code zum Anmelden dieses Geräts",
-            "Läuft der Code ab, erscheint von selbst ein neuer.",
-        ] {
-            assert!(harness.query_by_label(label).is_some(), "{label}");
-        }
+        harness.get_by_label("QR-Code zum Anmelden dieses Geräts");
         assert!(harness.query_by_label("E-Mail-Adresse").is_none());
         wait_for_path(&mut harness, "/settings/profile");
         assert!(signed_in.load(Ordering::SeqCst));
@@ -330,7 +323,7 @@ mod tests {
         });
         let mut harness = launcher(&api, "/login");
         wait_for_label(&mut harness, OPEN);
-        click_role(&mut harness, Role::Button, OPEN);
+        click_role(&mut harness, Role::Link, OPEN);
         wait_for_label(&mut harness, "ABCD-2345");
         wait_for_label(&mut harness, "MNPQ-2345");
         assert_eq!(made.load(Ordering::SeqCst), 3);
@@ -367,11 +360,8 @@ mod tests {
         });
         let mut harness = launcher(&api, "/login");
         wait_for_label(&mut harness, OPEN);
-        click_role(&mut harness, Role::Button, OPEN);
-        crate::app::testkit::wait_for_text(
-            &mut harness,
-            "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
-        );
+        click_role(&mut harness, Role::Link, OPEN);
+        crate::app::testkit::wait_for_text(&mut harness, "Zu viele Anfragen. Warte kurz.");
         click_role(&mut harness, Role::Button, "Erneut versuchen");
         wait_for_label(&mut harness, "ABCD-2345");
     }

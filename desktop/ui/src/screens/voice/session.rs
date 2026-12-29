@@ -184,6 +184,10 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
         s.raw_server(join.server)
             .and_then(|v| crate::timeout::hold(ctx, v, now))
     });
+    if hold == Some(gelabber_client::Hold::Rules) {
+        crate::screens::shell::rules::open(ctx, join.server);
+        return false;
+    }
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
         return false;

@@ -373,7 +373,7 @@ fn a_sent_request_message_counts_down_at_once() {
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 2 Nachrichten, nur Text.",
     );
     crate::app::testkit::click_node(&mut harness, "the composer", |h| {
         h.query_by_label_contains("Nachricht an")
@@ -383,11 +383,11 @@ fn a_sent_request_message_counts_down_at_once() {
     harness.key_press(egui::Key::Enter);
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 1 Nachricht, nur Text.",
     );
     harness.event(egui::Event::Text("Noch eine".into()));
     harness.key_press(egui::Key::Enter);
-    let full = "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+    let full = "Warte, bis Jonas annimmt.";
     wait_for_label(&mut harness, full);
     assert_eq!(sent.load(Ordering::SeqCst), 2);
     // The fetches only confirm it.
@@ -437,13 +437,11 @@ fn a_request_composer_offers_text_alone_and_waits_after_the_last_message() {
         match n {
             0 => assert!(field && gif, "an accepted DM: field {field}, GIF {gif}"),
             1 => {
-                harness.get_by_label(
-                    "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
-                );
+                harness.get_by_label("Bis Jonas annimmt: noch 1 Nachricht, nur Text.");
                 assert!(field && !gif, "a request: field {field}, GIF {gif}");
             }
             _ => {
-                let waits = "Nachrichtenanfrage: Warte, bis Jonas annimmt. Mehr Nachrichten gehen erst danach.";
+                let waits = "Warte, bis Jonas annimmt.";
                 assert_eq!(harness.query_all_by_label(waits).count(), 1, "said once");
                 assert!(!field && !gif, "full: field {field}, GIF {gif}");
             }
@@ -503,7 +501,7 @@ fn a_lost_request_send_asks_the_server_what_counted() {
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, gehen noch 2 Nachrichten, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 2 Nachrichten, nur Text.",
     );
     crate::app::testkit::click_node(&mut harness, "the composer", |h| {
         h.query_by_label_contains("Nachricht an")
@@ -513,7 +511,7 @@ fn a_lost_request_send_asks_the_server_what_counted() {
     harness.key_press(egui::Key::Enter);
     wait_for_label(
         &mut harness,
-        "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
+        "Bis Jonas annimmt: noch 1 Nachricht, nur Text.",
     );
     crate::app::testkit::wait_until_idle(&mut harness);
     assert_eq!(saved.load(Ordering::SeqCst), 1);

@@ -148,14 +148,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let row = RowPerson {
             id: user,
             name: &person.name,
-            style: Default::default(),
             avatar_url: person.avatar_url.as_deref(),
-            frame: None,
             under: Some(&since),
-            note: None,
-            clickable: false,
+            ..RowPerson::default()
         };
-        if person_row(ui, app, &row, None, buttons, width).is_some() {
+        if person_row(ui, app, &row, Vec::new(), buttons, width).is_some() {
             app.client.unblock_user(user);
         }
     }

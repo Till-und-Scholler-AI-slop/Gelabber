@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn a_picture_that_moves_is_refused() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let animated = Some("Animierte Bilder gehen nicht. Nimm ein Bild ohne Animation.".into());
+        let animated = Some("Animierte Bilder gehen nicht.".into());
         assert_eq!(error(&gif(2)), animated);
         // An APNG: the chunk that says so follows the header.
         let mut png = encoded(8, 8, RED, ImageFormat::Png);

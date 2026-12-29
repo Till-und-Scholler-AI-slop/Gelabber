@@ -4,7 +4,7 @@
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
-use egui::{Context, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Context, Id, Key, Modifiers, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::{chat as texts, shell};
 
 use super::formatting::{Draft, Format};
@@ -182,12 +182,12 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         Sense::hover(),
     );
     ui.painter()
-        .add(theme.shadow_1.as_shape(rect, corner(theme.radius.md)));
+        .add(theme.shadow_1.as_shape(rect, corner(theme.radius.sm)));
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.elevated,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let mut picked = None;
@@ -202,9 +202,9 @@ fn buttons(ui: &mut Ui, bar: Id, draft: &Draft) -> Option<Format> {
         let response = ui.interact(r, bar.with(format), Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
         let color = if on {
-            let fill = c.accent.gamma_multiply(0.18);
+            let fill = c.selected;
             ui.painter().rect_filled(r, corner(theme.radius.sm), fill);
-            c.accent_text
+            c.text
         } else if response.hovered() {
             ui.painter()
                 .rect_filled(r, corner(theme.radius.sm), c.hover);

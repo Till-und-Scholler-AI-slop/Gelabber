@@ -995,8 +995,8 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
         ui.allocate_exact_size(egui::vec2(ui.available_width(), LIST), egui::Sense::hover());
     ui.painter().rect_stroke(
         rect,
-        crate::theme::corner(7.0),
-        egui::Stroke::new(1.0, c.border),
+        crate::theme::corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.border),
         egui::StrokeKind::Inside,
     );
     let inner = rect.shrink(1.0);
@@ -1060,7 +1060,7 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response
     };
     let row = rect.shrink2(egui::vec2(4.0, 1.0));
     ui.painter()
-        .rect_filled(row, crate::theme::corner(5.0), fill);
+        .rect_filled(row, crate::theme::corner(theme.radius.sm), fill);
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring_edge(ui.painter(), row, 5.0, &theme);
     }

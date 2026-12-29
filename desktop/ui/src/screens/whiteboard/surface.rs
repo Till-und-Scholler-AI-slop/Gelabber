@@ -76,7 +76,7 @@ pub fn show(
     let label = texts::elements(page.scene.elements.len());
     crate::widgets::announce(&board, Role::Image, &label);
 
-    let tool = page.tool_now(rights.held.is_some());
+    let tool = page.tool_now(rights.held);
     let space = keys(ui, client, area, rights, page);
     wheel(ui, &board, area, page);
     pointer(
@@ -197,7 +197,7 @@ fn keys(ui: &Ui, client: &Client, area: Rect, rights: &Rights, page: &mut Page) 
     {
         return false;
     }
-    let writes = rights.held.is_none();
+    let writes = !rights.held;
     if writes && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
         page.undo(client);
     }

@@ -341,7 +341,7 @@ mod tests {
         let _config = TempConfig::new("settings-about-no-legal");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, "/settings/about");
-        wait_for_text(&mut harness, "Diese Instanz hat kein Impressum");
+        wait_for_text(&mut harness, "Dein Betreiber hat keine rechtlichen Seiten");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Impressum")

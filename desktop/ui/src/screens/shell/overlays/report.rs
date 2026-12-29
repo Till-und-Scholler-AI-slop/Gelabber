@@ -11,7 +11,7 @@ use gelabber_i18n::{common, discovery as texts};
 use uuid::Uuid;
 
 use super::confirm::Question;
-use super::notify::radio_card;
+use super::notify::radio_row;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
 use crate::task::{Pending, poll};
@@ -105,12 +105,12 @@ impl Target {
         }
     }
 
-    fn lead(&self) -> String {
+    fn lead(&self) -> &'static str {
         match self {
-            Self::Server { name, .. } => texts::report_lead(name),
-            Self::Message { name, .. } => texts::report_lead_message(name),
-            Self::Account { name, .. } => texts::report_lead_account(name),
-            Self::Flag { .. } => texts::flag_lead().to_owned(),
+            Self::Server { .. } => texts::report_lead(),
+            Self::Message { .. } => texts::report_lead_message(),
+            Self::Account { .. } => texts::report_lead_account(),
+            Self::Flag { .. } => texts::flag_lead(),
         }
     }
 
@@ -185,31 +185,25 @@ pub(crate) fn buttons(
     pending: bool,
     cooldown: u64,
 ) -> (bool, bool) {
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            let sent = if cooldown > 0 {
-                // Each second drops one, as useCooldown's timer does.
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(250));
-                let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
-                ui.add(Button::new(&waiting).primary().disabled(true));
-                false
-            } else {
-                ui.add(
-                    Button::new(submit)
-                        .primary()
-                        .pending(pending.then_some(sending)),
-                )
-                .clicked()
-            };
-            let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-            (cancel, sent)
-        },
-    )
-    .inner
+    crate::widgets::modal::footer(ui, |ui| {
+        let sent = if cooldown > 0 {
+            // Each second drops one, as useCooldown's timer does.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
+            ui.add(Button::new(&waiting).primary().disabled(true));
+            false
+        } else {
+            ui.add(
+                Button::new(submit)
+                    .primary()
+                    .pending(pending.then_some(sending)),
+            )
+            .clicked()
+        };
+        let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+        (cancel, sent)
+    })
 }
 
 pub(crate) fn form_error(ui: &mut Ui, errors: &FormErrors) {
@@ -268,28 +262,22 @@ fn thanks(ui: &mut Ui, app: &mut AppCtx, target: &Target) -> bool {
             )
         })
     });
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            let close = ui.add(Button::new(common::close()).primary()).clicked();
-            if let Some((user, name)) = person
-                && known
-                && !blocked
-            {
-                let label = texts::report_block(name);
-                let block = Button::new(&label)
-                    .variant(ButtonVariant::DangerOutline)
-                    .disabled(busy);
-                if ui.add(block).clicked() {
-                    super::ask(ui.ctx(), Question::block(user, name));
-                }
+    crate::widgets::modal::footer(ui, |ui| {
+        let close = ui.add(Button::new(common::close()).primary()).clicked();
+        if let Some((user, name)) = person
+            && known
+            && !blocked
+        {
+            let label = texts::report_block(name);
+            let block = Button::new(&label)
+                .variant(ButtonVariant::DangerOutline)
+                .disabled(busy);
+            if ui.add(block).clicked() {
+                super::ask(ui.ctx(), Question::block(user, name));
             }
-            close
-        },
-    )
-    .inner
+        }
+        close
+    })
 }
 
 /// The reasons, the details and the buttons. True once cancelled.
@@ -297,13 +285,12 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let pending = d.pending.is_some();
-    lead(ui, &d.target.lead());
+    lead(ui, d.target.lead());
     if let Some((name, excerpt)) = d.target.quote() {
         quote(ui, name, excerpt);
     }
-    // The reasons: the legend, 8px, the cards 8px apart.
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S2;
+        ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
         let legend = Block::single(ui, texts::report_reason(), text::UI, c.text);
         let (rect, response) = ui.allocate_exact_size(vec2(width, legend.height()), Sense::hover());
@@ -311,7 +298,7 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
         crate::widgets::announce(&response, egui::Role::Label, texts::report_reason());
         for reason in REASONS {
             let checked = d.reason == Some(reason);
-            if radio_card(ui, reason_label(reason), None, checked, false) {
+            if radio_row(ui, reason_label(reason), checked, false) {
                 d.reason = Some(reason);
                 d.errors.clear_field("details");
                 d.errors.clear_field("reason");
@@ -563,7 +550,7 @@ mod tests {
         click_role(&mut harness, Role::MenuItem, "Nachricht melden");
         wait_for_label(
             &mut harness,
-            "Meldung zur Nachricht von Jonas. Sie geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird.",
+            "Der Betreiber sieht die Nachricht, wie sie jetzt ist.",
         );
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
@@ -611,7 +598,7 @@ mod tests {
         click_role(&mut harness, Role::Button, "Melden");
         wait_for_label(
             &mut harness,
-            "Meldung zu Jonas. Sie geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist.",
+            "Der Betreiber sieht das Profil, wie es jetzt ist.",
         );
         assert!(harness.query_by_label("Nachricht senden").is_none());
         click_role(&mut harness, Role::RadioButton, "Belästigung");
@@ -667,7 +654,7 @@ mod tests {
         click_role(&mut harness, Role::MenuItem, "An Moderation melden");
         wait_for_label(
             &mut harness,
-            "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.",
+            "Geht an die Moderation, nicht an den Betreiber.",
         );
         harness.get_by_label("Jonas: Kauft billige Uhren!");
         click_role(&mut harness, Role::RadioButton, "Spam");
@@ -736,10 +723,7 @@ mod tests {
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
         wait_for_label(&mut harness, "Server melden");
         click_role(&mut harness, Role::Button, "Server melden");
-        wait_for_label(
-            &mut harness,
-            "Meldung zu Wohnzimmer. Sie geht an den Betreiber.",
-        );
+        wait_for_label(&mut harness, "Geht an den Betreiber.");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");

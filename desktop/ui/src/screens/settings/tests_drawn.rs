@@ -1005,10 +1005,7 @@ fn the_last_way_to_sign_in_stays() {
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Entfernen")
             .hover();
         h.run_steps(30);
-        assert!(painted(
-            &h,
-            "Das ist deine letzte Möglichkeit, dich anzumelden."
-        ));
+        assert!(painted(&h, "Lege zuerst ein Passwort fest."));
         let h = security_with(with_passkeys(false, false, true, 2));
         assert_eq!(count_enabled(&h, "Entfernen"), 2);
 
@@ -1087,10 +1084,7 @@ fn removing_a_passkey_after_the_question() {
     );
     type_into(&mut h, "Aktuelles Passwort", "geheim");
     click_last(&mut h, egui::accesskit::Role::Button, "Entfernen");
-    wait_for_label(
-        &mut h,
-        "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
-    );
+    wait_for_label(&mut h, "Lege zuerst ein Passwort fest.");
     click_last(&mut h, egui::accesskit::Role::Button, "Entfernen");
     wait_for_label(&mut h, "Entfernt.");
     assert!(h.query_by_label("MacBook").is_none());

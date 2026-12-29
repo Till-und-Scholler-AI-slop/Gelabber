@@ -1,41 +1,78 @@
-//! The primitives of web/src/components/ui (ui.css), drawn by hand so every
-//! size, radius, border and state matches the CSS: buttons, fields, links,
-//! avatars, badges, tooltips, modal, popover, switch, checkbox, separators.
+//! What every screen is built from. A screen takes these and the theme's
+//! values; it draws no menu, dialog, scroll edge or movement of its own.
+//!
+//! - **Menus**: [`Popover`] stays inside the window, scrolls when it is
+//!   higher, grows out of the control's corner and fades out. Nothing to
+//!   switch on. Rows: [`menu_item`].
+//! - **Dialogs**: [`Modal`] keeps its title and its footer in place and
+//!   scrolls what lies between. Buttons that end a dialog go in the footer
+//!   through [`modal::buttons`], never in the body. A dialog of several
+//!   steps says which one it shows ([`Modal::step`]).
+//! - **Scrolling**: a plain `egui::ScrollArea` on the page or a sidebar has
+//!   soft edges already; on a card use [`scroll::soft`].
+//! - **Movement**: [`motion`], with the times of [`crate::theme::motion`].
+//! - **Text**: the styles of [`crate::text`]: `TIME` 11, `META` and `GROUP`
+//!   12, `UI` 13, `BODY` 14, `TITLE_SM` 16, `PAGE` 22; weights 400, 500, 600.
+//!   No capitals but "LIVE".
+//! - **Radii** `theme.radius`: `xs` a mark, `sm` a control, `lg` a card or
+//!   menu, `xl` a dialog. **Space** 4, 8, 12, 16, 24, 32. **Icons**
+//!   [`crate::icons::SM`], `MD`, `LG`: 14, 16, 20.
+//! - **Surfaces** `theme.c`: `rail`, `panel`, `bg`, `elevated`, each a step
+//!   nearer. Between two of them no line, or [`edge_h`] and [`edge_v`], which
+//!   draw one only in the themes that need it.
+//! - **Colour**: `accent` is for what waits for someone, where someone is,
+//!   and the one main action of a page. A choice is `selected`, a link or a
+//!   button text is `text`. `online` green, `live` coral, `danger` red mean
+//!   only that. A role's colour is in the name, never a dot.
 
 pub mod avatar;
 pub mod avatar_frame;
 pub mod badge;
 pub mod button;
 pub mod crop;
+pub mod empty;
 pub mod external;
 pub mod field;
 #[cfg(test)]
 mod gallery;
+pub mod glide;
 pub mod link;
+pub mod menu;
 pub mod modal;
+pub mod motion;
 pub mod opener;
+pub mod page_nav;
 pub mod popover;
 pub mod qr;
+pub mod save_bar;
+pub mod scroll;
 pub mod separator;
 pub mod skeleton;
 pub mod status;
 pub mod switch;
+pub mod tabs;
 pub mod tooltip;
+pub mod travel;
 pub mod typing;
+pub mod unfold;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
 pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
+pub use empty::empty;
 pub use field::{FieldOutput, TextField};
+pub use glide::Glide;
 pub use link::Link;
+pub use menu::menu;
 pub use modal::{Modal, ModalOutput, ModalWidth};
 pub use popover::{Popover, menu_item};
-pub use separator::{hairline_h, hairline_v, rule_h, rule_v};
+pub use separator::{edge_h, edge_v, hairline_h, hairline_v, line, rule_h, rule_v};
 pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
 pub use switch::{Checkbox, Switch};
 pub use tooltip::Tooltip;
 pub use typing::{TYPING_DOTS, typing_dots};
+pub use unfold::{details, unfold};
 
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
 
@@ -69,15 +106,9 @@ pub fn set_keyboard_focus(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("gelabber-keyboard-focus"), on));
 }
 
-/// The global focus ring (index.css): a 2px page-coloured gap around the
-/// box, then a 2px `--lr-focus` outline that follows its rounding.
+/// The focus ring: a gap of 2px around the box, then an outline of 2px that
+/// follows its rounding.
 pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, theme: &Theme) {
-    painter.rect_stroke(
-        rect.expand(1.0),
-        corner(radius + 1.0),
-        Stroke::new(2.0, theme.c.bg),
-        StrokeKind::Middle,
-    );
     painter.rect_stroke(
         rect.expand(3.0),
         corner(radius + 3.0),
@@ -86,39 +117,49 @@ pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, theme: &Theme) {
     );
 }
 
-/// A text field's focus (index.css `.ui-field:focus-visible`): a flush 1px
-/// ring outside its 1px border, so the frame reads 2px in `color` with no
-/// gap and no second frame (#561). Paint it after the box.
-pub fn field_focus_ring(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
+/// The ring of a text field the keyboard moved to, 2px over its border. While someone who clicked it writes, only the
+/// border brightens. Paint it after the box.
+pub fn field_focus_ring(painter: &Painter, rect: Rect, radius: f32, theme: &Theme, invalid: bool) {
+    if !invalid && !keyboard_focus(painter.ctx()) {
+        return;
+    }
+    let color = if invalid {
+        theme.c.danger
+    } else {
+        theme.c.focus
+    };
     painter.rect_stroke(
-        rect.expand(0.5),
-        corner(radius + 0.5),
-        Stroke::new(1.0, color),
-        StrokeKind::Middle,
+        rect.expand(1.0),
+        corner(radius + 1.0),
+        Stroke::new(2.0, color),
+        StrokeKind::Inside,
     );
 }
 
-/// A text field's box on the field tokens (`.ui-field`, #561): the field
-/// background, a 1px border in the focus (or danger) colour while focused,
-/// and the flush focus ring.
+/// A text field's box: the field background, a border that brightens while
+/// someone writes in it (red for a mistake), and the keyboard's ring.
 pub fn field_box(painter: &Painter, rect: Rect, theme: &Theme, focused: bool, invalid: bool) {
     let f = theme.field;
-    let border = if invalid {
-        theme.c.danger
-    } else if focused {
-        f.border_focus
-    } else {
-        f.border
-    };
     painter.rect(
         rect,
         corner(f.radius),
         f.bg,
-        Stroke::new(1.0, border),
+        line(painter.ctx(), field_border(theme, focused, invalid)),
         StrokeKind::Inside,
     );
     if focused {
-        field_focus_ring(painter, rect, f.radius, border);
+        field_focus_ring(painter, rect, f.radius, theme, invalid);
+    }
+}
+
+/// The colour of a text field's border.
+pub fn field_border(theme: &Theme, focused: bool, invalid: bool) -> Color32 {
+    if invalid {
+        theme.c.danger
+    } else if focused {
+        theme.field.border_focus
+    } else {
+        theme.field.border
     }
 }
 
@@ -145,21 +186,20 @@ pub fn focus_ring_inset(painter: &Painter, rect: Rect, radius: f32, theme: &Them
     );
 }
 
-/// A colour change eased over `--lr-dur-fast`, like the CSS transitions on
-/// hover and pressed states.
+/// A colour that answers the pointer: there at once, back in
+/// [`crate::theme::motion::FEEDBACK`].
 pub fn eased(ctx: &egui::Context, id: egui::Id, on: bool, from: Color32, to: Color32) -> Color32 {
-    let t = ctx.animate_bool_with_time(
-        id,
-        on,
-        crate::theme::motion::time(ctx, crate::theme::motion::FAST),
-    );
-    lerp(from, to, t)
+    lerp(from, to, answered(ctx, id, on))
+}
+
+fn answered(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    let back = crate::theme::motion::time(ctx, crate::theme::motion::FEEDBACK);
+    ctx.animate_bool_with_time(id, on, if on { 0.0 } else { back })
 }
 
 /// [`eased`] between two fills, each a colour or a gradient.
 pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: Fill) -> Fill {
-    let time = crate::theme::motion::time(ctx, crate::theme::motion::FAST);
-    from.lerp(to, ctx.animate_bool_with_time(id, on, time))
+    from.lerp(to, answered(ctx, id, on))
 }
 
 /// Per-channel lerp including alpha (premultiplied).

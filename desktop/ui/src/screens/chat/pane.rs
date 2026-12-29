@@ -76,7 +76,7 @@ pub enum Start {
 /// A post's title over its first message, beside the forum's icon.
 fn post_title(ui: &Ui, title: &str, width: f32) -> Block {
     let c = Theme::of(ui.ctx()).c;
-    Block::wrapped(ui, title, text::TITLE, c.text, width)
+    Block::wrapped(ui, title, text::PAGE, c.text, width)
 }
 
 /// A line under the start's first one, as "Dieser Kanal ist für …"
@@ -1801,7 +1801,7 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 (Icon::Hash, texts::list_start_of_channel())
             };
             icons::paint(ui.painter(), icon, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             label
         }
         Start::Dm {
@@ -1817,12 +1817,12 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
                 20.0,
             );
             y += 64.0 + 8.0 + 4.0;
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x, y));
             texts::list_start_of_dm()
         }
         Start::Group { name } => {
             icons::paint(ui.painter(), Icon::Users, pos2(x, y + 2.5), 20.0, c.muted);
-            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            Block::single(ui, name, text::PAGE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
             gelabber_i18n::dms::group_start()
         }
         Start::Post { title, tags } => {

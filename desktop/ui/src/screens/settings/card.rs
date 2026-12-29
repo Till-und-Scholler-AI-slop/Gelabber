@@ -304,7 +304,7 @@ impl LaidCard<'_> {
         let rect = Rect::from_min_size(min, vec2(width, height));
         let painter = ui.painter().clone();
         let accent = safe_color(person.accent_color.as_deref());
-        let ink = theme.name_ink(person.name_style.paint).fill;
+        let ink = theme.name_fill(person.name_style.paint);
         let tint = accent.filter(|_| person.style.card_tinted);
         let surface = card_style::surface(&theme, tint, ink);
         // A frame lies in the border's place, which then shows nothing.
@@ -1210,7 +1210,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             let painter = ui.painter();
             painter.rect(
                 frame,
-                corner(theme.radius.md),
+                corner(theme.radius.sm),
                 fill,
                 Stroke::new(1.0, if checked { c.accent } else { c.border }),
                 StrokeKind::Inside,
@@ -1218,7 +1218,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             if checked {
                 painter.rect_stroke(
                     frame.expand(0.5),
-                    corner(theme.radius.md + 0.5),
+                    corner(theme.radius.sm + 0.5),
                     Stroke::new(1.0, c.accent),
                     StrokeKind::Middle,
                 );
@@ -1453,7 +1453,7 @@ fn drop_mark(theme: &Theme, block: Rect) -> Shape {
     let c = &theme.c;
     egui::epaint::RectShape::new(
         block.expand(8.0),
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.accent.gamma_multiply(0.08),
         Stroke::new(2.0, c.accent),
         StrokeKind::Inside,
@@ -1482,7 +1482,7 @@ fn card_style_fields(ui: &mut Ui, style: &mut CardStyle, accented: bool) -> bool
             .iter()
             .position(|(name, _)| Some(*name) == value.as_deref())
             .map_or(0, |i| i + 1);
-        if let Some(i) = controls::chips(ui, id, &labels, at, 32.0, None)
+        if let Some(i) = controls::chips(ui, id, &labels, at, 32.0)
             && i != at
         {
             *value = i.checked_sub(1).map(|i| known[i].0.to_owned());
@@ -1552,7 +1552,7 @@ fn name_style_fields(ui: &mut Ui, style: &mut gelabber_client::PersonStyle, name
         .iter()
         .position(|f| *f == style.name_font)
         .unwrap_or(0);
-    if let Some(i) = controls::chips(ui, "name-font", &labels, at, 32.0, None)
+    if let Some(i) = controls::chips(ui, "name-font", &labels, at, 32.0)
         && i != at
     {
         style.name_font = fonts[i];
@@ -2256,7 +2256,7 @@ mod tests {
             crate::app::testkit::wait_until_idle(&mut harness);
             assert_eq!(
                 harness
-                    .query_by_role_and_label(Role::Image, "Betreiber: Betreibt diese Instanz.")
+                    .query_by_role_and_label(Role::Image, "Betreiber: Betreibt Gelabber für euch.")
                     .is_some(),
                 operator
             );
@@ -2264,7 +2264,7 @@ mod tests {
             for (name, how) in [
                 (
                     "Betreiber",
-                    "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+                    "Für Betreiber, die es unter „Betrieb“ einschalten.",
                 ),
                 (
                     "Server-Inhaber",
@@ -2751,6 +2751,7 @@ mod tests {
                 |h| {
                     let id = HOME.parse().expect("id");
                     open_notifications(&h.ctx.clone(), Target::server(id, "Wohnzimmer"));
+                    click(h, "Mehr");
                     let link = "Alle Benachrichtigungseinstellungen";
                     wait_for_label(h, link);
                     h.get_by_label(link).scroll_to_me();

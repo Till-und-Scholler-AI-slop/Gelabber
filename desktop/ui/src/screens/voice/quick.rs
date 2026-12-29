@@ -227,7 +227,7 @@ pub fn call_sound(ui: &mut Ui, rect: Rect, deafened: bool) -> Rect {
         let fg = if stream_muted { c.danger } else { c.text };
         ui.painter().rect(
             toggle,
-            crate::theme::corner(theme.radius.md),
+            crate::theme::corner(theme.radius.sm),
             fill,
             egui::Stroke::new(1.0, c.border),
             egui::StrokeKind::Inside,
@@ -460,7 +460,6 @@ fn voice_input(ui: &mut Ui, p: &mut Prefs, rights: VoiceRights, width: f32) {
             &[texts::ptt_activity(), texts::ptt_ptt()],
             selected,
             32.0,
-            None,
         ) {
             p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
         }
