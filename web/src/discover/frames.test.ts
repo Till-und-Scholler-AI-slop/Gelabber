@@ -31,40 +31,19 @@ import {
   directoryKeys,
   settleJoinRequest,
 } from "./queries.ts";
+import { fakeServer } from "../servers/fixtures.testing.ts";
 
 const stamp = { userId: "lena", generation: 1 };
 
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: "owner",
-  created_at: "2026-01-01T00:00:00Z",
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: "owner",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "member",
+    permissions: [],
+  });
 
 function client() {
   return new QueryClient({

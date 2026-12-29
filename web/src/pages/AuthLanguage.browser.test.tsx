@@ -16,7 +16,6 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import {
@@ -25,17 +24,9 @@ import {
   setLocale,
 } from "../i18n/locale.ts";
 import { AuthFrame } from "./AuthLayout.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 
 function SignInCard() {
   const t = useT(auth);

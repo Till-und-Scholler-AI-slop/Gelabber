@@ -5,6 +5,7 @@ import { login, resetSessionForTests } from "../auth/session.ts";
 import { takeStamp } from "../auth/scope.ts";
 import { applyReadSync, readKey, type ReadState } from "./readState.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 vi.mock("../pwa/notifications.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../pwa/notifications.ts")>()),
@@ -17,22 +18,13 @@ beforeEach(async () => {
     "fetch",
     vi.fn(() =>
       Promise.resolve(
-        new Response(
-          JSON.stringify({
-            user: {
-              id: "sync-user",
-              email: "sync@example.test",
-              locale: "de",
-              name: "Sync",
-              username: "sync",
-              username_chosen: true,
-              avatar_url: null,
-              created_at: "2026-10-05T00:00:00Z",
-            },
-            csrf_token: "csrf",
+        Response.json({
+          user: fakeUser("sync-user", "Sync", {
+            email: "sync@example.test",
+            created_at: "2026-10-05T00:00:00Z",
           }),
-          { headers: { "Content-Type": "application/json" } },
-        ),
+          csrf_token: "csrf",
+        }),
       ),
     ),
   );

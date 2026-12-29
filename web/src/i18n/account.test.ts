@@ -7,7 +7,6 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import {
   changeAccountLocale,
   changeTimeFormat,
@@ -19,18 +18,12 @@ import {
   setLocale,
   setTimeFormat,
 } from "./locale.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
+const lena = fakeUser("u1", "Lena", {
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
   time_format: "auto",
-};
+});
 
 beforeEach(() => {
   setLocale("de", { persist: false });

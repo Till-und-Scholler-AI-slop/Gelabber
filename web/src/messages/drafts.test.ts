@@ -10,31 +10,13 @@ import {
   forgetAccountHere,
   rememberAccountHere,
 } from "../auth/accountsHere.ts";
+import { stubLocalStorage } from "../storage.testing.ts";
 
 const stamped = (text: string, at = Date.now()) => JSON.stringify({ text, at });
 
 let stored: Record<string, string>;
 beforeEach(() => {
-  stored = {};
-  const storage = new Proxy(
-    {
-      getItem: (key: string) => stored[key] ?? null,
-      setItem: (key: string, value: string) => {
-        stored[key] = value;
-      },
-      removeItem: (key: string) => {
-        delete stored[key];
-      },
-    },
-    {
-      ownKeys: () => Object.keys(stored),
-      getOwnPropertyDescriptor: () => ({
-        enumerable: true,
-        configurable: true,
-      }),
-    },
-  );
-  vi.stubGlobal("localStorage", storage);
+  stored = stubLocalStorage();
   bindDraftAccount(null);
 });
 afterEach(() => {

@@ -12,8 +12,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import type { User } from "../auth/types.ts";
-
 vi.mock("../auth/session.ts", () => ({
   claimProfileWrite: () => () => {},
   useProfileWrites: (select: (state: { pending: number }) => unknown) =>
@@ -26,17 +24,11 @@ vi.mock("../auth/session.ts", () => ({
 
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { ProfileForm } from "./ProfileForm.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const ADA: User = {
-  id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
+const ADA = fakeUser("0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60", "Ada", {
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 
 const question = page.getByRole("alertdialog", {
   name: "Ungespeicherte Änderungen verwerfen?",

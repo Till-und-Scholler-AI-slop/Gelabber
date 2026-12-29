@@ -15,17 +15,12 @@ import type { DirectMessage } from "../dms/types.ts";
 import { resetPendingMessages } from "./pending.ts";
 import { sendMessageOptions } from "./queries.ts";
 import type { Message } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "a",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("a", "Ada", {
   email: "a@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const author = { id: user.id, name: user.name, avatar_url: null };
 const sent = (content: string): Message => ({
   id: `server-${content}`,
@@ -48,11 +43,7 @@ const dm = (remaining: number): DirectMessage => ({
   peer: { id: "b", name: "Bo", avatar_url: null },
   request: { incoming: false, remaining },
 });
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (status: number, body: unknown) => Response.json(body, { status });
 
 /** The send answers with `send`, the list with `list` (by default never);
  *  the DM's own fetch never answers, so the cache shows what the send left

@@ -12,7 +12,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 
 import { takeStamp } from "../auth/scope.ts";
-import { useSession } from "../auth/store.ts";
 import {
   readKey,
   useMarkManyRead,
@@ -21,6 +20,7 @@ import {
   type ReadState,
 } from "./readState.ts";
 import { SETTLE_MS, isUnreadHeld } from "./unreadHold.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const row = (
   channel_id: string,
@@ -48,19 +48,7 @@ const calls = (path: string) =>
   sent.api.mock.calls.filter(([called]) => called === path);
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   sent.api.mockReset();
   sent.api.mockImplementation(
