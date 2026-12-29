@@ -2477,7 +2477,7 @@ pub fn paint_gif(
     message: Uuid,
     rect: Rect,
     id: egui::Id,
-) -> Option<MediaAction> {
+) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let response = ui.interact(rect, id.with("gif"), Sense::click());
@@ -2533,7 +2533,6 @@ pub fn paint_gif(
         crate::widgets::Tooltip::new(&gif.title)
             .on_hover(&response, crate::widgets::tooltip::Side::Above);
     }
-    None
 }
 
 /// Paused: the "GIF" badge bottom-left (`.lr-message-gif-badge`).
@@ -3432,7 +3431,6 @@ mod tests {
         png
     }
 
-    /// A GIF89a, 1×1, two frames (red, then blue), 10 s each, looping.
     fn serve_attachment(id: Uuid, bytes: Vec<u8>) -> String {
         let path: &'static str = attachment_url(id).leak();
         crate::images::tests::serve(vec![(path, bytes)])
@@ -4245,14 +4243,10 @@ mod tests {
         harness.step();
         harness.get_by_label("Ein Hund am Strand vergrößern");
         harness.get_by_label("Alt-Text anzeigen");
-        let (mut harness, _images) = harness_plain(vec![photo(0)]);
+        let (mut harness, _images) = self::harness(vec![photo(0)], None);
         harness.step();
         harness.get_by_label("p0.jpg vergrößern");
         assert!(harness.query_by_label_contains("Alt-Text").is_none());
-    }
-
-    fn harness_plain<'a>(attachments: Vec<Attachment>) -> (egui_kittest::Harness<'a>, Images) {
-        harness(attachments, None)
     }
 
     #[test]

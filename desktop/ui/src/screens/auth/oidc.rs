@@ -415,11 +415,6 @@ impl ProviderSignIn {
         self.flow = Some(Flow::start(ctx, client, &restart.provider, start));
     }
 
-    /// Whether a flow is running.
-    pub fn running(&self) -> bool {
-        self.flow.is_some()
-    }
-
     /// Ends the running flow (a sign-in by password went first).
     pub fn cancel(&mut self) {
         self.flow = None;

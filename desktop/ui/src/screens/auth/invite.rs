@@ -143,7 +143,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         Some(Err(failure)) if DEAD.contains(&failure.code.as_str()) => Some(failure.clone()),
         _ => None,
     };
-    if let Some(failure) = dead_join.or(dead_load).filter(|_| s.preview.is_some()) {
+    if let Some(failure) = dead_join.or(dead_load) {
         dead(ui, app, &failure, signed_in);
         return;
     }

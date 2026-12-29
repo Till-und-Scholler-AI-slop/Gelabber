@@ -923,7 +923,8 @@ pub fn show(
                     let still = gif.still.as_deref().unwrap_or(&gif.url);
                     let still = client.http().gif_media_url(still);
                     let rect = Rect::from_min_size(at, size);
-                    attachments::paint_gif(&mut inner, images, gif, &still, m.id, rect, id)
+                    attachments::paint_gif(&mut inner, images, gif, &still, m.id, rect, id);
+                    None
                 }
                 (None, None) => None,
             };

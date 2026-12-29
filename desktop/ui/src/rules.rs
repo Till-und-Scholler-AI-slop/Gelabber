@@ -722,7 +722,7 @@ pub fn oidc_error(value: Option<&str>) -> Option<&'static str> {
 }
 
 /// `oidcErrorMessage`: the copy of an `oidc_error`, in the interface's
-/// language. The operator's codes take the client's copy.
+/// language.
 pub fn oidc_error_message(code: &str) -> &'static str {
     match code {
         "cancelled" => auth::oidc_error_cancelled(),
@@ -730,9 +730,6 @@ pub fn oidc_error_message(code: &str) -> &'static str {
         "failed" => auth::oidc_error_failed(),
         "email_unverified" => error_message("oidc_email_unverified"),
         "account_unverified" => error_message("oidc_account_unverified"),
-        "invitation_required" | "invitation_invalid" | "account_disabled" => {
-            gelabber_client::error_message(code)
-        }
         _ => error_message(code),
     }
 }
@@ -894,10 +891,6 @@ impl FormErrors {
             self.reference = None;
             self.disabled = None;
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.form.is_none() && self.fields.is_empty()
     }
 }
 
@@ -1290,9 +1283,6 @@ mod tests {
         );
     }
 
-    /// Fields no form shows say what failed, never the API's name for the
-    /// field; a label goes first, so a plural one reads as well (GEL-216,
-    /// auth/rules.test.ts).
     /// GEL-265: minutes within the hour, else the time of day, never
     /// earlier than the cooldown ends.
     #[test]
@@ -1339,6 +1329,9 @@ mod tests {
         );
     }
 
+    /// Fields no form shows say what failed, never the API's name for the
+    /// field; a label goes first, so a plural one reads as well (GEL-216,
+    /// auth/rules.test.ts).
     #[test]
     fn field_messages_without_api_names() {
         let internal = [

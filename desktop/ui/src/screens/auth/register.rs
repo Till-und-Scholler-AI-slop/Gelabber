@@ -297,7 +297,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                         // Signed in: the new session has a new CSRF token.
                         return http.session().await;
                     }
-                    Ok(json!({ "user": null, "verification_sent": response.verification_sent }))
+                    Ok(json!({ "user": null }))
                 }));
             } else {
                 s.errors.set_fields(fields);

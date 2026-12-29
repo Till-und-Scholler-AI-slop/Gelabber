@@ -59,6 +59,7 @@ fn content_type(name: &str) -> &'static str {
 }
 
 /// `validateAttachment`: the field and code the API would give, or `None`.
+/// [`add_files`] leaves empty files out before.
 pub fn validate_attachment(
     file: &OutgoingFile,
     limits: AttachmentLimits,
@@ -76,9 +77,6 @@ pub fn validate_attachment(
         return Some(("filename", "too_long"));
     }
     let size = file.data.len();
-    if size == 0 {
-        return Some(("size", "required"));
-    }
     if size as u64 > limits.file {
         return Some(("size", "too_long"));
     }

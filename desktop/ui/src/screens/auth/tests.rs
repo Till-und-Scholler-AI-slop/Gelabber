@@ -866,18 +866,18 @@ fn passkeys(method: &str, at: &str) -> Option<Reply> {
 }
 
 /// "Mit Passkey anmelden" shows on /login once the server takes passkeys,
-/// not on /register, and not from a server that says nothing of them.
+/// not on /register, and not from a server that has them off.
 #[test]
 fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     let _config = TempConfig::new("auth-passkey-button");
-    let older = FakeApi::start(false, |method, at, _| {
+    let without = FakeApi::start(false, |method, at, _| {
         (method == "GET" && at == "/auth/providers")
             .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": false})))
     });
-    let mut harness = launcher(&older, "/login");
+    let mut harness = launcher(&without, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");
     wait_for(&mut harness, "the question for the providers", |_| {
-        older.saw("GET /auth/providers")
+        without.saw("GET /auth/providers")
     });
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Mit Passkey anmelden").is_none());

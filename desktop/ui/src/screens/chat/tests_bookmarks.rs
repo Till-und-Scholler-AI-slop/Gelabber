@@ -43,7 +43,6 @@ fn message(n: u8) -> Value {
     })
 }
 
-#[derive(Clone)]
 struct Kept {
     message: u8,
     remind_at: Option<DateTime<Utc>>,
