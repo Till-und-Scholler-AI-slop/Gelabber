@@ -26,8 +26,6 @@ export const members = defineCatalog(
     "tag.label": "Server-Tag {tag}",
     "tag.title": "Server-Tag {tag}: Server ansehen",
 
-    "card.away": "Abwesend",
-    "card.dnd": "Nicht stören",
     "card.about": "Über mich",
     // The card shows what they set for this server (GEL-94).
     "card.serverProfile": "Serverprofil",
@@ -141,8 +139,6 @@ export const members = defineCatalog(
     "tag.label": "server tag {tag}",
     "tag.title": "Server tag {tag}: view server",
 
-    "card.away": "Away",
-    "card.dnd": "Do not disturb",
     "card.about": "About me",
     "card.serverProfile": "Server profile",
     "card.copyUsername": "Copy username",

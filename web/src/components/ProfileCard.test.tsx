@@ -62,6 +62,25 @@ describe("profile card", () => {
     expect(card(true)).toContain(">Deactivated</p>");
   });
 
+  it("names the presence in both languages", () => {
+    const words = () =>
+      (["o", "i", "d", "x"] as const).map(
+        (presence) =>
+          /<p class="profile-card__presence">([^<]*)</.exec(
+            renderToStaticMarkup(
+              <ProfileCardView
+                id="u1"
+                person={{ name: "Ada", avatar_url: null }}
+                presence={presence}
+              />,
+            ),
+          )?.[1],
+      );
+    expect(words()).toEqual(["Online", "Abwesend", "Nicht stören", "Offline"]);
+    setLocale("en", { persist: false });
+    expect(words()).toEqual(["Online", "Away", "Do not disturb", "Offline"]);
+  });
+
   it("names each badge with what it means, in their order (GEL-106)", () => {
     const badges = (shown: readonly ProfileBadge[]) => {
       const html = renderToStaticMarkup(

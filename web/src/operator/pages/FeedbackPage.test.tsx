@@ -338,7 +338,9 @@ describe("an open feedback card", () => {
     expect(html).toContain(
       '<span class="ui-badge ui-badge--danger">Mail nicht zugestellt</span>',
     );
-    expect(htmlText(html)).toContain("App Formular auf der Website System");
+    expect(htmlText(html)).toContain(
+      "App Formular auf der Website System – keine Angabe",
+    );
   });
 
   it("puts the reply note per sender under the field", () => {

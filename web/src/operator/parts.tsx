@@ -388,3 +388,14 @@ function ReasonForm({
     </form>
   );
 }
+
+/** "–", read out as "keine Angabe". */
+export function None() {
+  const t = useT(operator);
+  return (
+    <>
+      <span aria-hidden="true">{t("cell.none")}</span>
+      <span className="sr-only">{t("cell.noneLabel")}</span>
+    </>
+  );
+}

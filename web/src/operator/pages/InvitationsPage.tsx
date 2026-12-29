@@ -35,7 +35,7 @@ import {
   type InvitationForm,
 } from "../invitationActions.ts";
 import { usePaging } from "../paging.ts";
-import { Pager, RowMenuButton } from "../parts.tsx";
+import { None, Pager, RowMenuButton } from "../parts.tsx";
 import {
   useOperatorInvitations,
   useOperatorOverview,
@@ -431,15 +431,5 @@ export function InvitationTable({
         })}
       </tbody>
     </table>
-  );
-}
-
-function None() {
-  const t = useT(operator);
-  return (
-    <>
-      <span aria-hidden="true">{t("cell.none")}</span>
-      <span className="sr-only">{t("cell.noneLabel")}</span>
-    </>
   );
 }
