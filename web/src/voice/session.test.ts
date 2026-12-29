@@ -413,6 +413,15 @@ function messages(errors: unknown[]): string[] {
 }
 
 /** A Live whose capture could not start. */
+/** The error texts the call wrote to the console at `step`. */
+function loggedDetails(step: string): unknown[] {
+  return vi
+    .mocked(console.warn)
+    .mock.calls.flatMap(([, fields]) =>
+      fields?.step === step ? [fields.detail] : [],
+    );
+}
+
 const CAPTURE_FAILED = "Die Bildschirmaufnahme konnte nicht gestartet werden.";
 const BALANCED_CEILING = videoBitrateCeiling(1280, 720, 30);
 const ECONOMY_CEILING = videoBitrateCeiling(854, 480, 15);
@@ -2193,6 +2202,7 @@ describe("voice session", () => {
   it("reports a failed resumed capture once, as a call without a microphone", async () => {
     const prompt = Promise.withResolvers<void>();
     let holdSecond: (() => void) | undefined;
+    vi.spyOn(console, "warn");
     const f = install({
       gateMedia: (index) => (index === 0 ? prompt.promise : undefined),
       mediaError: (index) =>
@@ -2222,6 +2232,9 @@ describe("voice session", () => {
     expect(useAudioProcessing.getState().message).toBe(
       "Mikrofon konnte nicht aktiviert werden; du hörst weiter zu",
     );
+    expect(loggedDetails("microphone")).toEqual([
+      "NotReadableError: Could not start audio source",
+    ]);
     // The next rebuild does not ask again.
     f.closeMedia();
     await until(() =>
@@ -2805,6 +2818,7 @@ describe("voice session", () => {
       "Could not start video source",
       "NotReadableError",
     );
+    vi.spyOn(console, "warn");
     const env = install({ displayError: () => failure });
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     await until(() => expect(env.peers[0]?.audio).toBeTruthy());
@@ -2815,6 +2829,9 @@ describe("voice session", () => {
     };
     await share();
     expect(messages(env.errors)).toEqual([CAPTURE_FAILED]);
+    expect(loggedDetails("capture")).toEqual([
+      "NotReadableError: Could not start video source",
+    ]);
     // What a capture that broke down for another reason is rejected with.
     failure = new DOMException("Error starting screen capture", "AbortError");
     await share();
@@ -4212,6 +4229,7 @@ describe("source and transport continuity", () => {
         fakeVideoStream("old", true),
         fakeVideoStream("next", true),
       ];
+      vi.spyOn(console, "warn");
       const env = await running([old, next]);
       env.peers[0]!.sender("s")!.replaceTrack = async () => {
         throw new DOMException("no", "InvalidModificationError");
@@ -4221,6 +4239,9 @@ describe("source and transport continuity", () => {
       expect(streamStopped(old)).toBe(false);
       expect(streamStopped(next)).toBe(true);
       expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(loggedDetails("source-switch")).toEqual([
+        "InvalidModificationError: no",
+      ]);
       expect(messages(env.errors)).toEqual([SWITCH_FAILED]);
       env.goesOn();
     });

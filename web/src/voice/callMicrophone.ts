@@ -254,10 +254,7 @@ function micRefused(error: unknown): boolean {
  * interface's language. */
 function logMicFailure(error: unknown): void {
   logVoice("warn", "microphone", {
-    detail:
-      error instanceof Error
-        ? `${error.name}: ${error.message}`
-        : String(error),
+    detail: String(error),
   });
 }
 

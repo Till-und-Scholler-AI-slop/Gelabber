@@ -71,7 +71,7 @@ describe("flow groups", () => {
   it("puts everyone's voice in one row with the worst loss", () => {
     const groups = flowGroups(
       snapshot([
-        fakeFlow({ measuredBitrateBps: 40_000, packetLoss: 0, jitterMs: 2 }),
+        fakeFlow({ measuredBitrateBps: 40_000, packetLoss: 0.01, jitterMs: 2 }),
         fakeFlow({ measuredBitrateBps: 30_000, packetLoss: 0.03, jitterMs: 9 }),
         fakeFlow({ measuredBitrateBps: null, packetLoss: null }),
         fakeFlow({ direction: "send", measuredBitrateBps: 38_000 }),
