@@ -633,7 +633,10 @@ pub fn field_error_invalid(label: &str) -> String {
 /// `form.rateLimited`: a rate limit with a known wait.
 pub fn form_rate_limited(count: u64) -> String {
     match get() {
-        Locale::De => format!("Zu viele Versuche. Bitte {count} Sekunden warten."),
+        Locale::De => format!(
+            "Zu viele Versuche. Bitte {count} {} warten.",
+            plural(count, "Sekunde", "Sekunden")
+        ),
         Locale::En => format!(
             "Too many attempts. Please wait {count} {}.",
             plural(count, "second", "seconds")

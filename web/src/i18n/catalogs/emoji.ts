@@ -16,7 +16,7 @@ export const emoji = defineCatalog(
     "tone.mediumDark": "Mitteldunkel",
     "tone.dark": "Dunkel",
     "picker.found": {
-      one: "{count} Emojis gefunden",
+      one: "{count} Emoji gefunden",
       other: "{count} Emojis gefunden",
     },
     "picker.gridLabel": "Emoji-Auswahl",

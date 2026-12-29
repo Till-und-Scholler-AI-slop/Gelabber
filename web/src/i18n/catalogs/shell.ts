@@ -415,7 +415,7 @@ export const shell = defineCatalog(
     "recovery.checking": "Wird geprüft…",
     "recovery.retryIn": "Neuer Versuch in {seconds} s",
     "recovery.retryInSeconds": {
-      one: "Neuer Versuch in {count} Sekunden",
+      one: "Neuer Versuch in {count} Sekunde",
       other: "Neuer Versuch in {count} Sekunden",
     },
     "recovery.retryNow": "Jetzt erneut versuchen",
