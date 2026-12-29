@@ -12,8 +12,6 @@ crate::strings! {
     alerts_voice_chat = "Chat-Vorschau im Sprachkanal" | "Chat preview in voice channels";
     alerts_voice_chat_hint = "Zeigt neue Nachrichten kurz auf der Seite des Sprachkanals, solange sein Chat geschlossen ist."
         | "Shows new messages briefly on the voice channel’s page while its chat is closed.";
-    alerts_desktop = "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist"
-        | "Browser notification when the tab is in the background";
     /// The desktop app's switch: its window, not a browser tab.
     alerts_desktop_app = "Benachrichtigung, wenn das Gelabber-Fenster nicht im Vordergrund ist"
         | "Notification when the Gelabber window is not in the foreground";
@@ -67,18 +65,6 @@ crate::strings! {
     live_notices_hint_server = "Wenn hier jemand live geht, unabhängig von der Nachrichtenstufe."
         | "When someone goes live here, whatever the message level.";
 
-    permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
-        | "Notifications arrive even when Gelabber is closed.";
-    permission_push_not_set_up = "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet."
-        | "Notifications when Gelabber is closed are not set up on this instance.";
-    permission_push_after_allow = "Danach kommen Benachrichtigungen auch bei geschlossener App an, sofern der Server das unterstützt."
-        | "Then notifications arrive even when the app is closed, if the server supports it.";
-    permission_while_running = "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft."
-        | "On this device, notifications only arrive while Gelabber runs in the background.";
-    permission_allow = "Benachrichtigungen erlauben" | "Allow notifications";
-    permission_failed = "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut."
-        | "Could not ask for permission. Try again.";
-
     /// Who hears about reactions to their own messages (GEL-231), an
     /// account setting.
     reactions_title = "Reaktionen auf meine Nachrichten" | "Reactions to my messages";
@@ -93,7 +79,6 @@ crate::strings! {
     privacy_failed = "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut."
         | "The setting could not be saved. Try again.";
 
-    dialog_title = "Benachrichtigungen" | "Notifications";
     dialog_gone = "Nicht mehr verfügbar." | "No longer available.";
     dialog_not_saved = "Nicht gespeichert. Versuch es noch einmal." | "Not saved. Try again.";
     dialog_mute = "Stummschalten" | "Mute";
@@ -129,9 +114,6 @@ crate::strings! {
     servers_none = "Noch kein Server hat eine eigene Einstellung. Du legst sie im Menü eines Servers fest."
         | "No server has its own setting yet. Set one in a server’s menu.";
     servers_change = "Ändern" | "Change";
-
-    bell_title = "Benachrichtigungen" | "Notifications";
-    bell_title_muted = "Stummgeschaltet" | "Muted";
 
     mute_quarter_hour = "15 Minuten" | "15 minutes";
     mute_quarter_hour_short = "15 Min." | "15 min";
@@ -252,22 +234,6 @@ pub fn servers_change_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Benachrichtigungen von {name} ändern"),
         Locale::En => format!("Change notifications of {name}"),
-    }
-}
-
-/// The bell's accessible name.
-pub fn bell_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Benachrichtigungen für {name}"),
-        Locale::En => format!("Notifications for {name}"),
-    }
-}
-
-/// The bell's accessible name while muted.
-pub fn bell_label_muted(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Benachrichtigungen für {name} (stumm)"),
-        Locale::En => format!("Notifications for {name} (muted)"),
     }
 }
 

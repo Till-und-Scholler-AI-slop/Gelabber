@@ -9,11 +9,8 @@ crate::strings! {
     picker_search = "Emoji suchen" | "Search emoji";
     picker_groups = "Kategorien" | "Categories";
     picker_tone = "Hautfarbe" | "Skin tone";
-    picker_grid_label = "Emoji-Auswahl" | "Emoji picker";
     picker_server = "Emojis dieses Servers" | "This server’s emoji";
     picker_frequent = "Häufig verwendet" | "Frequently used";
-    picker_loading = "Emoji-Auswahl wird geladen…" | "Loading emoji picker…";
-    picker_load_failed = "Die Emoji-Auswahl konnte nicht geladen werden." | "Couldn’t load the emoji picker.";
 }
 
 /// The skin tones: the default, then light to dark.
