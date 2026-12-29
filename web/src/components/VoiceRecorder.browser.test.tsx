@@ -160,6 +160,20 @@ describe("recording with a click", () => {
     await expect.element(field).toHaveFocus();
   });
 
+  // The rule names what it hides (voiceMessage.css): a new part of the row
+  // has to be named too.
+  it("shows only the bar in the composer's row", async () => {
+    await open();
+    const shown = () =>
+      [...document.querySelectorAll(".lr-composer-row > :not(.sr-only)")]
+        .filter((part) => getComputedStyle(part).display !== "none")
+        .map((part) => part.classList[0]);
+    expect(shown()).toContain("lr-composer-attach");
+    await mic.click();
+    await expect.element(bar).toBeVisible();
+    expect(shown()).toEqual(["lr-voice-bar"]);
+  });
+
   it("drops it with Escape, from the button the keyboard is on", async () => {
     await open();
     (mic.element() as HTMLElement).focus();
