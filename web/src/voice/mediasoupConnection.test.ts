@@ -1931,6 +1931,204 @@ describe("public mediasoup connection lifecycle", () => {
   });
 });
 
+describe("many consumers at once", () => {
+  /** A started connection whose `consumerReady` answers wait for the test. */
+  async function held() {
+    const f = fixture();
+    await f.start();
+    const answers = new Map<
+      string,
+      ReturnType<typeof deferred<Record<string, never>>>
+    >();
+    let open = 0;
+    let most = 0;
+    f.intercept((method, data) => {
+      if (method !== "consumerReady") return undefined;
+      const answer = deferred<Record<string, never>>();
+      answers.set((data as MediaRequests["consumerReady"]).consumerId, answer);
+      most = Math.max(most, ++open);
+      const done = () => {
+        open -= 1;
+      };
+      answer.promise.then(done, done);
+      return answer.promise;
+    });
+    const announce = async (
+      count: number,
+      extras?: Partial<ConsumerAnnouncement>,
+    ) => {
+      for (let index = 0; index < count; index += 1)
+        f.connection.handleEvent(
+          announcement({ consumerId: `c${index}`, ...extras }),
+        );
+      for (let index = 0; index < count; index += 1) await tick();
+    };
+    const state = (consumerId: string, paused: boolean) =>
+      f.connection.handleEvent({
+        op: "consumerState",
+        consumerId,
+        generation: GENERATION,
+        paused,
+      });
+    return { ...f, answers, announce, state, most: () => most };
+  }
+  const ids = (count: number) =>
+    Array.from({ length: count }, (_, index) => `c${index}`);
+
+  it.each([
+    { k: "a", kind: "audio" },
+    { k: "v", kind: "video" },
+    { k: "s", kind: "video" },
+  ] as const)(
+    "asks for all $k consumers without waiting for the first answer",
+    async (source) => {
+      const f = await held();
+      await f.announce(24, source);
+      expect(f.calls("consumerReady").map((c) => c.consumerId)).toEqual(
+        ids(24),
+      );
+      // The SDK still takes them one by one, each attached before its request.
+      expect(f.trace.slice(-72)).toEqual(
+        ids(24).flatMap((id) => [
+          `consume:${id}`,
+          `attach:${id}`,
+          "rpc:consumerReady",
+        ]),
+      );
+    },
+  );
+
+  it("keeps the SDK step of one consumer apart from the next", async () => {
+    const f = await held();
+    const gate = deferred<NativeConsumer>();
+    f.device.transports[0].consumeGate = gate;
+    await f.announce(2);
+    expect(f.device.transports[0].consume).toHaveBeenCalledOnce();
+    f.device.transports[0].consumeGate = null;
+    gate.resolve(new NativeConsumer("c0"));
+    await tick();
+    await tick();
+    expect(f.attached.map((s) => s.consumerId)).toEqual(ids(2));
+  });
+
+  it("leaves room for other requests: 32 open at most, the rest as answers come", async () => {
+    const f = await held();
+    await f.announce(100);
+    expect(f.calls("consumerReady")).toHaveLength(32);
+    f.answers.get("c7")!.resolve({});
+    await tick();
+    expect(f.calls("consumerReady")).toHaveLength(33);
+    for (const id of ids(100)) {
+      f.answers.get(id)!.resolve({});
+      await tick();
+    }
+    expect(f.calls("consumerReady").map((c) => c.consumerId)).toEqual(ids(100));
+    expect(f.most()).toBe(32);
+    expect(f.connection.consumers()).toHaveLength(100);
+  });
+
+  it("counts failure reports in the same limit", async () => {
+    const f = await held();
+    f.device.transports[0].consume.mockRejectedValue(new Error("no decoder"));
+    f.intercept((method) =>
+      method === "consumerFailed" ? new Promise(() => {}) : undefined,
+    );
+    await f.announce(40);
+    expect(f.calls("consumerFailed")).toHaveLength(32);
+  });
+
+  it("lets a failed or silent consumer hold up nobody", async () => {
+    const f = await held();
+    f.device.transports[0].consume.mockRejectedValueOnce(
+      new Error("no decoder"),
+    );
+    await f.announce(4);
+    f.answers.get("c1")!.reject(new MediaError("forbidden"));
+    f.answers.get("c3")!.resolve({});
+    await tick();
+    expect(f.calls("consumerFailed").map((c) => c.consumerId)).toEqual([
+      "c0",
+      "c1",
+    ]);
+    expect(f.connection.consumers().map((s) => s.consumerId)).toEqual([
+      "c2",
+      "c3",
+    ]);
+    expect(f.onError).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies a state that comes before the ready answer, over an older queued one", async () => {
+    const f = await held();
+    const gate = deferred<NativeConsumer>();
+    f.device.transports[0].consumeGate = gate;
+    await f.announce(1);
+    f.state("c0", true);
+    const consumer = new NativeConsumer("c0");
+    gate.resolve(consumer);
+    await tick();
+    f.state("c0", false);
+    expect(consumer.paused).toBe(false);
+    f.answers.get("c0")!.resolve({});
+    await tick();
+    expect(consumer.paused).toBe(false);
+  });
+
+  it.each(["answered", "refused"] as const)(
+    "drops a consumer closed before its request is %s, and only that one",
+    async (outcome) => {
+      const f = await held();
+      await f.announce(1);
+      const late = f.answers.get("c0")!;
+      f.connection.handleEvent({
+        op: "consumerClosed",
+        consumerId: "c0",
+        generation: GENERATION,
+      });
+      expect(f.connection.consumers()).toEqual([]);
+      await f.announce(1, { generation: NEXT_EPOCH });
+      if (outcome === "answered") late.resolve({});
+      else late.reject(new MediaError("forbidden"));
+      await tick();
+      expect(f.connection.consumers().map((s) => s.generation)).toEqual([
+        NEXT_EPOCH,
+      ]);
+      expect(f.calls("consumerFailed")).toEqual([]);
+      expect(f.onError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("never asks for a consumer closed while it waits for its turn", async () => {
+    const f = await held();
+    await f.announce(33);
+    f.connection.handleEvent({
+      op: "consumerClosed",
+      consumerId: "c32",
+      generation: GENERATION,
+    });
+    f.answers.get("c0")!.resolve({});
+    await tick();
+    expect(f.calls("consumerReady")).toHaveLength(32);
+  });
+
+  it("leaves no consumer and sends nothing more once closed halfway", async () => {
+    const f = await held();
+    await f.announce(40);
+    f.connection.close();
+    const sent = f.requests.length;
+    ids(32).forEach((id, index) =>
+      index % 2
+        ? f.answers.get(id)!.resolve({})
+        : f.answers.get(id)!.reject(new MediaError("connection_closed")),
+    );
+    await tick();
+    expect(f.connection.consumers()).toEqual([]);
+    expect(f.device.transports[0].consumers.every((c) => c.closed)).toBe(true);
+    expect(f.onConsumerClosed).toHaveBeenCalledTimes(40);
+    expect(f.requests).toHaveLength(sent);
+    expect(f.onError).not.toHaveBeenCalled();
+  });
+});
+
 describe("the browser SDK's chunk", () => {
   type Sdk = typeof import("mediasoup-client");
   /** The SDK as its chunk would export it, with the fixture's device. */
