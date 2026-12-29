@@ -2209,30 +2209,36 @@ async fn pubsub_proxy() -> (redis::Client, tokio::sync::watch::Sender<bool>) {
     )
 }
 
-#[sqlx::test]
-async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPool) {
-    let (mut owner, _) = two_users(pool.clone()).await;
-    let server = create_server(&mut owner, "Subscriber outage").await;
-    let (s, c) = ids(&server);
+/// Serves `state` with its Pub/Sub connection behind a [`pubsub_proxy`].
+async fn serve_with_pubsub_proxy(
+    mut state: AppState,
+) -> (
+    std::net::SocketAddr,
+    AppState,
+    tokio::sync::watch::Sender<bool>,
+) {
     let (proxy, paused) = pubsub_proxy().await;
-    let mut state = common::ws_state(pool);
     let gateway = gelabber_api::gateway::Gateway::new(
         proxy,
         8,
         Duration::from_secs(2),
         Duration::from_millis(400),
     );
-    state.gateway = gateway.clone();
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();
     state.voice = gateway.voice.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = gelabber_api::app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
-    });
-    gateway.wait_ready(Duration::from_secs(2)).await.unwrap();
+    state.gateway = gateway;
+    let addr = common::serve_ws_state(state.clone()).await;
+    (addr, state, paused)
+}
+
+#[sqlx::test]
+async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Subscriber outage").await;
+    let (s, c) = ids(&server);
+    let (addr, state, paused) = serve_with_pubsub_proxy(common::ws_state(pool)).await;
+    let gateway = state.gateway.clone();
     let mut ws = connect(addr, &session_cookie(&owner), None).await;
     send(&mut ws, json!({"op":"s","s":s,"c":c})).await;
     let previous = until(&mut ws, |f| f["op"] == "ok").await;
@@ -2826,6 +2832,51 @@ async fn events_and_waiting_subscribes_take_turns(pool: PgPool) {
 #[sqlx::test]
 async fn a_due_heartbeat_holds_back_neither_events_nor_subscribes(pool: PgPool) {
     take_turns(pool, 1).await;
+}
+
+/// A `resync` waits for the subscribes sent before it: a client subscribes
+/// anew on it, for a topic without an answer yet from no position, and would
+/// miss the events queued behind that second answer.
+#[sqlx::test]
+async fn a_resync_comes_after_the_answers_of_waiting_subscribes(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Resync").await;
+    let (s, c) = ids(&server);
+    let state = common::ws_state_with_dead(pool.clone(), 60_000);
+    let (addr, state, paused) = serve_with_pubsub_proxy(state).await;
+    let mut ws = connect(addr, &session_cookie(&owner), None).await;
+    send(&mut ws, json!({ "op": "s", "s": s, "c": c })).await;
+    until(&mut ws, |f| {
+        f["op"] == "sig" && f["t"] == "r" && f.get("snap").is_some()
+    })
+    .await;
+
+    // The first of the subscribes waits for this lock, the others behind it.
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM servers WHERE id = $1 FOR UPDATE")
+        .bind(s)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    for _ in 0..10 {
+        send(&mut ws, json!({ "op": "s", "s": s })).await;
+    }
+    paused.send_replace(true);
+    tokio::time::timeout(ws::WAIT, async {
+        while state.gateway.is_ready() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subscriber notices the outage");
+    paused.send_replace(false);
+    // Ready again once every socket has its `resync` queued.
+    state.gateway.wait_ready(ws::WAIT).await.unwrap();
+    lock.rollback().await.unwrap();
+
+    let (_, before) = ws::until_skipping(&mut ws, |f| f["op"] == "resync").await;
+    let answers = before.iter().filter(|f| f["op"] == "ok").count();
+    assert_eq!(answers, 10, "{before:?}");
 }
 
 /// An event that gets its turn between subscribes is checked like any other:

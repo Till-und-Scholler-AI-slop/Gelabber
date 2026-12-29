@@ -256,6 +256,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // On the events' turn a due heartbeat waits too: with slow checks one is
     // always due, and would keep both from their turn.
     let mut events_turn = false;
+    // A `resync` off the queue, held with all events behind it until no
+    // client frame waits. The client answers it with a new subscribe per
+    // topic: for one whose first answer it does not have yet that names no
+    // position, so events queued behind the second answer would be lost.
+    let mut resync = false;
     if person && greet(&state, user.id, &mut sink).await.is_err() {
         return detach(&state, conn, user.id).await;
     }
@@ -324,7 +329,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             }
             // The budget comes before the session lock: a frame over it
             // costs no database or Redis work.
-            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics), if !events_turn || rx.is_empty() => {
+            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics), if !events_turn || resync || rx.is_empty() => {
                 events_turn = true;
                 let incoming = match read {
                     Read::Frame(incoming) => incoming,
@@ -429,7 +434,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
-            _ = beat.tick(), if !events_turn || rx.is_empty() => {
+            _ = beat.tick(), if !events_turn || resync || rx.is_empty() => {
                 let mut session_guard = match session.lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT).await {
                     Ok(Some(guard)) => guard,
                     Ok(None) => { close = Some(ended(&state, &session).await); break; }
@@ -464,10 +469,17 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     break;
                 }
             }
-            frame = rx.recv() => {
+            // Last in order, so a held `resync` goes out only once no client
+            // frame is ready.
+            frame = next_event(&mut rx, resync) => {
                 events_turn = false;
                 let Some(frame) = frame else { break };
-                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
+                if matches!(frame, ServerFrame::Resync) && !resync {
+                    resync = true;
+                    continue;
+                }
+                resync = false;
+                let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers, &mut resync) else { break };
                 // Redis lost its state (GEL-164) or notices were lost: read
                 // whom the account is blocked by again, since a lost `bb`
                 // frame is one of those notices (GEL-709), and announce the
@@ -1305,22 +1317,32 @@ type Scope = (Uuid, Option<Uuid>);
 /// something happened there.
 type Rosters = HashMap<Uuid, Roster>;
 
+/// The next queued frame, or at once the `resync` the socket holds.
+async fn next_event(rx: &mut mpsc::Receiver<ServerFrame>, resync: bool) -> Option<ServerFrame> {
+    if resync {
+        return Some(ServerFrame::Resync);
+    }
+    rx.recv().await
+}
+
 /// Frames queued for the socket of `user`, whom `blockers` block, each as
 /// they may read it, without those not for them ([`ServerFrame::for_user`]):
 /// possibly none. A block change updates `blockers` where it stands in the
-/// queue and adds the frames it brings. A `resync` ends the batch, so that
-/// the frames after it pass the blockers the caller reads again.
+/// queue and adds the frames it brings. A `resync` is a batch of its own, so
+/// that the frames after it pass the blockers the caller reads again: one
+/// behind `first` ends the batch and is left to the caller in `resync`.
 fn take_batch(
     first: ServerFrame,
     rx: &mut mpsc::Receiver<ServerFrame>,
     user: Uuid,
     blockers: &mut HashSet<Uuid>,
+    resync: &mut bool,
 ) -> Result<Vec<(ServerFrame, String)>, ApiError> {
     let mut batch = Vec::new();
     let mut bytes = 0;
     let mut next = Some(first);
     while let Some(frame) = next {
-        let resync = matches!(frame, ServerFrame::Resync);
+        let alone = matches!(frame, ServerFrame::Resync);
         let frames = match frame {
             ServerFrame::BlockedBy(change) => change.apply(blockers),
             frame => vec![frame],
@@ -1332,10 +1354,14 @@ fn take_batch(
                 batch.push((frame, json));
             }
         }
-        if resync || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
+        if alone || batch.len() >= BATCH_FRAMES || bytes >= BATCH_BYTES {
             break;
         }
         next = rx.try_recv().ok();
+        if matches!(next, Some(ServerFrame::Resync)) {
+            *resync = true;
+            break;
+        }
     }
     Ok(batch)
 }
