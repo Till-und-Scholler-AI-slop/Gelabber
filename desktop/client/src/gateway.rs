@@ -351,6 +351,7 @@ pub(crate) fn jitter() -> f64 {
 
 enum Command {
     SetTopics(Vec<Topic>),
+    Forget(Topic),
     Send(ClientFrame),
     Focus(FocusClaim),
     Stop,
@@ -429,16 +430,11 @@ impl Gateway {
         let _ = self.tx.send(Command::SetTopics(topics));
     }
 
-    pub fn topics(&self) -> Vec<Topic> {
-        self.shared.desired.lock().values().copied().collect()
-    }
-
     /// Drops a topic the server refused and forgets its cursor.
     pub fn forget_topic(&self, topic: Topic) {
-        let mut topics = self.topics();
-        topics.retain(|t| t.key() != topic.key());
         self.shared.cursors.lock().forget(&topic);
-        self.set_topics(topics);
+        // Not as a whole set: a newer one may still be queued (GEL-825).
+        let _ = self.tx.send(Command::Forget(topic));
     }
 
     /// Sent only while open; the web drops frames on a closed socket too.
@@ -590,6 +586,9 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
+                    Some(Command::Forget(topic)) => {
+                        self.forget_topic(topic);
+                    }
                     Some(Command::Focus(claim)) => self.focus = claim,
                     Some(Command::Send(_)) => {}
                 },
@@ -611,6 +610,9 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
+                    Some(Command::Forget(topic)) => {
+                        self.forget_topic(topic);
+                    }
                     Some(Command::Focus(claim)) => {
                         let front = claim.on && !self.focus.on;
                         self.focus = claim;
@@ -622,6 +624,18 @@ impl Task {
                 },
             }
         }
+    }
+
+    /// Takes one topic out of the set as it is now; returns the frame that
+    /// ends its subscription.
+    fn forget_topic(&self, topic: Topic) -> Vec<ClientFrame> {
+        let gone = self.shared.desired.lock().remove(&topic.key());
+        gone.map(|topic| ClientFrame::Unsubscribe {
+            s: topic.s,
+            c: topic.c,
+        })
+        .into_iter()
+        .collect()
     }
 
     /// Stores the new set and returns the frames that change the socket's.
@@ -744,6 +758,7 @@ impl Task {
                             return Closed::Stopped;
                         }
                         Some(Command::SetTopics(topics)) => self.diff_topics(topics),
+                        Some(Command::Forget(topic)) => self.forget_topic(topic),
                         Some(Command::Send(frame)) => vec![frame],
                         Some(Command::Focus(claim)) => {
                             let said = self.focus.frame();
@@ -1552,6 +1567,64 @@ mod tests {
         update.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(!signed_out.load(std::sync::atomic::Ordering::SeqCst));
         gateway.stop();
+    }
+
+    /// GEL-825: the server refuses a channel while a newer set of topics is
+    /// still queued: only the refused one goes.
+    #[test]
+    fn a_refused_topic_leaves_a_newer_set_alone() {
+        let (server, gone, new) = (id(1), id(2), id(3));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let listener = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (heard, frames) = std::sync::mpsc::channel::<serde_json::Value>();
+        runtime.spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let refusal = serde_json::json!({"op":"err","e":"not_found","s":server,"c":gone});
+            let mut refusal = Some(refusal.to_string());
+            while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+                let _ = heard.send(serde_json::from_str(&text).unwrap());
+                if let Some(refusal) = refusal.take() {
+                    socket.send(WsMessage::text(refusal)).await.unwrap();
+                }
+            }
+        });
+        let gateway = Arc::new(std::sync::OnceLock::<Gateway>::new());
+        let app = gateway.clone();
+        let refused = Topic::channel(server, gone);
+        let opened = Topic::channel(server, new);
+        let handler: Handler = Arc::new(move |event| {
+            if !matches!(event, GatewayEvent::Frame(ServerFrame::Err { .. })) {
+                return;
+            }
+            let gateway = app.get().unwrap();
+            // The UI opens another channel while this handler runs.
+            gateway.set_topics(vec![refused, opened]);
+            gateway.forget_topic(refused);
+            gateway.set_focus(FocusClaim {
+                on: true,
+                ..FocusClaim::default()
+            });
+        });
+        let http = Http::new(&format!("http://{addr}")).unwrap();
+        let started = Gateway::start(runtime.handle(), http, GatewayConfig::default(), handler);
+        gateway.set(started.clone()).ok().unwrap();
+        started.set_topics(vec![refused]);
+        // Up to the focus frame, the last thing the handler asked for.
+        let mut said = Vec::new();
+        loop {
+            let frame = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+            if frame["op"] == "f" {
+                break;
+            }
+            said.push((frame["op"].clone(), frame["c"].clone()));
+        }
+        let frame = |op: &str, channel: Uuid| (op.into(), channel.to_string().into());
+        assert_eq!(said, [frame("s", gone), frame("s", new), frame("u", gone)]);
+        started.stop();
     }
 
     /// A socket that comes back after an upgrade learns the server's
