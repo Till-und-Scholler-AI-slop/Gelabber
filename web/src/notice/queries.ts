@@ -10,7 +10,8 @@ import {
 import { useEffect } from "react";
 
 import { scopeGeneration, useUserId, type ScopeStamp } from "../auth/scope.ts";
-import { getGateway, type Gateway } from "../ws/client.ts";
+import { getGateway } from "../ws/client.ts";
+import { refreshOnFrame, type RefreshGateway } from "../ws/refreshOnFrame.ts";
 import { getNotice } from "./notice.ts";
 
 export const noticeKeys = {
@@ -44,22 +45,10 @@ export function useNoticeRefresh(): () => void {
 export function attachNoticeRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: RefreshGateway,
 ): () => void {
-  const refresh = () =>
-    void client.invalidateQueries({
-      queryKey: noticeKeys.active(stamp.userId, stamp.generation),
-    });
-  const offAccount = gateway.onAccount((frame) => {
-    if (frame.op === "nt") refresh();
-  });
-  const offReady = gateway.onReady(refresh);
-  const offResync = gateway.onResync(refresh);
-  return () => {
-    offAccount();
-    offReady();
-    offResync();
-  };
+  const queryKey = noticeKeys.active(stamp.userId, stamp.generation);
+  return refreshOnFrame(client, queryKey, "nt", gateway);
 }
 
 /** Mounted once in the app shell. */
