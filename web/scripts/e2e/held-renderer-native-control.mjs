@@ -14,6 +14,10 @@ import { progress } from "./media.mjs";
 import { holdActiveMedia, heldMedia, closeAccessActors } from "./access.mjs";
 
 // Instrument negative control, not a revocation acceptance scenario.
+// Hides the held viewer's video RTP reports: the check for a stopped renderer
+// must still see the pictures go on, and refuse to call it stopped.
+// By hand, from web/, against a running stack:
+// GELABBER_SMOKE_URL=<loopback origin> npm run test:e2e-held-renderer-control.
 const id = "held-renderer-detects-progress-without-native-rtp-reports";
 if (process.env.GELABBER_E2E_CASES && process.env.GELABBER_E2E_CASES !== id)
   throw new Error("conflicting native renderer control selection");

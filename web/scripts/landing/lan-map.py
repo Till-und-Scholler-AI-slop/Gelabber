@@ -1,13 +1,13 @@
 # The landing page's made-up strategy map (public/images/landing/lan-map.svg),
 # shown on a monitor as a demo Live. Deterministic: run it again to get the
 # same file. Usage, in web/: python3 scripts/landing/lan-map.py
-import random, math
+import random
 random.seed(11)
 W,H=40,25
 # smooth value noise
-def grid(n,m,s):
+def grid(n,m):
     return [[random.random() for _ in range(m)] for _ in range(n)]
-g=grid(8,6,0)
+g=grid(8,6)
 def noise(x,y):
     fx=x/W*7; fy=y/H*5
     x0=int(fx); y0=int(fy); tx=fx-x0; ty=fy-y0
@@ -26,7 +26,7 @@ for x in range(W):
         elif v<0.62: k='g' if (x+y)%3 else 'G'
         else: k='f' if random.random()<0.75 else 'G'
         t[x][y]=k
-# road from (14,12) to (38,6)
+# road from (12,14) to the right edge
 x,y=12,14
 while x<39:
     if t[x][y] not in ('dw','w'): t[x][y]='p'

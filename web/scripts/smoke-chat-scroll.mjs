@@ -303,7 +303,7 @@ const { out, files, remove } = await builtApp("chat-scroll");
 let browser;
 const problems = [];
 
-/** The rows of `name` that are visible now: the first whose bottom is in. */
+/** The names of the rows visible now, top to bottom. */
 const visibleNames = (page) =>
   page.evaluate(() => {
     const log = document.querySelector('[role="log"]');

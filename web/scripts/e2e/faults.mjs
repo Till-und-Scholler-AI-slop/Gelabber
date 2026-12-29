@@ -21,10 +21,9 @@ export async function tcpFaultProxy(target, port = 0) {
   assert.ok(url.port, "Fault target port required");
   let blocked = false;
   const sockets = new Set();
-  const counters = { accepted: 0, rejected: 0, interrupted: 0 };
+  const counters = { accepted: 0, interrupted: 0 };
   const server = tcpServer((client) => {
     if (blocked) {
-      counters.rejected++;
       client.destroy();
       return;
     }
@@ -70,7 +69,7 @@ export async function storageFaultProxy(target, bucket, port = 0) {
   assert.equal(url.protocol, "http:");
   assert.match(bucket, /^gb-(?:fault|e2e)-[a-f0-9-]+$/);
   const faults = new Set();
-  const counters = { deleteFailures: 0, headFailures: 0, puts: 0, deletes: 0 };
+  const counters = { deleteFailures: 0, headFailures: 0 };
   const sockets = new Set();
   const server = httpServer((incoming, outgoing) => {
     const path = new URL(incoming.url, "http://loopback").pathname;
@@ -86,8 +85,6 @@ export async function storageFaultProxy(target, bucket, port = 0) {
       outgoing.writeHead(503).end();
       return;
     }
-    if (method === "DELETE") counters.deletes++;
-    if (method === "PUT" && path !== `/${bucket}`) counters.puts++;
     // Preserve signed Host/path/query exactly. Never log them or put them in reports.
     const upstream = request(
       {
