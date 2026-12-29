@@ -261,10 +261,7 @@ fn a_switch_during_a_reconnect_waits_for_the_next_seat() {
         assert!(!live.sends_its_source(), "nothing to send it on");
         // A publication that began before the switch sends what runs now.
         live.session.st.lock().seat = Some(live.seat.clone());
-        live.seat
-            .publish(Kind::S, &old, None, false)
-            .await
-            .expect("sent");
+        live.seat.publish(Kind::S, &old, false).await.expect("sent");
         assert!(live.sends_its_source());
         assert_eq!(live.heard(), [""; 0]);
     });

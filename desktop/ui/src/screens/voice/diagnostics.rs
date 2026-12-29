@@ -133,7 +133,7 @@ pub fn processing_message(state: &CallState, mode: &str, chosen: &str) -> String
         return texts::processing_inactive().into();
     }
     if state.mic != MicStatus::Live {
-        return logic::mic_listen_only().into();
+        return gelabber_i18n::call::mic_listen_only().into();
     }
     processing_text(mode, state.noise_filter, state.mic_input.as_deref(), chosen)
 }

@@ -659,7 +659,8 @@ pub fn encoding_bitrates(
 
 /// What a Live gives up first on a tight connection (GEL-26, the web's
 /// `ScreenMode`): `Sharp` keeps the resolution and lowers the frame rate,
-/// so text stays readable; `Smooth`, the default, behaves as before.
+/// so text stays readable; `Smooth`, the default, leaves the choice
+/// to libwebrtc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenMode {
     Sharp,
@@ -679,7 +680,7 @@ impl ScreenMode {
         }
     }
 
-    /// `default` hands the choice back to libwebrtc, as before GEL-26.
+    /// `default` hands the choice back to libwebrtc.
     pub fn degradation(self) -> &'static str {
         match self {
             Self::Sharp => "maintain-resolution",
@@ -1707,14 +1708,6 @@ pub fn resume(
     }
 }
 
-// The call's messages, in the current language when they are made.
-pub fn live_forbidden_message() -> &'static str {
-    texts::live_not_allowed()
-}
-pub fn camera_unavailable() -> &'static str {
-    texts::camera_unavailable()
-}
-
 /// What ended the camera's background effect (GEL-184), from
 /// `Source::state` of the media core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1764,38 +1757,9 @@ pub fn live_refused(may_go_live: bool) -> &'static str {
         texts::live_not_allowed()
     }
 }
-/// The seat asked for with "Neu beitreten" did not come.
-pub fn live_rejoin_failed() -> &'static str {
-    texts::live_rejoin_failed()
-}
-/// `microphoneFailure` for a join that goes on listening.
-pub fn mic_not_found() -> &'static str {
-    texts::mic_not_found()
-}
-pub fn mic_denied() -> &'static str {
-    texts::mic_denied()
-}
-/// The processing note of a call without a microphone.
-pub fn mic_listen_only() -> &'static str {
-    texts::mic_listen_only()
-}
-/// A device or processing change that failed while the old one still runs.
-pub fn mic_switch_failed() -> &'static str {
-    texts::mic_switch_failed()
-}
-/// The microphone test (voice/native/microphoneTest.ts).
-pub fn mic_test_failed() -> &'static str {
-    texts::mic_test_failed()
-}
-pub fn mic_test_stalled() -> &'static str {
-    texts::mic_test_stalled()
-}
-pub fn mic_test_no_levels() -> &'static str {
-    texts::mic_test_no_levels()
-}
 
-/// `SILENT_SECONDS` of localSourceAudio.ts: a chosen application may pause
-/// between two songs; only one quiet this many polls in a row counts.
+/// A chosen application may pause between two songs; only one quiet this
+/// many polls in a row counts.
 pub const SILENT_POLLS: u32 = 3;
 
 /// One poll of the Live sound's capture (`streams` playback streams of the
@@ -1881,8 +1845,7 @@ pub fn window_app(app: &serde_json::Value) -> Option<crate::Device> {
     })
 }
 
-/// What becomes of a Live's sound once its publication is answered
-/// (`addLocalSourceAudio`'s `mine()`).
+/// What becomes of a Live's sound once its publication is answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PublishedSound {
     /// Still the sound wanted: the others hear of it.
@@ -1929,17 +1892,6 @@ pub fn mic_refused(error: &str) -> bool {
     .iter()
     .any(|w| e.contains(w))
 }
-pub fn no_media_core() -> &'static str {
-    texts::no_media_core()
-}
-
-pub fn no_audio_device() -> &'static str {
-    texts::no_audio_device()
-}
-
-pub fn engine_failed(reason: &str) -> String {
-    texts::engine_failed(reason)
-}
 
 pub fn screen_failed(reason: &str) -> String {
     let reason = reason.trim();
@@ -1948,11 +1900,6 @@ pub fn screen_failed(reason: &str) -> String {
     } else {
         texts::screen_failed_because(reason)
     }
-}
-
-/// Another source did not start: the Live goes on with the one it has.
-pub fn source_switch_failed() -> &'static str {
-    texts::source_switch_failed()
 }
 
 /// A stable picture key per person and kind, so a tile keeps its key
@@ -3453,7 +3400,7 @@ mod tests {
             "You are in calls on too many devices."
         );
         assert_eq!(
-            mic_denied(),
+            texts::mic_denied(),
             "Microphone access not allowed, you’re only listening."
         );
         assert_eq!(
