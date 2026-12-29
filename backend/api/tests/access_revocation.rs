@@ -1199,7 +1199,7 @@ async fn ping(ws: &mut Ws) {
 
 /// An idle client's heartbeat asks the database nothing: with its session
 /// row locked, a frame that is checked ends the socket after a second.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_heartbeat_does_not_wait_for_the_session_row(pool: PgPool) {
     let (addr, state) = serve_slow_checks(pool.clone()).await;
     // In no server: a delivered event, such as its own presence, would be
@@ -1232,7 +1232,7 @@ async fn a_heartbeat_does_not_wait_for_the_session_row(pool: PgPool) {
 /// The guard behind the test above: heartbeats must not put off the 10 s
 /// backstop, or a session whose revocation notice was lost would live for as
 /// long as its client sends them. Deleting the row by SQL sends no notice.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn heartbeats_do_not_keep_a_session_whose_revocation_notice_was_lost(pool: PgPool) {
     let (addr, state) = serve_slow_checks(pool.clone()).await;
     let owner = register(&state, "owner").await;
