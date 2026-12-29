@@ -39,6 +39,11 @@ for attempt in $(seq 300); do
   if [ "$attempt" = 300 ]; then echo "Redis did not start" >&2; exit 1; fi
   sleep 0.2
 done
+
+# Where this fails, the tests apply the migrations themselves.
+backend/build/migrated-template.sh "$name" ||
+  echo "own-postgres.sh: the migrations failed, so each test applies them itself" >&2
+
 postgres_address=$(docker port "$name" 5432/tcp | head -1)
 redis_address=$(docker port "$redis" 6379/tcp | head -1)
 

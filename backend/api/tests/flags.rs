@@ -187,7 +187,7 @@ async fn heard_no_flags(client: &mut Client, ws: &mut Ws) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_flag_a_message_once_while_it_is_open(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut w = world(&state).await;
@@ -268,7 +268,7 @@ async fn members_flag_a_message_once_while_it_is_open(pool: PgPool) {
     assert_eq!(count, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn flags_count_against_the_report_limit(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -289,7 +289,7 @@ async fn flags_count_against_the_report_limit(pool: PgPool) {
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_flag_moderators_see_flags_and_the_reporter(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -369,7 +369,7 @@ async fn only_flag_moderators_see_flags_and_the_reporter(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_message_keeps_its_flag(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(&state).await;
@@ -391,7 +391,7 @@ async fn a_deleted_message_keeps_its_flag(pool: PgPool) {
     assert_eq!(after["snapshot"]["content"], "Gleich weg");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -458,7 +458,7 @@ async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: P
     assert_ne!(res.body["id"], flag_id.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderators_see_only_the_flags_of_channels_they_see(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

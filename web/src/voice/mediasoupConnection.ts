@@ -35,6 +35,10 @@ import {
  * at the low layers while the estimate climbs from the default 300. */
 const VIDEO_START_BITRATE_KBPS = 5000;
 
+/** `consumerReady` and `consumerFailed` requests open at once. `MediaPeer`
+ * refuses more than 64 of all kinds. */
+const CONSUMER_REQUESTS = 32;
+
 export type RtpSenderParameters = {
   encodings: Array<{
     maxBitrate?: number;
@@ -215,7 +219,10 @@ export class MediasoupConnection implements MediaConnection {
   private sendUses = 0;
   private recvUses = 0;
   private compactingSend = false;
+  /** The SDK takes consumers one by one; the server is told beside it. */
   private consumeChain: Promise<void> = Promise.resolve();
+  private consumerRequests: Array<() => Promise<void>> = [];
+  private consumerRequestsOpen = 0;
   private sdkWaits = new Set<() => void>();
   private sendDeadlineEpochMs: number | undefined;
   /** What every receiver decodes; null until a server says. */
@@ -1189,40 +1196,68 @@ export class MediasoupConnection implements MediaConnection {
         this.removeConsumer(event.consumerId);
         return;
       }
-      await this.options.request("consumerReady", {
-        consumerId: event.consumerId,
-        generation: event.generation,
-      });
-      if (this.closed || this.removed.has(consumerKey(event))) {
-        this.removeConsumer(event.consumerId);
-        return;
-      }
-      const queued = this.queued.filter(
-        (e) =>
-          "consumerId" in e &&
-          e.consumerId === event.consumerId &&
-          e.generation === event.generation,
-      );
-      this.queued = this.queued.filter(
-        (e) =>
-          !("consumerId" in e) ||
-          e.consumerId !== event.consumerId ||
-          e.generation !== event.generation,
-      );
-      for (const pending of queued) this.handleEvent(pending);
+      // Everything queued while the SDK worked is older than what arrives
+      // from here on, so it goes first.
+      this.applyQueued(event);
+      this.tell(() => this.ready(source));
     } catch (error) {
       consumer?.close();
       this.removeConsumer(event.consumerId);
-      if (!this.closed) {
-        await this.options
-          .request("consumerFailed", {
-            consumerId: event.consumerId,
-            generation: event.generation,
-          })
-          .catch(() => {});
-        this.options.onError(error);
-      }
+      this.tell(() => this.consumerFailed(event, error));
     }
+  }
+  private applyQueued(source: ConsumerAnnouncement): void {
+    const key = consumerKey(source);
+    const mine = (event: MediaEvent) =>
+      "consumerId" in event && consumerKey(event) === key;
+    const queued = this.queued.filter(mine);
+    this.queued = this.queued.filter((event) => !mine(event));
+    for (const event of queued) this.handleEvent(event);
+  }
+  /** Runs a consumer's request to the server beside the others', at most
+   * `CONSUMER_REQUESTS` at once. */
+  private tell(request: () => Promise<void>): void {
+    this.consumerRequests.push(request);
+    this.sendConsumerRequests();
+  }
+  private sendConsumerRequests(): void {
+    while (this.consumerRequestsOpen < CONSUMER_REQUESTS) {
+      const request = this.consumerRequests.shift();
+      if (!request) return;
+      this.consumerRequestsOpen += 1;
+      void request().finally(() => {
+        this.consumerRequestsOpen -= 1;
+        this.sendConsumerRequests();
+      });
+    }
+  }
+  private async ready(source: ReceivedSource): Promise<void> {
+    // Closed or compacted away meanwhile; its ID may name a newer consumer.
+    const gone = () => this.received.get(source.consumerId) !== source;
+    if (gone()) return;
+    try {
+      await this.options.request("consumerReady", {
+        consumerId: source.consumerId,
+        generation: source.generation,
+      });
+    } catch (error) {
+      if (gone()) return;
+      this.removeConsumer(source.consumerId);
+      await this.consumerFailed(source, error);
+    }
+  }
+  private async consumerFailed(
+    source: ConsumerAnnouncement,
+    error: unknown,
+  ): Promise<void> {
+    if (this.closed) return;
+    await this.options
+      .request("consumerFailed", {
+        consumerId: source.consumerId,
+        generation: source.generation,
+      })
+      .catch(() => {});
+    this.options.onError(error);
   }
   private removeConsumer(id: string): void {
     const source = this.received.get(id);
@@ -1278,6 +1313,7 @@ export class MediasoupConnection implements MediaConnection {
     this.send = null;
     this.recv = null;
     this.queued = [];
+    this.consumerRequests = [];
     this.sendChain = Promise.resolve();
   }
 }

@@ -1128,6 +1128,29 @@ impl Gateway {
         Ok(())
     }
 
+    /// Everyone with a voice seat in `server_id`: the seats of every API
+    /// process, and those this one's sockets hold.
+    pub async fn seated(&self, server_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
+        let seats = self.voice_snapshot(server_id).await?;
+        let mut users: HashSet<Uuid> = seats.into_iter().map(|seat| seat.u).collect();
+        users.extend(
+            self.connections
+                .inner
+                .sockets
+                .read()
+                .await
+                .values()
+                .filter(|socket| {
+                    socket
+                        .rooms
+                        .values()
+                        .any(|seat| seat.server_id == server_id)
+                })
+                .map(|socket| socket.user_id),
+        );
+        Ok(users)
+    }
+
     /// Cut voice for `user_ids` after a permission reduction: one rotation
     /// pipeline and one socket table scan for all of them.
     pub async fn revoke_voice_access(
@@ -1336,6 +1359,10 @@ impl Gateway {
     /// concurrent writer cannot `PUBLISH` 2 before 1.
     pub async fn publish(&self, draft: EventDraft) -> Result<Event, ApiError> {
         self.events.publish(draft).await
+    }
+
+    pub async fn publish_all(&self, drafts: Vec<EventDraft>) -> Vec<(Uuid, ApiError)> {
+        self.events.publish_all(drafts).await
     }
 
     pub async fn current_seq(&self, topic: Topic) -> Result<u64, ApiError> {
@@ -1686,6 +1713,32 @@ impl Gateway {
             })
             .await
             .map_err(redis_err)
+    }
+
+    /// [`Self::publish_user`] for many accounts of one change, in their order
+    /// and many per round trip. Returns the accounts whose frame failed.
+    pub async fn publish_users(
+        &self,
+        frames: impl IntoIterator<Item = (Uuid, &super::protocol::UserFrame)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        self.connections.ensure_subscriber();
+        let mut failed = Vec::new();
+        let mut commands = Vec::new();
+        for (user, frame) in frames {
+            match serde_json::to_string(frame) {
+                Ok(raw) => {
+                    let mut command = redis::cmd("PUBLISH");
+                    command.arg(format!("{USER_PREFIX}{user}")).arg(raw);
+                    commands.push((user, command));
+                }
+                Err(err) => failed.push((
+                    user,
+                    ApiError::Internal(format!("serialize user frame: {err}")),
+                )),
+            }
+        }
+        failed.extend(self.connections.run_all(None, commands).await);
+        failed
     }
 
     /// Sends `frame` to every socket on every API process. Call it after

@@ -389,7 +389,7 @@ it("does not lose processorerror synchronously after the worklet ready acknowled
     subtle: {
       digest: async () =>
         Uint8Array.from(
-          "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c".match(
+          "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd".match(
             /../g,
           )!,
           (part) => parseInt(part, 16),
@@ -464,7 +464,7 @@ describe("noise model download", () => {
       subtle: {
         digest: async () =>
           Uint8Array.from(
-            "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c".match(
+            "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd".match(
               /../g,
             )!,
             (part) => parseInt(part, 16),
@@ -759,7 +759,7 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
   const DFN = [0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 120];
   const MODEL = [9, 9, 9];
   const HASHES: Record<number, string> = {
-    8: "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c",
+    8: "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd",
     12: DFN_WASM_HASH,
     3: DFN_MODEL_HASH,
   };

@@ -120,7 +120,7 @@ fn in_server(server: &str, q: &str) -> String {
 
 const IN_DMS: &str = "/api/dms/messages/search?q=kuchen";
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_search_finds_every_channel_the_member_reads(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = register(&state, "ada").await;
@@ -190,7 +190,7 @@ async fn a_server_search_finds_every_channel_the_member_reads(pool: PgPool) {
 }
 
 /// GEL-329: the search starts where the member's history does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_the_search_starts_at_the_join(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = register(&state, "ada").await;
@@ -219,7 +219,7 @@ async fn without_read_history_the_search_starts_at_the_join(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_search_covers_the_callers_dms_alone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = register(&state, "ada").await;
@@ -259,7 +259,7 @@ async fn a_dm_search_covers_the_callers_dms_alone(pool: PgPool) {
 
 /// What the one blocked writes and edits from then on is theirs alone
 /// (#619, GEL-21): so are the hits.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sender_only_messages_and_edits_are_found_by_their_author_alone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = register(&state, "ada").await;
@@ -295,7 +295,7 @@ async fn sender_only_messages_and_edits_are_found_by_their_author_alone(pool: Pg
 
 /// The newest messages are looked through first. Hits further back, and
 /// pages that begin among the newest and end behind them, come as well.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hits_behind_thousands_of_newer_messages_are_found(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = register(&state, "ada").await;
@@ -404,7 +404,7 @@ fn contents(page: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn words_match_their_german_and_english_forms_and_quotes_do_not(pool: PgPool) {
     let mut team = team(pool).await;
     let snacks = "Die Snacks stehen bereit";
@@ -456,7 +456,7 @@ async fn words_match_their_german_and_english_forms_and_quotes_do_not(pool: PgPo
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn filters_narrow_a_search_alone_and_together(pool: PgPool) {
     let mut team = team(pool).await;
     let (ada, bob) = (team.ada.user_id().to_owned(), team.bob.user_id().to_owned());
@@ -541,7 +541,7 @@ async fn filters_narrow_a_search_alone_and_together(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn both_orders_page_through_every_hit_and_count_up_to_a_thousand(pool: PgPool) {
     let mut team = team(pool).await;
     for n in 1..=3 {
@@ -602,7 +602,7 @@ async fn both_orders_page_through_every_hit_and_count_up_to_a_thousand(pool: PgP
 
 /// The text a search reads is the one its reader sees (GEL-21), and so is a
 /// mention (GEL-43).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn filters_keep_to_what_the_reader_sees(pool: PgPool) {
     let mut team = team(pool).await;
     let (ada, bob) = (team.ada.user_id().to_owned(), team.bob.user_id().to_owned());

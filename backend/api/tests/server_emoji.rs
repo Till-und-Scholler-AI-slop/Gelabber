@@ -116,7 +116,7 @@ async fn reactions(client: &mut Client, channel: &str, message: &str) -> Value {
     found["reactions"].clone()
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn added_renamed_and_deleted_by_who_manages_the_server(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -204,7 +204,7 @@ async fn added_renamed_and_deleted_by_who_manages_the_server(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn takes_only_small_still_pictures_with_a_free_name(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -265,7 +265,7 @@ async fn takes_only_small_still_pictures_with_a_free_name(pool: PgPool) {
     add(&mut ada, &id, "one_more").await;
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reacts_only_on_its_server_and_takes_its_reactions_along(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -337,7 +337,7 @@ async fn reacts_only_on_its_server_and_takes_its_reactions_along(pool: PgPool) {
 
 /// A server's pictures go with it, and an emoji outlives its uploader's
 /// membership.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn stays_without_its_uploader_and_goes_with_its_server(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;

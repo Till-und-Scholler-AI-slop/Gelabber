@@ -244,7 +244,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn busy_channel_does_not_starve_another_channels_outbox(pool: sqlx::PgPool) {
         let config = crate::Config::from_source(|key| match key {
             "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),

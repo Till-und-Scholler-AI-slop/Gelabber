@@ -22,7 +22,23 @@ pub mod pictures;
 pub mod slow_redis;
 pub mod ws;
 
+/// The migrations of every test database, for
+/// `#[sqlx::test(migrator = "crate::common::MIGRATOR")]`. A bare
+/// `#[sqlx::test]` writes all of them into each test again, which the
+/// compiler then expands anew after every edit.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 pub const SESSION: &str = "gelabber_session";
+
+/// Empties the database of a `#[sqlx::test(migrations = false)]` test, which
+/// starts from an older schema: `migrated-template.sh` hands out databases that
+/// hold today's already.
+pub async fn without_schema(pool: &PgPool) {
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        .execute(pool)
+        .await
+        .expect("emptying the test database");
+}
 
 /// What `mailer` sent, once every mail task spawned so far has ended
 /// ([`gelabber_api::mail::Mailer::settled`]): a mail missing then is not

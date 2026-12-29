@@ -137,7 +137,7 @@ async fn remove(client: &mut Client, id: &str, step_up: Option<Value>) -> Respon
     client.send(Method::DELETE, &path, step_up).await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_signs_in_without_a_password(pool: PgPool) {
     let state = state(pool.clone());
     let first = signed_up(&state, ADA).await;
@@ -182,7 +182,7 @@ async fn a_passkey_signs_in_without_a_password(pool: PgPool) {
     assert!(replay.bootstrap().await.body["user"].is_null());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_is_both_factors(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -200,7 +200,7 @@ async fn a_passkey_is_both_factors(pool: PgPool) {
     assert!(res.body.get("ticket").is_none(), "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_takes_the_place_of_the_code(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -261,7 +261,7 @@ async fn a_passkey_takes_the_place_of_the_code(pool: PgPool) {
     refused(&res, StatusCode::NOT_FOUND, "not_found");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn adding_and_removing_ask_who_it_is(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -310,7 +310,7 @@ async fn adding_and_removing_ask_who_it_is(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ceremony_is_its_accounts_and_works_once(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -356,7 +356,7 @@ async fn a_ceremony_is_its_accounts_and_works_once(pool: PgPool) {
     assert_eq!(registered(&methods(&mut ada).await).len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_last_way_to_sign_in_stays(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -402,7 +402,7 @@ async fn the_last_way_to_sign_in_stays(pool: PgPool) {
     assert_eq!(registered(&res.body).len(), 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_removed_or_cloned_passkey_is_rejected(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -441,7 +441,7 @@ async fn a_removed_or_cloned_passkey_is_rejected(pool: PgPool) {
     refused(&res, StatusCode::UNAUTHORIZED, "passkey_rejected");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_desktop_app_signs_in_through_the_browser(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -512,7 +512,7 @@ async fn the_desktop_app_signs_in_through_the_browser(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_a_public_url_there_are_no_passkeys(pool: PgPool) {
     let state = common::state(pool.clone());
     assert!(state.webauthn.is_none());
@@ -543,7 +543,7 @@ async fn without_a_public_url_there_are_no_passkeys(pool: PgPool) {
     assert_eq!(res.body["passkeys"], true, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_account_keeps_no_passkey(pool: PgPool) {
     let mut state = state(pool.clone());
     state.account_deletion_grace_days = 0;
@@ -569,7 +569,7 @@ async fn a_deleted_account_keeps_no_passkey(pool: PgPool) {
 
 // GEL-291: until the grace period ends, the passkey offers to restore the
 // account, names the date, and restoring cancels the deletion.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_restores_an_account_waiting_for_deletion(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -600,7 +600,7 @@ async fn a_passkey_restores_an_account_waiting_for_deletion(pool: PgPool) {
     assert_eq!(due, None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deactivated_account_is_restored_only_when_asked(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_up(&state, ADA).await;

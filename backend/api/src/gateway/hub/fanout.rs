@@ -5,6 +5,11 @@
 use super::*;
 use crate::gateway::protocol::{LivePreview, UserFrame, VoiceStatus};
 
+/// The most commands sent to Redis before their answers are awaited, so one
+/// large fan-out neither buffers without bound nor holds up what other
+/// requests send on the shared connection.
+const PIPELINED: usize = 64;
+
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
 
@@ -388,6 +393,63 @@ impl ConnTable {
             Err(err) => Err(err),
         }
     }
+
+    /// Runs `commands` in their order, [`PIPELINED`] per round trip, each with
+    /// `prelude` ahead of it. Returns the ones that failed, by the id they came
+    /// with: one that Redis refuses does not stop the others. When the
+    /// connection fails, the commands under way are sent again one by one, so a
+    /// Redis that stands still costs the one it takes too long for and not all
+    /// of them. Some may then run twice, so commands must be safe to repeat.
+    pub(super) async fn run_all(
+        &self,
+        prelude: Option<redis::Cmd>,
+        commands: Vec<(Uuid, redis::Cmd)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        let mut failed = Vec::new();
+        for chunk in commands.chunks(PIPELINED) {
+            let together = match self.redis_conn().await {
+                Ok(conn) => run_pipeline(conn, prelude.as_ref(), chunk).await,
+                Err(err) => Err(err),
+            };
+            if let Ok(refused) = together {
+                failed.extend(refused);
+                continue;
+            }
+            self.reset_conn().await;
+            for one in chunk.chunks(1) {
+                let alone = self
+                    .with_conn(|conn| run_pipeline(conn, prelude.as_ref(), one))
+                    .await;
+                match alone {
+                    Ok(refused) => failed.extend(refused),
+                    Err(err) => failed.push((one[0].0, redis_err(err))),
+                }
+            }
+        }
+        failed
+    }
+}
+
+/// One round trip: the commands Redis refused, or the connection's failure.
+async fn run_pipeline(
+    mut conn: redis::aio::MultiplexedConnection,
+    prelude: Option<&redis::Cmd>,
+    commands: &[(Uuid, redis::Cmd)],
+) -> Result<Vec<(Uuid, ApiError)>, redis::RedisError> {
+    let mut pipe = redis::pipe();
+    pipe.ignore_errors();
+    if let Some(prelude) = prelude {
+        pipe.add_command(prelude.clone()).ignore();
+    }
+    for (_, command) in commands {
+        pipe.add_command(command.clone());
+    }
+    let answers: Vec<redis::RedisResult<redis::Value>> = pipe.query_async(&mut conn).await?;
+    Ok(commands
+        .iter()
+        .zip(answers)
+        .filter_map(|((id, _), answer)| Some((*id, redis_err(answer.err()?))))
+        .collect())
 }
 
 fn voice_channel_id(name: &str) -> Option<Uuid> {

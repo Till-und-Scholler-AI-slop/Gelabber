@@ -22,6 +22,7 @@ mod avatars;
 mod blocks;
 mod bookmarks;
 mod bots;
+mod change_fanout;
 mod channel_access;
 mod channel_positions;
 mod chat_workflows;
@@ -145,5 +146,40 @@ fn every_test_file_is_a_module() {
     assert!(
         missing.is_empty(),
         "not compiled: {missing:?}; declare each as `mod <name>;` in tests/integration.rs"
+    );
+}
+
+/// `#[sqlx::test]` without a migrator copies every migration into the test,
+/// and the compiler expands all copies again after each edit.
+#[test]
+fn every_database_test_shares_the_migrations() {
+    fn copies(folder: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).expect("source folder") {
+            let path = entry.expect("source folder entry").path();
+            if path.is_dir() {
+                copies(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(&path).expect("source file");
+                for (index, line) in source.lines().enumerate() {
+                    let line = line.trim_start();
+                    if line.starts_with("#[sqlx::test")
+                        && !line.contains("migrator = ")
+                        && !line.contains("migrations = false")
+                    {
+                        found.push(format!("{}:{}", path.display(), index + 1));
+                    }
+                }
+            }
+        }
+    }
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    copies(&package.join("tests"), &mut found);
+    copies(&package.join("src"), &mut found);
+    found.sort();
+    assert!(
+        found.is_empty(),
+        "write #[sqlx::test(migrator = \"crate::common::MIGRATOR\")] \
+         (crate::migrations::MIGRATOR in src/): {found:?}"
     );
 }

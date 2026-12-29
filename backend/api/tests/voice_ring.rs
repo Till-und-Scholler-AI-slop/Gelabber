@@ -163,7 +163,7 @@ async fn rung_earlier(caller: &Client, seconds: i64) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ring_reaches_every_device_until_one_answers(pool: PgPool) {
     let Team {
         mut ada,
@@ -213,7 +213,7 @@ async fn a_ring_reaches_every_device_until_one_answers(pool: PgPool) {
     assert_eq!(answer(&mut bob, lounge).await, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
     let Team {
         mut ada,
@@ -258,7 +258,7 @@ async fn ringing_needs_a_seat_and_someone_who_may_join(pool: PgPool) {
     refused(&mut cara, lounge, &bob_id, "timed_out").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_keeps_rings_away_and_shows_only_to_the_blocker(pool: PgPool) {
     let Team {
         mut ada,
@@ -297,7 +297,7 @@ async fn a_block_keeps_rings_away_and_shows_only_to_the_blocker(pool: PgPool) {
     refused(&mut bob, lounge, &cara_id, "blocked").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
     let Team {
         mut ada,
@@ -358,7 +358,7 @@ async fn rings_are_limited_per_person_and_per_caller(pool: PgPool) {
     assert_eq!(heard(&mut bob_ws).await.get("n"), None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
     let Team {
         mut ada,
@@ -391,7 +391,7 @@ async fn do_not_disturb_and_a_muted_server_make_a_ring_quiet(pool: PgPool) {
 
 /// GEL-171: a muted category makes a ring into its voice channels quiet,
 /// unless the channel has a level of its own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_muted_category_makes_a_ring_quiet(pool: PgPool) {
     let Team {
         mut ada,

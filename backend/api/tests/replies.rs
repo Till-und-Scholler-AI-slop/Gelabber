@@ -57,7 +57,7 @@ async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
     res.body["messages"].as_array().unwrap().clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reply_carries_a_preview_of_the_original(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let channel = text_channel(&mut ada, "Team").await;
@@ -84,7 +84,7 @@ async fn reply_carries_a_preview_of_the_original(pool: PgPool) {
     assert_eq!(rows[1]["reply"], *preview);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn foreign_or_gone_original_is_quoted_as_deleted(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let here = text_channel(&mut ada, "Hier").await;
@@ -108,7 +108,7 @@ async fn foreign_or_gone_original_is_quoted_as_deleted(pool: PgPool) {
     assert!(rows.iter().all(|m| !m.to_string().contains("geheim")));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn original_edit_and_delete_show_in_the_reply(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let channel = text_channel(&mut ada, "Team").await;
@@ -183,7 +183,7 @@ async fn original_edit_and_delete_show_in_the_reply(pool: PgPool) {
     assert_eq!(res.body["messages"][0]["reply"]["deleted"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reaction_event_keeps_the_reply(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let channel = text_channel(&mut ada, "Team").await;
@@ -211,7 +211,7 @@ async fn reaction_event_keeps_the_reply(pool: PgPool) {
 /// reaction send them no event, live or in the catch-up, and a reply to it
 /// quotes it as unavailable: live, in the catch-up, in the history and in
 /// the answer to their own reply.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let user = async |email: &str, name: &str| {
@@ -367,7 +367,7 @@ async fn edit(client: &mut Client, id: &Value, content: &str) -> Value {
 /// GEL-228: a reply mentions the original's author unless the replier
 /// switched that off, without an `@Name` in its text, and also after an
 /// edit. Replying to oneself mentions nobody.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reply_mentions_the_original_author_unless_switched_off(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
@@ -412,7 +412,7 @@ async fn reply_mentions_the_original_author_unless_switched_off(pool: PgPool) {
 }
 
 /// GEL-228: an original's author who left the server is not mentioned.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reply_to_someone_who_left_mentions_nobody(pool: PgPool) {
     let mut ada = user(&pool, "ada@example.com", "Ada").await;
     let mut bob = user(&pool, "bob@example.com", "Bob").await;
