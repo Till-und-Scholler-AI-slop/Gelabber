@@ -1689,6 +1689,7 @@ mod tests {
                         max: 480.0,
                     },
                     shown,
+                    share: 1.0,
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

@@ -376,10 +376,10 @@ fn the_shell_keeps_a_live_in_view_off_the_calls_page() {
 
     click(&mut harness, "Zurück zu Wohnzimmer");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{SOFA}"));
-    // The stage's view switcher shows that the call's page drew its
+    // The menu over the stage shows that the call's page drew its
     // pictures; the view is gone there.
     wait_for(&mut harness, "the stage on the call's page", |h| {
-        h.query_by_label("Kino").is_some()
+        h.query_by_label("Ansicht").is_some()
             && h.query(By::new().label_contains("in der schwebenden Ansicht"))
                 .is_none()
     });

@@ -209,6 +209,7 @@ crate::strings! {
     format_code = "Code" | "Code";
     format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
+    composer_more = "Mehr" | "More";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_gif_with_files = "Ein GIF geht nicht zusammen mit Dateien." | "A GIF can’t go together with files.";
     composer_files_with_gif = "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF."

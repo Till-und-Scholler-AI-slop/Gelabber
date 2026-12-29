@@ -37,7 +37,7 @@ pub enum Row {
     TextNormal,
     Help,
     CallChannel,
-    Cinema,
+    Fullscreen,
     VoiceChat,
     FullscreenMute,
     Send,
@@ -221,7 +221,12 @@ const VOICE: &[Line] = &[
         &[Key::V],
         shell::shortcuts_call_channel,
     ),
-    line(Row::Cinema, PLAIN, &[Key::K], shell::shortcuts_cinema),
+    line(
+        Row::Fullscreen,
+        PLAIN,
+        &[Key::F],
+        shell::shortcuts_fullscreen,
+    ),
     line(
         Row::VoiceChat,
         PLAIN,
@@ -659,7 +664,7 @@ mod tests {
                 default(CallAction::Deafen),
                 default(CallAction::Live),
                 "Strg+Alt+V".into(),
-                "K".into(),
+                "F".into(),
                 "C".into(),
                 "M / Leertaste".into()
             ]

@@ -11,8 +11,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, launcher, wait_for, wait_for_label,
-    wait_for_path, wait_until, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, id_of, launcher, wait_for,
+    wait_for_label, wait_for_path, wait_until, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -109,8 +109,15 @@ fn someone_is_rung_from_the_call() {
     assert!(h.query_by_label("Einladen").is_none());
 
     sit_down(&call);
-    wait_for_label(&mut h, OPEN);
-    click(&mut h, OPEN);
+    // After the last place on the stage, and over the member list.
+    wait_for(&mut h, "both ways in", |h| {
+        h.query_all_by_label(OPEN).count() == 2
+    });
+    click_node(&mut h, "the stage's plus", |h| {
+        h.query_all_by_label(OPEN)
+            .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+            .map(id_of)
+    });
     let both = [("Jonas".to_owned(), true), ("Mira".to_owned(), true)];
     wait_for(&mut h, "whom to ring", |h| rows(h) == both);
     click_role(&mut h, Role::ListBoxOption, "Mira");
