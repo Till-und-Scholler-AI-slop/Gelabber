@@ -352,7 +352,8 @@ namespace gelabber
 			HANDLE alive{ nullptr };
 			winrt::com_ptr<IAudioClient> client;
 			winrt::com_ptr<IAudioCaptureClient> capture;
-			Event ready;
+			// Auto-reset: each signal of the client ends one wait.
+			Event ready{ false };
 			bool failed{ false };
 			// Its samples waiting for the mixer (the capture's mutex).
 			MixInput input;
