@@ -3,8 +3,13 @@
 // (vite.config.ts); the entry adds the stylesheet itself and renders only once
 // it has loaded, so the app is never drawn without it.
 
-/** Build step: the shell's one stylesheet link, as a preload. */
-export function preloadStylesheet(html: string): string {
+/** Build step: the shell's one stylesheet link, as a preload. Other pages that
+ * a check builds with this config have no entry that adds it again. */
+export function preloadStylesheet(
+  html: string,
+  { path }: { path: string },
+): string {
+  if (path !== "/index.html") return html;
   const links = html.match(/<link rel="stylesheet"/g) ?? [];
   if (links.length !== 1)
     throw new Error(
