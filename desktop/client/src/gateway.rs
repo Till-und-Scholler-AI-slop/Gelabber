@@ -376,7 +376,6 @@ impl FocusClaim {
 
 struct Shared {
     cursors: Mutex<Cursors>,
-    status: Mutex<GatewayStatus>,
     desired: Mutex<BTreeMap<String, Topic>>,
 }
 
@@ -399,7 +398,6 @@ impl Gateway {
         let (tx, rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             cursors: Mutex::new(Cursors::default()),
-            status: Mutex::new(GatewayStatus::Idle),
             desired: Mutex::new(BTreeMap::new()),
         });
         let task = Task {
@@ -407,6 +405,7 @@ impl Gateway {
             config,
             handler,
             shared: shared.clone(),
+            status: GatewayStatus::Idle,
             rx,
             focus: FocusClaim::default(),
             refused: false,
@@ -414,10 +413,6 @@ impl Gateway {
         };
         runtime.spawn(task.run());
         Self { tx, shared }
-    }
-
-    pub fn status(&self) -> GatewayStatus {
-        *self.shared.status.lock()
     }
 
     /// Replaces the subscribed set; only the difference goes on the wire.
@@ -471,6 +466,7 @@ struct Task {
     config: GatewayConfig,
     handler: Handler,
     shared: Arc<Shared>,
+    status: GatewayStatus,
     rx: mpsc::UnboundedReceiver<Command>,
     focus: FocusClaim,
     /// The last try was turned down: the next open says it is over.
@@ -492,14 +488,8 @@ type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 impl Task {
-    fn set_status(&self, status: GatewayStatus) {
-        let changed = {
-            let mut current = self.shared.status.lock();
-            let changed = *current != status;
-            *current = status;
-            changed
-        };
-        if changed {
+    fn set_status(&mut self, status: GatewayStatus) {
+        if std::mem::replace(&mut self.status, status) != status {
             (self.handler)(GatewayEvent::Status(status));
         }
     }

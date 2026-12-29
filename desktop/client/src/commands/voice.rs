@@ -474,6 +474,4 @@ impl Client {
             this.send_frame(frame(s, c));
         });
     }
-
-    // -------------------------------------------------- servers & channels
 }

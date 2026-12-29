@@ -143,14 +143,6 @@ impl ApiError {
         }
     }
 
-    /// The mention limit a `too_many_mentions` names (`ApiError.limit`).
-    pub fn limit(&self) -> Option<u16> {
-        match self {
-            Self::Api { limit, .. } => *limit,
-            _ => None,
-        }
-    }
-
     /// Why the caller is banned, on a `banned` that names a reason.
     pub fn ban_reason(&self) -> Option<&str> {
         self.measure("banned")?.reason.as_deref()
@@ -519,15 +511,11 @@ pub struct Http {
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
     update_required: Arc<RwLock<Option<Hook>>>,
-    /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
-    held: Arc<RwLock<Option<HeldSignOut>>>,
+    /// The session cookie of a sign-out the server has not confirmed yet;
+    /// see [`Http::sign_out`].
+    held: Arc<RwLock<Option<String>>>,
     /// Sign-outs sent with their own session on their way; see `Cookies`.
     signing_out: Arc<AtomicUsize>,
-}
-
-#[derive(Clone)]
-struct HeldSignOut {
-    cookie: String,
 }
 
 /// `User-Agent` of every request: the version and the system this build is
@@ -720,12 +708,6 @@ impl Http {
     pub fn clear_session_cookie(&self) {
         self.jar
             .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
-    }
-
-    /// Whether the jar holds a session cookie (not whether it is valid).
-    pub fn has_session_cookie(&self) -> bool {
-        self.cookie_header()
-            .is_some_and(|c| c.split("; ").any(|kv| kv.starts_with("gelabber_session=")))
     }
 
     pub fn csrf_token(&self) -> Option<String> {
@@ -1073,12 +1055,12 @@ impl Http {
             let mut held = self.held.write();
             if let Some(cookie) = self.session_cookie() {
                 self.clear_session_cookie();
-                *held = Some(HeldSignOut { cookie });
+                *held = Some(cookie);
             }
             held.clone()
         };
         let path = "/auth/logout";
-        let cookie = held.as_ref().map(|h| h.cookie.as_str());
+        let cookie = held.as_deref();
         /// Counts the sign-out as on its way until it ends, however it ends.
         struct OnItsWay<'a>(&'a AtomicUsize);
         impl Drop for OnItsWay<'_> {
@@ -1094,7 +1076,7 @@ impl Http {
         drop(on_its_way);
         let bytes = bytes?;
         let mut current = self.held.write();
-        if current.as_ref().map(|h| &h.cookie) == held.as_ref().map(|h| &h.cookie) {
+        if *current == held {
             *current = None;
         }
         drop(current);
@@ -1806,13 +1788,19 @@ mod tests {
             None,
         );
         assert_eq!(refused.code(), "too_many_mentions");
-        assert_eq!(refused.limit(), Some(20));
+        assert!(matches!(
+            refused,
+            ApiError::Api {
+                limit: Some(20),
+                ..
+            }
+        ));
         let other = envelope(
             StatusCode::UNPROCESSABLE_ENTITY,
             br#"{"error":"validation_failed","fields":{"content":"too_long"}}"#,
             None,
         );
-        assert_eq!(other.limit(), None);
+        assert!(matches!(other, ApiError::Api { limit: None, .. }));
         let blocked = envelope(
             StatusCode::FORBIDDEN,
             br#"{"error":"name_blocked","message":"Your name is not allowed on this server."}"#,

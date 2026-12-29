@@ -742,7 +742,6 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").unwrap();
         let mut keeper = Keeper::restore(&client);
         assert_eq!(client.http().session_cookie().as_deref(), Some("abc123"));
-        assert!(client.http().has_session_cookie());
         keeper.tick(&client);
         // A renewal from the server.
         client.http().restore_session_cookie("def456");
