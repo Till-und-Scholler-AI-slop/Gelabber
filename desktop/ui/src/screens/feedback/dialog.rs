@@ -524,7 +524,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
             .iter()
             .position(|k| *k == d.draft.kind())
             .unwrap_or(0);
-        if let Some(i) = controls::chips(ui, "feedback-kind", &labels, selected, 32.0, None)
+        if let Some(i) = controls::chips(ui, "feedback-kind", &labels, selected, 32.0)
             && !pending
         {
             d.draft.kind = Some(FeedbackKind::ALL[i]);
@@ -621,32 +621,27 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
 
     // "Abbrechen" and "Senden", right-aligned.
     let cooldown = d.errors.cooldown();
-    ui.allocate_ui_with_layout(
-        vec2(width, 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            if cooldown > 0 {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(250));
-                let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
-                ui.add(Button::new(&waiting).primary().disabled(true));
-            } else if ui
-                .add(
-                    Button::new(texts::submit())
-                        .primary()
-                        .pending(pending.then_some(texts::sending())),
-                )
-                .clicked()
-                && !pending
-            {
-                action = Action::Send;
-            }
-            if ui.add(Button::new(common::cancel()).ghost()).clicked() {
-                action = Action::Cancel;
-            }
-        },
-    );
+    crate::widgets::modal::footer(ui, |ui| {
+        if cooldown > 0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
+            ui.add(Button::new(&waiting).primary().disabled(true));
+        } else if ui
+            .add(
+                Button::new(texts::submit())
+                    .primary()
+                    .pending(pending.then_some(texts::sending())),
+            )
+            .clicked()
+            && !pending
+        {
+            action = Action::Send;
+        }
+        if ui.add(Button::new(common::cancel()).ghost()).clicked() {
+            action = Action::Cancel;
+        }
+    });
     action
 }
 
@@ -724,7 +719,7 @@ fn thumbnail(ui: &mut Ui, image: &mut Attached, pending: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(shown + vec2(2.0, 2.0), Sense::hover());
     crate::widgets::announce(&response, egui::Role::Image, texts::image_alt());
     let painter = ui.painter();
-    painter.rect_filled(rect, corner(theme.radius.md), c.surface);
+    painter.rect_filled(rect, corner(theme.radius.sm), c.surface);
     if let Some(texture) = &image.texture {
         painter.image(
             texture.id(),
@@ -735,7 +730,7 @@ fn thumbnail(ui: &mut Ui, image: &mut Attached, pending: bool) -> bool {
     }
     painter.rect_stroke(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
     );
@@ -830,7 +825,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let painter = ui.painter().clone();
     painter.rect_stroke(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
     );

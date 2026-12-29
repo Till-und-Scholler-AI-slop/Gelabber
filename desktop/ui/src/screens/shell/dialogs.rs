@@ -41,7 +41,7 @@ use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::crop::CropTarget;
-use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField, modal};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -367,18 +367,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
 }
 
-/// A right-aligned row of buttons at the end of a dialog body.
-fn buttons(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(
-        Vec2::new(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            add(ui);
-        },
-    );
-}
-
 #[allow(clippy::too_many_arguments)]
 fn add_server(
     ui: &mut Ui,
@@ -435,11 +423,15 @@ fn add_server(
         }
     }
     // Without an answer the form makes the usual server, as it says.
-    if *step == AddStep::Create {
-        structure.load(app);
-    }
+    // Asked for as the dialog opens, so that the form mostly has them.
+    structure.load(app);
     let mut close = false;
+    let shown_step = match step {
+        AddStep::Choose => 0,
+        AddStep::Create | AddStep::Join => 1,
+    };
     let output = Modal::new("add-server", title)
+        .step(shown_step)
         .dirty(
             !name.is_empty() || !code.is_empty() || picture.picked.is_some() || structure.changed(),
         )
@@ -492,7 +484,9 @@ fn add_server(
                             *error = None;
                         }
                         let mut submit = field.submitted;
-                        if let Structure::Starter {
+                        if structure.loading() {
+                            crate::widgets::skeleton::rows(ui, 3);
+                        } else if let Structure::Starter {
                             layouts, chosen, ..
                         } = &mut *structure
                             && !layouts.is_empty()
@@ -500,7 +494,7 @@ fn add_server(
                             layout_field(ui, layouts, chosen, pending);
                         }
                         picture_field(ui, picture, name, pending);
-                        buttons(ui, |ui| {
+                        modal::footer(ui, |ui| {
                             submit |= ui
                                 .add(
                                     Button::new(servers::form_create())
@@ -565,7 +559,7 @@ fn add_server(
                         if discover_link(ui, app) {
                             close = true;
                         }
-                        buttons(ui, |ui| {
+                        modal::footer(ui, |ui| {
                             submit |= ui
                                 .add(Button::new(gelabber_i18n::common::next()).primary())
                                 .clicked();
@@ -682,21 +676,26 @@ fn picture_field(ui: &mut Ui, picture: &mut NewPicture, name: &str, busy: bool) 
 fn choice(ui: &mut Ui, icon: Icon, title: &str, detail: &str) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), egui::Sense::click());
+    let width = ui.available_width();
+    let left = 17.0 + 20.0 + 12.0;
+    let strong = Block::single(ui, title, text::BODY.weight(600.0), c.text);
+    let small = Block::wrapped(ui, detail, text::META, c.muted, width - left - 13.0);
+    let h = strong.height() + 2.0 + small.height();
+    let height = (h + 24.0).max(64.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     let hovered = response.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         if hovered { c.hover } else { c.panel },
-        Stroke::new(1.0, if hovered { c.accent } else { c.border_strong }),
+        Stroke::new(1.0, if hovered { c.text } else { c.border_strong }),
         StrokeKind::Inside,
     );
     icons::paint(
@@ -704,13 +703,10 @@ fn choice(ui: &mut Ui, icon: Icon, title: &str, detail: &str) -> egui::Response 
         icon,
         pos2(rect.left() + 17.0, rect.top() + 13.0 + 2.0),
         20.0,
-        c.accent_text,
+        c.text,
     );
-    let strong = Block::single(ui, title, text::TITLE_SM.size(14.0), c.text);
-    let small = Block::single(ui, detail, text::META, c.muted);
-    let x = rect.left() + 17.0 + 20.0 + 12.0;
-    let h = strong.height() + 2.0 + small.height();
-    let top = rect.top() + (64.0 - h) / 2.0;
+    let x = rect.left() + left;
+    let top = rect.top() + (height - h) / 2.0;
     strong.paint(ui.painter(), pos2(x, top));
     small.paint(ui.painter(), pos2(x, top + strong.height() + 2.0));
     response
@@ -1346,7 +1342,7 @@ pub(crate) fn chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
         rect,
         corner(theme.radius.full),
         fill,
-        Stroke::new(1.0, if selected { c.accent } else { c.border_strong }),
+        Stroke::new(1.0, if selected { c.text } else { c.border_strong }),
         StrokeKind::Inside,
     );
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
@@ -1559,7 +1555,7 @@ fn channel_dialog(
                 app.nav.navigate(href);
                 done = true;
             }
-            buttons(ui, |ui| {
+            modal::footer(ui, |ui| {
                 submit |= ui
                     .add(
                         Button::new(if editing.is_some() {
@@ -1804,10 +1800,10 @@ fn kind_card(ui: &mut Ui, size: Vec2, kind: ChannelKind, hint: &Block, chosen: &
     } else {
         c.panel
     };
-    let border = Stroke::new(1.0, if on { c.accent } else { c.border_strong });
+    let border = Stroke::new(1.0, if on { c.text } else { c.border_strong });
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         border,
         StrokeKind::Inside,
@@ -1941,7 +1937,7 @@ fn category_dialog(
                 apply_offer(ui, form.apply, &differing);
             }
             let mut submit = field.submitted;
-            buttons(ui, |ui| {
+            modal::footer(ui, |ui| {
                 submit |= ui
                     .add(
                         Button::new(if editing.is_some() {

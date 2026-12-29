@@ -409,7 +409,7 @@ fn filter_row(ui: &mut Ui, rect: Rect, id: Id, label: &str, on: bool) -> bool {
     let painter = ui.painter();
     painter.rect_filled(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         if on { c.selected } else { hover },
     );
     if on {
@@ -429,7 +429,7 @@ fn filter_row(ui: &mut Ui, rect: Rect, id: Id, label: &str, on: bool) -> bool {
         );
     }
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring_inset(painter, rect, theme.radius.md, &theme);
+        focus_ring_inset(painter, rect, theme.radius.sm, &theme);
     }
     let style = if on {
         text::BODY.weight(600.0)

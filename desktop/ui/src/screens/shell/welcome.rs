@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use egui::{Color32, Id, Mesh, Rect, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Id, Mesh, Rect, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{Permission, ServerDetail, Welcome};
 use gelabber_i18n::servers;
 
@@ -33,7 +33,7 @@ const PICTURE: f32 = 32.0;
 /// A longer text is cut off here, so that the calls stay on the page.
 const MAX_HEIGHT: f32 = 320.0;
 const FADE: f32 = 48.0;
-const MORE: TextStyle = TextStyle::new(13.0, 500.0, 1.4);
+const MORE: TextStyle = crate::text::UI;
 
 /// How the reader sees one server's text while the app runs.
 #[derive(Default)]
@@ -178,7 +178,7 @@ fn block(
         Rect::from_min_max(pos2(left, top), pos2(left + width, bottom)),
         corner(theme.radius.lg),
         c.surface,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
 
@@ -250,7 +250,7 @@ fn header(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail, head: Rect, collapse
     let name = line(
         ui,
         &server.name,
-        TextStyle::new(14.0, 600.0, 1.3),
+        crate::text::BODY.weight(600.0),
         theme.c.text,
         room,
     );
@@ -278,7 +278,7 @@ fn more_button(ui: &Ui, label: &Block, at: egui::Pos2, whole: bool) -> bool {
     announce(&response, egui::Role::Button, &label.visible_text());
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_expanded(whole));
-    let color = response.hovered().then_some(theme.c.accent_text);
+    let color = response.hovered().then_some(theme.c.text);
     label.paint_tinted(ui.painter(), at, color);
     focus_visible(ui, &response, rect, theme.radius.sm);
     response.clicked()

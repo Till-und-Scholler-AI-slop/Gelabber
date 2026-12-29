@@ -372,7 +372,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let on_banner = if let Some(ImageState::Ready(texture)) = &banner {
         let size = Vec2::new(width, width / 3.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let round = corner(theme.radius.md);
+        let round = corner(theme.radius.sm);
         crate::images::paint_cover(ui.painter(), rect, round, texture);
         ui.add_space(-28.0);
         true

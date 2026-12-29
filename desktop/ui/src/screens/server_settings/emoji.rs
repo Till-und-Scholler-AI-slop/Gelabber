@@ -303,14 +303,14 @@ impl Dialog {
                     );
                     ui.add_space(space::S5);
                 }
-                controls::row(ui, 12.0, 36.0, |ui| {
-                    let submit = Button::new(submit)
-                        .primary()
-                        .pending(pending.then_some(waiting));
-                    let submitted = ui.add(submit).clicked() || field.submitted;
-                    let cancelled = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    (submitted, cancelled)
-                })
+                let submit = Button::new(submit)
+                    .primary()
+                    .pending(pending.then_some(waiting));
+                let pressed = crate::widgets::modal::buttons(ui, submit, None);
+                (
+                    pressed.main.clicked() || field.submitted,
+                    pressed.cancel.clicked(),
+                )
             },
             None,
         );

@@ -609,7 +609,7 @@ fn tools(ui: &mut Ui, view: &mut TextView) {
         let labels = [texts::attachment_source(), texts::attachment_rendered()];
         let chosen = usize::from(view.rendered);
         let mut left = ui.new_child(egui::UiBuilder::new().max_rect(row));
-        if let Some(i) = chips(&mut left, "text-file", &labels, chosen, row.height(), None) {
+        if let Some(i) = chips(&mut left, "text-file", &labels, chosen, row.height()) {
             view.rendered = i == 1;
             view.kept = None;
         }

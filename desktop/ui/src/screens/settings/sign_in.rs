@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{
     ApiError, AuthProvider, OidcPurpose, OidcStart, SessionResponse, SignIn, SignInMethods,
     SignInProvider,
@@ -417,17 +417,8 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
 /// The dialog's actions: "Abbrechen" and the submit button in its own
 /// variant, right-aligned.
 pub(super) fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
-    let mut out = (false, false);
-    ui.allocate_ui_with_layout(
-        Vec2::new(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            out.1 = ui.add(submit).clicked();
-            out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-        },
-    );
-    out
+    let pressed = crate::widgets::modal::buttons(ui, submit, None);
+    (pressed.cancel.clicked(), pressed.main.clicked())
 }
 
 pub(super) fn dialog_error(ui: &mut Ui, errors: &FormErrors) {
@@ -611,7 +602,7 @@ pub(super) fn reauth_note(
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     crate::widgets::announce(&response, egui::Role::Alert, message);
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.surface);
+        .rect_filled(rect, corner(theme.radius.sm), c.surface);
     block.paint(ui.painter(), pos2(rect.left() + 12.0, rect.top() + 10.0));
     let Some(label) = button_label else {
         return false;

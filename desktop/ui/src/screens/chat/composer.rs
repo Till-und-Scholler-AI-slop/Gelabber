@@ -990,11 +990,11 @@ pub fn show(
         field,
         corner(radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused && !drop_target {
-        crate::widgets::field_focus_ring(ui.painter(), field, radius, border);
+        crate::widgets::field_focus_ring(ui.painter(), field, radius, &theme, false);
     }
     // `anchor-name: --lr-composer` (the whole composer, the pane wide): the
     // toasts sit above it, 16px in from the pane's edge.

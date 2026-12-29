@@ -154,7 +154,7 @@ pub fn welcome(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     };
     let left = rect.left() + 32.0;
     let width = rect.width() - 64.0;
-    let h1 = Block::wrapped(ui, &title, text::HERO.tracking(-0.035), c.text, width);
+    let h1 = Block::wrapped(ui, &title, text::PAGE, c.text, width);
     h1.paint(ui.painter(), pos2(left, rect.top() + 40.0));
     let mut top = rect.top() + 40.0 + h1.height() + 32.0;
     if failed(ui.ctx(), app) {

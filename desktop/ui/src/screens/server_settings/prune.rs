@@ -82,24 +82,18 @@ impl Dialog {
                 let changed = self.choices(ui);
                 ui.add_space(16.0);
                 self.count_line(ui);
-                ui.add_space(20.0);
                 let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        out.1 = ui
-                            .add(
-                                Button::new(texts::prune_submit())
-                                    .danger()
-                                    .disabled(count.is_none())
-                                    .pending(pending.then_some(texts::prune_pending())),
-                            )
-                            .clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    out.1 = ui
+                        .add(
+                            Button::new(texts::prune_submit())
+                                .danger()
+                                .disabled(count.is_none())
+                                .pending(pending.then_some(texts::prune_pending())),
+                        )
+                        .clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 (out.0, out.1, changed)
             },
             None,
@@ -168,7 +162,7 @@ impl Dialog {
             .position(|d| *d == self.prune.days)
             .unwrap_or(1);
         let mut changed = false;
-        if let Some(i) = controls::chips(ui, "prune-days", &options, selected, 32.0, None) {
+        if let Some(i) = controls::chips(ui, "prune-days", &options, selected, 32.0) {
             self.prune.days = Prune::DAYS[i];
             changed = true;
         }

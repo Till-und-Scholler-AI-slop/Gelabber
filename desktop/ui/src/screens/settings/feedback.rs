@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Local, Timelike, Utc};
-use egui::{Color32, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Rect, Sense, Shape, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, FEEDBACK_TEXT_MAX, FeedbackAuthor, FeedbackClient, FeedbackEntry,
     FeedbackEntryContext, FeedbackKind, FeedbackMessage, FeedbackPage, FeedbackState,
@@ -27,7 +27,7 @@ use crate::theme::{Theme, corner, space};
 use crate::widgets::{Badge, BadgeTone, Button, FormError, focus_ring, keyboard_focus};
 
 /// A `<p>` in the page's own type: 16px with the root's 1.5.
-const TEXT: TextStyle = TextStyle::new(16.0, 400.0, 1.5);
+const TEXT: TextStyle = crate::text::BODY;
 /// `.feedback-entry__image img`: at most 160px high.
 const THUMB_MAX_H: f32 = 160.0;
 /// `<Textarea rows={3}>`: three rows of 21px plus the field's padding and
@@ -403,9 +403,9 @@ fn entry(ui: &mut Ui, app: &mut AppCtx, s: &mut State, id: Uuid, width: f32) {
         background,
         egui::epaint::RectShape::new(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             c.surface,
-            Stroke::new(1.0, c.border),
+            crate::widgets::line(ui.ctx(), c.border),
             StrokeKind::Inside,
         ),
     );
@@ -532,7 +532,7 @@ fn thumbnail(ui: &mut Ui, app: &AppCtx, url: &str) -> bool {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::image_alt()));
     let painter = ui.painter();
-    painter.rect_filled(rect, corner(theme.radius.md), c.bg);
+    painter.rect_filled(rect, corner(theme.radius.sm), c.bg);
     if let ImageState::Ready(texture) = &state {
         painter.image(
             texture.id(),
@@ -543,12 +543,12 @@ fn thumbnail(ui: &mut Ui, app: &AppCtx, url: &str) -> bool {
     }
     painter.rect_stroke(
         rect,
-        corner(theme.radius.md),
-        Stroke::new(1.0, c.border),
+        corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(painter, rect, theme.radius.md, &theme);
+        focus_ring(painter, rect, theme.radius.sm, &theme);
     }
     response.clicked()
 }

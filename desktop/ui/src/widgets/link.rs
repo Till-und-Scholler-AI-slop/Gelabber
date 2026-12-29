@@ -1,5 +1,5 @@
-//! `.auth-link` and inline links: accent text, weight 500, a 1px
-//! underline 2px under the baseline (`text-underline-offset: 2px`).
+//! Links: the text's own colour, weight 500, and a 1px underline
+//! 2px under the baseline (`text-underline-offset: 2px`).
 
 use egui::{Color32, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, Widget};
 
@@ -82,7 +82,7 @@ pub fn underline(
 impl Widget for Link<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui.ctx());
-        let color = self.color.unwrap_or(theme.c.accent_text);
+        let color = self.color.unwrap_or(theme.c.text);
         let block = Block::single(ui, self.label, self.style, color);
         let mark_w = if self.external {
             super::external::ROOM

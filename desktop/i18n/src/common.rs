@@ -25,10 +25,8 @@ crate::strings! {
     saved = "Gespeichert." | "Saved.";
     not_saved = "Nicht gespeichert – erneut versuchen" | "Not saved – try again";
     loading = "Wird geladen…" | "Loading…";
-    /// The scope tag of settings kept with the account.
-    scope_account = "Für dein Konto" | "For your account";
-    /// The scope tag of settings kept on this device.
-    scope_device = "Nur dieses Gerät" | "This device only";
+    /// On the title of settings that are kept on this device.
+    scope_device = "Gilt nur auf diesem Gerät." | "Applies to this device only.";
     online = "Online" | "Online";
     offline = "Offline" | "Offline";
 }

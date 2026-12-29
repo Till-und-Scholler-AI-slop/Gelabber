@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::files;
 use crate::screens::shell::overlays::confirm::check_row;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::field::{TextField, field_id, mounted};
 
@@ -210,21 +210,11 @@ fn name_field(ui: &mut Ui, dialog: &mut AltDialog) -> bool {
 fn alt_field(ui: &mut Ui, label: &str, text: &mut String, autofocus: bool) -> bool {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
-    let style = if autofocus {
-        TextStyle::new(14.0, 600.0, 1.5)
-    } else {
-        text::UI
-    };
+    let style = if autofocus { text::TITLE_SM } else { text::UI };
     let title = Block::wrapped(ui, label, style, theme.c.text, width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, title.height()), egui::Sense::hover());
     title.paint(ui.painter(), rect.min);
-    let hint = Block::wrapped(
-        ui,
-        texts::alt_hint(),
-        TextStyle::new(13.0, 400.0, 1.5),
-        theme.c.muted,
-        width,
-    );
+    let hint = Block::wrapped(ui, texts::alt_hint(), text::META, theme.c.muted, width);
     let (rect, _) = ui.allocate_exact_size(vec2(width, hint.height()), egui::Sense::hover());
     hint.paint(ui.painter(), rect.min);
     ui.add_space(6.0);
@@ -246,7 +236,7 @@ fn alt_field(ui: &mut Ui, label: &str, text: &mut String, autofocus: bool) -> bo
     let count = Block::single(
         ui,
         &texts::alt_count(text.trim().chars().count(), ALT_TEXT_MAX),
-        TextStyle::new(12.0, 400.0, 1.5),
+        text::META,
         theme.c.muted,
     );
     let (rect, _) = ui.allocate_exact_size(vec2(width, count.height()), egui::Sense::hover());

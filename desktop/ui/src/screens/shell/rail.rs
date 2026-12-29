@@ -241,7 +241,7 @@ fn marker_seen(previous: Option<MarkerSeen>, loaded: bool, shown: bool, now: f64
 /// the web's `lr-badge-in`; at once under reduced motion.
 fn marker_grown(seen: MarkerSeen, now: f64, reduced: bool) -> f32 {
     match seen.since {
-        Some(since) if !reduced => (((now - since) as f32) / motion::STANDARD).clamp(0.0, 1.0),
+        Some(since) if !reduced => (((now - since) as f32) / motion::PANEL).clamp(0.0, 1.0),
         _ => 1.0,
     }
 }
@@ -374,7 +374,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     let c = theme.c;
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, c.rail);
-    crate::widgets::hairline_v(
+    crate::widgets::edge_v(
         &painter,
         &theme,
         rect.right() - 1.0,
@@ -433,15 +433,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     }
     let lit = response.hovered() || dm_active;
     if lit {
-        common::fill(&painter, home, theme.radius.md, c.hover);
+        common::fill(&painter, home, theme.radius.sm, c.hover);
     }
-    common::focus_visible(ui, &response, home, theme.radius.md);
+    common::focus_visible(ui, &response, home, theme.radius.sm);
     icons::paint_centered(
         &painter,
         Icon::Chat,
         home,
         27.0,
-        if lit { c.accent_text } else { c.text },
+        if lit { c.text } else { c.muted },
     );
     pill(
         ui,
@@ -674,7 +674,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                 let alpha = if still {
                     1.0
                 } else {
-                    ui.ctx().request_repaint();
+                    crate::widgets::motion::keep_moving(ui.ctx());
                     let t = ui.input(|i| i.time) as f32;
                     // `lr-placeholder-pulse`: 1 → .45, 1.4s alternate.
                     let phase = (t / 1.4) % 2.0;
@@ -1242,14 +1242,10 @@ fn inbox_button(ui: &mut Ui, theme: &Theme, rect: Rect) {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shell::inbox_title()));
     if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, c.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, c.hover);
     }
-    common::focus_visible(ui, &response, rect, theme.radius.md);
-    let color = if response.hovered() {
-        c.accent_text
-    } else {
-        c.muted
-    };
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
+    let color = if response.hovered() { c.text } else { c.muted };
     icons::paint_centered(ui.painter(), Icon::Inbox, rect, 22.0, color);
     if response.clicked() {
         super::overlays::open_inbox(ui.ctx(), super::overlays::InboxView::Mentions);
@@ -1314,14 +1310,14 @@ fn action_tile(
     let t = ui.ctx().animate_bool_with_time(
         id,
         active || hovered,
-        motion::time(ui.ctx(), motion::FAST),
+        motion::time(ui.ctx(), motion::FEEDBACK),
     );
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let (fill, fg) = if active {
-        (c.selected, c.accent_text)
+        (c.selected, c.text)
     } else if hovered {
-        (c.hover, c.accent_text)
+        (c.hover, c.text)
     } else {
         (c.surface, c.muted)
     };
@@ -1337,7 +1333,7 @@ fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server
     let id = Id::unique(("rail-radius", server.id));
     let t = ui
         .ctx()
-        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FAST));
+        .animate_bool_with_time(id, square, motion::time(ui.ctx(), motion::FEEDBACK));
     let round = theme.radius.lg * 2.2;
     let radius = round + (theme.radius.lg - round) * t;
     let style = TextStyle::new(15.0, 600.0, 1.0).tracking(0.01);
@@ -1487,7 +1483,7 @@ fn band_buttons(ui: &Ui, theme: &Theme, band: Band, up: bool, area: Rect) -> Opt
         let shown = ui.ctx().animate_bool_with_time(
             Id::unique(("rail-jump-shown", up, kind == Jump::Live)),
             index.is_some(),
-            motion::time(ui.ctx(), motion::STANDARD),
+            motion::time(ui.ctx(), motion::PANEL),
         );
         let Some(index) = index else { continue };
         let face = Rect::from_min_size(pos2(area.left(), y), Vec2::new(area.width(), 18.0));
@@ -1611,9 +1607,9 @@ fn pill(
     } else {
         (0.0, c.muted)
     };
-    let shown = ui
-        .ctx()
-        .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FAST));
+    let shown =
+        ui.ctx()
+            .animate_value_with_time(id, height, motion::time(ui.ctx(), motion::FEEDBACK));
     if shown < 0.5 {
         return;
     }

@@ -128,7 +128,7 @@ pub(super) fn banner(ui: &mut Ui, app: &AppCtx, picture: &mut Picture, detail: &
         {
             let width = ui.available_width();
             let (rect, _) = ui.allocate_exact_size(vec2(width, width / 3.0), Sense::hover());
-            let round = corner(Theme::of(ui.ctx()).radius.md);
+            let round = corner(Theme::of(ui.ctx()).radius.sm);
             crate::images::paint_cover(ui.painter(), rect, round, &texture);
             ui.add_space(space::S2);
         }
@@ -149,7 +149,7 @@ pub(super) fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
     let t = ui.ctx().animate_bool_with_time(
         id,
         response.hovered(),
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     let radius = 22.0 + (10.0 - 22.0) * t;
     let painter = ui.painter();

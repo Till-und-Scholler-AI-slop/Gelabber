@@ -160,7 +160,6 @@ pub(super) fn custom_panel(
         &[texts::roles_tab_settings(), members.as_str()],
         usize::from(r.tab == Tab::Members),
         32.0,
-        None,
     );
     ui.add_space(16.0);
     match r.tab {
@@ -453,8 +452,7 @@ fn gradient_and_icon(
         ui.add_space(12.0);
         let kinds = [texts::roles_color_single(), texts::roles_color_gradient()];
         let gradient = usize::from(look.color2.is_some());
-        if let Some(kind) =
-            controls::chips(ui, ("role-gradient", role.id), &kinds, gradient, 32.0, None)
+        if let Some(kind) = controls::chips(ui, ("role-gradient", role.id), &kinds, gradient, 32.0)
             && kind != gradient
             && !locked
         {
@@ -495,7 +493,7 @@ fn gradient_and_icon(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         if let Some(icon) = &look.icon {
-            let block = Block::single(ui, icon, text::TITLE, theme.c.text);
+            let block = Block::single(ui, icon, text::PAGE, theme.c.text);
             let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
             block.paint(ui.painter(), rect.center() - block.size() / 2.0);
             crate::widgets::announce(&response, egui::Role::Image, icon);

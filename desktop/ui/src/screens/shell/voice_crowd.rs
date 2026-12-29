@@ -12,7 +12,7 @@ use super::common::{self, line, paint_mid};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::voice::look::speaking_ring;
+use crate::screens::voice::look::{speaking as ring_of, speaking_ring};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 
@@ -136,12 +136,12 @@ pub(super) fn row(
 
     let painter = ui.painter().clone();
     let under = if response.hovered() {
-        common::fill(&painter, row, theme.radius.md, c.hover);
+        common::fill(&painter, row, theme.radius.sm, c.hover);
         c.hover
     } else {
         c.panel
     };
-    common::focus_visible(ui, &response, row, theme.radius.md);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
     if crowd.open {
         let count = line(
             ui,
@@ -157,13 +157,18 @@ pub(super) fn row(
     }
 
     // Who speaks lies on top, so no neighbour hides a ring.
+    let ringed: Vec<f32> = seats
+        .iter()
+        .zip(&speaks)
+        .map(|(seat, speaks)| ring_of(ui, seat.user, *speaks))
+        .collect();
     for front in [false, true] {
         for (i, seat) in seats[..shown].iter().enumerate() {
-            if speaks[i] != front {
+            if (ringed[i] > 0.0) != front {
                 continue;
             }
             let rect = face(i);
-            ring(ui, rect, front, under);
+            ring(ui, rect, ringed[i], under);
             let member = detail.members.iter().find(|m| m.user_id == seat.user);
             common::avatar(
                 ui,
@@ -177,13 +182,14 @@ pub(super) fn row(
                 under,
             );
         }
-        let hidden = &speaks[shown..];
-        if !hidden.is_empty() && hidden.contains(&true) == front {
-            let style = text::TextStyle::new(10.0, 600.0, 1.5);
+        let hidden = &ringed[shown..];
+        let loudest = hidden.iter().copied().fold(0.0, f32::max);
+        if !hidden.is_empty() && (loudest > 0.0) == front {
+            let style = text::TIME.weight(600.0);
             let more = Block::single(ui, &format!("+{}", hidden.len()), style, c.muted);
             let mut pill = face(shown);
             pill.set_width((more.width() + 10.0).max(FACE));
-            ring(ui, pill, front, under);
+            ring(ui, pill, loudest, under);
             painter.rect_filled(pill, corner(FACE / 2.0), c.surface);
             let x = pill.center().x - more.width() / 2.0;
             paint_mid(&painter, &more, x, mid);
@@ -197,9 +203,9 @@ pub(super) fn row(
 
 /// What sets `rect` apart from its neighbours: the speaking ring, or a gap
 /// in the row's fill.
-fn ring(ui: &Ui, rect: Rect, speaking: bool, under: egui::Color32) {
-    if speaking {
-        speaking_ring(ui, ui.painter(), rect, true);
+fn ring(ui: &Ui, rect: Rect, speaking: f32, under: egui::Color32) {
+    if speaking > 0.0 {
+        speaking_ring(ui, ui.painter(), rect, true, speaking);
     } else {
         let rect = rect.expand(2.0);
         ui.painter()

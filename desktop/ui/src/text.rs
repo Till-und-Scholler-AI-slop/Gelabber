@@ -31,22 +31,30 @@ pub struct TextStyle {
     pub italic: bool,
 }
 
-/// `--lr-type-caps` (use with `.to_uppercase()`; carries its .06em).
+// The scale: 11, 12, 13, 14, 16 and 22 in the weights 400, 500 and 600.
+// Nothing outside this file makes a size of its own (`the_scale_is_all`).
+
+/// The word "LIVE". Nothing else is set in capitals.
 pub const CAPS: TextStyle = TextStyle::new(11.0, 600.0, 1.3).tracking(0.06);
-/// `--lr-type-meta`.
+/// A time, a count, a mark.
+pub const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.3);
+/// What stands under or beside something: a hint, a file size.
 pub const META: TextStyle = TextStyle::new(12.0, 400.0, 1.4);
-/// `--lr-type-ui`.
+/// The heading of a group in a list: "Textkanäle", "Online 3".
+pub const GROUP: TextStyle = TextStyle::new(12.0, 500.0, 1.3);
+/// Controls, rows and labels.
 pub const UI: TextStyle = TextStyle::new(13.0, 500.0, 1.35);
-/// `--lr-type-body`.
+/// What people write and read.
 pub const BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-/// `--lr-type-title-sm`.
+/// The title of a dialog, a card, a section.
 pub const TITLE_SM: TextStyle = TextStyle::new(16.0, 600.0, 1.3);
-/// `--lr-type-title`.
-pub const TITLE: TextStyle = TextStyle::new(20.0, 600.0, 1.25);
-/// `--lr-type-page`.
-pub const PAGE: TextStyle = TextStyle::new(28.0, 700.0, 1.15);
-/// `--lr-type-hero` at desktop widths (clamp(28px, 3vw, 36px) ≥ 1200px).
-pub const HERO: TextStyle = TextStyle::new(36.0, 700.0, 1.1);
+/// The title of a page.
+pub const PAGE: TextStyle = TextStyle::new(22.0, 600.0, 1.25).tracking(-0.01);
+
+/// The initials or the emoji in a picture, as large as the picture asks for.
+pub const fn glyph(size: f32) -> TextStyle {
+    TextStyle::new(size, 600.0, 1.0)
+}
 
 impl TextStyle {
     pub const fn new(size: f32, weight: f32, line_height: f32) -> Self {
@@ -637,7 +645,117 @@ mod tests {
         // Measured in Chromium on the login page (text rect top + ascent).
         assert_eq!(BODY.baseline(), 16.0);
         assert_eq!(UI.baseline(), 13.0);
-        assert_eq!(PAGE.baseline(), 26.0);
+        assert_eq!(PAGE.baseline(), 21.0);
         assert_eq!(META.size(13.0).baseline(), 14.0);
+    }
+
+    /// Files that still set sizes, radii or capitals of their own. Whoever
+    /// moves one of them to the scale takes it off; nothing is added.
+    const NOT_YET: &[&str] = &[
+        "platform/update.rs",
+        "screens/auth/invite.rs",
+        "screens/auth/layout.rs",
+        "screens/auth/not_found.rs",
+        "screens/chat/attachments.rs",
+        "screens/chat/composer.rs",
+        "screens/chat/content.rs",
+        "screens/chat/context.rs",
+        "screens/chat/delete_question.rs",
+        "screens/chat/details.rs",
+        "screens/chat/emoji.rs",
+        "screens/chat/forum/card.rs",
+        "screens/chat/forum/grid.rs",
+        "screens/chat/forum/mod.rs",
+        "screens/chat/header.rs",
+        "screens/chat/overlays.rs",
+        "screens/chat/pane.rs",
+        "screens/chat/pins.rs",
+        "screens/chat/poll.rs",
+        "screens/chat/reactions.rs",
+        "screens/chat/row.rs",
+        "screens/chat/search.rs",
+        "screens/chat/suggest.rs",
+        "screens/chat/text_file.rs",
+        "screens/chat/topic.rs",
+        "screens/feedback/dialog.rs",
+        "screens/server_settings/members.rs",
+        "screens/server_settings/mod.rs",
+        "screens/server_settings/pictures.rs",
+        "screens/server_settings/roles/list.rs",
+        "screens/server_settings/roles/picker.rs",
+        "screens/settings/appearance.rs",
+        "screens/settings/badges.rs",
+        "screens/settings/card.rs",
+        "screens/settings/card_style.rs",
+        "screens/settings/controls.rs",
+        "screens/settings/themes.rs",
+        "screens/shell/channel_sidebar.rs",
+        "screens/shell/events.rs",
+        "screens/shell/first_steps.rs",
+        "screens/shell/members.rs",
+        "screens/shell/overlays/inbox.rs",
+        "screens/shell/overlays/notify.rs",
+        "screens/shell/overlays/profile.rs",
+        "screens/shell/overview.rs",
+        "screens/shell/rail.rs",
+        "screens/shell/user_panel.rs",
+        "screens/voice/call_bar.rs",
+        "screens/voice/chips.rs",
+        "screens/voice/diagnostics.rs",
+        "screens/voice/floating.rs",
+        "screens/voice/hint.rs",
+        "screens/voice/page.rs",
+        "screens/voice/tile.rs",
+        "screens/voice/volume.rs",
+        "screens/voice/watchers.rs",
+    ];
+
+    /// Sizes and weights come from the scale above, radii from the theme,
+    /// and only "LIVE" is set in capitals.
+    #[test]
+    fn the_scale_is_all() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("a folder of the sources") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut all = Vec::new();
+        files(&root, &mut all);
+        assert!(all.len() > 100, "the sources");
+        let mut wrong = Vec::new();
+        for path in all {
+            let name = path.strip_prefix(&root).expect("under it");
+            let name = name.to_string_lossy().replace('\\', "/");
+            if name == "text.rs" || name.contains("test") || NOT_YET.contains(&&*name) {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).expect("a source file");
+            let code = source.split("#[cfg(test)]").next().unwrap_or_default();
+            for (i, line) in code.lines().enumerate() {
+                // A bar's round ends are half its height, not a radius.
+                let fixed = line.split("corner(").nth(1).is_some_and(|rest| {
+                    let number: String = rest
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                        .collect();
+                    number.parse::<f32>().is_ok_and(|radius| radius > 2.0)
+                });
+                let capitals = line.contains("CAPS") && !code.contains("\"LIVE\"");
+                if line.contains("TextStyle::new(") || fixed || capitals {
+                    wrong.push(format!("{name}:{}: {}", i + 1, line.trim()));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "use text::BODY and its like, theme.radius and normal case:\n{}",
+            wrong.join("\n")
+        );
     }
 }

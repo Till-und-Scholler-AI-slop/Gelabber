@@ -302,7 +302,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
     }
     if row.checked == Some(true) {
         let mark = pos2(right - 16.0, rect.center().y - 8.0);
-        icons::paint(painter, Icon::Check, mark, 16.0, c.accent);
+        icons::paint(painter, Icon::Check, mark, 16.0, c.text);
         right -= 16.0 + 10.0;
     }
     if let Some(trailing) = &row.trailing {

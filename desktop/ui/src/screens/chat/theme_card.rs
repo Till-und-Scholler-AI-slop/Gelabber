@@ -2,7 +2,7 @@
 //! theme as it looks in the gallery, to try on or keep. Until the file has
 //! arrived, and for one that is no theme, it is an ordinary text file.
 
-use egui::{Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, vec2};
+use egui::{Pos2, Rect, StrokeKind, Ui, Vec2, vec2};
 use gelabber_client::{Attachment, Theme as Stored};
 use gelabber_i18n::themes as texts;
 
@@ -78,9 +78,9 @@ impl ThemeCard {
         let rect = Rect::from_min_size(at, self.card);
         ui.painter().rect(
             rect,
-            corner(7.0),
+            corner(Theme::of(ui.ctx()).radius.sm),
             c.panel,
-            Stroke::new(1.0, c.border),
+            crate::widgets::line(ui.ctx(), c.border),
             StrokeKind::Inside,
         );
         let face = Rect::from_min_size(

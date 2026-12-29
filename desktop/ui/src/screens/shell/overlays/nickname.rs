@@ -2,7 +2,7 @@
 //! sees, up to 32 characters, trimmed. "Speichern" stays off while the
 //! field holds nothing the server would keep.
 
-use egui::{Ui, vec2};
+use egui::Ui;
 use gelabber_client::{NICKNAME_MAX, nickname_input};
 use gelabber_i18n::{common, friends};
 use uuid::Uuid;
@@ -45,21 +45,16 @@ pub fn show(ui: &mut Ui, app: &AppCtx, d: &mut NicknameDialog) -> bool {
                 .show(ui);
             let valid = nickname_input(&d.text).map(str::to_owned);
             let mut submit = field.submitted && valid.is_some();
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    submit |= ui
-                        .add(
-                            Button::new(common::save())
-                                .primary()
-                                .disabled(valid.is_none()),
-                        )
-                        .clicked();
-                    done = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                submit |= ui
+                    .add(
+                        Button::new(common::save())
+                            .primary()
+                            .disabled(valid.is_none()),
+                    )
+                    .clicked();
+                done = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
             if submit && let Some(nickname) = valid {
                 app.client.set_nickname(d.user, &nickname);
                 done = true;

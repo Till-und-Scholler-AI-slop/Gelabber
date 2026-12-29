@@ -279,6 +279,8 @@ fn a_channels_access_says_that_every_member_can_pick_the_role() {
     let (api, _) = api(lena(), pickable(workspace));
     let mut h = open(&api);
     super::dialogs::open_channel(&h.ctx.clone(), HOME.parse().unwrap(), None, None);
+    wait_for_label(&mut h, "Zugriff");
+    h.get_by_label("Zugriff").scroll_to_me();
     click_role(&mut h, Role::Button, "Zugriff");
     wait_for(&mut h, "the note", |h| {
         said(h, "Stammgäste").as_deref() == Some(EVERY_MEMBER)

@@ -319,7 +319,7 @@ fn listing(
             background,
             egui::epaint::RectShape::new(
                 snap(ui.ctx(), rect),
-                corner(theme.radius.md),
+                corner(theme.radius.sm),
                 mix(c.bg, c.warning, 0.10),
                 Stroke::new(1.0, mix(c.bg, c.warning, 0.40)),
                 StrokeKind::Inside,

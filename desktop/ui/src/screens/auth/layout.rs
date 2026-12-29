@@ -22,7 +22,7 @@ use crate::widgets::field::layout_unit;
 use crate::widgets::{Link, external, link};
 
 /// `.lr-auth-card h1`: `--lr-type-page`, letter-spacing −0.03em.
-pub const HEADING: TextStyle = text::PAGE.tracking(-0.03);
+pub const HEADING: TextStyle = text::PAGE;
 /// `.auth-brand`: 700 20px/1.2, −0.02em.
 const BRAND: TextStyle = TextStyle::new(20.0, 700.0, 1.2).tracking(-0.02);
 
@@ -150,7 +150,7 @@ pub fn page(
                 Vec2::new(brand_w, 40.0),
             );
             let icon_rect = Rect::from_min_size(brand.min, Vec2::splat(40.0));
-            app_icon::paint(ui, icon_rect, corner(theme.radius.md));
+            app_icon::paint(ui, icon_rect, corner(theme.radius.sm));
             brand_text.paint(
                 ui.painter(),
                 pos2(

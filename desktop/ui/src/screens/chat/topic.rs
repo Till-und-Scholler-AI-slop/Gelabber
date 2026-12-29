@@ -184,7 +184,7 @@ pub fn framed(ui: &mut Ui, topic: &Topic, tallest: f32) -> Option<ContentAction>
     let (rect, _) = ui.allocate_exact_size(vec2(width, full.min(tallest)), Sense::hover());
     ui.painter().rect_stroke(
         rect,
-        crate::theme::corner(theme.radius.md),
+        crate::theme::corner(theme.radius.sm),
         egui::Stroke::new(1.0, c.border),
         egui::StrokeKind::Inside,
     );

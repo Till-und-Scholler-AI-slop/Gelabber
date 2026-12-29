@@ -185,7 +185,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     let mut draft: StatusDraft = ui.data(|d| d.get_temp(draft_id())).unwrap_or_default();
     let response = common::click(ui, profile, profile_id());
     // What the dot stands for is part of the button's name (the web's sr-only).
-    let mut profile_label = name.clone();
+    let mut profile_label = if name.is_empty() {
+        gelabber_i18n::settings::group_account().to_owned()
+    } else {
+        name.clone()
+    };
     if unread {
         profile_label = format!("{profile_label}, {}", shell::user_panel_feedback_unread());
     }
@@ -196,9 +200,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         profile_label = format!("{profile_label}, {}", gelabber_i18n::app::update_ready());
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &profile_label));
-    common::focus_visible(ui, &response, profile, theme.radius.md);
+    common::focus_visible(ui, &response, profile, theme.radius.sm);
     if response.hovered() || draft.open {
-        common::fill(&painter, profile, theme.radius.md, c.hover);
+        common::fill(&painter, profile, theme.radius.sm, c.hover);
     }
     let avatar = Rect::from_min_size(
         pos2(profile.left() + 2.0, profile.center().y - 18.0),
@@ -332,9 +336,9 @@ fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, size: f32, label: &str) -> e
     let theme = Theme::of(ui.ctx());
     let response = common::click(ui, rect, icon_id(icon)).on_hover_text(label);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    common::focus_visible(ui, &response, rect, theme.radius.md);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, theme.c.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, theme.c.hover);
         theme.c.text
     } else {
         theme.c.muted

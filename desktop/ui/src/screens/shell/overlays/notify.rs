@@ -22,7 +22,9 @@ use crate::screens::settings::controls::{self, place, radio_mark};
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, ButtonSize, Modal, Switch, eased, focus_ring, keyboard_focus, snap};
+use crate::widgets::{
+    Button, ButtonSize, Modal, Switch, eased, focus_ring, keyboard_focus, modal, snap,
+};
 
 /// `NotificationTarget`.
 #[derive(Clone, Debug, PartialEq)]
@@ -837,28 +839,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                 let shown = text::show(ui, &block);
                 crate::widgets::announce(&shown, egui::Role::Alert, error);
             }
-            // `.notify-footer`: marking read is an action, beside "Fertig".
-            super::row(ui, 36.0, 8.0, |ui| {
-                // Like the row menu's entry, it waits for something unread.
-                if ui
-                    .add(
-                        Button::new(texts::dialog_mark_read())
-                            .size(ButtonSize::Sm)
-                            .disabled(d.marking || !unread),
-                    )
-                    .clicked()
-                {
-                    mark = true;
+            // Every choice is saved as it is made: there is nothing to
+            // cancel. Like the row menu's entry, marking read waits for
+            // something unread.
+            modal::footer(ui, |ui| {
+                let fertig = ui.add(Button::new(gelabber_i18n::common::done()).primary());
+                if first {
+                    fertig.request_focus();
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let fertig = ui.add(Button::new(gelabber_i18n::common::done()).ghost());
-                    if first {
-                        fertig.request_focus();
-                    }
-                    if fertig.clicked() {
-                        done = true;
-                    }
-                });
+                done = fertig.clicked();
+                let read = Button::new(texts::dialog_mark_read())
+                    .ghost()
+                    .disabled(d.marking || !unread);
+                mark = modal::side(ui, read).clicked();
             });
         },
         None,
@@ -1080,7 +1073,7 @@ fn muted_box(ui: &mut Ui, text: &str, disabled: bool) -> bool {
     let block = Block::single(ui, text, text::UI, c.text);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 16.0 + 32.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.surface);
+        .rect_filled(rect, corner(theme.radius.sm), c.surface);
     icons::paint(
         ui.painter(),
         Icon::BellOff,
@@ -1150,7 +1143,7 @@ pub(crate) fn radio_card(
         c.hover,
     );
     let (fill, border) = if checked {
-        (c.selected, c.accent)
+        (c.selected, c.text)
     } else {
         (hover, c.border_strong)
     };
@@ -1158,11 +1151,11 @@ pub(crate) fn radio_card(
     let painter = ui.painter().clone();
     let shown = snap(ui.ctx(), rect);
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(&painter, shown, theme.radius.md, &theme);
+        focus_ring(&painter, shown, theme.radius.sm, &theme);
     }
     painter.rect(
         shown,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill.gamma_multiply(alpha),
         Stroke::new(1.0, border.gamma_multiply(alpha)),
         StrokeKind::Inside,

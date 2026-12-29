@@ -222,24 +222,18 @@ impl Dialog {
             );
             ui.add_space(20.0);
         }
-        ui.allocate_ui_with_layout(
-            Vec2::new(width, 36.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let submit = ui
-                    .add(
-                        Button::new(texts::transfer_submit())
-                            .danger()
-                            .disabled(!ready)
-                            .pending(pending.then_some(texts::transfer_pending())),
-                    )
-                    .clicked();
-                let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                (cancel, ready && (submit || entered))
-            },
-        )
-        .inner
+        crate::widgets::modal::footer(ui, |ui| {
+            let submit = ui
+                .add(
+                    Button::new(texts::transfer_submit())
+                        .danger()
+                        .disabled(!ready)
+                        .pending(pending.then_some(texts::transfer_pending())),
+                )
+                .clicked();
+            let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            (cancel, ready && (submit || entered))
+        })
     }
 
     /// The search over the members; the one picked leads on to the name.
@@ -298,7 +292,7 @@ fn recipient(ui: &mut Ui, app: &AppCtx, member: &Candidate, change: bool) -> boo
     );
     ui.painter().rect_stroke(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
     );

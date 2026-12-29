@@ -3,7 +3,7 @@
 //! a server's welcome text (GEL-156) and rules (GEL-160), and a channel's
 //! topic (GEL-186). It mentions nobody.
 
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Id, Rect, Sense, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_i18n::server_settings as texts;
 use uuid::Uuid;
 
@@ -253,13 +253,13 @@ fn list_size(width: f32, list: &Suggestions) -> Vec2 {
 
 fn list_box(ui: &Ui, rect: Rect) {
     let theme = Theme::of(ui.ctx());
-    let round = corner(theme.radius.md);
+    let round = corner(theme.radius.sm);
     ui.painter().add(theme.shadow_1.as_shape(rect, round));
     ui.painter().rect(
         rect,
         round,
         theme.c.elevated,
-        Stroke::new(1.0, theme.c.border),
+        crate::widgets::line(ui.ctx(), theme.c.border),
         StrokeKind::Inside,
     );
 }

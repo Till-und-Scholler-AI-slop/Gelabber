@@ -66,7 +66,7 @@ pub const HINT: TextStyle = text::META.line_height(1.5);
 /// `.settings-link` on a line of its own, in the hint's size: a way to
 /// another place in the settings. True when it was clicked.
 pub fn link_line(ui: &mut Ui, id: &str, label: &str) -> bool {
-    let accent = Theme::of(ui.ctx()).c.accent_text;
+    let accent = Theme::of(ui.ctx()).c.text;
     let rich = text::Rich::new(HINT).push(label, HINT, accent).layout(ui);
     let top = ui.cursor().min;
     text::show(ui, &rich);
@@ -83,7 +83,7 @@ pub fn link_line(ui: &mut Ui, id: &str, label: &str) -> bool {
 pub const HEADER: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
 
 /// `--lr-type-title` with the area title's −0.01em.
-const AREA_TITLE: TextStyle = text::TITLE.tracking(-0.01);
+const AREA_TITLE: TextStyle = text::PAGE;
 
 // ----------------------------------------------------------------- frame
 
@@ -225,18 +225,18 @@ pub enum Scope {
     Device,
 }
 
-impl Scope {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Account => gelabber_i18n::common::scope_account(),
-            Self::Device => gelabber_i18n::common::scope_device(),
-        }
+/// Says on the title at `rect` that what follows applies to this device only.
+fn scope_tip(ui: &Ui, rect: Rect, scope: Option<Scope>) {
+    if scope == Some(Scope::Device) {
+        let id = Id::unique((
+            "gelabber-scope",
+            rect.top().to_bits(),
+            rect.left().to_bits(),
+        ));
+        let title = ui.interact(rect, scoped(ui.ctx(), id), Sense::hover());
+        crate::widgets::Tooltip::new(gelabber_i18n::common::scope_device())
+            .on_hover(&title, crate::widgets::tooltip::Side::Below);
     }
-}
-
-/// `ScopeTag`: a quiet neutral badge, the accent is for the page's actions.
-pub fn scope_tag(ui: &mut Ui, scope: Scope) -> Response {
-    ui.add(Badge::new(scope.label()))
 }
 
 /// `.settings-area-heading`: title (+ tag) and description, then 24px.
@@ -244,15 +244,7 @@ pub fn area_heading(ui: &mut Ui, title: &str, scope: Option<Scope>, description:
     let theme = Theme::of(ui.ctx());
     let top = ui.cursor().min;
     let block = paint(ui, top, title, AREA_TITLE, theme.c.text);
-    if let Some(scope) = scope {
-        let rect = Rect::from_min_size(
-            pos2(top.x + block.width() + 12.0, top.y + 2.5),
-            vec2(200.0, 20.0),
-        );
-        place(ui, UiBuilder::new().max_rect(rect), |ui| {
-            scope_tag(ui, scope)
-        });
-    }
+    scope_tip(ui, Rect::from_min_size(top, block.size()), scope);
     ui.allocate_exact_size(vec2(ui.available_width(), 25.0 + 6.0), Sense::hover());
     // `max-width: 60ch`, and no wider than the column.
     let width = ui.available_width().min(529.9);
@@ -265,15 +257,7 @@ pub fn group_legend(ui: &mut Ui, title: &str, scope: Option<Scope>) -> Rect {
     let theme = Theme::of(ui.ctx());
     let top = ui.cursor().min;
     let block = paint(ui, top, title, text::TITLE_SM, theme.c.text);
-    if let Some(scope) = scope {
-        let rect = Rect::from_min_size(
-            pos2(top.x + block.width() + 10.0, top.y + 0.4),
-            vec2(200.0, 20.0),
-        );
-        place(ui, UiBuilder::new().max_rect(rect), |ui| {
-            scope_tag(ui, scope)
-        });
-    }
+    scope_tip(ui, Rect::from_min_size(top, block.size()), scope);
     ui.allocate_exact_size(vec2(ui.available_width(), 20.8 + 8.0), Sense::hover());
     Rect::from_min_size(top, block.size())
 }
@@ -374,7 +358,7 @@ pub fn switch_row_noted(
     let block = Block::wrapped(ui, note, HINT, c.muted, width - 24.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, block.height() + 20.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, corner(theme.radius.md), c.surface);
+        .rect_filled(rect, corner(theme.radius.sm), c.surface);
     block.paint(ui.painter(), rect.min + vec2(12.0, 10.0));
     // Padding-bottom 12, then the row's hairline.
     let (gap, _) = ui.allocate_exact_size(vec2(width, 13.0), Sense::hover());
@@ -500,9 +484,8 @@ pub fn chips(
     options: &[&str],
     selected: usize,
     height: f32,
-    color: Option<Color32>,
 ) -> Option<usize> {
-    chips_up_to(ui, id, options, selected, height, color, f32::INFINITY)
+    chips_up_to(ui, id, options, selected, height, f32::INFINITY)
 }
 
 /// [`chips`] that go on in a new line where the width ends, as on the web
@@ -515,7 +498,7 @@ pub fn chips_wrapped(
     height: f32,
 ) -> Option<usize> {
     let right = ui.cursor().left() + ui.available_width();
-    chips_up_to(ui, id, options, selected, height, None, right)
+    chips_up_to(ui, id, options, selected, height, right)
 }
 
 fn chips_up_to(
@@ -524,7 +507,6 @@ fn chips_up_to(
     options: &[&str],
     selected: usize,
     height: f32,
-    color: Option<Color32>,
     right: f32,
 ) -> Option<usize> {
     const GAP: f32 = 8.0;
@@ -564,7 +546,7 @@ fn chips_up_to(
             c.hover,
         );
         let (fill, border) = if on {
-            (c.selected, c.accent)
+            (c.selected, c.text)
         } else {
             (fill, c.border_strong)
         };
@@ -583,7 +565,7 @@ fn chips_up_to(
         block.paint_tinted(
             painter,
             pos2(at.x + 13.0, rect.center().y - block.height() / 2.0),
-            Some(color.unwrap_or(c.text)),
+            Some(c.text),
         );
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -640,18 +622,18 @@ pub fn radio_card(
     let id = scoped(ui.ctx(), Id::unique(("gelabber-radio-card", id)));
     let hover = eased(ui.ctx(), id, response.hovered(), c.panel, c.hover);
     let (fill, border) = if checked {
-        (c.selected, c.accent)
+        (c.selected, c.text)
     } else {
         (hover, c.border_strong)
     };
     let painter = ui.painter().clone();
     let shown = snap(ui.ctx(), rect);
     if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(&painter, shown, theme.radius.md, &theme);
+        focus_ring(&painter, shown, theme.radius.sm, &theme);
     }
     painter.rect(
         shown,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
@@ -963,15 +945,15 @@ fn range(
     painter.rect_filled(track, corner(2.0), rest.gamma_multiply(alpha));
     // The fill follows `--lr-range-value` of the whole input width.
     let fill = Rect::from_min_max(track.min, pos2(track.left() + width * t, track.bottom()));
-    painter.rect_filled(fill, corner(2.0), c.accent.gamma_multiply(alpha));
+    painter.rect_filled(fill, corner(2.0), c.text.gamma_multiply(alpha));
     let cx = rect.left() + 7.0 + span * t;
     let center = pos2(cx, rect.center().y);
     painter.circle_filled(
         center,
         10.0,
-        mix(ui_bg(ui), c.accent, 0.22).gamma_multiply(alpha),
+        mix(ui_bg(ui), c.text, 0.22).gamma_multiply(alpha),
     );
-    painter.circle_filled(center, 7.0, c.accent.gamma_multiply(alpha));
+    painter.circle_filled(center, 7.0, c.text.gamma_multiply(alpha));
     if response.has_focus() && keyboard_focus(ui.ctx()) {
         focus_ring(
             painter,
@@ -1882,7 +1864,7 @@ fn action_row_of(
             vec2(200.0, 20.0),
         );
         let tag = place(ui, UiBuilder::new().max_rect(at), |ui| {
-            ui.add(Badge::new(badge).tone(crate::widgets::BadgeTone::Accent))
+            ui.add(Badge::new(badge))
         });
         x = tag.rect.right() + 8.0;
         crate::widgets::announce(&tag, egui::Role::Label, badge);

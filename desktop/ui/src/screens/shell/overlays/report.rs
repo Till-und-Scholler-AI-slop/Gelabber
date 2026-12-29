@@ -185,31 +185,25 @@ pub(crate) fn buttons(
     pending: bool,
     cooldown: u64,
 ) -> (bool, bool) {
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            let sent = if cooldown > 0 {
-                // Each second drops one, as useCooldown's timer does.
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(250));
-                let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
-                ui.add(Button::new(&waiting).primary().disabled(true));
-                false
-            } else {
-                ui.add(
-                    Button::new(submit)
-                        .primary()
-                        .pending(pending.then_some(sending)),
-                )
-                .clicked()
-            };
-            let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-            (cancel, sent)
-        },
-    )
-    .inner
+    crate::widgets::modal::footer(ui, |ui| {
+        let sent = if cooldown > 0 {
+            // Each second drops one, as useCooldown's timer does.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            let waiting = gelabber_i18n::app::submit_cooldown(cooldown);
+            ui.add(Button::new(&waiting).primary().disabled(true));
+            false
+        } else {
+            ui.add(
+                Button::new(submit)
+                    .primary()
+                    .pending(pending.then_some(sending)),
+            )
+            .clicked()
+        };
+        let cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+        (cancel, sent)
+    })
 }
 
 pub(crate) fn form_error(ui: &mut Ui, errors: &FormErrors) {
@@ -268,28 +262,22 @@ fn thanks(ui: &mut Ui, app: &mut AppCtx, target: &Target) -> bool {
             )
         })
     });
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 36.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = space::S2;
-            let close = ui.add(Button::new(common::close()).primary()).clicked();
-            if let Some((user, name)) = person
-                && known
-                && !blocked
-            {
-                let label = texts::report_block(name);
-                let block = Button::new(&label)
-                    .variant(ButtonVariant::DangerOutline)
-                    .disabled(busy);
-                if ui.add(block).clicked() {
-                    super::ask(ui.ctx(), Question::block(user, name));
-                }
+    crate::widgets::modal::footer(ui, |ui| {
+        let close = ui.add(Button::new(common::close()).primary()).clicked();
+        if let Some((user, name)) = person
+            && known
+            && !blocked
+        {
+            let label = texts::report_block(name);
+            let block = Button::new(&label)
+                .variant(ButtonVariant::DangerOutline)
+                .disabled(busy);
+            if ui.add(block).clicked() {
+                super::ask(ui.ctx(), Question::block(user, name));
             }
-            close
-        },
-    )
-    .inner
+        }
+        close
+    })
 }
 
 /// The reasons, the details and the buttons. True once cancelled.

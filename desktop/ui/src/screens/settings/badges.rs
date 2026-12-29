@@ -125,7 +125,7 @@ pub fn overview(ui: &mut Ui) {
     egui::Frame::NONE
         .inner_margin(egui::Margin::same(16))
         .stroke(Stroke::new(1.0, c.border))
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .show(ui, |ui| {
             let title = texts::badge_title();
             read(ui, id, egui::Role::Heading, title, text::TITLE_SM, c.text);

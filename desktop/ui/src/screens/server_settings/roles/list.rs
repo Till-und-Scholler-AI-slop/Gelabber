@@ -245,11 +245,11 @@ fn list_row(ui: &mut Ui, row: Row) -> (bool, Rect) {
     let painter = ui.painter();
     painter.rect_filled(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         if selected { c.selected } else { hover },
     );
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(painter, rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(painter, rect, theme.radius.sm, &theme);
     }
     let mid = rect.center().y;
     dot(painter, pos2(rect.left() + 17.0, mid), color, &theme);

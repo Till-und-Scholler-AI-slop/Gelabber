@@ -56,7 +56,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     // padding. With no DM the heading, the hint and two buttons.
     let empty = dms.is_empty();
     let first = if empty {
-        Block::single(ui, dms::index_empty(), text::TITLE, c.text)
+        Block::single(ui, dms::index_empty(), text::PAGE, c.text)
     } else {
         Block::single(ui, dms::index_pick(), text::BODY.size(16.0), c.muted)
     };

@@ -580,7 +580,7 @@ pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         let t = ui.ctx().animate_bool_with_time(
             id.with("more"),
             hover || open,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
         );
         if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
             open_menu(ui.ctx(), p.id, more);
@@ -781,12 +781,12 @@ pub fn strip_person(
             spread: 0,
             color: Color32::from_black_alpha((0.45 * 255.0 * opacity) as u8),
         };
-        painter.add(shadow.as_shape(rect, corner(theme.radius.md)));
+        painter.add(shadow.as_shape(rect, corner(theme.radius.sm)));
         c.panel.gamma_multiply(0.92)
     } else {
         c.surface
     };
-    painter.rect_filled(rect, corner(theme.radius.md), fill.gamma_multiply(opacity));
+    painter.rect_filled(rect, corner(theme.radius.sm), fill.gamma_multiply(opacity));
     let name = if p.me { None } else { Some(p.name.as_str()) };
     let style = text::META.weight(600.0);
     let block = match name {
@@ -1189,7 +1189,7 @@ pub fn person_tile(
         let t = ui.ctx().animate_bool_with_time(
             id.with("more"),
             hover || open,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
         );
         if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
             open_menu(ui.ctx(), p.id, more);
@@ -1303,7 +1303,7 @@ pub fn picture(
     let id = Id::unique(("voice-picture", pic.id.user, pic.id.kind == Kind::Live));
     let radius = match place {
         Place::KinoFocus => 0.0,
-        Place::Strip | Place::KinoStrip | Place::Float => theme.radius.md,
+        Place::Strip | Place::KinoStrip | Place::Float => theme.radius.sm,
         _ => theme.radius.lg,
     };
     let painter = ui.painter().clone();
@@ -1484,9 +1484,8 @@ pub fn picture(
         zoom::hold(ui.ctx(), pic.id, zoomed);
     }
     // The speaking ring lies over the picture, under the labels.
-    if pic.speaking {
-        look::picture_speaking_edge(ui, &painter, rect, radius);
-    }
+    let edge = look::speaking(ui, ("picture", pic.id), pic.speaking);
+    look::picture_speaking_edge(ui, &painter, rect, radius, edge);
     let strip = place.small();
     let float = place == Place::Float;
     // The Live badge, top left; beside it, on the own Live, what becomes of
@@ -1592,7 +1591,7 @@ pub fn picture(
     let actions_t = ui.ctx().animate_bool_with_time(
         id.with("actions"),
         show_actions,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     let (size, gap, top, right) = match place {
         Place::KinoFocus => (34.0, 6.0, 12.0, 16.0),
@@ -1657,7 +1656,7 @@ pub fn picture(
                 0.62
             };
             let rr = if kino_focus {
-                theme.radius.md
+                theme.radius.sm
             } else {
                 theme.radius.sm
             };
@@ -1816,7 +1815,6 @@ pub(super) fn view_menu(
     const WIDTH: f32 = 320.0;
     let popover = Popover::new(("voice-view-menu", pic.id.user, strip), anchor)
         .align_end()
-        .scrolls()
         .min_width(WIDTH);
     let popover = if strip { popover.above() } else { popover };
     let shown = popover.show(&ctx, |ui| {
@@ -1984,7 +1982,7 @@ fn placeholder(
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(left));
         } else {
-            ui.ctx().request_repaint();
+            crate::widgets::motion::keep_moving(ui.ctx());
         }
         texts::tile_loading()
     } else {

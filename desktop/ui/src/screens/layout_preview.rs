@@ -40,7 +40,7 @@ const BOX_MAX: f32 = 320.0;
 /// [`show`] in a box. A long one scrolls, with the arrow keys too.
 pub fn boxed(ui: &mut Ui, layout: &Layout) {
     let theme = Theme::of(ui.ctx());
-    let border = egui::Stroke::new(1.0, theme.c.border);
+    let border = crate::widgets::line(ui.ctx(), theme.c.border);
     let id = ui.scope_id().with("layout-preview");
     let step = if ui.memory(|m| m.has_focus(id)) {
         ui.input(|i| {
@@ -53,7 +53,7 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
     };
     let frame = egui::Frame::NONE
         .stroke(border)
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("layout-preview")
@@ -78,7 +78,7 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
         if crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+            crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
         }
     }
 }
@@ -219,8 +219,8 @@ pub fn limited(ui: &mut Ui, message: &str, names: &[&str]) {
     );
     ui.painter().rect_stroke(
         rect,
-        corner(theme.radius.md),
-        egui::Stroke::new(1.0, c.warning),
+        corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.warning),
         egui::StrokeKind::Inside,
     );
     let mut at = rect.min + vec2(space::S4, space::S3);

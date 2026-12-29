@@ -215,7 +215,7 @@ pub fn strip(
         Color32::TRANSPARENT
     };
     ui.painter()
-        .rect_filled(mute, corner(theme.radius.md), fill);
+        .rect_filled(mute, corner(theme.radius.sm), fill);
     icons::paint_centered(ui.painter(), speaker(off), mute, 17.0, Color32::WHITE);
     if pressed.clicked() {
         match one {

@@ -34,9 +34,9 @@ const MOST_WIDTH: f32 = 420.0;
 const MOST_HEIGHT: f32 = 240.0;
 /// The figure's gap over its caption, a line of 12px text.
 const CAPTION_GAP: f32 = 4.0;
-const CAPTION: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const CAPTION: TextStyle = crate::text::META;
 const CAPTION_NAME: TextStyle = CAPTION.weight(600.0);
-const TIME: TextStyle = TextStyle::new(12.0, 500.0, 1.5);
+const TIME: TextStyle = crate::text::META;
 /// The bar of controls over the bottom of the picture.
 const BAR: f32 = 40.0;
 const BUTTON: f32 = 30.0;
@@ -312,7 +312,7 @@ impl VideoRow {
             ui,
             texts::attachment_open(),
             attachments::STATE_STYLE,
-            c.accent_text,
+            c.text,
         );
         let room = size.x - file_size.width() - open.width() - 2.0 * 8.0;
         Self {
@@ -350,8 +350,8 @@ impl VideoRow {
         stage(ui, &video, rect, id, false);
         ui.painter().rect_stroke(
             rect,
-            corner(7.0),
-            egui::Stroke::new(1.0, c.border),
+            corner(theme.radius.sm),
+            crate::widgets::line(ui.ctx(), c.border),
             egui::StrokeKind::Inside,
         );
         let mut action = None;
@@ -527,7 +527,7 @@ fn paint_loading(ui: &Ui, rect: Rect, share: Option<u8>, radius: f32) {
             ..Default::default()
         };
         painter.rect_filled(track, bottom, Color32::from_white_alpha(40));
-        painter.rect_filled(done, bottom, Theme::of(ui.ctx()).c.accent);
+        painter.rect_filled(done, bottom, Theme::of(ui.ctx()).c.text);
     }
 }
 
@@ -601,7 +601,7 @@ fn controls(ui: &mut Ui, video: &Video, bar: Rect, id: egui::Id, full: bool, rad
         let line = Rect::from_center_size(track.center(), vec2(track.width(), 4.0));
         let x = line.left() + line.width() * (millis as f32 / length.max(1) as f32);
         painter.rect_filled(line, corner(2.0), Color32::from_white_alpha(70));
-        painter.rect_filled(line.with_max_x(x), corner(2.0), theme.c.accent);
+        painter.rect_filled(line.with_max_x(x), corner(2.0), theme.c.text);
         painter.circle_filled(pos2(x, mid), 6.0, Color32::WHITE);
         if response.has_focus() && crate::widgets::keyboard_focus(&ctx) {
             let thumb = Rect::from_center_size(pos2(x, mid), Vec2::splat(12.0));
@@ -748,7 +748,7 @@ fn speed_button(ui: &Ui, video: &Video, rect: Rect, text: &Block, id: egui::Id) 
         rect,
         corner(theme.radius.sm),
         fill,
-        egui::Stroke::new(1.0, Color32::from_white_alpha(90)),
+        crate::widgets::line(ui.ctx(), Color32::from_white_alpha(90)),
         egui::StrokeKind::Inside,
     );
     text.paint(ui.painter(), rect.center() - text.size() / 2.0);

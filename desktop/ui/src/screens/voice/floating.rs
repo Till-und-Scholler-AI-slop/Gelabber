@@ -481,7 +481,7 @@ pub(super) fn draw(
     let reduced = settings.motion.reduced(&ctx);
     // "Ausblenden" played its way out: the picture goes for that Live.
     if let Some((owner, at)) = float.leaving
-        && (reduced || now - at >= f64::from(motion::EXIT))
+        && (reduced || now - at >= f64::from(motion::PANEL_EXIT))
     {
         float.hidden = Some(owner);
         float.leaving = None;
@@ -544,11 +544,11 @@ pub(super) fn draw(
     let progress = |since: Option<f64>, length: f32| {
         since.map_or(1.0, |at| ((now - at) as f32 / length).clamp(0.0, 1.0))
     };
-    let glided = progress(float.glide.map(|g| g.1), motion::STANDARD);
-    let came = progress(float.came, motion::STANDARD);
+    let glided = progress(float.glide.map(|g| g.1), motion::PANEL);
+    let came = progress(float.came, motion::PANEL);
     let leaving = float
         .leaving
-        .map_or(0.0, |(_, at)| progress(Some(at), motion::EXIT));
+        .map_or(0.0, |(_, at)| progress(Some(at), motion::PANEL_EXIT));
     if glided >= 1.0 {
         float.glide = None;
     }

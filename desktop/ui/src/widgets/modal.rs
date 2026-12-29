@@ -1,13 +1,35 @@
-//! `Modal` (components/Modal.tsx, `.gel-modal` in ui.css): a centred
-//! elevated card over the backdrop, title, close button, scrolling body
-//! and an optional footer.
+//! `Modal`: a centred card over the darkened page. The title and the
+//! buttons stay where they are, what lies between them scrolls between soft
+//! edges, and the card is never higher than the window.
+//!
+//! The buttons that end a dialog are [`buttons`], called from the body: they
+//! land in the footer, right-aligned, "Abbrechen" and then the main one. A
+//! dialog of several steps names the one it shows with [`Modal::step`]; its
+//! height glides and the contents cross over.
 
-use egui::{Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
+use egui::layers::ShapeIdx;
+use egui::{
+    Id, Order, Rect, Response, Sense, Shape, StrokeKind, Ui, UiBuilder, UiKind, UiStackInfo, Vec2,
+    pos2,
+};
 
-use super::IconButton;
-use crate::icons::Icon;
+use super::motion::{self, Entrance};
+use super::{Button, IconButton, scroll};
+use crate::icons::{self, Icon};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control, corner, motion as times, space};
+
+/// Between the card and the window's edge.
+const WINDOW_GAP: f32 = 16.0;
+/// Beside the title, the body and the footer, border included.
+const SIDE: f32 = 25.0;
+/// How far of [`SIDE`] the scrolling part reaches out: focus rings and
+/// rows that bleed show in it, and the bar floats there.
+const BLEED: f32 = 12.0;
+/// Over and under the footer's buttons.
+const FOOTER_ABOVE: f32 = 12.0;
+const FOOTER_BELOW: f32 = 25.0;
+const FOOTER: f32 = FOOTER_ABOVE + control::MD + FOOTER_BELOW;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ModalWidth {
@@ -48,6 +70,8 @@ pub struct Modal<'a> {
     width: ModalWidth,
     dirty: bool,
     covered: bool,
+    quick: bool,
+    step: Option<usize>,
 }
 
 impl<'a> Modal<'a> {
@@ -58,7 +82,22 @@ impl<'a> Modal<'a> {
             width: ModalWidth::Default,
             dirty: false,
             covered: false,
+            quick: false,
+            step: None,
         }
+    }
+
+    /// Opened by a shortcut to type into: it stands at once.
+    pub fn quick(mut self) -> Self {
+        self.quick = true;
+        self
+    }
+
+    /// The step it shows, counted from its first: another one crosses over
+    /// from the right, an earlier one from the left.
+    pub fn step(mut self, step: usize) -> Self {
+        self.step = Some(step);
+        self
     }
 
     pub fn width(mut self, width: ModalWidth) -> Self {
@@ -80,8 +119,9 @@ impl<'a> Modal<'a> {
         self
     }
 
-    /// `body` fills the 8/24/24 padded body (column, gap 20 is up to the
-    /// caller); `footer`, when given, the right-aligned footer row.
+    /// `body` fills the padded body (the gaps are up to the caller) and may
+    /// put [`buttons`] in the footer; `footer` does the same for buttons that
+    /// need nothing of what the body holds, from right to left.
     pub fn show<R>(
         self,
         ctx: &egui::Context,
@@ -101,8 +141,12 @@ impl<'a> Modal<'a> {
         let c = theme.c;
         let screen = ctx.content_rect();
         let mut inner = None;
-        let height_id = self.id.with("height");
-        let last_height: f32 = ctx.data(|d| d.get_temp(height_id)).unwrap_or(200.0);
+        // What it asks for, higher than the window or not, and whether it
+        // has a footer: known after the first pass.
+        let size_id = self.id.with("size");
+        let (wanted, has_footer) = ctx
+            .data(|d| d.get_temp::<(f32, bool)>(size_id))
+            .unwrap_or((200.0, footer.is_some()));
         // Focus starts on the first focusable element, the close button,
         // unless the body asks for its own (`autoFocus`, `initialFocus`).
         let first = super::field::mounted(ctx, self.id.with("mounted"));
@@ -117,15 +161,19 @@ impl<'a> Modal<'a> {
         // Like a modal <dialog>: what is under it takes no clicks or Tab.
         ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
         super::opener::dialog_shown(ctx, area.layer());
-        area.show(ctx, |ui| {
-            // Backdrop.
+        area.fade_in(false).show(ctx, |ui| {
+            // The first shape is the backdrop's (`motion::shown`).
+            ui.painter().add(Shape::Noop);
+            let quick = self.quick;
+            let shown = motion::shown(ctx, ui.layer_id(), Entrance::Rise { quick });
             let backdrop = ui.allocate_rect(screen, Sense::click());
-            ui.painter().rect_filled(screen, 0.0, c.backdrop);
-            let width = self.width.px().min(screen.width() - 32.0);
-            let max_h = screen.height() - 32.0;
+            let width = self.width.px().min(screen.width() - 2.0 * WINDOW_GAP);
+            let max_h = screen.height() - 2.0 * WINDOW_GAP;
             let page = self.width == ModalWidth::Page;
-            let height = if page { max_h } else { last_height.min(max_h) };
-            let card = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            let height = if page { max_h } else { wanted.min(max_h) };
+            let place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            // A new height glides; the contents are laid out for the end.
+            let card = motion::moved_rect(ctx, self.id.with("card"), place, times::PANEL);
             let card = super::snap(ctx, card);
             if backdrop.clicked()
                 && !self.dirty
@@ -134,109 +182,109 @@ impl<'a> Modal<'a> {
                 close = true;
             }
             let painter = ui.painter().clone();
-            painter.add(theme.shadow_2.as_shape(card, corner(theme.radius.xl)));
+            painter.add(motion::faded(
+                theme
+                    .shadow_2
+                    .as_shape(card, corner(theme.radius.xl))
+                    .into(),
+                shown.surface,
+            ));
             painter.rect(
                 card,
                 corner(theme.radius.xl),
-                c.elevated,
-                Stroke::new(1.0, c.border),
+                c.elevated.gamma_multiply(shown.surface),
+                super::line(ctx, c.border.gamma_multiply(shown.surface)),
                 StrokeKind::Inside,
             );
-            // Header: padding 20 64 12 24.
-            let title = Block::wrapped(ui, self.title, text::TITLE_SM, c.text, width - 2.0 - 88.0);
-            title.paint(&painter, pos2(card.left() + 25.0, card.top() + 21.0));
+            ui.multiply_opacity(shown.content);
+            let painter = ui.painter().clone();
+            let at = pos2(card.left() + SIDE, card.top() + 21.0);
+            // Room for "Schließen" beside it.
+            let title = Block::wrapped(ui, self.title, text::TITLE_SM, c.text, width - 90.0);
+            title.paint(&painter, at);
             let heading = ui.interact(
-                Rect::from_min_size(pos2(card.left() + 25.0, card.top() + 21.0), title.size()),
+                Rect::from_min_size(at, title.size()),
                 ui.scope_id().with("modal-title"),
                 Sense::hover(),
             );
             super::announce(&heading, egui::Role::Heading, self.title);
             let close_rect = Rect::from_min_size(
-                pos2(card.right() - 12.0 - 36.0, card.top() + 12.0),
-                Vec2::splat(36.0),
+                pos2(card.right() - 12.0 - control::MD, card.top() + 12.0),
+                Vec2::splat(control::MD),
             );
             let focus_before = ctx.memory(|m| m.focused());
-            let body_top = card.top() + 1.0 + 20.0 + title.height() + 12.0 + 8.0;
-            // The scroll box takes the padding too: focus rings and the
-            // picker's bleeding rows show in it, as in the browser.
-            let body_rect = Rect::from_min_max(
-                pos2(card.left() + 1.0, body_top - 8.0),
-                pos2(card.right() - 1.0, card.top() + max_h),
+            let body_top = at.y + title.height() + 12.0;
+            let below = if has_footer { FOOTER } else { 1.0 };
+            let outer = ctx.data_mut(|d| {
+                let outer = d.get_temp::<Slot>(slot_id());
+                d.insert_temp(slot_id(), Slot::new(card));
+                outer
+            });
+            // Ends where the shown card ends, also on the way to its height.
+            let view = Rect::from_min_max(
+                pos2(card.left() + SIDE - BLEED, body_top),
+                pos2(card.right() - SIDE + BLEED, card.bottom() - below),
             );
-            let mut used_bottom = body_top;
-            // `.gel-modal__body` scrolls once the card reaches its max-height.
-            let footer_h = if footer.is_some() {
-                1.0 + 12.0 + 36.0 + 16.0
-            } else {
-                0.0
-            };
-            // The bottom padding scrolls with the body, so a scrolled body shows
-            // its content down to the footer, as `.gel-modal__body` does.
-            let body_max = (card.top() + max_h - body_top - footer_h - 1.0).max(0.0) + 8.0;
+            let step = self.step;
+            let step_id = self.id.with("step");
+            let mut content = 0.0;
             if page {
-                used_bottom = card.bottom() - 1.0 - footer_h;
                 let room = Rect::from_min_max(
-                    pos2(card.left() + 25.0, body_top),
-                    pos2(card.right() - 25.0, used_bottom - 24.0),
+                    pos2(card.left() + SIDE, body_top + 8.0),
+                    pos2(
+                        card.right() - SIDE,
+                        view.bottom() - if has_footer { 0.0 } else { 24.0 },
+                    ),
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
-                    inner = Some(body(ui));
+                    inner = Some(motion::steps(ui, step_id, step, body));
                 });
             } else {
-                ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
-                    // The bar floats in the padding: a body that scrolls is
-                    // as wide as one that does not, and as the footer.
-                    let gutter = ui.spacing().scroll.floating_allocated_width;
-                    ui.spacing_mut().scroll.floating_allocated_width = 0.0;
-                    egui::ScrollArea::vertical()
-                        .id_salt(self.id.with("body"))
-                        .max_height(body_max)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.spacing_mut().scroll.floating_allocated_width = gutter;
-                            egui::Frame::NONE
-                                .inner_margin(egui::Margin {
-                                    left: 24,
-                                    right: 24,
-                                    top: 8,
-                                    bottom: 24,
-                                })
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    inner = Some(body(ui));
-                                });
-                        });
-                    used_bottom = ui.min_rect().bottom().max(body_top + 24.0);
-                });
-            }
-            let mut bottom = used_bottom;
-            if let Some(footer) = footer {
-                crate::widgets::rule_h(
-                    &painter,
-                    c.border,
-                    card.left() + 1.0..=card.right() - 1.0,
-                    bottom,
-                );
-                let footer_rect = Rect::from_min_max(
-                    pos2(card.left() + 25.0, bottom + 1.0 + 12.0),
-                    pos2(card.right() - 25.0, bottom + 1.0 + 12.0 + 36.0),
-                );
-                ui.scope_builder(
+                // The height the body gets once the card stands.
+                let room = (height - (body_top - card.top()) - below).max(0.0);
+                let mut area_ui = ui.new_child(
                     UiBuilder::new()
-                        .max_rect(footer_rect)
-                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        footer(ui);
-                    },
+                        .max_rect(Rect::from_min_size(view.min, Vec2::new(view.width(), room))),
                 );
-                bottom = footer_rect.bottom() + 16.0;
+                area_ui.shrink_clip_rect(view);
+                let area = egui::ScrollArea::vertical()
+                    .id_salt(self.id.with("body"))
+                    .max_height(room)
+                    .min_scrolled_height(room)
+                    .auto_shrink([false, true]);
+                let padding = egui::Margin {
+                    left: BLEED as i8,
+                    right: BLEED as i8,
+                    top: 8,
+                    bottom: if has_footer { 8 } else { 24 },
+                };
+                let out = scroll::soft(&mut area_ui, area, c.elevated, BLEED, |ui| {
+                    egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        inner = Some(motion::steps(ui, step_id, step, body));
+                    });
+                });
+                content = out.content_size.y;
             }
+            if let Some(add) = footer {
+                self::footer(ui, |ui| add(ui));
+            }
+            let slot = ctx.data_mut(|d| {
+                let slot = d.get_temp::<Slot>(slot_id());
+                match outer {
+                    Some(outer) => {
+                        d.insert_temp(slot_id(), outer);
+                    }
+                    None => d.remove::<Slot>(slot_id()),
+                }
+                slot
+            });
+            let filled = slot.is_some_and(|slot| slot.filled);
             // Last in the Tab order, as it is last in the DOM; focused
             // first only when the dialog asked for nothing else.
             let close_button = ui.add(
                 IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                    .icon_size(18.0)
+                    .icon_size(icons::MD)
                     .at(close_rect),
             );
             if first && ctx.memory(|m| m.focused()) == focus_before {
@@ -245,9 +293,9 @@ impl<'a> Modal<'a> {
             if close_button.clicked() {
                 close = true;
             }
-            let measured = bottom + 1.0 - card.top();
-            if (measured - last_height).abs() > 0.5 {
-                ctx.data_mut(|d| d.insert_temp(height_id, measured));
+            let measured = body_top - card.top() + content + below;
+            if (measured - wanted).abs() > 0.5 && !page || filled != has_footer {
+                ctx.data_mut(|d| d.insert_temp(size_id, (measured, filled)));
                 ctx.request_discard("modal height"); // i18n-ok
             }
         });
@@ -277,6 +325,111 @@ impl<'a> Modal<'a> {
             close_requested: close,
         }
     }
+}
+
+/// The footer of the dialog being drawn.
+#[derive(Clone, Copy)]
+struct Slot {
+    row: Rect,
+    card: Rect,
+    filled: bool,
+}
+
+impl Slot {
+    fn new(card: Rect) -> Self {
+        let bottom = card.bottom() - FOOTER_BELOW;
+        Self {
+            row: Rect::from_min_max(
+                pos2(card.left() + SIDE, bottom - control::MD),
+                pos2(card.right() - SIDE, bottom),
+            ),
+            card,
+            filled: false,
+        }
+    }
+}
+
+fn slot_id() -> Id {
+    Id::unique("gelabber-modal-footer")
+}
+
+const FOOTER_TAG: &str = "gelabber-footer"; // i18n-ok
+
+/// Whether `ui` is a dialog's footer.
+pub(super) fn in_footer(ui: &Ui) -> bool {
+    ui.stack()
+        .iter()
+        .any(|node| node.tags().contains(FOOTER_TAG))
+}
+
+/// The dialog's footer, which stays in sight however long the body is: a
+/// row from right to left. Called from the body, once. Outside a dialog the
+/// row comes where the text is.
+pub fn footer<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let ctx = ui.ctx().clone();
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let slot = ctx.data(|d| d.get_temp::<Slot>(slot_id()));
+    let Some(slot) = slot else {
+        let size = Vec2::new(ui.available_width(), control::MD);
+        return ui
+            .allocate_ui_with_layout(size, layout, |ui| {
+                ui.spacing_mut().item_spacing.x = space::S2;
+                content(ui)
+            })
+            .inner;
+    };
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            slot_id(),
+            Slot {
+                filled: true,
+                ..slot
+            },
+        )
+    });
+    let next = |ui: &Ui| -> ShapeIdx { ctx.graphics_mut(|g| g.entry(ui.layer_id()).next_idx()) };
+    let info = UiStackInfo::new(UiKind::GenericArea).with_tag(FOOTER_TAG);
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(slot.row)
+            .layout(layout)
+            .ui_stack_info(info),
+    );
+    row.set_clip_rect(slot.card);
+    row.spacing_mut().item_spacing.x = space::S2;
+    let from = next(&row);
+    let out = content(&mut row);
+    motion::stands(&ctx, from..next(&row));
+    out
+}
+
+/// What was pressed in a dialog's footer.
+pub struct Buttons {
+    pub main: Response,
+    pub cancel: Response,
+    pub side: Option<Response>,
+}
+
+/// The footer of a dialog that asks for something: right-aligned
+/// "Abbrechen" and then `main`, whose word crosses over when it changes, and
+/// at most one more action at the left edge.
+pub fn buttons(ui: &mut Ui, main: Button<'_>, side: Option<Button<'_>>) -> Buttons {
+    footer(ui, |ui| {
+        let main = ui.add(main);
+        let cancel = ui.add(Button::new(gelabber_i18n::common::cancel()).ghost());
+        let side = side.map(|button| self::side(ui, button));
+        Buttons { main, cancel, side }
+    })
+}
+
+/// The one more action at the left edge of a [`footer`], added last.
+pub fn side(ui: &mut Ui, button: Button<'_>) -> Response {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.with_layout(layout, |ui| {
+        let room = ui.available_width();
+        ui.add(button.max_width(room))
+    })
+    .inner
 }
 
 /// A dialog was open in the last frame. Like a modal `<dialog>`, it covers
@@ -318,5 +471,114 @@ mod tests {
         });
         assert!(widths[0] > 0.0);
         assert_eq!(widths[0], widths[1]);
+    }
+
+    #[derive(Default)]
+    struct Dialog {
+        height: f32,
+        step: Option<usize>,
+        saved: bool,
+    }
+
+    /// A window of `size` with a dialog whose body is `height` high.
+    fn dialog<'a>(size: Vec2, height: f32) -> egui_kittest::Harness<'a, Dialog> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .with_step_dt(1.0 / 60.0)
+            .with_context_setup(|ctx| {
+                crate::fonts::install(ctx);
+                crate::theme::set(ctx, Theme::dark());
+            })
+            .build_ui_state(
+                |ui, dialog: &mut Dialog| {
+                    let mut modal = Modal::new("dialog", "Kanal erstellen");
+                    if let Some(step) = dialog.step {
+                        modal = modal.step(step);
+                    }
+                    modal.show(
+                        ui.ctx(),
+                        |ui| {
+                            ui.allocate_space(Vec2::new(ui.available_width(), dialog.height));
+                            ui.add(Button::new("Unten"));
+                            let main = Button::new("Erstellen").primary();
+                            dialog.saved |= buttons(ui, main, None).main.clicked();
+                        },
+                        None,
+                    );
+                },
+                Dialog {
+                    height,
+                    ..Default::default()
+                },
+            );
+        harness.run_steps(20);
+        harness
+    }
+
+    /// However long a dialog is and however small the window: its title and
+    /// its buttons are in sight, and the end of its body is reached.
+    #[test]
+    fn a_long_dialog_keeps_its_buttons_in_sight() {
+        use egui_kittest::kittest::Queryable as _;
+        for size in [Vec2::new(1280.0, 720.0), Vec2::new(480.0, 360.0)] {
+            let mut harness = dialog(size, 2000.0);
+            let window = Rect::from_min_size(egui::Pos2::ZERO, size);
+            for label in ["Kanal erstellen", "Erstellen", "Abbrechen", "Schließen"] {
+                let rect = harness.get_by_label(label).rect();
+                assert!(window.contains_rect(rect), "{label} at {rect:?}");
+            }
+            harness.get_by_label("Erstellen").click();
+            harness.run_steps(2);
+            assert!(harness.state().saved, "the main button takes the click");
+            harness.get_by_label("Unten").focus();
+            harness.run_steps(30);
+            let (end, footer) = (
+                harness.get_by_label("Unten"),
+                harness.get_by_label("Erstellen"),
+            );
+            assert!(
+                end.rect().bottom() <= footer.rect().top(),
+                "{:?}",
+                end.rect()
+            );
+            assert!(end.rect().top() > 40.0, "{:?}", end.rect());
+        }
+    }
+
+    /// The card glides to the height of the next step; the main button
+    /// stands at its end all the way.
+    #[test]
+    fn a_dialog_glides_to_the_height_of_its_next_step() {
+        use egui_kittest::kittest::Queryable as _;
+        let foot =
+            |h: &egui_kittest::Harness<'_, Dialog>| h.get_by_label("Erstellen").rect().bottom();
+        let size = Vec2::new(1280.0, 720.0);
+        let mut harness = dialog(size, 100.0);
+        harness.state_mut().step = Some(0);
+        harness.run_steps(3);
+        let start = foot(&harness);
+        *harness.state_mut() = Dialog {
+            height: 300.0,
+            step: Some(1),
+            saved: false,
+        };
+        harness.run_steps(4);
+        let middle = foot(&harness);
+        harness.run_steps(20);
+        let end = foot(&harness);
+        assert!((end - start - 100.0).abs() < 1.0, "{start} to {end}");
+        assert!(
+            start + 5.0 < middle && middle < end - 1.0,
+            "{start} {middle} {end}"
+        );
+
+        let mut harness = dialog(size, 100.0);
+        crate::screens::settings::prefs::update(&harness.ctx.clone(), |p| {
+            p.motion = crate::screens::settings::prefs::Motion::Reduce;
+        });
+        harness.run_steps(3);
+        harness.state_mut().height = 300.0;
+        harness.run_steps(2);
+        assert_eq!(foot(&harness), end, "reduced motion: there at once");
     }
 }

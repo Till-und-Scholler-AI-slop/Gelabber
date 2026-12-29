@@ -103,7 +103,7 @@ use crate::screens::chat::composer::Tool;
 use crate::screens::layout::{self, Columns, RAIL_WIDTH};
 use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
 use crate::theme::{Theme, in_sidebar, layout::DOCK_HEIGHT};
-use crate::widgets::hairline_v;
+use crate::widgets::edge_v;
 
 pub use state::{Memory, Place};
 
@@ -300,7 +300,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let sidebars = theme.sidebars.as_ref().unwrap_or(&theme);
     if folded {
         ui.painter().rect_filled(dock, 0.0, sidebars.c.rail);
-        hairline_v(
+        edge_v(
             ui.painter(),
             sidebars,
             dock.right() - 1.0,
@@ -309,7 +309,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else {
         let fill = sidebars.sidebar_fill();
         fill.paint(ui.painter(), column, CornerRadius::ZERO, Stroke::NONE);
-        hairline_v(
+        edge_v(
             ui.painter(),
             sidebars,
             column.right() - 1.0,
@@ -646,7 +646,7 @@ fn voice_page(
             // Beside the stage, the stage's button closes it.
             chat::voice_chat(&mut side, app, server, channel, true);
             // `border-left` of the column, over what the chat painted.
-            hairline_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
+            edge_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
         }
         layout::ChatLayout::Panel => {
             let mut main = page_ui(ui, page, cols);

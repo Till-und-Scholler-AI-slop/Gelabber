@@ -175,7 +175,7 @@ impl Form {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         ui.painter().rect_stroke(
             rect,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             Stroke::new(1.0, theme.c.border),
             StrokeKind::Inside,
         );

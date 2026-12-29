@@ -23,7 +23,7 @@ pub fn pulse(ui: &Ui) -> f32 {
     if motion::reduced(ui.ctx()) {
         return 1.0;
     }
-    ui.ctx().request_repaint();
+    super::motion::keep_moving(ui.ctx());
     let t = ui.input(|i| i.time) as f32;
     0.75 + 0.25 * (t * std::f32::consts::PI).cos()
 }
@@ -48,9 +48,6 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
     );
     let shown = now - since - DELAY;
     let reduced = motion::reduced(ctx);
-    if !reduced {
-        ctx.request_repaint();
-    }
     if shown <= 0.0 {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(-shown));
         return;
@@ -58,8 +55,11 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
     let alpha = if reduced {
         1.0
     } else {
-        ((shown as f32) / motion::STANDARD).clamp(0.0, 1.0)
+        ((shown as f32) / motion::PANEL).clamp(0.0, 1.0)
     };
+    if alpha < 1.0 {
+        ctx.request_repaint();
+    }
     let theme = Theme::of(ctx);
     let fill = theme.c.surface.gamma_multiply(alpha);
     let inner = rect.shrink(space::S6);
@@ -102,7 +102,7 @@ pub fn main(ui: &Ui, rect: Rect, kind: Kind, key: Id) {
                     card,
                     corner(theme.radius.lg),
                     theme.c.panel.gamma_multiply(alpha),
-                    egui::Stroke::new(1.0, theme.c.border.gamma_multiply(alpha)),
+                    super::line(ctx, theme.c.border.gamma_multiply(alpha)),
                     egui::StrokeKind::Inside,
                 );
                 let c = card.shrink(space::S5 + 1.0);

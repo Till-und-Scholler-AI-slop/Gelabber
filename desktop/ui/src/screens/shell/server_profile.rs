@@ -430,7 +430,7 @@ fn banner(ui: &mut Ui, images: &Images, url: &str) {
     let theme = Theme::of(ui.ctx());
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, width / 3.0), Sense::hover());
-    let round = corner(theme.radius.md);
+    let round = corner(theme.radius.sm);
     let texture = match images.get(ui.ctx(), url) {
         ImageState::Ready(texture) if is_uploaded_banner(url) => texture,
         _ => {

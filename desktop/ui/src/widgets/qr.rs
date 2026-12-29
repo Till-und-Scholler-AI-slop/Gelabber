@@ -22,7 +22,7 @@ pub fn qr_code(ui: &mut Ui, qr: &QrCode, label: &str) {
     crate::widgets::announce(&response, egui::Role::Image, label);
     let theme = Theme::of(ui.ctx());
     ui.painter()
-        .rect_filled(side, corner(theme.radius.md), Color32::WHITE);
+        .rect_filled(side, corner(theme.radius.sm), Color32::WHITE);
     // Whole device pixels per module, so the edges stay sharp.
     let ppp = ui.ctx().pixels_per_point();
     let modules = qr.size() + 2 * QUIET_ZONE;

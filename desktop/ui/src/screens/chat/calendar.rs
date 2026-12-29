@@ -122,7 +122,7 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         if picked || hovered {
             let fill = if picked { c.accent } else { c.hover };
             ui.painter()
-                .rect_filled(cell, corner(theme.radius.md), fill);
+                .rect_filled(cell, corner(theme.radius.sm), fill);
         }
         let color = if picked {
             c.accent_ink
@@ -143,7 +143,7 @@ pub fn show(ui: &mut Ui, day: &mut NaiveDate, open: RangeInclusive<NaiveDate>) {
         }
         if response.has_focus() {
             if crate::widgets::keyboard_focus(ui.ctx()) {
-                crate::widgets::focus_ring(ui.painter(), cell, theme.radius.md, &theme);
+                crate::widgets::focus_ring(ui.painter(), cell, theme.radius.sm, &theme);
             }
             let arrows = EventFilter {
                 horizontal_arrows: true,

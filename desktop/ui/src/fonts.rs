@@ -4,6 +4,9 @@
 //! `font-optical-sizing: auto`. Emoji and other scripts come from the
 //! system fonts, like in the browser.
 //!
+//! Code is in JetBrains Mono on every system, so it looks the same on Windows
+//! and Linux and its width is known before the system's fonts are read.
+//!
 //! The monospace font of terminal themes (`--lr-font: ui-monospace, …,
 //! monospace` in theme/model.ts) comes from the system as the browser
 //! resolves it. Its files have no weight axis, so bold is its own file and
@@ -16,6 +19,8 @@ use egui::{FontData, FontDefinitions, FontFamily};
 
 pub const INTER: &str = "Inter";
 pub const INTER_ITALIC: &str = "Inter Italic"; // i18n-ok
+/// Code, keys and tokens: JetBrains Mono 2.304, with its weight axis.
+pub const MONO: &str = "JetBrains Mono"; // i18n-ok
 const BOLD: &str = "Gelabber Bold"; // i18n-ok
 
 /// Inter's vertical metrics (unitsPerEm 2048: ascender 1984, descender 494).
@@ -73,7 +78,7 @@ pub fn bold_family() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
 
-/// `ui-monospace` in the browser: the system's monospace font.
+/// The face of code.
 pub fn mono_family() -> FontFamily {
     FontFamily::Monospace
 }
@@ -224,6 +229,12 @@ fn build(ctx: &egui::Context, family: Family, with_system: bool) {
             "../assets/fonts/InterVariable-Italic.ttf"
         ))),
     );
+    fonts.font_data.insert(
+        MONO.into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/JetBrainsMono.ttf"
+        ))),
+    );
     let mut add = |name: &str, face: Option<&Face>| -> Option<String> {
         let face = face?;
         fonts.font_data.insert(name.into(), face.data.clone());
@@ -259,9 +270,14 @@ fn build(ctx: &egui::Context, family: Family, with_system: bool) {
     fonts.families.insert(FontFamily::Proportional, regular);
     fonts.families.insert(bold_family(), bold);
     fonts.families.insert(italic_family(), italic);
-    // Monospace and everything Inter lacks (emoji, CJK, …) come from the
-    // system, as the browser's `ui-monospace` and fallback chain do.
-    fonts.families.insert(FontFamily::Monospace, Vec::new());
+    // Everything these lack (emoji, CJK, …) comes from the system. A terminal
+    // theme's text and its code share one face.
+    let code = if terminal {
+        chain(&[&mono], &[MONO])
+    } else {
+        vec![MONO.into()]
+    };
+    fonts.families.insert(FontFamily::Monospace, code);
     ctx.set_fonts(fonts);
     ctx.data_mut(|d| d.insert_temp(built_id(), (family, with_system)));
 }

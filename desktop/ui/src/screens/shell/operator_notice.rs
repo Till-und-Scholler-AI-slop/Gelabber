@@ -9,7 +9,7 @@
 //! passed is hidden too, before the server says so.
 
 use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
-use egui::{Context, Id, Rangef, Rect, Sense, Stroke, StrokeKind, Vec2, pos2};
+use egui::{Context, Id, Rangef, Rect, Sense, StrokeKind, Vec2, pos2};
 use gelabber_client::{NoticeKind, OperatorNotice};
 use gelabber_i18n::{intl, shell};
 
@@ -31,8 +31,8 @@ const PAD_Y: f32 = 12.0;
 /// The kind's mark and the gap after it.
 const MARK: f32 = 16.0 + 10.0;
 const CLOSE: f32 = 28.0;
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0, 1.4);
-const BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
+const TITLE: TextStyle = crate::text::BODY.weight(600.0);
+const BODY: TextStyle = crate::text::BODY;
 
 /// The notice's first line: a scheduled maintenance says when, in the
 /// time of `zone`; otherwise its kind.
@@ -122,7 +122,7 @@ pub fn show(ctx: &Context, notice: Option<&OperatorNotice>) {
                 rect,
                 corner(theme.radius.lg),
                 c.elevated,
-                Stroke::new(1.0, border),
+                crate::widgets::line(ui.ctx(), border),
                 StrokeKind::Inside,
             );
             let inner = rect.shrink2(Vec2::new(1.0 + PAD_X, 1.0 + PAD_Y));

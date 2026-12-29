@@ -790,7 +790,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 first = false;
                 st.anchors.insert(id, col.cursor().min.y - content_top);
                 let w = col.available_width();
-                controls::paragraph(col, title, text::TITLE, c.text, w);
+                controls::paragraph(col, title, text::PAGE, c.text, w);
                 if let Some(h) = hint {
                     col.add_space(4.0);
                     let rect = controls::paragraph(col, h, text::BODY, c.muted, w);

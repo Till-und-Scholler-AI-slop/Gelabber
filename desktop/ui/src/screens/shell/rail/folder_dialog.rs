@@ -2,7 +2,7 @@
 //! components/RailFolderDialog.tsx): what a new one holds and is called, and
 //! another name for one.
 
-use egui::{Ui, vec2};
+use egui::Ui;
 use gelabber_client::FOLDER_NAME_MAX;
 use gelabber_i18n::{common as common_texts, shell};
 use uuid::Uuid;
@@ -84,18 +84,13 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
                 servers(ui, app, *server, chosen);
                 possible = !chosen.is_empty();
             }
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let button = Button::new(submit_label).primary().disabled(!possible);
-                    submit |= ui.add(button).clicked();
-                    done = ui
-                        .add(Button::new(common_texts::cancel()).ghost())
-                        .clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let button = Button::new(submit_label).primary().disabled(!possible);
+                submit |= ui.add(button).clicked();
+                done = ui
+                    .add(Button::new(common_texts::cancel()).ghost())
+                    .clicked();
+            });
             if submit && possible {
                 save(ui.ctx(), app, edit);
                 done = true;

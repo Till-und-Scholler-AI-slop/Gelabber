@@ -296,18 +296,12 @@ impl Bulk {
                 controls::select(ui, "bulk-assign-role", &options, chosen);
                 ui.ctx()
                     .accesskit_node_builder(select, |node| node.set_label(label));
-                ui.add_space(20.0);
                 let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let submit = Button::new(texts::members_bulk_assign_submit()).primary();
-                        out.1 = ui.add(submit).clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    let submit = Button::new(texts::members_bulk_assign_submit()).primary();
+                    out.1 = ui.add(submit).clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 out
             },
             None,

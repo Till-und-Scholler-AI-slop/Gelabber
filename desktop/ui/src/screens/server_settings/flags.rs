@@ -224,7 +224,7 @@ fn row(
     let frame = egui::Frame::new()
         .fill(c.panel)
         .stroke(egui::Stroke::new(1.0, c.border))
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .inner_margin(space::S4);
     let mut picked = None;
     frame.show(ui, |ui| {

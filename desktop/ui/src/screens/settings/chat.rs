@@ -51,7 +51,7 @@ fn spoilers(ui: &mut Ui) {
     let current = prefs::get(&ctx).spoilers;
     let chosen = Spoilers::ALL.iter().position(|choice| *choice == current);
     let labels = Spoilers::ALL.map(Spoilers::label);
-    if let Some(i) = controls::chips(ui, "spoilers", &labels, chosen.unwrap_or(0), 36.0, None) {
+    if let Some(i) = controls::chips(ui, "spoilers", &labels, chosen.unwrap_or(0), 36.0) {
         prefs::update(&ctx, |p| p.spoilers = Spoilers::ALL[i]);
     }
     ui.add_space(10.0);
@@ -81,7 +81,7 @@ fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     ];
     let shown = s.saving.or(known).unwrap_or_default();
     let current = STYLES.iter().position(|style| *style == shown).unwrap_or(0);
-    if let Some(i) = controls::chips(ui, "typing-style", &labels, current, 36.0, None)
+    if let Some(i) = controls::chips(ui, "typing-style", &labels, current, 36.0)
         && known.is_some()
         && !op_pending(app, "set_typing_style")
     {

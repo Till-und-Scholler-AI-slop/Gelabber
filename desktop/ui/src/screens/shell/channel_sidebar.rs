@@ -242,7 +242,7 @@ pub fn show(
     let turn = ui.ctx().animate_bool_with_time(
         Id::unique("server-menu-turn"),
         menu_open,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FAST),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
     );
     if turn > 0.5 {
         icons::paint_rotated(&painter, Icon::Chevron, chevron, 16.0, ink.muted);
@@ -350,14 +350,14 @@ pub fn show(
     let response = common::click(ui, link, Id::unique(("overview-link", server)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::overview()));
     let (fill, color, icon_color) = if overview {
-        (c.selected, c.text, c.accent_text)
+        (c.selected, c.text, c.text)
     } else if response.hovered() {
         (c.hover, c.text, c.text)
     } else {
         (Color32::TRANSPARENT, c.muted, c.muted)
     };
-    common::fill(&painter, link, theme.radius.md, fill);
-    common::focus_visible(ui, &response, link, theme.radius.md);
+    common::fill(&painter, link, theme.radius.sm, fill);
+    common::focus_visible(ui, &response, link, theme.radius.sm);
     icons::paint(
         &painter,
         Icon::Chat,
@@ -1188,20 +1188,14 @@ fn channel_row(
         Color32::TRANSPARENT
     };
     let painter = ui.painter().clone();
-    common::fill(&painter, row, theme.radius.md, fill);
+    common::fill(&painter, row, theme.radius.sm, fill);
     let mut color = if active || hovered || in_voice {
         c.text
     } else {
         c.muted
     };
     // `.is-in-voice` comes after `.is-active` in index.css.
-    let icon_color = if in_voice {
-        c.online_text
-    } else if active {
-        c.accent_text
-    } else {
-        color
-    };
+    let icon_color = if in_voice { c.online_text } else { color };
     let unread = badge.count > 0 || badge.dot;
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -1376,7 +1370,7 @@ fn channel_row(
     }
     let name = line(ui, ch.name(), style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
-    common::focus_visible(ui, &response, row, theme.radius.md);
+    common::focus_visible(ui, &response, row, theme.radius.sm);
     let title: Vec<String> = [
         in_voice.then(|| shell::channel_connected(ch.name())),
         full.then(|| shell::channel_full().to_owned()),
@@ -1401,7 +1395,7 @@ fn channel_row(
         };
         painter.rect(
             actions,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             under,
             Stroke::NONE,
             StrokeKind::Inside,
@@ -1558,7 +1552,7 @@ fn person_row(
     let menu_open = offer.is_some() && row_menu::is_open_for(ui.ctx(), user);
     let lit = ui.rect_contains_pointer(row) || menu_open;
     if lit {
-        common::fill(&painter, row, theme.radius.md, c.hover);
+        common::fill(&painter, row, theme.radius.sm, c.hover);
     }
     let under = if lit { c.hover } else { c.panel };
     let watch = offer.filter(|_| lit || focus_within).map(|label| {
@@ -1730,7 +1724,7 @@ fn speaking_bars(ui: &Ui, painter: &egui::Painter, theme: &Theme, left_mid: egui
         painter.rect_filled(bar, corner(1.5), theme.c.speaking);
     }
     if !reduced {
-        ui.ctx().request_repaint();
+        crate::widgets::motion::keep_moving(ui.ctx());
     }
 }
 
@@ -1773,10 +1767,10 @@ fn icon_button(
 ) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let response = common::click_stop(ui, rect, id, stop).on_hover_text(label);
-    common::focus_visible(ui, &response, rect, theme.radius.md);
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let color = if response.hovered() {
-        common::fill(ui.painter(), rect, theme.radius.md, ink.hover);
+        common::fill(ui.painter(), rect, theme.radius.sm, ink.hover);
         ink.text
     } else {
         ink.muted
@@ -1898,7 +1892,11 @@ fn server_menu(
     if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
     }
-    let width = anchor.width().max(208.0);
+    let widest = items
+        .iter()
+        .map(|(_, label, _)| Block::single(ui, label, text::UI, Color32::WHITE).width())
+        .fold(0.0, f32::max);
+    let width = anchor.width().max(208.0).max(widest + 60.0);
     let picked = Popover::new(("server-menu", server), anchor)
         .min_width(width)
         .show(ui.ctx(), |ui| {
@@ -2043,7 +2041,7 @@ fn option_row(ui: &mut Ui, label: &str, width: f32, on: bool) -> egui::Response 
     }
     if on {
         let at = pos2(rect.left() + 10.0, rect.center().y - 8.0);
-        icons::paint(ui.painter(), Icon::Check, at, 16.0, theme.c.accent_text);
+        icons::paint(ui.painter(), Icon::Check, at, 16.0, theme.c.text);
     }
     paint_mid(ui.painter(), &block, rect.left() + 36.0, rect.center().y);
     response
@@ -2088,7 +2086,7 @@ pub fn placeholder(
                     ),
                     Vec2::new(rect.width() - 1.0 - 36.0, 22.0),
                 );
-                painter.rect_filled(bar, corner(theme.radius.md), c.surface.gamma_multiply(k));
+                painter.rect_filled(bar, corner(theme.radius.sm), c.surface.gamma_multiply(k));
             }
         }
         Some(message) => {

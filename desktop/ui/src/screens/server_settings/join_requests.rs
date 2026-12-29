@@ -318,7 +318,7 @@ impl JoinRequests {
         let left = row.left() + block.width() + GAP;
         let chips = Rect::from_min_max(pos2(left, row.top()), row.max);
         let picked = controls::place(ui, UiBuilder::new().max_rect(chips), |ui| {
-            controls::chips(ui, "join-requests-view", &labels, chosen, 32.0, None)
+            controls::chips(ui, "join-requests-view", &labels, chosen, 32.0)
         });
         if let Some(i) = picked {
             self.view = views[i];
@@ -548,9 +548,9 @@ fn request_row(
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter()
-            .rect_filled(shown, corner(theme.radius.md), c.hover);
+            .rect_filled(shown, corner(theme.radius.sm), c.hover);
     }
-    crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.md);
+    crate::screens::shell::common::focus_visible(ui, &response, shown, theme.radius.sm);
     if response.clicked() {
         pressed = Some(Pressed::Profile);
     }

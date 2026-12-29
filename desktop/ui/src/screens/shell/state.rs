@@ -222,10 +222,15 @@ impl Structure {
         }
     }
 
+    /// The layouts are on their way.
+    pub fn loading(&self) -> bool {
+        matches!(self, Self::Starter { load: Some(_), .. })
+    }
+
     /// Whether the server gets the usual channels without the user having
     /// seen a choice.
     pub fn usual(&self) -> bool {
-        matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
+        !self.loading() && matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
     }
 
     /// The user chose another layout.

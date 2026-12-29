@@ -116,7 +116,14 @@ fn copy_button_at(
     } else {
         (label, Icon::Copy)
     };
-    let button = |label| Button::new(label).variant(variant).small().icon(icon);
+    let button = |label| {
+        let button = Button::new(label).variant(variant).icon(icon);
+        if super::modal::in_footer(ui) {
+            button
+        } else {
+            button.small()
+        }
+    };
     let w = button(label)
         .natural_width(ui)
         .max(button(gelabber_i18n::common::copied()).natural_width(ui));

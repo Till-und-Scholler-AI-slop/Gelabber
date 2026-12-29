@@ -701,7 +701,7 @@ fn code_card(ui: &mut Ui, app: &mut AppCtx, qr: &mut bool, width: f32) {
     ui.add_space(12.0);
     let shown = code.as_deref().unwrap_or(t::code_loading());
     let style = if code.is_some() {
-        text::TITLE.weight(650.0)
+        text::PAGE
     } else {
         text::BODY
     };

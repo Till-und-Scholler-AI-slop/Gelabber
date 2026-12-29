@@ -26,7 +26,7 @@ const HEIGHT: f32 = 320.0;
 const GAP: f32 = 16.0;
 const TAB_HEIGHT: f32 = 36.0;
 const TAB_PAD: f32 = 10.0;
-const GLYPH: TextStyle = TextStyle::new(18.0, 400.0, 1.35);
+const GLYPH: TextStyle = crate::text::glyph(16.0);
 /// A server's own emoji.
 const PICTURE: f32 = 20.0;
 const PERSON_HEIGHT: f32 = 44.0;
@@ -222,9 +222,11 @@ fn tabs(
                         response.request_focus();
                     }
                     if current {
-                        ui.painter().rect_filled(tab, corner(5.0), c.selected);
+                        ui.painter()
+                            .rect_filled(tab, corner(theme.radius.sm), c.selected);
                     } else if response.hovered() {
-                        ui.painter().rect_filled(tab, corner(5.0), c.hover);
+                        ui.painter()
+                            .rect_filled(tab, corner(theme.radius.sm), c.hover);
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     let mut x = tab.left() + TAB_PAD;
@@ -309,7 +311,8 @@ fn row(
     let spoken = bot_label::spoken(name, bot.is_some());
     crate::widgets::announce(&response, egui::Role::Button, &spoken);
     if response.hovered() {
-        ui.painter().rect_filled(rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(rect, corner(theme.radius.sm), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let face = match &member.kind {

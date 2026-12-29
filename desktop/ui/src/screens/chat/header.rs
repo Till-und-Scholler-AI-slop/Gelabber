@@ -621,11 +621,11 @@ pub fn show(
         field,
         corner(f.radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused {
-        crate::widgets::field_focus_ring(ui.painter(), field, f.radius, border);
+        crate::widgets::field_focus_ring(ui.painter(), field, f.radius, &theme, false);
     }
     let pad = if narrow { 8.0 } else { 11.0 };
     icons::paint(

@@ -12,7 +12,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::session;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, hairline_h};
 
@@ -163,7 +163,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
             ui,
             // i18n-ok: as on the web, the same in every language.
             "LIVE",
-            TextStyle::new(10.0, 700.0, 1.0).tracking(0.04),
+            text::CAPS,
             c.on_live,
         )
     });
@@ -181,7 +181,7 @@ fn row_ui(ui: &mut Ui, app: &AppCtx, row: &ActiveRow, width: f32) -> egui::Respo
             pos2(left + name.width() + 8.0, mid - 18.0),
             vec2(badge.width() + 12.0, 18.0),
         );
-        painter.rect_filled(tag, corner(4.0), c.live);
+        painter.rect_filled(tag, corner(theme.radius.xs), c.live);
         paint_mid(&painter, badge, tag.left() + 6.0, tag.center().y);
     }
     let count = if *ended {

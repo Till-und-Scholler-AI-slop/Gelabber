@@ -5,11 +5,11 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Frame, Id, Margin, Rect, Response, Sense, Stroke, StrokeKind, TextBuffer, TextEdit, Ui,
-    UiBuilder, Vec2, pos2,
+    Frame, Id, Margin, Rect, Response, Sense, StrokeKind, TextBuffer, TextEdit, Ui, UiBuilder,
+    Vec2, pos2,
 };
 
-use super::{IconButton, field_focus_ring, snap};
+use super::{IconButton, field_border, field_focus_ring, snap};
 use crate::icons::Icon;
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
@@ -174,22 +174,17 @@ impl<'a> TextField<'a> {
         let box_rect = snap(ui.ctx(), field_rect);
         let focused = ui.memory(|m| m.has_focus(self.id));
         let f = theme.field;
-        let border = if self.error.is_some() || self.invalid {
-            c.danger
-        } else if focused {
-            f.border_focus
-        } else {
-            f.border
-        };
+        let invalid = self.error.is_some() || self.invalid;
+        let border = field_border(&theme, focused, invalid);
         painter.rect(
             box_rect,
             corner(f.radius),
             if self.disabled { c.surface } else { f.bg },
-            Stroke::new(1.0, border),
+            super::line(ui.ctx(), border),
             StrokeKind::Inside,
         );
         if focused {
-            field_focus_ring(&painter, box_rect, f.radius, border);
+            field_focus_ring(&painter, box_rect, f.radius, &theme, invalid);
         }
 
         let right_pad = if self.password { 48.0 } else { 11.0 };

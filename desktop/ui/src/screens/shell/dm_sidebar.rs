@@ -361,7 +361,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 } else {
                     Color32::TRANSPARENT
                 };
-                common::fill(ui.painter(), row, theme.radius.md, fill);
+                common::fill(ui.painter(), row, theme.radius.sm, fill);
                 let under = if fill == Color32::TRANSPARENT {
                     c.panel
                 } else {
@@ -516,7 +516,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     let mark = ui.interact(at, item.with("second"), egui::Sense::hover());
                     crate::widgets::announce(&mark, egui::Role::Label, said);
                 }
-                common::focus_visible(ui, &response, row, theme.radius.md);
+                common::focus_visible(ui, &response, row, theme.radius.sm);
                 // `.sidebar-row-actions`: "…" over the row's end in its fill,
                 // only while in sight (hover, focus in the row, menu open).
                 if lit || within {
@@ -525,7 +525,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         pos2(row.right() - 3.0, row.center().y + 13.0),
                     );
                     ui.painter()
-                        .rect_filled(actions, crate::theme::corner(theme.radius.md), fill);
+                        .rect_filled(actions, crate::theme::corner(theme.radius.sm), fill);
                     let more = Rect::from_min_size(
                         pos2(actions.left() + 6.0, actions.top()),
                         Vec2::splat(26.0),
@@ -666,7 +666,7 @@ fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
         } else {
             Color32::TRANSPARENT
         };
-        common::fill(ui.painter(), row, theme.radius.md, fill);
+        common::fill(ui.painter(), row, theme.radius.sm, fill);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
         let mut right = row.right() - NAV_INSET;
         if count > 0 {
@@ -684,7 +684,7 @@ fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
         let left = row.left() + NAV_INSET;
         let name = line(ui, label, text::BODY, color, right - left);
         paint_mid(ui.painter(), &name, left, row.center().y);
-        common::focus_visible(ui, &response, row, theme.radius.md);
+        common::focus_visible(ui, &response, row, theme.radius.sm);
         if response.clicked() {
             app.nav.navigate(href);
         }

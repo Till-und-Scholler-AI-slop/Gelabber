@@ -313,7 +313,6 @@ impl GelabberApp {
     fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
-        crate::style::scroll_activity(&ctx);
         self.session.poll(now);
         self.follow_accounts(&ctx);
         match poll(&mut self.mail_check) {
@@ -388,6 +387,8 @@ impl GelabberApp {
         self.background.set(theme.c.bg);
         let screen = ctx.content_rect();
         crate::gradient::paint_page(ui.painter(), screen);
+        let page = crate::widgets::scroll::surface_of(theme.page_fill());
+        let ui = &mut crate::widgets::scroll::surface_ui(ui, page);
         // The first Tab stop of every page.
         let skip = skip_link(ui);
 
@@ -560,7 +561,7 @@ fn skip_link(ui: &mut Ui) -> SkipLink {
     ui.ctx().data_mut(|d| d.remove_temp::<bool>(skip_target()));
     let focused = ui.memory(|m| m.has_focus(id));
     let label = gelabber_i18n::app::skip_link();
-    let style = crate::text::TextStyle::new(16.0, 400.0, 1.5);
+    let style = crate::text::BODY;
     let block = crate::text::Block::single(ui, label, style, egui::Color32::PLACEHOLDER);
     // padding 12px 18px at left 12px, top 12px.
     let rect = egui::Rect::from_min_size(
@@ -625,14 +626,14 @@ impl SkipLink {
         theme.accent_fill().paint(
             &painter,
             self.rect,
-            theme::corner(theme.radius.md),
+            theme::corner(theme.radius.sm),
             egui::Stroke::NONE,
         );
-        crate::widgets::focus_ring(&painter, self.rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(&painter, self.rect, theme.radius.sm, &theme);
         let block = crate::text::Block::single(
             ui,
             gelabber_i18n::app::skip_link(),
-            crate::text::TextStyle::new(16.0, 400.0, 1.5),
+            crate::text::BODY,
             theme.c.accent_ink,
         );
         block.paint(&painter, self.rect.min + egui::vec2(18.0, 12.0));
@@ -684,7 +685,7 @@ fn logout_failed(ui: &mut Ui, client: &Client, signed_in: bool) {
             let painter = ui.painter();
             painter.rect(
                 outer,
-                theme::corner(theme.radius.md),
+                theme::corner(theme.radius.sm),
                 c.elevated,
                 egui::Stroke::new(1.0, c.border),
                 egui::StrokeKind::Inside,
@@ -694,7 +695,7 @@ fn logout_failed(ui: &mut Ui, client: &Client, signed_in: bool) {
                     outer.min,
                     egui::pos2(outer.left() + 3.0, outer.bottom()),
                 ))
-                .rect_filled(outer, theme::corner(theme.radius.md), c.warning);
+                .rect_filled(outer, theme::corner(theme.radius.sm), c.warning);
             let block = crate::text::Block::single(ui, message, crate::text::UI, c.text);
             let at = egui::pos2(outer.left() + 19.0, outer.center().y - block.height() / 2.0);
             block.paint(painter, at);

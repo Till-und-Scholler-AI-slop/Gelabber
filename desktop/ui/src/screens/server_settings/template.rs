@@ -242,18 +242,13 @@ pub(super) fn dialog(ctx: &egui::Context, app: &AppCtx, s: &mut Template, server
             if let Some(message) = errors.field("template").or(errors.form.as_deref()) {
                 ui.add(FormError::new(message).reference(errors.reference.as_deref()));
             }
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let button = Button::new(submit)
-                        .primary()
-                        .pending(pending.then_some(texts::template_saving()));
-                    save = ui.add(button).clicked() && !pending;
-                    cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let button = Button::new(submit)
+                    .primary()
+                    .pending(pending.then_some(texts::template_saving()));
+                save = ui.add(button).clicked() && !pending;
+                cancel = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
         },
         None,
     );

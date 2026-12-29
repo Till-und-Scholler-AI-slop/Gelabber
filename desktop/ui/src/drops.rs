@@ -11,7 +11,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::toasts::Toasts;
 
-const HINT: TextStyle = TextStyle::new(14.0, 600.0, 1.4);
+const HINT: TextStyle = crate::text::TITLE_SM;
 const PAD: egui::Vec2 = vec2(16.0, 12.0);
 /// Around the hint, and the least its text needs beside the chat.
 const MARGIN: f32 = 16.0;
@@ -119,10 +119,10 @@ fn hint(ui: &Ui, space: Rect) {
         return;
     }
     let painter = ui.ctx().layer_painter(layer());
-    painter.add(theme.shadow_2.as_shape(card, corner(theme.radius.md)));
+    painter.add(theme.shadow_2.as_shape(card, corner(theme.radius.sm)));
     painter.rect(
         card,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.elevated,
         Stroke::new(2.0, c.accent),
         StrokeKind::Inside,
