@@ -432,7 +432,6 @@ async fn a_lost_connection_ends_the_call_only_after_a_while(pool: PgPool) {
     let (ada, bob, dm) = friends(&pool).await;
     let mut state = common::ws_state(pool.clone());
     state.workers.calls = None;
-    state.gateway = state.gateway.with_voice_lease(Duration::from_millis(200));
     let addr = common::serve_ws_state(state.clone()).await;
     let mut bob_ws = follow(addr, &bob, &dm).await;
     let mut ada_ws = connect(addr, &ada).await;
@@ -444,6 +443,9 @@ async fn a_lost_connection_ends_the_call_only_after_a_while(pool: PgPool) {
         .unwrap();
     assert_eq!(running(&pool).await, 1, "someone sits in it");
 
+    // From here on a lost seat need not be waited for. Shorter before, it
+    // could run out under the check above on a busy machine.
+    state.gateway = state.gateway.with_voice_lease(Duration::from_millis(200));
     drop(ada_ws);
     unoccupied(&state, &dm).await;
     let patient = Duration::from_secs(3600);
