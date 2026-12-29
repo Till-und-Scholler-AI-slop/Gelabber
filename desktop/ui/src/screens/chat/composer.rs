@@ -2271,7 +2271,7 @@ mod tests {
         assert!(gif.accesskit_node().is_disabled());
         assert_eq!(
             gif.accesskit_node().description().as_deref(),
-            Some("Ein GIF geht nicht zusammen mit Dateien.")
+            Some("Entferne zuerst die Dateien.")
         );
         gif.click();
         harness.run_steps(2);
@@ -2297,7 +2297,7 @@ mod tests {
         assert!(state.gif.is_some());
         assert_eq!(
             state.file_error.as_deref(),
-            Some("Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF.")
+            Some("Entferne zuerst das GIF.")
         );
     }
 
@@ -3117,7 +3117,7 @@ mod tests {
         harness.run_steps(2);
         loaded(&mut harness, &state);
         let _ = std::fs::remove_dir_all(&dir);
-        harness.get_by_label("Ordner können nicht angehängt werden. Häng die Dateien darin an.");
+        harness.get_by_label("Ordner gehen nicht. Zieh die Dateien hierher.");
         let state = state.borrow();
         let names: Vec<&str> = state.files.iter().map(|f| f.filename.as_str()).collect();
         assert_eq!(names, ["bericht.txt"]);

@@ -261,10 +261,7 @@ fn a_listed_dm_shows_its_load_error() {
     let _config = TempConfig::new("dm-load-error");
     let api = FakeApi::start(true, |method, path, _| dms(method, path));
     let mut harness = launcher(&api, &format!("/d/{DM}"));
-    wait_for_label(
-        &mut harness,
-        "Diese Unterhaltung konnte nicht geladen werden.",
-    );
+    wait_for_label(&mut harness, "Unterhaltung nicht geladen.");
     assert!(api.saw(&format!("GET /dms/{DM}")));
     // The list still has Jonas.
     harness.get_by_label("Jonas");
@@ -539,7 +536,7 @@ fn a_dm_opens_when_the_list_failed() {
     assert!(api.saw(&format!("GET /dms/{DM}")));
     assert!(
         harness
-            .query_by_label("Diese Unterhaltung konnte nicht geladen werden.")
+            .query_by_label("Unterhaltung nicht geladen.")
             .is_none()
     );
 }
@@ -1365,16 +1362,16 @@ fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
     wait_for_label(&mut harness, "Neue Nachrichten");
     click(&mut harness, "Nachricht an #allgemein");
     harness.key_press_modifiers(Modifiers::COMMAND, Key::End);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Nachricht 120");
     assert!(harness.query_by_label("Neue Nachrichten").is_none());
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
-    harness.run_steps(4);
+    harness.run_steps(20);
     harness.get_by_label("Neue Nachrichten");
     assert!(harness.query_by_label("Nachricht 120").is_none());
     harness.event(egui::Event::Text("Hallo".into()));
     harness.key_press_modifiers(Modifiers::SHIFT, Key::PageDown);
-    harness.run_steps(4);
+    harness.run_steps(20);
     assert!(harness.query_by_label("Nachricht 120").is_none());
 }
 
@@ -2100,7 +2097,7 @@ fn only_the_roles_of_the_list_write() {
     use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
     use egui_kittest::kittest::NodeT;
     const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
-    const READ_ONLY: &str = "Du kannst in diesem Kanal nicht schreiben.";
+    const READ_ONLY: &str = "Du kannst hier nicht schreiben.";
     for (flags, held, note) in [
         (&["send_messages", "add_reactions"][..], &[][..], Some(ONLY)),
         (
@@ -2316,18 +2313,15 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
 }
 
 /// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
-/// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
-/// "Kanal bearbeiten", which opens the channel dialog, and in the empty
-/// channel "Leute einladen", which opens the invite dialog. #allgemein,
-/// open and with a message, names nobody and offers no invite.
+/// says whom it is for. Lena, Wohnzimmer's only member, gets "Leute
+/// einladen" in the empty channel, which opens the invite dialog.
+/// #allgemein, open and with a message, names nobody and offers no invite.
 #[test]
 fn the_start_of_a_limited_channel_says_whom_it_is_for() {
-    use crate::app::testkit::{
-        ALLGEMEIN, HOME, SPIELE, click_node, click_role, focused_label, wait_for,
-    };
+    use crate::app::testkit::{ALLGEMEIN, HOME, SPIELE, click_node, wait_for};
     use egui::accesskit::Role;
     use egui_kittest::kittest::NodeT;
-    const FOR: &str = "Dieser Kanal ist für Moderation, Stammgäste.";
+    const FOR: &str = "Nur für Moderation, Stammgäste.";
     let _config = TempConfig::new("channel-start");
     let api = FakeApi::start(true, |method, path, _| {
         if (method, path) == ("GET", &format!("/channels/{ALLGEMEIN}/messages")) {
@@ -2344,38 +2338,12 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, "Hallo");
     harness.run_steps(2);
-    assert!(
-        harness
-            .query_by_label_contains("Dieser Kanal ist")
-            .is_none()
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Kanal bearbeiten")
-            .is_some()
-    );
+    assert!(harness.query_by_label(FOR).is_none());
     assert_eq!(invites(&harness), 1, "the sidebar's button alone");
-    // Tab reaches the start's button, which is not one of the list's rows.
-    let reached = (0..200).any(|_| {
-        harness.key_press(egui::Key::Tab);
-        harness.run_steps(1);
-        focused_label(&harness).as_deref() == Some("Kanal bearbeiten")
-    });
-    assert!(reached, "Tab never reached „Kanal bearbeiten“");
 
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
     wait_for_label(&mut harness, FOR);
     assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
-    click_role(&mut harness, Role::Button, "Kanal bearbeiten");
-    wait_for(&mut harness, "the channel dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_some()
-    });
-    harness.key_press(egui::Key::Escape);
-    wait_for(&mut harness, "the dialog closed", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
-            .is_none()
-    });
     // The start's button lies right of the sidebar's.
     click_node(&mut harness, "the start's invite", |h| {
         h.query_all_by_label("Leute einladen")

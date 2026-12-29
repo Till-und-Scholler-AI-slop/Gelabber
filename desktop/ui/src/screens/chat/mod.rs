@@ -28,6 +28,7 @@ mod formatting;
 pub(crate) mod forum;
 pub(crate) mod forward;
 mod gif;
+mod glide;
 mod header;
 mod hold;
 pub(crate) mod invite_card;
@@ -966,6 +967,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let opener = Some(header::name_id(channel));
         row_menu::open_below(ui.ctx(), above, owner, name, opener);
     }
+    let about = topic.as_ref().map(topic::Topic::first_line);
+    let start = conv.start.clone().about(about);
     let topic_action = topic::take_asked(ui.ctx(), channel);
 
     // Who is live on the server: a line under the header. The stage's
@@ -1231,7 +1234,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
             actions: !conv.preview,
-            start: conv.start.clone(),
+            start: start.clone(),
             now,
             images: app.images,
             call: app.call,
@@ -1363,7 +1366,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
             actions: !conv.preview,
-            start: conv.start.clone(),
+            start: start.clone(),
             now,
             images: app.images,
             call: app.call,
@@ -1551,9 +1554,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 jump_to(chat, client, channel, id, from);
             }
             ListAction::Back => go_back(chat, client, channel),
-            ListAction::Start(action) => {
+            ListAction::Invite => {
                 if let Some(server) = conv.server {
-                    start_note::run(ui.ctx(), app, server, channel, action);
+                    start_note::invite(ui.ctx(), app, server);
                 }
             }
             ListAction::Dm(action) => {
@@ -1945,6 +1948,8 @@ pub(crate) mod tests_forums;
 mod tests_forwards;
 #[cfg(test)]
 mod tests_gifs;
+#[cfg(test)]
+mod tests_glide;
 #[cfg(test)]
 mod tests_helpers;
 #[cfg(test)]

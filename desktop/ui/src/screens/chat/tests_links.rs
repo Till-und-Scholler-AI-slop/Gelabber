@@ -230,7 +230,7 @@ fn a_message_link_to_a_channel_out_of_reach_says_no_access() {
     let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{HIDDEN}?m={HIT}"));
     wait_for_label(&mut harness, "Kein Zugriff");
-    harness.get_by_label("Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung.");
+    harness.get_by_label("Du hast hier keinen Zugriff.");
     wait_until_idle(&mut harness);
     harness.get_by_label("Kein Zugriff");
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{HIDDEN}"));

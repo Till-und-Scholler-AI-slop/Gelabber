@@ -146,7 +146,7 @@ fn an_emptied_message_asks_to_be_deleted() {
         wait_until_idle(&mut harness);
         harness.get_by_label("Kommt ihr heute?\n▒▒▒");
         harness.get_by_label("Das lässt sich nicht rückgängig machen.");
-        harness.get_by_label("Halte Umschalt gedrückt, um diese Frage zu überspringen.");
+        harness.get_by_label("Mit Umschalt ohne Nachfrage.");
         if close == "Esc" {
             harness.key_press(Key::Escape);
         } else {

@@ -1607,11 +1607,7 @@ mod tests {
         );
         assert_eq!(
             case(&api(404, "not_found", json!({})), false),
-            (
-                "This channel or conversation no longer exists, or you no longer have access to it."
-                    .into(),
-                false
-            )
+            ("This conversation no longer exists.".into(), false)
         );
         assert_eq!(
             case(
@@ -1744,7 +1740,7 @@ mod tests {
         );
         assert_eq!(
             send_failure(Bind, &api(404, "not_found", json!({})), false, Utc::now()).text,
-            "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
+            "Diese Unterhaltung gibt es nicht mehr."
         );
         assert_eq!(
             send_failure(
@@ -1833,7 +1829,7 @@ mod tests {
         let midnight = clock("2026-12-11T00:00:00Z".parse().unwrap());
         assert_eq!(
             quota.text,
-            format!("Tageslimit für Uploads erreicht. Es wird um {midnight} zurückgesetzt.")
+            format!("Tageslimit erreicht. Neu ab {midnight}.")
         );
         assert!(!quota.retry, "the same upload fails until midnight UTC");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
@@ -1846,7 +1842,7 @@ mod tests {
         );
         assert_eq!(
             send_failure(Presign, &limited("quota_exceeded", None, None), false, at).text,
-            format!("Daily upload limit reached. It resets at {midnight}.")
+            format!("Daily limit reached. New from {midnight}.")
         );
     }
 

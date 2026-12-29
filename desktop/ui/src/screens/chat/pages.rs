@@ -150,6 +150,7 @@ fn server_channel(
             None => Start::Channel {
                 name: title,
                 voice: voice_chat.is_some(),
+                topic: None,
                 note: StartNote::of(detail, ch, empty),
             },
         },

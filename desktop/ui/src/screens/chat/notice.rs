@@ -215,18 +215,12 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 let pending = c.with_state(|s| channel_error(s, server)).unwrap_or(false);
-                if load_error(
-                    ui,
-                    pos2(24.0, 24.0),
-                    700.0,
-                    "Dieser Kanal konnte nicht geladen werden.",
-                    pending,
-                ) {
+                if load_error(ui, pos2(24.0, 24.0), 700.0, "Kanal nicht geladen.", pending) {
                     pressed.set(true);
                 }
             });
         harness.run_steps(2);
-        harness.get_by_label("Dieser Kanal konnte nicht geladen werden.");
+        harness.get_by_label("Kanal nicht geladen.");
         harness.get_by_label("Erneut versuchen").click();
         harness.run_steps(2);
         assert!(pressed.get());

@@ -53,7 +53,7 @@ impl Topic<'_> {
 
     /// The first line as plain text; what the topic starts with where it has
     /// no text of its own.
-    fn first_line(&self) -> String {
+    pub fn first_line(&self) -> String {
         let lines = markdown::plain_lines(self.text);
         let first = lines.first().map_or(self.text, String::as_str);
         let own = self.mentions.own.iter().flat_map(|own| own.list);

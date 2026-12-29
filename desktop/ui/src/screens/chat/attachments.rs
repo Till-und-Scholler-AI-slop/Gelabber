@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
-use crate::images::{Fit, INLINE, ImageState, Images, MAX_PIXELS, cover_uv};
+use crate::images::{Fit, INLINE, ImageState, Images, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -1599,11 +1599,11 @@ fn paint_failed(
     name_job.wrap.max_rows = 1;
     let name = Block::new(ui, name_job, TextStyle::new(13.0, 400.0, 1.5));
     let said = if images.too_large(&attachment_url(att.id), decoded(rect.width())) {
-        texts::attachment_image_too_large(MAX_PIXELS / 1_000_000)
+        texts::attachment_image_too_large()
     } else {
-        texts::attachment_image_failed().to_owned()
+        texts::attachment_image_failed()
     };
-    let status = Block::wrapped(ui, &said, STATE_STYLE, c.muted, inner.width());
+    let status = Block::wrapped(ui, said, STATE_STYLE, c.muted, inner.width());
     let actions_h = STATE_STYLE.line_px();
     let total = 15.0 + 6.0 + name.height() + 6.0 + status.height() + 6.0 + actions_h;
     let mut y = rect.center().y - total / 2.0;
@@ -3878,10 +3878,10 @@ mod tests {
         ));
     }
 
-    /// A picture over the decoder's limit names it and points to the
+    /// A picture over the decoder's limit says so and points to the
     /// download, in German and in English.
     #[test]
-    fn a_picture_too_large_to_show_names_the_limit() {
+    fn a_picture_too_large_to_show_says_so() {
         let origin = crate::images::tests::serve(vec![(
             "/api/attachments/00000000-0000-0000-0000-000000000001",
             crate::images::tests::png_header(8000, 8000),
@@ -3892,14 +3892,11 @@ mod tests {
             &origin,
         );
         settle(&mut harness, &images);
-        harness.get_by_label(
-            "Bilder über 50 Megapixel können hier nicht angezeigt werden. Lade es herunter, um es anzusehen.",
-        );
+        harness.get_by_label("Zu groß für die Vorschau. Lade das Bild herunter.");
         harness.get_by_label("Herunterladen");
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         harness.run_steps(2);
-        harness
-            .get_by_label("Pictures over 50 megapixels can't be shown here. Download it to view.");
+        harness.get_by_label("Too large to preview. Download the image.");
     }
 
     #[test]

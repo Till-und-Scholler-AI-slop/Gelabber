@@ -31,7 +31,7 @@ use crate::initials::{initials, person_tone};
 use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{AvatarFrame, Button, ButtonVariant, framed};
@@ -50,15 +50,15 @@ pub fn column_x(pad_x: f32) -> f32 {
     pad_x + AVATAR + 12.0
 }
 
-const NAME: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
-const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const GUTTER: TextStyle = TextStyle::new(10.5, 400.0, 18.0 / 10.5);
-const REPLY: TextStyle = TextStyle::new(12.5, 400.0, 1.6);
-const STATUS: TextStyle = TextStyle::new(12.0, 400.0, 1.4);
-const FAILURE: TextStyle = TextStyle::new(13.0, 400.0, 1.35);
-const EDIT: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
+const NAME: TextStyle = text::BODY.weight(600.0);
+const TIME: TextStyle = text::TIME.line_height(1.5);
+const GUTTER: TextStyle = text::TIME.line_height(18.0 / 11.0);
+const REPLY: TextStyle = text::META.line_height(20.0 / 12.0);
+const STATUS: TextStyle = text::META;
+const FAILURE: TextStyle = text::UI.weight(400.0);
+const EDIT: TextStyle = text::BODY;
 /// `.lr-field-error` under the editor.
-const EDIT_ERROR: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const EDIT_ERROR: TextStyle = text::META.line_height(1.5);
 
 /// The state of my own row that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq)]
@@ -220,6 +220,9 @@ pub struct RowCx<'a> {
     pub quick: &'a [String],
     /// Shift is held: my own message's bar offers "Löschen".
     pub shift: bool,
+    /// The list is narrow: the bar has only "Reagieren", "Antworten" and
+    /// "Weitere Aktionen".
+    pub narrow: bool,
     /// "Nachrichtenanzeige" and "Textgröße der Nachrichten" (GEL-240).
     pub display: MessageDisplay,
     pub text_scale: f32,
@@ -803,6 +806,51 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     out
 }
 
+/// The height of a placeholder of `lines` lines: that of a message.
+pub fn placeholder_height(lines: usize, compact: bool) -> f32 {
+    let text = 2.0 + lines as f32 * content::BODY.line_px();
+    if compact {
+        1.0 + text + 1.0
+    } else {
+        6.0 + (NAME.line_px() + text).max(2.0 + AVATAR) + 4.0
+    }
+}
+
+/// A row while its message loads: picture, name and lines, each a share of
+/// the column wide.
+pub fn paint_placeholder(
+    ui: &Ui,
+    rect: Rect,
+    pad_x: f32,
+    compact: bool,
+    name: f32,
+    lines: &[f32],
+    share: f32,
+) {
+    let theme = Theme::of(ui.ctx());
+    let fill = theme.c.surface.gamma_multiply(share);
+    let line = content::BODY.line_px();
+    let x = rect.left() + column_x(pad_x);
+    let column = (rect.right() - pad_x - x).max(40.0);
+    let bar = |x: f32, mid: f32, width: f32| {
+        let at = Rect::from_min_size(pos2(x, mid - 5.0), vec2(width, 10.0));
+        ui.painter().rect_filled(at, corner(theme.radius.xs), fill);
+    };
+    let mut y = rect.top() + if compact { 1.0 } else { 6.0 };
+    if compact {
+        bar(x - 12.0 - 28.0, y + 1.0 + line / 2.0, 28.0);
+    } else {
+        let avatar = pos2(rect.left() + pad_x, y + 2.0) + Vec2::splat(AVATAR / 2.0);
+        ui.painter().circle_filled(avatar, AVATAR / 2.0, fill);
+        bar(x, y + NAME.line_px() / 2.0, name);
+        y += NAME.line_px();
+    }
+    for width in lines {
+        bar(x, y + 1.0 + line / 2.0, (column * width).min(720.0));
+        y += line;
+    }
+}
+
 /// The time of day, for the avatar's column.
 fn clock(ui: &Ui, msg: &Message, c: crate::theme::Colors) -> Block {
     Block::single(ui, &time::format_clock(msg.created_at), GUTTER, c.muted)
@@ -1102,7 +1150,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     let mut out = Vec::new();
     if offers.react {
         // Three quick reactions lead the bar (GEL-177).
-        for emoji in cx.quick {
+        for emoji in cx.quick.iter().filter(|_| !cx.narrow) {
             let given = cx
                 .reactions
                 .iter()
@@ -1131,7 +1179,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             tooltip: texts::row_reply_hint().to_owned(),
         });
     }
-    if offers.edit {
+    if offers.edit && !cx.narrow {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
@@ -1197,22 +1245,25 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
     (texts::row_article(&who, &when), text)
 }
 
+/// How high the bar is.
+const BAR: f32 = 28.0;
+
 /// The bar's rect for a row at `rect`.
 pub fn bar_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     let n = bar_buttons(cx).len();
     if n == 0 {
         return None;
     }
-    let w = 2.0 + 2.0 + n as f32 * 30.0 + (n as f32 - 1.0) * 2.0 + 2.0;
-    let top = rect.top()
-        - if cx.compact() || (cx.continued && cx.edit.is_none()) {
-            16.0
-        } else {
-            14.0
-        };
+    let w = n as f32 * 32.0 + 4.0;
+    // In its own row; around the line of a row lower than itself.
+    let top = if rect.height() < BAR + 4.0 {
+        rect.center().y - BAR / 2.0
+    } else {
+        rect.top() + 2.0
+    };
     Some(Rect::from_min_size(
         pos2(rect.right() - 16.0 - w, top),
-        vec2(w, 34.0),
+        vec2(w, BAR),
     ))
 }
 
@@ -1222,8 +1273,8 @@ pub fn more_rect(cx: &RowCx, rect: Rect) -> Option<Rect> {
     let bar = bar_rect(cx, rect)?;
     let n = bar_buttons(cx).len() as f32;
     Some(Rect::from_min_size(
-        pos2(bar.left() + 3.0 + (n - 1.0) * 32.0, bar.top() + 3.0),
-        vec2(30.0, 28.0),
+        pos2(bar.left() + 3.0 + (n - 1.0) * 32.0, bar.top() + 2.0),
+        vec2(30.0, BAR - 4.0),
     ))
 }
 
@@ -1784,7 +1835,6 @@ pub fn paint(
         let files = layout.edit_files.as_ref();
         paint_editor(ui, cx, rect, edit, files, drawn.names, &mut actions);
     }
-    // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
         && let Some(bar) = bar_rect(cx, rect)
     {
@@ -1882,17 +1932,18 @@ fn paint_bar(
         spread: 0,
         color: Color32::from_black_alpha(41),
     };
-    painter.add(shadow.as_shape(bar, corner(7.0)));
+    let rounding = corner(theme.radius.sm);
+    painter.add(shadow.as_shape(bar, rounding));
     painter.rect(
         bar,
-        corner(7.0),
+        rounding,
         c.panel,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let mut x = bar.left() + 3.0;
     for button in bar_buttons(cx) {
-        let r = Rect::from_min_size(pos2(x, bar.top() + 3.0), vec2(30.0, 28.0));
+        let r = Rect::from_min_size(pos2(x, bar.top() + 2.0), vec2(30.0, BAR - 4.0));
         let more = button.item == BarItem::More;
         let delete = button.item == BarItem::Delete;
         // "Löschen" takes no keyboard focus (`tabIndex={-1}`).
@@ -1906,17 +1957,19 @@ fn paint_bar(
         let lit = response.hovered() || (menu_open && more);
         let given = matches!(button.item, BarItem::React { given: true, .. });
         if given {
-            ui.painter().rect_filled(r, corner(5.0), c.selected);
+            ui.painter()
+                .rect_filled(r, corner(theme.radius.xs), c.selected);
         } else if lit {
-            ui.painter().rect_filled(r, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(r, corner(theme.radius.xs), c.hover);
         }
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring_edge(ui.painter(), r, 5.0, &theme);
+            crate::widgets::focus_ring_edge(ui.painter(), r, theme.radius.xs, &theme);
         }
         let fg = if lit { c.text } else { c.muted };
         match &button.item {
             BarItem::React { emoji, .. } => {
-                let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);
+                let glyph = Block::single(ui, emoji, text::glyph(16.0), c.text);
                 glyph.paint(
                     ui.painter(),
                     r.center() - vec2(glyph.width(), glyph.height()) / 2.0,
@@ -2265,6 +2318,7 @@ mod tests {
             actions: true,
             quick: &quick,
             shift: false,
+            narrow: false,
             pad_x: PAD_X,
             display: MessageDisplay::Cozy,
             text_scale: 1.0,
@@ -2422,6 +2476,7 @@ mod tests {
                 actions: true,
                 quick: &self.quick,
                 shift: false,
+                narrow: false,
                 pad_x: PAD_X,
                 display: MessageDisplay::Cozy,
                 text_scale: 1.0,
@@ -2479,7 +2534,18 @@ mod tests {
         );
         assert_eq!(bar_buttons(&cx)[0].label, "Mit 👍 reagieren");
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
-        assert_eq!(bar_rect(&cx, rect).expect("bar").width(), 7.0 * 32.0 + 4.0);
+        let bar = bar_rect(&cx, rect).expect("bar");
+        assert_eq!(bar.width(), 7.0 * 32.0 + 4.0);
+        // In its own row, so that it covers no other message.
+        assert!(rect.contains_rect(bar), "{bar:?}");
+        let narrow = RowCx {
+            narrow: true,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&narrow),
+            [BarItem::Picker, BarItem::Reply, BarItem::More]
+        );
 
         let given = RowCx {
             reactions: vec![Shown {
@@ -2538,6 +2604,7 @@ mod tests {
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 40.0));
         let held = RowCx {
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         let all = items(&held);
@@ -2558,6 +2625,7 @@ mod tests {
             poll: None,
             can_end_poll: false,
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         assert!(!items(&theirs).contains(&BarItem::Delete));
@@ -2574,6 +2642,7 @@ mod tests {
         let f = Fixture::new();
         let held = RowCx {
             shift: true,
+            narrow: false,
             ..f.cx()
         };
         let buttons = bar_buttons(&held);
@@ -2703,6 +2772,7 @@ mod tests {
                     actions: true,
                     quick: &[],
                     shift: false,
+                    narrow: false,
                     pad_x: PAD_X,
                     display: MessageDisplay::Cozy,
                     text_scale: 1.0,
@@ -2826,6 +2896,7 @@ mod tests {
                         edit_suggestions: &suggestions,
                         quick: &[],
                         shift: false,
+                        narrow: false,
                         pad_x: PAD_X,
                         display: MessageDisplay::Cozy,
                         text_scale: 1.0,
@@ -3183,6 +3254,7 @@ mod tests {
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
                     shift: false,
+                    narrow: false,
                     pad_x: PAD_X,
                     display: MessageDisplay::Cozy,
                     text_scale: 1.0,
@@ -3314,7 +3386,7 @@ mod tests {
         let failure = failure_line(&p);
         assert_eq!(
             failure.text,
-            "Die Anhänge gingen beim Neustart verloren: liste.txt, foto.png."
+            "Anhänge verloren: liste.txt, foto.png. Hänge sie neu an."
         );
         assert!(!failure.retry);
         // GEL-307: stopped, and the composer had no room for it.
@@ -3477,7 +3549,7 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(
             SendState::Queued.status(),
-            "Wird gesendet, sobald die Verbindung steht"
+            "Wird gesendet, sobald du online bist"
         );
         assert_eq!(SendState::Queued.failure(), None);
         for gone in ["Erneut senden", "Bearbeiten", "Verwerfen"] {
@@ -3544,6 +3616,7 @@ mod tests {
                         actions: true,
                         quick,
                         shift: false,
+                        narrow: false,
                         pad_x: PAD_X,
                         display: MessageDisplay::Cozy,
                         text_scale: 1.0,

@@ -224,7 +224,7 @@ fn a_reminder_saves_the_message_and_can_be_changed() {
 /// dialog itself, which stays open.
 #[test]
 fn a_full_list_says_to_remove_some_first() {
-    const FULL: &str = "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.";
+    const FULL: &str = "Höchstens 500 gespeichert. Entferne zuerst eine.";
     let _config = TempConfig::new("bookmarks-full");
     let full = Server {
         full: true,

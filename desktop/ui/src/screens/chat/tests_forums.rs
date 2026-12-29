@@ -447,7 +447,7 @@ fn changed(api: &FakeApi, post: u8, gone: bool) {
 }
 
 /// The menu under the open post's title.
-fn open_menu(harness: &mut Harness) -> Vec<String> {
+pub(super) fn open_menu(harness: &mut Harness) -> Vec<String> {
     let chat = super::chat_state(&harness.ctx);
     let (post, _) = chat.lock().shown.expect("a page");
     let name = harness.ctx.read_response(super::header::name_id(post));
@@ -626,7 +626,7 @@ fn who_may_not_write_reads_why_and_cannot_post() {
     let (_board, _api, harness) = board.open_forum(MICROPHONE);
     let button = harness.get_by_label("Neuer Beitrag");
     assert!(button.accesskit_node().is_disabled());
-    harness.get_by_label("Du kannst in diesem Kanal nicht schreiben.");
+    harness.get_by_label("Du kannst hier nicht schreiben.");
 }
 
 /// Only followed posts count, and on the forum, which has no messages

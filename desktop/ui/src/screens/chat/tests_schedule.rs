@@ -178,7 +178,7 @@ fn open(api: &FakeApi) -> App {
     let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for(&mut harness, "the composer", |h| {
         h.query_by_label("Nachricht an #allgemein").is_some()
-            || h.query_by_label("Du kannst in diesem Kanal nicht schreiben.")
+            || h.query_by_label("Du kannst hier nicht schreiben.")
                 .is_some()
     });
     wait_for(&mut harness, "the scheduled messages", |_| {
@@ -314,7 +314,7 @@ fn a_refused_message_stays_in_the_composer() {
     click(&mut harness, "In 1 Stunde");
     wait_for_label(
         &mut harness,
-        "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
+        "Höchstens 25 geplant. Sende oder lösche zuerst eine.",
     );
     composer(&harness, |c| {
         assert_eq!(c.draft, "Guten Morgen @Lena :wave:");
