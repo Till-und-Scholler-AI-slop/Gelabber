@@ -32,7 +32,10 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
     fixture.asked.push(path);
     if (!path.startsWith("/me/mentions")) return new Promise(() => {});
     const before = new URLSearchParams(path.split("?")[1]).get("before");
-    return Promise.resolve(fixture.pages[before ?? "first"]);
+    // In a later task, as a server does: the page is drawn while it waits.
+    return new Promise((resolve) =>
+      setTimeout(() => resolve(fixture.pages[before ?? "first"])),
+    );
   },
 }));
 vi.mock("../messages/readState.ts", async (importOriginal) => ({
@@ -458,6 +461,31 @@ describe("the inbox's mentions", () => {
     await expect.element(dialog()).not.toBeInTheDocument();
     showInbox({ tab: "mentions" });
     await expect.poll(firstPages).toBe(2);
+  });
+
+  // GEL-803
+  it("stops after a failed next page and reads on when asked to", async () => {
+    const next = fixture.pages["7"];
+    fixture.pages["7"] = { mentions: "nope" };
+    await mount();
+    showInbox({ tab: "mentions" });
+    await expect
+      .element(page.getByText("Die Erwähnungen konnten nicht geladen werden."))
+      .toBeVisible();
+    // Long enough for the end of the list to be observed again.
+    for (let frame = 0; frame < 10; frame += 1)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    const nextPages = () =>
+      fixture.asked.filter((path) => path.includes("before=7")).length;
+    expect(nextPages()).toBe(1);
+    expect(mentionLinks()).toHaveLength(2);
+
+    fixture.pages["7"] = next;
+    await userEvent.click(
+      page.getByRole("button", { name: "Erneut versuchen" }),
+    );
+    await expect.poll(mentionLinks).toHaveLength(4);
+    expect(nextPages()).toBe(2);
   });
 
   it("says so when they could not be loaded", async () => {
