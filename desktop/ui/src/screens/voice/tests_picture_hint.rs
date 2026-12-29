@@ -105,7 +105,7 @@ fn a_failed_encoder_offers_to_stay_in_software() {
     show(&call, LENA, &[LiveHint::Encoder]);
     h.run_steps(2);
     assert!(!prefs::get(&h.ctx).video.software);
-    press(&mut h, "Video nur in Software kodieren");
+    press(&mut h, "Video ohne Grafikkarte kodieren");
     assert!(prefs::get(&h.ctx).video.software);
     assert_eq!(said(&h), None);
 }

@@ -308,7 +308,7 @@ fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it
     prefs::update(&h.ctx, |p| p.camera_background = "blur".into());
     h.run_steps(4);
     assert_eq!(call.settings().camera_background, "blur");
-    h.get_by_label("Die anderen sehen nur das fertige Bild. Berechnet wird es auf deinem Gerät.");
+    assert!(h.query_by_label(SLOW).is_none());
 
     call.end_background(BackgroundProblem::Slow, true);
     h.run_steps(4);

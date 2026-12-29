@@ -435,7 +435,7 @@ pub struct Prefs {
     pub screen_mode: String,
     /// Bits per second; 0 = no limit.
     pub video_upload_limit: f64,
-    /// "Video nur in Software kodieren" and "Bevorzugter Codec" (GEL-190),
+    /// "Video ohne Grafikkarte kodieren" and "Bevorzugter Codec" (GEL-190),
     /// the web's `videoEncoder` (`auto` or `software`) and `preferredCodec`.
     pub video: VideoChoice,
     pub call_sounds: bool,
