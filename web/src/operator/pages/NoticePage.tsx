@@ -18,7 +18,7 @@ import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { Textarea } from "../../components/ui/Textarea.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate, formatFromNow } from "../../i18n/format.ts";
+import { formatDateTime, formatFromNow } from "../../i18n/format.ts";
 import { NOTICE_KINDS, noticeTitle, type Notice } from "../../notice/notice.ts";
 import { useNotice, useNoticeRefresh } from "../../notice/queries.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
@@ -97,10 +97,7 @@ export function CurrentNotice({
           <p className="operator-muted">
             <time
               dateTime={notice.published_at}
-              title={formatDate(notice.published_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
+              title={formatDateTime(notice.published_at)}
             >
               {t("notice.published", {
                 when: formatFromNow(notice.published_at),

@@ -13,7 +13,7 @@ import { buttonClass } from "../components/ui/buttonClass.ts";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { unreadLabel } from "../messages/notifyLevel.ts";
@@ -28,11 +28,6 @@ import {
 } from "./inbox.ts";
 import { useMarkOperatorMessagesRead, useOperatorInbox } from "./queries.ts";
 import "./operatorMessages.css";
-
-const WHEN: Intl.DateTimeFormatOptions = {
-  dateStyle: "medium",
-  timeStyle: "short",
-};
 
 /** "Offiziell": only the operators' conversation carries it. */
 export function OfficialBadge() {
@@ -123,7 +118,7 @@ export function OperatorConversationPage() {
             {data.messages.map((message) => (
               <li key={message.id} className="operator-message">
                 <time dateTime={message.created_at}>
-                  {formatDate(message.created_at, WHEN)}
+                  {formatDateTime(message.created_at)}
                 </time>
                 <div className="lr-message-text">
                   <MessageContent content={message.content} />

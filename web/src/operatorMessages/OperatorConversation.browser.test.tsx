@@ -14,6 +14,7 @@ import { cleanup, render } from "vitest-browser-react";
 // From the session module, as the app has it before its first request:
 // voice/diagnostics.ts imports it late, and a request on the wire when the
 // API client takes its session from it reads as stale (GEL-630).
+import { formatDate } from "../i18n/format.ts";
 import { useSession } from "../auth/session.ts";
 import "../components/ui/ui.css";
 import "../index.css";
@@ -213,6 +214,12 @@ describe("the operators' conversation", () => {
     expect(
       items.first().element().querySelector("time")?.getAttribute("datetime"),
     ).toBe("2026-12-14T10:00:00Z");
+    expect(items.first().element().textContent).toContain(
+      formatDate("2026-12-14T10:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     expect(items.last().element().textContent).toContain("Alles wieder da.");
     // Nobody answers here.
     expect(page.getByRole("textbox").query()).toBeNull();

@@ -17,6 +17,7 @@ vi.mock("./queries.ts", () => ({
 }));
 
 import "../components/ui/ui.css";
+import { formatDate } from "../i18n/format.ts";
 import {
   SendOfficialMessageDialog,
   SentOfficialMessagesDialog,
@@ -159,6 +160,12 @@ describe("the official messages sent", () => {
     const items = list.getByRole("listitem");
     expect(items.all()).toHaveLength(2);
     expect(items.first().element().textContent).toContain("von automatisch");
+    expect(items.first().element().textContent).toContain(
+      formatDate("2026-12-16T10:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     // Markdown, as in messages.
     expect(items.first().getByText("gesperrt").element().tagName).toBe(
       "STRONG",

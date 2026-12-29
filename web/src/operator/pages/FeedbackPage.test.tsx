@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type {
   FeedbackQuery,
@@ -189,6 +190,14 @@ describe("Feedback page", () => {
     expect(htmlText(cards[2] ?? "")).toMatch(
       /^Lob Gelöschtes Konto Antwort offen/,
     );
+    // The exact time on hover.
+    const [, at = "", title] =
+      /<time class="operator-feedback-when" dateTime="([^"]+)" title="([^"]+)"/.exec(
+        cards[0] ?? "",
+      ) ?? [];
+    expect(title).toBe(
+      formatDate(at, { dateStyle: "medium", timeStyle: "short" }),
+    );
     // Closed: a header button, nothing behind it yet.
     expect(cards[0]).toMatch(
       /<button type="button" id="[^"]+-head" class="operator-feedback-head" aria-expanded="false" aria-labelledby="([^"]+-line)">/,
@@ -334,6 +343,12 @@ describe("an open feedback card", () => {
     });
     const thread = htmlText(html.split("operator-feedback-thread")[1] ?? "");
     expect(thread).toMatch(/Lena .* Mail verschickt Antwort m1/);
+    const at = /<time dateTime="([^"]+)"/.exec(
+      html.split("operator-feedback-thread")[1] ?? "",
+    )?.[1];
+    expect(thread).toContain(
+      formatDate(at ?? "", { dateStyle: "medium", timeStyle: "short" }),
+    );
     expect(thread).toMatch(/Lena .* Mail wird verschickt… Antwort m2/);
     expect(html).toContain(
       '<span class="ui-badge ui-badge--danger">Mail nicht zugestellt</span>',
