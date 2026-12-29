@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use parking_lot::{Condvar, Mutex};
+use serde::de::DeserializeOwned;
 
 /// The Tauri app's bundle `identifier` (up to 0.8); fixed for its installs.
 pub const IDENTIFIER: &str = "io.github.till-und-scholler-ai-slop.gelabber";
@@ -189,6 +190,40 @@ pub fn read_json(name: &str) -> serde_json::Value {
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or(serde_json::Value::Null)
+}
+
+/// The JSON file at `path`, or the default without one. A file this build
+/// cannot read (a hand edit, a newer version's) is set aside, so that the
+/// next save does not overwrite it.
+pub fn read_or_set_aside<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let error = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => return value,
+            Err(e) => e.to_string(),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
+        Err(e) => e.to_string(),
+    };
+    tracing::warn!("{}: {error}", path.display());
+    set_aside(path);
+    T::default()
+}
+
+/// Moves `path` to `<name>.unreadable` (`-2` and on when that is taken: an
+/// earlier rescued copy is not replaced).
+pub fn set_aside(path: &Path) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let aside = (1..)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{name}.unreadable")),
+            n => path.with_file_name(format!("{name}.unreadable-{n}")),
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.with_file_name(format!("{name}.unreadable")));
+    match std::fs::rename(path, &aside) {
+        Ok(()) => tracing::warn!("{} is kept as {}", path.display(), aside.display()),
+        Err(e) => tracing::warn!("{}: {e}", path.display()),
+    }
 }
 
 pub fn write_json(name: &str, value: &serde_json::Value, private: bool) -> io::Result<()> {

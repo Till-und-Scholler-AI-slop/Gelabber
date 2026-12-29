@@ -14,9 +14,6 @@ export const DFN_MODEL_HASH =
  * model runs on every block (libDF's defaults skip it on many and rate
  * worse than RNNoise). No post filter. */
 export const DFN_PARAMS = [100, -15, 35, 35] as const;
-/** How much later DFN3's output is than RNNoise's (measured: 30 against
- * 20 ms). */
-export const STRONG_EXTRA_DELAY_MS = 10;
 
 export type StrongFilter = {
   module: WebAssembly.Module;

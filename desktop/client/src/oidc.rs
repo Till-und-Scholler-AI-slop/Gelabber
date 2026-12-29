@@ -207,11 +207,6 @@ impl Loopback {
         self.port
     }
 
-    /// The address the listener is bound to.
-    pub fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
-        self.listener.local_addr()
-    }
-
     /// Waits for `GET /callback?state={state}&…`. Any other request gets a
     /// `404` and the receiver keeps waiting; the matching one gets a page
     /// saying the window can be closed (in the app's language), and then
@@ -550,7 +545,7 @@ mod tests {
     #[tokio::test]
     async fn binds_only_to_ipv4_loopback() {
         let loopback = Loopback::bind().await.unwrap();
-        let addr = loopback.local_addr().unwrap();
+        let addr = loopback.listener.local_addr().unwrap();
         assert_eq!(addr.ip(), std::net::IpAddr::from([127, 0, 0, 1]));
         assert_eq!(addr.port(), loopback.port());
         // The server takes ports from 1024 on.

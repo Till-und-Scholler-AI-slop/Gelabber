@@ -1,6 +1,5 @@
 //! Real mediasoup Worker + authenticated WebSocket control fixtures.
 //! These fixtures exercise native resources, not decoded packet forwarding.
-#![allow(dead_code)]
 use futures_util::{SinkExt, StreamExt};
 use gelabber_media::{AppState, Config, app};
 use serde_json::{Value, json};

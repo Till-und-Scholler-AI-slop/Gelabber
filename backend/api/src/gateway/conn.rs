@@ -922,11 +922,11 @@ async fn subscribe(
 ) -> Result<(), ApiError> {
     let user = &session.user;
     let (server_id, channel_id) = scope;
-    let _guard = if channel_id.is_some_and(|cid| cid == server_id) {
-        None // DM authorization below still verifies participants.
-    } else {
+    // For a DM the authorization below still verifies participants.
+    let in_server = channel_id != Some(server_id);
+    if in_server {
         match membership::lock_server_conn(db, server_id, false).await {
-            Ok(()) => Some(()),
+            Ok(()) => {}
             Err(ApiError::NotFound) => {
                 reply
                     .frames
@@ -935,7 +935,7 @@ async fn subscribe(
             }
             Err(err) => return Err(err),
         }
-    };
+    }
     match authorize(&mut *db, user.id, server_id, channel_id).await {
         Ok(()) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {
@@ -947,7 +947,7 @@ async fn subscribe(
         Err(other) => return Err(other),
     }
 
-    if _guard.is_some() {
+    if in_server {
         state
             .gateway
             .bind_server(conn, &mut *db, server_id, user.id)
@@ -1044,7 +1044,8 @@ async fn subscribe(
     // After a Redis restart the sockets only subscribe again (`resync`):
     // the manual mode has to be back before this one announces (#590).
     crate::presence::restore(state, Some(&mut *db), user.id).await;
-    if let Err(err) = state.gateway.announce_server(conn, server_id).await {
+    // A DM's presence set is keyed by the DM and only filled here.
+    if let Err(err) = state.gateway.announce_servers(conn, &[server_id]).await {
         warn!(error = err.code(), "presence announce on subscribe failed");
     }
     let presence = match state.gateway.presence_snapshot(server_id).await {
@@ -1055,7 +1056,7 @@ async fn subscribe(
         }
     };
     let roster = match state.gateway.voice_roster(server_id).await {
-        Ok(roster) => Some(if _guard.is_some() {
+        Ok(roster) => Some(if in_server {
             visible(roster, &hidden_rooms(&mut *db, server_id, user.id).await?)
         } else {
             roster
@@ -1157,11 +1158,9 @@ async fn typing(
     out: &mut Vec<ServerFrame>,
 ) -> Result<(), ApiError> {
     let (server_id, channel_id) = scope;
-    let _guard = if channel_id == server_id {
-        None
-    } else {
+    if channel_id != server_id {
         match membership::lock_server_conn(db, server_id, false).await {
-            Ok(()) => Some(()),
+            Ok(()) => {}
             Err(ApiError::NotFound) => {
                 out.push(ServerFrame::error(
                     "not_found",
@@ -1172,7 +1171,7 @@ async fn typing(
             }
             Err(err) => return Err(err),
         }
-    };
+    }
     match authorize(&mut *db, user.id, server_id, Some(channel_id)).await {
         Ok(_) => {}
         Err(err @ (ApiError::NotFound | ApiError::ServerBlocked)) => {

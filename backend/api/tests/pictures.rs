@@ -284,14 +284,13 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
         .send(Method::DELETE, &format!("/api/messages/{message_id}"), None)
         .await;
     assert!(deleted.status.is_success(), "{}", deleted.body);
-    let mut queued: Vec<String> = sqlx::query_scalar(
+    let queued: Vec<String> = sqlx::query_scalar(
         "SELECT object_key FROM storage_cleanup WHERE object_key LIKE $1 ORDER BY object_key",
     )
     .bind(format!("att/{id}%"))
     .fetch_all(&pool)
     .await
     .unwrap();
-    queued.sort();
     assert_eq!(
         queued,
         [

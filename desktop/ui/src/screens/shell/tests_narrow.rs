@@ -22,7 +22,7 @@ fn chat_route() -> String {
 /// The app at `route` with the text size `scale` stored, in a window `w`
 /// × `h` pixels.
 fn app(route: &str, scale: &str, w: f32, h: f32) -> (FakeApi, H) {
-    let path = crate::screens::settings::prefs::config_file("settings.json").expect("config");
+    let path = crate::platform::paths::file("settings.json").expect("config");
     std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     std::fs::write(path, format!(r#"{{"uiScale": "{scale}"}}"#)).expect("settings");
     let api = FakeApi::start(true, |m, p, _| workspace(m, p));

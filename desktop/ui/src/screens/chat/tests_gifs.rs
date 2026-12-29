@@ -37,15 +37,15 @@ struct Kept {
     sent: Arc<Mutex<Vec<Value>>>,
 }
 
-/// A server with GIFs, its status answer `status`, holding `kept` with room
-/// for `max` favourites; #allgemein starts with the GIF "Katze" of Jonas.
-fn gif_api(status: Value, max: usize, kept: &Kept) -> FakeApi {
+/// A server with GIFs, holding `kept` with room for `max` favourites;
+/// #allgemein starts with the GIF "Katze" of Jonas.
+fn gif_api(max: usize, kept: &Kept) -> FakeApi {
     let kept = kept.clone();
     FakeApi::start(true, move |method, path, body| {
         let favourites = &kept.favourites;
         let slug = path.strip_prefix("/gifs/favourites/");
         match (method, path) {
-            ("GET", "/gifs") => Some(Reply::json(status.clone())),
+            ("GET", "/gifs") => Some(Reply::json(json!({"enabled": true, "provider": "klipy"}))),
             ("GET", "/gifs/trending") => Some(Reply::json(
                 json!({"gifs": [gif("Hund", "--a1"), gif("Katze", "--b2")], "next_page": null}),
             )),
@@ -104,11 +104,6 @@ fn message(author: &str, author_id: &str, n: usize) -> Value {
     })
 }
 
-/// What a server of this version answers.
-fn now() -> Value {
-    json!({"enabled": true, "provider": "klipy"})
-}
-
 fn open(api: &FakeApi) -> Harness<'static, Launcher> {
     let mut harness = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, PICK);
@@ -144,7 +139,7 @@ fn stars(harness: &Harness<'_, Launcher>, name: &str) -> Vec<bool> {
 fn a_gif_waits_for_its_text_and_both_go_as_one_message() {
     let _config = TempConfig::new("gif-with-text");
     let kept = Kept::default();
-    let api = gif_api(now(), 100, &kept);
+    let api = gif_api(100, &kept);
     let mut harness = open(&api);
     // Its `:name:` goes as an emoji, as in any message (GEL-344).
     write(&mut harness, "Schau mal :smile:");
@@ -180,7 +175,7 @@ fn a_gif_waits_for_its_text_and_both_go_as_one_message() {
 fn an_empty_composer_sends_a_gif_at_once() {
     let _config = TempConfig::new("gif-alone");
     let kept = Kept::default();
-    let api = gif_api(now(), 100, &kept);
+    let api = gif_api(100, &kept);
     let mut harness = open(&api);
     open_picker(&mut harness);
     click(&mut harness, "GIF: Hund");
@@ -194,7 +189,7 @@ fn an_empty_composer_sends_a_gif_at_once() {
 fn a_starred_gif_leads_the_picker_until_its_star_is_taken() {
     let _config = TempConfig::new("gif-star");
     let kept = Kept::default();
-    let api = gif_api(now(), 100, &kept);
+    let api = gif_api(100, &kept);
     let mut harness = open(&api);
     open_picker(&mut harness);
     assert!(harness.query_by_label("Favoriten").is_none());
@@ -220,7 +215,7 @@ fn a_starred_gif_leads_the_picker_until_its_star_is_taken() {
 fn a_gif_in_a_message_can_be_starred() {
     let _config = TempConfig::new("gif-star-message");
     let kept = Kept::default();
-    let api = gif_api(now(), 100, &kept);
+    let api = gif_api(100, &kept);
     let mut harness = open(&api);
     assert_eq!(stars(&harness, "Katze"), [false]);
     click(&mut harness, "GIF: Katze, Favorit");
@@ -235,7 +230,7 @@ fn a_full_list_says_so_and_drops_nothing() {
     let _config = TempConfig::new("gif-star-full");
     let kept = Kept::default();
     kept.favourites.lock().push(gif("Alt", ""));
-    let api = gif_api(now(), 1, &kept);
+    let api = gif_api(1, &kept);
     let mut harness = open(&api);
     let star = harness.get_by_label("GIF: Katze, Favorit");
     assert!(star.accesskit_node().is_disabled());
@@ -249,7 +244,7 @@ fn a_full_list_says_so_and_drops_nothing() {
 #[test]
 fn a_topic_runs_its_search() {
     let _config = TempConfig::new("gif-topic");
-    let api = gif_api(now(), 100, &Kept::default());
+    let api = gif_api(100, &Kept::default());
     let mut harness = open(&api);
     open_picker(&mut harness);
     click_role(&mut harness, Role::Button, "Danke");

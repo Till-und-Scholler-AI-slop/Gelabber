@@ -67,7 +67,7 @@ export function JoinApprovalForm({ server }: { server: ServerDetail }) {
         fromError(error);
         const code =
           error instanceof ApiError
-            ? error.fields?.join_request_prompt
+            ? error.fields.join_request_prompt
             : undefined;
         if (code) setFields({ join_request_prompt: promptMessage(code) });
       },

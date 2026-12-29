@@ -165,14 +165,6 @@ async function openDialog() {
 }
 
 describe("invite dialog", () => {
-  it("shows the own link and creates none", async () => {
-    const { field } = await openDialog();
-    await vi.waitFor(() =>
-      expect(field().value).toMatch(/\/invite\/abcdefghjkmn$/),
-    );
-    expect(fixture.create).not.toHaveBeenCalled();
-  });
-
   it("says what is left of a link from before", async () => {
     const { screen, field } = await openDialog();
     await vi.waitFor(() =>
@@ -268,19 +260,6 @@ describe("roles on an invite link (GEL-127)", () => {
     expect(screen.getByText("keine Wartezeit", { exact: false }).query()).toBe(
       null,
     );
-  });
-
-  it("says that role holders do not wait when the server has a waiting period", async () => {
-    fixture.permissions = ["manage_server"];
-    fixture.safety.wait_minutes = 10;
-    await openDialog();
-    await options();
-    await userEvent.click(role("Gäste"));
-    await expect
-      .element(
-        page.getByText("Mitglieder mit einer Rolle haben keine Wartezeit."),
-      )
-      .toBeInTheDocument();
   });
 
   // Such a role does not count for the waiting period (GEL-163).

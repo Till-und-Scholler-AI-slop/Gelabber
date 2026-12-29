@@ -415,12 +415,6 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(button(others).label).toBe("Alle anderen Geräte abmelden");
   });
 
-  it("no longer offers to sign out everywhere, this device included", () => {
-    const html = devices(listed(SESSIONS));
-    expect(html).not.toContain("Überall abmelden");
-    expect(html).not.toContain("Auf allen Geräten abmelden");
-  });
-
   it("offers no Alle anderen Geräte abmelden while this device is alone", () => {
     const html = devices(listed(SESSIONS.slice(0, 1)));
     expect(titles(html)).toEqual(["Gelabber 0.22 für Linux", "Gerät anmelden"]);

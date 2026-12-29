@@ -1,4 +1,4 @@
-/* global process, console */
+/* global process */
 // The E2E scenarios against a running stack. CI runs them from
 // e2e-extended.yml (e2e_jobs.py picks the profiles). By hand, from web/:
 // GELABBER_SMOKE_URL=<loopback origin> GELABBER_E2E_PROFILE=<profiles.mjs>
@@ -20,8 +20,6 @@ if (process.env.GELABBER_E2E_PROFILE) {
   process.env.GELABBER_E2E_EXPECTED_FAILURES = JSON.stringify(
     profile.expectedFailures ?? {},
   );
-  for (const [id, reason] of Object.entries(profile.leftOut ?? {}))
-    console.log(`LEFT OUT ${id} (${reason})`);
 }
 const suite = process.env.GELABBER_E2E_SUITE ?? "all";
 if (!["all", "media", "core", "access"].includes(suite))

@@ -23,13 +23,18 @@ import {
   kickMemberOptions,
   leaveServerOptions,
   rememberJoinedServer,
+  revokeInviteOptions,
   serverKeys,
+  setMemberRolesOptions,
+  unbanMemberOptions,
   updateCategoryOptions,
   updateChannelOptions,
 } from "./queries.ts";
 import type {
+  Ban,
   Category,
   Channel,
+  Invite,
   Member,
   Server,
   ServerDetail,
@@ -956,3 +961,99 @@ describe.each([
     });
   },
 );
+
+// GEL-821
+describe.each([
+  [
+    "unban",
+    (id: string) =>
+      new MutationObserver(client, unbanMemberOptions(client, "s1")).mutate(id),
+    "bans",
+    (id: string) => ({ user_id: id }) as Ban,
+  ],
+  [
+    "revoke",
+    (id: string) =>
+      new MutationObserver(client, revokeInviteOptions(client, "s1")).mutate(
+        id,
+      ),
+    "invites",
+    (id: string) => ({ code: id }) as Invite,
+  ],
+] as const)("a failed %s", (_name, mutate, list, row) => {
+  const key = () => {
+    const { userId, generation } = stamp();
+    return serverKeys[list](userId, generation, "s1");
+  };
+  const remove = (id: string) => mutate(id).catch(() => null);
+
+  it("puts back only its own row, not one a later one removed", async () => {
+    client.setQueryData(key(), [row("x"), row("y"), row("z")]);
+    const first = held();
+    const second = held();
+    holdEach(first, second);
+    const doneX = remove("x");
+    const doneY = remove("y");
+    await vi.waitFor(() => expect(client.getQueryData(key())).toHaveLength(1));
+
+    second.resolve(json(null, 204));
+    await doneY;
+    first.resolve(failure());
+    await doneX;
+    expect(client.getQueryData(key())).toEqual([row("x"), row("z")]);
+  });
+
+  it("puts nothing back that is gone on the server already", async () => {
+    client.setQueryData(key(), [row("x"), row("y")]);
+    respond = notFound;
+    await remove("x");
+    expect(client.getQueryData(key())).toEqual([row("y")]);
+  });
+});
+
+// GEL-821: a role write shows on the whole server and goes back as a whole,
+// unless something newer is shown.
+describe("a failed role change", () => {
+  const give = (userId: string) =>
+    new MutationObserver(client, setMemberRolesOptions(client, me.id, "s1"))
+      .mutate({ userId, roleIds: ["r1"] })
+      .catch(() => null);
+  const rolesOf = (id: string) =>
+    cachedDetail().members.find((m) => m.user_id === id)!.role_ids;
+
+  beforeEach(() =>
+    editDetail((current) => ({
+      ...current,
+      roles: [{ id: "r1", position: 0, permissions: [] } as never],
+    })),
+  );
+
+  it("keeps a later one that was saved, and reads the server again", async () => {
+    const first = held();
+    const second = held();
+    holdEach(first, second);
+    const doneMira = give("mira");
+    const doneTom = give("tom");
+    await vi.waitFor(() => expect(rolesOf("tom")).toEqual(["r1"]));
+
+    second.resolve(json({ user_id: "tom", role_ids: ["r1"] }));
+    await doneTom;
+    first.resolve(failure());
+    await doneMira;
+    expect(rolesOf("tom")).toEqual(["r1"]);
+    expect(client.getQueryState(keys().detail)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps a member who joined meanwhile, and reads the server again", async () => {
+    const reply = held();
+    holdEach(reply);
+    const done = give("mira");
+    await vi.waitFor(() => expect(rolesOf("mira")).toEqual(["r1"]));
+    const { userId, generation } = stamp();
+    applyMemberJoined(client, userId, generation, "s1", member("paul"));
+    reply.resolve(failure());
+    await done;
+    expect(userIds(cachedDetail().members)).toContain("paul");
+    expect(client.getQueryState(keys().detail)?.isInvalidated).toBe(true);
+  });
+});

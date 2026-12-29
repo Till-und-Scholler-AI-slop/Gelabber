@@ -414,7 +414,8 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
     }
 }
 
-/// The dialog's actions: "Abbrechen" and the submit button, right-aligned.
+/// The dialog's actions: "Abbrechen" and the submit button in its own
+/// variant, right-aligned.
 pub(super) fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
     let mut out = (false, false);
     ui.allocate_ui_with_layout(
@@ -422,7 +423,7 @@ pub(super) fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            out.1 = ui.add(submit.primary()).clicked();
+            out.1 = ui.add(submit).clicked();
             out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
         },
     );
@@ -475,6 +476,7 @@ fn change_dialog(ui: &mut Ui, app: &mut AppCtx, row: &mut PasswordRow) {
                 let (cancel, clicked) = dialog_actions(
                     ui,
                     Button::new(texts::security_change())
+                        .primary()
                         .pending(row.changing.then_some(texts::security_changing())),
                 );
                 (
@@ -550,6 +552,7 @@ fn set_dialog(
                 let (cancel, clicked) = dialog_actions(
                     ui,
                     Button::new(texts::security_sign_in_password_set_submit())
+                        .primary()
                         .pending(setting.then_some(texts::security_sign_in_password_setting())),
                 );
                 (cancel, clicked || new.submitted || code)
@@ -869,8 +872,12 @@ fn connect_dialog(
                 }
                 ui.add_space(20.0);
                 dialog_error(ui, &dialog.errors);
-                let (cancel, clicked) =
-                    dialog_actions(ui, Button::new(&submit_label).pending(pending.as_deref()));
+                let (cancel, clicked) = dialog_actions(
+                    ui,
+                    Button::new(&submit_label)
+                        .primary()
+                        .pending(pending.as_deref()),
+                );
                 (cancel, clicked || current.submitted)
             },
             None,

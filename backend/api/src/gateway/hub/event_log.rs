@@ -69,7 +69,7 @@ redis.call('SET', KEYS[1], '0', 'NX')
 return {redis.call('GET', KEYS[1]), epoch, redis.call('LRANGE', KEYS[2], 0, -1)}
 "#;
 
-/// Sequenced chat log (`publish` / `catch_up`). Messages live in Postgres;
+/// Sequenced chat log (`publish` / `catch_up_epoch`). Messages live in Postgres;
 /// this is the replay buffer and the fan-out, not voice and not RTP.
 #[derive(Clone)]
 pub struct EventLog {
@@ -192,14 +192,6 @@ impl EventLog {
         Ok(events)
     }
 
-    pub async fn catch_up(
-        &self,
-        topic: Topic,
-        client_n: Option<u64>,
-    ) -> Result<(u64, CatchUp<Event>), ApiError> {
-        let (current, _, plan) = self.catch_up_epoch(topic, client_n, None).await?;
-        Ok((current, plan))
-    }
     pub async fn catch_up_epoch(
         &self,
         topic: Topic,

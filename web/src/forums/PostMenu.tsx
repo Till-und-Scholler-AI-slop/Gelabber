@@ -5,6 +5,7 @@ import { copyLink } from "../components/copyLink.ts";
 import { MoreIcon } from "../components/Icons.tsx";
 import { RowMenu } from "../components/RowMenu.tsx";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
+import { notifyError } from "../components/toasts.ts";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { forums } from "../i18n/catalogs/forums.ts";
@@ -51,7 +52,10 @@ export function PostMenu({
       icon: "check-check",
       label: tShell("rowMenu.markRead"),
       disabled: !unread,
-      onSelect: () => void markManyRead({ channel: post.id }).catch(() => {}),
+      onSelect: () =>
+        void markManyRead({ channel: post.id }).catch((error: unknown) =>
+          notifyError(error, tShell("rowMenu.notMarkedRead")),
+        ),
     },
     {
       kind: "item",

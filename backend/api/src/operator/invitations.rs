@@ -371,7 +371,7 @@ async fn has_account(conn: &mut PgConnection, email: &str) -> Result<bool, ApiEr
     .await?)
 }
 
-/// Inserts the row with a fresh code; a code collision (≈5·10¹⁷ codes)
+/// Inserts the row with a fresh code; a code collision (≈8·10¹⁷ codes)
 /// is retried.
 async fn insert(
     conn: &mut PgConnection,

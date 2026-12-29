@@ -326,8 +326,7 @@ pub enum LiveLimit {
 }
 
 /// Microphone / camera / screen and the screen's source audio on pub/unpub.
-/// Camera (`v`) and screen (`s`) are in-channel (issue 13); a screen is a
-/// Live. The old one-per-channel Go Live (`l`/`la`) is gone (#353).
+/// Camera (`v`) and screen (`s`) are in-channel (issue 13); a screen is a Live.
 /// Voice seats in Redis store these: an API that reads a kind it does not
 /// know fails the whole room read, so a new kind needs older APIs that
 /// share the Redis during an upgrade to skip unknown kinds first.
@@ -527,10 +526,6 @@ impl SigEvent {
         }
     }
 
-    pub fn join(server_id: Uuid, channel_id: Uuid, user_id: Uuid) -> Self {
-        Self::join_state(server_id, channel_id, user_id, false, false)
-    }
-
     pub fn join_state(
         server_id: Uuid,
         channel_id: Uuid,
@@ -552,31 +547,9 @@ impl SigEvent {
         self
     }
 
-    pub fn leave(server_id: Uuid, channel_id: Uuid, user_id: Uuid) -> Self {
-        Self::base(SigKind::L, server_id, channel_id, user_id)
-    }
-
     pub fn published(server_id: Uuid, channel_id: Uuid, user_id: Uuid, kind: TrackKind) -> Self {
         let mut event = Self::base(SigKind::P, server_id, channel_id, user_id);
         event.k = Some(kind);
-        event
-    }
-
-    pub fn unpublished(server_id: Uuid, channel_id: Uuid, user_id: Uuid, kind: TrackKind) -> Self {
-        let mut event = Self::base(SigKind::U, server_id, channel_id, user_id);
-        event.k = Some(kind);
-        event
-    }
-
-    pub fn muted(server_id: Uuid, channel_id: Uuid, user_id: Uuid, on: bool) -> Self {
-        let mut event = Self::base(SigKind::M, server_id, channel_id, user_id);
-        event.on = Some(on);
-        event
-    }
-
-    pub fn deafened(server_id: Uuid, channel_id: Uuid, user_id: Uuid, on: bool) -> Self {
-        let mut event = Self::base(SigKind::D, server_id, channel_id, user_id);
-        event.on = Some(on);
         event
     }
 
@@ -630,7 +603,7 @@ impl SigEvent {
 /// One compact create/edit/delete event. This is what Redis stores and
 /// what the client sees as `{"op":"e", …}`.
 ///
-/// Field order matters: `PUBLISH_LUA` (hub.rs) replaces the first `"n":0`
+/// Field order matters: `PUBLISH_LUA` (hub/event_log.rs) replaces the first `"n":0`
 /// and the first `"ep":null` of the serialized placeholder. Keep `n` and
 /// `ep` before `d`, and keep `ep` serialized as `null` when unset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -675,8 +648,8 @@ impl EventDraft {
     }
 }
 
-/// Inbound gateway ops. Same JSON as before (`{"op":"s",…}`). Unknown `op`
-/// fails to decode; the socket answers `bad_request`.
+/// Inbound gateway ops (`{"op":"s",…}`). Unknown `op` fails to decode; the
+/// socket answers `bad_request`.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "op")]
 pub enum ClientFrame {
@@ -735,7 +708,7 @@ pub enum ClientFrame {
     /// is, no Web Push goes to the account. `c` is the conversation it
     /// shows in front, `n` that this client shows system notifications
     /// itself (the desktop app with them on): both feed the account's `nf`
-    /// (GEL-125). Clients before v0.15 send only `on`.
+    /// (GEL-125). Only `on` is required.
     #[serde(rename = "f")]
     Focus {
         on: bool,
@@ -785,12 +758,6 @@ impl ClientFrame {
             self,
             Self::Heartbeat | Self::Subscribe { .. } | Self::Unsubscribe { .. }
         )
-    }
-}
-
-impl ClientFrame {
-    pub fn is_heartbeat(&self) -> bool {
-        matches!(self, Self::Heartbeat)
     }
 }
 
@@ -2157,12 +2124,6 @@ impl From<LiveFrame> for ServerFrame {
     }
 }
 
-impl From<Event> for ServerFrame {
-    fn from(event: Event) -> Self {
-        Self::event(event)
-    }
-}
-
 /// What [`ServerFrame::read_from`] leaves of a frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryCut {
@@ -2230,7 +2191,7 @@ mod tests {
     #[test]
     fn occupant_replay_is_explicit_and_legacy_events_default_to_live() {
         let id = uuid::Uuid::new_v4();
-        let live = super::SigEvent::join(id, id, id);
+        let live = super::SigEvent::join_state(id, id, id, false, false);
         let json = serde_json::to_value(super::ServerFrame::sig(live.clone())).unwrap();
         assert!(json.get("replay").is_none(), "{json}");
         let decoded: super::SigEvent = serde_json::from_value(json).unwrap();
@@ -2644,10 +2605,12 @@ mod tests {
 
     #[test]
     fn sig_frame_is_compact_and_not_a_chat_event() {
-        let json = ServerFrame::sig(SigEvent::join(
+        let json = ServerFrame::sig(SigEvent::join_state(
             Uuid::from_u128(1),
             Uuid::from_u128(2),
             Uuid::from_u128(3),
+            false,
+            false,
         ))
         .to_json()
         .unwrap();
@@ -2658,14 +2621,10 @@ mod tests {
 
     #[test]
     fn mute_deafen_and_roster_frames_are_compact() {
-        let json = ServerFrame::sig(SigEvent::muted(
-            Uuid::from_u128(1),
-            Uuid::from_u128(2),
-            Uuid::from_u128(3),
-            true,
-        ))
-        .to_json()
-        .unwrap();
+        let (s, c, u) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let mut muted = SigEvent::base(SigKind::M, s, c, u);
+        muted.on = Some(true);
+        let json = ServerFrame::sig(muted).to_json().unwrap();
         assert!(json.starts_with(r#"{"op":"sig","t":"m""#));
         assert!(json.contains(r#""on":true"#));
 
@@ -2810,7 +2769,9 @@ mod tests {
             .to_json()
             .unwrap();
         assert!(json.contains(r#""w":[]"#), "{json}");
-        let json = ServerFrame::sig(SigEvent::join(s, c, u)).to_json().unwrap();
+        let json = ServerFrame::sig(SigEvent::join_state(s, c, u, false, false))
+            .to_json()
+            .unwrap();
         assert!(!json.contains(r#""w""#), "{json}");
         // Redis carries the Lua-built frame; it decodes back with the set.
         let raw = format!(r#"{{"t":"w","s":"{s}","c":"{c}","u":"{u}","w":["{b}"]}}"#);
@@ -3186,7 +3147,7 @@ mod tests {
             json(SigEvent::join_state(s, c, u, false, false).moderated(muted)),
             format!(r#"{{"op":"sig","t":"j",{ids},{user},"sm":true}}"#)
         );
-        assert!(!json(SigEvent::join(s, c, u)).contains(r#""sm""#));
+        assert!(!json(SigEvent::join_state(s, c, u, false, false)).contains(r#""sm""#));
         let row = |sm, sd| VoiceEntry {
             u,
             c,

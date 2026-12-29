@@ -477,7 +477,6 @@ mod tests {
     use super::*;
     use crate::fakes::FakeMicrophone;
 
-    /// Waits until `done` with the recorder's own repaints as the signal.
     struct Bench {
         recorder: Recorder,
         changed: mpsc::Receiver<()>,

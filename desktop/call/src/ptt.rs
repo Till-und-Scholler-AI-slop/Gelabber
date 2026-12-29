@@ -7,13 +7,6 @@ use std::time::{Duration, Instant};
 pub const RELEASE_DELAY_MAX_MS: u64 = 1000;
 pub const RELEASE_DELAY_DEFAULT_MS: u64 = 200;
 
-pub fn clamp_release_delay(ms: f64) -> u64 {
-    if !ms.is_finite() {
-        return RELEASE_DELAY_DEFAULT_MS;
-    }
-    ms.clamp(0.0, RELEASE_DELAY_MAX_MS as f64).round() as u64
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Gate {
     /// Push-to-talk is on in a running call.
@@ -154,13 +147,5 @@ mod tests {
         gate.set_held(true, start);
         assert!(!gate.configure(Some(Duration::from_millis(500))));
         assert!(gate.is_open());
-    }
-
-    #[test]
-    fn release_delay_is_clamped() {
-        assert_eq!(clamp_release_delay(-5.0), 0);
-        assert_eq!(clamp_release_delay(5000.0), 1000);
-        assert_eq!(clamp_release_delay(f64::NAN), 200);
-        assert_eq!(clamp_release_delay(249.6), 250);
     }
 }

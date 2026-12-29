@@ -217,7 +217,6 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
       show({ tone: "neutral", message: t("invite.making") });
       return false;
     }
-    if (!link) return false;
     // Taken from the start: the dialog may close before the copy settles.
     session.current?.handOut();
     if (await copyText(link)) {
@@ -284,7 +283,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
             <Button
               icon={<ShareIcon size={16} />}
               onClick={() => {
-                if (!link || making) return;
+                if (making) return;
                 // Taken as the sheet opens: closing the dialog behind it must
                 // not revoke the link being shared.
                 session.current?.handOut();

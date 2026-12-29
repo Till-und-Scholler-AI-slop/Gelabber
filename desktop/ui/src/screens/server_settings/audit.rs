@@ -1491,6 +1491,7 @@ mod tests {
             "channel.update",
             "channel.move",
             "channel.delete",
+            "channel.post_delete",
             "invite.create",
             "invite.revoke",
             "server.update",
@@ -1507,6 +1508,17 @@ mod tests {
             "server.whiteboard_clear",
             "message.reaction_remove",
             "message.reaction_clear",
+            "server.emoji_add",
+            "server.emoji_rename",
+            "server.emoji_delete",
+            "server.bot_create",
+            "server.bot_update",
+            "server.bot_token",
+            "server.bot_delete",
+            "server.webhook_create",
+            "server.webhook_update",
+            "server.webhook_token",
+            "server.webhook_delete",
         ] {
             let e = entry(json!({"action": action}));
             assert_ne!(describe(&e).sentence, "Ada hat etwas geändert", "{action}");

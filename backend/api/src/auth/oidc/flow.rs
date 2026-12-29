@@ -20,7 +20,8 @@ pub const SIGNUP_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long the desktop app has to exchange its result code.
 pub const RESULT_TTL: Duration = Duration::from_secs(5 * 60);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
 pub enum Purpose {
     /// Sign in, or create an account after the name step.
     SignIn,
@@ -107,7 +108,7 @@ pub async fn insert_flow(db: &PgPool, state: &str, flow: &NewFlow<'_>) -> Result
 #[derive(Debug, FromRow)]
 pub struct Flow {
     pub provider: String,
-    pub purpose: String,
+    pub purpose: Purpose,
     pub link_user_id: Option<Uuid>,
     pub nonce: String,
     pub pkce_verifier: String,
@@ -121,10 +122,6 @@ pub struct Flow {
 }
 
 impl Flow {
-    pub fn purpose(&self) -> Purpose {
-        Purpose::parse(&self.purpose).unwrap_or(Purpose::SignIn)
-    }
-
     /// The desktop app's loopback port and state, for a desktop flow.
     pub fn desktop(&self) -> Option<(u16, &str)> {
         let port = u16::try_from(self.desktop_port?).ok()?;
@@ -223,7 +220,7 @@ pub struct Stored {
     pub email: String,
     pub email_verified: bool,
     pub name_hint: Option<String>,
-    pub purpose: String,
+    pub purpose: Purpose,
     pub link_user_id: Option<Uuid>,
     pub binding_hash: Option<Vec<u8>>,
     pub desktop_challenge: Option<String>,
@@ -234,10 +231,6 @@ pub struct Stored {
 }
 
 impl Stored {
-    pub fn purpose(&self) -> Purpose {
-        Purpose::parse(&self.purpose).unwrap_or(Purpose::SignIn)
-    }
-
     /// The provider's address, `None` when it sent none.
     pub fn email(&self) -> Option<&str> {
         Some(self.email.as_str()).filter(|email| !email.is_empty())

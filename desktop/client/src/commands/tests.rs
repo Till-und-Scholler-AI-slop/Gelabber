@@ -776,9 +776,10 @@ fn report_frames_set_the_flag_count_and_add_a_notice() {
 /// A fake API: the session route hands out a CSRF token, `answer`
 /// gives status and body for the rest by request line, which is kept.
 pub(super) fn routes(
-    answer: fn(&str) -> (&'static str, String),
+    answer: impl Fn(&str) -> (&'static str, String) + Send + Sync + 'static,
 ) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
+    let answer = Arc::new(answer);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
@@ -786,7 +787,7 @@ pub(super) fn routes(
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
-            let log = log.clone();
+            let (log, answer) = (log.clone(), answer.clone());
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -2999,10 +3000,9 @@ fn dropped_mentions_are_said_after_a_send_and_an_edit() {
     let dm = Uuid::from_u128(5);
     signed_in(&client, dm);
     client.send_message(dm, "@everyone", None);
-    wait("the send", || {
-        client.with_state(|s| s.channels[&dm].pending.is_empty())
+    wait("the send's notice", || {
+        !client.inner.notices.lock().is_empty()
     });
-    wait("its notice", || !client.inner.notices.lock().is_empty());
     assert_eq!(
         client.take_notices(),
         [Notice::Info(

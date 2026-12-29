@@ -109,6 +109,12 @@ function midnight(at: Date): number {
   return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
 }
 
+/** The days from one time to another as people count them: midnights, not
+ * 24 hours. Tomorrow evening is one day away already this morning. */
+export function daysBetween(from: number, to: number): number {
+  return Math.round((midnight(new Date(to)) - midnight(new Date(from))) / DAY);
+}
+
 /**
  * How long ago (or until when) as words: "vor 5 Minuten", "gestern",
  * "in 3 Tagen". Under a minute is "in dieser Minute" / "this minute".
@@ -126,8 +132,7 @@ export function formatFromNow(
     [diff / MINUTE, 60, "minute"],
     [diff / HOUR, 24, "hour"],
     // Up to 30 days in days: the longest invitation reads "in 30 Tagen".
-    // Midnights, not 24 hours: tomorrow evening is "morgen" already today.
-    [(midnight(at) - midnight(new Date(now))) / DAY, 31, "day"],
+    [daysBetween(now, at.getTime()), 31, "day"],
     [diff / (30 * DAY), 12, "month"],
   ] as const;
   for (const [exact, below, unit] of steps) {

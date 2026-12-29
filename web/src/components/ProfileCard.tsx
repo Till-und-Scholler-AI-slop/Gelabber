@@ -161,7 +161,6 @@ export function ProfileCardView({
       <div
         className="profile-card__banner"
         style={color ? { background: color } : undefined}
-        data-testid="profile-card-banner"
       >
         {showImage ? (
           <img src={image} alt="" onError={() => setFailedBanner(image)} />

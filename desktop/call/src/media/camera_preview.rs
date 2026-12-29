@@ -8,6 +8,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Weak};
 
+use gelabber_i18n::call as texts;
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 
@@ -147,7 +148,7 @@ fn follow(inner: &Arc<Inner>) {
         }
         Err(e) => {
             tracing::warn!("camera preview: {e}");
-            let why = logic::camera_unavailable().to_owned();
+            let why = texts::camera_unavailable().to_owned();
             inner.set_camera_preview(CameraPreview::Failed(why));
         }
     }

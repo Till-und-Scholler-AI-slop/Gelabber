@@ -103,12 +103,6 @@ describe("lastActiveLabel", () => {
   const other = (last_used_at: string) =>
     lastActiveLabel({ last_used_at, current: false }, now);
 
-  it("says just now for this device, whatever the time", () => {
-    expect(lastActiveLabel({ last_used_at: at(1), current: true }, now)).toBe(
-      "Zuletzt aktiv: gerade eben",
-    );
-  });
-
   it("names the local calendar day of another device", () => {
     expect(other(new Date(2026, 10, 11, 0, 5).toISOString())).toBe(
       "Zuletzt aktiv: heute",

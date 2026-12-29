@@ -3,41 +3,11 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Existing chat and form utilities share the same warm neutral palette. */
-@theme {
-  --color-neutral-50: #f8f5f0;
-  --color-neutral-100: #f0ede7;
-  --color-neutral-200: #dfdcd5;
-  --color-neutral-300: #c7c9c8;
-  --color-neutral-400: #a5abb0;
-  --color-neutral-500: #858d94;
-  --color-neutral-600: #565e64;
-  --color-neutral-700: #3a3f42;
-  --color-neutral-800: #292d2f;
-  --color-neutral-900: #1d2021;
-  --color-neutral-950: #17191a;
-}
-/* The Living Room roles as Tailwind colours (text-lr-muted, bg-lr-panel,
-   border-lr-border-strong …), so utilities follow the account theme. */
+/* The Living Room text roles as Tailwind colours (text-lr-text,
+   text-lr-muted), so utilities follow the account theme. */
 @theme inline {
-  --color-lr-bg: var(--lr-bg);
-  --color-lr-panel: var(--lr-panel);
-  --color-lr-surface: var(--lr-surface);
-  --color-lr-elevated: var(--lr-elevated);
-  --color-lr-hover: var(--lr-hover);
-  --color-lr-selected: var(--lr-selected);
   --color-lr-text: var(--lr-text);
   --color-lr-muted: var(--lr-muted);
-  --color-lr-subtle: var(--lr-subtle);
-  --color-lr-border: var(--lr-border);
-  --color-lr-border-strong: var(--lr-border-strong);
-  --color-lr-accent: var(--lr-accent);
-  --color-lr-accent-ink: var(--lr-accent-ink);
-  --color-lr-accent-text: var(--lr-accent-text);
-  --color-lr-online-text: var(--lr-online-text);
-  --color-lr-warning: var(--lr-warning);
-  --color-lr-danger: var(--lr-danger);
-  --color-lr-danger-bg: var(--lr-danger-bg);
 }
 
 /* Inter 4.1, served by Gelabber itself (src/fonts/INTER-PROVENANCE.json,
@@ -2187,8 +2157,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   --avatar-size: 64px;
   font-size: 20px;
 }
-.gel-avatar-hero,
-.gel-avatar-room {
+.gel-avatar-hero {
   --avatar-size: 112px;
   font-size: 32px;
 }
@@ -2263,7 +2232,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 .gel-deco:has(> .gel-avatar-lg) {
   --deco-avatar: 64px;
 }
-.gel-deco:has(> :is(.gel-avatar-hero, .gel-avatar-room)) {
+.gel-deco:has(> .gel-avatar-hero) {
   --deco-avatar: 112px;
 }
 .gel-deco-ring > .gel-avatar {
@@ -2510,36 +2479,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 }
 
 /* Shared, optional primitives. Page/media owners keep their own layout CSS. */
-.living-room-page {
-  min-width: 0;
-  color: var(--lr-text);
-  background: var(--lr-page, var(--lr-bg));
-}
-.living-room-topbar {
-  min-height: 68px;
-  display: flex;
-  align-items: center;
-  padding: 0 24px;
-  color: var(--lr-muted);
-  font-size: 15px;
-}
-.living-room-title {
-  font-size: clamp(32px, 3.23vw, 48px);
-  line-height: 1.2;
-  letter-spacing: -1.5px;
-  font-weight: 730;
-}
-.living-room-subtitle {
-  color: var(--lr-muted);
-  font-size: clamp(18px, 1.85vw, 27px);
-  line-height: 1.45;
-}
-.living-room-section {
-  border-top: 1px solid var(--lr-border);
-  padding-top: 28px;
-}
-.living-room-primary,
-.living-room-secondary {
+.living-room-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2557,14 +2497,6 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
 }
 .living-room-primary:hover:not(:disabled) {
   filter: brightness(1.05);
-}
-.living-room-secondary {
-  background: var(--lr-surface);
-  color: var(--lr-text);
-  border: 1px solid var(--lr-border);
-}
-.living-room-secondary:hover:not(:disabled) {
-  background: var(--lr-hover);
 }
 .living-room-link {
   color: var(--lr-muted);
@@ -2869,17 +2801,6 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     flex-wrap: wrap;
     gap: 7px;
     padding-block: 8px;
-  }
-  .app-header nav {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .living-room-topbar {
-    min-height: 52px;
-    padding-inline: 23px;
-  }
-  .living-room-title {
-    font-size: 34px;
   }
 }
 @container app (max-width: 370px) {

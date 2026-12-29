@@ -88,8 +88,8 @@ async fn row_of<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
 }
 
 /// Resolves a raw cookie token to its user. Expired rows are treated as
-/// absent; the next sign-in sweeps them (`revoke`). So is any session of a
-/// disabled account (#517) or a deactivated one (GEL-287), whose rows
+/// absent; the next sign-in sweeps them ([`sweep_expired`]). So is any session
+/// of a disabled account (#517) or a deactivated one (GEL-287), whose rows
 /// disabling and deactivating remove. Read-only: the
 /// request extractors renew the session on top ([`touch`]).
 pub async fn resolve<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -291,17 +291,12 @@ pub async fn cap_to_settings(
     Ok(result.rows_affected())
 }
 
-/// Removes the session behind `raw` (if given) and, in the same statement,
-/// every expired row. Its caller is `signed_in` (login, register without
-/// account mail, change-password, verify-email, password-reset confirm),
-/// which sweeps the expired rows of every browser this way; logout and the
-/// browser's own previous session go through [`revoke_current`] instead.
-/// The sweep is backed by `sessions_expires_at_idx`, so it costs the rows
-/// that expired since the last sign-in; `tests/auth.rs` pins it.
-pub async fn revoke(db: &PgPool, raw: Option<&str>) -> Result<(), ApiError> {
-    let hash = raw.filter(|raw| token::is_valid(raw)).map(token::hash);
-    sqlx::query("DELETE FROM sessions WHERE token_hash = $1 OR expires_at <= now()")
-        .bind(hash)
+/// Removes every expired row, at each sign-in (`signed_in_parts`); logout and
+/// the browser's own previous session go through [`revoke_current`] instead.
+/// Backed by `sessions_expires_at_idx`, so it costs the rows that expired
+/// since the last sign-in; `tests/auth.rs` pins it.
+pub async fn sweep_expired(db: &PgPool) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= now()")
         .execute(db)
         .await?;
     Ok(())

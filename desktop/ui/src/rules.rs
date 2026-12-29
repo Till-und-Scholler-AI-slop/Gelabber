@@ -309,86 +309,12 @@ pub fn field_message(field: &str, code: &str) -> String {
     }
 }
 
-/// `errorMessage(code)`: the form-level line for an API error code.
+/// `errorMessage(code)`: the form-level line for an API error code, the
+/// client's copy with the code only a form gets.
 pub fn error_message(code: &str) -> &'static str {
     match code {
-        "invalid_credentials" => auth::error_invalid_credentials(),
-        "theme_conflict" => auth::error_theme_conflict(),
-        "email_taken" => auth::error_email_taken(),
-        "email_unverified" => auth::error_email_unverified(),
-        "token_invalid" => auth::error_token_invalid(),
-        "unauthenticated" => auth::error_unauthenticated(),
-        "csrf_invalid" => auth::error_csrf_invalid(),
-        "insecure_transport" => auth::error_insecure_transport(),
-        "forbidden" => auth::error_forbidden(),
-        "not_found" => auth::error_not_found(),
-        "invite_invalid" => auth::error_invite_invalid(),
-        "template_invalid" => auth::error_template_invalid(),
-        "banned" => auth::error_banned(),
-        "rate_limited" => auth::error_rate_limited(),
-        "quota_exceeded" => auth::error_quota_exceeded(),
-        "upstream_unavailable" => auth::error_upstream_unavailable(),
-        "upstream_quota" => auth::error_upstream_quota(),
-        "validation_failed" => auth::error_validation_failed(),
-        "timeout" => auth::error_timeout(),
-        "network" => auth::error_network(),
-        "oidc_unavailable" => auth::error_oidc_unavailable(),
-        "oidc_email_unverified" => auth::error_oidc_email_unverified(),
-        "oidc_account_unverified" => auth::error_oidc_account_unverified(),
-        "identity_taken" => auth::error_identity_taken(),
-        "password_required" => auth::error_password_required(),
-        "reauth_required" => auth::error_reauth_required(),
-        "two_factor_on" => auth::error_two_factor_on(),
-        "passkey_rejected" => auth::error_passkey_rejected(),
-        "last_sign_in_method" => auth::error_last_sign_in_method(),
-        "passkey_limit" => auth::error_passkey_limit(),
-        "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
-        "session_changed" => auth::error_session_changed(),
-        "invitation_required" => auth::error_invitation_required(),
-        "invitation_invalid" => auth::error_invitation_invalid(),
-        "account_disabled" => auth::error_account_disabled(),
-        "account_deactivated" => auth::error_account_deactivated(),
-        "user_deactivated" => auth::error_user_deactivated(),
-        "peer_deleted" => auth::error_peer_deleted(),
-        "server_blocked" => auth::error_server_blocked(),
-        "waiting_period" => auth::error_waiting_period(),
-        "rules_not_accepted" => servers::rules_own(),
-        "joins_paused" => auth::error_joins_paused(),
-        "dms_paused" => auth::error_dms_paused(),
-        "join_request_required" => auth::error_join_request_required(),
-        "join_request_declined" => auth::error_join_request_declined(),
-        "join_requests_full" => auth::error_join_requests_full(),
-        "already_member" => auth::error_already_member(),
-        "name_blocked" => auth::error_name_blocked(),
-        "timed_out" => auth::error_timed_out(),
-        "too_many_mentions" => auth::error_too_many_mentions_plain(),
-        "dm_not_allowed" => auth::error_dm_not_allowed(),
-        "message_request_pending" => auth::error_message_request_pending(),
-        "message_request_limit" => auth::error_message_request_limit(),
-        "already_friends" => auth::error_already_friends(),
-        "friend_request_declined" => auth::error_friend_request_declined(),
         "username_change_limit" => auth::error_username_change_limit(),
-        "friend_requests_full" => auth::error_friend_requests_full(),
-        "blocked" => auth::error_blocked(),
-        "dm_closed" => auth::error_dm_closed(),
-        "blocks_full" => auth::error_blocks_full(),
-        "gif_favourites_full" => auth::error_gif_favourites_full(),
-        "scheduled_full" => chat::error_scheduled_full(),
-        "pins_full" => chat::error_pins_full(),
-        "forum_pins_full" => forums::error_pins_full(),
-        "post_closed" => forums::error_post_closed(),
-        "forum_tags_full" => forums::error_tags_full(),
-        "bookmarks_full" => chat::error_bookmarks_full(),
-        "events_full" => servers::error_events_full(),
-        "whiteboard_full" => gelabber_i18n::whiteboard::full(),
-        "owns_servers" => auth::error_owns_servers(),
-        "export_pending" => auth::error_export_pending(),
-        "update_required" => auth::error_update_required(),
-        "role_hierarchy" => auth::error_role_hierarchy(),
-        "permission_not_held" => auth::error_permission_not_held(),
-        "own_manage_server" => auth::error_own_manage_server(),
-        "administrator_owner_only" => auth::error_administrator_owner_only(),
-        _ => auth::error_internal(),
+        _ => gelabber_client::error_message(code),
     }
 }
 
@@ -722,7 +648,7 @@ pub fn oidc_error(value: Option<&str>) -> Option<&'static str> {
 }
 
 /// `oidcErrorMessage`: the copy of an `oidc_error`, in the interface's
-/// language. The operator's codes take the client's copy.
+/// language.
 pub fn oidc_error_message(code: &str) -> &'static str {
     match code {
         "cancelled" => auth::oidc_error_cancelled(),
@@ -730,9 +656,6 @@ pub fn oidc_error_message(code: &str) -> &'static str {
         "failed" => auth::oidc_error_failed(),
         "email_unverified" => error_message("oidc_email_unverified"),
         "account_unverified" => error_message("oidc_account_unverified"),
-        "invitation_required" | "invitation_invalid" | "account_disabled" => {
-            gelabber_client::error_message(code)
-        }
         _ => error_message(code),
     }
 }
@@ -894,10 +817,6 @@ impl FormErrors {
             self.reference = None;
             self.disabled = None;
         }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.form.is_none() && self.fields.is_empty()
     }
 }
 
@@ -1290,9 +1209,6 @@ mod tests {
         );
     }
 
-    /// Fields no form shows say what failed, never the API's name for the
-    /// field; a label goes first, so a plural one reads as well (GEL-216,
-    /// auth/rules.test.ts).
     /// GEL-265: minutes within the hour, else the time of day, never
     /// earlier than the cooldown ends.
     #[test]
@@ -1339,6 +1255,9 @@ mod tests {
         );
     }
 
+    /// Fields no form shows say what failed, never the API's name for the
+    /// field; a label goes first, so a plural one reads as well (GEL-216,
+    /// auth/rules.test.ts).
     #[test]
     fn field_messages_without_api_names() {
         let internal = [

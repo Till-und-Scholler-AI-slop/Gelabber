@@ -55,10 +55,7 @@ export function ListingSettingsPanel({
   languages: readonly DirectoryLanguage[];
 }) {
   const t = useT(serverSettings);
-  const { data, error, isFetching, refetch } = useListingSettings(
-    server.id,
-    true,
-  );
+  const { data, error, isFetching, refetch } = useListingSettings(server.id);
   if (!data)
     return error ? (
       <LoadError

@@ -145,7 +145,7 @@ pub fn filename(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         errors.insert("filename", "too_long");
         return None;
     }
-    if name.chars().any(|c| c.is_control() || c == '\0') {
+    if name.chars().any(char::is_control) {
         errors.insert("filename", "invalid");
         return None;
     }

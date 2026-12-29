@@ -53,6 +53,7 @@ use gelabber_client::store::conversation_call;
 use gelabber_client::{
     AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
 };
+use gelabber_i18n::call as texts;
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -72,7 +73,7 @@ pub enum CallStatus {
     Connecting,
     Connected,
     Reconnecting,
-    /// German text for the person, e.g. a refused microphone.
+    /// Text for the person, e.g. a refused microphone.
     Failed(String),
 }
 
@@ -134,7 +135,7 @@ pub struct Devices {
     pub inputs: Vec<Device>,
     pub outputs: Vec<Device>,
     pub cameras: Vec<Device>,
-    /// Applications playing sound, for "Ton von" (`media_audio_apps`).
+    /// Applications playing sound, for "Ton von".
     pub apps: Vec<Device>,
     pub input: Option<String>,
     pub output: Option<String>,
@@ -162,13 +163,6 @@ pub enum CameraPreview {
     Failed(String),
 }
 
-/// What to share as a Live.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LiveSource {
-    /// The system picker (ScreenCast portal on Linux, WGC on Windows).
-    Screen { with_audio: bool },
-}
-
 /// The call's microphone (web `VoiceMic` without push-to-talk's states).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MicStatus {
@@ -180,7 +174,7 @@ pub enum MicStatus {
     Denied,
 }
 
-/// The sound of the own Live (web `sourceAudio.s` with `sourceAudioNote`).
+/// The sound of the own Live (web `sourceAudio.s`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum LiveSound {
     /// No sound asked for, or no Live.
@@ -230,7 +224,6 @@ impl LiveApp {
 
     /// Another source was picked: a window of `app`, or one nobody can name.
     /// A choice made by hand goes on.
-    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     fn follow(&mut self, app: Option<Device>) {
         if !matches!(self, Self::Chosen(_)) {
             *self = app.map_or(Self::Saved, Self::Window);
@@ -277,8 +270,7 @@ impl MicTestPhase {
     }
 }
 
-/// The microphone test: its meters, 0..100 (`media_audio_levels`), and its
-/// recording.
+/// The microphone test: its meters, 0..100, and its recording.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MicTest {
     pub phase: MicTestPhase,
@@ -1275,12 +1267,12 @@ impl Call {
         *self.inner.state.write() = state;
     }
 
-    /// True while joining or a device change is in flight.
+    /// True while joining.
     pub fn busy(&self) -> bool {
         matches!(self.inner.state.read().status, CallStatus::Connecting)
     }
 
-    /// German messages for toasts since the last call (refused camera,
+    /// Messages for toasts since the last call (refused camera,
     /// lost connection, …).
     pub fn take_notices(&self) -> Vec<String> {
         let mut notices = std::mem::take(&mut *self.inner.notices.lock());
@@ -1437,8 +1429,8 @@ impl Call {
         {
             let _ = (server, channel, mute, kept, take_over, ring);
             self.inner
-                .write(|s| s.status = CallStatus::Failed(logic::no_media_core().into()));
-            self.inner.notify(logic::no_media_core());
+                .write(|s| s.status = CallStatus::Failed(texts::no_media_core().into()));
+            self.inner.notify(texts::no_media_core());
         }
     }
 
@@ -1629,7 +1621,7 @@ impl Call {
         self.inner.set_mic_test(|t| *t = test);
     }
 
-    /// Starts the microphone test (`media_audio_monitor`): capture and
+    /// Starts the microphone test: capture and
     /// processing without a call, the meters polled until [`Self::stop_mic_test`].
     pub fn start_mic_test(&self, by: MicTestUse) {
         self.inner.voice_messages.release_microphone();
@@ -1649,7 +1641,7 @@ impl Call {
         {
             let _ = turn;
             self.inner.set_mic_test(|t| {
-                t.phase = MicTestPhase::Error(logic::mic_test_failed().into());
+                t.phase = MicTestPhase::Error(texts::mic_test_failed().into());
             });
         }
     }
@@ -1714,8 +1706,7 @@ impl Call {
         self.inner.mic_tape.lock().add(input, processed);
     }
 
-    /// Ends the microphone test and frees the microphone; `ended` says so
-    /// in its message (a closed dialog needs none).
+    /// Ends the microphone test and frees the microphone.
     pub fn stop_mic_test(&self) {
         self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
@@ -1901,7 +1892,7 @@ impl Call {
         }
         self.inner.set_camera_preview(match on {
             true if cfg!(feature = "testing") => CameraPreview::Starting,
-            true => CameraPreview::Failed(logic::no_media_core().into()),
+            true => CameraPreview::Failed(texts::no_media_core().into()),
             false => CameraPreview::Off,
         });
     }
@@ -1912,18 +1903,19 @@ impl Call {
         self.inner.set_camera_preview(preview);
     }
 
-    /// Asks for the screen and goes live; on a seat without the right no
+    /// Asks for the screen with the system's picker (ScreenCast portal on
+    /// Linux, WGC on Windows) and goes live; on a seat without the right no
     /// picker opens (GEL-234).
-    pub fn start_live(&self, source: LiveSource) {
+    pub fn start_live(&self, with_audio: bool) {
         if self.with_state(|s| s.live_seat) != LiveSeat::Ready {
             return;
         }
         #[cfg(feature = "testing")]
         self.inner.live_starts.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
-        media::start_live(&self.inner, source);
+        media::start_live(&self.inner, with_audio);
         #[cfg(not(feature = "media"))]
-        let _ = source;
+        let _ = with_audio;
     }
 
     /// Tests: how often [`Self::start_live`] asked for the screen.
@@ -2013,18 +2005,6 @@ impl Call {
     /// Mutes a person for this client only.
     pub fn set_user_muted(&self, user: Uuid, muted: bool) {
         self.inner.volumes.lock().entry(user).or_default().muted = muted;
-        self.volumes_changed();
-    }
-
-    /// Hides a person's camera on this client, or shows it again (GEL-180);
-    /// nobody hears of it.
-    pub fn set_camera_hidden(&self, user: Uuid, hidden: bool) {
-        self.inner
-            .volumes
-            .lock()
-            .entry(user)
-            .or_default()
-            .camera_hidden = hidden;
         self.volumes_changed();
     }
 
@@ -2371,9 +2351,9 @@ mod tests {
         call.join(Uuid::new_v4(), Uuid::new_v4());
         assert_eq!(
             call.state().status,
-            CallStatus::Failed(logic::no_media_core().into())
+            CallStatus::Failed(texts::no_media_core().into())
         );
-        assert_eq!(call.take_notices(), vec![logic::no_media_core().to_owned()]);
+        assert_eq!(call.take_notices(), vec![texts::no_media_core().to_owned()]);
     }
 
     /// The last hold let go of on a frame's thread drops the call

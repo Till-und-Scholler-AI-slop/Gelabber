@@ -242,10 +242,11 @@ pub struct ServerView {
     /// [`rail`]). The list is in the caller's order (GEL-189), a folder's
     /// servers one after another.
     pub rail_folder: Option<rail::RailFolder>,
-    /// The server has a whiteboard (GEL-284): every one does since v0.32.
+    /// Always true: every server has a whiteboard (GEL-284), but a v0.33 web
+    /// client refuses a server without this. remove in v0.35.
     pub whiteboard: bool,
-    /// The server's text channels take webhooks (GEL-337): every server's do
-    /// since v0.32.
+    /// Always true: every server has webhooks (GEL-337), but a v0.33 web
+    /// client refuses a server without this. remove in v0.35.
     pub webhooks: bool,
 }
 
@@ -347,8 +348,8 @@ pub struct ServerDetail {
     /// Those of `channels` whose content warning the caller still has to
     /// confirm (GEL-264).
     pub channel_notices: Vec<Uuid>,
-    /// Always true: a v0.32 client offers to create a forum only where a
-    /// server says this. remove in v0.34.
+    /// Always true: every server has forums (GEL-272), but a v0.33 web
+    /// client refuses a server detail without this. remove in v0.35.
     pub forums: bool,
 }
 

@@ -119,7 +119,6 @@ impl std::error::Error for FetchError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    Html,
     Image,
     Json,
     /// A message's link: a page, a picture or a video or audio file
@@ -130,7 +129,6 @@ pub enum Kind {
 impl Kind {
     fn accept(self) -> &'static str {
         match self {
-            Self::Html => "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
             Self::Image => "image/webp,image/png,image/jpeg;q=0.9",
             Self::Json => "application/json",
             Self::Link => {
@@ -145,7 +143,6 @@ impl Kind {
     /// downloads and whose body may not end within the request's time.
     fn body(self, content_type: &str) -> Option<(usize, bool)> {
         match self {
-            Self::Html => Some((HTML_MAX_BYTES, true)),
             Self::Image => Some((IMAGE_MAX_BYTES, false)),
             Self::Json => Some((JSON_MAX_BYTES, false)),
             Self::Link => match class(content_type)? {
@@ -158,7 +155,6 @@ impl Kind {
 
     fn allows(self, content_type: &str) -> bool {
         match self {
-            Self::Html => matches!(content_type, "text/html" | "application/xhtml+xml"),
             Self::Image => matches!(content_type, "image/png" | "image/jpeg" | "image/webp"),
             Self::Json => content_type == "application/json" || content_type.ends_with("+json"),
             Self::Link => class(content_type).is_some(),
@@ -340,19 +336,6 @@ impl Fetcher {
             });
         }
         Err(FetchError::TooManyRedirects)
-    }
-
-    /// The addresses `url` would be fetched from, or why it is refused:
-    /// the checks of [`Self::get`] without the request.
-    pub async fn vet(&self, url: &Url) -> Result<Vec<IpAddr>, FetchError> {
-        self.guard.policy.check_url(url)?;
-        match literal_ip(url) {
-            Some(ip) => Ok(vec![ip]),
-            None => {
-                let domain = url.host_str().ok_or(FetchError::Refused("host"))?;
-                self.guard.lookup(domain).await
-            }
-        }
     }
 
     /// Puts the host of `url` in backoff.
@@ -638,10 +621,11 @@ mod tests {
         }
     }
 
-    async fn vet(policy: &Policy, url: &str) -> Result<Vec<IpAddr>, FetchError> {
-        Fetcher::new(policy.clone())
-            .vet(&Url::parse(url).unwrap())
-            .await
+    /// The checks of [`Fetcher::get`] without the request.
+    async fn vet(fetcher: &Fetcher, url: &str) -> Result<Vec<IpAddr>, FetchError> {
+        let url = Url::parse(url).unwrap();
+        fetcher.guard.policy.check_url(&url)?;
+        fetcher.guard.lookup(url.host_str().unwrap()).await
     }
 
     #[tokio::test]
@@ -659,6 +643,7 @@ mod tests {
         policy
             .hosts
             .insert("fine.example".into(), vec![ip("93.184.216.34")]);
+        let fetcher = Fetcher::new(policy);
         for url in [
             "http://127.0.0.1/",
             "http://10.0.0.1/",
@@ -681,14 +666,14 @@ mod tests {
             "ftp://fine.example/",
             "file:///etc/passwd",
         ] {
-            assert!(vet(&policy, url).await.is_err(), "{url}");
+            assert!(vet(&fetcher, url).await.is_err(), "{url}");
         }
         assert_eq!(
-            vet(&policy, "https://fine.example/x").await,
+            vet(&fetcher, "https://fine.example/x").await,
             Ok(vec![ip("93.184.216.34")])
         );
         assert_eq!(
-            vet(&policy, "http://fine.example./").await,
+            vet(&fetcher, "http://fine.example./").await,
             Ok(vec![ip("93.184.216.34")])
         );
     }
@@ -704,7 +689,7 @@ mod tests {
         let fetcher = Fetcher::new(policy);
         assert_eq!(
             fetcher
-                .get(&Url::parse("http://rebound.example/").unwrap(), Kind::Html)
+                .get(&Url::parse("http://rebound.example/").unwrap(), Kind::Link)
                 .await
                 .unwrap_err(),
             FetchError::Refused("address")
@@ -722,17 +707,12 @@ mod tests {
             .insert("alias.example".into(), vec![ip("93.184.216.34")]);
         let fetcher = Fetcher::new(policy);
         let slow = Url::parse("https://slow.example/").unwrap();
-        assert!(fetcher.vet(&slow).await.is_ok());
+        assert!(vet(&fetcher, slow.as_str()).await.is_ok());
         fetcher.slow_down(&slow);
-        assert_eq!(fetcher.vet(&slow).await, Err(FetchError::Backoff));
+        assert_eq!(vet(&fetcher, slow.as_str()).await, Err(FetchError::Backoff));
         // Another name on the same address (a CDN, shared hosting) is not
         // held up by it.
-        assert!(
-            fetcher
-                .vet(&Url::parse("https://alias.example/").unwrap())
-                .await
-                .is_ok()
-        );
+        assert!(vet(&fetcher, "https://alias.example/").await.is_ok());
     }
 
     #[tokio::test]
@@ -746,7 +726,7 @@ mod tests {
             ..Policy::default()
         });
         let url = Url::parse(&format!("http://{closed}/page?token=secret")).unwrap();
-        let err = fetcher.get(&url, Kind::Html).await.unwrap_err();
+        let err = fetcher.get(&url, Kind::Link).await.unwrap_err();
         assert_eq!(err.code(), "http", "{err}");
         assert!(!err.to_string().contains("secret"), "{err}");
     }

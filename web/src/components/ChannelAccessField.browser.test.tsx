@@ -206,6 +206,27 @@ describe("Zugriff in Kanal bearbeiten (GEL-99)", () => {
     ]);
   });
 
+  it("leaves the search closed when room is made again after the last member", async () => {
+    const many = Array.from({ length: 199 }, (_, n) => person(`gast${n}`));
+    const screen = await open(
+      { ...channel([]), member_ids: many.map((m) => m.user_id) },
+      undefined,
+      { ...SERVER, members: [...SERVER.members, ...many] },
+    );
+    const add = screen.getByRole("button", { name: "Mitglied hinzufügen" });
+    await userEvent.click(add);
+    await userEvent.click(screen.getByRole("button", { name: "ada" }));
+    await expect.element(add).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "ada entfernen" }),
+    );
+    await expect.element(add).toBeEnabled();
+    await expect.element(add).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(screen.getByRole("searchbox", { name: "Mitglieder suchen" }))
+      .not.toBeInTheDocument();
+  });
+
   it("sends Nur Inhaber as limited with no roles and no members", async () => {
     const screen = await open(channel(["r-mod"]));
     await userEvent.click(screen.getByRole("button", { name: "Zugriff" }));

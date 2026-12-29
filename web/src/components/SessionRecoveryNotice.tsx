@@ -33,9 +33,7 @@ export function SessionRecoveryNotice({ children }: { children: ReactNode }) {
 }
 
 function useOnline(): boolean {
-  const [online, setOnline] = useState(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine,
-  );
+  const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);

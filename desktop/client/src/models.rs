@@ -32,8 +32,8 @@ fn lenient_items<T: DeserializeOwned>(items: Vec<serde_json::Value>) -> Vec<T> {
         .collect()
 }
 
-/// Live events pass through Redis cjson, which turns `[]` into `{}`
-/// (web/src/messages/types.ts): accept an object or null as an empty list.
+/// A list from the server: null or anything but a list reads as empty, and
+/// an element this version cannot read is left out.
 fn lenient_vec<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -117,8 +117,7 @@ fn palette_opt<'de, D: Deserializer<'de>>(de: D) -> Result<Option<RoleColor>, D:
         .and_then(|name| RoleColor::PALETTE.into_iter().find(|c| c.name() == name)))
 }
 
-/// A list that may be absent and, when empty in a live event, is `{}` (see
-/// [`lenient_vec`]).
+/// A list that may be absent, else read as [`lenient_vec`] does.
 fn lenient_indexes<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Vec<usize>>, D::Error> {
     Ok(match Option::<serde_json::Value>::deserialize(de)? {
         Some(serde_json::Value::Array(items)) => Some(lenient_items(items)),
@@ -1618,8 +1617,6 @@ pub enum NameFont {
 }
 
 impl NameFont {
-    pub const ALL: [NameFont; 3] = [Self::Italic, Self::Bold, Self::Light];
-
     /// The API's name.
     pub fn name(self) -> &'static str {
         match self {
@@ -2936,11 +2933,6 @@ impl Conversation {
             Self::Group(group) => Some(group),
         }
     }
-
-    /// The DM's peer is `user`.
-    pub fn is_dm_with(&self, user: Uuid) -> bool {
-        self.as_dm().is_some_and(|dm| dm.peer.id == user)
-    }
 }
 
 impl From<DirectMessage> for Conversation {
@@ -3612,7 +3604,7 @@ impl SystemMessage {
             return None;
         }
         let question = self.params.get("question")?.as_str()?;
-        // Not a list when empty in a live event, see `lenient_vec`.
+        // Anything but a list reads as empty, as in `lenient_vec`.
         let winners = self.params.get("winners").and_then(|w| w.as_array());
         let winners = winners.into_iter().flatten().filter_map(|w| w.as_str());
         Some((question, winners.collect()))
@@ -5574,7 +5566,7 @@ pub struct FeedbackEntry {
     pub messages: Vec<FeedbackMessage>,
 }
 
-/// `GET /api/feedback?offset=`: [`FEEDBACK_PAGE_SIZE`] entries a page,
+/// `GET /api/feedback?offset=`: 20 entries a page,
 /// latest activity first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FeedbackPage {
@@ -5582,9 +5574,6 @@ pub struct FeedbackPage {
     pub entries: Vec<FeedbackEntry>,
     pub total: u64,
 }
-
-/// Entries per page of `GET /api/feedback`.
-pub const FEEDBACK_PAGE_SIZE: u32 = 20;
 
 /// `POST /api/feedback`. `image` is the id of a staged upload.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -5785,7 +5774,7 @@ pub struct ServerEvent {
 
 impl ServerEvent {
     /// When it is over: at its end, or two hours after the start without
-    /// one (`OPEN_END` in backend/api/src/servers/events.rs).
+    /// one (`over!` in backend/api/src/servers/events.rs).
     pub fn over_at(&self) -> Timestamp {
         self.ends_at
             .unwrap_or(self.starts_at + chrono::Duration::hours(2))
@@ -7309,7 +7298,11 @@ mod tests {
         let list = serde_json::json!([dm, unknown, wander]);
         let Lenient(read): Lenient<Conversation> = serde_json::from_value(list).unwrap();
         assert_eq!(read.len(), 2);
-        assert!(read[0].is_dm_with(Uuid::from_u128(2)));
+        assert!(
+            read[0]
+                .as_dm()
+                .is_some_and(|dm| dm.peer.id == Uuid::from_u128(2))
+        );
         let group = read[1].as_group().unwrap();
         assert_eq!(group.name.as_deref(), Some("Wanderfreunde"));
         assert_eq!(group.members.len(), 3);

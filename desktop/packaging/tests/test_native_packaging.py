@@ -115,6 +115,19 @@ class Installer(unittest.TestCase):
             with self.subTest(removed=removed):
                 self.assertIn(f'Delete "$INSTDIR\\{name}"', self.text)
 
+    def test_deleting_the_sign_in_deletes_its_credentials(self):
+        # GEL-816: the cookies are in the Credential Manager, not in the
+        # folders. That they go, and only they, is install-test.ps1's.
+        session = (DESKTOP / 'ui/src/platform/session.rs').read_text()
+        prefix = re.search(r'format!\("([^"{]+)\{origin\}"\)', session).group(1)
+        self.assertEqual(self.defined['CREDENTIALS'], prefix)
+        self.assertIn('CredEnumerateW(w "${CREDENTIALS}*"', self.text)
+        # Only behind the question, which a silent run answers with no.
+        before, asked = self.text.split('MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 '
+                                        '"$(deleteData)" /SD IDNO IDNO keep\n')
+        self.assertNotIn('Call un.DeleteCredentials', before)
+        self.assertIn('Call un.DeleteCredentials', asked.split('keep:')[0])
+
     def test_only_cmd_expands_environment_variables(self):
         # nsExec starts programs directly: a %VAR% reaches them as it is.
         for line in re.findall(r'^\s*nsExec::\w+ (.*)$', self.text, re.M):
@@ -214,12 +227,6 @@ class ArchPackage(unittest.TestCase):
                      'replaces', 'options'):
             with self.subTest(name=name):
                 self.assertEqual(srcinfo.get(name, []), [v for v in bash_array(PKGBUILD, name) if v])
-
-    def test_no_web_view_or_gtk_dependency(self):
-        depends = bash_array(PKGBUILD, 'depends')
-        for package in ('webkit2gtk-4.1', 'libsoup3', 'gtk3'):
-            with self.subTest(package=package):
-                self.assertNotIn(package, depends)
 
     def test_the_package_installs_what_the_tarball_holds(self):
         script = (NATIVE / 'tarball.sh').read_text()
@@ -414,6 +421,7 @@ class TarballInstallScript(unittest.TestCase):
         shutil.copy(DESKTOP / 'packaging/icons/icon.png', self.root / 'repo/desktop/packaging/icons')
         fake_command(self.bin, 'strip', '#!/bin/sh\ncp "$4" "$3"\n')
         fake_command(self.bin, 'readelf', "#!/bin/sh\necho ' 0x1d (RUNPATH) Library runpath: [$ORIGIN]'\n")
+        fake_command(self.bin, 'ldd', '#!/bin/sh\necho " libgelabber_media.so => $(dirname "$1")/libgelabber_media.so (0x0)"\n')
         fake_command(self.root, 'gelabber', '#!/bin/sh\n')
         (self.root / 'libgelabber_media.so').write_text('core')
         result = subprocess.run(['bash', native / 'tarball.sh', '--binary', self.root / 'gelabber',
@@ -551,11 +559,6 @@ class VersionScript(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f'release {tag}: desktop/Cargo.toml, and with it the app, says {version}',
                               result.stderr)
-
-    def test_the_windows_scripts_take_it_from_the_workflow(self):
-        for path in sorted((NATIVE / 'windows').glob('*.ps1')):
-            with self.subTest(script=path.name):
-                self.assertNotRegex(path.read_text(), r'Cargo\.toml')
 
 
 if __name__ == '__main__':

@@ -889,7 +889,7 @@ impl Platform {
         }
     }
 
-    /// Restores an account's memory once, then keeps the file current.
+    /// Restores an account's memory once.
     /// Every pass, before the shell's route effects: "/" must already find
     /// the remembered place on the pass the account becomes known.
     fn restore(&mut self, ctx: &Context, client: &Client, me: Option<Uuid>) {
@@ -1753,8 +1753,7 @@ mod tests {
         assert!(flashes(true));
     }
 
-    /// Pointer input in the window counts for presence (#566): before, the
-    /// app never told the client, which went away five minutes after start.
+    /// Pointer input in the window counts for presence (#566).
     #[test]
     fn window_input_reports_presence() {
         use gelabber_client::{ClientFrame, PresenceStatus};
@@ -2138,7 +2137,7 @@ mod tests {
         drop(config);
     }
 
-    /// GEL-256 review: while the settings record a key, a press the
+    /// GEL-256: while the settings record a key, a press the
     /// global hook or portal reports is the recorder's. Pressing Alt+F14
     /// to move it from the camera to mute neither switches the camera nor
     /// holds push-to-talk; once recording ends the keys act again.
@@ -2198,7 +2197,7 @@ mod tests {
         drop(config);
     }
 
-    /// GEL-256 review: a portal shortcut the desktop gave no key (Hyprland
+    /// GEL-256: a portal shortcut the desktop gave no key (Hyprland
     /// without a `bind` line, a KDE conflict) stays the window's, so the
     /// assigned key works at least there; the Windows hook sees every key
     /// it was given, so the window leaves those to it.

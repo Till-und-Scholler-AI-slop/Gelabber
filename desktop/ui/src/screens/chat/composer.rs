@@ -681,11 +681,11 @@ fn plan(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> Pl
     commands::plan(&state.draft, command_context(input), &wire, attached)
 }
 
-/// The characters left in what is sent; a command that sends nothing has
-/// them all.
+/// The characters left in what is sent, without its blank ends, as
+/// `validate_text` counts; a command that sends nothing has them all.
 fn chars_left(plan: &Plan) -> i64 {
     match plan {
-        Plan::Send(wire) => CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64,
+        Plan::Send(wire) => CONTENT_MAX - wire.trim().replace("\r\n", "\n").chars().count() as i64,
         _ => CONTENT_MAX,
     }
 }
@@ -694,14 +694,6 @@ fn remaining(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) 
     chars_left(&plan(ctx, state, input))
 }
 
-/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
-/// into the composer, which is not focused. Only while nothing has the
-/// keyboard and no dialog, overlay or menu is open, and only when every key
-/// types text (`typesText`) and reaches the composer untouched: a key that
-/// the shell, Kino or a row used first stays theirs. While the window
-/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
-/// stays out, and nothing is typed while it is held: the composer taking
-/// the keyboard would close the microphone mid-sentence.
 /// The composer's text field in `channel`.
 pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-composer", channel))
@@ -739,6 +731,14 @@ pub(super) fn covered(ctx: &egui::Context) -> bool {
         || crate::widgets::popover::any_open(ctx)
 }
 
+/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
+/// into the composer, which is not focused. Only while nothing has the
+/// keyboard and no dialog, overlay or menu is open, and only when every key
+/// types text (`typesText`) and reaches the composer untouched: a key that
+/// the shell, Kino or a row used first stays theirs. While the window
+/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
+/// stays out, and nothing is typed while it is held: the composer taking
+/// the keyboard would close the microphone mid-sentence.
 fn takes_typing(ctx: &egui::Context) -> bool {
     if !crate::screens::voice::zoom::keyboard_free(ctx) || covered(ctx) {
         return false;
@@ -2506,6 +2506,21 @@ mod tests {
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].filename, "message.txt");
         assert_eq!(state.files[0].data.len(), 2001);
+    }
+
+    /// Blank ends are not sent, so they do not keep a full message back.
+    #[test]
+    fn blank_ends_do_not_count_against_the_limit() {
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: format!("{}\n ", "a".repeat(2000)),
+            ..ComposerState::default()
+        });
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        assert!(!is_disabled(&harness, "Senden"));
+        state.borrow_mut().draft.insert(0, 'a');
+        harness.run_steps(2);
+        assert!(is_disabled(&harness, "Senden"));
     }
 
     /// The file holds the names as the field shows them, and what the draft

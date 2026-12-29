@@ -759,13 +759,6 @@ describe("a channel's category, from its dialog (GEL-174)", () => {
   beforeEach(() =>
     client.setQueryData(keys().detail, {
       ...detail,
-      rail_folder: null,
-      stats_since: "2026-12-21T00:00:00Z",
-      adult: false,
-      adult_notice: false,
-      accent: null,
-      whiteboard: true,
-      webhooks: true,
       channels: [talk("a", null), talk("b", null), talk("c", "cat")],
     }),
   );

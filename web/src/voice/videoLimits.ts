@@ -112,8 +112,8 @@ function sizeOf(track: MediaStreamTrack): string {
 }
 
 /**
- * One video-budget queue for the current peer generation. Profile changes,
- * publish, unpublish and profile changes share it. A newer request supersedes an
+ * One video-budget queue for the current peer generation. Publish,
+ * unpublish and profile changes share it. A newer request supersedes an
  * in-flight snapshot so an older pass cannot write a stale sender cap.
  */
 export class VideoLimits {
@@ -182,7 +182,8 @@ export class VideoLimits {
     if (this.resizeTimer !== null) return;
     this.resizeTimer = setInterval(() => {
       const seat = this.seat();
-      const tracks = (pc.senders() ?? [])
+      const tracks = pc
+        .senders()
         .map((sender) => sender.track)
         .filter(
           (track): track is MediaStreamTrack =>
@@ -207,9 +208,11 @@ export class VideoLimits {
     revision: number,
   ): Promise<void> {
     if (!this.current(pc, generation, revision)) return;
-    const senders = (pc.senders() ?? []).filter(
-      (s) => s.track?.kind === "video" && s.track.readyState !== "ended",
-    );
+    const senders = pc
+      .senders()
+      .filter(
+        (s) => s.track?.kind === "video" && s.track.readyState !== "ended",
+      );
     const profiles = senders.map((sender) =>
       sender.track ? this.profileFor(sender.track) : "balanced",
     );
@@ -221,7 +224,7 @@ export class VideoLimits {
     for (let index = 0; index < senders.length; index += 1) {
       if (!this.current(pc, generation, revision)) return;
       const sender = senders[index];
-      const params = sender?.getParameters?.();
+      const params = sender?.getParameters();
       if (!sender || !params?.encodings.length) continue;
       const profile = profiles[index] ?? "balanced";
       const fps = streamProfileFps(profile);
@@ -255,14 +258,14 @@ export class VideoLimits {
       if (degradation) params.degradationPreference = degradation;
       else delete params.degradationPreference;
       try {
-        await sender.setParameters?.(params);
+        await sender.setParameters(params);
       } catch {
         // A browser that refuses the degradation preference still takes the
         // caps; any other refusal leaves the last working settings intact.
         if (degradation) {
           delete params.degradationPreference;
           try {
-            await sender.setParameters?.(params);
+            await sender.setParameters(params);
           } catch {
             // As above.
           }

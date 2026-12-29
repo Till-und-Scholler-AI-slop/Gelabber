@@ -189,8 +189,3 @@ pub fn open_dialog(ctx: &egui::Context, app: &AppCtx) {
     with(ctx, |s| s.dialog.open(&path));
     ctx.request_repaint();
 }
-
-/// Whether the dialog is open.
-pub fn dialog_open(ctx: &egui::Context) -> bool {
-    with(ctx, |s| s.dialog.is_open())
-}

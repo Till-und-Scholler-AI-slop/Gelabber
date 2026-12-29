@@ -315,7 +315,7 @@ export const auth = defineCatalog(
       other: "Zu viele Versuche. Bitte {count} Minuten warten.",
     },
     "form.rateLimited": {
-      one: "Zu viele Versuche. Bitte {count} Sekunden warten.",
+      one: "Zu viele Versuche. Bitte {count} Sekunde warten.",
       other: "Zu viele Versuche. Bitte {count} Sekunden warten.",
     },
 

@@ -22,7 +22,6 @@ crate::strings! {
     style_terminal = "Terminal" | "Terminal";
     mode_light = "Hell" | "Light";
     mode_dark = "Dunkel" | "Dark";
-    filter_label = "Themes filtern" | "Filter themes";
     filter_all = "Alle" | "All";
     filter_light = "Hell" | "Light";
     filter_dark = "Dunkel" | "Dark";
@@ -54,7 +53,6 @@ crate::strings! {
         | "Your device is set to more contrast.";
     contrast_hint_dismiss = "Nicht jetzt" | "Not now";
 
-    gallery_label = "Themes" | "Themes";
     gallery_empty = "Keine eigenen Themes." | "No custom themes.";
     gallery_active = "Aktiv" | "Active";
     system_name = "System" | "System";
@@ -96,7 +94,6 @@ crate::strings! {
 
     notice_saved = "Theme gespeichert und angewendet." | "Theme saved and applied.";
     notice_deleted = "Theme gelöscht." | "Theme deleted.";
-    notice_import_failed = "Import fehlgeschlagen." | "Import failed.";
     sync_saving = "Wird mit deinem Konto synchronisiert …" | "Syncing with your account…";
     discard_pending_title = "Lokale Änderung verwerfen?" | "Discard local change?";
     discard_pending_message = "Gelabber lädt dann wieder den Theme-Stand deines Kontos."
@@ -124,29 +121,16 @@ crate::strings! {
     footnote_credit = "Paletten nach <link>Omarchy</link>, für Gelabber angepasst."
         | "Palettes based on <link>Omarchy</link>, adapted for Gelabber.";
 
-    issue_text = "Text ist auf mindestens einer Fläche schwer lesbar."
-        | "Text is hard to read on at least one surface.";
-    issue_muted = "Sekundärtext braucht mehr Kontrast." | "Secondary text needs more contrast.";
-    issue_accent_ink = "Schrift auf der Akzentfarbe ist schwer lesbar."
-        | "Text on the accent colour is hard to read.";
-    issue_accent_text = "Links in der Akzentfarbe heben sich zu wenig ab."
-        | "Links in the accent colour don’t stand out enough.";
-    issue_border = "Rahmen von Eingabefeldern heben sich zu wenig ab."
-        | "Input field borders don’t stand out enough.";
-
     error_file_too_large = "Die Datei darf höchstens 64 KiB groß sein." | "The file can be 64 KiB at most.";
     error_invalid_json = "Die Datei enthält kein gültiges JSON." | "The file does not contain valid JSON.";
     error_invalid_format = "Das Theme-Format ist ungültig oder wird noch nicht unterstützt."
         | "The theme format is invalid or not supported yet.";
-    error_not_synced = "Noch nicht synchronisiert." | "Not synced yet.";
     error_too_many = "Du kannst höchstens 50 eigene Themes speichern." | "You can save up to 50 custom themes.";
     error_unavailable = "Das ausgewählte Theme ist nicht mehr verfügbar."
         | "The selected theme is no longer available.";
     error_server_format = "Unbekanntes Theme-Format vom Server." | "Unknown theme format from the server.";
-    error_unknown_format = "Unbekanntes Theme-Format." | "Unknown theme format.";
     error_load_failed = "Themes konnten nicht geladen werden. Bitte erneut versuchen."
         | "Themes could not be loaded. Please try again.";
-    error_save_failed = "Theme konnte nicht gespeichert werden." | "Theme could not be saved.";
     error_conflict = "Auf einem anderen Gerät geändert. Deine Änderung bleibt erhalten. Erneut anwenden übernimmt sie auf den aktuellen Stand."
         | "Changed on another device. Your change is kept. “Apply again” puts it on top of the current version.";
     error_offline = "Noch nicht synchronisiert. Deine Änderung ist hier gespeichert."

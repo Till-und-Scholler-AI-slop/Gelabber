@@ -374,7 +374,7 @@ pub async fn whole_cards(
     Ok(whole.into_iter().collect())
 }
 
-/// Internal row used only by login and password changes.
+/// Internal row used only by login and resending a confirmation.
 #[derive(Debug, FromRow)]
 pub struct Credentials {
     pub id: Uuid,

@@ -50,10 +50,7 @@ namespace gelabber
 		// Stops producing frames; idempotent, safe before destruction.
 		virtual void Stop() = 0;
 		// JSON object with at least {"state": "..."}; see gm_source_state.
-		virtual std::string StateJson() const
-		{
-			return R"({"state":"live"})";
-		}
+		virtual std::string StateJson() const = 0;
 
 		SourceState state() const override
 		{

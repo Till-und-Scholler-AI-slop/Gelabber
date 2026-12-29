@@ -192,14 +192,6 @@ const MARKS: [Mark; 6] = [
     Mark::EmUnderscore,
 ];
 
-fn is_space(c: char) -> bool {
-    c.is_whitespace()
-}
-
-fn is_alnum(c: char) -> bool {
-    c.is_alphanumeric()
-}
-
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -839,7 +831,7 @@ fn escapes(src: &[char], i: usize) -> bool {
     src[i] == '\\'
         && src
             .get(i + 1)
-            .is_some_and(|c| !is_alnum(*c) && !is_space(*c))
+            .is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace())
 }
 
 pub fn parse_inline(src: &str) -> Vec<Inline> {
@@ -1017,8 +1009,8 @@ fn opens(src: &[char], i: usize, mark: Mark) -> bool {
         return false;
     };
     match mark {
-        Mark::EmStar => !is_space(next),
-        Mark::EmUnderscore => !is_space(next) && (i == 0 || !is_word(src[i - 1])),
+        Mark::EmStar => !next.is_whitespace(),
+        Mark::EmUnderscore => !next.is_whitespace() && (i == 0 || !is_word(src[i - 1])),
         _ => true,
     }
 }
@@ -1042,7 +1034,7 @@ fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
                     j += run_length(src, j, first);
                     continue;
                 }
-                if mark == Mark::EmStar && j > 0 && is_space(src[j - 1]) {
+                if mark == Mark::EmStar && j > 0 && src[j - 1].is_whitespace() {
                     j += 1;
                     continue;
                 }
@@ -1297,7 +1289,7 @@ fn url_run_end(src: &[char], i: usize) -> Option<usize> {
     if c != 'h' && c != 'H' {
         return None;
     }
-    if i > 0 && is_alnum(src[i - 1]) {
+    if i > 0 && src[i - 1].is_alphanumeric() {
         return None;
     }
     let scheme = ["https://", "http://"]

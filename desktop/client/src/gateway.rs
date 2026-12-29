@@ -74,13 +74,25 @@ pub enum GatewayEvent {
     Resync,
     /// The server or TLS turned the upgrade down (not a network error):
     /// why, until the next open (`None`). Retried only slowly meanwhile.
-    Refused(Option<String>),
+    Refused(Option<Refusal>),
     /// The server closed the socket because the session ended (close code
     /// [`SESSION_ENDED`]), with why: `expired`, `signed_out`, … (GEL-83).
     /// The socket reconnects; the 401 that follows signs the client out.
     SessionEnded(String),
     /// Every other frame: `sig`, `p`, `y`, `err`, `ns`, `rd`, `dm`.
     Frame(ServerFrame),
+}
+
+/// Why the server or TLS turned the connection down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The server's certificate was not accepted.
+    Tls,
+    /// The answer to the upgrade had this HTTP status.
+    Http(u16),
+    /// The account has too many sockets open ([`TOO_MANY_CONNECTIONS`]).
+    TooManyConnections,
+    Other,
 }
 
 /// The close code that says the session ended
@@ -90,9 +102,6 @@ pub const SESSION_ENDED: u16 = 4401;
 /// The close code that says the account has too many sockets open (GEL-541):
 /// the server closes every socket over the account's limit with it.
 pub const TOO_MANY_CONNECTIONS: u16 = 4429;
-
-/// What [`GatewayEvent::Refused`] says after a [`TOO_MANY_CONNECTIONS`] close.
-pub const TOO_MANY_CONNECTIONS_REASON: &str = "too_many_connections";
 
 pub type Handler = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
@@ -342,6 +351,7 @@ pub(crate) fn jitter() -> f64 {
 
 enum Command {
     SetTopics(Vec<Topic>),
+    Forget(Topic),
     Send(ClientFrame),
     Focus(FocusClaim),
     Stop,
@@ -376,7 +386,6 @@ impl FocusClaim {
 
 struct Shared {
     cursors: Mutex<Cursors>,
-    status: Mutex<GatewayStatus>,
     desired: Mutex<BTreeMap<String, Topic>>,
 }
 
@@ -399,7 +408,6 @@ impl Gateway {
         let (tx, rx) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             cursors: Mutex::new(Cursors::default()),
-            status: Mutex::new(GatewayStatus::Idle),
             desired: Mutex::new(BTreeMap::new()),
         });
         let task = Task {
@@ -407,6 +415,7 @@ impl Gateway {
             config,
             handler,
             shared: shared.clone(),
+            status: GatewayStatus::Idle,
             rx,
             focus: FocusClaim::default(),
             refused: false,
@@ -416,25 +425,16 @@ impl Gateway {
         Self { tx, shared }
     }
 
-    pub fn status(&self) -> GatewayStatus {
-        *self.shared.status.lock()
-    }
-
     /// Replaces the subscribed set; only the difference goes on the wire.
     pub fn set_topics(&self, topics: Vec<Topic>) {
         let _ = self.tx.send(Command::SetTopics(topics));
     }
 
-    pub fn topics(&self) -> Vec<Topic> {
-        self.shared.desired.lock().values().copied().collect()
-    }
-
     /// Drops a topic the server refused and forgets its cursor.
     pub fn forget_topic(&self, topic: Topic) {
-        let mut topics = self.topics();
-        topics.retain(|t| t.key() != topic.key());
         self.shared.cursors.lock().forget(&topic);
-        self.set_topics(topics);
+        // Not as a whole set: a newer one may still be queued (GEL-825).
+        let _ = self.tx.send(Command::Forget(topic));
     }
 
     /// Sent only while open; the web drops frames on a closed socket too.
@@ -471,6 +471,7 @@ struct Task {
     config: GatewayConfig,
     handler: Handler,
     shared: Arc<Shared>,
+    status: GatewayStatus,
     rx: mpsc::UnboundedReceiver<Command>,
     focus: FocusClaim,
     /// The last try was turned down: the next open says it is over.
@@ -492,14 +493,8 @@ type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 impl Task {
-    fn set_status(&self, status: GatewayStatus) {
-        let changed = {
-            let mut current = self.shared.status.lock();
-            let changed = *current != status;
-            *current = status;
-            changed
-        };
-        if changed {
+    fn set_status(&mut self, status: GatewayStatus) {
+        if std::mem::replace(&mut self.status, status) != status {
             (self.handler)(GatewayEvent::Status(status));
         }
     }
@@ -513,9 +508,9 @@ impl Task {
         self.set_status(GatewayStatus::Open);
     }
 
-    fn refuse(&mut self, reason: String) {
+    fn refuse(&mut self, refusal: Refusal) {
         self.refused = true;
-        (self.handler)(GatewayEvent::Refused(Some(reason)));
+        (self.handler)(GatewayEvent::Refused(Some(refusal)));
     }
 
     async fn run(mut self) {
@@ -549,7 +544,7 @@ impl Task {
                         Closed::Limited => {
                             tracing::warn!("gateway socket closed: too many connections");
                             self.limited = true;
-                            self.refuse(TOO_MANY_CONNECTIONS_REASON.into());
+                            self.refuse(Refusal::TooManyConnections);
                             slow = Some(LIMITED_RETRY);
                         }
                     }
@@ -561,7 +556,7 @@ impl Task {
                         // The server no longer supports this app: as a 426 on REST.
                         self.http.report_update_required();
                     }
-                    self.refuse(failure.reason());
+                    self.refuse(failure.refusal());
                     slow = Some(REFUSED_RETRY);
                 }
             }
@@ -591,6 +586,9 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
+                    Some(Command::Forget(topic)) => {
+                        self.forget_topic(topic);
+                    }
                     Some(Command::Focus(claim)) => self.focus = claim,
                     Some(Command::Send(_)) => {}
                 },
@@ -612,6 +610,9 @@ impl Task {
                     Some(Command::SetTopics(topics)) => {
                         self.diff_topics(topics);
                     }
+                    Some(Command::Forget(topic)) => {
+                        self.forget_topic(topic);
+                    }
                     Some(Command::Focus(claim)) => {
                         let front = claim.on && !self.focus.on;
                         self.focus = claim;
@@ -623,6 +624,18 @@ impl Task {
                 },
             }
         }
+    }
+
+    /// Takes one topic out of the set as it is now; returns the frame that
+    /// ends its subscription.
+    fn forget_topic(&self, topic: Topic) -> Vec<ClientFrame> {
+        let gone = self.shared.desired.lock().remove(&topic.key());
+        gone.map(|topic| ClientFrame::Unsubscribe {
+            s: topic.s,
+            c: topic.c,
+        })
+        .into_iter()
+        .collect()
     }
 
     /// Stores the new set and returns the frames that change the socket's.
@@ -745,6 +758,7 @@ impl Task {
                             return Closed::Stopped;
                         }
                         Some(Command::SetTopics(topics)) => self.diff_topics(topics),
+                        Some(Command::Forget(topic)) => self.forget_topic(topic),
                         Some(Command::Send(frame)) => vec![frame],
                         Some(Command::Focus(claim)) => {
                             let said = self.focus.frame();
@@ -844,8 +858,9 @@ enum Failure {
     Unauthenticated,
     /// 426: the server no longer supports this app's version.
     UpdateRequired,
-    /// Another 4xx, or the certificate was not accepted.
-    Refused(String),
+    /// Another 4xx, or the certificate was not accepted; the text is for
+    /// the log.
+    Refused(Refusal, String),
 }
 
 impl Failure {
@@ -859,26 +874,26 @@ impl Failure {
                 } else if status == 426 {
                     Self::UpdateRequired
                 } else if status.is_client_error() && status != 408 && status != 429 {
-                    Self::Refused(format!("HTTP {}", status.as_u16())) // i18n-ok
+                    Self::Refused(Refusal::Http(status.as_u16()), status.to_string())
                 } else {
                     Self::Network
                 }
             }
-            Error::Tls(error) => Self::Refused(format!("TLS: {error}")), // i18n-ok
+            Error::Tls(error) => Self::Refused(Refusal::Tls, error.to_string()),
             Error::Io(io) => match io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
-                Some(error) => Self::Refused(format!("TLS: {error}")), // i18n-ok
+                Some(error) => Self::Refused(Refusal::Tls, error.to_string()),
                 None => Self::Network,
             },
             _ => Self::Network,
         }
     }
 
-    fn reason(&self) -> String {
+    fn refusal(&self) -> Refusal {
         match self {
-            Self::Network => "network".into(),
-            Self::Unauthenticated => "HTTP 401".into(),
-            Self::UpdateRequired => "HTTP 426".into(),
-            Self::Refused(reason) => reason.clone(),
+            Self::Network => Refusal::Other,
+            Self::Unauthenticated => Refusal::Http(401),
+            Self::UpdateRequired => Refusal::Http(426),
+            Self::Refused(refusal, _) => *refusal,
         }
     }
 }
@@ -889,7 +904,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         // that a v0.32 server sends none (remove in v0.34).
         .ws_url("/ws?knows=events,forums")
         .into_client_request()
-        .map_err(|e| Failure::Refused(e.to_string()))?;
+        .map_err(|e| Failure::Refused(Refusal::Other, e.to_string()))?;
     let cookies = http.cookie_header();
     if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
@@ -902,7 +917,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         tokio_tungstenite::tungstenite::http::HeaderValue::from_static(crate::http::USER_AGENT),
     );
     let connector =
-        crate::http::ws_connector().map_err(|e| Failure::Refused(format!("TLS: {e}")))?; // i18n-ok
+        crate::http::ws_connector().map_err(|e| Failure::Refused(Refusal::Tls, e.to_string()))?;
     let connect =
         tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector));
     match tokio::time::timeout(Duration::from_secs(10), connect).await {
@@ -1495,7 +1510,7 @@ mod tests {
             events
                 .lock()
                 .iter()
-                .any(|e| matches!(e, GatewayEvent::Refused(Some(reason)) if reason == "HTTP 401"))
+                .any(|e| matches!(e, GatewayEvent::Refused(Some(Refusal::Http(401)))))
         );
         gateway.stop();
     }
@@ -1554,37 +1569,62 @@ mod tests {
         gateway.stop();
     }
 
-    /// A server that accepts the socket and drops it at once is retried
-    /// with a growing delay, not at once every time.
+    /// GEL-825: the server refuses a channel while a newer set of topics is
+    /// still queued: only the refused one goes.
     #[test]
-    fn an_accept_then_drop_server_is_backed_off() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+    fn a_refused_topic_leaves_a_newer_set_alone() {
+        let (server, gone, new) = (id(1), id(2), id(3));
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
         let addr = listener.local_addr().unwrap();
-        let opens = Arc::new(AtomicUsize::new(0));
-        let count = opens.clone();
+        let (heard, frames) = std::sync::mpsc::channel::<serde_json::Value>();
         runtime.spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                if let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    let _ = socket.close(None).await;
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let refusal = serde_json::json!({"op":"err","e":"not_found","s":server,"c":gone});
+            let mut refusal = Some(refusal.to_string());
+            while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+                let _ = heard.send(serde_json::from_str(&text).unwrap());
+                if let Some(refusal) = refusal.take() {
+                    socket.send(WsMessage::text(refusal)).await.unwrap();
                 }
             }
         });
+        let gateway = Arc::new(std::sync::OnceLock::<Gateway>::new());
+        let app = gateway.clone();
+        let refused = Topic::channel(server, gone);
+        let opened = Topic::channel(server, new);
+        let handler: Handler = Arc::new(move |event| {
+            if !matches!(event, GatewayEvent::Frame(ServerFrame::Err { .. })) {
+                return;
+            }
+            let gateway = app.get().unwrap();
+            // The UI opens another channel while this handler runs.
+            gateway.set_topics(vec![refused, opened]);
+            gateway.forget_topic(refused);
+            gateway.set_focus(FocusClaim {
+                on: true,
+                ..FocusClaim::default()
+            });
+        });
         let http = Http::new(&format!("http://{addr}")).unwrap();
-        let gateway = Gateway::start(
-            runtime.handle(),
-            http,
-            GatewayConfig::default(),
-            Arc::new(|_| {}),
-        );
-        std::thread::sleep(Duration::from_millis(1_500));
-        gateway.stop();
-        let opens = opens.load(Ordering::SeqCst);
-        assert!((2..10).contains(&opens), "{opens} opens in 1.5 s");
+        let started = Gateway::start(runtime.handle(), http, GatewayConfig::default(), handler);
+        gateway.set(started.clone()).ok().unwrap();
+        started.set_topics(vec![refused]);
+        // Up to the focus frame, the last thing the handler asked for.
+        let mut said = Vec::new();
+        loop {
+            let frame = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+            if frame["op"] == "f" {
+                break;
+            }
+            said.push((frame["op"].clone(), frame["c"].clone()));
+        }
+        let frame = |op: &str, channel: Uuid| (op.into(), channel.to_string().into());
+        assert_eq!(said, [frame("s", gone), frame("s", new), frame("u", gone)]);
+        started.stop();
     }
 
     /// A socket that comes back after an upgrade learns the server's
@@ -1707,7 +1747,7 @@ mod tests {
                 if n <= 2 {
                     let frame = CloseFrame {
                         code: TOO_MANY_CONNECTIONS.into(),
-                        reason: TOO_MANY_CONNECTIONS_REASON.into(),
+                        reason: "too_many_connections".into(),
                     };
                     let _ = socket.close(Some(frame)).await;
                 } else {
@@ -1725,7 +1765,9 @@ mod tests {
                 let _ = seen.send(event);
             }),
         );
-        let limited = |e: &GatewayEvent| matches!(e, GatewayEvent::Refused(Some(r)) if r == TOO_MANY_CONNECTIONS_REASON);
+        let limited = |e: &GatewayEvent| {
+            matches!(e, GatewayEvent::Refused(Some(Refusal::TooManyConnections)))
+        };
         let until = |done: &dyn Fn(&GatewayEvent) -> bool| {
             let mut got = Vec::new();
             loop {

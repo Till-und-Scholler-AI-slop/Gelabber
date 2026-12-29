@@ -46,6 +46,22 @@ class ChangedFiles(unittest.TestCase):
             (repo / 'new.txt').write_text('c')
             self.assertEqual(hook.changed_files(repo), ['committed.txt', 'edited.txt', 'new.txt'])
 
+    def test_names_with_umlauts_come_as_they_are(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, 'init', '-q')
+            (repo / 'größe.ts').write_text('a')
+            git(repo, 'add', '.')
+            git(repo, 'commit', '-q', '-m', 'base')
+            git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+            for name in ('straße.ts', 'zwei wörter.ts'):
+                (repo / name).write_text('a')
+                git(repo, 'add', '.')
+                git(repo, 'commit', '-q', '-m', name)
+            (repo / 'größe.ts').write_text('b')
+            (repo / 'grüße.ts').write_text('c')
+            self.assertEqual(hook.changed_files(repo), ['größe.ts', 'grüße.ts', 'straße.ts', 'zwei wörter.ts'])
+
 
 class Checks(unittest.TestCase):
     def names(self, *paths, root=ROOT):

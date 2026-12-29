@@ -29,7 +29,7 @@ import { MessageToasts } from "../components/MessageToasts.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
 import { localDateTime } from "../lib/localDateTime.ts";
-import { resetMessageToastsForTests } from "../messages/toasts.ts";
+import { clearMessageToasts } from "../messages/toasts.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { getGateway } from "../ws/client.ts";
@@ -155,7 +155,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clearToasts();
-  resetMessageToastsForTests();
+  clearMessageToasts();
   for (const seam of Object.values(seams)) seam.mockClear();
   useSession.setState({ status: "anonymous", user: null });
   vi.unstubAllGlobals();

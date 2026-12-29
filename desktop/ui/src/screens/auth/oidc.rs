@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use egui::Ui;
 use gelabber_client::oidc::{LOOPBACK_TIMEOUT, OidcError};
@@ -21,6 +22,7 @@ use gelabber_i18n::auth;
 use parking_lot::Mutex;
 
 use super::layout;
+use crate::app::{retry_wait, unanswered};
 use crate::rules::{Failure, FormErrors, oidc_error_message};
 use crate::task::Pending;
 use crate::text::{self, Block};
@@ -33,7 +35,10 @@ use crate::widgets::Button;
 enum Known {
     #[default]
     Unknown,
-    Loading(Pending<Result<AuthProviders, ApiError>>),
+    /// Asked, after so many failures.
+    Loading(Pending<Result<AuthProviders, ApiError>>, usize),
+    /// Not answered so many times; asked again at this time.
+    Failed(usize, f64),
     Listed(AuthProviders),
 }
 
@@ -48,23 +53,38 @@ fn providers_cache(ctx: &egui::Context) -> Providers {
 }
 
 /// `useAuthProviders()`: the server's providers and whether it takes
-/// passkeys, asked once per server (`staleTime: Infinity`, `retry:
-/// false`). Nothing while loading, after a failure and while the operator
-/// offers none, so the page looks as before.
+/// passkeys, asked until the server answers once (`staleTime: Infinity`).
+/// Where a reload of the web's page asks again after a failure, the app does
+/// on the session's backoff. Nothing while the answer is out and while the
+/// operator offers none, so the page looks as before.
 pub fn providers(ctx: &egui::Context, client: &Client) -> AuthProviders {
     let cache = providers_cache(ctx);
     let mut map = cache.0.lock();
     let known = map.entry(client.http().base().to_string()).or_default();
-    if let Known::Unknown = known {
+    let now = ctx.input(|i| i.time);
+    let ask = match known {
+        Known::Unknown => Some(0),
+        Known::Failed(failures, at) if now >= *at => Some(*failures),
+        _ => None,
+    };
+    if let Some(failures) = ask {
         let http = client.http().clone();
-        *known = Known::Loading(Pending::spawn(client, async move {
-            http.auth_providers().await
-        }));
+        let asked = Pending::spawn(client, async move { http.auth_providers().await });
+        *known = Known::Loading(asked, failures);
     }
-    if let Known::Loading(pending) = known
+    if let Known::Loading(pending, failures) = known
         && let Some(result) = pending.take()
     {
-        *known = Known::Listed(result.unwrap_or_default());
+        *known = match result {
+            Err(e) if unanswered(&e) => {
+                let failures = *failures + 1;
+                Known::Failed(failures, now + retry_wait(failures))
+            }
+            result => Known::Listed(result.unwrap_or_default()),
+        };
+    }
+    if let Known::Failed(_, at) = known {
+        ctx.request_repaint_after(Duration::from_secs_f64((*at - now).max(0.0)));
     }
     match known {
         Known::Listed(list) => list.clone(),
@@ -413,11 +433,6 @@ impl ProviderSignIn {
             ..restart.start
         };
         self.flow = Some(Flow::start(ctx, client, &restart.provider, start));
-    }
-
-    /// Whether a flow is running.
-    pub fn running(&self) -> bool {
-        self.flow.is_some()
     }
 
     /// Ends the running flow (a sign-in by password went first).

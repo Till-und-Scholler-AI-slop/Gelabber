@@ -290,6 +290,16 @@ pub mod secret {
     }
 }
 
+/// What a failed `CredDeleteW` means: a sign-in that is not there
+/// (`ERROR_NOT_FOUND`) is as good as deleted.
+#[cfg(any(windows, test))]
+fn not_deleted(error: &std::io::Error) -> Result<(), String> {
+    match error.raw_os_error() {
+        Some(1168) => Ok(()),
+        _ => Err(error.to_string()),
+    }
+}
+
 /// The Windows Credential Manager: one generic credential per origin.
 #[cfg(windows)]
 mod wincred {
@@ -331,8 +341,10 @@ mod wincred {
         fn set(&self, origin: &str, cookie: Option<&str>) -> Result<(), String> {
             let mut name = target(origin);
             let Some(cookie) = cookie else {
-                // SAFETY: a valid NUL-terminated name. A missing one is fine.
-                unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) };
+                // SAFETY: a valid NUL-terminated name.
+                if unsafe { CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+                    return super::not_deleted(&std::io::Error::last_os_error());
+                }
                 return Ok(());
             };
             let mut blob = cookie.as_bytes().to_vec();
@@ -427,6 +439,16 @@ mod tests {
         keeper.tick(&second);
         let origin = second.http().base().origin().ascii_serialization();
         assert_eq!(stored(&origin), None);
+    }
+
+    /// Windows refused to delete a sign-in: that is a failure, unless there
+    /// was none.
+    #[test]
+    fn a_sign_in_windows_does_not_delete_is_a_failure() {
+        let denied = std::io::Error::from_raw_os_error(5);
+        assert!(not_deleted(&denied).is_err());
+        let missing = std::io::Error::from_raw_os_error(1168);
+        assert_eq!(not_deleted(&missing), Ok(()));
     }
 
     /// A Secret Service on a bus of its own: the cookie goes there, out of
@@ -742,7 +764,6 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").unwrap();
         let mut keeper = Keeper::restore(&client);
         assert_eq!(client.http().session_cookie().as_deref(), Some("abc123"));
-        assert!(client.http().has_session_cookie());
         keeper.tick(&client);
         // A renewal from the server.
         client.http().restore_session_cookie("def456");

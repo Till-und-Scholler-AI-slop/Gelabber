@@ -660,6 +660,23 @@ fn google(method: &str, at: &str) -> Option<Reply> {
     })
 }
 
+/// A failed `/auth/providers` (server restarting, offline) is not "no
+/// providers": it is asked again, and the buttons come.
+#[test]
+fn a_failed_question_for_the_providers_is_asked_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-providers-retry");
+    let down = AtomicBool::new(true);
+    let api = FakeApi::start(false, move |method, at, _| {
+        if (method, at) == ("GET", "/auth/providers") && down.swap(false, Ordering::SeqCst) {
+            return Some(Reply::error(503, "unavailable"));
+        }
+        google(method, at)
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Über Google anmelden");
+}
+
 /// A stand-in for the system browser: it notes the provider's page and,
 /// when `follow`, goes to it on a thread of its own (the app's loopback
 /// receiver accepts only once `open` has returned).
@@ -866,18 +883,18 @@ fn passkeys(method: &str, at: &str) -> Option<Reply> {
 }
 
 /// "Mit Passkey anmelden" shows on /login once the server takes passkeys,
-/// not on /register, and not from a server that says nothing of them.
+/// not on /register, and not from a server that has them off.
 #[test]
 fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     let _config = TempConfig::new("auth-passkey-button");
-    let older = FakeApi::start(false, |method, at, _| {
+    let without = FakeApi::start(false, |method, at, _| {
         (method == "GET" && at == "/auth/providers")
             .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": false})))
     });
-    let mut harness = launcher(&older, "/login");
+    let mut harness = launcher(&without, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");
     wait_for(&mut harness, "the question for the providers", |_| {
-        older.saw("GET /auth/providers")
+        without.saw("GET /auth/providers")
     });
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Mit Passkey anmelden").is_none());

@@ -11,7 +11,7 @@ use gelabber_i18n::settings as texts;
 use super::controls::{self, Scope};
 use crate::platform::autostart::{self, Status};
 use crate::platform::update::{self, Offer, SetupAsk, SetupView};
-use crate::platform::{DesktopInfo, Software, log};
+use crate::platform::{DesktopInfo, Software, desktop_info, log};
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::Button;
@@ -31,16 +31,15 @@ pub struct State {
 /// Whether the area has anything to show: the updates (published by the
 /// running app's Updater), the desktop app's own settings or the log.
 pub fn has_content(ctx: &egui::Context) -> bool {
-    update::setup_view(ctx).is_some() || desktop(ctx).is_some() || log::of(ctx).is_some()
-}
-
-fn desktop(ctx: &egui::Context) -> Option<DesktopInfo> {
-    crate::platform::desktop_info(ctx)
+    update::setup_view(ctx).is_some() || desktop_info(ctx).is_some() || log::of(ctx).is_some()
 }
 
 /// The page's subtitle: what it holds here.
 pub fn description(ctx: &egui::Context) -> &'static str {
-    match (update::setup_view(ctx).is_some(), desktop(ctx).is_some()) {
+    match (
+        update::setup_view(ctx).is_some(),
+        desktop_info(ctx).is_some(),
+    ) {
         (true, true) => texts::area_app_description_desktop(),
         (false, true) => texts::area_app_description_window(),
         (true, false) => texts::area_app_description_updates(),
@@ -54,7 +53,7 @@ pub fn area(ui: &mut Ui, s: &mut State) {
         updates(ui, &view);
         ui.add_space(32.0);
     }
-    if let Some(info) = desktop(&ctx) {
+    if let Some(info) = desktop_info(&ctx) {
         if autostart::supported() {
             start(ui, s, &info);
             ui.add_space(32.0);
@@ -468,7 +467,7 @@ mod tests {
         );
         assert!(harness.query_by_label("Update herunterladen").is_none());
 
-        // With a tray: "Fenster" and its switch, moved from Benachrichtigungen.
+        // With a tray: "Fenster" and its switch.
         show_desktop_info(
             &harness.ctx,
             Some(DesktopInfo {

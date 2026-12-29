@@ -6,8 +6,7 @@ import { create } from "zustand";
 
 import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
 
-export type SourceAudioStatus =
-  "off" | "sharing" | "unavailable" | "ended" | "unsupported";
+export type SourceAudioStatus = "off" | "sharing" | "unavailable" | "ended";
 
 export type VoiceStatus = "idle" | "joined";
 /** What the call's media connection is doing, for the call bar to say.

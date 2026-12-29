@@ -144,15 +144,7 @@ pub fn my_roles(state: &State, server: Uuid, me: Uuid) -> Option<&[Uuid]> {
 }
 
 /// `wantsNotification`.
-pub fn wants_notification(
-    setting: Option<Setting>,
-    dm: bool,
-    mentioned: bool,
-    now: DateTime<Utc>,
-) -> bool {
-    let Some(setting) = setting else {
-        return true;
-    };
+pub fn wants_notification(setting: Setting, dm: bool, mentioned: bool, now: DateTime<Utc>) -> bool {
     if setting.is_muted(now) {
         return false;
     }
@@ -298,7 +290,9 @@ pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
         // UTF-16 units, as `String.length` counts them.
         let units: Vec<u16> = trimmed.encode_utf16().collect();
         if units.len() > 140 {
-            return format!("{}…", String::from_utf16_lossy(&units[..137])); // i18n-ok
+            // Not between the two units of an emoji.
+            let end = 137 - usize::from((0xD800..0xDC00).contains(&units[136]));
+            return format!("{}…", String::from_utf16_lossy(&units[..end])); // i18n-ok
         }
         return trimmed;
     }
@@ -339,12 +333,6 @@ pub fn post_label(state: &State, channel: Uuid) -> Option<String> {
         Some(forum) => gelabber_i18n::forums::place(&title_part(forum.name()), &title),
         None => title,
     })
-}
-
-/// A new message in a post the account follows counts like a reply to one
-/// of its own (GEL-272).
-pub fn followed_post(state: &State, channel: Uuid) -> bool {
-    state.follows(channel)
 }
 
 /// What a message's notification says.
@@ -635,21 +623,16 @@ pub fn reaction_tag(user: Uuid, message: Uuid) -> String {
     format!("{}reaction:{message}", tag_of(user, None))
 }
 
+/// How many messages [`Dedupe`] remembers.
+const DEDUPE_LIMIT: usize = 2048;
+/// The least time between two of a key in [`Pacing`].
+const PACING_GAP_MS: i64 = 5_000;
+
 /// `createNotificationDedupe`: each message once per account.
+#[derive(Default)]
 pub struct Dedupe {
     seen: HashSet<(Uuid, Uuid)>,
     order: VecDeque<(Uuid, Uuid)>,
-    limit: usize,
-}
-
-impl Default for Dedupe {
-    fn default() -> Self {
-        Self {
-            seen: HashSet::new(),
-            order: VecDeque::new(),
-            limit: 2048,
-        }
-    }
 }
 
 impl Dedupe {
@@ -658,7 +641,7 @@ impl Dedupe {
             return false;
         }
         self.order.push_back((channel, message));
-        if self.order.len() > self.limit
+        if self.order.len() > DEDUPE_LIMIT
             && let Some(old) = self.order.pop_front()
         {
             self.seen.remove(&old);
@@ -667,36 +650,23 @@ impl Dedupe {
     }
 }
 
-/// `createNotificationPacing`: one per key in `gap` milliseconds.
+/// `createNotificationPacing`: one per key in [`PACING_GAP_MS`].
+#[derive(Default)]
 pub struct Pacing {
     taken: HashMap<Uuid, i64>,
-    gap: i64,
 }
 
 impl Pacing {
-    pub fn new(gap_ms: i64) -> Self {
-        Self {
-            taken: HashMap::new(),
-            gap: gap_ms,
-        }
-    }
-
     pub fn take(&mut self, key: Uuid, now: i64) -> bool {
         if self
             .taken
             .get(&key)
-            .is_some_and(|last| now - last < self.gap)
+            .is_some_and(|last| now - last < PACING_GAP_MS)
         {
             return false;
         }
         self.taken.insert(key, now);
         true
-    }
-}
-
-impl Default for Pacing {
-    fn default() -> Self {
-        Self::new(5_000)
     }
 }
 
@@ -782,7 +752,7 @@ pub fn live_wanted(
     own.unwrap_or_else(|| {
         // Not loaded yet: on, as the account starts.
         state.notification_privacy.is_none_or(|p| p.live_notices)
-            && wants_notification(Some(setting), false, false, now)
+            && wants_notification(setting, false, false, now)
     })
 }
 
@@ -1367,28 +1337,27 @@ mod tests {
             muted_until: None,
             suppress_everyone: false,
         };
-        assert!(wants_notification(None, false, false, now));
-        assert!(wants_notification(Some(all), false, false, now));
+        assert!(wants_notification(all, false, false, now));
         let mentions = Setting {
             level: NotificationLevel::Mentions,
             ..all
         };
-        assert!(!wants_notification(Some(mentions), false, false, now));
-        assert!(wants_notification(Some(mentions), false, true, now));
-        assert!(wants_notification(Some(mentions), true, false, now));
+        assert!(!wants_notification(mentions, false, false, now));
+        assert!(wants_notification(mentions, false, true, now));
+        assert!(wants_notification(mentions, true, false, now));
         let none = Setting {
             level: NotificationLevel::None,
             ..all
         };
-        assert!(!wants_notification(Some(none), true, true, now));
+        assert!(!wants_notification(none, true, true, now));
         let muted = Setting { muted: true, ..all };
-        assert!(!wants_notification(Some(muted), true, true, now));
+        assert!(!wants_notification(muted, true, true, now));
         let ended = Setting {
             muted: true,
             muted_until: Some(now - Duration::minutes(1)),
             ..all
         };
-        assert!(wants_notification(Some(ended), false, false, now));
+        assert!(wants_notification(ended, false, false, now));
     }
 
     fn in_server(id: Uuid, default: NotificationLevel) -> InServer {
@@ -1581,6 +1550,11 @@ mod tests {
         let cut = preview_text(&long, &[], false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
+        let letters = "a".repeat(136);
+        assert_eq!(
+            preview_text(&format!("{letters}😀 und mehr"), &[], false),
+            format!("{letters}…")
+        );
         // GEL-514, Rafi's decisions: a mention's title is the person, the
         // place the text's first line (F12); several of a channel are
         // titled by place, the author before the text (F13).

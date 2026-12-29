@@ -3,7 +3,6 @@ import {
   captureMicrophone,
   createProcessor,
   filterMismatch,
-  gateConfig,
   noteAudioProcessing,
   onNoiseFilterRetry,
   resetNoiseModelForTests,
@@ -20,6 +19,8 @@ import { DEFAULT_MEDIA_SETTINGS } from "./settings.ts";
 function stream() {
   const track = {
     stop: vi.fn(),
+    addEventListener: () => {},
+    removeEventListener: () => {},
     getSettings: () => ({
       sampleRate: 48000,
       channelCount: 1,
@@ -750,21 +751,6 @@ describe("input sensitivity gate", () => {
     original.dispose();
     fallback.dispose();
   });
-
-  it("is off for original sound and push-to-talk", () => {
-    expect(gateConfig(DEFAULT_MEDIA_SETTINGS).mode).toBe("auto");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, processingMode: "original" })
-        .mode,
-    ).toBe("off");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, voiceInput: "ptt" }).mode,
-    ).toBe("off");
-    expect(gateConfig({ ...DEFAULT_MEDIA_SETTINGS, gateAuto: false })).toEqual({
-      mode: "manual",
-      thresholdDb: -50,
-    });
-  });
 });
 
 describe("Enhanced voice: Strong (GEL-28)", () => {
@@ -882,7 +868,6 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
       gate: { mode: "auto", thresholdDb: -50 },
       gain: 1,
     });
-    expect(processor.enhanced).toBe(true);
     expect(processor.info).toMatchObject({
       requested: "strong",
       actual: "strong",

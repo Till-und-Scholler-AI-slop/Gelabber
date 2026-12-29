@@ -13,7 +13,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
-import { GhostButton } from "./Modal.tsx";
+import { GhostButton } from "./ui/Button.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import "./requestJoinForm.css";
 

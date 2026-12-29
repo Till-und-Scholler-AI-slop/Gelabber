@@ -85,7 +85,7 @@ function shapeStop() {
   }
 }
 
-/** Limits UDP from `sport` to any of `dports` (or the other way round). */
+/** Limits the UDP packets that any of `matches` selects to `kbit`. */
 function limit(classid, kbit, matches) {
   tc(
     "class",
@@ -104,23 +104,19 @@ function limit(classid, kbit, matches) {
     "burst",
     "15k",
   );
-  try {
-    tc(
-      "qdisc",
-      "replace",
-      "dev",
-      "lo",
-      "parent",
-      `1:${classid}`,
-      "handle",
-      `${classid}:`,
-      "pfifo",
-      "limit",
-      String(queuePackets),
-    );
-  } catch {
-    // Already there.
-  }
+  tc(
+    "qdisc",
+    "replace",
+    "dev",
+    "lo",
+    "parent",
+    `1:${classid}`,
+    "handle",
+    `${classid}:`,
+    "pfifo",
+    "limit",
+    String(queuePackets),
+  );
   try {
     tc("filter", "del", "dev", "lo", "parent", "1:", "prio", String(classid));
   } catch {

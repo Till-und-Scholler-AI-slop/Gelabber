@@ -56,7 +56,6 @@ export const friends = defineCatalog(
     "code.hint":
       "Wer diesen Code hat, kann dir eine Freundschaftsanfrage schicken.",
     "code.copy": "Kopieren",
-    "code.copied": "Freundescode kopiert.",
     "code.copyLink": "Link kopieren",
     "code.linkCopyFailed":
       "Kopieren ging nicht. Öffne den QR-Code, darunter steht der Link zum Markieren.",
@@ -161,7 +160,6 @@ export const friends = defineCatalog(
     "code.title": "Your friend code",
     "code.hint": "Anyone with this code can send you a friend request.",
     "code.copy": "Copy",
-    "code.copied": "Friend code copied.",
     "code.copyLink": "Copy link",
     "code.linkCopyFailed":
       "Couldn’t copy. Open the QR code; the link is under it to select.",

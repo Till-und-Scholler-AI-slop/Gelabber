@@ -56,6 +56,7 @@ import {
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
@@ -412,7 +413,9 @@ export function MessagePane({
             undo,
           );
       })
-      .catch(() => {});
+      .catch((error: unknown) =>
+        notifyError(error, translate(shell, "rowMenu.notMarkedRead")),
+      );
   };
   const pinsToggle = useRef<HTMLButtonElement>(null);
   const detailsOpener = useRef<HTMLElement | null>(null);
@@ -760,7 +763,7 @@ export function MessagePane({
     const { viewed } = viewer;
     const id = "file" in viewed ? viewed.file.attachment.id : viewed.image.id;
     const listed = items.some((message) =>
-      (message.attachments ?? []).some((attachment) => attachment.id === id),
+      message.attachments.some((attachment) => attachment.id === id),
     );
     if (listed && !viewer.listed) setViewer({ ...viewer, listed });
     else if (!listed && viewer.listed) setViewer(null);
@@ -1542,7 +1545,6 @@ function confirmDelete(
   });
 }
 
-/** Pins the message once the user confirmed which one, or unpins it. */
 async function setBookmark(
   client: QueryClient,
   messageId: string,
@@ -1566,6 +1568,7 @@ async function setBookmark(
   }
 }
 
+/** Pins the message once the user confirmed which one, or unpins it. */
 async function changePin(
   client: QueryClient,
   message: Message,

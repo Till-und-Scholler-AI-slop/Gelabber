@@ -39,11 +39,6 @@ export function formatBytes(bytes: number): string {
   });
 }
 
-/** A count: "1.234" / "1,234". */
-export function formatCount(count: number): string {
-  return formatNumber(count);
-}
-
 /** A `datetime-local` value as RFC 3339 in UTC; `null` when empty or not
  * a time. */
 export function utcInstant(local: string): string | null {

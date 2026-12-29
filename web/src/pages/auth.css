@@ -93,7 +93,6 @@
   margin-top: var(--lr-space-5);
   font: var(--lr-type-body);
 }
-.auth-result .auth-quiet,
 .auth-quiet {
   color: var(--lr-muted);
 }
@@ -292,9 +291,6 @@
     display: inline-block;
     padding-block: 12px;
     margin-block: -12px;
-  }
-  .auth-recovery {
-    min-height: 20px;
   }
   .auth-legal a,
   .auth-language button {

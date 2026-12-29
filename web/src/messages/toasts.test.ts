@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MENTION_HOLD_MS, TOAST_HOLD_MS } from "./notify.ts";
 import {
+  clearMessageToasts,
   EVENT_START_HOLD_MS,
   RELEASE_MIN_MS,
-  resetMessageToastsForTests,
   useMessageToasts,
 } from "./toasts.ts";
 
@@ -20,7 +20,7 @@ const sample = {
 describe("message toast store", () => {
   afterEach(() => {
     vi.useRealTimers();
-    resetMessageToastsForTests();
+    clearMessageToasts();
   });
 
   it("stacks a burst on the same channel and keeps a second channel separate", () => {

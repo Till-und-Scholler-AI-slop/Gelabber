@@ -25,7 +25,7 @@ const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
 
 type H = Harness<'static, Launcher>;
 
-/// The read state of the voice channel's chat, as a v0.16 server lists it.
+/// The read state of the voice channel's chat, as the server lists it.
 fn chat_row(unread: u64, mentions: u64) -> Value {
     json!({
         "channel_id": LOUNGE, "server_id": HOME, "read_message_id": null,

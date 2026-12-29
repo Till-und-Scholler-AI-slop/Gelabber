@@ -220,7 +220,7 @@ pub(super) fn section(
             .external();
         if ui.add(docs).clicked() {
             let url = format!("{REPOSITORY}/blob/main/docs/native/bot-api.md");
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            crate::platform::open_link(ui.ctx(), &url);
         }
     });
     if let Some((m, t)) = s.status.current(ui) {
@@ -622,6 +622,23 @@ mod tests {
         click(harness, label);
     }
 
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-bots-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "0 von 10");
+        click_far(&mut harness, super::texts::bots_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/bot-api.md",
+                super::REPOSITORY
+            )]
+        );
+    }
+
     /// The new bot's token shows until "Fertig", and never again.
     #[test]
     fn a_new_bots_token_shows_once() {
@@ -777,6 +794,34 @@ mod tests {
                 .map(id_of)
         });
         wait_for_label(&mut harness, "Rollen verwalten");
+    }
+
+    /// GEL-844: another admin made the tenth bot meanwhile; the dialog
+    /// says why the server refuses this one.
+    #[test]
+    fn a_server_filled_meanwhile_says_why_it_takes_no_bot() {
+        let _config = TempConfig::new("server-bots-refused");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", _) if path == format!("/servers/{HOME}/bots") => Some(Reply::json(json!([]))),
+            ("POST", _) if path == format!("/servers/{HOME}/bots") => {
+                Some(Reply::error(409, "bots_full"))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "0 von 10");
+        click_far(&mut harness, "Bot erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("Wetter".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        wait_for_label(
+            &mut harness,
+            "Dieser Server hat schon 10 Bots. Lösche zuerst einen.",
+        );
     }
 
     #[test]

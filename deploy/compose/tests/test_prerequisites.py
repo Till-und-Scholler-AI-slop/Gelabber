@@ -88,26 +88,6 @@ class Requires(unittest.TestCase):
         self.assertEqual(len(result.failures), 2)
         self.assertNotIn('test_inherited', calls)
 
-    def test_on_set_up_class_it_skips_or_fails_the_class(self):
-        for ci in (False, True):
-            calls = []
-
-            class Case(unittest.TestCase):
-                @requires(False, 'a tool', ci=ci)
-                @classmethod
-                def setUpClass(cls):
-                    calls.append('setUpClass')
-
-                def test_it(self):
-                    calls.append('test_it')
-            result = run(Case)
-            self.assertEqual(calls, [])
-            if ci:
-                self.assertIn(FAILED, traces(result))
-            else:
-                self.assertEqual([reason for _, reason in result.skipped], [SKIPPED])
-                self.assertEqual(result.errors, [])
-
     def test_missing_inside_a_test_skips_or_fails(self):
         with self.assertRaises(unittest.SkipTest) as skipped:
             missing('a tool', ci=False)

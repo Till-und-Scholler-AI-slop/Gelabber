@@ -1,6 +1,6 @@
-//! Windows: the notification area icon through tray-icon (the crate the
-//! Tauri app's tray uses). It lives on the UI thread, whose message loop
-//! winit runs; clicks arrive through tray-icon's global event handlers.
+//! Windows: the notification area icon through tray-icon. It lives on the
+//! UI thread, whose message loop winit runs; clicks arrive through
+//! tray-icon's global event handlers.
 
 use std::sync::Arc;
 

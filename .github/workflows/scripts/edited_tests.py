@@ -275,7 +275,7 @@ def test_names(lines, lang):
     return names
 
 
-def check_file(file, read, removed_names, added_names):
+def check_file(file, read, removed_names):
     path, lang = file.path, language(file.path)
     found = []
     scripts = {sign: {line.text.strip().rstrip(',') for line in file.lines
@@ -403,7 +403,7 @@ def check(diff, read):
                                      f'{len(gone)} tests: ' + ', '.join(name for _, name in gone)[:300]))
             else:
                 found += [Finding(file.path, line.old, 'test deleted', name) for line, name in gone]
-        found += check_file(file, read, deleted, added_names)
+        found += check_file(file, read, deleted)
     return found
 
 

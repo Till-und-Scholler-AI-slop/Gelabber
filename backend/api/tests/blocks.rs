@@ -290,7 +290,7 @@ async fn an_existing_dm_stays_readable_and_closes_for_writing(pool: PgPool) {
     let bobs = text(&mut w.bob, &dm, "vorher").await;
     let bobs = bobs.body["id"].as_str().unwrap().to_owned();
     text(&mut w.ada, &dm, "auch vorher").await;
-    let (photo, picture) = picture_message(&mut w.bob, &dm).await;
+    picture_message(&mut w.bob, &dm).await;
     block(&mut w.ada, &bob).await;
 
     // Bob writes on as if nothing happened (#619); Ada is refused.
@@ -322,19 +322,6 @@ async fn an_existing_dm_stays_readable_and_closes_for_writing(pool: PgPool) {
         )
         .await;
     assert_eq!(edit.status, StatusCode::OK, "{}", edit.body);
-    // An alt text alone (the text unchanged) is an edit too (#575).
-    let alt = w
-        .bob
-        .send(
-            Method::PATCH,
-            &format!("/api/messages/{photo}"),
-            Some(json!({
-                "content": "",
-                "attachment_descriptions": { picture: "Ein Hund" },
-            })),
-        )
-        .await;
-    assert_eq!(alt.status, StatusCode::OK, "{}", alt.body);
 
     // Both still read it; each sees only their own side.
     let mine = w

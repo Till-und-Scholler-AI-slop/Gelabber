@@ -2,8 +2,8 @@
 // itself (`new Notification()` throws there), so with an active service worker
 // the notification goes through its registration and public/sw.js handles the
 // tap. Where no worker runs (vite dev, plain HTTP) the page shows it directly,
-// as it always did. Either way this only works while the page is alive;
-// delivery to a closed app would need Web Push.
+// as it always did. Either way this only works while the page is alive; Web
+// Push (push.ts) reaches a closed app.
 import { isStoredAvatar } from "../auth/avatarUrl.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";

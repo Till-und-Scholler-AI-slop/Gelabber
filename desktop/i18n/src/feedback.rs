@@ -105,6 +105,5 @@ mod tests {
         let _english = on_this_thread(Locale::En);
         assert_eq!(text_left(1), "1 character left");
         assert_eq!(text_left(1000), "1,000 characters left");
-        assert_eq!(dialog_title(), "Give feedback");
     }
 }

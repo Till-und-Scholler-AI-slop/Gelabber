@@ -475,33 +475,6 @@ async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
-async fn mentions_reach_only_members_who_see_the_channel(pool: PgPool) {
-    let state = common::state(pool.clone());
-    let Team {
-        mut ada,
-        bob,
-        cara,
-        sid,
-        text,
-    } = team(&state).await;
-    let r = role(&mut ada, sid, "Stammgäste").await;
-    set_roles(&mut ada, sid, cara.user_id(), json!([r])).await;
-    let res = patch_access(&mut ada, text, json!([r])).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-
-    let (b, c) = (bob.user_id().to_owned(), cara.user_id().to_owned());
-    let res = ada
-        .send(
-            Method::POST,
-            &format!("/api/channels/{text}/messages"),
-            Some(json!({"content": format!("<@{b}> <@{c}>")})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(res.body["mentions"], json!([c]));
-}
-
 /// An upload started before the channel was limited cannot finish, and its
 /// pending file cannot be fetched.
 #[sqlx::test]

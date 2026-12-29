@@ -88,7 +88,6 @@
 
 using json = nlohmann::json;
 
-// Split out of this file (issue #291); the engine below uses them unqualified.
 using gelabber::ApmFieldTrials;
 using gelabber::AudioLevelSink;
 using gelabber::Bridge;
@@ -133,11 +132,6 @@ namespace
 		throw std::invalid_argument("contentHint must be detail, text or motion");
 	}
 
-	void setError(const std::string& message)
-	{
-		lastError = message;
-	}
-
 	char* dupString(const std::string& value)
 	{
 		auto* out = static_cast<char*>(std::malloc(value.size() + 1));
@@ -158,11 +152,11 @@ namespace
 		}
 		catch (const std::exception& error)
 		{
-			setError(error.what());
+			lastError = error.what();
 		}
 		catch (...)
 		{
-			setError("unknown native error");
+			lastError = "unknown native error";
 		}
 		return failure;
 	}
@@ -402,7 +396,6 @@ struct gm_device
 struct gm_transport
 {
 	gm_device* device{ nullptr };
-	gm_direction direction{ GM_SEND };
 	std::unique_ptr<Bridge> bridge;
 	std::unique_ptr<SendListener> sendListener;
 	std::unique_ptr<RecvListener> recvListener;
@@ -1193,11 +1186,10 @@ gm_transport* gm_device_create_transport(
 			if (!candidate.contains("ip") && candidate.contains("address"))
 				candidate["ip"] = candidate["address"];
 
-		auto transport       = std::make_unique<gm_transport>();
-		transport->device    = device;
-		transport->direction = direction;
-		transport->bridge    = std::make_unique<Bridge>(onEvent, user);
-		const auto id        = params["id"].get<std::string>();
+		auto transport    = std::make_unique<gm_transport>();
+		transport->device = device;
+		transport->bridge = std::make_unique<Bridge>(onEvent, user);
+		const auto id     = params["id"].get<std::string>();
 		if (direction == GM_SEND)
 		{
 			transport->sendListener = std::make_unique<SendListener>(transport->bridge.get());

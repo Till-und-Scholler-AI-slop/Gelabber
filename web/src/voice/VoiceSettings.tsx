@@ -25,7 +25,6 @@ import {
   needsDeviceLabels,
   useMediaDevices,
 } from "./devices.ts";
-// Shared Voice/Video form. Used on /settings and in-call.
 
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
@@ -108,7 +107,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
   const phone = useInstallation((s) => s.mobile);
   const placeVoices = canPlaceVoices(settings.audioOutputId);
   const capable = useCapabilities();
-  const processingModes = AUDIO_PROCESSING;
   const mismatch = filterMismatch(settings.processingMode, processing);
   // Opening the page asks for nothing: the picture comes by itself once the
   // browser names the cameras, so after "Kameranamen anzeigen" at the latest.
@@ -128,10 +126,6 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
 
   return (
     <div className="media-settings-form text-left">
-      {section === "all" && (
-        <p className="text-sm text-lr-muted">{t("form.intro")}</p>
-      )}
-
       {showAudio && (
         <SettingsGroup section="input" title={t("input.title")}>
           <SettingRow label={t("input.microphone")} htmlFor="audio-input">
@@ -181,13 +175,13 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
           <InputSensitivity />
           <SettingRow label={t("input.filter")}>
             <div className="media-cards">
-              {(Object.keys(processingModes) as AudioProcessingMode[]).map(
+              {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
                 (mode) => (
                   <RadioCard
                     key={mode}
                     name="audio-processing"
-                    label={t(processingModes[mode].label)}
-                    description={t(processingModes[mode].hint)}
+                    label={t(AUDIO_PROCESSING[mode].label)}
+                    description={t(AUDIO_PROCESSING[mode].hint)}
                     checked={settings.processingMode === mode}
                     onChange={() => settings.patch({ processingMode: mode })}
                     // Standard or Strong clicked again after it fell back:
@@ -330,7 +324,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
         </SettingsGroup>
       )}
       {showAudio && (
-        <AdvancedAudio expanded={section === "all"} title={t("advanced.title")}>
+        <AudioDisclosure title={t("advanced.title")}>
           <SettingRow label={t("advanced.echo")} htmlFor="aec">
             <SwitchLine
               id="aec"
@@ -368,7 +362,7 @@ export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
               </SwitchLine>
             </SettingRow>
           )}
-        </AdvancedAudio>
+        </AudioDisclosure>
       )}
 
       {showVideo && (
@@ -682,24 +676,6 @@ function UploadLimitField({
       )}
     </div>
   );
-}
-
-function AdvancedAudio({
-  expanded,
-  title,
-  children,
-}: {
-  expanded: boolean;
-  title: string;
-  children: ReactNode;
-}) {
-  if (expanded)
-    return (
-      <SettingsGroup title={title}>
-        <div>{children}</div>
-      </SettingsGroup>
-    );
-  return <AudioDisclosure title={title}>{children}</AudioDisclosure>;
 }
 
 /** Folded until opened, or until its section's address opens it. */

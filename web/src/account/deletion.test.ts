@@ -5,7 +5,6 @@ import { endAccount } from "../auth/session.ts";
 import type { Server } from "../servers/types.ts";
 import { leaveVoice } from "../voice/session.ts";
 import {
-  deletionRefusal,
   leaveAccount,
   onDeletionRefused,
   ownedServers,
@@ -169,41 +168,6 @@ describe("deleting the account", () => {
     expect(leaveVoice).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
-
-  it("turns a refusal into what the dialog shows", () => {
-    expect(
-      deletionRefusal(
-        new ApiError("owns_servers", 409, "Servers.", {}, null, {
-          servers: [{ id: "a", name: "Wohnzimmer", member_count: 5 }],
-        }),
-      ),
-    ).toEqual({
-      kind: "owned",
-      servers: [{ id: "a", name: "Wohnzimmer", member_count: 5 }],
-    });
-    expect(
-      deletionRefusal(new ApiError("reauth_required", 403, "Sign in again.")),
-    ).toEqual({ kind: "reauth" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", { email: "wrong" }),
-      ),
-    ).toEqual({ kind: "emailWrong" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", {
-          email: "required",
-        }),
-      ),
-    ).toEqual({ kind: "other" });
-    expect(
-      deletionRefusal(
-        new ApiError("validation_failed", 422, "Invalid.", {
-          password: "wrong",
-        }),
-      ),
-    ).toEqual({ kind: "other" });
-  });
 });
 
 describe("the dialog Konto löschen", () => {
@@ -253,7 +217,11 @@ describe("the dialog Konto löschen", () => {
       password: "wrong",
     });
     onDeletionRefused(wrong, dialog);
-    expect(taken).toEqual(["emailWrong", ["other", wrong]]);
+    const missing = new ApiError("validation_failed", 422, "Invalid.", {
+      email: "required",
+    });
+    onDeletionRefused(missing, dialog);
+    expect(taken).toEqual(["emailWrong", ["other", wrong], ["other", missing]]);
   });
 
   /** Submits `value` and records what happened. */

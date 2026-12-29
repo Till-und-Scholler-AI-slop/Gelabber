@@ -21,7 +21,7 @@ pub mod update_required;
 pub mod username;
 pub mod verify_email;
 
-use egui::{Color32, Rect, Sense, Ui, Vec2, pos2};
+use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, SignIn};
 use gelabber_i18n::auth;
 use serde_json::Value;
@@ -221,11 +221,6 @@ pub fn seconds_left(ui: &Ui, until: Option<f64>) -> u64 {
 
 /// `RESEND_COOLDOWN_S`.
 pub const RESEND_COOLDOWN_S: f64 = 60.0;
-
-/// Text colour for the quiet `.auth-quiet` lines.
-pub fn quiet(theme: &Theme) -> Color32 {
-    theme.c.muted
-}
 
 #[cfg(test)]
 pub(crate) mod tests;

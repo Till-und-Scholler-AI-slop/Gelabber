@@ -65,10 +65,6 @@ impl Default for MediaCache {
 }
 
 impl MediaCache {
-    pub fn new(folder: PathBuf) -> Self {
-        Self::with_limit(Some(folder), LIMIT)
-    }
-
     fn with_limit(folder: Option<PathBuf>, limit: u64) -> Self {
         Self {
             shared: Arc::new(Shared {
@@ -416,7 +412,7 @@ mod tests {
     fn a_fetched_file_keeps_its_name_and_is_reused() {
         let server = serve(|_| 40);
         let dir = folder();
-        let cache = MediaCache::new(dir.clone());
+        let cache = MediaCache::with_limit(Some(dir.clone()), LIMIT);
         let path = fetch(&cache, &server, A, "Urlaub 2026.mp4");
         assert_eq!(path, dir.join(A.to_string()).join("Urlaub 2026.mp4"));
         assert_eq!(std::fs::read(&path).unwrap(), vec![b'x'; 40]);
@@ -461,7 +457,7 @@ mod tests {
     fn a_cancelled_download_leaves_nothing() {
         let server = serve(|_| 40);
         let dir = folder();
-        let cache = MediaCache::new(dir.clone());
+        let cache = MediaCache::with_limit(Some(dir.clone()), LIMIT);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (heard, progress) = mpsc::channel();
         let task = runtime.spawn({
@@ -489,7 +485,7 @@ mod tests {
     fn clear_empties_the_folder_and_a_download_meanwhile_keeps_nothing() {
         let server = serve(|_| 40);
         let dir = folder();
-        let cache = MediaCache::new(dir.clone());
+        let cache = MediaCache::with_limit(Some(dir.clone()), LIMIT);
         fetch(&cache, &server, A, "a.mp4");
         fetch(&cache, &server, B, "b.ogg");
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -529,7 +525,7 @@ mod tests {
         // A folder an older run left readable by others.
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cache = MediaCache::new(dir.clone());
+        let cache = MediaCache::with_limit(Some(dir.clone()), LIMIT);
         let path = fetch(&cache, &server, A, "a.mp4");
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -543,7 +539,7 @@ mod tests {
     fn a_hostile_name_stays_in_the_folder() {
         let server = serve(|_| 40);
         let dir = folder();
-        let cache = MediaCache::new(dir.join("media"));
+        let cache = MediaCache::with_limit(Some(dir.join("media")), LIMIT);
         let own = dir.join("media").join(A.to_string());
         for name in [
             "../../escape.mp4",

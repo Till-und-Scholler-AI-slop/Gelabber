@@ -154,13 +154,11 @@ impl From<AttachmentRow> for Attachment {
 }
 
 #[derive(Debug, FromRow)]
-#[allow(dead_code)]
 struct PendingRow {
     id: Uuid,
     channel_id: Uuid,
     uploader_id: Uuid,
     object_key: String,
-    filename: String,
     content_type: String,
     size_bytes: i64,
     message_id: Option<Uuid>,
@@ -185,7 +183,6 @@ impl PendingRow {
 }
 
 #[derive(Debug, FromRow)]
-#[allow(dead_code)]
 struct StoredRow {
     id: Uuid,
     message_id: Option<Uuid>,
@@ -762,7 +759,7 @@ pub async fn check_uploads(
         return Ok(());
     }
     let rows = sqlx::query_as::<_, PendingRow>(
-        "SELECT id, channel_id, uploader_id, object_key, filename, \
+        "SELECT id, channel_id, uploader_id, object_key, \
                 content_type, size_bytes, message_id, scheduled_id, \
                 expires_at <= now() AS expired, stripped_size \
          FROM attachments WHERE id = ANY($1)",
@@ -867,7 +864,7 @@ pub async fn bind_to_message(
     let mut bound = Vec::with_capacity(ids.len());
     for id in ids {
         let row = sqlx::query_as::<_, PendingRow>(
-            "SELECT id, channel_id, uploader_id, object_key, filename, \
+            "SELECT id, channel_id, uploader_id, object_key, \
                     content_type, size_bytes, message_id, scheduled_id, \
                     expires_at <= now() AS expired, stripped_size \
              FROM attachments WHERE id = $1 FOR UPDATE",

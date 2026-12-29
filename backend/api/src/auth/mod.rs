@@ -761,8 +761,9 @@ async fn login_code(
 /// Every sign-in that proved one factor (a password, a provider, a mailed
 /// link) ends here: with a session, or while the account has two-factor on
 /// with a ticket for [`login_code`] and no cookie. Only a registration, a
-/// password change (it asked for a code itself), [`login_code`] and a
-/// passkey (both factors at once, [`passkeys`]) issue a session without it.
+/// password change (it asked for a code itself), [`login_code`], a passkey
+/// (both factors at once, [`passkeys`]) and an approval on a signed-in device
+/// ([`device_sign_in`]) issue a session without it.
 ///
 /// A disabled account, and a deactivated one without `restore`, is refused
 /// first ([`user::refusal`]); with `restore` the session restores it, now
@@ -846,7 +847,7 @@ async fn signed_in_parts(
     let previous = cookies::get(headers, SESSION_COOKIE);
     session::revoke_current(state, previous.as_deref()).await?;
     // Expired-row housekeeping is separate from the targeted logout.
-    session::revoke(&state.db, None).await?;
+    session::sweep_expired(&state.db).await?;
     // The row starts with the idle window and slides from there
     // (`session::touch`); the cookie outlives it (`session::COOKIE_MAX_AGE`).
     // The device is the client this answer reaches: the browser of a

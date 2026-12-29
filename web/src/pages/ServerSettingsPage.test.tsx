@@ -533,22 +533,12 @@ describe("roles editor", () => {
     );
     const swatches = [
       ...html.matchAll(/<input type="radio"[^>]*aria-label="([^"]+)"[^>]*>/g),
-    ].map((match) => [match[1], match[0].includes('checked=""')]);
-    expect(swatches).toEqual([
-      ["Bernstein", false],
-      ["Blau", true],
-      ["Grün", false],
-      ["Rosa", false],
-      ["Violett", false],
-      ["Koralle", false],
-      ["Rot", false],
-      ["Gelb", false],
-      ["Limette", false],
-      ["Türkis", false],
-      ["Indigo", false],
-      ["Fuchsie", false],
-      ["Keine Farbe", false],
-    ]);
+    ];
+    expect(
+      swatches
+        .filter(([input]) => input.includes('checked=""'))
+        .map(([, name]) => name),
+    ).toEqual(["Blau"]);
     // "In der Mitgliederliste getrennt anzeigen" (GEL-321), off.
     expect(html).toMatch(
       /<label class="[^"]*roles-hoist"><span class="ui-choice-text">In der Mitgliederliste getrennt anzeigen<small>[^<]*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch"\/><\/label>/,

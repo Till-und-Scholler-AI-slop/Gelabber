@@ -144,6 +144,17 @@ export const getPresenceMode = (signal?: AbortSignal) =>
 // undo a newer one.
 let latest = 0;
 
+/** The last mode the server confirmed, and the choice it answered: what a
+ * failed choice goes back to. The store may show one still being saved. */
+let confirmed: ModeState = AUTO;
+let confirmedBy = 0;
+
+function confirm(state: ModeState, call: number): void {
+  if (call < confirmedBy) return;
+  confirmed = state;
+  confirmedBy = call;
+}
+
 /** Sets the mode for the whole account; the store follows at once and the
  * server's answer (or the account frame) confirms it. */
 export async function setPresenceMode(
@@ -151,7 +162,6 @@ export async function setPresenceMode(
   duration: ModeDuration = "forever",
 ): Promise<ModeState> {
   const userId = usePresenceMode.getState().userId;
-  const before = usePresenceMode.getState();
   const call = ++latest;
   const minutes = minutesOf(duration);
   const until =
@@ -165,17 +175,18 @@ export async function setPresenceMode(
       body: mode === "auto" ? { mode } : { mode, duration },
     });
     const state = normalizeMode(saved);
+    confirm(state, call);
     if (call === latest) apply(userId, state);
     return state;
   } catch (error) {
-    if (call === latest)
-      apply(userId, { mode: before.mode, until: before.until });
+    if (call === latest) apply(userId, normalizeMode(confirmed));
     throw error;
   }
 }
 
 export function resetPresenceMode(): void {
   latest += 1;
+  confirm(AUTO, latest);
   usePresenceMode.setState({ ...AUTO, userId: null });
 }
 
@@ -195,7 +206,10 @@ export function usePresenceModeBridge(userId: string | null): void {
       const call = latest;
       getPresenceMode()
         .then((saved) => {
-          if (alive && call === latest) apply(userId, normalizeMode(saved));
+          if (!alive || call !== latest) return;
+          const state = normalizeMode(saved);
+          confirm(state, call);
+          apply(userId, state);
         })
         // Offline: automatic until the next load or frame says otherwise.
         .catch(() => {});
@@ -205,7 +219,9 @@ export function usePresenceModeBridge(userId: string | null): void {
     const offAccount = gateway.onAccount((frame) => {
       if (frame.op !== "pm") return;
       latest += 1;
-      apply(userId, normalizeMode(frame));
+      const state = normalizeMode(frame);
+      confirm(state, latest);
+      apply(userId, state);
     });
     const offReady = gateway.onReady(load);
     let timer: ReturnType<typeof setTimeout> | undefined;

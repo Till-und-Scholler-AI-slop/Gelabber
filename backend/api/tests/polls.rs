@@ -368,9 +368,9 @@ async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
 
     // It is unread for the others, and nobody edits it.
     let unread = bob.send(Method::GET, "/api/messages/unread", None).await;
-    let row = unread.body["channels"]
+    let row = unread
+        .body
         .as_array()
-        .or(unread.body.as_array())
         .unwrap()
         .iter()
         .find(|row| row["channel_id"] == channel.as_str())

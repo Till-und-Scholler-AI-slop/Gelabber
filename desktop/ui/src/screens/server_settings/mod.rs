@@ -211,7 +211,7 @@ fn section_of(anchor: &'static str) -> &'static str {
 
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
-/// `serverSettingsSections`; later packages add their line here).
+/// `serverSettingsSections`).
 /// `manage_server` edits the server, its rules (GEL-160) and its spam
 /// limits (Sicherheit, GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
@@ -219,7 +219,7 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// Verzeichnis, after Einladungen, once the instance answered whether it
 /// runs a directory: switched off, the section only says so (GEL-219).
 /// `directory` is that answer. Either right shows the audit log (GEL-140).
-/// The owner holds every right, as the web's `can`. Flag moderators
+/// The rights are the ones the server lists, for the owner too. Flag moderators
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
 /// own emoji (GEL-349). The owner alone saves the server as a template link
@@ -570,10 +570,6 @@ fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
             .clone()
     })
 }
-
-/// The server settings navigation in the sidebar column. The web shows the
-/// server's channel sidebar there, which the shell draws; nothing here.
-pub fn sidebar(_ui: &mut Ui, _app: &mut AppCtx, _server: Uuid) {}
 
 /// The server settings page: header and body, drawn into `ui.max_rect()`.
 pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
@@ -938,7 +934,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         // section's sentence.
         let hint = (!owner).then(texts::danger_member_hint);
         section(&mut col, "gefahrenzone", texts::section_danger(), hint, st);
-        danger(&mut col, app, st, &detail);
+        danger(&mut col, st, &detail);
         let used = col.min_rect();
         st.content_height = used.bottom() + 48.0 - content_top;
         ui.advance_cursor_after_rect(Rect::from_min_max(
@@ -1706,7 +1702,6 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         Some(Ok(list)) if list.is_empty() => hint(ui, texts::invites_empty()),
         Some(Ok(list)) => {
-            let list = list.clone();
             let now = ui.input(|i| i.time);
             list_top(ui);
             // Actions right: Kopieren, Widerrufen.
@@ -1716,7 +1711,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             let actions_w = revoke_w + 8.0 + copy_w;
             // The text stops short of the buttons.
             let text_w = (ui.available_width() - 32.0 - 12.0 - 12.0 - actions_w).max(0.0);
-            for inv in &list {
+            for inv in list {
                 let given = link_role_chips(inv, detail);
                 let chips = roles::chip_lines(ui, &given, text_w);
                 let chips_h = match chips.len() {
@@ -1877,9 +1872,8 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
         }
         Some(Ok(list)) if list.is_empty() => hint(ui, texts::bans_empty()),
         Some(Ok(list)) => {
-            let list = list.clone();
             list_top(ui);
-            for b in &list {
+            for b in list {
                 let rect = row_frame(ui);
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
@@ -1948,7 +1942,7 @@ fn ban_line(ban: &gelabber_client::Ban) -> String {
 /// Gefahrenzone (web `DangerSection`): for the owner one list of two rows,
 /// "Server übergeben" then "Server löschen"; for everyone else the
 /// "Server verlassen" button under the section's sentence.
-fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+fn danger(ui: &mut Ui, s: &mut State, detail: &ServerDetail) {
     let name = &detail.server.name;
     if detail.server.role == Role::Owner {
         let theme = Theme::of(ui.ctx());
@@ -2303,7 +2297,8 @@ mod tests {
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000042";
 
-    /// Wohnzimmer with Jonas as a member; bans and invites as `banned` says.
+    /// Wohnzimmer with Jonas as a member, on the ban list instead once
+    /// `banned`; `invites` counts how often the (empty) invites are read.
     fn with_jonas(
         banned: std::sync::Arc<std::sync::atomic::AtomicBool>,
         invites: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2504,6 +2499,48 @@ mod tests {
         click_role(&mut harness, egui::accesskit::Role::Button, "Entfernen");
         wait_for_label(&mut harness, "2 Mitglieder entfernen?");
         controls::answer_for_test(&harness.ctx, "prune-members", true);
+        wait_for_label(&mut harness, "2 Mitglieder entfernt");
+        assert!(state(&harness.ctx).lock().prune.is_none());
+    }
+
+    /// GEL-842: once the removal runs, neither "Abbrechen" nor Esc closes
+    /// the dialog: it would go on, and nothing would say how it ended.
+    #[test]
+    fn the_prune_dialog_stays_until_the_removal_answered() {
+        use crate::app::testkit::{FakeApi, HOME, click_role, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("prune-pending");
+        let (answer, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let inner = kickable(std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("POST", format!("/servers/{HOME}/prune").as_str()) {
+                held.lock().recv().expect("the test lets it go");
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        state(&harness.ctx).lock().prune = Some(prune::Dialog::default());
+        wait_for_label(&mut harness, "Das entfernt 2 Mitglieder.");
+        click_role(&mut harness, A11y::Button, "Entfernen");
+        wait_for_label(&mut harness, "2 Mitglieder entfernen?");
+        controls::answer_for_test(&harness.ctx, "prune-members", true);
+        wait_for(&mut harness, "the removal on its way", |_| {
+            api.asked(&format!("POST /api/servers/{HOME}/prune"))
+        });
+
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(state(&harness.ctx).lock().prune.is_some(), "Esc");
+        harness
+            .get_by_role_and_label(A11y::Button, "Abbrechen")
+            .click();
+        harness.run_steps(3);
+        assert!(state(&harness.ctx).lock().prune.is_some(), "Abbrechen");
+
+        answer.send(()).expect("the answer waits");
         wait_for_label(&mut harness, "2 Mitglieder entfernt");
         assert!(state(&harness.ctx).lock().prune.is_none());
     }
@@ -2790,7 +2827,9 @@ mod tests {
     /// again once someone joins (GEL-166).
     #[test]
     fn moderators_see_how_members_joined_and_follow_a_join() {
-        use crate::app::testkit::{EPOCH, HOME, launcher, wait_for, wait_for_label};
+        use crate::app::testkit::{
+            EPOCH, HOME, launcher, wait_for, wait_for_label, wait_until_idle,
+        };
         use egui_kittest::kittest::{NodeT, Queryable};
         use std::sync::atomic::Ordering;
         let _config = crate::platform::paths::testing::TempConfig::new("member-joins");
@@ -2822,6 +2861,9 @@ mod tests {
         wait_for(&mut harness, "the server's topic", |_| {
             api.gateway.subscribed(HOME, None)
         });
+        // A read of the server from before the join, answered after it, would
+        // take Kai off the list again and ask once more.
+        wait_until_idle(&mut harness);
         kai.store(true, Ordering::SeqCst);
         api.gateway.push(serde_json::json!({
             "op": "e", "t": "c", "s": HOME, "n": 1, "ep": EPOCH, "i": KAI,
@@ -2964,7 +3006,7 @@ mod tests {
         for name in ["Inhaber", "Moderation", "Stammgäste", "Alle Mitglieder"] {
             harness.get_by_role_and_label(A11y::Button, name);
         }
-        // Moderation's panel: its name, the delete, the ten switches.
+        // Moderation's panel: its name, the delete, the switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
         harness
@@ -3702,7 +3744,7 @@ mod tests {
             .expect("the search")
             .type_text("a");
         harness.run_steps(2);
-        // Jonas, Kai and Mia hold an "a"; nobody holds an "x".
+        // Jonas, Kai and Mia hold an "a".
         click_role(&mut harness, A11y::CheckBox, "Jonas");
         click_role(&mut harness, A11y::CheckBox, "Mia");
         click_role(&mut harness, A11y::Button, "2 hinzufügen");
@@ -3937,6 +3979,74 @@ mod tests {
                 "wait_minutes": null, "min_account_age_days": null
             })
         );
+    }
+
+    /// GEL-841: what is typed while the safety form saves stays as an
+    /// unsaved change once the answer comes.
+    #[test]
+    fn a_draft_typed_during_a_safety_save_stays() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, click_node, launcher, wait_for};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-draft");
+        let log = Log::default();
+        let seen = log.clone();
+        let (answer, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let limit = (method == "PUT").then(|| {
+                    held.lock().recv().expect("the test lets it go");
+                    20
+                });
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": limit, "blocked_name_words": [],
+                    "flagged_members": [], "wait_minutes": null,
+                    "min_account_age_days": null, "joins_pause": null
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-sicherheit"),
+        );
+        let limit = "Erwähnungen pro Nachricht";
+        click_node(&mut harness, limit, |h| {
+            h.query_by_role_and_label(A11y::TextInput, limit).map(id_of)
+        });
+        harness
+            .get_by_role_and_label(A11y::TextInput, limit)
+            .type_text("20");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save on its way", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+
+        let words = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.get_by_role_and_label(A11y::MultilineTextInput, texts::safety_words_label())
+                .accesskit_node()
+                .value()
+                .unwrap_or_default()
+        };
+        let field =
+            harness.get_by_role_and_label(A11y::MultilineTextInput, texts::safety_words_label());
+        field.focus();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("werbung".into()));
+        harness.run_steps(2);
+        assert_eq!(words(&harness), "werbung");
+        answer.send(()).expect("the answer waits");
+        wait_for(&mut harness, "the answer", |h| {
+            h.query_by_label(gelabber_i18n::common::saved()).is_some()
+        });
+        harness.run_steps(2);
+        assert_eq!(words(&harness), "werbung");
+        assert!(state(&harness.ctx).lock().safety.unsaved());
     }
 
     /// GEL-328: a server image picked in the chooser opens the crop
@@ -4528,8 +4638,8 @@ mod tests {
             sections(&member(&[]), Some(true)),
             ["emojis", "mitglieder", "gefahrenzone"]
         );
-        // The owner holds every right, as the web's `can`, even before the
-        // list says so.
+        // The owner without a listed right: nothing that needs
+        // `manage_server`, but what `moderates` and owning show.
         assert_eq!(
             sections(&server("owner", &[]), Some(true)),
             [

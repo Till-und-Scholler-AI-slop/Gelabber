@@ -968,7 +968,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/workflows/scripts/flaky_tests.py issues junit
 
-  # The one required check: red if any job that ran failed or was cancelled.
   # Branch name, issue link, base and the release freeze on main (GEL-517); forks keep their names.
   pr-rules:
     name: Branch rules
@@ -990,6 +989,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/workflows/scripts/pr_rules.py
 
+  # The one required check: red if any job that ran failed or was cancelled.
   ci-ok:
     name: ci-ok
     if: always()

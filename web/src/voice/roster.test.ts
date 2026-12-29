@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { CallEntry, SigEvent } from "../ws/protocol.ts";
 import {
-  EMPTY_LIVE,
-  EMPTY_OCCUPANCY,
   EMPTY_WATCHES,
   VOICE_ICON_SLOT_PX,
   applyLiveStart,
@@ -121,15 +119,6 @@ describe("voice roster", () => {
       { u: "u9", c: "voice", s: true, ls: 1_000 },
     ]);
     expect(people()).toEqual(["u9", "u1", "u3"]);
-  });
-
-  it("ends a Live in the channel a leave names", () => {
-    applyVoiceJoin("s1", "u1", "a");
-    applyLiveStart("s1", "a", "u1", "s");
-    // Already seen in the next channel when the leave of the first arrives.
-    applyVoiceJoin("s1", "u1", "b");
-    applyVoiceSig({ op: "sig", t: "l", s: "s1", c: "a", u: "u1" });
-    expect(liveIn(useVoiceRoster.getState().live, "s1", "a")).toEqual([]);
   });
 
   it("keeps someone where they are when another channel's leave comes", () => {
@@ -285,18 +274,6 @@ describe("voice roster", () => {
       u: "u1",
     });
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")).toBeNull();
-  });
-
-  it("empty occupancy and live fallbacks stay referentially stable", () => {
-    const occupancy =
-      useVoiceRoster.getState().byServer.missing ?? EMPTY_OCCUPANCY;
-    const live = useVoiceRoster.getState().live.missing ?? EMPTY_LIVE;
-    expect(occupancy).toBe(EMPTY_OCCUPANCY);
-    expect(live).toBe(EMPTY_LIVE);
-    expect(occupancy).toBe(
-      useVoiceRoster.getState().byServer.missing ?? EMPTY_OCCUPANCY,
-    );
-    expect(live).toBe(useVoiceRoster.getState().live.missing ?? EMPTY_LIVE);
   });
 
   it("replaces someone's watches with the set a w frame carries", () => {

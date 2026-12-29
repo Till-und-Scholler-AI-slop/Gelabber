@@ -173,7 +173,6 @@ export const operator = defineCatalog(
     "accounts.filter.all": "Alle",
     "accounts.filter.disabled": "Gesperrt",
     "accounts.filter.deactivated": "Deaktiviert",
-    "accounts.filter.pending": "Unbestätigt",
     "accounts.filter.unconfirmed": "Unbestätigt",
     "accounts.filter.due": "Löschung fällig",
     "accounts.column.name": "Name",
@@ -476,6 +475,7 @@ export const operator = defineCatalog(
     "toasts.noticePublished": "Der Hinweis ist veröffentlicht.",
     "toasts.noticeRemoved": "Der Hinweis ist entfernt.",
     "toasts.noticeRemoveFailed": "Hinweis nicht entfernt.",
+    "toasts.operatorGone": "Dein Konto gehört nicht mehr zu den Betreibern.",
   },
   {
     title: "Operations",
@@ -645,7 +645,6 @@ export const operator = defineCatalog(
     "accounts.filter.all": "All",
     "accounts.filter.disabled": "Disabled",
     "accounts.filter.deactivated": "Deactivated",
-    "accounts.filter.pending": "Unconfirmed",
     "accounts.filter.unconfirmed": "Unconfirmed",
     "accounts.filter.due": "Due for deletion",
     "accounts.column.name": "Name",
@@ -943,5 +942,6 @@ export const operator = defineCatalog(
     "toasts.noticePublished": "The notice is published.",
     "toasts.noticeRemoved": "The notice is removed.",
     "toasts.noticeRemoveFailed": "Notice not removed.",
+    "toasts.operatorGone": "Your account is no longer an operator.",
   },
 );

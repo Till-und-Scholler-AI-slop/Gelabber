@@ -64,7 +64,7 @@ pub(super) fn base_panel(
     panel_header(ui, role_texts::base(), 0.0);
     ui.add_space(16.0);
     // `detail` holds the value ahead of the server already.
-    let current = detail.server.member_permissions.clone();
+    let current = &detail.server.member_permissions;
     if let Some(flag) = switches(
         ui,
         "base",
@@ -128,7 +128,7 @@ pub(super) fn custom_panel(
     if clicked && !blocked {
         r.reset_line();
         let name = duplicate_name(&detail.roles, &role.name);
-        r.track(app, detail.server.id, Write::Create(name.clone()));
+        r.writes.push(Write::Create(name.clone()));
         app.client.duplicate_role(detail.server.id, role.id, name);
     }
     // Why the role or its deletion is off: a role ranked too high, or one
@@ -242,7 +242,7 @@ fn picked_by_members(
     if !locked && (out.submitted || out.response.lost_focus()) && typed != saved {
         r.reset_line();
         let seq = r.next();
-        r.track(app, server, Write::Describe(role.id, seq));
+        r.writes.push(Write::Describe(role.id, seq));
         let patch = RolePatch {
             description: Some(typed),
             ..RolePatch::default()
@@ -270,11 +270,10 @@ fn settings_tab(
     let refused = r.name_errors.field("name").is_some();
     let field = r.name.as_mut().expect("set above");
     field.sync(&role.name, refused);
-    let mut text = field.text.clone();
     let focus = r.focus_name == Some(role.id);
     let id = ("role-name", role.id);
     let out = controls::column(ui, ui.available_width().min(320.0), |ui| {
-        TextField::new(id, &mut text)
+        TextField::new(id, &mut field.text)
             .label(texts::roles_name_label())
             .hint(Some(texts::roles_name_hint()))
             .char_limit(ROLE_NAME_MAX)
@@ -286,14 +285,11 @@ fn settings_tab(
     if out.response.changed() {
         r.name_errors.clear_field("name");
     }
-    if let Some(f) = r.name.as_mut() {
-        f.text = text.clone();
-    }
     if focus && out.response.has_focus() {
         // The new role's name is selected, ready to be typed over.
         let fid = crate::widgets::field::field_id(id);
         if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), fid) {
-            let end = egui::text::CCursor::new(text.chars().count());
+            let end = egui::text::CCursor::new(field.text.chars().count());
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::two(
@@ -305,7 +301,7 @@ fn settings_tab(
         r.focus_name = None;
     }
     if !locked && (out.submitted || out.response.lost_focus()) {
-        let name = text.trim();
+        let name = field.text.trim().to_owned();
         if name != role.name {
             let others: Vec<&str> = detail
                 .roles
@@ -313,19 +309,19 @@ fn settings_tab(
                 .filter(|x| x.id != role.id)
                 .map(|x| x.name.as_str())
                 .collect();
-            match validate_role_name(name, &others) {
+            match validate_role_name(&name, &others) {
                 Some(code) => r
                     .name_errors
                     .set_fields(vec![("name", field_message("name", code))]),
                 None => {
                     r.reset_line();
                     let seq = r.next();
-                    r.track(app, server, Write::Rename(role.id, seq));
+                    r.writes.push(Write::Rename(role.id, seq));
                     app.client.update_role(
                         server,
                         role.id,
                         RolePatch {
-                            name: Some(name.to_owned()),
+                            name: Some(name),
                             ..RolePatch::default()
                         },
                         seq,
@@ -402,7 +398,7 @@ fn settings_tab(
     }
 
     // `role` holds the flags ahead of the server already.
-    let flags = role.permissions.clone();
+    let flags = &role.permissions;
     let administrator = flags.contains(&Permission::Administrator);
     let base = &detail.server.member_permissions;
     let via_base = texts::roles_inherited(role_texts::base());

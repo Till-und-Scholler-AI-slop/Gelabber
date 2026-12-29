@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::device::{DeviceClient, DeviceOs};
 use super::session::{self, CurrentSession};
-use super::{Redacted, confirm_owner};
+use super::{Redacted, confirm_owner, device_sign_in};
 use crate::error::ApiError;
 use crate::json::Body;
 use crate::path::Id;
@@ -97,8 +97,8 @@ impl std::fmt::Debug for SignOutBody {
 /// sockets and media tickets. An unknown or expired id, or one of another
 /// account, is `404`.
 ///
-/// The body is optional, as for a logout: an app of v0.14 sends none, and
-/// signing out another device then asks it for the password it cannot send.
+/// The body is optional, as for a logout; signing out another device without
+/// one is refused for the missing password.
 pub(super) async fn revoke(
     State(state): State<AppState>,
     current: CurrentSession,
@@ -146,6 +146,7 @@ pub(super) async fn revoke(
 /// `POST /api/auth/sessions/revoke-others`: signs out every device of the
 /// account but this one, after the same check as signing out one of them.
 /// Answers `204`, also when there was no other device; this session stays.
+/// A device approved but not signed in yet counts as another one.
 pub(super) async fn revoke_others(
     State(state): State<AppState>,
     current: CurrentSession,
@@ -160,6 +161,7 @@ pub(super) async fn revoke_others(
     .bind(&current.hash)
     .fetch_all(&mut *tx)
     .await?;
+    device_sign_in::withdraw_all(&mut tx, current.user.id).await?;
     session::end(&state, tx, &revoked, session::EndReason::SignedOut).await?;
     info!(user_id = %current.user.id, sessions = revoked.len(), "other devices signed out");
     Ok(StatusCode::NO_CONTENT)

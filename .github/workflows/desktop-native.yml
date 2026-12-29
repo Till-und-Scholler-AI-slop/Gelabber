@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       release_tag:
-        description: Release to build for (signing keys, pacman repository); empty for checks
+        description: Release to build for (its version and signing keys); empty for checks
         type: string
         required: false
         default: ""
@@ -562,8 +562,6 @@ jobs:
           desktop/native/scripts/fake-desktop-session.sh \
             cargo test --locked --manifest-path desktop/Cargo.toml --test voice -- --nocapture || true
 
-      # The native app (desktop/gelabber) on lavapipe under Xvfb, no server and
-      # empty settings: it must paint its setup screen and end by itself.
       # The same selection as the step for checks, so the core is built once.
       - name: Loopback call of the release build
         if: inputs.release_tag != ''
@@ -579,6 +577,8 @@ jobs:
           CORE_LIB: ${{ steps.core.outputs.lib }}
         run: desktop/packaging/native/tarball.sh "$CORE_LIB"
 
+      # The native app (desktop/gelabber) on lavapipe under Xvfb, no server and
+      # empty settings: it must paint its setup screen and end by itself.
       # Launch the shipped binary beside its media core, without the build
       # library path. Other checks reuse the debug build (GEL-586), with the
       # targets of the test run: `-p gelabber` alone resolves other features
@@ -798,8 +798,7 @@ jobs:
       # it must hold the release dependencies and the tests' mediasoup worker.
       # Raise the number in `shared-key` to start over. MESON_ARGS is in the
       # key because the worker's build script does not tell cargo it reads it.
-      # Pull requests only read. app-tests-windows reads it under the same key,
-      # the one `key: "1"` and this job's id made before (GEL-558).
+      # Pull requests only read. app-tests-windows reads it under the same key.
       - name: Rust cache
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

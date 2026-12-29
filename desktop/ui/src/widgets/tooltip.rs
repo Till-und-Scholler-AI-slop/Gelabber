@@ -89,12 +89,6 @@ impl<'a> Tooltip<'a> {
         self
     }
 
-    /// More muted lines under the title, each on its own.
-    pub fn details(mut self, lines: impl IntoIterator<Item = &'a str>) -> Self {
-        self.details.extend(lines.into_iter().map(Line::Meta));
-        self
-    }
-
     /// Calls, each a line in the text colour after its lead.
     pub fn calls(mut self, lines: impl IntoIterator<Item = (Lead, &'a str)>) -> Self {
         self.details

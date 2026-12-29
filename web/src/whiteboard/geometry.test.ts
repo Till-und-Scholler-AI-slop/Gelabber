@@ -12,7 +12,6 @@ import {
   splitStroke,
   toBoard,
   touches,
-  toView,
   wrapText,
   zoomTo,
   type Point,
@@ -85,14 +84,14 @@ describe("the view", () => {
     const place = toBoard(view, pointer);
     const near = zoomTo(view, 2, pointer);
     expect(near.scale).toBe(2);
-    expect(toView(near, place)).toEqual(pointer);
+    expect(toBoard(near, pointer)).toEqual(place);
     expect(zoomTo(view, 9, pointer).scale).toBe(4);
     expect(zoomTo(view, 0.01, pointer).scale).toBe(0.25);
   });
 
   it("goes with the hand that drags it", () => {
     const place = toBoard(view, at(40, 40));
-    expect(toView(panBy(view, 25, -10), place)).toEqual(at(65, 30));
+    expect(toBoard(panBy(view, 25, -10), at(65, 30))).toEqual(place);
   });
 
   it("steps to the next quarter", () => {
@@ -111,8 +110,8 @@ describe("the view", () => {
     });
     const wide = showAll({ x: 0, y: 0, w: 1808, h: 10 }, size);
     expect(wide.scale).toBe(0.5);
-    expect(toView(wide, at(0, 0)).x).toBe(48);
-    expect(toView(showAll(null, size), at(0, 0))).toEqual(at(500, 300));
+    expect(toBoard(wide, at(48, 0)).x).toBe(0);
+    expect(toBoard(showAll(null, size), at(500, 300))).toEqual(at(0, 0));
   });
 
   it("moves just as far as a focused note needs", () => {

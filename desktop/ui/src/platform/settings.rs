@@ -14,7 +14,31 @@ fn load() -> Map<String, Value> {
     }
 }
 
+/// The copy of a `desktop.json` that could not be read as settings.
+const DAMAGED: &str = "desktop.json.bak";
+
+/// A file that is no settings (a typo by hand) is copied to [`DAMAGED`]
+/// before a change replaces it. `Err` for one that cannot be read or copied:
+/// it stays as it is.
+fn keep_damaged() -> std::io::Result<()> {
+    let Some(path) = super::paths::file(FILE) else {
+        return Ok(());
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if bytes.is_empty() || serde_json::from_slice::<Map<String, Value>>(&bytes).is_ok() {
+        return Ok(());
+    }
+    let copy = path.with_file_name(DAMAGED);
+    tracing::warn!("{FILE} is damaged, kept as {}", copy.display());
+    std::fs::write(copy, bytes)
+}
+
 fn change(edit: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
+    keep_damaged().map_err(|e| e.to_string())?;
     let mut map = load();
     edit(&mut map);
     super::paths::write_json(FILE, &Value::Object(map), false).map_err(|e| e.to_string())
@@ -163,6 +187,22 @@ mod tests {
         assert_eq!(back["server"], "https://chat.example");
         assert_eq!(back["close_to_tray"], false);
         assert_eq!(back["future"], 1);
+    }
+
+    /// A typo by hand: the next change starts a new file, and what was in
+    /// the old one is still there to repair.
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let config = TempConfig::new("settings-damaged");
+        let damaged = r#"{"server":"https://chat.example",}"#;
+        std::fs::write(config.dir.join(FILE), damaged).unwrap();
+        set_close_to_tray(true).unwrap();
+        assert!(close_to_tray());
+        let kept = || std::fs::read_to_string(config.dir.join(DAMAGED)).unwrap();
+        assert_eq!(kept(), damaged);
+        // The new file is in order: no copy of it replaces the old one.
+        set_close_to_tray(false).unwrap();
+        assert_eq!(kept(), damaged);
     }
 
     #[test]

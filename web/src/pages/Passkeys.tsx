@@ -22,7 +22,6 @@ import {
   keepsASignIn,
   needsFreshSignIn,
   needsReauth,
-  registeredPasskeys,
   SECURITY_PATH,
   signInMethodsKey,
   signInProvider,
@@ -35,9 +34,9 @@ import { ActionRow } from "../components/ActionRow.tsx";
 import { CodeField } from "../components/CodeField.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -116,7 +115,7 @@ export function PasskeyRows({
           }}
         />
       </ActionRow>
-      {registeredPasskeys(methods).map((passkey) => (
+      {methods.passkeys.registered.map((passkey) => (
         <PasskeyRow
           key={passkey.id}
           passkey={passkey}

@@ -34,23 +34,20 @@ function exitAnimations(element: ExitTarget): Animation[] {
 /**
  * Settles once `element` has played the exit its closed state started, at
  * once when there is none (no element, reduced motion, no animation
- * support), and at the latest after `timeout`. Call it after the closed
+ * support), and at the latest after EXIT_TIMEOUT_MS. Call it after the closed
  * state is in the DOM: reading the animations starts the transitions.
  */
-export function exitFinished(
-  element: ExitTarget | null,
-  timeout = EXIT_TIMEOUT_MS,
-): Promise<void> {
+export function exitFinished(element: ExitTarget | null): Promise<void> {
   const running = element ? exitAnimations(element) : [];
   if (running.length === 0) return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, timeout);
-    void Promise.allSettled(running.map((animation) => animation.finished)).then(
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-    );
+    const timer = setTimeout(resolve, EXIT_TIMEOUT_MS);
+    void Promise.allSettled(
+      running.map((animation) => animation.finished),
+    ).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
   });
 }
 
@@ -87,7 +84,11 @@ export function mergePresence<T>(
       at = entries.findIndex((next) => next.key === entry.key) + 1;
       continue;
     }
-    entries.splice(at, 0, { key: entry.key, item: entry.item, state: "closed" });
+    entries.splice(at, 0, {
+      key: entry.key,
+      item: entry.item,
+      state: "closed",
+    });
     at += 1;
   }
   return entries;

@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
-use crate::gateway::GatewayStatus;
+use crate::gateway::{GatewayStatus, Refusal};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
@@ -553,7 +553,6 @@ pub struct State {
     /// The newest revision of them the gateway told of (GEL-220), or may
     /// have told of while the socket was down.
     pub(crate) themes_announced: i64,
-    pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
@@ -584,10 +583,9 @@ pub struct State {
     /// its data loaded: a call a start would join again stays left.
     pub voice_moved: bool,
     pub gateway: GatewayStatus,
-    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
-    /// `too_many_connections`) while it retries only slowly; `None` once
-    /// it opens.
-    pub gateway_refused: Option<String>,
+    /// Why the gateway's upgrade is turned down while it retries only
+    /// slowly; `None` once it opens.
+    pub gateway_refused: Option<Refusal>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
     /// Roles the user just picked (`true`) or handed back, by role, until
@@ -1245,18 +1243,14 @@ impl State {
 
     /// Clears all account data (sign-out, other account).
     pub fn reset_account(&mut self) {
-        let mail = self.mail;
         let public_pages = self.public_pages.take();
         let epoch = self.epoch + 1;
         *self = State {
-            mail,
             public_pages,
             epoch,
             ..State::default()
         };
     }
-
-    // ----------------------------------------------------------- badges
 
     pub fn channel_mut(&mut self, channel: Uuid) -> &mut ChannelMessages {
         self.channels.entry(channel).or_default()
@@ -1707,8 +1701,6 @@ impl State {
         self.report_notices.insert(0, notice);
         true
     }
-
-    // ----------------------------------------------------------- presence
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a

@@ -17,7 +17,7 @@ import { extname, join, normalize } from "node:path";
 
 const web = new URL("../..", import.meta.url).pathname;
 
-/** Builds and serves the pages; resolves to the origin and a `close`. */
+/** Builds and serves the pages; resolves to the origin. */
 export async function serve({ port = 5190 } = {}) {
   const ORIGIN = `http://127.0.0.1:${port}`;
 
@@ -121,7 +121,7 @@ export async function serve({ port = 5190 } = {}) {
     }
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
-  return { origin: ORIGIN, close: () => server.close() };
+  return { origin: ORIGIN };
 }
 
 if (process.argv[1] === import.meta.filename) {

@@ -510,18 +510,14 @@ pub(super) fn draw(
             .map_or_else(|| texts::people_member().to_owned(), |p| p.name.clone()),
     });
     end_notice(app, room, &all, &mut float, current.as_ref(), now);
+    let name = current.as_ref().map(|s| s.name.clone());
     float.shown = current;
-    let Some(pic) = pic else {
+    let (Some(pic), Some(name)) = (pic, name) else {
         gone(&ctx, &mut float);
         store(&ctx, float);
         video::unprefer(&ctx, app.call);
         return;
     };
-    let name = float
-        .shown
-        .as_ref()
-        .map(|s| s.name.clone())
-        .unwrap_or_default();
     let at = Corner::parse(&settings.live_float_corner);
     let size = Size::parse(&settings.live_float_size);
     let bounds = clear_of(

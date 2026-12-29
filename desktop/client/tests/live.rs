@@ -96,7 +96,11 @@ fn seeded_workspace_loads_like_the_web() {
         assert_eq!(&names[..2], ["Wohnzimmer", "Spieleabend"]);
         assert_eq!(s.servers[1].id, fx.servers.evening.id);
         assert_eq!(s.dms.len(), 1);
-        assert!(s.dms[0].is_dm_with(fx.users["jonas"].id));
+        assert!(
+            s.dms[0]
+                .as_dm()
+                .is_some_and(|dm| dm.peer.id == fx.users["jonas"].id)
+        );
         assert!(s.themes.is_some() && s.notification_privacy.is_some());
         // musik has one unread message from Jonas: a dot, no number.
         let musik = fx.servers.home.channels["musik"];
@@ -321,7 +325,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
             })
         })
     });
-    lena.toggle_reaction(message.id, "👍");
+    lena.set_reaction(message.id, "👍", true);
     wait(&jonas, "reaction arrives", |s| {
         s.find_message(message.id)
             .is_some_and(|m| m.reacted("👍", lena_id))

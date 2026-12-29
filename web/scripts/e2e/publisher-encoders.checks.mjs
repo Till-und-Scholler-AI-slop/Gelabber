@@ -133,7 +133,7 @@ function nativeFixture({
     clearTimeout,
   });
   return {
-    read: (deadlineEpochMs) =>
+    read: (deadlineEpochMs = Date.now() + 5_000) =>
       runInContext(
         `(${sampleVideoSenders.toString()})(${JSON.stringify({ deadlineEpochMs })})`,
         context,

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import {
-  TYPING_BAR_PX,
   TYPING_IDLE_MS,
   TYPING_REFRESH_MS,
   createTypingSender,
@@ -47,10 +46,6 @@ describe("presence store", () => {
       u2: "o",
       u3: "i",
     });
-  });
-
-  it("keeps the typing bar's height", () => {
-    expect(TYPING_BAR_PX).toBe(28);
   });
 });
 

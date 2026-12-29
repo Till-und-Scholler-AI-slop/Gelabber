@@ -325,24 +325,20 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         await click(f.member, "Beitreten");
         // Join/capture clicks precede async publication and source-Watch capability.
         // Require actual subscription controls; count=0 must not silently skip Watch.
-        const sourceButtons = {};
-        for (const kind of ["live"]) {
-          const tiles = liveTiles(f.member.page);
-          const start = tiles.getByRole("button", {
-            name: "Zuschauen",
-            exact: true,
-          });
-          await start.first().waitFor({ state: "visible", timeout: 20_000 });
-          sourceButtons[kind] = await start.count();
-          check(
-            sourceButtons[kind] === 1,
-            "fixture-source-watch-control-not-unique",
-          );
-          await start.first().click();
-          await tiles
-            .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
-            .waitFor();
-        }
+        const tiles = liveTiles(f.member.page);
+        const start = tiles.getByRole("button", {
+          name: "Zuschauen",
+          exact: true,
+        });
+        await start.first().waitFor({ state: "visible", timeout: 20_000 });
+        check(
+          (await start.count()) === 1,
+          "fixture-source-watch-control-not-unique",
+        );
+        await start.first().click();
+        await tiles
+          .getByRole("button", { name: "Nicht mehr zuschauen", exact: true })
+          .waitFor();
         const held = await until(
           () => snapshot(f.member),
           (s) => s.heldVideoTracks === 2,
@@ -362,7 +358,6 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         return {
           publisherBefore,
           publisherReady,
-          sourceButtons,
           held,
           consumerAnnouncementOrder: "reversed",
           deliveredKinds: kinds,
@@ -539,6 +534,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         };
       } catch (error) {
         const observed = await snapshot(f.owner).catch(() => null);
+        // Evidence only: a read that fails never replaces the reason.
         const diagnostics = {
           cameraFixtureWarmup,
           // With the RPC and consumer times below, where a slow retry spent
@@ -548,12 +544,12 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           sdpRejectionErrors: observed?.rejectedSdpErrors ?? [],
           publisherLive: await nativeEvaluate(f.owner, samplePublicationFlow, {
             kind: "s",
-          }),
+          }).catch(() => null),
           subscriberLive: await nativeEvaluate(
             f.member,
             samplePublicationFlow,
             { kind: "s" },
-          ),
+          ).catch(() => null),
         };
         if (retryClickedAt !== null) {
           diagnostics.retrySteps = retrySteps(
@@ -573,9 +569,10 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         }
         throw new CheckFailure("sdp-fault-interface-error", diagnostics);
       } finally {
+        // A page that cannot take this fails the next case by itself.
         await nativeEvaluate(f.owner, () => {
           window.__e2e.rejectNextVideoAnswer = false;
-        });
+        }).catch(() => null);
       }
     },
   );
@@ -671,7 +668,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
             selected.watchVideoSources.foreign === 0 &&
             selected.duplicateAudioPlaybackTracks === 0 &&
             // A Live is watched inside the call, which takes the microphone
-            // once (since 2026-10-22); watching takes no second capture.
+            // once; watching takes no second capture.
             selected.micCalls === 1,
           "watch-foreign-source-or-duplicate-audio",
           { selected },

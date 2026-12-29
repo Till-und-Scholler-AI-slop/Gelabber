@@ -868,8 +868,6 @@ impl Client {
         );
     }
 
-    // ------------------------------------------------- account & settings
-
     /// "Übergeben": `user` becomes the server's owner. The answer (the
     /// caller now a member) goes into the list and the detail in the same
     /// write that settles the op, as the web's `mergeServer`, so the
@@ -941,8 +939,6 @@ impl Client {
             }
         });
     }
-
-    // ------------------------------------------------------------- gateway
 }
 
 /// A server's new settings, in the list and its detail.

@@ -37,14 +37,13 @@ pub async fn connect(addr: SocketAddr, client: &Client) -> Ws {
 
 /// `client`'s socket on `path`, as the desktop app of `version` opens it
 /// (`Gelabber-Desktop/<version> (linux)`).
-#[allow(dead_code)]
 pub async fn connect_app(addr: SocketAddr, path: &str, client: &Client, version: &str) -> Ws {
     let agent = format!("Gelabber-Desktop/{version} (linux)");
     let session = session_cookie(&client.jar[SESSION]);
     connect_with(addr, path, &[(COOKIE, session), (USER_AGENT, agent)]).await
 }
 
-/// A socket on `path` (`/ws?caps=dnd`, say) with the session cookie and
+/// A socket on `path` (`/ws?knows=events`, say) with the session cookie and
 /// `Origin` header given, if any. Panics unless the upgrade succeeds.
 pub async fn connect_to(
     addr: SocketAddr,
@@ -118,7 +117,6 @@ async fn next_before(ws: &mut Ws, deadline: Instant) -> Option<Value> {
 /// Hands `ws` to a background task that answers the server's heartbeats
 /// until the socket closes, so its account stays online however long the
 /// test goes on without waiting on it. Every other frame is dropped.
-#[allow(dead_code)]
 pub fn answer_heartbeats(mut ws: Ws) {
     tokio::spawn(async move {
         while let Some(Ok(message)) = ws.next().await {
@@ -201,7 +199,6 @@ async fn skipping(
 /// came before a marker event published now is all that a request which
 /// already returned sent there. Returns the deltas of the events on the
 /// server topic itself (not a channel's) before the marker.
-#[allow(dead_code)]
 pub async fn server_deltas(
     state: &gelabber_api::AppState,
     ws: &mut Ws,

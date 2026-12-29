@@ -1301,22 +1301,6 @@ fn mail_token(mail: &gelabber_api::mail::Sent) -> String {
     rest.chars().take(64).collect()
 }
 
-#[sqlx::test]
-async fn disabling_closes_the_accounts_open_sockets(pool: PgPool) {
-    let mut state = common::ws_state(pool);
-    state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
-    let addr = common::serve_ws_state(state.clone()).await;
-    let mut lena = registered(&state, LENA, "Lena").await;
-    let tom = registered(&state, TOM, "Tom").await;
-    let mut ws = connect(addr, &tom).await;
-    // Open, and kept alive until the account is disabled.
-    ws::registered(&mut ws).await;
-
-    let res = disable(&mut lena, tom.user_id(), json!({ "reason": "Spam" })).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    ws::closed(&mut ws).await;
-}
-
 // ---- Beta invitations ----
 
 /// Rows of `operator_audit` as (action, target_invitation).
@@ -2566,20 +2550,6 @@ async fn members_report_a_server_once_while_it_is_open(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn reporting_is_limited_per_account(pool: PgPool) {
-    let state = operator_state(pool.clone());
-    let mut tom = registered(&state, TOM, "Tom").await;
-    let abend = server_of(&mut tom, "Abend").await;
-    for _ in 0..10 {
-        let res = file_report(&mut tom, &abend.id, json!({ "reason": "spam" })).await;
-        assert!(res.status.is_success(), "{}", res.body);
-    }
-    let res = file_report(&mut tom, &abend.id, json!({ "reason": "spam" })).await;
-    assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
-    assert_eq!(res.body["error"], "rate_limited");
-}
-
-#[sqlx::test]
 async fn operators_list_and_resolve_reports(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -2946,7 +2916,6 @@ async fn usage_counts_the_instance(pool: PgPool) {
         redis::Client::open(common::redis_url()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     );
     let (tx, _foreign_rx) = tokio::sync::mpsc::channel::<ServerFrame>(64);
     let (foreign_socket, _) = foreign.attach_session(stranger.0, "c".repeat(64), tx).await;

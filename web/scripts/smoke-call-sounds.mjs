@@ -10,11 +10,7 @@ assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
 assert.ok(!url.username && !url.password && !url.search && !url.hash);
 const results = [];
 for (const engine of [chromium, firefox]) {
-  const browser = await engine.launch(
-    engine === chromium && process.env.BRAVE_PATH
-      ? { executablePath: process.env.BRAVE_PATH }
-      : {},
-  );
+  const browser = await engine.launch();
   try {
     const page = await browser.newPage({
       viewport: { width: 390, height: 844 },
@@ -146,11 +142,6 @@ for (const engine of [chromium, firefox]) {
     // A sound can be heard before it is switched on.
     await listen.click();
     await page.waitForFunction(() => window.probe.ended === 4);
-    if (process.env.GELABBER_CALL_SOUNDS_SCREENSHOT)
-      await page.screenshot({
-        path: `${process.env.GELABBER_CALL_SOUNDS_SCREENSHOT}-${engine.name()}.png`,
-        fullPage: true,
-      });
     results.push({
       engine: engine.name(),
       version: browser.version(),

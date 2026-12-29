@@ -1,6 +1,8 @@
 //! The operator audit trail (`operator_audit`). Every operator route except
-//! the area bootstrap (`GET /api/operator`) and the feedback image
-//! (`GET /api/operator/feedback/{id}/image`) writes exactly one row: a
+//! the area bootstrap (`GET /api/operator`), the operator's own settings
+//! (`PATCH /api/operator/preferences`), a feedback entry's image and
+//! diagnostics (`GET /api/operator/feedback/{id}/image`, `…/diagnostics`) and
+//! disabling an account that is disabled already writes exactly one row: a
 //! mutation inside its own transaction, a read after it succeeded. There is
 //! no read API; `deploy/README.md` documents the SQL.
 

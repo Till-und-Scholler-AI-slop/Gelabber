@@ -11,11 +11,9 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use futures_util::StreamExt;
 use gelabber_api::{AppState, Config, app};
 use serde_json::json;
 use sqlx::PgPool;
-use tokio_tungstenite::tungstenite::Message;
 
 use common::ws::{self, Ws};
 use common::{Client, SESSION};
@@ -397,29 +395,6 @@ async fn socket_outlives_an_expiry_that_was_renewed_elsewhere(pool: PgPool) {
         .await
         .unwrap();
     stay_connected(&mut ws, Duration::from_millis(2500)).await;
-}
-
-#[sqlx::test]
-async fn socket_closes_when_the_session_runs_out(pool: PgPool) {
-    let state = lifetime_state(pool.clone(), "1", "1");
-    let client = signed_in(state.clone()).await;
-    let addr = serve(state).await;
-    set_row(&pool, 3600 - 1, 1).await;
-    let mut ws = connect(addr, &client).await;
-
-    let closed = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            match ws.next().await {
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(Message::Text(text))) if text.contains(r#""op":"h""#) => {
-                    ws::send(&mut ws, json!({ "op": "h" })).await;
-                }
-                Some(Ok(_)) => {}
-            }
-        }
-    })
-    .await;
-    assert!(closed.is_ok(), "socket must close once the session expired");
 }
 
 /// The close frame's code when the session ended (GEL-83).

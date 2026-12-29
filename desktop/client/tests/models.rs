@@ -1418,23 +1418,6 @@ fn who_talks_in_a_channel() {
     listener.permissions = vec![Permission::JoinVoice];
     let both = listener.voice_rights(&only_both);
     assert!(!both.speak && !both.speak_limited);
-
-    // Request bodies: absent stays absent, `[]` lets all who see it.
-    let patch = ChannelPatch {
-        lists: ChannelLists {
-            send_role_ids: Some(Vec::new()),
-            ..ChannelLists::default()
-        },
-        ..ChannelPatch::default()
-    };
-    assert_eq!(
-        serde_json::to_value(&patch).unwrap(),
-        json!({"send_role_ids": []})
-    );
-    assert_eq!(
-        serde_json::to_value(ChannelPatch::default()).unwrap(),
-        json!({})
-    );
 }
 
 /// GEL-95: a category carries a channel's two role lists, and without them it

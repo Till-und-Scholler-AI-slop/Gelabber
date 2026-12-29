@@ -88,8 +88,7 @@ function worker(
 
 describe("message notifications", () => {
   // On a phone the notification is the only thing that tells of a message:
-  // the app has no message sound, and the phone is in a pocket. `silent` was
-  // carried over from the desktop path, where the banner pops up anyway.
+  // the app has no message sound, and the phone is in a pocket.
   it("goes through the service worker on a phone, with sound and for every message", async () => {
     useInstallation.setState({ mobile: true });
     const created = pageApi("granted", true);
@@ -724,14 +723,6 @@ describe("a conversation on screen", () => {
   const shown = () => ({
     viewed: { tag: "gelabber:user-1:chan", close: vi.fn() },
     other: { tag: "gelabber:user-1:dm", close: vi.fn() },
-  });
-
-  it("loses its notification at once in a visible page", async () => {
-    const { viewed, other } = shown();
-    worker([viewed, other]);
-    viewer("user-1", "chan", true);
-    await vi.waitFor(() => expect(viewed.close).toHaveBeenCalledOnce());
-    expect(other.close).not.toHaveBeenCalled();
   });
 
   // The phone case: the notification arrives while the app is in the

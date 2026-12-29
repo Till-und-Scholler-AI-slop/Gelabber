@@ -850,6 +850,32 @@ async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool
     assert_eq!(dm["request"]["incoming"], false, "{dm}");
 }
 
+/// Ada takes no message requests and opens a DM with Cara without writing:
+/// that does not let Cara start one (GEL-804).
+#[sqlx::test]
+async fn an_empty_request_is_not_turned_around_while_requests_are_off(pool: PgPool) {
+    let (mut ada, _bob, mut cara, _) = club(pool).await;
+    take_message_requests(&mut ada, false).await;
+    let (status, dm) = open_dm(&mut ada, cara.user_id()).await;
+    assert_eq!(status, StatusCode::CREATED, "{dm}");
+
+    let (status, refused) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], "dm_not_allowed");
+    let profile = format!("/api/users/{}", ada.user_id());
+    let res = cara.send(Method::GET, &profile, None).await;
+    assert_eq!(res.body["can_message"], false, "{}", res.body);
+
+    // Ada's own request is still hers to write.
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut ada, &channel, "Hallo Cara").await;
+
+    // It is Cara's to answer now, whatever Ada's setting.
+    let (status, dm) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::OK, "{dm}");
+    assert_eq!(dm["request"]["incoming"], true, "{dm}");
+}
+
 #[sqlx::test]
 async fn a_request_stays_writable_when_requests_go_off(pool: PgPool) {
     let (mut ada, _bob, mut cara, _) = club(pool).await;

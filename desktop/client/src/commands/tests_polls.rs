@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::tests::{routes, signed_in, wait};
 use super::*;
 use crate::gateway::GatewayEvent;
@@ -40,7 +42,10 @@ fn settled(client: &Client) -> bool {
 
 #[test]
 fn quick_clicks_end_in_the_last_one() {
-    let (url, seen) = routes(|line| {
+    let server = Arc::new(parking_lot::Mutex::new(()));
+    let (busy, held) = (server.clone(), server.lock());
+    let (url, seen) = routes(move |line| {
+        drop(busy.lock());
         let answer = if line.contains("/votes/1") {
             poll(3, [1, 1], &[1])
         } else {
@@ -53,6 +58,7 @@ fn quick_clicks_end_in_the_last_one() {
     client.toggle_poll_vote(POLL, 1);
     // Before any answer.
     assert_eq!(shown(&client), (2, Some(vec![1])));
+    drop(held);
     wait("the votes settle", || settled(&client));
     assert_eq!(shown(&client), (2, Some(vec![1])));
     let last = format!("PUT /api/messages/{POLL}/poll/votes/1 HTTP/1.1");
@@ -61,16 +67,22 @@ fn quick_clicks_end_in_the_last_one() {
 
 #[test]
 fn a_refused_vote_goes_back_and_says_so() {
-    let (url, _) = routes(|line| match line.starts_with("PUT") {
-        true => (
-            "422 Unprocessable Entity",
-            r#"{"error":"validation_failed","fields":{"poll":"ended"}}"#.into(),
-        ),
-        false => ("500 Internal Server Error", String::new()),
+    let server = Arc::new(parking_lot::Mutex::new(()));
+    let (busy, held) = (server.clone(), server.lock());
+    let (url, _) = routes(move |line| {
+        drop(busy.lock());
+        match line.starts_with("PUT") {
+            true => (
+                "422 Unprocessable Entity",
+                r#"{"error":"validation_failed","fields":{"poll":"ended"}}"#.into(),
+            ),
+            false => ("500 Internal Server Error", String::new()),
+        }
     });
     let client = client(&url);
     client.toggle_poll_vote(POLL, 0);
     assert_eq!(shown(&client), (2, Some(vec![0])));
+    drop(held);
     wait("the vote settles", || settled(&client));
     assert_eq!(shown(&client), (1, Some(vec![])));
     let notices = client.take_notices();

@@ -94,11 +94,6 @@ async fn connect(addr: std::net::SocketAddr, client: &Client) -> Ws {
     ws::connect_to(addr, "/ws", Some(&client.jar[SESSION]), None).await
 }
 
-/// The socket as the app (and the web client before v0.14.1) opens it.
-async fn connect_app(addr: std::net::SocketAddr, client: &Client) -> Ws {
-    ws::connect_to(addr, "/ws?caps=dnd", Some(&client.jar[SESSION]), None).await
-}
-
 async fn set_mode(client: &mut Client, body: Value) -> Value {
     let res = client
         .send(Method::PUT, "/api/me/presence", Some(body))
@@ -252,7 +247,7 @@ async fn others_see_the_mode_and_the_own_sockets_hear_it(pool: PgPool) {
     // A socket going idle does not change what others see, on the web
     // (`ada_ws`) and in the app.
     send(&mut bob_ws, json!({ "op": "p", "st": "i" })).await;
-    let mut late = connect_app(addr, &owner).await;
+    let mut late = connect(addr, &owner).await;
     assert_eq!(
         listed(&watch(&mut late, server).await, &bob).as_deref(),
         Some("d")

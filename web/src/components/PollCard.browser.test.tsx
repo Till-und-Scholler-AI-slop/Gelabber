@@ -298,6 +298,16 @@ describe("a poll", () => {
     await expect.element(count).toHaveFocus();
   });
 
+  it("says that a broken list of voters could not be loaded, not that nobody voted", async () => {
+    answer = (path) => (path === "/users/me/blocks" ? [] : {});
+    await show(message({ poll: poll([2, 0], 2) }));
+    await page.getByRole("button", { name: /Stimmen für „Ja“$/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Stimmen für „Ja“" });
+    await expect
+      .element(dialog.getByRole("button", { name: "Erneut versuchen" }))
+      .toBeVisible();
+  });
+
   it("is ended by its author or a moderator, who is asked first, and leaves the keyboard on the message", async () => {
     const theirs = await show(message({ poll: poll([1, 0], 1) }));
     const end = page.getByRole("button", { name: "Umfrage beenden" });

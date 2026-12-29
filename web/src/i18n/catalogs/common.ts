@@ -1,5 +1,4 @@
-// Words many surfaces share. Extraction batches only read this namespace;
-// a batch that needs another shared word keeps it in its own namespace.
+// Words many surfaces share.
 import { defineCatalog } from "../catalog.ts";
 
 export const common = defineCatalog(

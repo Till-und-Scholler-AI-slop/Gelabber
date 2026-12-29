@@ -165,7 +165,7 @@ pub fn show(
             app,
             rect,
             failed.then_some(shell::channels_load_failed()),
-            &mut || app_refresh(app, server),
+            &mut || app.client.refresh_server(server),
         );
         return;
     };
@@ -478,9 +478,9 @@ pub fn show(
     // Members have each channel's menu ("…") as its action: its
     // notifications.
     let hint = if can_manage || rows.iter().any(|row| matches!(row, Row::Channel(_))) {
-        common::row_hint_text()
+        shell::channels_key_hint_actions()
     } else {
-        common::list_hint_text()
+        shell::channels_key_hint()
     };
     common::list_hint(ui, list, Id::unique(("channel-list", server)), hint);
     // The open conversation shows its draft in the composer already.
@@ -693,10 +693,6 @@ pub fn show(
             ui.ctx().request_repaint();
         }
     }
-}
-
-fn app_refresh(app: &AppCtx, server: Uuid) {
-    app.client.refresh_server(server);
 }
 
 /// The rows of servers/rows.ts `personalRows`, each voice room followed by
@@ -1818,7 +1814,6 @@ struct ServerMenu {
 
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
 /// 36px items with muted icons.
-#[allow(clippy::too_many_arguments)]
 fn server_menu(
     ui: &mut Ui,
     app: &mut AppCtx,
