@@ -274,7 +274,7 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
                 };
             }
             let readable = poll::one_line(message, &names, &channels);
-            let text = super::message_toasts::preview_text(
+            let text = crate::platform::notify::rules::preview_text(
                 &readable,
                 &message.attachments,
                 message.gif.is_some(),

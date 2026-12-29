@@ -182,6 +182,8 @@ describe("message toast rules", () => {
     expect(previewText("", true)).toBe("Datei");
     expect(previewText("x".repeat(200), false).endsWith("…")).toBe(true);
     expect(previewText("x".repeat(200), false).length).toBeLessThanOrEqual(140);
+    const letters = "a".repeat(136);
+    expect(previewText(`${letters}😀 und mehr`, false)).toBe(`${letters}…`);
   });
 
   it("names a voice message by its length", () => {

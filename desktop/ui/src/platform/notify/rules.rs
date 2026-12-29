@@ -298,7 +298,9 @@ pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
         // UTF-16 units, as `String.length` counts them.
         let units: Vec<u16> = trimmed.encode_utf16().collect();
         if units.len() > 140 {
-            return format!("{}…", String::from_utf16_lossy(&units[..137])); // i18n-ok
+            // Not between the two units of an emoji.
+            let end = 137 - usize::from((0xD800..0xDC00).contains(&units[136]));
+            return format!("{}…", String::from_utf16_lossy(&units[..end])); // i18n-ok
         }
         return trimmed;
     }
@@ -1581,6 +1583,11 @@ mod tests {
         let cut = preview_text(&long, &[], false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
+        let letters = "a".repeat(136);
+        assert_eq!(
+            preview_text(&format!("{letters}😀 und mehr"), &[], false),
+            format!("{letters}…")
+        );
         // GEL-514, Rafi's decisions: a mention's title is the person, the
         // place the text's first line (F12); several of a channel are
         // titled by place, the author before the text (F13).
