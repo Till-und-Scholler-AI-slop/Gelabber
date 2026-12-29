@@ -2,7 +2,7 @@
 //! API and the media server that lets the test act while a request waits.
 
 use futures_util::{SinkExt, StreamExt};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::tests::session;
@@ -13,25 +13,34 @@ use crate::Call;
 /// A `w`'s user and whether it was watched, as the media server heard it.
 type Watched = (Uuid, bool);
 
-/// Hands out a media ticket, then takes the media socket: each `w` goes to
-/// `heard`, and is answered once `heard` has returned.
-async fn serve(listener: tokio::net::TcpListener, mut heard: impl FnMut(Watched)) {
-    let (mut stream, _) = listener.accept().await.expect("the ticket's request");
-    let mut request = [0; 4096];
-    let read = stream.read(&mut request).await.expect("a request");
-    let request = String::from_utf8_lossy(&request[..read]);
-    assert!(request.contains("/media-ticket"), "{request}");
-    let ticket = json!({
-        "ticket": "t", "expires_in": 60, "media_path": "/media/ws", "ice_servers": [],
-    })
-    .to_string();
+/// Answers one request to the API, if it asks for `path`.
+async fn answer_api(listener: &tokio::net::TcpListener, path: &str, body: Value) {
+    let (stream, _) = listener.accept().await.expect("a request to the API");
+    let mut stream = tokio::io::BufReader::new(stream);
+    let mut line = String::new();
+    stream.read_line(&mut line).await.expect("a request line");
+    assert!(line.contains(path), "{line}");
+    while line.trim() != "" {
+        line.clear();
+        stream.read_line(&mut line).await.expect("a header");
+    }
+    let body = body.to_string();
     let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{ticket}",
-        ticket.len()
+         Connection: close\r\n\r\n{body}",
+        body.len()
     );
     stream.write_all(reply.as_bytes()).await.expect("answered");
-    drop(stream);
+}
+
+/// Hands out a CSRF token and a media ticket, then takes the media socket:
+/// each `w` goes to `heard`, and is answered once `heard` has returned.
+async fn serve(listener: tokio::net::TcpListener, mut heard: impl FnMut(Watched)) {
+    answer_api(&listener, "/auth/session", json!({ "csrf_token": "c" })).await;
+    let ticket = json!({
+        "ticket": "t", "expires_in": 60, "media_path": "/media/ws", "ice_servers": [],
+    });
+    answer_api(&listener, "/media-ticket", ticket).await;
 
     let (stream, _) = listener.accept().await.expect("the media socket");
     let mut socket = tokio_tungstenite::accept_async(stream)
