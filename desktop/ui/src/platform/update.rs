@@ -451,6 +451,8 @@ pub fn download_client() -> Result<reqwest::Client, Problem> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(60))
+        // The package as it was signed, with its length for the progress.
+        .no_gzip()
         .user_agent(concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| Problem::not_started(&e))
@@ -1597,6 +1599,41 @@ mod tests {
         assert!(!old.exists());
         assert!(other.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The manifest and the package come as they are stored, never
+    /// compressed on the way: the signature covers those bytes, and the
+    /// progress needs their length.
+    #[test]
+    fn the_updater_does_not_ask_for_compressed_answers() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!(
+            "http://{}/gelabber-setup.exe",
+            listener.local_addr().unwrap()
+        );
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let n = stream.read(&mut request).unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            String::from_utf8_lossy(&request[..n]).to_lowercase()
+        });
+        let dir = temp_dir("identity");
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
+        let http = download_client().unwrap();
+        let missing = client.block_on(download(
+            &http,
+            &url,
+            SIG_A,
+            KEY_A,
+            "0.9.1",
+            &dir,
+            |_, _| {},
+        ));
+        assert!(missing.is_err());
+        let request = server.join().unwrap();
+        assert!(!request.contains("accept-encoding"), "{request}");
     }
 
     /// A manifest may name a body without end: the download stops at the cap.

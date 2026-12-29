@@ -2526,7 +2526,7 @@ impl Http {
         if !res.status().is_success() {
             return Ok(PublicPages::default());
         }
-        let Ok(bytes) = res.bytes().await else {
+        let Ok(bytes) = crate::http::read_answer(res).await else {
             return Ok(PublicPages::default());
         };
         Ok(serde_json::from_slice::<serde_json::Value>(&bytes)
