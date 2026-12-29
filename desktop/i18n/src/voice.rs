@@ -235,8 +235,6 @@ crate::strings! {
         | "Someone";
     notice_sound_unavailable = "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter."
         | "Your browser didn’t share any Live audio. The video keeps going.";
-    notice_sound_unsupported = "Dieser Medienserver unterstützt Live-Ton noch nicht. Das Video läuft weiter."
-        | "This media server doesn’t support Live audio yet. The video keeps going.";
     notice_sound_ended = "Der Live-Ton wurde beendet. Das Video läuft weiter."
         | "The Live audio has ended. The video keeps going.";
     notice_sound_next_live = "Ton ab dem nächsten Live."

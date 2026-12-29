@@ -735,7 +735,7 @@ pub enum ClientFrame {
     /// is, no Web Push goes to the account. `c` is the conversation it
     /// shows in front, `n` that this client shows system notifications
     /// itself (the desktop app with them on): both feed the account's `nf`
-    /// (GEL-125). Clients before v0.15 send only `on`.
+    /// (GEL-125). Only `on` is required.
     #[serde(rename = "f")]
     Focus {
         on: bool,
