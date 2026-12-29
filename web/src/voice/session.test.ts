@@ -770,7 +770,6 @@ describe("voice session", () => {
     resetUserVolumesForTests();
     trackSeq = 0;
     vi.restoreAllMocks();
-    vi.useRealTimers();
   });
 
   // GEL-820: the first call of a page waited for the SDK after its ticket.
@@ -3823,7 +3822,6 @@ describe("source and transport continuity", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
-    vi.useRealTimers();
   });
 
   async function connected(options?: Parameters<typeof install>[0]) {
@@ -4891,7 +4889,6 @@ describe("authoritative mediasoup session lifecycle", () => {
     resetLiveVolumesForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    vi.useRealTimers();
   });
   async function joined(options?: Parameters<typeof install>[0]) {
     const env = install(options);

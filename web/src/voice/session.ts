@@ -2478,16 +2478,10 @@ async function startPeer(
   recovering = false,
 ): Promise<void> {
   const mine = voice.seat.generation + 1;
-  const resumeCamera = useVoice.getState().camera;
-  const resumeShare = useVoice.getState().sharing;
   stopPeer(recovering);
   voice.seat.generation = mine;
   voice.seatStarting = mine;
   const join = voice.micJoin;
-  if (!recovering) {
-    if (resumeCamera) useVoice.setState({ camera: true });
-    if (resumeShare) useVoice.setState({ sharing: true });
-  }
   const fetchTicket = voice.deps?.fetchTicket ?? requestMediaTicket;
   const openMedia = voice.deps?.openMedia ?? openMediaSocket;
   const getUserMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
@@ -2735,7 +2729,7 @@ async function startPeer(
   const wanted = useVoice.getState();
   if (
     !recovering &&
-    (wanted.camera || resumeCamera) &&
+    wanted.camera &&
     !wanted.localCamera &&
     !captureOpen("v")
   ) {
@@ -2743,7 +2737,7 @@ async function startPeer(
   }
   if (
     !recovering &&
-    (wanted.sharing || resumeShare) &&
+    wanted.sharing &&
     !wanted.localScreen &&
     !captureOpen("s")
   ) {
