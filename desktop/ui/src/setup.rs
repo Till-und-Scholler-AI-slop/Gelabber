@@ -915,7 +915,8 @@ impl eframe::App for Launcher {
         if !matches!(self.stage, Stage::App { .. }) {
             self.toasts.take_queued(&ctx);
             // Its toasts carry no action to follow.
-            let _ = self.toasts.show(ui, true);
+            let _ = self.toasts.show(ui);
+            crate::notices::finish(&ctx);
         }
     }
 
@@ -1260,7 +1261,7 @@ mod tests {
         redirect_allowed, request_failure, server_origin,
     };
     use crate::app::testkit::{
-        FakeApi, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+        FakeApi, Reply, choose, click_role, launcher, wait_for, wait_for_label, wait_for_path,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::type_into;
@@ -1416,7 +1417,7 @@ mod tests {
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
+        choose(&mut harness, &["Konto wechseln", "Adresse wechseln …"]);
         wait_for(&mut harness, "the setup", |h| h.state().in_setup());
         let back = format!("Zurück zu {}", host(&api));
         wait_for_label(&mut harness, &back);
@@ -1567,7 +1568,7 @@ mod tests {
         });
         let question = "Anruf verlassen und Adresse wechseln?";
         crate::app::testkit::open_account(&mut harness, "Lena");
-        click_role(&mut harness, Role::MenuItem, "Adresse wechseln …");
+        choose(&mut harness, &["Konto wechseln", "Adresse wechseln …"]);
         wait_for_label(&mut harness, question);
         assert!(
             !harness.state().in_setup(),

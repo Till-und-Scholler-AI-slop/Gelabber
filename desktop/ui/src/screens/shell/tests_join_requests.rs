@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, choose, click_last, click_role, launcher, lena, member_workspace, query,
+    FakeApi, HOME, Reply, click_last, click_role, launcher, lena, member_workspace, query,
     wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;

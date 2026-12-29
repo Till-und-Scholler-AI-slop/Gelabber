@@ -292,7 +292,7 @@ fn kbd(ui: &Ui, painter: &egui::Painter, keys: &str, right: f32, cy: f32, theme:
     );
     painter.rect_stroke(
         r,
-        corner(5.0),
+        corner(theme.radius.sm),
         Stroke::new(1.0, c.border_strong),
         StrokeKind::Inside,
     );
@@ -631,7 +631,8 @@ fn shared(
                     pos2(tile.right() - 6.0 - tag.width() - 12.0, tile.top() + 6.0),
                     pos2(tile.right() - 6.0, tile.top() + 6.0 + 20.0),
                 );
-                ui.painter().rect_filled(t, corner(5.0), rooms::CHIP);
+                ui.painter()
+                    .rect_filled(t, corner(theme.radius.sm), rooms::CHIP);
                 paint_mid(ui.painter(), &tag, t.left() + 6.0, t.center().y);
             }
         } else {

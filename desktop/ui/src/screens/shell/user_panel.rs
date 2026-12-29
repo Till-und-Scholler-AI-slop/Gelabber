@@ -5,8 +5,8 @@
 //! your status, written right there, then your presence, what is saved and
 //! planned, the settings, the other accounts and help. With the channel list
 //! folded only the avatar is left, at the rail's foot; the menu has the
-//! rest. An update put off with "Später" stays in the menu, with a dot on
-//! the avatar (GEL-270).
+//! rest. An update that waits for a restart has a row over the panel and an
+//! entry in the menu, with a dot on the avatar while the list is folded.
 
 use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::{
@@ -15,7 +15,7 @@ use gelabber_client::{
 use gelabber_i18n::{chat as texts, common as words, shell};
 use uuid::Uuid;
 
-use super::common::{self, line};
+use super::common::{self, line, paint_mid};
 use super::row_menu::{self, Entry, Fold, Item, Owner};
 use super::status_editor::StatusDraft;
 use crate::app::{AccountChange, AppCtx};
@@ -23,7 +23,7 @@ use crate::icons::{self, Icon};
 use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text;
-use crate::theme::{Theme, motion as times};
+use crate::theme::{Theme, control, motion as times, space};
 use crate::widgets::{AvatarFrame, Presence, TextField, framed, hairline_h, motion, row_fill};
 
 /// The status field in the account's menu.
@@ -225,8 +225,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     if feedback_replies(ui.ctx(), app) {
         news.push(shell::user_panel_feedback_unread().to_owned());
     }
-    if update_waiting(ui.ctx()).is_some() {
-        news.push(gelabber_i18n::app::update_ready().to_owned());
+    if let Some(update) = update_waiting(ui.ctx()).filter(|_| compact) {
+        news.extend(update.entry());
     }
     if let Some(due) = saved_due.filter(|due| compact && *due > 0) {
         news.push(texts::bookmarks_title_due(due as u64));
@@ -310,6 +310,64 @@ fn feedback_replies(ctx: &egui::Context, app: &AppCtx) -> bool {
     feedback::enabled(ctx, app) == Some(true) && feedback::unread(ctx, app) > 0
 }
 
+/// The row over your own while an update waits.
+const UPDATE_ROW: f32 = control::SM + 2.0 * space::S1;
+
+/// How much room [`update_row`] takes: it unfolds.
+pub fn update_height(ctx: &egui::Context) -> f32 {
+    let height = update_waiting(ctx).map_or(0.0, |_| UPDATE_ROW);
+    motion::list_shift_in(ctx, "update-row", height, times::PANEL)
+}
+
+/// "Neu starten für 0.9.1" at the account, once the update is loaded; or
+/// the way to the new version. The tooltip says what is new (GEL-286).
+pub fn update_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
+    let Some(update) = update_waiting(ui.ctx()) else {
+        return;
+    };
+    let Some(label) = update.entry() else { return };
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let row = Rect::from_min_size(
+        rect.min + Vec2::new(space::S2, space::S1),
+        Vec2::new(rect.width() - 1.0 - 2.0 * space::S2, control::SM),
+    );
+    let response = common::click(&mut ui, row, Id::unique("user-panel-update"));
+    crate::widgets::announce(&response, egui::Role::Button, &label);
+    common::fill(
+        ui.painter(),
+        row,
+        theme.radius.sm,
+        row_fill(&response, false),
+    );
+    common::focus_visible(&ui, &response, row, theme.radius.sm);
+    let mid = row.center().y;
+    let icon = pos2(row.left() + space::S2, mid - icons::MD / 2.0);
+    icons::paint(ui.painter(), Icon::Download, icon, icons::MD, c.accent_text);
+    let x = icon.x + icons::MD + space::S2;
+    let words = line(
+        &ui,
+        &label,
+        text::UI.weight(600.0),
+        c.text,
+        row.right() - space::S2 - x,
+    );
+    paint_mid(ui.painter(), &words, x, mid);
+    let act = if update.offer == Offer::Restart {
+        Act::InstallUpdate
+    } else {
+        Act::DownloadUpdate
+    };
+    if response.clicked() {
+        run(ui.ctx(), app, act);
+    }
+    if let Some(new) = update.detail() {
+        response.on_hover_text(new);
+    }
+}
+
 /// An update that waits for a click.
 fn update_waiting(ctx: &egui::Context) -> Option<Notice> {
     update::setup_view(ctx)?.waiting().cloned()
@@ -366,7 +424,7 @@ fn you_id() -> Id {
 /// What an entry of the account's menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act {
-    /// An update the Windows setup installs: as the notice's button.
+    /// An update the Windows setup installs: the app restarts.
     InstallUpdate,
     /// An update from the release page, in the system browser.
     DownloadUpdate,
@@ -443,14 +501,13 @@ fn menu(facts: &Facts) -> Vec<Entry> {
     let count = |n: u64| (n > 0).then(|| n.to_string());
     let mut waits = Vec::new();
     if let Some(update) = &facts.update
-        && let Some(action) = update.offer.action()
+        && let Some(label) = update.entry()
     {
         let act = if update.offer == Offer::Restart {
             Act::InstallUpdate
         } else {
             Act::DownloadUpdate
         };
-        let label = gelabber_i18n::app::update_entry(action, &update.version);
         let item = entry(&label, Icon::Download, act);
         waits.push(if act == Act::DownloadUpdate {
             item.outside().entry()
@@ -584,7 +641,6 @@ pub(super) fn run(ctx: &egui::Context, app: &mut AppCtx, act: Act) {
     // The avatar takes the focus back from the dialogs.
     let opened = || crate::widgets::opener::opened_from(ctx, profile_id());
     match act {
-        // As the notice's button, which comes back to show how far it is.
         Act::InstallUpdate => update::ask(ctx, SetupAsk::Install),
         Act::DownloadUpdate => {
             if let Some(notice) = update_waiting(ctx) {
@@ -1894,12 +1950,10 @@ mod tests {
         assert_eq!(route, crate::route::Route::Server(HOME.parse().unwrap()));
     }
 
-    /// An update put off with "Später" stays in reach (GEL-270): a dot on
-    /// the avatar that its name explains, and the menu's first entry, which
-    /// installs as the notice's button does, or opens
-    /// the release page in the browser.
+    /// GEL-909: a loaded update has a row over the panel and an entry in
+    /// the menu; with the list folded a dot on the avatar (GEL-270).
     #[test]
-    fn a_waiting_update_has_its_entry_and_dot() {
+    fn a_waiting_update_has_its_row_and_entry() {
         use crate::app::testkit::HOME;
         use crate::platform::update::{
             Manager, Notice, Offer, Phase, SetupAsk, SetupView, release_page, show_setup, take_ask,
@@ -1919,21 +1973,38 @@ mod tests {
         };
         let named =
             |h: &App<'_>| account_button(h, "Lena").and_then(|n| n.accesskit_node().label());
+        let entry = "Neu starten für 0.99.0";
+        let top = |h: &App<'_>| account_button(h, "Lena").expect("the account").rect().top();
         show_setup(&harness.ctx, Some(waiting(Offer::Restart, Phase::Offer)));
-        wait_for(&mut harness, "the dot's name", |h| {
-            named(h).as_deref() == Some("Lena, Update bereit")
-        });
-        open_menu(&mut harness);
-        assert_eq!(entries(&harness)[1], "Update installieren (0.99.0)");
-        click_role(&mut harness, Role::MenuItem, "Update installieren (0.99.0)");
+        wait_for(&mut harness, "the account", |h| named(h).is_some());
+        assert!(harness.query_by_label(entry).is_none(), "still loading");
+        show_setup(&harness.ctx, Some(waiting(Offer::Restart, Phase::Ready)));
+        wait_for_label(&mut harness, entry);
+        crate::app::testkit::wait_until_idle(&mut harness);
+        let row = harness.get_by_role_and_label(Role::Button, entry).rect();
+        assert!(row.bottom() <= top(&harness), "{row:?}");
+        assert_eq!(named(&harness).as_deref(), Some("Lena"));
+        click_role(&mut harness, Role::Button, entry);
         harness.run_steps(3);
         assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
+        open_menu(&mut harness);
+        assert_eq!(entries(&harness)[1], entry);
+        click_role(&mut harness, Role::MenuItem, entry);
+        harness.run_steps(3);
+        assert_eq!(take_ask(&harness.ctx), Some(SetupAsk::Install));
+        // With the list folded the dot says it, by the avatar's name.
+        harness.set_size(egui::vec2(480.0, 360.0));
+        wait_for(&mut harness, "the dot's name", |h| {
+            named(h).as_deref() == Some("Lena, Neu starten für 0.99.0")
+        });
+        harness.set_size(egui::vec2(1280.0, 720.0));
+        crate::app::testkit::wait_until_idle(&mut harness);
 
         // From the release page: in the browser, and it says so.
         show_setup(&harness.ctx, Some(waiting(Offer::Download, Phase::Offer)));
         let opened = crate::platform::open_testing::Recording::start();
         open_menu(&mut harness);
-        let entry = "Update herunterladen (0.99.0)";
+        let entry = "Version 0.99.0 laden";
         let description = harness
             .get_by_role_and_label(Role::MenuItem, entry)
             .accesskit_node()

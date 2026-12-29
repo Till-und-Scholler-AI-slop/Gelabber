@@ -151,7 +151,6 @@ impl eframe::App for Desktop {
             test.frame();
         }
         eframe::App::ui(&mut self.launcher, ui, frame);
-        self.platform.paint(ui.ctx());
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {

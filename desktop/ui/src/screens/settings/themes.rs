@@ -783,9 +783,9 @@ fn discard_pending(ctx: &egui::Context, app: &AppCtx) {
 
 /// What themes show over every page: the bar of the one tried on, and the
 /// ones on their way to a conversation.
-pub fn over_pages(ctx: &egui::Context, app: &mut AppCtx) {
-    send::settle(ctx, app);
-    preview::bar(ctx, app);
+pub fn over_pages(ui: &Ui, app: &mut AppCtx) {
+    send::settle(ui.ctx(), app);
+    preview::bar(ui, app);
 }
 
 /// The accent colour `server` suggests (GEL-232), unless the account

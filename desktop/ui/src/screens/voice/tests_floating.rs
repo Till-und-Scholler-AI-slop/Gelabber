@@ -21,7 +21,6 @@ use crate::screens::voice::session::{self, Room};
 use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::video::{self, Fit};
 use crate::screens::voice::{quick, tile, window};
-use crate::toasts::Toasts;
 use crate::widgets::IconButton;
 
 /// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
@@ -60,8 +59,6 @@ struct Scene {
     stage_tile: Option<Rect>,
     /// Whether the shell gets as far as the view (a full screen returns before it).
     reached: bool,
-    /// A toast over the call bar.
-    toast: bool,
     /// A new message's toast at the top right.
     message_toast: bool,
 }
@@ -150,14 +147,12 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         card: None,
         stage_tile: None,
         reached: true,
-        toast: false,
         message_toast: false,
     }));
     let went = Arc::new(Mutex::new(None));
     let heard = Arc::new(Mutex::new(Vec::new()));
     let noticed = Arc::new(Mutex::new(Vec::new()));
     let (drawn, sent, asked, notes) = (scene.clone(), went.clone(), heard.clone(), noticed.clone());
-    let mut toasts = Toasts::default();
     let mut message_toasts = MessageToasts::default();
     let mut draft = String::new();
     let mut h = harness(client, call.clone(), move |ui, app| {
@@ -203,12 +198,6 @@ fn stage(name: &str, call_state: CallState, client_state: &State) -> Stage {
         let sound = Rect::from_min_size(pos2(1200.0, 756.0), vec2(32.0, 32.0));
         let response = ui.put(sound, IconButton::new(crate::icons::Icon::Speaker, SOUND));
         quick::sound_button(ui, response, sound);
-        // The toasts last, over the call bar's top.
-        if scene.toast && toasts.texts().is_empty() {
-            toasts.notify("Link kopiert");
-        }
-        crate::toasts::set_floor(ui.ctx(), page().bottom());
-        toasts.show(ui, false);
         // New messages' toasts, in every pass as the shell's overlays.
         if scene.message_toast {
             message_toasts.push_direct_message(ui.input(|i| i.time));
@@ -755,28 +744,14 @@ fn the_messages_make_room_beside_the_view() {
     assert_eq!(floating::covers_right(&stage.h.ctx, list), 0.0);
 }
 
-/// In a conversation the room ends above the typing line, which the
-/// toasts' room lies under; on a page without one, above the toasts over
-/// the call bar.
+/// In a conversation the room ends above the typing line.
 #[test]
-fn the_view_ends_above_the_typing_line_and_the_toasts() {
+fn the_view_ends_above_the_typing_line() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-floor", call, &s);
     stage.to(Corner::BottomRight);
     stage.set(|scene| scene.typing_top = Some(600.0));
     assert_eq!(stage.view().bottom(), 600.0 - 12.0);
-
-    stage.set(|scene| {
-        scene.typing_top = None;
-        scene.toast = true;
-    });
-    let toast = stage.h.get_by_label("Link kopiert").rect();
-    let view = stage.view();
-    assert!(
-        view.bottom() <= toast.top() - 12.0,
-        "{view:?} over {toast:?}"
-    );
-    assert!(!view.intersects(toast));
 }
 
 /// A new message's toast at the top right: a view in a top corner starts

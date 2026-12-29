@@ -301,7 +301,7 @@ fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it
     let mut h = harness(client, call.clone(), move |ui, app| {
         sync::sync(ui.ctx(), app.call, &mut toasts.borrow_mut(), true);
         media::video(ui, app, &mut form);
-        if toasts.borrow_mut().show(ui, true) == Some(Acted::CameraWithoutBackground) {
+        if toasts.borrow_mut().show(ui) == Some(Acted::CameraWithoutBackground) {
             sync::camera_without_background(ui.ctx(), app.call);
         }
     });

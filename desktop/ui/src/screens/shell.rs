@@ -93,7 +93,6 @@ mod tests_server_tags;
 mod tests_switcher;
 #[cfg(test)]
 mod tests_welcome;
-pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
@@ -311,16 +310,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else {
         bar.max(DOCK_HEIGHT)
     };
-    let sidebar = Rect::from_min_max(
-        column.min,
-        pos2(column.right(), column.bottom() - panel_height),
+    let panel_top = column.bottom() - panel_height;
+    // An update that waits for the restart has a row over the panel.
+    let update = pos2(
+        column.left(),
+        panel_top - user_panel::update_height(ui.ctx()),
     );
+    let update = Rect::from_min_max(update, pos2(column.right(), panel_top));
+    let sidebar = Rect::from_min_max(column.min, pos2(column.right(), update.top()));
     let foot = Rect::from_min_max(pos2(rail.left(), rail.bottom()), rail_full.max);
     let dock = if folded {
         // The own picture goes along with the list that closes.
         foot.translate(vec2(RAIL_WIDTH * list_open, 0.0))
     } else {
-        Rect::from_min_max(pos2(column.left(), sidebar.bottom()), column.max)
+        Rect::from_min_max(pos2(column.left(), panel_top), column.max)
     };
     let sidebars = theme.sidebars.as_ref().unwrap_or(&theme);
     if folded {
@@ -386,7 +389,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // button at the page's start; edges::paint draws them over the page.
     let panel = |ui: &mut Ui, app: &mut AppCtx| {
         let view = if folded { screen } else { list_view };
-        in_column(ui, view, |ui| user_panel::show(ui, app, dock, context));
+        in_column(ui, view, |ui| {
+            if !folded {
+                user_panel::update_row(ui, app, update);
+            }
+            user_panel::show(ui, app, dock, context)
+        });
         if !bare {
             edges::channels(ui, column, cols, !folded);
         }
@@ -619,8 +627,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // the page, whose composer it keeps clear of.
     voice::floating::show(ui, app, &route, page);
     call_bar(ui, app, screen, bar_left, list_edge);
-    preview::banner(ui.ctx(), app, &route);
-    joins_pause::banner(ui.ctx(), app, &route);
+    preview::banner(ui, app, &route);
+    joins_pause::banner(ui, app, &route);
     join_steps::open(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
@@ -824,7 +832,6 @@ pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, left: f32, e
     let width = screen.right() - left;
     let height = voice::call_bar::height(ui, app, width);
     let rect = Rect::from_min_size(at, vec2(width, height));
-    crate::toasts::set_floor(ui.ctx(), top);
     let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
     motion::pictured(&mut bar, "call-bar", at, |bar| {
         voice::call_bar::show(bar, app, rect);

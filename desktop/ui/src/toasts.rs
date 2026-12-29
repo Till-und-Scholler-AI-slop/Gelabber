@@ -1,17 +1,18 @@
-//! Toasts (components/Toasts.tsx, toasts.ts, ui.css `.gel-toast`): a stack
-//! at the bottom right, info for 4s, errors and a saved file's notice with
-//! its buttons for 10s, newest at the bottom. The pointer on a toast or
-//! the focus in it holds its countdown.
+//! Toasts (components/Toasts.tsx, toasts.ts): short words after an action,
+//! in the column of the notices ([`crate::notices`]). Info stays for 4s,
+//! errors and a saved file's notice with its buttons for 10s. The pointer
+//! on a toast or the focus in it holds its countdown.
 
 use std::path::PathBuf;
 
-use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Id, Rect, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Undo};
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
+use crate::notices::{self, PAD, Rank};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control, space};
 use crate::widgets::{Button, IconButton};
 
 /// `INFO_MS`, `ERROR_MS`.
@@ -85,61 +86,10 @@ impl Toast {
     }
 }
 
-/// The composer drawn this frame (`anchor-name: --lr-composer`).
+/// The composer drawn this frame, for what keeps clear of it.
 pub fn set_anchor(ctx: &egui::Context, rect: Rect) {
     let frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|d| d.insert_temp(Id::unique("gelabber-toast-anchor"), (rect, frame)));
-}
-
-/// The top of the call bar drawn this frame (`--lr-media-space`): the
-/// bottom edge belongs to it, and toasts stay above it (#375, GEL-480).
-pub fn set_floor(ctx: &egui::Context, top: f32) {
-    let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(Id::unique("gelabber-toast-floor"), (top, frame)));
-}
-
-fn floor(ctx: &egui::Context) -> Option<f32> {
-    let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<(f32, u64)>(Id::unique("gelabber-toast-floor")))
-        .filter(|(_, f)| *f == frame)
-        .map(|(top, _)| top)
-}
-
-fn space_id() -> Id {
-    Id::unique("gelabber-toast-space")
-}
-
-fn set_space(ctx: &egui::Context, space: f32) {
-    if space != self::space(ctx) {
-        ctx.request_repaint();
-    }
-    ctx.data_mut(|d| d.insert_temp(space_id(), space));
-}
-
-/// How tall the stack over the composer was last frame (`--lr-toast-space`),
-/// 0 without one: the message list ends that much plus 12px higher
-/// (`.lr-toast-space`), so no toast covers the newest message (#354).
-pub fn space(ctx: &egui::Context) -> f32 {
-    ctx.data(|d| d.get_temp::<f32>(space_id())).unwrap_or(0.0)
-}
-
-fn stack_id() -> Id {
-    Id::unique("gelabber-toast-stack")
-}
-
-/// The top of the stack last frame, wherever it sits; `None` without one:
-/// the floating view keeps above it on a page without a composer
-/// (GEL-147).
-pub fn stack_top(ctx: &egui::Context) -> Option<f32> {
-    ctx.data(|d| d.get_temp::<Option<f32>>(stack_id()))
-        .flatten()
-}
-
-fn set_stack_top(ctx: &egui::Context, top: Option<f32>) {
-    if top != stack_top(ctx) {
-        ctx.request_repaint();
-    }
-    ctx.data_mut(|d| d.insert_temp(stack_id(), top));
 }
 
 /// The composer drawn this frame, for what else keeps clear of it (the
@@ -433,229 +383,38 @@ impl Toasts {
         }
     }
 
-    /// Paints the stack; `outside_workspace` puts it 16px over the bottom
-    /// (auth pages), else 12px. Returns the action pressed this frame that
-    /// the app carries out.
-    pub fn show(&mut self, ui: &Ui, outside_workspace: bool) -> Option<Acted> {
+    /// Shows the toasts among the notices. Returns the action pressed this
+    /// frame that the app carries out.
+    pub fn show(&mut self, ui: &Ui) -> Option<Acted> {
         let ctx = ui.ctx().clone();
-        let now = ctx.input(|i| i.time);
-        self.advance(now);
-        if self.items.is_empty() {
-            set_space(&ctx, 0.0);
-            set_stack_top(&ctx, None);
-            return None;
-        }
-        let theme = Theme::of(&ctx);
-        let c = theme.c;
-        let screen = ctx.content_rect();
-        let width = 380.0_f32.min(screen.width() - 32.0);
-        // In the workspace 12px over the composer, 16px in from its right
-        // edge; without one, 12px over the bottom.
-        let composer = (!outside_workspace).then(|| composer(&ctx)).flatten();
-        let gap = if outside_workspace { 16.0 } else { 12.0 };
-        let floor = floor(&ctx).unwrap_or(screen.bottom());
-        let bottom = match composer {
-            Some(r) => r.top() - 12.0,
-            None => floor - gap,
-        }
-        .min(floor - gap);
-        let right = composer.map_or(screen.right(), |r| r.right()) - 16.0;
+        self.advance(ctx.input(|i| i.time));
         let mut closed = None;
         let mut acted = None;
         let mut copy = None;
         let mut holds = Vec::new();
-        let mut span: Option<(f32, f32)> = None;
-        // Info toasts sit above the error toasts.
-        let mut order: Vec<&Toast> = self.items.iter().filter(|t| !t.error).collect();
-        order.extend(self.items.iter().filter(|t| t.error));
-        let any_error = self.items.iter().any(|t| t.error);
-        egui::Area::new(Id::unique("gelabber-toasts"))
-            .order(Order::Foreground)
-            .fixed_pos(screen.min)
-            .interactable(true)
-            .show(&ctx, |ui| {
-                // Two regions, info over errors, 8px apart: an empty error
-                // region still keeps its gap.
-                let mut y = bottom;
-                if !any_error {
-                    y -= 8.0;
+        for toast in &self.items {
+            let Some(use_) = shown(ui, toast) else {
+                holds.push((toast.id, false, false));
+                continue;
+            };
+            if use_.closed || use_.pressed.is_some() {
+                closed = Some(toast.id);
+            }
+            match use_.pressed {
+                Some(Action::Open(href)) => acted = Some(Acted::Open(href)),
+                Some(Action::LeaveCall) => acted = Some(Acted::LeaveCall),
+                Some(Action::CameraWithoutBackground) => {
+                    acted = Some(Acted::CameraWithoutBackground);
                 }
-                for toast in order.iter().rev() {
-                    let left_pad = if toast.error {
-                        12.0 + 3.0 + 16.0 + 12.0
-                    } else {
-                        13.0
-                    };
-                    // `.ui-toast__action`: small ghost buttons in the accent's
-                    // text colour, 12px before the close button, 4px apart.
-                    let actions: Vec<(f32, &String, &Action)> = toast
-                        .actions
-                        .iter()
-                        .map(|(label, action)| {
-                            let button =
-                                Button::new(label).ghost().small().text_color(c.accent_text);
-                            (button.natural_width(ui), label, action)
-                        })
-                        .collect();
-                    let action_w = actions.iter().map(|(w, _, _)| w + 4.0).sum::<f32>()
-                        + if actions.is_empty() { 0.0 } else { 12.0 - 4.0 };
-                    let full_w = width - left_pad - 12.0 - 32.0 - 9.0;
-                    // Buttons that would leave the text too narrow (a saved
-                    // file's two, GEL-267) go in a row below it.
-                    let below = full_w - action_w < TEXT_MIN;
-                    let text_w = if below { full_w } else { full_w - action_w };
-                    let block = Block::wrapped(ui, &toast.text, text::BODY, c.text, text_w);
-                    // The 32px close button overhangs by 6px top and bottom.
-                    let text_h = block.height().max(32.0 - 12.0);
-                    let height = text_h + 24.0 + 2.0 + if below { 32.0 } else { 0.0 };
-                    let rect = Rect::from_min_max(pos2(right - width, y - height), pos2(right, y));
-                    // The text's and the close button's middle; the buttons'
-                    // row is under it.
-                    let middle = if below {
-                        rect.top() + 1.0 + 12.0 + text_h / 2.0
-                    } else {
-                        rect.center().y
-                    };
-                    let painter = ui.painter();
-                    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-                    painter.rect(
-                        rect,
-                        corner(theme.radius.lg),
-                        c.elevated,
-                        Stroke::new(1.0, c.border),
-                        StrokeKind::Inside,
-                    );
-                    if toast.error {
-                        // `border-left: 3px` on a rounded card: the bar's inner
-                        // edge follows the corner, so it thins out at both ends.
-                        let r = theme.radius.lg;
-                        let end = painter.with_clip_rect(Rect::from_min_max(
-                            rect.min,
-                            pos2(rect.left() + r, rect.bottom()),
-                        ));
-                        end.rect_filled(rect, corner(r), c.danger);
-                        end.rect_filled(
-                            Rect::from_min_max(
-                                pos2(rect.left() + 3.0, rect.top() + 1.0),
-                                pos2(rect.right() - 1.0, rect.bottom() - 1.0),
-                            ),
-                            corner(r - 2.0),
-                            c.elevated,
-                        );
-                        // The top and bottom borders take over where the bar has thinned out.
-                        painter
-                            .with_clip_rect(Rect::from_min_max(
-                                pos2(rect.left() + 7.0, rect.top()),
-                                pos2(rect.left() + r, rect.bottom()),
-                            ))
-                            .rect_stroke(
-                                rect,
-                                corner(r),
-                                Stroke::new(1.0, c.border),
-                                StrokeKind::Inside,
-                            );
-                        icons::paint(
-                            painter,
-                            Icon::Warning,
-                            Pos2::new(rect.left() + 15.0, middle - 8.0),
-                            16.0,
-                            c.danger,
-                        );
-                    }
-                    block.paint(
-                        painter,
-                        Pos2::new(rect.left() + left_pad, middle - block.height() / 2.0),
-                    );
-                    // role="status": the message is read out (and found by tests).
-                    let card = ui.interact(
-                        rect,
-                        Id::unique(("gelabber-toast", toast.id)),
-                        egui::Sense::hover(),
-                    );
-                    card.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Label, true, &toast.text)
-                    });
-                    // A live node: screen readers announce it as it comes
-                    // (GEL-126), politely, an error at once.
-                    let live = if toast.error {
-                        egui::accesskit::Live::Assertive
-                    } else {
-                        egui::accesskit::Live::Polite
-                    };
-                    ui.ctx()
-                        .accesskit_node_builder(card.id, |node| node.set_live(live));
-                    let close = Rect::from_min_size(
-                        pos2(rect.right() - 9.0 - 32.0, middle - 16.0),
-                        Vec2::splat(32.0),
-                    );
-                    let button = ui.add(
-                        IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                            .size(32.0)
-                            .at(close),
-                    );
-                    if button.clicked() {
-                        closed = Some(toast.id);
-                    }
-                    let mut hover = button.hovered();
-                    let mut focus = button.has_focus();
-                    let (mut x, row) = if below {
-                        (close.right(), rect.bottom() - 1.0 - 8.0 - 32.0)
-                    } else {
-                        (close.left() - 12.0, middle - 16.0)
-                    };
-                    for (w, label, action) in actions.into_iter().rev() {
-                        let at = Rect::from_min_size(pos2(x - w, row), Vec2::new(w, 32.0));
-                        x -= w + 4.0;
-                        let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at));
-                        let pressed = slot.add(
-                            Button::new(label)
-                                .ghost()
-                                .small()
-                                .width(w)
-                                .text_color(c.accent_text),
-                        );
-                        if pressed.clicked() {
-                            match action {
-                                Action::Open(href) => acted = Some(Acted::Open(href.clone())),
-                                Action::LeaveCall => acted = Some(Acted::LeaveCall),
-                                Action::CameraWithoutBackground => {
-                                    acted = Some(Acted::CameraWithoutBackground);
-                                }
-                                Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
-                                Action::ShowSteps(server) => {
-                                    acted = Some(Acted::ShowSteps(*server))
-                                }
-                                Action::Copy(reference) => {
-                                    copy = Some((reference.clone(), toast.text.clone()));
-                                }
-                                Action::OpenFile(path) => {
-                                    crate::platform::open_file(&ctx, path);
-                                }
-                                Action::ShowFile(path) => {
-                                    crate::platform::show_in_folder(&ctx, path);
-                                }
-                            }
-                            closed = Some(toast.id);
-                        }
-                        hover |= pressed.hovered();
-                        focus |= pressed.has_focus();
-                    }
-                    // The buttons cover part of the card: any of them holds it.
-                    let hover = card.contains_pointer() || hover;
-                    holds.push((toast.id, hover, focus));
-                    span = Some(span.map_or((rect.top(), rect.bottom()), |(t, b)| {
-                        (t.min(rect.top()), b.max(rect.bottom()))
-                    }));
-                    y = rect.top() - 8.0;
-                }
-            });
-        // `--lr-toast-space`: above a composer the list makes room for them.
-        let space = match (composer, span) {
-            (Some(_), Some((top, bottom))) => (bottom - top).ceil(),
-            _ => 0.0,
-        };
-        set_space(&ctx, space);
-        set_stack_top(&ctx, span.map(|(top, _)| top));
+                Some(Action::ShowSteps(server)) => acted = Some(Acted::ShowSteps(server)),
+                Some(Action::Undo(undo)) => acted = Some(Acted::Undo(undo)),
+                Some(Action::Copy(reference)) => copy = Some((reference, toast.text.clone())),
+                Some(Action::OpenFile(path)) => crate::platform::open_file(&ctx, &path),
+                Some(Action::ShowFile(path)) => crate::platform::show_in_folder(&ctx, &path),
+                None => {}
+            }
+            holds.push((toast.id, use_.hover, use_.focus));
+        }
         for (id, hover, focus) in holds {
             self.hold(id, hover, focus);
         }
@@ -682,6 +441,106 @@ impl Toasts {
         }
         acted
     }
+}
+
+/// What was done with a toast in this pass.
+struct Used {
+    closed: bool,
+    pressed: Option<Action>,
+    hover: bool,
+    focus: bool,
+}
+
+/// A toast's card: its words with the close button, and its buttons beside
+/// them or, where that leaves the words too narrow, under them.
+fn shown(ui: &Ui, toast: &Toast) -> Option<Used> {
+    let ctx = ui.ctx();
+    let c = Theme::of(ctx).c;
+    let mark = if toast.error {
+        icons::MD + space::S2
+    } else {
+        0.0
+    };
+    let close = control::XS;
+    let full = notices::width(ctx) - 2.0 * PAD - mark - close - space::S1;
+    let widths: Vec<f32> = toast
+        .actions
+        .iter()
+        .map(|(label, _)| action_button(label).natural_width(ui))
+        .collect();
+    let row_w = widths.iter().map(|w| w + space::S1).sum::<f32>();
+    let below = full - row_w < TEXT_MIN && !widths.is_empty();
+    let text_w = if below { full } else { full - row_w };
+    let block = Block::wrapped(ui, &toast.text, text::BODY, c.text, text_w);
+    let line = text::BODY.line_px();
+    let row = if below { space::S1 + control::SM } else { 0.0 };
+    let height = 2.0 * PAD + block.height() + row;
+    let rank = if toast.error {
+        Rank::Urgent
+    } else {
+        Rank::Passing
+    };
+    notices::card(ctx, ("toast", toast.id), rank, height, |ui, rect| {
+        notices::ground(ui, rect);
+        let inner = rect.shrink(PAD);
+        // The first line's middle: the mark and the buttons stand there.
+        let middle = inner.top() + line / 2.0;
+        if toast.error {
+            let at = pos2(inner.left(), middle - icons::MD / 2.0);
+            icons::paint(ui.painter(), Icon::Warning, at, icons::MD, c.danger);
+        }
+        block.paint(ui.painter(), pos2(inner.left() + mark, inner.top()));
+        // role="status": the message is read out (and found by tests).
+        let id = Id::unique(("gelabber-toast", toast.id));
+        let card = ui.interact(rect, id, egui::Sense::hover());
+        card.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &toast.text));
+        // A live node: screen readers announce it as it comes (GEL-126),
+        // politely, an error at once.
+        let live = if toast.error {
+            egui::accesskit::Live::Assertive
+        } else {
+            egui::accesskit::Live::Polite
+        };
+        ui.ctx()
+            .accesskit_node_builder(card.id, |node| node.set_live(live));
+        let at = Rect::from_center_size(
+            pos2(inner.right() + space::S1 - close / 2.0, middle),
+            Vec2::splat(close),
+        );
+        let look = IconButton::new(Icon::Close, gelabber_i18n::common::close());
+        let button = ui.add(look.size(close).icon_size(icons::SM).at(at));
+        let mut used = Used {
+            closed: button.clicked(),
+            pressed: None,
+            hover: button.hovered(),
+            focus: button.has_focus(),
+        };
+        let mut at = if below {
+            // The first label starts where the words do.
+            let left = inner.left() + mark - space::S3;
+            pos2(left, inner.bottom() - control::SM)
+        } else {
+            pos2(at.left() - row_w, middle - control::SM / 2.0)
+        };
+        for ((label, action), w) in toast.actions.iter().zip(&widths) {
+            let slot = Rect::from_min_size(at, vec2(*w, control::SM));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+            let pressed = child.add(action_button(label).width(*w));
+            if pressed.clicked() {
+                used.pressed = Some(action.clone());
+            }
+            used.hover |= pressed.hovered();
+            used.focus |= pressed.has_focus();
+            at.x += w + space::S1;
+        }
+        // The buttons cover part of the card: any of them holds it.
+        used.hover |= card.contains_pointer();
+        used
+    })
+}
+
+fn action_button(label: &str) -> Button<'_> {
+    Button::new(label).ghost().small()
 }
 
 #[cfg(test)]
@@ -757,7 +616,7 @@ mod tests {
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                toasts.borrow_mut().show(ui, true);
+                toasts.borrow_mut().show(ui);
             });
         harness.run_steps(5);
         let close = harness.get_by_label("Schließen").rect().center();
@@ -790,7 +649,7 @@ mod tests {
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                if let Some(Acted::Open(href)) = toasts.borrow_mut().show(ui, true) {
+                if let Some(Acted::Open(href)) = toasts.borrow_mut().show(ui) {
                     *opened.borrow_mut() = Some(href);
                 }
             });
@@ -811,7 +670,7 @@ mod tests {
                 crate::theme::set(ui.ctx(), Theme::dark());
                 let mut toasts = toasts.borrow_mut();
                 toasts.take_queued(ui.ctx());
-                toasts.show(ui, true);
+                toasts.show(ui);
             })
     }
 
@@ -889,7 +748,7 @@ mod tests {
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                if let Some(a) = toasts.borrow_mut().show(ui, true) {
+                if let Some(a) = toasts.borrow_mut().show(ui) {
                     *acted.borrow_mut() = Some(a);
                 }
             });
@@ -1107,7 +966,7 @@ mod tests {
                             toasts.failure(failed, gone, &error);
                         }
                     }
-                    toasts.show(ui, true);
+                    toasts.show(ui);
                 });
             harness.run_steps(3);
             let text = format!("{failed} Dafür fehlt dir die Berechtigung.");
@@ -1181,13 +1040,13 @@ mod tests {
             ]
         );
         let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(800.0, 400.0))
+            .with_size(egui::vec2(1280.0, 720.0))
             .with_step_dt(0.1)
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 crate::screens::chat::clipboard::set_copier(ui.ctx(), record);
-                assert_eq!(toasts.borrow_mut().show(ui, true), None);
+                assert_eq!(toasts.borrow_mut().show(ui), None);
             });
         harness.run_steps(2);
         assert_eq!(harness.query_all_by_label("Referenz kopieren").count(), 1);
@@ -1222,7 +1081,7 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 crate::screens::chat::clipboard::set_copier(ui.ctx(), |_, _| false);
-                toasts.borrow_mut().show(ui, true);
+                toasts.borrow_mut().show(ui);
             });
         harness.run_steps(2);
         harness.get_by_label("Referenz kopieren").click();

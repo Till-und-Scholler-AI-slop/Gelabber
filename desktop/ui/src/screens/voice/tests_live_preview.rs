@@ -20,7 +20,7 @@ const GREEN: [u8; 3] = [0, 255, 0];
 
 /// Pixels of the picture under the header, and in the larger places.
 const LINE: std::ops::Range<usize> = 1_000..1_250;
-const OVERVIEW: std::ops::Range<usize> = 16_000..19_000;
+const OVERVIEW: std::ops::Range<usize> = 105_000..113_000;
 const CARD: std::ops::Range<usize> = 50_000..60_000;
 
 const SWITCH: &str = "Vorschaubild zeigen";

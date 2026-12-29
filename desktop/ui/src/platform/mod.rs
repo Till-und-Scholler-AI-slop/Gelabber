@@ -376,8 +376,6 @@ pub struct Platform {
     icon: AppIcon,
     /// The title bar's theme last sent.
     title_bar: Option<egui::SystemTheme>,
-    /// The last pass showed the setup screen.
-    in_setup: bool,
     /// Keeps the screen on while a received picture plays.
     screen: Option<inhibit::Screen>,
     /// The unread overlay on the window's taskbar button.
@@ -423,7 +421,6 @@ impl Platform {
             title: "Gelabber".into(),
             icon: AppIcon::at_start(),
             title_bar: None,
-            in_setup: false,
             screen: None,
             #[cfg(windows)]
             taskbar: None,
@@ -683,7 +680,6 @@ impl Platform {
             Page::App(app) => Some(app),
             Page::Setup | Page::Retry => None,
         };
-        self.in_setup = app.is_none();
         let Some(app) = app else {
             // Leaving for another instance left the call.
             self.follow_call(None);
@@ -1033,15 +1029,6 @@ impl Platform {
         self.stored.window = Some(window);
     }
 
-    /// Over the page: the update notice. Not over a setup screen whose card
-    /// shows the update and installs it already.
-    pub fn paint(&mut self, ctx: &Context) {
-        if self.in_setup && update::setup_view(ctx).is_some_and(|v| v.installs) {
-            return;
-        }
-        self.updates.paint(ctx);
-    }
-
     /// The app ends: what it showed goes, what it remembers is written.
     pub fn on_exit(&mut self) {
         self.exit(update::restarting());
@@ -1221,7 +1208,6 @@ mod tests {
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
                 platform.logic(ui.ctx(), Page::App(&mut app));
-                platform.paint(ui.ctx());
             });
             out.textures_delta.clear();
         }
