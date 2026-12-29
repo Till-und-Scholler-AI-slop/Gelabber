@@ -660,6 +660,23 @@ fn google(method: &str, at: &str) -> Option<Reply> {
     })
 }
 
+/// A failed `/auth/providers` (server restarting, offline) is not "no
+/// providers": it is asked again, and the buttons come.
+#[test]
+fn a_failed_question_for_the_providers_is_asked_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-providers-retry");
+    let down = AtomicBool::new(true);
+    let api = FakeApi::start(false, move |method, at, _| {
+        if (method, at) == ("GET", "/auth/providers") && down.swap(false, Ordering::SeqCst) {
+            return Some(Reply::error(503, "unavailable"));
+        }
+        google(method, at)
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Über Google anmelden");
+}
+
 /// A stand-in for the system browser: it notes the provider's page and,
 /// when `follow`, goes to it on a thread of its own (the app's loopback
 /// receiver accepts only once `open` has returned).
