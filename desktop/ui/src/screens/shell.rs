@@ -700,6 +700,8 @@ impl Side {
             .fixed_pos(under.min)
             .constrain(false)
             .interactable(self.shown)
+            // It slides in whole, the page's text never shows through.
+            .fade_in(false)
             .show(ui.ctx(), |ui| {
                 ui.set_min_size(under.size());
                 ui.set_clip_rect(under);
