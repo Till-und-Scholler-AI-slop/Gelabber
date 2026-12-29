@@ -380,7 +380,7 @@ pub(crate) async fn withdraw_pending(
     if kept == keys.len() as u64 {
         Ok(())
     } else {
-        Err(ApiError::Internal("image upload expired".into()))
+        Err(ApiError::Internal("upload expired".into()))
     }
 }
 
@@ -509,10 +509,10 @@ pub(crate) async fn discard(state: &AppState, key: &str) {
                     .execute(&state.db)
                     .await
             {
-                tracing::warn!(error = %err, key, "avatar cleanup row not removed");
+                tracing::warn!(error = %err, key, "cleanup row not removed");
             }
         }
-        Err(err) => tracing::warn!(error = %err, key, "avatar object not deleted; worker retries"),
+        Err(err) => tracing::warn!(error = %err, key, "object not deleted; worker retries"),
     }
 }
 

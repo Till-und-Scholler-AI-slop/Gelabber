@@ -11,6 +11,7 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use gelabber_api::AppState;
 use gelabber_api::account::export;
+use gelabber_api::attachments::cleanup;
 use gelabber_api::mail::Mailer;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1414,6 +1415,66 @@ async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
         "{}",
         last.body
     );
+}
+
+/// GEL-811: the archive is uploaded, then the database fails: the archive
+/// must not stay in storage with nothing that knows it.
+#[sqlx::test]
+async fn an_archive_whose_export_was_never_finished_is_deleted(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let ada_id = uuid(ada.user_id());
+    request(&mut ada).await;
+    // Sequences keep their value when the transaction fails, so one tells
+    // the archive was uploaded and the update reached.
+    sqlx::raw_sql(
+        "CREATE SEQUENCE refused; \
+         CREATE FUNCTION refuse_ready() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN PERFORM nextval('refused'); RAISE EXCEPTION 'the database fails'; END $$; \
+         CREATE TRIGGER refuse_ready BEFORE UPDATE ON account_exports \
+         FOR EACH ROW WHEN (NEW.state = 'ready') EXECUTE FUNCTION refuse_ready();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(export::run_once(&state).await.unwrap());
+    let refused: bool = sqlx::query_scalar("SELECT is_called FROM refused")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(refused, "the attempt never got to finish the export");
+
+    let queued: Vec<String> = sqlx::query_scalar("SELECT object_key FROM storage_cleanup")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let [key] = &queued[..] else {
+        panic!("one archive to clean up: {queued:?}");
+    };
+    assert!(key.starts_with(&format!("exports/{ada_id}/")), "{key}");
+    assert!(state.store.head(key).await.is_ok(), "{key} was uploaded");
+    sqlx::query("UPDATE storage_cleanup SET next_attempt = now(), retain_until = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    cleanup::delete_pending(&state, 10).await.unwrap();
+    assert!(state.store.head(key).await.is_err(), "{key} is still there");
+
+    // The next attempt ends well, and nothing deletes its archive.
+    sqlx::raw_sql(
+        "DROP TRIGGER refuse_ready ON account_exports; \
+         UPDATE account_exports SET claimed_until = now() - interval '1 second';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM storage_cleanup")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 0);
+    download(&mut ada).await;
 }
 
 #[sqlx::test]
