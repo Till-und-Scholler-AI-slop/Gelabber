@@ -1062,8 +1062,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
     if s.own.is_none() && s.looking.is_none() {
         let http = app.client.http().clone();
         let server = s.server;
-        // A failed lookup (offline, a v0.15 server's 404) counts as no
-        // links: the dialog makes one.
+        // A failed lookup counts as no links: the dialog makes one.
         s.looking = Some(Pending::spawn(app.client, async move {
             http.own_invites(server).await.unwrap_or_default()
         }));
@@ -2905,7 +2904,7 @@ mod tests {
     }
 
     /// The stand-in API of the invite dialog: `mine` answers
-    /// `GET …/invites/mine` (`None`: a v0.15 server's 404), each new link
+    /// `GET …/invites/mine` (`None`: a 404), each new link
     /// is `code`.
     fn invite_api(
         mine: Option<serde_json::Value>,

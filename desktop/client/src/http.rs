@@ -57,8 +57,8 @@ pub enum ApiError {
         /// Seconds to wait before trying again (`retry_after` of a 429,
         /// else its `Retry-After` header).
         retry_after: Option<f64>,
-        /// The failed request's id (`request_id`, GEL-216); servers before
-        /// v0.17 send none.
+        /// The failed request's id (`request_id`, GEL-216), which only a
+        /// server fault carries.
         request_id: Option<Thin>,
         /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
         /// upload limit names one (GEL-227).
@@ -1826,8 +1826,8 @@ mod tests {
         );
     }
 
-    /// A server fault names its request (GEL-216); a refusal and an answer
-    /// from a server before v0.17 have no reference.
+    /// A server fault names its request (GEL-216); a refusal and a fault
+    /// without an id, such as a proxy's, have no reference.
     #[test]
     fn a_server_fault_carries_its_reference() {
         let fault = envelope(
