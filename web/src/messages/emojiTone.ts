@@ -3,6 +3,7 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { Glyph } from "./emojiData.ts";
 
 /** 0: the yellow default; 1 to 5: light to dark. */
@@ -27,12 +28,8 @@ let owner: string | null = null;
 
 function load(account: string | null): SkinTone {
   if (!account) return 0;
-  try {
-    const saved = localStorage.getItem(EMOJI_TONE_PREFIX + account);
-    return SKIN_TONES.find((tone) => String(tone) === saved) ?? 0;
-  } catch {
-    return 0;
-  }
+  const saved = readStored(EMOJI_TONE_PREFIX + account);
+  return SKIN_TONES.find((tone) => String(tone) === saved) ?? 0;
 }
 
 export const useEmojiTone = create<{ tone: SkinTone }>(() => ({ tone: 0 }));
@@ -48,11 +45,7 @@ export function bindEmojiToneAccount(account: string | null): void {
 export function chooseEmojiTone(tone: SkinTone): void {
   useEmojiTone.setState({ tone });
   if (!owner) return;
-  try {
-    localStorage.setItem(EMOJI_TONE_PREFIX + owner, String(tone));
-  } catch {
-    // Storage disabled or full: the tone lasts for this page only.
-  }
+  writeStored(EMOJI_TONE_PREFIX + owner, String(tone));
 }
 
 if (typeof window !== "undefined" && window.addEventListener) {

@@ -5,6 +5,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import { isHighContrast, type ThemeDefinition } from "./model.ts";
 import { builtinTheme } from "./presets.ts";
 
@@ -24,26 +25,13 @@ function useMoreContrast(): boolean {
   );
 }
 
-function load(): boolean {
-  try {
-    return localStorage.getItem(CONTRAST_HINT_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
 const useDismissed = create<{ dismissed: boolean }>(() => ({
-  dismissed: load(),
+  dismissed: readStored(CONTRAST_HINT_KEY) !== null,
 }));
 
 export function dismissContrastHint(dismissed = true): void {
   useDismissed.setState({ dismissed });
-  try {
-    if (dismissed) localStorage.setItem(CONTRAST_HINT_KEY, "1");
-    else localStorage.removeItem(CONTRAST_HINT_KEY);
-  } catch {
-    /* Lasts as long as the page then. */
-  }
+  writeStored(CONTRAST_HINT_KEY, dismissed ? "1" : null);
 }
 
 /** Runs with the app, not with the hint: the system's setting can go off
