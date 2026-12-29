@@ -1043,6 +1043,9 @@ pub fn textarea_with(
             bottom: 7,
         }))
         .desired_width(inner.width())
+        // The box's height, not egui's four rows: a low box with little
+        // text has nothing to scroll.
+        .desired_rows(1)
         .min_size(inner.size())
         .layouter(&mut layouter);
     if let Some(placeholder) = extras.placeholder {
@@ -1059,11 +1062,13 @@ pub fn textarea_with(
     }
     let response = ui
         .scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(field.with("scroll"))
-                .max_height(inner.height())
-                .show(ui, |ui| ui.add(edit))
-                .inner
+            crate::widgets::scroll::on_surface(ui, theme.field.bg, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt(field.with("scroll"))
+                    .max_height(inner.height())
+                    .show(ui, |ui| ui.add(edit))
+                    .inner
+            })
         })
         .inner
         .accessible_name(label);
