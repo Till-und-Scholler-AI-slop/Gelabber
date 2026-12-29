@@ -7,6 +7,7 @@ import {
   type MediaResults,
   type MediaServerFrame,
   type MediaSocket,
+  uuid,
 } from "./media.ts";
 import type { MediaConnection } from "./mediasoupConnection.ts";
 
@@ -155,10 +156,7 @@ export class MediaPeer {
       const joined = response as Partial<MediaResults["j"]>;
       if (joined.v !== MEDIA_VERSION) throw new MediaError("update_required");
       if (
-        typeof joined.generation !== "string" ||
-        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
-          joined.generation,
-        ) ||
+        !uuid(joined.generation) ||
         !joined.routerRtpCapabilities ||
         typeof joined.c !== "string" ||
         typeof joined.u !== "string"

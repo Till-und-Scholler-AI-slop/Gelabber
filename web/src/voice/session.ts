@@ -249,48 +249,28 @@ function createPageReturn(): PageReturn {
   });
 }
 
+const defaultDeps = (): VoiceDeps => ({
+  gateway: getGateway(),
+  userId: currentUserId,
+  createMediaConnection,
+  getUserMedia: defaultGetUserMedia,
+  getDisplayMedia: defaultGetDisplayMedia,
+  fetchTicket: requestMediaTicket,
+  openMedia: openMediaSocket,
+  onError: notifyError,
+  random: Math.random,
+});
+
 export function configureVoice(next: Partial<VoiceDeps>): void {
-  const gateway = next.gateway ?? voice.deps?.gateway ?? getGateway();
-  voice.deps = {
-    gateway,
-    userId: next.userId ?? voice.deps?.userId ?? currentUserId,
-    createMediaConnection:
-      next.createMediaConnection ??
-      voice.deps?.createMediaConnection ??
-      createMediaConnection,
-    getUserMedia:
-      next.getUserMedia ?? voice.deps?.getUserMedia ?? defaultGetUserMedia,
-    getDisplayMedia:
-      next.getDisplayMedia ??
-      voice.deps?.getDisplayMedia ??
-      defaultGetDisplayMedia,
-    firstPicture: next.firstPicture ?? voice.deps?.firstPicture,
-    fetchTicket:
-      next.fetchTicket ?? voice.deps?.fetchTicket ?? requestMediaTicket,
-    openMedia: next.openMedia ?? voice.deps?.openMedia ?? openMediaSocket,
-    onError: next.onError ?? voice.deps?.onError ?? notifyError,
-    random: next.random ?? voice.deps?.random ?? Math.random,
-  };
+  voice.deps = { ...(voice.deps ?? defaultDeps()), ...next };
   ensureBound();
 }
 
 function ensureBound(): void {
   if (voice.bound) return;
-  const gateway = voice.deps?.gateway ?? getGateway();
   voice.pageReturn = createPageReturn();
-  if (!voice.deps) {
-    voice.deps = {
-      gateway,
-      userId: currentUserId,
-      createMediaConnection,
-      getUserMedia: defaultGetUserMedia,
-      getDisplayMedia: defaultGetDisplayMedia,
-      fetchTicket: requestMediaTicket,
-      openMedia: openMediaSocket,
-      onError: notifyError,
-      random: Math.random,
-    };
-  }
+  voice.deps ??= defaultDeps();
+  const { gateway } = voice.deps;
   gateway.onSig(onSig);
   gateway.onErr(onErr);
   gateway.onReady(onReady);

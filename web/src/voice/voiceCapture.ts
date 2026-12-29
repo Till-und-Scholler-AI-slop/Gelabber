@@ -5,10 +5,7 @@
 import type { OpenCapture } from "../messages/voiceRecorder.ts";
 import { captureMicrophone, type MicProcessor } from "./audioProcessing.ts";
 import { useMediaSettings } from "./settings.ts";
-import { signalLevel } from "./silentMic.ts";
-
-/** Speech is far below full scale: this much louder fills the meter. */
-const METER_GAIN = 3.5;
+import { METER_GAIN, signalLevel } from "./silentMic.ts";
 
 export const openCapture: OpenCapture = async (signal, lost) => {
   let raw: MediaStream | null = null;

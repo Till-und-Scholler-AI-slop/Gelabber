@@ -139,5 +139,12 @@ it("reports a microphone without a signal after 8 seconds, until one comes", asy
   expect(silentAt(time + 100)).toBe(true);
   captured = SILENT_MIC_LEVEL * 10;
   expect(silentAt(time + 200)).toBe(false);
+  // The bars share the microphone test's scale.
+  captured = 0.1;
+  frame!(time + 300);
+  expect(levels.mock.lastCall![0]).toMatchObject({ before: 35, after: 35 });
+  captured = 1;
+  frame!(time + 400);
+  expect(levels.mock.lastCall![0]).toMatchObject({ before: 100, after: 100 });
   comparison.stop();
 });
