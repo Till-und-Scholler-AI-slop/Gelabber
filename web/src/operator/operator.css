@@ -93,7 +93,7 @@
   text-decoration: underline;
 }
 
-/* Meldungen: the report mail of this operator. */
+/* A switch for one of the operator's own preferences (Konten, Meldungen). */
 .operator-preference {
   margin-top: var(--lr-space-5);
   max-width: 640px;
@@ -451,7 +451,7 @@
   text-decoration: underline;
 }
 
-/* One line above the content: the registration mode. */
+/* A boxed line of information, such as the registration mode. */
 .operator-notice {
   margin-top: var(--lr-space-5);
   padding: var(--lr-space-3) var(--lr-space-4);

@@ -90,16 +90,6 @@ export function setLocale(
   }
 }
 
-/** The language this device remembered, if any. */
-export function storedLocale(): Locale | null {
-  try {
-    const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-    return isLocale(stored) ? stored : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The BCP 47 tag `Intl` formats a language with. */
 export function intlLocale(locale: Locale): "de-DE" | "en-GB" {
   return locale === "en" ? "en-GB" : "de-DE";

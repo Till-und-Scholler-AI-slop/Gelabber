@@ -416,7 +416,7 @@
 .settings-color-swatch[aria-invalid="true"] {
   border-color: var(--lr-danger);
 }
-/* Unset, the swatch shows what the card uses instead (ProfileCardForm). */
+/* Unset, the swatch shows what the card uses instead (ProfileForm). */
 .settings-color-swatch.is-unset::-webkit-color-swatch {
   background: var(--settings-swatch) !important;
 }
@@ -877,7 +877,7 @@
   border-radius: var(--lr-radius-sm);
 }
 
-/* Audio and video reuse the in-call form. */
+/* Audio and video share one form. */
 .settings-area .media-settings-form {
   max-width: var(--settings-measure);
 }
@@ -953,20 +953,6 @@
   .settings-field-pair {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-.settings-advanced {
-  border-top: 1px solid var(--lr-border);
-  padding-top: 16px;
-}
-.settings-advanced summary {
-  padding-block: 8px;
-  font-size: 13px;
-  color: var(--lr-muted);
-  cursor: pointer;
-}
-.settings-advanced[open] summary {
-  margin-bottom: 20px;
-  color: var(--lr-text);
 }
 .deco-picker {
   display: grid;

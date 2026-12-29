@@ -1,6 +1,4 @@
-//! Words many surfaces share (web/src/i18n/catalogs/common.ts). Extraction
-//! batches only read this namespace; a batch that needs another shared
-//! word keeps it in its own namespace.
+//! Words many surfaces share (web/src/i18n/catalogs/common.ts).
 
 crate::strings! {
     cancel = "Abbrechen" | "Cancel";

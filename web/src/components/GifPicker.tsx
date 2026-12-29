@@ -222,7 +222,7 @@ export default function GifPicker({
         autoFocus
         enterKeyHint="search"
       />
-      <p role="status" className="text-xs text-neutral-500">
+      <p role="status" className="text-xs text-lr-muted">
         {status}
       </p>
       <p role="alert" className="lr-field-error lr-gif-star-failure">
