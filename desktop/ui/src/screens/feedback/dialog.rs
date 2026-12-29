@@ -37,7 +37,7 @@ const TEXT_HEIGHT: f32 = 6.0 * 21.0 + 18.0;
 const JSON_ROW: f32 = 17.0;
 const JSON_MAX_H: f32 = 240.0;
 /// The chooser's filter (`accept="image/png,image/jpeg,image/webp"`).
-const FILTER: [&str; 5] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.PNG"];
+pub(crate) const FILTER: [&str; 4] = ["*.png", "*.jpg", "*.jpeg", "*.webp"];
 
 /// The image that goes along, as it was chosen.
 pub(super) struct Attached {

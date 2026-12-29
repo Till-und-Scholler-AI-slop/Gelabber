@@ -1686,7 +1686,7 @@ pub fn encode_image(picture: image::RgbaImage) -> Result<(Vec<u8>, &'static str)
 }
 
 /// The image filters of the pickers (`accept=image/png,…`).
-pub const IMAGE_FILTER: [&str; 6] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.PNG"];
+pub const IMAGE_FILTER: [&str; 5] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif"];
 
 // ------------------------------------------------------------ action row
 
