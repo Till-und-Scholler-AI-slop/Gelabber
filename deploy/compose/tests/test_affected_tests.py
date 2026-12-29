@@ -160,11 +160,19 @@ class Workflows(unittest.TestCase):
                       typing['run'])
 
     def nextest_filters(self, core_tests):
-        """desktop-native.yml's Linux test step, run with a fake cargo:
-        {nextest profile: its -E filter}."""
-        step = next(step for step in workflow_data.load('desktop-native.yml')['jobs']['core-linux']['steps']
-                    if step['name'] == 'Loopback call against mediasoup 0.36')
-        self.assertEqual(step['env']['CORE_TESTS'], '${{ inputs.core_tests }}')
+        """desktop-native.yml's two Linux test steps, run with a fake cargo:
+        {nextest profile: its -E filter}. core-linux and app-tests-linux
+        share the tests between them (GEL-793)."""
+        jobs = workflow_data.load('desktop-native.yml')['jobs']
+        found = {}
+        for job, name in (('core-linux', 'Loopback call against mediasoup 0.36'), ('app-tests-linux', 'Tests of the app')):
+            step = next(step for step in jobs[job]['steps'] if step['name'] == name)
+            if job == 'core-linux':
+                self.assertEqual(step['env']['CORE_TESTS'], '${{ inputs.core_tests }}')
+            found.update(self.filters_of(step, core_tests))
+        return found
+
+    def filters_of(self, step, core_tests):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'cargo.log'
             cargo = Path(tmp) / 'cargo'

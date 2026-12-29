@@ -47,7 +47,7 @@ class HandOver(unittest.TestCase):
         found = [(job_id, index) for job_id, job in jobs.items() for index, step in enumerate(job.get('steps', []))
                  if step.get('uses', '').startswith('actions/cache/restore@')
                  and step['with']['key'].startswith('${{ needs.')]
-        self.assertEqual([job_id for job_id, _ in found], ['core-linux', 'core-windows'])
+        self.assertEqual([job_id for job_id, _ in found], ['core-linux', 'app-tests-linux', 'core-windows'])
         return jobs, found
 
     def test_every_required_cache_is_saved_for_the_events_that_need_it(self):
@@ -181,6 +181,11 @@ class SharedRustCache(unittest.TestCase):
         self.assertTrue(tested, 'app-tests-windows runs no tests')
         built = builds('core-windows', 'cargo test', only_saving=True)
         self.assertLessEqual(tested, built, 'core-windows saves the cache without the build app-tests-windows tests')
+        # Clippy's checks of the dependencies are artifacts of their own (GEL-791).
+        linted = builds('app-tests-windows', 'cargo clippy', only_saving=False)
+        self.assertTrue(linted, 'app-tests-windows runs no Clippy')
+        self.assertLessEqual(linted, builds('core-windows', 'cargo clippy', only_saving=True),
+                             'core-windows saves the cache without what Clippy checks in app-tests-windows')
 
 
 class ReleaseCaches(unittest.TestCase):

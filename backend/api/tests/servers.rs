@@ -2956,6 +2956,7 @@ async fn a_welcome_text_reaches_every_member(pool: PgPool) {
 /// other at "all".
 #[sqlx::test(migrations = false)]
 async fn a_large_server_starts_at_mentions(pool: PgPool) {
+    common::without_schema(&pool).await;
     let mut before = sqlx::migrate!("./migrations");
     before.migrations = std::borrow::Cow::Owned(
         before
