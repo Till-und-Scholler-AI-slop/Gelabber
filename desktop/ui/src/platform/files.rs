@@ -637,13 +637,21 @@ pub type Picked = Arc<Mutex<Option<Option<(Vec<u8>, String)>>>>;
 /// Files chosen to attach, once the chooser closed; empty when none.
 pub type PickedMany = Arc<Mutex<Option<Vec<PathBuf>>>>;
 
-/// Reads `path` for a slot: the bytes and the file name.
-pub fn read(path: &Path) -> Option<(Vec<u8>, String)> {
+/// Reads `path` for a slot: the bytes and the file name; a notice says when
+/// it cannot be read.
+fn read(ctx: &egui::Context, path: &Path) -> Option<(Vec<u8>, String)> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    std::fs::read(path).ok().map(|bytes| (bytes, name))
+    match std::fs::read(path) {
+        Ok(bytes) => Some((bytes, name)),
+        Err(e) => {
+            tracing::warn!("chosen file: {e}");
+            notice(ctx, Notice::Failed(texts::file_cannot_open().into()));
+            None
+        }
+    }
 }
 
 /// Takes the path the window's picker was given, or `None`.
@@ -791,8 +799,10 @@ fn open(ctx: &egui::Context, request: Request, done: impl FnOnce(Vec<PathBuf>) +
 
 /// Opens the file chooser for one file; `slot` fills with the file, or `None`.
 pub fn pick(ctx: &egui::Context, title: &str, filter: &[&str], slot: Picked) {
-    open(ctx, Request::new(title, filter, Mode::Open), move |paths| {
-        *slot.lock() = Some(paths.first().and_then(|p| read(p)));
+    let request = Request::new(title, filter, Mode::Open);
+    let reading = ctx.clone();
+    open(ctx, request, move |paths| {
+        *slot.lock() = Some(paths.first().and_then(|p| read(&reading, p)));
     });
 }
 
@@ -1269,6 +1279,30 @@ mod tests {
             Choice::Chosen(vec!["/tmp/a.txt".into()])
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drive that is gone or a file without the right to read it: said,
+    /// not taken for a cancelled choice.
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_file_that_cannot_be_read_is_said() {
+        let dir = temp("unreadable");
+        let gone = dir.join("weg.png").display().to_string();
+        let ctx = egui::Context::default();
+        set_choosers(
+            &ctx,
+            Choosers {
+                zenity: chooser_printing(&dir, &format!("{gone}\\n")),
+                ..nothing()
+            },
+        );
+        let slot: Picked = Arc::default();
+        pick(&ctx, "Bild hochladen", &["*.png"], slot.clone());
+        crate::app::testkit::eventually("the choice", || slot.lock().is_some());
+        assert_eq!(slot.lock().take(), Some(None));
+        let _ = std::fs::remove_dir_all(&dir);
+        let said = Notice::Failed("Diese Datei lässt sich nicht öffnen.".into());
+        assert_eq!(take_notices(&ctx), [said]);
     }
 
     fn saved(ctx: &egui::Context) -> Vec<Notice> {
