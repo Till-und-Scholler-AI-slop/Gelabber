@@ -21,6 +21,7 @@ import {
 import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { startReread } from "./reread.ts";
 import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
@@ -477,6 +478,9 @@ export function shareHistory(previous: Cache | undefined, next: Cache): Cache {
     : data;
 }
 
+/** Pages being read again, by the signal all reads of one fetch share. */
+const rereads = new WeakMap<AbortSignal, ReturnType<typeof startReread>>();
+
 /** Shared by the hook and recovery tests using the real infinite-query engine. */
 export function messageQueryOptions(
   client: QueryClient,
@@ -488,14 +492,19 @@ export function messageQueryOptions(
   const key = messageKeys.channel(userId, generation, channelId);
   return infiniteQueryOptions({
     queryKey: key,
-    queryFn: async ({ pageParam, signal }) =>
-      stampOlder(
-        await remote.listMessages(
-          channelId,
-          { before: pageParam, limit: PAGE_SIZE },
-          signal,
-        ),
-      ),
+    queryFn: ({ pageParam, signal }) => {
+      const read = async (before: string | undefined, limit: number) =>
+        stampOlder(
+          await remote.listMessages(channelId, { before, limit }, signal),
+        );
+      // Without a cursor it is the newest page: a first read, or the start
+      // of reading every loaded page again.
+      if (pageParam === undefined) {
+        const loaded = client.getQueryData<Cache>(key)?.pages ?? [];
+        if (loaded.length > 1) rereads.set(signal, startReread(loaded, read));
+      }
+      return rereads.get(signal)?.(pageParam) ?? read(pageParam, PAGE_SIZE);
+    },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => olderCursor(page),
     structuralSharing: (previous, incoming) => {
