@@ -3,7 +3,7 @@
 //! (desktop/ui/assets/emoji/emoji-data.json, and emoji-names.en.json in
 //! English), not from here.
 
-use crate::{Locale, get};
+use crate::{Locale, get, plural};
 
 crate::strings! {
     picker_search = "Emoji suchen" | "Search emoji";
@@ -38,11 +38,11 @@ pub fn tones() -> [&'static str; 6] {
     }
 }
 
-/// "{count} Emojis gefunden" (one and other read the same in both).
+/// "{count} Emojis gefunden" (one and other read the same in English).
 pub fn picker_found(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {
-        Locale::De => format!("{n} Emojis gefunden"),
+        Locale::De => format!("{n} {} gefunden", plural(count, "Emoji", "Emojis")),
         Locale::En => format!("{n} emoji found"),
     }
 }

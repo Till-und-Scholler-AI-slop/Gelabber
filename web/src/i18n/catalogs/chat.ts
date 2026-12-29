@@ -652,11 +652,11 @@ export const chat = defineCatalog(
     "gif.moreFailed": "Weitere GIFs konnten nicht geladen werden.",
     "gif.none": "Keine GIFs gefunden.",
     "gif.found": {
-      one: "{count} GIFs zu „{query}“",
+      one: "{count} GIF zu „{query}“",
       other: "{count} GIFs zu „{query}“",
     },
     "gif.trending": {
-      one: "{count} angesagte GIFs",
+      one: "{count} angesagtes GIF",
       other: "{count} angesagte GIFs",
     },
 

@@ -1354,7 +1354,11 @@ pub fn gif_wait_minutes(minutes: u64) -> String {
 /// "{count} GIFs zu „{query}“".
 pub fn gif_found(count: u64, query: &str) -> String {
     match get() {
-        Locale::De => format!("{count} GIFs zu „{query}“"),
+        Locale::De => plural(
+            count,
+            format!("{count} GIF zu „{query}“"),
+            format!("{count} GIFs zu „{query}“"),
+        ),
         Locale::En => plural(
             count,
             format!("{count} GIF for “{query}”"),
@@ -1366,7 +1370,11 @@ pub fn gif_found(count: u64, query: &str) -> String {
 /// "{count} angesagte GIFs".
 pub fn gif_trending(count: u64) -> String {
     match get() {
-        Locale::De => format!("{count} angesagte GIFs"),
+        Locale::De => plural(
+            count,
+            format!("{count} angesagtes GIF"),
+            format!("{count} angesagte GIFs"),
+        ),
         Locale::En => plural(
             count,
             format!("{count} trending GIF"),
