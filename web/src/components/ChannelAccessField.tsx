@@ -292,9 +292,12 @@ export function ChannelAccessMembers({
                 type="button"
                 className="channel-members-add__row"
                 onClick={() => {
-                  onChange(toggleAccessMember(value, member.user_id));
+                  const next = toggleAccessMember(value, member.user_id);
+                  onChange(next);
+                  // The last one there is room for: nothing more to add.
+                  if (next.members.length >= ACCESS_MEMBERS_MAX) close();
                   // The row goes away with the add: stay in the search.
-                  search.current?.focus();
+                  else search.current?.focus();
                 }}
               >
                 <Avatar
