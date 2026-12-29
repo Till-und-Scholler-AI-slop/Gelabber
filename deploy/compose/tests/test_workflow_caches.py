@@ -47,7 +47,7 @@ class HandOver(unittest.TestCase):
         found = [(job_id, index) for job_id, job in jobs.items() for index, step in enumerate(job.get('steps', []))
                  if step.get('uses', '').startswith('actions/cache/restore@')
                  and step['with']['key'].startswith('${{ needs.')]
-        self.assertEqual([job_id for job_id, _ in found], ['core-linux', 'core-windows'])
+        self.assertEqual([job_id for job_id, _ in found], ['core-linux', 'app-tests-linux', 'core-windows'])
         return jobs, found
 
     def test_every_required_cache_is_saved_for_the_events_that_need_it(self):
