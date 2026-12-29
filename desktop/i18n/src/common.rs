@@ -8,11 +8,16 @@ crate::strings! {
     crop_zoom = "Zoom" | "Zoom";
     crop_apply = "Anwenden" | "Apply";
     save = "Speichern" | "Save";
+    edit = "Bearbeiten" | "Edit";
+    discard = "Verwerfen" | "Discard";
+    unsaved = "Nicht gespeichert" | "Not saved";
     close = "Schließen" | "Close";
     delete = "Löschen" | "Delete";
     remove = "Entfernen" | "Remove";
     back = "Zurück" | "Back";
     next = "Weiter" | "Next";
+    /// Unfolds what is needed less often.
+    more = "Mehr" | "More";
     done = "Fertig" | "Done";
     copy = "Kopieren" | "Copy";
     copied = "Kopiert" | "Copied";

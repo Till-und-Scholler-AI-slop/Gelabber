@@ -38,15 +38,19 @@ pub mod link;
 pub mod modal;
 pub mod motion;
 pub mod opener;
+pub mod page_nav;
 pub mod popover;
 pub mod qr;
+pub mod save_bar;
 pub mod scroll;
 pub mod separator;
 pub mod skeleton;
 pub mod status;
 pub mod switch;
+pub mod tabs;
 pub mod tooltip;
 pub mod typing;
+pub mod unfold;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
@@ -61,6 +65,7 @@ pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
 pub use switch::{Checkbox, Switch};
 pub use tooltip::Tooltip;
 pub use typing::{TYPING_DOTS, typing_dots};
+pub use unfold::unfold;
 
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
 
