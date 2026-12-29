@@ -3,6 +3,7 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import { useInstallation } from "../pwa/install.ts";
 
 const KEY = "gelabber.saveConversations";
@@ -11,12 +12,8 @@ const KEY = "gelabber.saveConversations";
 type Choice = "on" | "off" | null;
 
 function load(): Choice {
-  try {
-    const saved = globalThis.localStorage?.getItem(KEY);
-    return saved === "on" || saved === "off" ? saved : null;
-  } catch {
-    return null;
-  }
+  const saved = readStored(KEY);
+  return saved === "on" || saved === "off" ? saved : null;
 }
 
 export const useSavingChoice = create<{ choice: Choice }>(() => ({
@@ -47,10 +44,6 @@ export function useSavesConversations(): boolean {
 
 export function chooseSaving(on: boolean): void {
   const choice = on ? "on" : "off";
-  try {
-    localStorage.setItem(KEY, choice);
-  } catch {
-    /* Chosen for this session only when storage is disabled. */
-  }
+  writeStored(KEY, choice);
   useSavingChoice.setState({ choice });
 }

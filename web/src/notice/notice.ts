@@ -7,6 +7,7 @@ import { api } from "../api/client.ts";
 import { reportMalformed } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { readStored, writeStored } from "../lib/storage.ts";
 import { formatDate, formatTime } from "../i18n/format.ts";
 import type { Locale } from "../i18n/locale.ts";
 
@@ -123,18 +124,10 @@ export const CLOSED_NOTICE_KEY = "gelabber.notice.closed";
 
 /** The id of the notice closed last, or `null` (also without storage). */
 export function closedNotice(): string | null {
-  try {
-    return localStorage.getItem(CLOSED_NOTICE_KEY);
-  } catch {
-    return null;
-  }
+  return readStored(CLOSED_NOTICE_KEY);
 }
 
 /** Remembers that this notice was closed; without storage, for this page. */
 export function closeNotice(id: string): void {
-  try {
-    localStorage.setItem(CLOSED_NOTICE_KEY, id);
-  } catch {
-    // Private mode or full: it stays closed until the page reloads.
-  }
+  writeStored(CLOSED_NOTICE_KEY, id);
 }

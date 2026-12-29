@@ -6,6 +6,7 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import { CLIENT_IDLE_MS } from "../ws/live.ts";
 import type { SystemIdleState } from "../ws/idlePresence.ts";
 
@@ -43,30 +44,13 @@ type SystemIdleSetting = {
   denied: boolean;
 };
 
-function load(): boolean {
-  try {
-    return localStorage.getItem(KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function save(enabled: boolean): void {
-  try {
-    if (enabled) localStorage.setItem(KEY, "1");
-    else localStorage.removeItem(KEY);
-  } catch {
-    /* Storage can be blocked; the switch still works for this tab. */
-  }
-}
-
 export const useSystemIdle = create<SystemIdleSetting>(() => ({
-  enabled: load(),
+  enabled: readStored(KEY) === "1",
   denied: false,
 }));
 
 function setEnabled(enabled: boolean, denied = false): void {
-  save(enabled);
+  writeStored(KEY, enabled ? "1" : null);
   useSystemIdle.setState({ enabled, denied });
 }
 
