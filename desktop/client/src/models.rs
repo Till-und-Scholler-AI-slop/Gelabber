@@ -6567,9 +6567,8 @@ pub enum ServerFrame {
         t: String,
         d: serde_json::Value,
         /// It names the account personally, not only through `@everyone` or
-        /// `@here`. A v0.32 server does not say (remove in v0.34).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        p: Option<bool>,
+        /// `@here`.
+        p: bool,
     },
     #[serde(other)]
     Unknown,

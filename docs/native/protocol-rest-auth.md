@@ -55,7 +55,7 @@ Safe methods = `GET`, `HEAD`, `OPTIONS` (`csrf.rs:35-37`, `limits.rs:433-435`).
 | URL | `${API_BASE}${path}` (same origin as the page) |
 | `Accept` | `application/json` (always) |
 | `Content-Type` | `application/json` when a JSON body is present; for a `Blob` body (avatar, banner, server icon) the blob's type, fallback `application/octet-stream` |
-| `X-Gelabber-Knows` | `forums` (v0.32, GEL-272), always, until v0.34: a v0.32 server leaves forums, posts and what is in them out of every answer without it. From v0.33 the server does not read it (§6.6) |
+| `X-Gelabber-Knows` | `forums`, only from clients up to v0.33. From v0.33 the server does not read it (§6.6) |
 | `X-CSRF-Token` | in-memory token, on every method except `GET` (only when a token is known) |
 | credentials | `same-origin` → browser attaches `gelabber_session` and `gelabber_csrf` cookies |
 | body | `JSON.stringify(body)` or raw Blob; no body when `body === undefined` |
@@ -1553,7 +1553,7 @@ A forum is a channel of kind `forum`: it holds posts instead of messages, and it
 
 A media channel (GEL-276) is a forum of kind `media`: the same routes, frames, tags, sorting and rights, and it counts as a forum wherever this file names one. Its posts begin with at least one file, may go without a title (`title: ""`), and are shown as a grid.
 
-Every client gets forums and posts. From v0.33 the server does not read `X-Gelabber-Knows`, and a request with it is answered like one without. The clients send `X-Gelabber-Knows: forums` until v0.34: a v0.32 server answers `404` for a forum or post without it and leaves them out of every list.
+Every client gets forums and posts. From v0.33 the server does not read `X-Gelabber-Knows`, and a request with it is answered like one without. Clients up to v0.33 still send it.
 
 A server detail has `forums: true`: a v0.33 web client refuses one without it (remove in v0.35).
 

@@ -246,14 +246,14 @@ impl Client {
     /// `mp`: a message names the account in a post it has no topic for, one
     /// it does not follow or one that was quiet for long. It is announced
     /// as if the topic had brought it. `named`: it names the account
-    /// personally; a v0.32 server does not say (remove in v0.34).
+    /// personally.
     pub(super) fn post_mention(
         &self,
         server: Uuid,
         forum: Uuid,
         title: String,
         message: serde_json::Value,
-        named: Option<bool>,
+        named: bool,
     ) {
         let mut event = EventFrame {
             t: EventKind::C,
@@ -280,7 +280,7 @@ impl Client {
             };
             s.mentioned_posts.insert(post, place);
             let me = s.me()?.id;
-            if named.unwrap_or_else(|| message.mentions.contains(&me)) {
+            if named {
                 event.personal = Personal::Named;
             }
             // Edited to name the account.

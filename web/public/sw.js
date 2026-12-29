@@ -192,9 +192,6 @@ async function markRead(data) {
     headers: {
       "Content-Type": "application/json",
       "X-CSRF-Token": token,
-      // The conversation may be a post, which a v0.32 server does not find
-      // without this; remove in v0.34.
-      "X-Gelabber-Knows": "forums",
     },
     body: JSON.stringify({ message_id: data.message }),
   });

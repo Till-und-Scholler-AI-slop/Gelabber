@@ -580,11 +580,6 @@ impl Http {
             header::ACCEPT,
             header::HeaderValue::from_static("application/json"),
         );
-        // A v0.32 server leaves forums out without it (remove in v0.34).
-        headers.insert(
-            "x-gelabber-knows",
-            header::HeaderValue::from_static("forums"),
-        );
         let user_agent = USER_AGENT;
         let client = reqwest::Client::builder()
             .cookie_provider(Arc::new(Cookies {
@@ -2376,30 +2371,6 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(agent, expected, "{head}");
-        }
-    }
-
-    /// Without it a v0.32 server answers as if there were no forums (remove
-    /// in v0.34).
-    #[test]
-    fn every_request_says_that_the_app_knows_forums() {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (base, seen) = serve(|_| {
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]".into()
-        });
-        let http = Http::new(&base).unwrap();
-        runtime.block_on(http.unread()).unwrap();
-        runtime
-            .block_on(http.first_bytes("/api/attachments/clip", 100))
-            .unwrap();
-        let headers = std::collections::BTreeMap::new();
-        let upload = http.put_upload("/api/uploads/x", &headers, Arc::default(), |_| {});
-        runtime.block_on(upload).unwrap();
-        let heads = seen.lock();
-        assert_eq!(heads.len(), 3);
-        for head in heads.iter() {
-            let head = head.to_lowercase();
-            assert!(head.contains("\r\nx-gelabber-knows: forums\r\n"), "{head}");
         }
     }
 
