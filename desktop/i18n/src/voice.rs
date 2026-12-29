@@ -6,12 +6,6 @@
 use crate::{Locale, get, plural};
 
 crate::strings! {
-    state_icons_deafened = "Taub"
-        | "Deafened";
-    state_icons_muted = "Stumm"
-        | "Muted";
-    state_icons_in_voice = "Im Sprachkanal"
-        | "In a voice channel";
     user_volume_volume = "Lautstärke"
         | "Volume";
     user_volume_mute_locally = "Lokal stummschalten"
@@ -20,8 +14,6 @@ crate::strings! {
         | "Reset";
     user_volume_hint = "Nur für dich hörbar. Live-Ton bleibt unverändert."
         | "Only you hear this. Live audio stays as it is.";
-    user_volume_locally_muted = "Lokal stummgeschaltet"
-        | "Muted for me";
     controls_mute = "Stummschalten"
         | "Mute";
     controls_unmute = "Stummschaltung aufheben"
@@ -75,8 +67,6 @@ crate::strings! {
         | "No microphone";
     mic_not_found = "Mikrofon nicht gefunden oder belegt."
         | "Microphone not found or in use.";
-    mic_blocked = "Der Browser blockiert das Mikrofon. Erlaube den Zugriff in den Website-Einstellungen."
-        | "Your browser is blocking the microphone. Allow access in the site settings.";
     mic_choose = "Mikrofon wählen"
         | "Choose microphone";
     live_badge = "Live"
@@ -107,10 +97,6 @@ crate::strings! {
         | "Go to your Live";
     live_share_sound = "Ton mitsenden"
         | "Share sound";
-    live_sound_hint = "Wähle den Ton im Freigabedialog des Browsers aus."
-        | "Pick the sound in your browser’s sharing dialog.";
-    live_sound_hint_next_live = "Wähle den Ton im Freigabedialog des Browsers aus. Ab dem nächsten Live."
-        | "Pick the sound in your browser’s sharing dialog. From your next Live.";
     live_keep_sharp = "Text scharf halten"
         | "Keep text sharp";
     live_keep_sharp_on = "Bei schwacher Verbindung sinkt zuerst die Bildrate. Gut für Office und Terminal."
@@ -165,24 +151,8 @@ crate::strings! {
         | "Resolution, frame rate, codec and bitrate on every large picture.";
     stats_measuring = "Wird gemessen …"
         | "Measuring…";
-    hold_to_talk_hold = "Zum Sprechen gedrückt halten"
-        | "Hold to talk";
-    hold_to_talk_talking = "Du sprichst"
-        | "You’re talking";
-    push_to_talk_mouse4 = "Maustaste 4"
-        | "Mouse button 4";
-    push_to_talk_mouse5 = "Maustaste 5"
-        | "Mouse button 5";
-    push_to_talk_space = "Leertaste"
-        | "Space";
-    dock_label = "Aktive Medien"
-        | "Active media";
     dock_dismiss_notice = "Hinweis schließen"
         | "Dismiss notice";
-    dock_playback_blocked = "Der Browser blockiert den Ton."
-        | "Your browser is blocking the sound.";
-    dock_start_playback = "Ton starten"
-        | "Start sound";
     call_voice_channel = "Sprachkanal"
         | "Voice channel";
     call_connected = "Verbunden"
@@ -217,8 +187,6 @@ crate::strings! {
         | "The call is now on another device.";
     quality_measuring = "Verbindung: wird gemessen …"
         | "Connection: measuring…";
-    quality_popover_label = "Verbindung"
-        | "Connection";
     quality_sending = "Du sendest"
         | "You send";
     quality_receiving = "Du empfängst"
@@ -227,8 +195,6 @@ crate::strings! {
         | "Settings";
     quality_all_details = "Alle Details"
         | "All details";
-    people_title = "Im Anruf"
-        | "In the call";
     people_speaking = "spricht"
         | "speaking";
     people_someone = "Jemand"
@@ -245,16 +211,6 @@ crate::strings! {
         | "Choose microphone";
     notice_mic_back = "Mikrofon sendet wieder"
         | "Microphone is sending again";
-    announce_lost = "Verbindung verloren"
-        | "Connection lost";
-    announce_disconnected = "Getrennt"
-        | "Disconnected";
-    announce_restored = "Verbindung wiederhergestellt"
-        | "Reconnected";
-    announce_connected_to_voice = "Mit dem Sprachkanal verbunden"
-        | "Connected to the voice channel";
-    announce_reconnecting = "Verbindung wird wiederhergestellt"
-        | "Reconnecting";
     names_you = "Du"
         | "You";
     summary_only_you = "Nur du bist im Kanal."
@@ -269,8 +225,6 @@ crate::strings! {
         | "Joined muted";
     people_member = "Mitglied"
         | "Member";
-    room_sound_not_shared = "Kein Live-Ton freigegeben · Video läuft weiter"
-        | "No Live audio shared · Video keeps going";
     room_sound_ended = "Live-Ton beendet · Video läuft weiter"
         | "Live audio ended · Video keeps going";
     room_sound_sharing = "Ton wird mitgesendet"
@@ -299,10 +253,6 @@ crate::strings! {
         | "Leave Cinema";
     room_esc_key = "Esc"
         | "Esc";
-    room_stage = "Bühne"
-        | "Stage";
-    room_without_camera = "Ohne Kamera"
-        | "Without camera";
     room_camera_hidden = "Kamera ausgeblendet"
         | "Camera hidden";
     room_stage_options = "Bühne anpassen"
@@ -315,8 +265,6 @@ crate::strings! {
         | "Only people with a picture";
     room_own_camera_on_hint = "Deine Kamera sendet. Nur du siehst dein Bild hier nicht."
         | "Your camera is sending. Only you don’t see your picture here.";
-    room_participants = "Teilnehmer im Sprachkanal"
-        | "People in the voice channel";
     room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
         | "This leaves your voice channel.";
     room_join = "Beitreten"
@@ -396,12 +344,6 @@ crate::strings! {
         | "Hide camera";
     participant_show_camera = "Kamera einblenden"
         | "Show camera";
-    participant_local_volume = "Lokale Lautstärke"
-        | "Volume for you";
-    tile_playback_blocked = "Die Videowiedergabe ist blockiert."
-        | "Video playback is blocked.";
-    tile_start_playback = "Wiedergabe starten"
-        | "Start playback";
     tile_loading = "Video wird geladen …"
         | "Loading video…";
     tile_no_picture = "Kein Bild empfangen"
@@ -444,64 +386,6 @@ crate::strings! {
         | "Picture quality: Smooth";
     tile_live_sound_volume = "Live-Ton-Lautstärke"
         | "Live audio volume";
-    error_failed = "Die Sprachverbindung ist fehlgeschlagen."
-        | "The voice connection failed.";
-    error_slow = "Der Sprachserver antwortet nicht. Bitte noch einmal versuchen."
-        | "The voice server isn’t responding. Please try again.";
-    error_busy = "Die Sprachverbindung ist überlastet. Bitte noch einmal versuchen."
-        | "The voice connection is overloaded. Please try again.";
-    error_update = "Bitte Gelabber aktualisieren und den Sprachkanal erneut betreten."
-        | "Please update Gelabber and join the voice channel again.";
-    error_forbidden = "Dafür fehlt dir in diesem Sprachkanal die Berechtigung."
-        | "You don’t have permission for that in this voice channel.";
-    error_unsupported_codec = "Dein Browser kann kein Format senden, das dieser Sprachkanal empfängt."
-        | "Your browser can’t send any format this voice channel receives.";
-    error_unavailable = "Kein freier Sprachplatz."
-        | "No free voice seat.";
-    error_unauthorized = "Der Sprachserver hat die Verbindung nicht zugelassen."
-        | "The voice server refused the connection.";
-    error_gone = "Der Sprachserver ist gerade nicht erreichbar."
-        | "The voice server can’t be reached right now.";
-    error_connection_closed = "Die Verbindung zum Sprachserver ist abgebrochen."
-        | "The connection to the voice server dropped.";
-    error_sdk_load_failed = "Die Anruffunktion konnte nicht geladen werden. Bitte Gelabber neu laden und den Sprachkanal erneut betreten."
-        | "Calls could not be loaded. Please reload Gelabber and join the voice channel again.";
-    error_sdk_load_timeout = "Die Anruffunktion lädt gerade sehr langsam. Bitte gleich den Sprachkanal erneut betreten."
-        | "Calls are loading very slowly right now. Please join the voice channel again in a moment.";
-    error_reconnect_failed = "Die Sprachverbindung konnte nicht wiederhergestellt werden. Bitte erneut beitreten."
-        | "The voice connection could not be restored. Please join again.";
-    error_stream_failed = "Der Stream konnte nicht verbunden werden. Der Sprachkanal bleibt aktiv."
-        | "The stream could not be connected. The voice channel stays active.";
-    error_room_load_failed = "Der Sprachkanal konnte nicht geladen werden."
-        | "The voice channel could not be loaded.";
-    video_profile_fallback = "Dieses Streamprofil wird nicht unterstützt. Es läuft eine sicherere Auflösung."
-        | "This stream profile isn’t supported. A safer resolution is running.";
-    video_camera_profile_unsupported = "Die Kamera unterstützt das Streamprofil nicht."
-        | "The camera doesn’t support the stream profile.";
-    video_screen_profile_unsupported = "Die Bildschirmaufnahme unterstützt das Streamprofil nicht."
-        | "Screen capture doesn’t support the stream profile.";
-    video_camera_switch_failed = "Kamerawechsel fehlgeschlagen; bisherige Kamera bleibt aktiv"
-        | "Couldn’t switch camera; the previous one stays on";
-    video_camera_unavailable = "Die Kamera ist nicht verfügbar."
-        | "The camera isn’t available.";
-    video_screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."
-        | "Screen capture could not be started.";
-    mic_processor_fallback = "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
-        | "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.";
-    mic_processor_failed_before_switch = "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
-        | "The noise filter stopped working while switching microphones; your browser’s filters stand in. Try again from the arrow next to the microphone.";
-    mic_lost = "Mikrofon getrennt – Standardgerät wird verwendet"
-        | "Microphone disconnected – using the default device";
-    mic_switch_failed = "Mikrofonwechsel fehlgeschlagen; bisheriges Mikrofon bleibt aktiv"
-        | "Couldn’t switch microphone; the previous one stays on";
-    mic_gain_failed = "Mikrofonverstärkung konnte nicht aktiviert werden; bisheriges Mikrofon bleibt aktiv"
-        | "Microphone gain could not be turned on; the previous microphone stays on";
-    mic_gain_lost = "Mikrofonverstärkung ausgefallen; bisheriges Mikrofon bleibt aktiv"
-        | "Microphone gain failed; the previous microphone stays on";
-    mic_consequence_listen = "du hörst nur zu"
-        | "you’re only listening";
-    mic_consequence_switch = "der Wechsel hat nicht geklappt"
-        | "the switch didn’t work";
 
     // The desktop app's own.
     window_failed = "Das Videofenster konnte nicht geöffnet werden."
@@ -773,38 +657,6 @@ pub fn call_elsewhere(channel: &str) -> String {
     }
 }
 
-/// "Taub in {channel}".
-pub fn state_icons_deafened_in(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("Taub in {channel}"),
-        Locale::En => format!("Deafened in {channel}"),
-    }
-}
-
-/// "Stumm in {channel}".
-pub fn state_icons_muted_in(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("Stumm in {channel}"),
-        Locale::En => format!("Muted in {channel}"),
-    }
-}
-
-/// "In {channel}".
-pub fn state_icons_in_channel(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("In {channel}"),
-        Locale::En => format!("In {channel}"),
-    }
-}
-
-/// "Lautstärke von {name}".
-pub fn user_volume_section_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Lautstärke von {name}"),
-        Locale::En => format!("Volume of {name}"),
-    }
-}
-
 /// "Push-to-Talk: {key}", the mute tooltip's line without a mute key.
 pub fn controls_push_to_talk_key(key: &str) -> String {
     match get() {
@@ -818,22 +670,6 @@ pub fn controls_push_to_talk_detail(shortcut: &str, key: &str) -> String {
     match get() {
         Locale::De => format!("{shortcut} · Push-to-Talk: {key}"),
         Locale::En => format!("{shortcut} · Push to talk: {key}"),
-    }
-}
-
-/// "{key} links".
-pub fn push_to_talk_left(key: &str) -> String {
-    match get() {
-        Locale::De => format!("{key} links"),
-        Locale::En => format!("Left {key}"),
-    }
-}
-
-/// "{key} rechts".
-pub fn push_to_talk_right(key: &str) -> String {
-    match get() {
-        Locale::De => format!("{key} rechts"),
-        Locale::En => format!("Right {key}"),
     }
 }
 
@@ -858,14 +694,6 @@ pub fn people_you(name: &str) -> String {
     match get() {
         Locale::De => format!("{name} (du)"),
         Locale::En => format!("{name} (you)"),
-    }
-}
-
-/// "Mit {channel} verbunden".
-pub fn announce_connected_to(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("Mit {channel} verbunden"),
-        Locale::En => format!("Connected to {channel}"),
     }
 }
 
@@ -1051,14 +879,6 @@ pub fn facts_cameras(count: u64) -> String {
     }
 }
 
-/// "{sentence} in {channel}.".
-pub fn live_in_channel(sentence: &str, channel: &str) -> String {
-    match get() {
-        Locale::De => format!("{sentence} in {channel}."),
-        Locale::En => format!("{sentence} in {channel}."),
-    }
-}
-
 /// "{what} in {channel}".
 pub fn hint_in(what: &str, channel: &str) -> String {
     match get() {
@@ -1163,46 +983,6 @@ pub fn participant_options_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Optionen für {name}"),
         Locale::En => format!("Options for {name}"),
-    }
-}
-
-/// "Vollbild: {name}".
-pub fn tile_fullscreen_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Vollbild: {name}"),
-        Locale::En => format!("Full screen: {name}"),
-    }
-}
-
-/// "Steuerung: {name}".
-pub fn tile_controls_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Steuerung: {name}"),
-        Locale::En => format!("Controls: {name}"),
-    }
-}
-
-/// "Kein Mikrofon gefunden, {consequence}.".
-pub fn mic_failure_not_found(consequence: &str) -> String {
-    match get() {
-        Locale::De => format!("Kein Mikrofon gefunden, {consequence}."),
-        Locale::En => format!("No microphone found, {consequence}."),
-    }
-}
-
-/// "Mikrofonzugriff nicht erlaubt, {consequence}.".
-pub fn mic_failure_not_allowed(consequence: &str) -> String {
-    match get() {
-        Locale::De => format!("Mikrofonzugriff nicht erlaubt, {consequence}."),
-        Locale::En => format!("Microphone access not allowed, {consequence}."),
-    }
-}
-
-/// "Das Mikrofon ist gerade nicht verfügbar, {consequence}.".
-pub fn mic_failure_unavailable(consequence: &str) -> String {
-    match get() {
-        Locale::De => format!("Das Mikrofon ist gerade nicht verfügbar, {consequence}."),
-        Locale::En => format!("The microphone isn’t available right now, {consequence}."),
     }
 }
 
@@ -1322,13 +1102,6 @@ pub fn live_you_are_live_watchers(watchers: &str) -> String {
     match get() {
         Locale::De => format!("Du bist live · {watchers}"),
         Locale::En => format!("You’re live · {watchers}"),
-    }
-}
-
-/// "Chat in {channel}": the chat's region beside the stage.
-pub fn chat_region(channel: &str) -> String {
-    match get() {
-        Locale::De | Locale::En => format!("Chat in {channel}"),
     }
 }
 
