@@ -548,6 +548,19 @@ describe.each([
   });
 });
 
+it("puts a new server in the list as the list shows it, without its detail", async () => {
+  const row = server("new", "Neu");
+  const created = fakeServerDetail({
+    ...row,
+    channels: [channel("allgemein")],
+    members: [member("jonas")],
+  });
+  respond = () => json(created, 201);
+  const create = new MutationObserver(client, createServerOptions(client));
+  await create.mutate({ name: "Neu", template: "empty" });
+  expect(cachedList()).toEqual([listItem, server("s2"), row]);
+});
+
 describe("a create whose answer is rejected", () => {
   // The server may have created it: what the screen shows is read again, so
   // that a second click does not create a second one (GEL-420).

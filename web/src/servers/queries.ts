@@ -409,71 +409,22 @@ function refreshAudit(
 // ---------------------------------------------------------------------------
 // Cache helpers
 
-function toListItem(detail: ServerDetail): Server {
-  const {
-    id,
-    name,
-    owner_id,
-    icon_url,
-    banner_url,
-    description,
-    created_at,
-    role,
-    permissions,
-    member_permissions,
-    blocked,
-    timeout_until,
-    waiting_until,
-    joins_pause,
-    default_notify_level,
-    afk_channel_id,
-    afk_timeout_s,
-    system_channel_id,
-    role_choice,
-    join_approval,
-    join_request_prompt,
-    join_message_required,
-    needs_rules,
-    rail_folder,
-    stats_since,
-    adult,
-    adult_notice,
-    accent,
-    whiteboard,
-    webhooks,
-  } = detail;
-  return {
-    id,
-    name,
-    owner_id,
-    icon_url,
-    banner_url,
-    description,
-    created_at,
-    role,
-    permissions,
-    member_permissions,
-    blocked,
-    timeout_until,
-    waiting_until,
-    joins_pause,
-    default_notify_level,
-    afk_channel_id,
-    afk_timeout_s,
-    system_channel_id,
-    role_choice,
-    join_approval,
-    join_request_prompt,
-    join_message_required,
-    needs_rules,
-    rail_folder,
-    stats_since,
-    adult,
-    adult_notice,
-    accent,
-    whiteboard,
-    webhooks,
-  };
+/** The server's row in the list: all but what only its detail has. */
+function toListItem({
+  categories,
+  channels,
+  members,
+  roles,
+  emoji,
+  welcome,
+  directory_join_mode,
+  rules,
+  saved,
+  channel_notices,
+  forums,
+  ...item
+}: ServerDetail): Server {
+  return item;
 }
 
 function patchList(
