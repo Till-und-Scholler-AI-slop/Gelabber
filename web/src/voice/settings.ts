@@ -1089,21 +1089,6 @@ function withDevice(
   return { ...constraints, deviceId: { ideal: deviceId } };
 }
 
-export function displayConstraints(): MediaTrackConstraints {
-  return videoConstraintsFor(
-    "screen",
-    useMediaSettings.getState().screenProfile,
-  );
-}
-
-export function cameraConstraints(): MediaTrackConstraints {
-  const settings = useMediaSettings.getState();
-  return withDevice(
-    videoConstraintsFor("camera", settings.cameraProfile),
-    settings.videoInputId,
-  );
-}
-
 export type DeviceOption = { id: string; label: string };
 
 export type DeviceList = {

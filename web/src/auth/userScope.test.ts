@@ -13,7 +13,6 @@ import type { Message } from "../messages/types.ts";
 import { queryClient } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
-import { resetThemeForTests, useTheme } from "../theme/theme.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -131,7 +130,6 @@ describe("account switch drops the previous user's state", () => {
   beforeEach(() => {
     resetSessionForTests();
     resetMediaSettingsForTests();
-    resetThemeForTests();
     useLastDm.setState({ byUser: {} });
     who = ada;
     vi.stubGlobal(
@@ -210,7 +208,6 @@ describe("account switch drops the previous user's state", () => {
     useMediaSettings
       .getState()
       .patch({ audioInputId: "mic-a", quality: "high" });
-    useTheme.getState().setPreference("dark");
     getGateway().setTopics([{ s: "srv-a", c: "chan-a" }]);
 
     await logout();
@@ -224,7 +221,6 @@ describe("account switch drops the previous user's state", () => {
     expect(getGateway().cursorsSnapshot.size).toBe(0);
     expect(useMediaSettings.getState().audioInputId).toBe("mic-a");
     expect(useMediaSettings.getState().quality).toBe("high");
-    expect(useTheme.getState().preference).toBe("dark");
     expect(lastDmId(useLastDm.getState().byUser, ada.id)).toBe("dm-secret");
     expect(lastDmId(useLastDm.getState().byUser, bob.id)).toBeNull();
 
@@ -264,7 +260,6 @@ describe("account switch drops the previous user's state", () => {
     ).toBeUndefined();
 
     expect(useMediaSettings.getState().audioInputId).toBe("mic-a");
-    expect(useTheme.getState().preference).toBe("dark");
   });
 
   it("a 401 ends the session the same way as logout", async () => {

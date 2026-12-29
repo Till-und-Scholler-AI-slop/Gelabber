@@ -1,6 +1,5 @@
-// A notice when someone else goes live in one of my servers. The server used
-// to post a chat row for that (`live_started`); without the row, this gives
-// the same popup, system notification and cue, but no row and no unread dot.
+// A notice when someone else goes live in one of my servers: a popup, a system
+// notification and a cue, but no chat row and no unread dot.
 // It follows the message switches (toasts, desktop notifications, the message
 // cue) and the voice channel's mute as its chat does (else its server's).
 // Whether Lives are announced at all is a choice of its own (GEL-235): the
@@ -244,7 +243,7 @@ export function liveSoundWanted(
   );
 }
 
-/** "Ada ist live in Lounge.", as the chat notice said. */
+/** "Ada ist live in Lounge." */
 function liveText(author: string, voiceName: string): string {
   return translate(texts, "live.inChannel", {
     sentence: liveSentence([author], false),
