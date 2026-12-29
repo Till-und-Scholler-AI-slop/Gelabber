@@ -28,18 +28,18 @@ def workspace_minor(root):
     return int(major), int(minor)
 
 
-# A marker a comment wraps after `remove in`: the version opens the next
-# line, after the comment's own leader (`//`, `///`, `*`, `#`).
-WRAPPED = re.compile(r'remove in\s*$', re.IGNORECASE)
+# A marker a comment wraps after `remove` or `remove in`: the rest opens the
+# next line, after the comment's own leader (`//`, `///`, `*`, `#`).
+WRAPPED = re.compile(r'\bremove(?: in)?\s*$', re.IGNORECASE)
 LEADER = re.compile(r'^\s*(?:/{2,3}!?|\*|#|--)?\s*')
 
 
 def due_markers(root, current):
     """`path:line: text` of every marker whose version is `current` or older,
     in tracked files and new files git does not ignore. A marker that wraps
-    after `remove in` counts on its first line, with the next one joined."""
+    counts on its first line, with the next one joined."""
     found = subprocess.run(
-        ['git', 'grep', '--untracked', '-I', '-n', '-i', '-E', r'remove in( v[0-9]+\.[0-9]+|\s*$)',
+        ['git', 'grep', '--untracked', '-I', '-n', '-i', '-E', r'remove in v[0-9]+\.[0-9]+|remove( in)?\s*$',
          '--', '.', *NOT_MARKERS],
         cwd=root, capture_output=True, text=True, check=False,
     )
@@ -138,11 +138,13 @@ class CompatMarkers(unittest.TestCase):
             (root / 'b.ts').write_text('x();\n// for v0.12 servers, remove in v0.13.\n')
             (root / 'c.py').write_text('# remove in v1.0\n')
             (root / 'd.rs').write_text('/// along, so it refuses. Remove in\n/// v0.14.\nfn f() {}\n')
+            (root / 'f.rs').write_text('/// Old servers send none (remove\n/// in v0.14).\n// what they remove\n// in v0 terms\n')
             (root / 'e.ts').write_text('/** Absent before v0.13 (remove in\n *  v0.15). */\n')
             self.assertEqual(due_markers(root, (0, 14)), [
                 'a.rs:1: // Remove in V0.14: old clients.',
                 'b.ts:2: // for v0.12 servers, remove in v0.13.',
                 'd.rs:1: /// along, so it refuses. Remove in v0.14.',
+                'f.rs:1: /// Old servers send none (remove in v0.14).',
             ])
             self.assertEqual(due_markers(root, (0, 13)), ['b.ts:2: // for v0.12 servers, remove in v0.13.'])
 
