@@ -65,7 +65,7 @@ export function takePendingRedirect(now = Date.now()): string | undefined {
 
 /** The invite a sign-in page was opened for, if any. */
 export function isInviteRedirect(target: string | undefined): boolean {
-  return target !== undefined && /^\/invite\/[^/?#]+/.test(target);
+  return inviteCodeOf(target) !== undefined;
 }
 
 /** The server invite code of an `/invite/{code}` target, if it is one. */

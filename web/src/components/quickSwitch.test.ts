@@ -74,6 +74,22 @@ describe("quick switcher entries", () => {
     expect(entries[3]?.badge).toEqual({ count: 2, dot: true });
   });
 
+  it("leaves out a channel that is still being created", () => {
+    const entries = switchEntries({
+      servers: [server],
+      details: [{ ...server, channels: [channel("tmp:1"), channel("neu")] }],
+      dms: [],
+      badges: new Map(),
+      current: undefined,
+      unread: false,
+      viewer: "me",
+    });
+    expect(entries.map((item) => item.id)).toEqual([
+      "channel:neu",
+      "server:s1",
+    ]);
+  });
+
   // GEL-272
   it("offers the forums and the posts the user follows, the last active first", () => {
     const forum = channel("hilfe", "forum");
