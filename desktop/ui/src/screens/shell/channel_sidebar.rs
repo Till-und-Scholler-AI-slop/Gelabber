@@ -17,7 +17,7 @@ use super::channel_moves;
 use super::collapsed;
 use super::common::{self, line, paint_mid};
 use super::content_notice;
-use super::new_channel;
+use super::new_channel::{self, Draft};
 use super::overlays::notify;
 use super::personal_list::{self, Personal};
 use super::row_menu::{self, Owner};
@@ -27,10 +27,12 @@ use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
+use crate::screens::server_settings::Page;
 use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::layout::ListSizes;
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner, mix, motion};
+use crate::widgets::motion::presence_in;
 use crate::widgets::{
     AvatarFrame, Button, Popover, count_badge, hairline_h, mention_badge, tooltip,
 };
@@ -50,6 +52,8 @@ enum Row {
     Status(Uuid, String),
     Crowd(Crowd),
     Person(Seat),
+    /// The channel being created, and how high its row is by now.
+    Draft(Draft, f32),
 }
 
 /// One person in a voice channel of the list.
@@ -77,6 +81,7 @@ impl Row {
             Row::Empty | Row::Crowd(_) | Row::Person(_) => sizes.person,
             Row::Channel(_) => sizes.row + sizes.row_gap,
             Row::Status(..) => 22.0,
+            Row::Draft(_, height) => *height,
         }
     }
 
@@ -84,7 +89,7 @@ impl Row {
         match self {
             Row::Pinned | Row::Section => SlotKind::Heading,
             Row::Category(category, _) => SlotKind::Row(ListRow::Category(category.id)),
-            Row::Empty | Row::Divider => SlotKind::Empty,
+            Row::Empty | Row::Divider | Row::Draft(..) => SlotKind::Empty,
             Row::Channel(channel) => SlotKind::Row(ListRow::Channel(channel.id)),
             Row::Status(..) | Row::Crowd(_) | Row::Person(_) => SlotKind::People,
         }
@@ -379,7 +384,11 @@ pub fn show(
     show_new(ui.ctx(), app, &detail);
     // The list: rows from 2px under the link, padding 0 8 12.
     let personal = Personal::of(ui.ctx(), app, &detail);
-    let (rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
+    let (mut rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);
+    let draft_shown = draft_shown(ui, &detail);
+    if let Some((draft, t)) = &draft_shown {
+        place_draft(&mut rows, pins, &detail, draft, *t, sizes);
+    }
     let list = Rect::from_min_max(
         pos2(rect.left(), link.bottom() + 2.0),
         pos2(rect.right() - 1.0, rect.bottom()),
@@ -568,6 +577,9 @@ pub fn show(
                     continue;
                 }
                 let opacity = ui.opacity();
+                if let (Row::Draft(..), Some((_, t))) = (row, &draft_shown) {
+                    ui.set_opacity(opacity * t);
+                }
                 if carried.is_some() {
                     ui.set_opacity(opacity * 0.4);
                 }
@@ -642,6 +654,7 @@ pub fn show(
                     Row::Person(seat) => {
                         person_row(ui, app, &theme, slot, &detail, seat);
                     }
+                    Row::Draft(draft, _) => draft_row(ui, &theme, slot, draft, sizes),
                 }
                 ui.set_opacity(opacity);
                 let Some((row, name)) = movable.filter(|_| by_mouse) else {
@@ -807,6 +820,108 @@ fn build_rows(
         }
     }
     (rows, pins)
+}
+
+/// The channel being created and how far its row is there, from 0 to 1. It
+/// goes as it came, unless the channel takes its place.
+fn draft_shown(ui: &Ui, detail: &gelabber_client::ServerDetail) -> Option<(Draft, f32)> {
+    let id = Id::unique(("channel-draft", detail.server.id));
+    let draft = new_channel::draft(ui.ctx(), detail);
+    let last: Option<Draft> = ui.data(|d| d.get_temp(id));
+    let landed = draft.is_none() && last.as_ref().is_some_and(|last| last.landed(detail));
+    let gone = if landed { 0.0 } else { motion::SMALL_EXIT };
+    let t = presence_in(ui.ctx(), id, draft.is_some(), motion::SMALL, gone);
+    if let Some(draft) = &draft {
+        ui.data_mut(|d| d.insert_temp(id, draft.clone()));
+    }
+    draft.or(last.filter(|_| t > 0.0)).map(|draft| (draft, t))
+}
+
+/// Puts the row of `draft` where [`listed`] will have the channel: the last
+/// of its category or of the channels without one.
+fn place_draft(
+    rows: &mut Vec<Row>,
+    pins: usize,
+    detail: &gelabber_client::ServerDetail,
+    draft: &Draft,
+    t: f32,
+    sizes: ListSizes,
+) {
+    let end = |rows: &[Row], from: usize| {
+        rows[from..]
+            .iter()
+            .position(|row| matches!(row, Row::Category(..) | Row::Section))
+            .map_or(rows.len(), |i| from + i)
+    };
+    let voice = draft.kind == ChannelKind::Voice;
+    let home = detail.voice_home().filter(|_| voice);
+    let row = |under: f32| {
+        Row::Draft(
+            draft.clone(),
+            egui::lerp(under..=sizes.row + sizes.row_gap, t),
+        )
+    };
+    let head = draft.category.or(home).and_then(|category| {
+        rows.iter()
+            .position(|row| matches!(row, Row::Category(c, _) if c.id == category))
+    });
+    match head {
+        Some(head) if matches!(rows.get(head + 1), Some(Row::Empty)) => {
+            rows[head + 1] = row(sizes.person);
+        }
+        Some(head) => {
+            let at = end(rows, head + 1);
+            rows.insert(at, row(0.0));
+        }
+        None if voice => {
+            let section = rows.iter().position(|row| matches!(row, Row::Section));
+            let at = match section {
+                Some(section) => end(rows, section + 1),
+                None => {
+                    let at = end(rows, pins);
+                    rows.insert(at, Row::Section);
+                    at + 1
+                }
+            };
+            rows.insert(at, row(0.0));
+        }
+        None => {
+            let at = end(rows, pins);
+            rows.insert(at, row(0.0));
+        }
+    }
+}
+
+/// The row of a channel that is not there yet, kept in view.
+fn draft_row(ui: &Ui, theme: &Theme, slot: Rect, draft: &Draft, sizes: ListSizes) {
+    let c = &theme.c;
+    let row = Rect::from_min_size(slot.min, Vec2::new(slot.width(), sizes.row));
+    ui.scroll_to_rect(row, None);
+    let painter = ui.painter().with_clip_rect(slot.intersect(ui.clip_rect()));
+    common::fill(&painter, row, theme.radius.sm, c.hover);
+    let icon = pos2(row.left() + 10.0, row.center().y - 8.5);
+    icons::paint(
+        &painter,
+        common::channel_icon(draft.kind),
+        icon,
+        17.0,
+        c.muted,
+    );
+    let mut right = row.right() - 13.0;
+    if draft.private {
+        let at = pos2(right - 14.0, row.center().y - 7.0);
+        icons::paint(&painter, Icon::Lock, at, 14.0, c.muted);
+        right -= 24.0;
+    }
+    let (name, color) = match draft.name.as_str() {
+        "" => (servers::channel_draft(), c.muted),
+        name => (name, c.text),
+    };
+    let left = row.left() + 37.0;
+    let block = line(ui, name, text::BODY, color, right - left);
+    paint_mid(&painter, &block, left, row.center().y);
+    let response = ui.interact(slot, Id::unique("channel-draft-row"), egui::Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, name);
 }
 
 /// What the sidebar lists, in order, without the people in the rooms and
@@ -1982,7 +2097,8 @@ fn server_menu(
                         name: name.to_owned(),
                     },
                 ),
-                _ => app.nav.navigate(&format!("/s/{server}/settings")),
+                _ if can_settings => app.nav.navigate(&format!("/s/{server}/settings")),
+                _ => app.nav.navigate(&Page::Members.href(server)),
             }
         }
     }

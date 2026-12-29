@@ -587,7 +587,7 @@ fn notification_entries(
             hint: None,
             entries: notify::MUTES
                 .iter()
-                .map(|(label, _, minutes)| Leaf::Item {
+                .map(|(label, minutes)| Leaf::Item {
                     label: label().to_owned(),
                     icon: None,
                     hint: None,
@@ -627,7 +627,7 @@ fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
             act: Act::Level(None),
         });
     }
-    for (level, label, _) in notify::LEVELS {
+    for (level, label) in notify::LEVELS {
         levels.push(Leaf::Radio {
             label: label().to_owned(),
             checked: if follows.is_some() {

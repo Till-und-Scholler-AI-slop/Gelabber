@@ -6,17 +6,15 @@ use std::collections::HashSet;
 
 use egui::{Id, Sense, Stroke, StrokeKind, Ui, vec2};
 use gelabber_client::{Client, OpState, ServerDetail};
-use gelabber_i18n::{Text, common, server_settings as texts, servers};
+use gelabber_i18n::{Text, server_settings as texts, servers};
 use uuid::Uuid;
 
-use super::form_actions;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors};
-use crate::screens::auth::form_error;
 use crate::screens::chat::composer::CONTENT_MAX;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::message_text::{Look, MessageText};
-use crate::screens::settings::controls::{self, Status};
+use crate::screens::settings::controls;
 use crate::screens::shell::welcome;
 use crate::text;
 use crate::theme::{Theme, corner, space};
@@ -30,7 +28,6 @@ pub(super) struct ServerText {
     /// The API's field, and the key of the op that saves it.
     field: &'static str,
     label: Text,
-    hint: Text,
     max: i64,
     save: fn(&Client, Uuid, String),
 }
@@ -38,7 +35,6 @@ pub(super) struct ServerText {
 pub(super) const WELCOME: ServerText = ServerText {
     field: "welcome_text",
     label: texts::welcome_text_label,
-    hint: texts::welcome_text_hint,
     max: CONTENT_MAX,
     save: Client::set_welcome_text,
 };
@@ -46,7 +42,6 @@ pub(super) const WELCOME: ServerText = ServerText {
 pub(super) const RULES: ServerText = ServerText {
     field: "rules_text",
     label: servers::rules_label,
-    hint: texts::rules_text_hint,
     max: 4000,
     save: Client::set_rules_text,
 };
@@ -54,8 +49,13 @@ pub(super) const RULES: ServerText = ServerText {
 #[derive(Default)]
 pub(super) struct Form {
     text: MessageText,
+    /// The text as it is sent, and whether something in it is wrong; from
+    /// when it was last drawn.
+    wire: String,
+    wrong: bool,
+    /// A save was refused: the field takes the focus and comes into view.
+    lead: bool,
     errors: FormErrors,
-    status: Status,
     /// The draft on its way to the server.
     sent: Option<String>,
     revealed: HashSet<usize>,
@@ -66,7 +66,33 @@ impl Form {
         self.text.dirty()
     }
 
-    /// The field, its preview and "Speichern"; `saved` is "" without a text.
+    pub(super) fn saving(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    pub(super) fn refusal(&self) -> Option<&str> {
+        self.errors.form.as_deref()
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.text.reset();
+        self.errors = FormErrors::default();
+    }
+
+    pub(super) fn save(&mut self, app: &AppCtx, server: Uuid, of: &ServerText) {
+        if !self.unsaved() || self.saving() {
+            return;
+        }
+        if self.wrong {
+            self.lead = true;
+            return;
+        }
+        self.errors = FormErrors::default();
+        self.sent = self.text.typed().map(str::to_owned);
+        (of.save)(app.client, server, self.wire.clone());
+    }
+
+    /// The field and its preview; `saved` is "" without a text.
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
@@ -75,19 +101,16 @@ impl Form {
         of: &ServerText,
         saved: &str,
     ) {
-        let id = detail.server.id;
         let me = app.client.with_state(|s| s.me().map(|m| m.id));
-        self.answered(ui, app, of, id);
-
         let mut members = mentions::server_channels(detail);
         members.extend(detail.emoji.iter().map(Member::emoji));
         let look = Look {
             id: Id::unique(("server-settings", of.field)),
             field: of.field,
             label: (of.label)(),
-            hint: (of.hint)(),
+            hint: "",
             max: of.max,
-            gap: space::S1_5,
+            gap: space::S2,
             min_height: MIN_HEIGHT,
             list_below: false,
         };
@@ -99,33 +122,24 @@ impl Form {
         if field.edited {
             self.errors.clear_field(of.field);
         }
-        if !field.wire.is_empty() {
+        self.wrong = field.code.is_some();
+        if std::mem::take(&mut self.lead)
+            && let Some(response) = ui.ctx().read_response(field.id)
+        {
+            response.request_focus();
+            ui.scroll_to_rect(response.rect, None);
+        }
+        // What is saved is on the page as it stands; the preview is for
+        // what is being written.
+        if self.unsaved() && !field.wire.is_empty() {
             self.preview(ui, app, of, detail, &field.wire);
         }
-
-        ui.add_space(space::S5);
-        form_error(ui, &self.errors);
-        let unsaved = self.unsaved();
-        let saving = self.sent.is_some();
-        let pressed = form_actions::show(ui, unsaved, saving, &mut self.status);
-        if pressed.reset {
-            self.text.reset();
-            self.errors = FormErrors::default();
-        }
-        if pressed.save && unsaved && !saving {
-            if field.code.is_some() {
-                ui.memory_mut(|m| m.request_focus(field.id));
-            } else {
-                self.status.clear();
-                self.sent = self.text.typed().map(str::to_owned);
-                (of.save)(app.client, id, field.wire);
-            }
-        }
+        self.wire = field.wire;
     }
 
     /// Takes the answer of a save.
-    fn answered(&mut self, ui: &Ui, app: &AppCtx, of: &ServerText, id: Uuid) {
-        let op = format!("{}:{id}", of.field);
+    pub(super) fn poll(&mut self, app: &AppCtx, of: &ServerText, server: Uuid) {
+        let op = format!("{}:{server}", of.field);
         match app.client.with_state(|s| s.op(&op).cloned()) {
             Some(OpState::Done) => {
                 app.client.clear_op(op);
@@ -135,7 +149,6 @@ impl Form {
                         self.text.reset();
                     }
                     self.errors = FormErrors::default();
-                    self.status.success(ui, common::saved());
                 }
             }
             Some(OpState::Failed(error)) => {
@@ -143,7 +156,7 @@ impl Form {
                 if self.sent.take().is_some() {
                     self.errors
                         .from_failure(&Failure::from_api(&error), &[of.field]);
-                    self.errors.focus = None;
+                    self.lead = self.errors.focus.take().is_some();
                 }
             }
             _ => {}
@@ -159,7 +172,7 @@ impl Form {
         wire: &str,
     ) {
         let theme = Theme::of(ui.ctx());
-        ui.add_space(space::S5);
+        ui.add_space(space::S6);
         controls::paint(
             ui,
             ui.cursor().min,
@@ -167,7 +180,7 @@ impl Form {
             text::UI,
             theme.c.text,
         );
-        ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
+        ui.add_space(layout_unit(text::UI.line_px()) + space::S2);
         let pad = vec2(13.0, 11.0);
         let width = ui.available_width();
         let laid = welcome::lay_out(ui, app, detail, wire, width - 2.0 * pad.x, &self.revealed);

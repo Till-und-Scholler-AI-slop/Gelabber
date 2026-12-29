@@ -127,7 +127,7 @@ pub fn show(
 pub fn open_settings(app: &mut AppCtx, detail: &ServerDetail) {
     let server = detail.server.id;
     app.nav
-        .navigate(&format!("/s/{server}/settings#server-settings-allgemein"));
+        .navigate(&crate::screens::server_settings::Page::Greeting.href(server));
 }
 
 fn block(

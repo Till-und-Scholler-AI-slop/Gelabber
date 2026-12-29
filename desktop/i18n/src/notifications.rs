@@ -62,8 +62,6 @@ crate::strings! {
     live_notices = "Live-Hinweise" | "Live notices";
     live_notices_hint_account = "Für Server, auf denen du nichts gewählt hast."
         | "For servers where you have not chosen.";
-    live_notices_hint_server = "Wenn hier jemand live geht, unabhängig von der Nachrichtenstufe."
-        | "When someone goes live here, whatever the message level.";
 
     /// Who hears about reactions to their own messages (GEL-231), an
     /// account setting.
@@ -82,29 +80,16 @@ crate::strings! {
     dialog_gone = "Nicht mehr verfügbar." | "No longer available.";
     dialog_not_saved = "Nicht gespeichert. Versuch es noch einmal." | "Not saved. Try again.";
     dialog_mute = "Stummschalten" | "Mute";
-    dialog_unmute = "Aufheben" | "Unmute";
-    dialog_mute_hint_dm = "Stumm: kein Zähler, keine Benachrichtigung und kein Ton."
-        | "Muted: no count, no notification and no sound.";
-    dialog_mute_hint_channel = "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter."
-        | "Muted: no dot, no notification and no sound. @mentions still count.";
-    dialog_mute_hint_category = "Stumm: kein Punkt, keine Benachrichtigung und kein Ton. @Erwähnungen zählen weiter. Kanäle mit eigener Stufe bleiben laut."
-        | "Muted: no dot, no notification and no sound. @mentions still count. Channels with their own level stay unmuted.";
+    /// The mute field while nothing is muted.
+    mute_off = "Nein" | "No";
     dialog_category_muted = "Die ganze Kategorie ist gerade stumm." | "The whole category is muted right now.";
     dialog_server_muted = "Der ganze Server ist gerade stumm." | "The whole server is muted right now.";
     dialog_level_legend = "Benachrichtigen bei" | "Notify me about";
-    dialog_voice_legend = "Sprachkanäle" | "Voice channels";
     voice_call = "Push, wenn ein Anruf beginnt" | "Push when a call begins";
-    voice_call_hint = "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist."
-        | "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
-    /// A server's switch for `@everyone` and `@here` (GEL-207).
-    dialog_mentions_legend = "Erwähnungen" | "Mentions";
     suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
-    suppress_everyone_hint = "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter."
-        | "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.";
     /// The server's channels with a setting of their own (GEL-207).
-    dialog_channels_legend = "Kategorien und Kanäle mit eigener Einstellung" | "Categories and channels with their own setting";
-    dialog_channels_none = "Alle Kategorien und Kanäle folgen dem Server." | "Every category and channel follows the server.";
+    dialog_channels_legend = "Eigene Einstellungen" | "Own settings";
     dialog_channel_reset = "Zurücksetzen" | "Reset";
     dialog_all_settings = "Alle Benachrichtigungseinstellungen" | "All notification settings";
 
@@ -116,27 +101,17 @@ crate::strings! {
     servers_change = "Ändern" | "Change";
 
     mute_quarter_hour = "15 Minuten" | "15 minutes";
-    mute_quarter_hour_short = "15 Min." | "15 min";
     mute_hour = "1 Stunde" | "1 hour";
-    mute_hour_short = "1 Std." | "1 hr";
     mute_three_hours = "3 Stunden" | "3 hours";
-    mute_three_hours_short = "3 Std." | "3 hrs";
     mute_eight_hours = "8 Stunden" | "8 hours";
-    mute_eight_hours_short = "8 Std." | "8 hrs";
     mute_day = "24 Stunden" | "24 hours";
-    mute_day_short = "24 Std." | "24 hrs";
     mute_three_days = "3 Tage" | "3 days";
-    mute_three_days_short = "3 Tage" | "3 days";
     mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
     mute_forever_short = "Bis zum Einschalten" | "Until turned on";
 
     level_all = "Alle Nachrichten" | "All messages";
-    level_all_hint = "Jede neue Nachricht" | "Every new message";
     level_mentions = "Nur @Erwähnungen" | "Only @mentions";
-    level_mentions_hint = "Wenn dich jemand erwähnt oder @everyone/@here schreibt"
-        | "When someone mentions you or writes @everyone/@here";
     level_none = "Nichts" | "Nothing";
-    level_none_hint = "Keine Benachrichtigungen, kein Zähler" | "No notifications, no count";
 
     muted_until_unmuted = "Stumm, bis du es aufhebst" | "Muted until you unmute";
     /// The tooltip of a channel row's crossed bell for its own level
@@ -260,6 +235,14 @@ pub fn level_server_default(level: &str) -> String {
     match get() {
         Locale::De => format!("Server-Standard: {level}"),
         Locale::En => format!("Server default: {level}"),
+    }
+}
+
+/// The level that holds without a choice: "{level} (Standard)".
+pub fn level_standard(level: &str) -> String {
+    match get() {
+        Locale::De => format!("{level} (Standard)"),
+        Locale::En => format!("{level} (default)"),
     }
 }
 

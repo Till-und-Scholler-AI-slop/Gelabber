@@ -397,11 +397,12 @@ pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
 /// What the chat asks the rest of the app to open: dialogs it does not own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatRequest {
-    /// The header's bell (`NotificationSettingsDialog`).
+    /// The header's bell, drawn in `bell`.
     Notifications {
         channel: Uuid,
         server: Option<Uuid>,
         name: String,
+        bell: Rect,
     },
     /// The DM header's person or someone who reacted there
     /// (`UserProfileDialog`).
@@ -912,7 +913,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if head.call_clicked {
         session::call(ui.ctx(), app, channel);
     }
-    if head.bell_clicked {
+    if let Some(bell) = head.bell_clicked {
         // A post's notifications are its forum's, a voice channel's those
         // of its chat.
         let (channel, name) = match &conv.forum {
@@ -924,6 +925,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             channel,
             server: conv.server,
             name,
+            bell,
         });
     }
     if let (Some(server), Some(post)) = (conv.server, &conv.post) {

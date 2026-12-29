@@ -154,6 +154,14 @@ pub fn place<R>(ui: &mut Ui, builder: UiBuilder, content: impl FnOnce(&mut Ui) -
     content(&mut child)
 }
 
+/// `widget` over the whole of `rect`, leaving the parent's cursor alone:
+/// what `Ui::put` does, which takes the cursor there.
+pub fn put(ui: &mut Ui, rect: Rect, widget: impl egui::Widget) -> Response {
+    let layout = egui::Layout::centered_and_justified(egui::Direction::TopDown);
+    let builder = UiBuilder::new().max_rect(rect).layout(layout);
+    place(ui, builder, |ui| ui.add(widget))
+}
+
 /// A child column `width` wide at the cursor, at most as wide as what is
 /// left (a narrow window, a large text size); the cursor moves past it.
 pub fn column<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
@@ -387,7 +395,7 @@ fn switch_row_ruled(
 ) -> bool {
     let note = match under {
         Under::Note(note) => Some(note),
-        Under::Rule | Under::Group => None,
+        Under::Rule | Under::Group => description,
     };
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;

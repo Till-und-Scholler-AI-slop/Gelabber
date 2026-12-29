@@ -17,7 +17,7 @@ use super::time_dialog::{self, TimeOutcome};
 use crate::images::Images;
 use crate::rules::field_message;
 use crate::screens::settings::controls;
-use crate::text;
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::field::layout_unit;
 
@@ -105,7 +105,8 @@ impl MessageText {
         self.ask_time(ui.ctx(), &mut draft);
 
         let c = Theme::of(ui.ctx()).c;
-        controls::paint(ui, ui.cursor().min, look.label, text::UI, c.text);
+        let at = ui.cursor().min;
+        controls::paint(ui, at, look.label, text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + look.gap);
         let invalid = refused.is_some()
             || check(&wire(ui.ctx(), &draft, members, &self.ui), look.max).is_some();
@@ -127,13 +128,18 @@ impl MessageText {
             node.set_description(format!("{note} {count}"));
         });
         let width = ui.available_width();
-        for (line, bad) in [
-            (count.as_str(), code == Some("too_long")),
-            (note, error.is_some()),
-        ] {
+        // The length stands at the label's end once it nears the limit.
+        let long = code == Some("too_long");
+        if wire.chars().count() * 5 >= look.max as usize * 4 {
+            let color = if long { c.danger } else { c.muted };
+            let block = Block::single(ui, &count, text::META, color);
+            let down = (text::UI.line_px() - block.height()) / 2.0;
+            block.paint(ui.painter(), at + vec2(width - block.width(), down));
+        }
+        if !note.is_empty() {
             ui.add_space(space::S1_5);
-            let color = if bad { c.danger } else { c.muted };
-            controls::paragraph(ui, line, text::META, color, width);
+            let color = if error.is_some() { c.danger } else { c.muted };
+            controls::paragraph(ui, note, text::META, color, width);
         }
         self.dirty = self.draft.is_some() && wire != mentions::emoji_of_today(saved, members);
         Shown {

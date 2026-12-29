@@ -10,6 +10,7 @@ mod arranging;
 mod blocked;
 pub mod blocks;
 pub(crate) mod call_status;
+mod channel_dialog;
 mod channel_moves;
 pub(crate) mod channel_sidebar;
 mod collapsed;
@@ -49,6 +50,8 @@ mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
+#[cfg(test)]
+mod tests_channel_dialog;
 #[cfg(test)]
 mod tests_content_notice;
 #[cfg(test)]
@@ -103,7 +106,7 @@ use crate::screens::chat::composer::Tool;
 use crate::screens::layout::{self, Columns, RAIL_WIDTH};
 use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
 use crate::theme::{Theme, in_sidebar, layout::DOCK_HEIGHT};
-use crate::widgets::edge_v;
+use crate::widgets::{edge_v, page_nav};
 
 pub use state::{Memory, Place};
 
@@ -332,6 +335,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     in_sidebar(ui, |ui| rail::show(ui, app, rail, active_server, dm_active));
     // Before the pages: an open row menu takes Esc and the arrows first.
     row_menu::show(ui, app);
+    // Server settings have their pages in the channel list's place; what
+    // comes there fades in.
+    let lists_pages = matches!(route, Route::ServerSettings(s) if server_settings::has_pages(app, s))
+        && blocked_route(app, &route).is_none();
+    let list = if lists_pages { "settings" } else { "channels" };
+    let list_shown = page_nav::enter(ui.ctx(), "shell-sidebar", list, None).shown;
+    let channels = |ui: &mut Ui, app: &mut AppCtx, s, channel, overview| {
+        in_sidebar(ui, |ui| {
+            let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+            side.multiply_opacity(list_shown);
+            channel_sidebar::show(&mut side, app, sidebar, s, channel, overview);
+        });
+    };
     // The navigation ends with the user panel; the page (`<main>`) follows.
     let main_at = pos2(cols.page_left(screen), screen.top());
     // Then, as the web's DOM has them, the channel list's edge and the
@@ -339,7 +355,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let panel = |ui: &mut Ui, app: &mut AppCtx| {
         in_sidebar(ui, |ui| user_panel::show(ui, app, dock, context));
         edges::channels(ui, column, cols, !folded);
-        edges::toggle(ui, main_at.x, main_at.y);
+        // Where the settings have their list as a page, "Zurück" stands here.
+        if !(folded && lists_pages) {
+            edges::toggle(ui, main_at.x, main_at.y);
+        }
         crate::app::content_anchor(ui, main_at);
     };
     // SelectedServer: a server an operator blocked opens to its notice.
@@ -368,9 +387,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     }
                     _ => None,
                 };
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, channel, channel.is_none())
-                });
+                channels(ui, app, s, channel, channel.is_none());
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -378,9 +395,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::Server(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, true)
-                });
+                channels(ui, app, s, None, true);
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, beside);
@@ -400,9 +415,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             // A post stands in the lists as its forum.
             let listed = app.client.with_state(|state| state.listed_channel(c));
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, Some(listed), false)
-                });
+                channels(ui, app, s, Some(listed), false);
             }
             panel(ui, app);
             let voice_room = is_voice(app, c);
@@ -429,9 +442,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::ServerSettings(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, false);
-                });
+                if lists_pages {
+                    in_sidebar(ui, |ui| {
+                        let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                        side.multiply_opacity(list_shown);
+                        server_settings::sidebar(&mut side, app, s);
+                    });
+                } else {
+                    channels(ui, app, s, None, false);
+                }
             }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
@@ -439,9 +458,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::Whiteboard(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, false)
-                });
+                channels(ui, app, s, None, false);
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -1259,7 +1276,7 @@ mod tests {
         let _config = TempConfig::new("shortcuts-modal");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "Zurück zum Server");
         controls::ask(
             &harness.ctx.clone(),
             controls::Confirm::danger("probe", "Wirklich?", None, "Ja"),

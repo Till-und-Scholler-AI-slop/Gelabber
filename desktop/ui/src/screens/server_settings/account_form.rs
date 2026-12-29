@@ -183,7 +183,7 @@ impl Secret {
                     let rect = controls::paragraph(ui, self.lead, text::BODY, c.text, width);
                     let read = ui.interact(rect, Id::unique("server-secret-lead"), Sense::hover());
                     crate::widgets::announce(&read, egui::Role::Label, self.lead);
-                    ui.add_space(space::S5);
+                    ui.add_space(space::S4);
                     // A copy, so typing cannot change the secret.
                     let mut shown = self.value.clone();
                     TextField::new("server-secret", &mut shown)

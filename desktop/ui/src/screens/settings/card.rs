@@ -2751,6 +2751,7 @@ mod tests {
                 |h| {
                     let id = HOME.parse().expect("id");
                     open_notifications(&h.ctx.clone(), Target::server(id, "Wohnzimmer"));
+                    click(h, "Mehr");
                     let link = "Alle Benachrichtigungseinstellungen";
                     wait_for_label(h, link);
                     h.get_by_label(link).scroll_to_me();

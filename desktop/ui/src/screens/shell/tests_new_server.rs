@@ -290,7 +290,7 @@ fn the_first_channels_are_named_in_the_readers_language() {
             .type_text(name);
         h.run_steps(2);
         let before = writes.lock().len();
-        click_role(h, Role::Button, "Save");
+        h.key_press(Key::Enter);
         wait_for(h, "the save", |_| writes.lock().len() > before);
         wait_until_idle(h);
         let sent: Value = serde_json::from_slice(&writes.lock().last().unwrap().1).unwrap();

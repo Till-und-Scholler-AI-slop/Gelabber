@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::server_settings::Page;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::Button;
@@ -58,9 +59,7 @@ impl Step {
             Self::Invite => {
                 super::dialogs::open_invite(ui.ctx(), server, &detail.server.name);
             }
-            Self::Picture => app
-                .nav
-                .navigate(&format!("/s/{server}/settings#server-settings-allgemein")),
+            Self::Picture => app.nav.navigate(&Page::Profile.href(server)),
             Self::Welcome => super::welcome::open_settings(app, detail),
             Self::Channel => super::dialogs::open_channel(ui.ctx(), server, None, None),
             Self::Settings => app.nav.navigate(&format!("/s/{server}/settings")),

@@ -49,7 +49,12 @@ pub(super) struct Flags {
 }
 
 impl Flags {
-    /// The open flags for the anchor's badge, when there are any.
+    /// Whether the reports were read, or could not be.
+    pub(super) fn answered(&self) -> bool {
+        self.list.is_some()
+    }
+
+    /// The open flags for the page's badge, when there are any.
     pub(super) fn open(&self) -> Option<u64> {
         self.count.filter(|n| *n > 0).map(|n| n as u64)
     }
@@ -157,13 +162,14 @@ pub(super) fn poll_loads(ui: &Ui, app: &mut AppCtx, f: &mut Flags, server: Uuid,
 /// The section's body under its heading: the status line, then the rows.
 pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &ServerDetail) {
     let server = detail.server.id;
+    super::part(ui, texts::section_flags());
     if let Some((m, t)) = f.status.current(ui) {
         ui.add(InlineStatus::new(Some(&m), t));
         ui.add_space(10.0);
     }
     let list = match &f.list {
         None => {
-            controls::hint(ui, texts::flags_loading());
+            super::hint(ui, texts::flags_loading());
             return;
         }
         Some(Err(_)) => {
@@ -174,7 +180,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &Ser
             return;
         }
         Some(Ok(list)) if list.flags.is_empty() => {
-            controls::hint(ui, texts::flags_empty());
+            super::hint(ui, texts::flags_empty());
             return;
         }
         Some(Ok(list)) => list.flags.clone(),
@@ -205,9 +211,9 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, f: &mut Flags, detail: &Ser
     }
 }
 
-/// One flag in a box: "Gemeldet von Kai · Spam · vor 2 Stunden", the
-/// details, what the reporter saw ("Jonas · #allgemein", or "Jonas · hilfe ›
-/// Wer kommt?" from a post, over the text and its files), then the buttons. The button pressed, if one was.
+/// One flag in a box: "Spam: Gemeldet von Kai", when, the details, what the
+/// reporter saw ("Jonas, #allgemein", or "Jonas, hilfe › Wer kommt?" from a
+/// post, over the text and its files), then the buttons. The button pressed, if one was.
 fn row(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -223,13 +229,12 @@ fn row(
     let inner = (width - 2.0 * space::S4).max(40.0);
     let frame = egui::Frame::new()
         .fill(c.panel)
-        .stroke(egui::Stroke::new(1.0, c.border))
         .corner_radius(corner(theme.radius.sm))
         .inner_margin(space::S4);
     let mut picked = None;
     frame.show(ui, |ui| {
         ui.set_width(inner);
-        ui.spacing_mut().item_spacing = vec2(space::S2, space::S1_5);
+        ui.spacing_mut().item_spacing = vec2(space::S2, space::S2);
         let at = flag.created_at.min(now);
         let when = crate::screens::chat::time::format_from_now(at, now);
         let reason = crate::screens::shell::overlays::report::reason_label(flag.reason);
@@ -237,8 +242,14 @@ fn row(
             Some(reporter) => texts::flags_by(&reporter.name),
             None => texts::flags_by_unnamed().to_owned(),
         };
-        let head = format!("{by} · {reason} · {when}");
-        paragraph(ui, &head, text::UI.weight(600.0), c.text, inner);
+        paragraph(
+            ui,
+            &format!("{reason}: {by}"),
+            text::UI.weight(600.0),
+            c.text,
+            inner,
+        );
+        paragraph(ui, &when, text::META, c.muted, inner);
         if !flag.details.is_empty() {
             paragraph(ui, &flag.details, text::BODY, c.text, inner);
         }
@@ -248,9 +259,9 @@ fn row(
         let place = match (&snapshot.channel.forum_name, &snapshot.channel.name) {
             (Some(forum), title) => {
                 let title = title.as_deref().unwrap_or_default();
-                format!("{author} · {}", gelabber_i18n::forums::place(forum, title))
+                format!("{author}, {}", gelabber_i18n::forums::place(forum, title))
             }
-            (None, Some(channel)) => format!("{author} · #{channel}"),
+            (None, Some(channel)) => format!("{author}, #{channel}"),
             (None, None) => author.clone(),
         };
         let quote = egui::Frame::new()
@@ -309,7 +320,6 @@ fn row(
             if deletes && flag.message_exists {
                 let delete = Button::new(texts::flags_delete())
                     .small()
-                    .danger()
                     .disabled(busy.is_some())
                     .pending(pending(Act::Delete).then_some(texts::flags_delete()));
                 if ui.add(delete).clicked() {
@@ -363,7 +373,7 @@ mod tests {
         })
     }
 
-    /// The owner of Wohnzimmer opens "Gemeldete Nachrichten": Kai's flag
+    /// The owner of Wohnzimmer opens "Offen": Kai's flag
     /// shows who flagged it and what Jonas wrote. "Nachricht löschen" asks
     /// as the chat does, then deletes the message through the chat's route
     /// and marks the flag done; the flag leaves the list.
@@ -389,15 +399,13 @@ mod tests {
             }
             _ => workspace(method, path),
         });
-        let mut harness = launcher(
-            &api,
-            &format!("/s/{HOME}/settings#server-settings-gemeldet"),
-        );
+        let mut harness = launcher(&api, &super::super::testing::at("offen"));
         wait_for_label(&mut harness, "Kauft billige Uhren!");
         wait_until_idle(&mut harness);
         harness.get_by_label("Schon wieder.");
-        harness.get_by_label("Gemeldet von Kai · Spam · vor 2 Stunden");
-        harness.get_by_label("Jonas · #allgemein");
+        harness.get_by_label("Spam: Gemeldet von Kai");
+        harness.get_by_label("vor 2 Stunden");
+        harness.get_by_label("Jonas, #allgemein");
         click_role(&mut harness, A11y::Button, "Nachricht löschen");
         wait_for_label(&mut harness, "Nachricht von Jonas löschen?");
         assert!(!api.saw(&format!("DELETE /messages/{MESSAGE}")));
@@ -438,14 +446,11 @@ mod tests {
             }
             _ => workspace(method, path),
         });
-        let mut harness = launcher(
-            &api,
-            &format!("/s/{HOME}/settings#server-settings-gemeldet"),
-        );
+        let mut harness = launcher(&api, &super::super::testing::at("offen"));
         wait_for(&mut harness, "both flags", |h| {
             h.query_all_by_label("Kauft billige Uhren!").count() == 2
         });
-        harness.get_by_label("Jonas · hilfe › Wer kommt?");
-        harness.get_by_label("Jonas · fotos");
+        harness.get_by_label("Jonas, hilfe › Wer kommt?");
+        harness.get_by_label("Jonas, fotos");
     }
 }

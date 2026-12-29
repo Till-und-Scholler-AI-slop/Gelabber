@@ -11,7 +11,7 @@ use gelabber_i18n::{common, discovery as texts};
 use uuid::Uuid;
 
 use super::confirm::Question;
-use super::notify::radio_card;
+use super::notify::radio_row;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
 use crate::task::{Pending, poll};
@@ -289,9 +289,8 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
     if let Some((name, excerpt)) = d.target.quote() {
         quote(ui, name, excerpt);
     }
-    // The reasons: the legend, 8px, the cards 8px apart.
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S2;
+        ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
         let legend = Block::single(ui, texts::report_reason(), text::UI, c.text);
         let (rect, response) = ui.allocate_exact_size(vec2(width, legend.height()), Sense::hover());
@@ -299,7 +298,7 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
         crate::widgets::announce(&response, egui::Role::Label, texts::report_reason());
         for reason in REASONS {
             let checked = d.reason == Some(reason);
-            if radio_card(ui, reason_label(reason), None, checked, false) {
+            if radio_row(ui, reason_label(reason), checked, false) {
                 d.reason = Some(reason);
                 d.errors.clear_field("details");
                 d.errors.clear_field("reason");

@@ -108,8 +108,8 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
     drop(s);
     super::state::with(ctx, |s| {
         let keep = match &s.dialog {
-            Some(super::state::Dialog::Channel { server: id, .. })
-            | Some(super::state::Dialog::Category { server: id, .. }) => server == Some(*id),
+            Some(super::state::Dialog::Channel(form)) => server == Some(form.server),
+            Some(super::state::Dialog::Category(form)) => server == Some(form.server),
             Some(super::state::Dialog::Invite(invite)) => server == Some(invite.server),
             Some(super::state::Dialog::CallStatus(edit)) => server == Some(edit.server),
             Some(super::state::Dialog::ServerProfile(edit)) => server == Some(edit.server),
@@ -242,7 +242,24 @@ pub fn open_listing(ctx: &egui::Context, server: Uuid) {
 
 /// `openNotificationSettings`.
 pub fn open_notifications(ctx: &egui::Context, target: Target) {
-    open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
+    open(
+        ctx,
+        Overlay::Notify(notify::NotifyDialog::new(target, None)),
+    );
+}
+
+/// The same as a menu at the bell drawn in `bell`; a second press on the
+/// bell closes it.
+fn toggle_bell(ctx: &egui::Context, target: Target, bell: egui::Rect) {
+    let shared = shared(ctx);
+    let mut s = shared.lock();
+    if matches!(&s.overlay, Some(Overlay::Notify(n)) if n.bell.is_some() && n.target == target) {
+        s.overlay = None;
+        return;
+    }
+    drop(s);
+    let menu = notify::NotifyDialog::new(target, Some(bell));
+    open(ctx, Overlay::Notify(menu));
 }
 
 /// The report dialog for `target`, in place of the overlay it opens from
@@ -366,7 +383,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 channel,
                 server,
                 name,
-            } => open_notifications(
+                bell,
+            } => toggle_bell(
                 &ctx,
                 match server {
                     Some(server) => Target {
@@ -375,6 +393,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     },
                     None => Target::dm(channel, name),
                 },
+                bell,
             ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
             ChatRequest::Member { server, user } => open_member(&ctx, server, user),

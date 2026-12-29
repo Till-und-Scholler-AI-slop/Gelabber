@@ -22,7 +22,7 @@ const NOTICE: &str = "Akzeptiere die Regeln, um mitzumachen.";
 const SHOW: &str = "Regeln ansehen";
 const ACCEPT: &str = "Akzeptieren";
 const ROLES: &str = "Rollen wählen";
-const REQUIRED: &str = "Mitglieder müssen die Regeln akzeptieren";
+const REQUIRED: &str = "Regeln müssen akzeptiert werden";
 const ASK_AGAIN: &str = "Alle erneut fragen";
 
 /// The server as the API holds it, and the changes sent to it.
@@ -122,9 +122,12 @@ fn open(api: &FakeApi) -> Harness {
 
 /// The settings with "Regeln" in sight.
 fn settings(api: &FakeApi) -> Harness {
-    let mut h = launcher(api, &format!("/s/{HOME}/settings"));
-    h.set_size(egui::vec2(1280.0, 4000.0));
-    wait_for_label(&mut h, "Servername");
+    let mut h = launcher(api, &format!("/s/{HOME}/settings#server-settings-regeln"));
+    h.set_size(egui::vec2(1280.0, 2000.0));
+    wait_for(&mut h, "the page", |h| {
+        h.query_by_role_and_label(Role::MultilineTextInput, "Regeln")
+            .is_some()
+    });
     wait_until_idle(&mut h);
     h
 }
@@ -143,7 +146,7 @@ fn menu(h: &mut Harness) {
     wait_for_label(h, "Serverprofil bearbeiten");
 }
 
-fn field<'t>(h: &'t Harness) -> egui_kittest::Node<'t> {
+fn field<'t>(h: &'t egui_kittest::Harness<'_, crate::Launcher>) -> egui_kittest::Node<'t> {
     h.query_all_by_label("Regeln")
         .find(|n| n.accesskit_node().role() == Role::MultilineTextInput)
         .expect("the field")
@@ -285,7 +288,7 @@ fn nothing_shows_without_rules() {
     assert!(h.query_by_label("Regeln").is_none());
     drop(h);
     let h = settings(&api);
-    assert!(h.query_all_by_label("Regeln").count() > 0);
+    field(&h);
     assert!(h.query_by_label(REQUIRED).is_none(), "no rules to accept");
 }
 
@@ -301,12 +304,15 @@ fn the_rules_are_written_in_the_settings() {
     click_save(&mut h);
     wait_until_idle(&mut h);
     assert!(held.lock().sent.is_empty(), "too long");
+    assert!(field(&h).accesskit_node().is_focused(), "it leads there");
     assert!(h.state_mut().app().expect("the app").nav().unsaved());
 
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     h.run_steps(2);
     field(&h).type_text("Kein Spam");
-    wait_for_painted(&mut h, "9 / 4000 Zeichen");
+    wait_for(&mut h, "the short text", |h| {
+        field(h).accesskit_node().value().as_deref() == Some("Kein Spam")
+    });
     click_save(&mut h);
     wait_for_painted(&mut h, REQUIRED);
     assert!(required(&h));

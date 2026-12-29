@@ -9,7 +9,8 @@ use gelabber_client::{ApiError, OwnTemplate, ServerTemplate};
 use gelabber_i18n::{common, server_settings as texts, servers};
 use uuid::Uuid;
 
-use super::{Load, medium_date_time};
+use super::Load;
+use super::dates::medium_date_time;
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::rules::{Failure, FormErrors};
@@ -109,7 +110,7 @@ pub(super) fn poll_loads(ui: &Ui, app: &mut AppCtx, s: &mut Template, server: Uu
 pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Template, server: Uuid) {
     let link = match &s.own {
         None => {
-            controls::hint(ui, servers::template_loading());
+            super::hint(ui, servers::template_loading());
             return;
         }
         Some(Err(_)) => {
@@ -189,7 +190,7 @@ fn link_row(ui: &mut Ui, app: &AppCtx, s: &mut Template, code: &str, width: f32)
     let button = Button::new(if copied { common::copied() } else { label })
         .icon(if copied { Icon::Check } else { Icon::Copy })
         .width(button_w);
-    if ui.put(at, button).clicked() {
+    if controls::put(ui, at, button).clicked() {
         if crate::screens::chat::clipboard::copy(ui.ctx(), &link) {
             s.copied_at = Some(now);
             s.status.clear();
@@ -220,7 +221,7 @@ pub(super) fn dialog(ctx: &egui::Context, app: &AppCtx, s: &mut Template, server
             ui.spacing_mut().item_spacing.y = 20.0;
             let layout = match &s.own {
                 _ if loading => {
-                    controls::hint(ui, servers::template_loading());
+                    super::hint(ui, servers::template_loading());
                     return;
                 }
                 Some(Ok(own)) => &own.layout,
@@ -289,7 +290,7 @@ mod tests {
     use crate::screens::settings::controls;
 
     const CREATE: &str = "Vorlagenlink erstellen";
-    const LIMITED: &str = "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:";
+    const LIMITED: &str = "Der Link verrät auch diese eingeschränkten Kanäle:";
 
     /// Wohnzimmer with [`film_night`]'s structure, keeping its link as the
     /// server does.
@@ -327,7 +328,7 @@ mod tests {
         let _config = TempConfig::new("server-template");
         let api = api();
         let path = format!("/servers/{HOME}/template");
-        let page = format!("/s/{HOME}/settings#server-settings-vorlagen");
+        let page = super::super::testing::at("weitergeben");
         let mut h = launcher(&api, &page);
         click_role(&mut h, Role::Button, CREATE);
         wait_for_label(&mut h, LIMITED);
@@ -354,8 +355,8 @@ mod tests {
     fn only_the_owner_has_the_section() {
         let _config = TempConfig::new("server-template-hidden");
         let api = FakeApi::start(true, |method, path, _| member_workspace(method, path));
-        let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for_label(&mut h, "Gefahrenzone");
+        let mut h = launcher(&api, &super::super::testing::at("weitergeben"));
+        wait_for_label(&mut h, "Mitglieder");
         wait_until_idle(&mut h);
         assert!(h.query_by_label("Vorlagen").is_none());
         assert!(!api.saw(&format!("GET /servers/{HOME}/template")));

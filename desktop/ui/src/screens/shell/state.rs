@@ -259,43 +259,8 @@ pub enum Dialog {
         sent: bool,
     },
     Invite(Box<InviteState>),
-    Channel {
-        server: Uuid,
-        /// The channel being edited; `None` creates one.
-        editing: Option<Uuid>,
-        kind: ChannelKind,
-        name: String,
-        category: Option<Uuid>,
-        error: Option<String>,
-        /// The name it opened with, for the dirty check.
-        initial_name: String,
-        access: Box<ChannelAccess>,
-        /// An edited voice channel's settings (GEL-158).
-        voice_edit: Option<Box<VoiceEdit>>,
-        topic: Box<TopicEdit>,
-        warning: WarningEdit,
-        tags: Box<super::forum_tags::TagsEdit>,
-        /// An edited text channel's (GEL-337); they save by themselves.
-        webhooks: Option<Box<crate::screens::server_settings::webhooks::Webhooks>>,
-        /// A new channel's lists show the chosen category's until the
-        /// user edits one of them (GEL-95).
-        follow: bool,
-    },
-    Category {
-        server: Uuid,
-        editing: Option<Uuid>,
-        name: String,
-        error: Option<String>,
-        /// "Zugriff" and "Schreiben und Sprechen" (GEL-95), as on a
-        /// channel, and what they and the name opened with.
-        access: super::access::Selection,
-        talk: super::access::Selection,
-        initial_name: String,
-        initial_access: super::access::Selection,
-        initial_talk: super::access::Selection,
-        /// "Auch auf {n} Kanäle übertragen" is checked.
-        apply: bool,
-    },
+    Channel(Box<super::channel_dialog::ChannelForm>),
+    Category(Box<super::channel_dialog::CategoryForm>),
     /// The status of a voice channel's call (GEL-162).
     CallStatus(super::call_status::Edit),
     /// What the account shows in one server (GEL-91, GEL-94).

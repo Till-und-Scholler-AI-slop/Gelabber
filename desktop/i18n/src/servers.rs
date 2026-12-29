@@ -61,29 +61,27 @@ crate::strings! {
     category_create_title = "Kategorie erstellen" | "Create category";
     category_edit_title = "Kategorie bearbeiten" | "Edit category";
     /// Under the category's "Zugriff" (GEL-95).
-    category_access_hint = "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl."
-        | "New channels in this category start with this selection.";
-    /// The category's second list: who writes in its text channels and
-    /// speaks in its voice channels (GEL-95).
-    category_talk_label = "Schreiben und Sprechen" | "Write and speak";
-    category_talk_hint = "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht."
-        | "For new channels: who writes in text channels and speaks in voice channels.";
+    category_access_hint = "Neue Kanäle übernehmen diese Auswahl." | "New channels start with this selection.";
+    category_delete_open = "Kategorie löschen…" | "Delete category…";
 
     channel_create_title = "Kanal erstellen" | "Create channel";
     channel_edit_title = "Kanal bearbeiten" | "Edit channel";
     channel_kind_legend = "Kanaltyp" | "Channel type";
+    /// Limits who sees a channel or a category.
+    channel_private = "Privat" | "Private";
+    channel_tab_overview = "Übersicht" | "Overview";
+    channel_delete_open = "Kanal löschen…" | "Delete channel…";
+    /// A channel being created, in the channel list before it has a name.
+    channel_draft = "Neuer Kanal" | "New channel";
+    /// Idle members of voice channels are moved to this one (GEL-198).
+    channel_afk = "Als AFK-Kanal nutzen" | "Use as the AFK channel";
+    channel_afk_after = "Verschieben nach" | "Move after";
     channel_kind_text = "Text" | "Text";
-    channel_kind_text_hint = "Nachrichten, Dateien" | "Messages, files";
     channel_kind_voice = "Sprache" | "Voice";
-    channel_kind_voice_hint = "Reden, Kamera, Live" | "Talk, camera, Live";
     channel_name_in_use = "Es gibt schon einen Kanal mit diesem Namen" | "A channel with this name already exists";
     channel_topic_label = "Thema" | "Topic";
-    channel_topic_hint = "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand."
-        | "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.";
     channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
     channel_warning_label = "Inhaltswarnung" | "Content warning";
-    channel_warning_hint = "Bevor jemand den Kanal zum ersten Mal öffnet, erscheint ein Hinweis."
-        | "People see a notice before they open the channel for the first time.";
     channel_warning_none = "Keine" | "None";
     channel_warning_spoiler = "Spoiler" | "Spoiler";
     channel_warning_adult = "18+" | "18+";
@@ -98,45 +96,25 @@ crate::strings! {
     channel_no_category = "Ohne Kategorie" | "No category";
     channel_user_limit_label = "Benutzerlimit" | "User limit";
     channel_user_limit_none = "Kein Limit" | "No limit";
-    channel_user_limit_hint = "1 bis 99 Personen, leer für kein Limit. Wer Mitglieder moderieren darf, kommt immer hinein."
-        | "1 to 99 people, empty for no limit. Whoever may moderate members always gets in.";
     channel_user_limit_invalid = "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer."
         | "Enter a number from 1 to 99 or leave the field empty.";
     channel_quality_label = "Audioqualität" | "Audio quality";
-    channel_quality_standard = "Standard" | "Standard";
-    channel_quality_high = "Hoch" | "High";
-    channel_quality_music = "Musik" | "Music";
-    channel_quality_hint_standard = "Sprache mit bis zu 128 kbit/s." | "Voice at up to 128 kbit/s.";
-    channel_quality_hint_high = "Sprache mit bis zu 192 kbit/s. Braucht mehr Bandbreite."
-        | "Voice at up to 192 kbit/s. Needs more bandwidth.";
-    channel_quality_hint_music = "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer in den eigenen Spracheinstellungen „Original / Musik“ wählt."
-        | "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who choose “Original / Music” in their own voice settings.";
+    channel_quality_standard = "Standard, 128 kbit/s" | "Standard, 128 kbit/s";
+    channel_quality_high = "Hoch, 192 kbit/s" | "High, 192 kbit/s";
+    channel_quality_music = "Musik, 256 kbit/s" | "Music, 256 kbit/s";
     channel_access_label = "Zugriff" | "Access";
-    channel_access_hint = "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server."
-        | "Only these roles see the channel. With “All members” everyone on the server sees it.";
-    /// Under the roles of the "Zugriff" checklist: a link to Server
-    /// settings > Rollen for whom that section shows (GEL-99).
-    channel_access_make_roles = "Rollen legst du in den Servereinstellungen an."
-        | "You create roles in the server settings.";
+    /// The columns of the access table: "Moderation" sees and writes.
+    access_sees = "sieht" | "sees";
+    access_writes = "schreibt" | "writes";
+    access_speaks = "spricht" | "speaks";
+    access_talks = "schreibt, spricht" | "writes, speaks";
     /// Beside a role in the checklist that members pick for themselves
     /// (GEL-163): limiting the channel to it keeps nobody out.
     channel_access_self_assignable = "Jedes Mitglied kann diese Rolle selbst wählen."
         | "Every member can pick this role.";
-    /// The single members a limited channel is opened to (GEL-99).
-    channel_members_label = "Einzelne Mitglieder" | "Individual members";
     channel_member_choose = "Mitglied hinzufügen" | "Add member";
     channel_members_none = "Niemand gefunden, der den Kanal noch nicht sieht."
         | "No one found who doesn’t see the channel yet.";
-    /// Who sees the channel with the dialog's choice (GEL-99).
-    channel_seen_by = "Sehen den Kanal" | "Can see the channel";
-    /// Who writes in a text channel (GEL-92).
-    channel_write_label = "Schreiben" | "Write";
-    channel_write_hint = "Nur diese Rollen schreiben im Kanal. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht."
-        | "Only these roles write in the channel. With “Everyone who sees the channel” everyone who sees it writes.";
-    /// Who speaks in a voice channel (GEL-92).
-    channel_speak_label = "Sprechen" | "Speak";
-    channel_speak_hint = "Nur diese Rollen sprechen im Kanal. Mit „Alle, die den Kanal sehen“ spricht jeder, der ihn sieht."
-        | "Only these roles speak in the channel. With “Everyone who sees the channel” everyone who sees it speaks.";
     /// The first row of "Schreiben" and "Sprechen": nobody held back.
     channel_send_everyone = "Alle, die den Kanal sehen" | "Everyone who sees the channel";
     /// "Schreiben" or "Sprechen" whose roles were all deleted.
@@ -290,9 +268,8 @@ crate::strings! {
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
     server_profile_label = "Spitzname" | "Nickname";
-    server_profile_hint = "Nur auf diesem Server. Was du nicht setzt, zeigt den Wert deines Kontos."
-        | "Only on this server. What you do not set shows your account’s value.";
-    server_profile_use_account = "Kontowert verwenden" | "Use account value";
+    server_profile_hint = "Gilt nur auf diesem Server." | "Only applies on this server.";
+    server_profile_reset = "Zurücksetzen" | "Reset";
     server_profile_saved = "Gespeichert." | "Saved.";
     server_profile_load_failed = "Serverprofil nicht geladen." | "Server profile not loaded.";
     server_profile_saving = "Speichert…" | "Saving…";
@@ -417,11 +394,11 @@ pub fn invite_title(server: &str) -> String {
     }
 }
 
-/// "Neuer Link · {terms}".
+/// "Neuer Link, {terms}".
 pub fn invite_new_link(terms: &str) -> String {
     match get() {
-        Locale::De => format!("Neuer Link · {terms}"),
-        Locale::En => format!("New link · {terms}"),
+        Locale::De => format!("Neuer Link, {terms}"),
+        Locale::En => format!("New link, {terms}"),
     }
 }
 
@@ -515,16 +492,44 @@ pub fn overview_new(count: u64) -> String {
     }
 }
 
-/// "Sehen den Kanal" for a channel everyone sees: "Alle {count} Mitglieder".
-pub fn channel_seen_by_all(count: u64) -> String {
+/// "Kanal in „{category}“ erstellen".
+pub fn channel_create_in(category: &str) -> String {
+    match get() {
+        Locale::De => format!("Kanal in „{category}“ erstellen"),
+        Locale::En => format!("Create channel in “{category}”"),
+    }
+}
+
+/// A box of the access table: "Moderation: sieht".
+pub fn access_cell(who: &str, does: &str) -> String {
+    format!("{who}: {does}")
+}
+
+/// Above the access table: "{count} Personen sehen den Kanal".
+pub fn channel_seen_count(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {
         Locale::De => plural(
             count,
-            format!("{n} Mitglied"),
-            format!("Alle {n} Mitglieder"),
+            format!("{n} Person sieht den Kanal"),
+            format!("{n} Personen sehen den Kanal"),
         ),
-        Locale::En => plural(count, format!("{n} member"), format!("All {n} members")),
+        Locale::En => plural(
+            count,
+            format!("{n} person sees the channel"),
+            format!("{n} people see the channel"),
+        ),
+    }
+}
+
+/// Under "Als AFK-Kanal nutzen" while another one is; without its name for
+/// one the user does not see.
+pub fn channel_afk_replaces(channel: Option<&str>) -> String {
+    match (get(), channel) {
+        (Locale::De, Some(name)) => format!("Statt „{name}“"),
+        (Locale::De, None) => "Statt des bisherigen Kanals".to_owned(),
+        (Locale::En, Some(name)) => format!("Instead of “{name}”"),
+        (Locale::En, None) => "Instead of the current channel".to_owned(),
     }
 }
 
@@ -692,12 +697,12 @@ pub fn rules_title(server: &str) -> String {
     }
 }
 
-/// "Kontowert verwenden" of one field of the server profile, for screen
+/// "Zurücksetzen" of one field of the server profile, for screen
 /// readers: every field has the button (GEL-94).
-pub fn server_profile_use_account_for(field: &str) -> String {
+pub fn server_profile_reset_for(field: &str) -> String {
     match get() {
-        Locale::De => format!("{field}: Kontowert verwenden"),
-        Locale::En => format!("{field}: use account value"),
+        Locale::De => format!("{field} zurücksetzen"),
+        Locale::En => format!("Reset {field}"),
     }
 }
 

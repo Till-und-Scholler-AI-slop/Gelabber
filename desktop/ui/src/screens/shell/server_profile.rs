@@ -1,7 +1,7 @@
 //! "Serverprofil bearbeiten" (GEL-91, GEL-94, web ServerProfileDialog.tsx):
 //! what the user shows in one server in place of their account's values: a
 //! picture, a banner, a nickname, "Über mich" and pronouns. What is not set
-//! shows the account's, and "Kontowert verwenden" goes back to it. As in
+//! shows the account's, and "Zurücksetzen" goes back to it. As in
 //! the account's profile (settings/card.rs) a picture saves at once and the
 //! texts wait for "Speichern". Every member may set it; in a timeout the
 //! server refuses, and the dialog says so.
@@ -25,7 +25,7 @@ use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::screens::settings::profile::is_uploaded_banner;
 use crate::screens::settings::settled;
 use crate::text;
-use crate::theme::{Theme, control, corner};
+use crate::theme::{Theme, control, corner, space};
 use crate::widgets::crop::CropTarget;
 use crate::widgets::field::layout_unit;
 use crate::widgets::{
@@ -321,26 +321,24 @@ fn refusals(patch: &ServerProfilePatch) -> Vec<(&'static str, String)> {
     .collect()
 }
 
-/// "Kontowert verwenden" under a text, which it empties; off while the
-/// account's value shows already. True when it did.
+/// "Zurücksetzen" under a text of this server's own, which it empties: the
+/// account's shows again. True when it did.
 fn account_value(ui: &mut Ui, field: &str, text: &mut String, busy: bool) -> bool {
-    ui.add_space(4.0);
-    let clicked = ui
-        .add(use_account(
-            &texts::server_profile_use_account_for(field),
-            text.trim().is_empty() || busy,
-        ))
-        .clicked();
+    if text.trim().is_empty() {
+        return false;
+    }
+    ui.add_space(space::S1);
+    let name = texts::server_profile_reset_for(field);
+    let clicked = ui.add(reset(&name, busy)).clicked();
     if clicked {
         text.clear();
     }
     clicked
 }
 
-/// `name`: with the field's name, for screen readers, as every field has
-/// the button.
-fn use_account(name: &str, disabled: bool) -> Button<'_> {
-    Button::new(texts::server_profile_use_account())
+/// `name`: with the field's name, for screen readers.
+fn reset(name: &str, disabled: bool) -> Button<'_> {
+    Button::new(texts::server_profile_reset())
         .name(name)
         .small()
         .ghost()
@@ -405,8 +403,8 @@ fn picture_field(
             edit.errors.clear_field(picture.name());
             edit.image = Some((picture, ImageFlow::pick(ui.ctx(), pick, target(picture))));
         }
-        let name = texts::server_profile_use_account_for(label);
-        if ui.add(use_account(&name, own.is_none() || busy)).clicked() {
+        let name = texts::server_profile_reset_for(label);
+        if own.is_some() && ui.add(reset(&name, busy)).clicked() {
             edit.saved = None;
             edit.errors.clear_field(picture.name());
             app.client.remove_server_picture(edit.server, picture);
@@ -568,13 +566,6 @@ mod tests {
         h.run_steps(2);
     }
 
-    /// Whether the button of `name` answers; it is off without a value.
-    fn enabled(h: &Harness<'_, Launcher>, name: &str) -> bool {
-        use egui_kittest::kittest::NodeT;
-        let node = h.get_by_role_and_label(Role::Button, name);
-        !node.accesskit_node().is_disabled()
-    }
-
     fn json_of(write: &(String, Vec<u8>)) -> Value {
         serde_json::from_slice(&write.1).unwrap()
     }
@@ -622,7 +613,7 @@ mod tests {
             json!({"nickname": "Chef (Operator)", "bio": "Nur hier."})
         );
 
-        click(&mut h, "Spitzname: Kontowert verwenden");
+        click(&mut h, "Spitzname zurücksetzen");
         wait_for(&mut h, "the empty field", |h| {
             field(h, "Spitzname").as_deref() == Some("")
         });
@@ -635,8 +626,8 @@ mod tests {
         assert_eq!(member(&mut h).nickname.as_deref(), Some("Chefin"));
     }
 
-    /// "Kontowert verwenden" empties a text, which "Speichern" clears; it
-    /// is off for a text that shows the account's value already. In a
+    /// "Zurücksetzen" empties a text, which "Speichern" clears; it
+    /// is not there for a text that shows the account's value already. In a
     /// timeout the server refuses, and the dialog says so.
     #[test]
     fn the_account_value_clears_a_text() {
@@ -648,9 +639,9 @@ mod tests {
             ))
         });
         let mut h = opened(&api);
-        assert!(!enabled(&h, "Pronomen: Kontowert verwenden"));
-        assert!(!enabled(&h, "Über mich: Kontowert verwenden"));
-        click(&mut h, "Spitzname: Kontowert verwenden");
+        assert!(h.query_by_label("Pronomen zurücksetzen").is_none());
+        assert!(h.query_by_label("Über mich zurücksetzen").is_none());
+        click(&mut h, "Spitzname zurücksetzen");
         wait_for(&mut h, "the empty field", |h| {
             field(h, "Spitzname").as_deref() == Some("")
         });
@@ -661,7 +652,7 @@ mod tests {
     }
 
     /// GEL-94: a picture goes through the crop dialog, uploads at once at
-    /// its size, and is Lena's in this server alone; "Kontowert verwenden"
+    /// its size, and is Lena's in this server alone; "Zurücksetzen"
     /// takes it away again.
     #[test]
     fn a_picture_saves_at_once_and_goes_back_to_the_accounts() {
@@ -672,8 +663,8 @@ mod tests {
             let config = TempConfig::new("server-profile-picture");
             let (api, writes) = server(profile(json!({})), |_| None);
             let mut h = opened(&api);
-            let reset = format!("{label}: Kontowert verwenden");
-            assert!(!enabled(&h, &reset));
+            let reset = format!("{label} zurücksetzen");
+            assert!(h.query_by_label(&reset).is_none());
             let file = config.dir.join("wide.png");
             image::RgbaImage::from_pixel(400, 300, image::Rgba([40, 160, 40, 255]))
                 .save(&file)
@@ -703,9 +694,8 @@ mod tests {
             assert_eq!(member(&mut h).avatar_url, None);
 
             click(&mut h, &reset);
-            // Off alone is also the write still under way.
             wait_for(&mut h, "the account's again", |h| {
-                !enabled(h, &reset) && h.query_by_label("Gespeichert.").is_some()
+                h.query_by_label(&reset).is_none() && h.query_by_label("Gespeichert.").is_some()
             });
             assert_eq!(writes.lock()[1].0, format!("DELETE me/{}", picture.name()));
             assert_eq!(member(&mut h).server_avatar_url, None);

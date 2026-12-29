@@ -29,7 +29,7 @@ pub(crate) fn chip_width(ui: &Ui, name: &str, color: RoleColor) -> f32 {
 pub(crate) fn chip(ui: &Ui, rect: Rect, name: &str, color: RoleColor) {
     let theme = Theme::of(ui.ctx());
     let painter = ui.painter();
-    painter.rect_filled(rect, corner(12.0), theme.c.surface);
+    painter.rect_filled(rect, corner(rect.height() / 2.0), theme.c.surface);
     dot(
         painter,
         pos2(rect.left() + 13.0, rect.center().y),
@@ -206,7 +206,7 @@ pub(crate) fn picker(
         painter.circle_filled(center, 12.0, c.hover);
     }
     if open {
-        painter.circle_stroke(center, 11.5, Stroke::new(1.0, c.accent));
+        painter.circle_stroke(center, 11.5, Stroke::new(1.0, c.text));
     } else {
         // `1px dashed var(--lr-border-strong)`.
         let points: Vec<Pos2> = (0..=48)

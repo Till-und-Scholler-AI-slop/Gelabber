@@ -14,7 +14,7 @@ use crate::links::Outside;
 use crate::route::Route;
 use crate::screens::settings::{controls, prefs};
 use crate::text;
-use crate::theme::{Theme, space};
+use crate::theme::{Theme, control, space};
 use crate::widgets::{Button, Checkbox, Modal, TextField};
 
 /// What a kick or ban question asks besides "yes": the reason, for the
@@ -231,7 +231,7 @@ impl Question {
     pub fn ban(server: Uuid, user: Uuid, name: &str) -> Self {
         Self::danger(
             members::moderation_ban_title(name),
-            Some(members::moderation_ban_message()),
+            Some(&members::moderation_ban_message(name)),
             members::moderation_ban(),
             ConfirmAction::Ban {
                 server,
@@ -453,7 +453,7 @@ pub(crate) fn check_row(
     }
 }
 
-/// The pause's lengths, one radio card each, and whether new direct
+/// The pause's lengths, and whether new direct
 /// messages pause too (GEL-157).
 fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
     let theme = Theme::of(ui.ctx());
@@ -467,19 +467,19 @@ fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
     let shown = text::show(ui, &label);
     crate::widgets::announce(&shown, egui::Role::Label, servers::pause_joins_duration());
     ui.add_space(8.0);
-    ui.spacing_mut().item_spacing.y = 8.0;
-    for choice in PauseJoins::HOURS {
-        let name = match choice {
-            Some(1) => servers::pause_joins_1h(),
-            Some(6) => servers::pause_joins_6h(),
-            Some(_) => servers::pause_joins_24h(),
-            None => servers::pause_joins_until_resumed(),
-        };
-        if super::notify::radio_card(ui, name, None, pause.hours == choice, false) {
-            pause.hours = choice;
-        }
+    let names = PauseJoins::HOURS.map(|hours| match hours {
+        Some(1) => servers::pause_joins_1h(),
+        Some(6) => servers::pause_joins_6h(),
+        Some(_) => servers::pause_joins_24h(),
+        None => servers::pause_joins_until_resumed(),
+    });
+    let at = PauseJoins::HOURS.iter().position(|h| *h == pause.hours);
+    if let Some(i) =
+        controls::chips_wrapped(ui, "pause-joins", &names, at.unwrap_or(0), control::SM)
+    {
+        pause.hours = PauseJoins::HOURS[i];
     }
-    ui.add_space(8.0);
+    ui.add_space(16.0);
     check_row(
         ui,
         "pause-joins-dms",
@@ -528,7 +528,7 @@ pub fn moderation_dialog(
     .map(|a| a == Answer::Confirm)
 }
 
-/// The timeout's lengths, one radio card each.
+/// The timeout's lengths.
 fn durations(ui: &mut Ui, seconds: &mut u32) {
     let theme = Theme::of(ui.ctx());
     let label = text::Block::single(
@@ -544,11 +544,10 @@ fn durations(ui: &mut Ui, seconds: &mut u32) {
         members::moderation_timeout_duration(),
     );
     ui.add_space(8.0);
-    ui.spacing_mut().item_spacing.y = 8.0;
-    for choice in Timeout::SECONDS {
-        if super::notify::radio_card(ui, duration_label(choice), None, *seconds == choice, false) {
-            *seconds = choice;
-        }
+    let names = Timeout::SECONDS.map(duration_label);
+    let at = Timeout::SECONDS.iter().position(|s| s == seconds);
+    if let Some(i) = controls::chips_wrapped(ui, "timeout", &names, at.unwrap_or(0), control::SM) {
+        *seconds = Timeout::SECONDS[i];
     }
 }
 

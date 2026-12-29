@@ -770,6 +770,7 @@ mod tests {
         wait_for_path(&mut harness, &server);
         let id = HOME.parse().expect("id");
         open_notifications(&harness.ctx.clone(), Target::server(id, "Wohnzimmer"));
+        click(&mut harness, "Mehr");
         let link = "Alle Benachrichtigungseinstellungen";
         wait_for_label(&mut harness, link);
         harness.get_by_label(link).scroll_to_me();

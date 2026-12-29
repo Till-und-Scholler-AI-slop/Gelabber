@@ -980,11 +980,12 @@ fn unsaved_settings(
         }
         workspace(method, path)
     });
-    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    let page = format!("/s/{HOME}/settings#server-settings-auftritt");
+    let mut harness = launcher(&api, &page);
     wait_for_label(&mut harness, "Servername");
     wait_until_idle(&mut harness);
     crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
-    wait_for_label(&mut harness, "Zurücksetzen");
+    wait_for_label(&mut harness, "Nicht gespeichert");
     assert!(harness.state_mut().app().expect("the app").nav().unsaved());
     (api, harness)
 }

@@ -62,8 +62,6 @@ crate::strings! {
     moderation_ban = "Sperren" | "Ban";
     moderation_kick_message = "Mit einem neuen Einladungslink ist ein erneuter Beitritt möglich."
         | "They can rejoin with a new invite link.";
-    moderation_ban_message = "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink."
-        | "They can’t rejoin, not even with an invite link.";
     /// The kick and ban questions' field; the reason shows in the audit
     /// log (GEL-140).
     moderation_reason_label = "Grund (optional)" | "Reason (optional)";
@@ -261,5 +259,13 @@ pub fn row_in_channel(channel: &str) -> String {
     match get() {
         Locale::De => format!("In {channel}"),
         Locale::En => format!("In {channel}"),
+    }
+}
+
+/// Under the ban's question.
+pub fn moderation_ban_message(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} kann nicht wieder beitreten."),
+        Locale::En => format!("{name} can’t join again."),
     }
 }

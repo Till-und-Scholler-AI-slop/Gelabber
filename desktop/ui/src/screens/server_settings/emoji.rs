@@ -1,13 +1,15 @@
 //! Emoji: the server's own emoji (GEL-349; web pages/ServerEmoji.tsx), to
-//! read for every member, and for `manage_server` to add, rename and delete.
+//! add, rename and delete.
 
-use egui::{Rect, Sense, TextureHandle, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_client::{Permission, ServerDetail, ServerEmoji};
+use egui::{Id, Rect, Sense, TextureHandle, Ui, Vec2, pos2, vec2};
+use gelabber_client::{ServerDetail, ServerEmoji};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
+use super::Load;
+use super::dates::medium_date;
 use super::emoji_image::{self, Picture};
-use super::{Load, list_top, medium_date, row_frame};
+use super::rows;
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::rules::{Failure, FormErrors, failure_message};
@@ -15,9 +17,10 @@ use crate::screens::chat::own_emoji;
 use crate::screens::settings::controls::{self, Confirm, Picked, Status};
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
-use crate::text::{self, Block};
-use crate::theme::{Theme, control, space};
-use crate::widgets::{Button, FormError, IconButton, InlineStatus, Modal, TextField};
+use crate::theme::{Theme, corner, space};
+use crate::widgets::{
+    Button, FormError, InlineStatus, Modal, TextField, eased, focus_ring_inset, keyboard_focus,
+};
 
 /// The longest name, in characters.
 pub(super) const NAME_MAX: usize = 32;
@@ -45,123 +48,188 @@ fn valid_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// How wide a tile is at least, and how high.
+const TILE: Vec2 = vec2(96.0, 88.0);
+
+#[derive(Clone, Copy)]
+enum Pick {
+    Rename,
+    Delete,
+}
+
+/// The emoji as tiles, and after them the one that adds another.
 pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut Emoji, detail: &ServerDetail) {
     let list = &detail.emoji;
-    let manage = detail.server.can(Permission::ManageServer);
-    let full = list.len() >= EMOJI_MAX;
     s.poll(ui, app, detail.server.id);
-    controls::row(ui, 12.0, 36.0, |ui| {
-        if manage {
-            let add = Button::new(texts::emoji_add()).small().disabled(full);
-            if ui.add(add).clicked() && s.picking.is_none() {
-                s.status.clear();
-                s.picking = Some(controls::pick_file(
-                    ui.ctx(),
-                    texts::emoji_pick_label(),
-                    &controls::IMAGE_FILTER,
-                ));
-            }
-        }
-        let said = if full && manage {
+    if let Some((m, t)) = s.status.current(ui) {
+        ui.add(InlineStatus::new(Some(&m), t));
+        ui.add_space(space::S4);
+    }
+    let gap = space::S2;
+    let width = ui.available_width();
+    let columns = (((width + gap) / (TILE.x + gap)).floor() as usize).max(1);
+    let size = vec2(
+        (width - gap * (columns - 1) as f32) / columns as f32,
+        TILE.y,
+    );
+    let full = list.len() >= EMOJI_MAX;
+    let tiles = list.len() + usize::from(!full);
+    let rows = tiles.div_ceil(columns);
+    let height = rows as f32 * (TILE.y + gap) - gap;
+    let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let place = |i: usize| {
+        let at = vec2((i % columns) as f32, (i / columns) as f32) * (size + Vec2::splat(gap));
+        Rect::from_min_size(area.min + at, size)
+    };
+    for (i, emoji) in list.iter().enumerate() {
+        tile(ui, app, s, detail, emoji, place(i));
+    }
+    if !full {
+        add_tile(ui, s, place(list.len()));
+    }
+    // The limit is worth a word once it is near.
+    if list.len() * 5 >= EMOJI_MAX * 4 {
+        let said = if full {
             texts::emoji_full(EMOJI_MAX)
         } else {
             texts::emoji_count(list.len(), EMOJI_MAX)
         };
+        ui.add_space(space::S3);
         let muted = Theme::of(ui.ctx()).c.muted;
-        let block = Block::single(ui, &said, controls::HINT, muted);
-        let (rect, read) = ui.allocate_exact_size(block.size(), Sense::hover());
-        block.paint(ui.painter(), rect.min);
-        crate::widgets::announce(&read, egui::Role::Label, &said);
-        if let Some((m, t)) = s.status.current(ui) {
-            ui.add(InlineStatus::new(Some(&m), t));
-        }
-    });
-    ui.add_space(14.0);
-    if list.is_empty() {
-        controls::hint(ui, texts::emoji_empty());
-        return;
-    }
-    list_top(ui);
-    for emoji in list {
-        row(ui, app, s, detail, emoji, manage);
+        let role = egui::Role::Label;
+        controls::read_paragraph(ui, "emoji-count", role, &said, controls::HINT, muted, width);
     }
 }
 
-/// The picture, `:name:`, who added it and when, and for `manage` the
-/// buttons.
-fn row(
+/// The picture over `:name:`; who added it and when is its tooltip, a click
+/// opens its menu.
+fn tile(
     ui: &mut Ui,
     app: &AppCtx,
     s: &mut Emoji,
     detail: &ServerDetail,
     emoji: &ServerEmoji,
-    manage: bool,
+    rect: Rect,
 ) {
-    let c = Theme::of(ui.ctx()).c;
-    let rect = row_frame(ui);
-    let middle = rect.top() + 27.5;
-    let picture = Rect::from_min_size(pos2(rect.left(), middle - 16.0), Vec2::splat(32.0));
-    own_emoji::paint(ui.painter(), app.images, &emoji.url, picture);
-    let buttons = if manage { 2.0 * control::SM + 8.0 } else { 0.0 };
-    let left = picture.right() + 12.0;
-    let room = (rect.right() - buttons - 12.0 - left).max(0.0);
-
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
     let code = emoji.code();
+    let id = Id::unique(("server-emoji", emoji.id));
+    let menu = id.with("menu");
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &code));
+    let active = response.hovered() || rows::menu_open(ui, menu);
+    let fill = eased(ui.ctx(), id.with("hover"), active, c.panel, c.hover);
+    let painter = ui.painter();
+    painter.rect_filled(rect, corner(theme.radius.sm), fill);
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring_inset(painter, rect, theme.radius.sm, &theme);
+    }
+    let picture = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + space::S3 + 20.0),
+        Vec2::splat(40.0),
+    );
+    own_emoji::paint(painter, app.images, &emoji.url, picture);
+    let name = line(
+        ui,
+        &code,
+        controls::HINT,
+        c.text,
+        rect.width() - 2.0 * space::S2,
+    );
+    name.paint(
+        painter,
+        pos2(
+            rect.center().x - name.width() / 2.0,
+            picture.bottom() + space::S2,
+        ),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let date = medium_date(emoji.created_at);
     let uploader = detail
         .members
         .iter()
         .find(|m| Some(m.user_id) == emoji.uploader_id);
-    let about = uploader.map_or_else(|| date.clone(), |m| format!("{} · {date}", m.name));
-    let name = line(ui, &code, text::UI, c.text, room);
-    let hint = line(ui, &about, controls::HINT, c.muted, room);
-    let y = middle - (name.height() + 2.0 + hint.height()) / 2.0;
-    name.paint(ui.painter(), pos2(left, y));
-    hint.paint(ui.painter(), pos2(left, y + name.height() + 2.0));
-    let read = Rect::from_min_size(pos2(left, rect.top()), vec2(room, 55.0));
-    let read = ui.interact(
-        read,
-        ui.make_persistent_id(("server-emoji", emoji.id)),
-        Sense::hover(),
-    );
-    crate::widgets::announce(&read, egui::Role::Label, &format!("{code} {about}"));
-    if !manage {
-        return;
-    }
-    let place = Rect::from_min_size(
-        pos2(rect.right() - buttons, middle - control::SM / 2.0),
-        vec2(buttons, control::SM),
-    );
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    controls::place(ui, UiBuilder::new().max_rect(place).layout(layout), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let label = texts::emoji_rename_label(&code);
-        if ui
-            .add(IconButton::new(Icon::Pencil, &label).size(control::SM))
-            .clicked()
-        {
+    let about = match uploader {
+        Some(m) => format!("{code}\n{}, {date}", m.name),
+        None => format!("{code}\n{date}"),
+    };
+    let response = response.on_hover_text(about);
+    let items = [
+        (texts::emoji_rename(), Pick::Rename),
+        (common::delete(), Pick::Delete),
+    ];
+    match rows::menu_of(ui, menu, &response, rect, &items) {
+        Some(Pick::Rename) => {
             s.dialog = Some(Dialog::new(
                 Naming::Rename(emoji.clone()),
                 emoji.name.clone(),
             ));
         }
-        let label = texts::emoji_delete_label(&code);
-        if ui
-            .add(IconButton::new(Icon::Trash, &label).size(control::SM))
-            .clicked()
-        {
+        Some(Pick::Delete) => {
             s.asking = Some(emoji.id);
             controls::ask(
                 ui.ctx(),
                 Confirm::danger(
                     CONFIRM,
                     texts::emoji_delete_title(&code),
-                    Some(&texts::emoji_delete_message(&code)),
+                    Some(texts::emoji_delete_message()),
                     common::delete(),
                 ),
             );
         }
-    });
+        None => {}
+    }
+}
+
+/// "Emoji hinzufügen", where the next one will stand.
+fn add_tile(ui: &mut Ui, s: &mut Emoji, rect: Rect) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let label = texts::emoji_add();
+    let id = Id::unique("server-emoji-add");
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let hovered = response.hovered();
+    let fill = eased(ui.ctx(), id.with("hover"), hovered, c.bg, c.hover);
+    let painter = ui.painter();
+    painter.rect(
+        crate::widgets::snap(ui.ctx(), rect),
+        corner(theme.radius.sm),
+        fill,
+        egui::Stroke::new(1.0, c.border),
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring_inset(painter, rect, theme.radius.sm, &theme);
+    }
+    let color = if hovered { c.text } else { c.muted };
+    let room = rect.width() - 2.0 * space::S2;
+    let block = line(ui, texts::emoji_submit(), controls::HINT, color, room);
+    let height = 20.0 + space::S2 + block.height();
+    let top = rect.center().y - height / 2.0;
+    let plus = Rect::from_center_size(pos2(rect.center().x, top + 10.0), Vec2::splat(20.0));
+    crate::icons::paint_centered(painter, Icon::Plus, plus, 20.0, color);
+    block.paint(
+        painter,
+        pos2(
+            rect.center().x - block.width() / 2.0,
+            plus.bottom() + space::S2,
+        ),
+    );
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() && s.picking.is_none() {
+        s.status.clear();
+        s.picking = Some(controls::pick_file(
+            ui.ctx(),
+            texts::emoji_pick_label(),
+            &controls::IMAGE_FILTER,
+        ));
+    }
 }
 
 impl Emoji {
@@ -279,7 +347,7 @@ impl Dialog {
                         own_emoji::paint(ui.painter(), images, &emoji.url, place);
                     }
                 }
-                ui.add_space(space::S5);
+                ui.add_space(space::S4);
                 let field = TextField::new("server-emoji-name", &mut self.name)
                     .label(texts::emoji_name_label())
                     .hint(Some(texts::emoji_name_hint()))
@@ -293,7 +361,7 @@ impl Dialog {
                 if self.errors.focus.take().is_some() {
                     field.response.request_focus();
                 }
-                ui.add_space(space::S5);
+                ui.add_space(space::S4);
                 if let Some(message) = &self.errors.form {
                     let theme = Theme::of(ui.ctx());
                     ui.add(
@@ -301,7 +369,7 @@ impl Dialog {
                             .on(theme.c.elevated)
                             .reference(self.errors.reference.as_deref()),
                     );
-                    ui.add_space(space::S5);
+                    ui.add_space(space::S4);
                 }
                 let submit = Button::new(submit)
                     .primary()
@@ -405,30 +473,26 @@ mod tests {
     }
 
     fn settings() -> String {
-        format!("/s/{HOME}/settings")
+        super::super::testing::at("emojis")
     }
 
-    /// Every member reads the list; only `manage_server` changes it.
+    /// Who added an emoji is in its tooltip; a member without the right to
+    /// change them has no page for them.
     #[test]
-    fn every_member_sees_the_emoji() {
+    fn the_emoji_are_for_who_may_change_them() {
         let _config = TempConfig::new("server-emoji-member");
-        let api = FakeApi::start(true, |method, path, _| {
-            let mut gone = party("weg");
-            gone["id"] = PARTY.replace("e1", "e2").into();
-            gone["uploader_id"] = Value::Null;
-            with_emoji(
-                member_workspace,
-                &json!([party("party"), gone]),
-                method,
-                path,
-            )
-        });
-        let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, ":party: Lena · 01.12.2026");
-        harness.get_by_label(":weg: 01.12.2026");
-        harness.get_by_label("2 von 50");
-        assert!(harness.query_by_label("Emoji hinzufügen").is_none());
-        assert!(harness.query_by_label(":party: löschen").is_none());
+        for (base, shows) in [(workspace as Route, true), (member_workspace, false)] {
+            let api = FakeApi::start(true, move |method, path, _| {
+                with_emoji(base, &json!([party("party")]), method, path)
+            });
+            let mut harness = launcher(&api, &settings());
+            wait_for(&mut harness, "the server", |h| {
+                h.query_all_by_label("Mitglieder").next().is_some()
+            });
+            crate::app::testkit::wait_until_idle(&mut harness);
+            assert_eq!(harness.query_by_label(":party:").is_some(), shows);
+            assert_eq!(harness.query_by_label("Emoji hinzufügen").is_some(), shows);
+        }
     }
 
     /// A picked file offers its name; the server's answer to a taken one
@@ -460,7 +524,7 @@ mod tests {
             with_emoji(workspace, &list, method, path)
         });
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "0 von 50");
+        wait_for_label(&mut harness, "Emoji hinzufügen");
         let mut file = std::io::Cursor::new(Vec::new());
         image::RgbaImage::new(8, 8)
             .write_to(&mut file, image::ImageFormat::Png)
@@ -488,7 +552,7 @@ mod tests {
         name(&harness).expect("the field").type_text("hut");
         harness.run_steps(2);
         click(&mut harness, "Hinzufügen");
-        wait_for_label(&mut harness, ":hut: Lena · 01.12.2026");
+        wait_for_label(&mut harness, ":hut:");
         assert!(api.asked(&format!("POST /api/servers/{HOME}/emoji?name=hut")));
         assert!(name(&harness).is_none());
     }
@@ -505,20 +569,24 @@ mod tests {
         });
         let one = format!("/servers/{HOME}/emoji/{PARTY}");
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "1 von 50");
-        harness.get_by_label(":party: umbenennen").scroll_to_me();
-        harness.run_steps(4);
-        click(&mut harness, ":party: umbenennen");
-        wait_for_label(&mut harness, "Emoji umbenennen");
+        wait_for_label(&mut harness, ":party:");
+        let renaming = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        };
+        click(&mut harness, ":party:");
+        click_role(&mut harness, Role::Button, "Emoji umbenennen");
         // The field has the focus, at the end of the name.
+        wait_for(&mut harness, "the name's field", renaming);
         harness.event(egui::Event::Text("s".into()));
         harness.run_steps(2);
         harness.key_press(egui::Key::Enter);
         wait_for(&mut harness, "the rename", |h| {
-            api.saw(&format!("PATCH {one}")) && h.query_by_label("Emoji umbenennen").is_none()
+            api.saw(&format!("PATCH {one}")) && !renaming(h)
         });
 
-        click(&mut harness, ":party: löschen");
+        click(&mut harness, ":party:");
+        click_role(&mut harness, Role::Button, "Löschen");
         wait_for_label(&mut harness, ":party: löschen?");
         assert!(!api.saw(&format!("DELETE {one}")));
         click_role(&mut harness, Role::Button, "Löschen");
@@ -541,8 +609,7 @@ mod tests {
             with_emoji(workspace, &json!(list), method, path)
         });
         let mut harness = launcher(&api, &settings());
-        wait_for_label(&mut harness, "Dieser Server hat schon 50 Emojis.");
-        let add = harness.get_by_label("Emoji hinzufügen");
-        assert!(add.accesskit_node().is_disabled());
+        wait_for_label(&mut harness, "Höchstens 50 Emojis.");
+        assert!(harness.query_by_label("Emoji hinzufügen").is_none());
     }
 }

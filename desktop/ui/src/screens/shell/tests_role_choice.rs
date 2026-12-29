@@ -20,9 +20,8 @@ type Detail = Arc<Mutex<Value>>;
 
 const TITLE: &str = "Rollen wählen";
 const SKIP: &str = "Überspringen";
-const OPTION: &str = "Mitglieder können diese Rolle selbst wählen";
-const LOCKED: &str =
-    "Mitglieder können diese Rolle selbst wählen. Schalte das zuerst aus, um ihr Rechte zu geben.";
+const OPTION: &str = "Mitglieder können sie selbst wählen";
+const LOCKED: &str = "Selbst wählbare Rollen haben keine Rechte.";
 const ONLY_WITHOUT: &str = "Nur für Rollen ohne Rechte";
 const EVERY_MEMBER: &str = "Jedes Mitglied kann diese Rolle selbst wählen.";
 
@@ -223,10 +222,8 @@ fn workspace_detail() -> Value {
 
 /// Lena's role editor on `role`.
 fn editor(api: &FakeApi, role: &str) -> Harness {
-    let mut h = launcher(api, &format!("/s/{HOME}/settings"));
-    h.set_size(egui::vec2(1280.0, 2400.0));
+    let mut h = launcher(api, &format!("/s/{HOME}/settings#server-settings-rollen"));
     wait_for_label(&mut h, "Neue Rolle");
-    click_role(&mut h, Role::Link, "Rollen");
     click_role(&mut h, Role::Button, role);
     wait_until_idle(&mut h);
     h
@@ -237,24 +234,48 @@ fn the_editor_lets_members_pick_a_role_without_permissions() {
     let _config = TempConfig::new("role-choice-editor");
     let (api, detail) = api(lena(), workspace_detail());
     let mut h = editor(&api, "Moderation");
+    let note = |h: &Harness| {
+        let node = h.query_all_by_label(OPTION).next().expect(OPTION);
+        node.accesskit_node().description()
+    };
+    let tab = |h: &mut Harness, name: &str| {
+        click_role(h, Role::Tab, name);
+        wait_until_idle(h);
+    };
+    let show = |h: &mut Harness| {
+        h.query_all_by_label(OPTION)
+            .last()
+            .expect(OPTION)
+            .scroll_to_me();
+        h.run_steps(4);
+    };
+    tab(&mut h, "Aussehen");
     assert_eq!(switch(&h, OPTION), (false, true), "it has permissions");
-    wait_for_label(&mut h, ONLY_WITHOUT);
+    assert_eq!(note(&h).as_deref(), Some(ONLY_WITHOUT));
 
     click_role(&mut h, Role::Button, "Stammgäste");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(ONLY_WITHOUT).is_none());
+    assert_ne!(note(&h).as_deref(), Some(ONLY_WITHOUT));
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Beschreibung")
+            .is_none()
+    );
+    tab(&mut h, "Rechte");
     assert_eq!(switch(&h, "Kanäle verwalten"), (false, false));
+    tab(&mut h, "Aussehen");
+    show(&mut h);
     click_last(&mut h, Role::Switch, OPTION);
+    wait_until_idle(&mut h);
+    tab(&mut h, "Rechte");
     wait_for_label(&mut h, LOCKED);
     assert_eq!(switch(&h, "Kanäle verwalten"), (false, true));
     wait_until_idle(&mut h);
     assert_eq!(detail.lock()["roles"][1]["self_assignable"], true);
 
-    let field = |h: &Harness| {
-        h.query_by_role_and_label(Role::TextInput, "Beschreibung")
-            .is_some()
-    };
-    assert!(field(&h));
+    tab(&mut h, "Aussehen");
+    h.get_by_role_and_label(Role::TextInput, "Beschreibung")
+        .scroll_to_me();
+    h.run_steps(4);
     click_role(&mut h, Role::TextInput, "Beschreibung");
     h.query_by_role_and_label(Role::TextInput, "Beschreibung")
         .unwrap()
@@ -279,11 +300,10 @@ fn a_channels_access_says_that_every_member_can_pick_the_role() {
     let (api, _) = api(lena(), pickable(workspace));
     let mut h = open(&api);
     super::dialogs::open_channel(&h.ctx.clone(), HOME.parse().unwrap(), None, None);
-    wait_for_label(&mut h, "Zugriff");
-    h.get_by_label("Zugriff").scroll_to_me();
-    click_role(&mut h, Role::Button, "Zugriff");
+    click_last(&mut h, Role::Switch, "Privat");
+    click_role(&mut h, Role::CheckBox, "Stammgäste: sieht");
     wait_for(&mut h, "the note", |h| {
-        said(h, "Stammgäste").as_deref() == Some(EVERY_MEMBER)
+        said(h, "Stammgäste: sieht").as_deref() == Some(EVERY_MEMBER)
     });
-    assert_eq!(said(&h, "Moderation"), None);
+    assert_eq!(said(&h, "Moderation: sieht"), None);
 }

@@ -282,7 +282,10 @@ fn a_new_voice_channel_opens_its_folded_category() {
     let id = |id: &str| id.parse().expect("id");
     let category = Some(id(SPRACHKANAELE));
     super::dialogs::open_channel(&h.ctx.clone(), id(HOME), None, category);
-    wait_for_label(&mut h, "Schreiben");
+    wait_for(&mut h, "the dialog", |h| {
+        h.query_by_role_and_label(Role::RadioButton, "Sprache")
+            .is_some()
+    });
     click_role(&mut h, Role::RadioButton, "Sprache");
     type_name(&mut h, "Werkstatt");
     submit(&mut h);
@@ -394,7 +397,7 @@ fn editing_a_channel_does_not_warn_about_its_own_name() {
     let mut h = server.open();
     row_menu(&mut h, "spiele");
     click_last(&mut h, Role::MenuItem, "Kanal bearbeiten");
-    wait_for_label(&mut h, "Schreiben");
+    wait_for_label(&mut h, "Zugriff");
     assert_eq!(name(&h), "spiele");
     assert!(!warns(&h));
     type_name(&mut h, "allgemein");
