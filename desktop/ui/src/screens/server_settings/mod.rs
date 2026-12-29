@@ -3944,6 +3944,74 @@ mod tests {
         );
     }
 
+    /// GEL-841: what is typed while the safety form saves stays as an
+    /// unsaved change once the answer comes.
+    #[test]
+    fn a_draft_typed_during_a_safety_save_stays() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, click_node, launcher, wait_for};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-draft");
+        let log = Log::default();
+        let seen = log.clone();
+        let (answer, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let limit = (method == "PUT").then(|| {
+                    held.lock().recv().expect("the test lets it go");
+                    20
+                });
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": limit, "blocked_name_words": [],
+                    "flagged_members": [], "wait_minutes": null,
+                    "min_account_age_days": null, "joins_pause": null
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-sicherheit"),
+        );
+        let limit = "Erwähnungen pro Nachricht";
+        click_node(&mut harness, limit, |h| {
+            h.query_by_role_and_label(A11y::TextInput, limit).map(id_of)
+        });
+        harness
+            .get_by_role_and_label(A11y::TextInput, limit)
+            .type_text("20");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save on its way", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+
+        let words = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.get_by_role_and_label(A11y::MultilineTextInput, texts::safety_words_label())
+                .accesskit_node()
+                .value()
+                .unwrap_or_default()
+        };
+        let field =
+            harness.get_by_role_and_label(A11y::MultilineTextInput, texts::safety_words_label());
+        field.focus();
+        harness.run_steps(2);
+        harness.event(egui::Event::Text("werbung".into()));
+        harness.run_steps(2);
+        assert_eq!(words(&harness), "werbung");
+        answer.send(()).expect("the answer waits");
+        wait_for(&mut harness, "the answer", |h| {
+            h.query_by_label(gelabber_i18n::common::saved()).is_some()
+        });
+        harness.run_steps(2);
+        assert_eq!(words(&harness), "werbung");
+        assert!(state(&harness.ctx).lock().safety.unsaved());
+    }
+
     /// GEL-328: a server image picked in the chooser opens the crop
     /// dialog first; "Anwenden" uploads it at 256×256.
     #[test]
