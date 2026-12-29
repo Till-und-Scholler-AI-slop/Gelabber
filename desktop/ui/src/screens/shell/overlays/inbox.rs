@@ -305,6 +305,7 @@ enum Act {
     MarkRead(Uuid),
     MarkAll(Option<(Uuid, String)>),
     Tab(InboxView),
+    Saved,
     Retry,
 }
 
@@ -322,7 +323,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            tabs(ui, view, &mut act);
+            tabs(ui, app, view, &mut act);
             ui.add_space(16.0);
             match view {
                 InboxView::Mentions => mentions_tab(ui, app, now, &mut act),
@@ -348,6 +349,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
             }
             inbox.view = view;
         }
+        Some(Act::Saved) => {
+            super::open_saved(&ctx, app.client);
+            return false;
+        }
         Some(Act::Retry) => {
             let failed = app.client.with_state(|s| s.mentions.failed);
             if failed == Some(gelabber_client::store::MentionRead::Older) {
@@ -361,8 +366,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     !output.close_requested
 }
 
-/// "Erwähnungen · Ungelesen".
-fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
+/// "Erwähnungen", "Ungelesen", and what you saved (GEL-120), which has a
+/// dialog of its own.
+fn tabs(ui: &mut Ui, app: &AppCtx, view: InboxView, act: &mut Option<Act>) {
+    let saved = app
+        .client
+        .with_state(|s| s.bookmarks.is_some().then(|| s.reminders_due() as u64));
     super::row(ui, 32.0, 8.0, |ui| {
         let unread = match view {
             InboxView::Unread { .. } => view,
@@ -377,6 +386,15 @@ fn tabs(ui: &mut Ui, view: InboxView, act: &mut Option<Act>) {
             let button = if on { button.primary() } else { button.ghost() };
             if ui.add(button).clicked() && !on {
                 *act = Some(Act::Tab(value));
+            }
+        }
+        if let Some(due) = saved {
+            let label = match due {
+                0 => gelabber_i18n::chat::bookmarks_title().to_owned(),
+                due => gelabber_i18n::chat::bookmarks_title_due(due),
+            };
+            if ui.add(Button::new(&label).small().ghost()).clicked() {
+                *act = Some(Act::Saved);
             }
         }
     });

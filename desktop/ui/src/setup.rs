@@ -1599,7 +1599,7 @@ mod tests {
         let _config = TempConfig::new("setup-link-here");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         let ctx = harness.ctx.clone();
         let link = format!("gelabber://{}/settings/appearance", host(&api));
         harness.state_mut().open_link(&ctx, &link);

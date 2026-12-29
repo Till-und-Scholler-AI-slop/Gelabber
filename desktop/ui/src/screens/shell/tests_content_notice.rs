@@ -430,6 +430,8 @@ fn a_saved_message_says_only_where_it_is() {
     let _config = TempConfig::new("notice-saved");
     let (mut h, _api, _) = open(Held::marked(ALLGEMEIN, "spoiler"), &channel(MUSIK));
     wait_until_idle(&mut h);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
+    wait_for_label(&mut h, "Gespeichert");
     click_last(&mut h, Role::Button, "Gespeichert");
     wait_for_label(&mut h, HIDDEN);
     assert!(!painted(&h, SECRET) && !painted(&h, "Mia"));

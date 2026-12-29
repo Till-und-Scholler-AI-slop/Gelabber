@@ -1,7 +1,6 @@
 //! The user panel at the bottom of the sidebar column
 //! (components/UserPanel.tsx, index.css `.user-panel`): your avatar with
-//! presence, name and status line, the saved messages and the settings
-//! gear. A click on the name opens the account's menu (`row_menu`): you with
+//! presence, name and status line, and the settings gear. A click on the name opens the account's menu (`row_menu`): you with
 //! your status, written right there, then your presence, what is saved and
 //! planned, the settings, the other accounts and help. With the channel list
 //! folded only the avatar is left, at the rail's foot; the menu has the
@@ -201,26 +200,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         .min(rect.top() + crate::theme::layout::DOCK_HEIGHT);
     let center_y = inner_top + (row_bottom - inner_top) / 2.0;
     let right = rect.right() - 1.0 - 8.0;
-    // Messages saved for later (GEL-120): the reminders due.
-    let saved_due = app
-        .client
-        .with_state(|s| s.bookmarks.is_some().then(|| s.reminders_due()));
     let gear = Rect::from_min_size(pos2(right - 32.0, center_y - 18.0), Vec2::new(32.0, 36.0));
-    let saved = gear.translate(Vec2::new(-(32.0 + 2.0), 0.0));
     let profile = if compact {
         let mid = rect.left() + (rect.width() - 1.0) / 2.0;
         Rect::from_center_size(pos2(mid, rect.bottom() - 10.0 - 20.0), Vec2::splat(40.0))
     } else {
-        let first = if saved_due.is_some() { saved } else { gear };
         Rect::from_min_max(
             pos2(rect.left() + 8.0, center_y - 21.75),
-            pos2(first.left() - 4.0, center_y + 21.75),
+            pos2(gear.left() - 4.0, center_y + 21.75),
         )
     };
 
     // What waits for you, named in the button's name and its tooltip: a
-    // reply to your feedback (#542), an update, and a reminder where the
-    // saved messages have no button of their own.
+    // reply to your feedback (#542), an update, and the reminders due of
+    // what you saved (GEL-120).
     let mut news: Vec<String> = Vec::new();
     if feedback_replies(ui.ctx(), app) {
         news.push(shell::user_panel_feedback_unread().to_owned());
@@ -228,7 +221,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     if let Some(update) = update_waiting(ui.ctx()).filter(|_| compact) {
         news.extend(update.entry());
     }
-    if let Some(due) = saved_due.filter(|due| compact && *due > 0) {
+    let due = app.client.with_state(|s| s.reminders_due());
+    if due > 0 {
         news.push(texts::bookmarks_title_due(due as u64));
     }
     let open = row_menu::is_open_from(ui.ctx(), profile_id());
@@ -296,9 +290,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         return;
     }
 
-    if let Some(due) = saved_due {
-        saved_button(ui, app, saved, due as u64, c.panel);
-    }
     if icon_button(ui, gear, Icon::Gear, shell::user_panel_settings()).clicked() {
         run(ui.ctx(), app, Act::Settings);
     }
@@ -371,25 +362,6 @@ pub fn update_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
 /// An update that waits for a click.
 fn update_waiting(ctx: &egui::Context) -> Option<Notice> {
     update::setup_view(ctx)?.waiting().cloned()
-}
-
-/// "Gespeichert" (GEL-120), with a dot while a reminder is due.
-fn saved_button(ui: &mut Ui, app: &AppCtx, rect: Rect, due: u64, under: Color32) {
-    let label = match due {
-        0 => texts::bookmarks_title().to_owned(),
-        due => texts::bookmarks_title_due(due),
-    };
-    let response = icon_button(ui, rect, Icon::Bookmark, &label);
-    if due > 0 {
-        let c = Theme::of(ui.ctx()).c;
-        let center = pos2(rect.right() - 2.0 - 4.0, rect.top() + 5.0 + 4.0);
-        let ring = if response.hovered() { c.hover } else { under };
-        ui.painter().circle_filled(center, 6.0, ring);
-        crate::screens::feedback::dialog::dot(ui.painter(), center, c.accent);
-    }
-    if response.clicked() {
-        super::overlays::open_saved(ui.ctx(), app.client);
-    }
 }
 
 fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, label: &str) -> egui::Response {

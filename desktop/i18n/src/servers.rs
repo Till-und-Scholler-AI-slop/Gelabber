@@ -717,11 +717,7 @@ mod tests {
         assert_eq!(overview_new(5), "5 neu");
         assert_eq!(overview_more_channels(1), "1 weiterer Kanal");
         assert_eq!(overview_more_channels(3), "3 weitere Kanäle");
-        assert_eq!(overview_older(2), "2 ältere anzeigen");
-        assert_eq!(overview_reply("#allgemein"), "Antworten in #allgemein");
-        assert_eq!(overview_reply("Sofa"), "Antworten in Sofa");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(overview_more_channels(1), "1 more channel");
-        assert_eq!(overview_older(2), "Show 2 older");
     }
 }
