@@ -425,18 +425,6 @@ export function UserPlusIcon(props: IconProps) {
   );
 }
 
-/** Colors and designs: the themes. */
-export function PaletteIcon(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H17a4 4 0 0 0 4-4c0-4.4-4-8.2-9-8.2Z" />
-      <circle cx="7.5" cy="11" r="1" />
-      <circle cx="10" cy="7" r="1" />
-      <circle cx="15" cy="7.5" r="1" />
-    </svg>
-  );
-}
-
 /** Lucide's `pipette`: takes a colour from the screen (GEL-224). */
 export function PipetteIcon(props: IconProps) {
   return (
@@ -499,17 +487,6 @@ export function TheaterExitIcon(props: IconProps) {
   );
 }
 
-/** Layout and motion: how the app looks. */
-export function LayoutIcon(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M9 4v16M9 10h12" />
-    </svg>
-  );
-}
-
-/** Installing the app. */
 /** Four arrows: the floating view's place and size (GEL-147). */
 export function MoveIcon(props: IconProps) {
   return (
@@ -722,7 +699,6 @@ export function EyeOffIcon(props: IconProps) {
   );
 }
 
-/** A channel limited to roles (v0.10); 14 px in rows and headers. */
 /** A key: signing in with a passkey (GEL-262). */
 export function KeyIcon(props: IconProps) {
   return (

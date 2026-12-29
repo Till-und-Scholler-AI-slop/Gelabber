@@ -10,7 +10,7 @@ import { initials, personTint } from "./initials.ts";
  * avatars (`AVATAR_SIZE`). */
 const FRAME_MAX = 256;
 
-export type AvatarSize = "sm" | "md" | "lg" | "hero" | "room";
+export type AvatarSize = "sm" | "md" | "lg" | "hero";
 
 /** When an animated picture plays (GEL-330): under a mouse or pen pointer,
  * or `always` where it is the thing looked at (the open profile card, the

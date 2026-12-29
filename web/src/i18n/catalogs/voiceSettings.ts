@@ -178,7 +178,6 @@ export const voiceSettings = defineCatalog(
     "ptt.pttHint": "Das Mikrofon sendet nur, solange du die Taste hältst.",
     "ptt.key": "Taste",
     "ptt.recording": "Taste oder Maustaste drücken … (Esc bricht ab)",
-    "ptt.setKey": "Taste festlegen",
     "ptt.noKeyHint": "Ohne Taste bleibt dein Mikrofon in Anrufen stumm.",
     "ptt.keyHint":
       "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund.",
@@ -516,7 +515,6 @@ export const voiceSettings = defineCatalog(
     "ptt.pttHint": "Your microphone sends only while you hold the key.",
     "ptt.key": "Key",
     "ptt.recording": "Press a key or mouse button… (Esc cancels)",
-    "ptt.setKey": "Set key",
     "ptt.noKeyHint": "Without a key, your microphone stays muted in calls.",
     "ptt.keyHint":
       "In the browser, the key only works while Gelabber is in the foreground. The desktop app hears it in the background too.",
