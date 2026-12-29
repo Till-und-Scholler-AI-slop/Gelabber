@@ -649,12 +649,17 @@ jobs:
       - name: Build
         run: npm run build:vite
 
+  # Two runners take half of the test files each (GEL-792).
   web-test:
-    name: Frontend tests
+    name: Frontend tests (${{ matrix.part }}/${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     defaults:
       run:
         working-directory: web
@@ -685,7 +690,10 @@ jobs:
         run: ../.github/workflows/scripts/playwright-browsers.sh chromium-headless-shell
 
       - name: Test
-        run: npm test
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
+        run: npm test -- --shard="$PART/$PARTS"
 
   web-checks:
     name: Frontend checks
