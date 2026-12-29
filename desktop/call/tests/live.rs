@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gelabber_call::{Call, CallStatus, LiveSource, MicTestUse, VideoKey};
+use gelabber_call::{Call, CallStatus, MicTestUse, VideoKey};
 use gelabber_client::{Client, GatewayEvent, GatewayStatus, ServerFrame, SigKind, TrackKind};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -287,7 +287,7 @@ fn lena_joins_sofa_with_jonas_and_mira() {
     wait("Lena sees Tom", Duration::from_secs(10), || {
         call.with_state(|s| s.participants.iter().any(|p| p.user == tom))
     });
-    call.start_live(LiveSource::Screen { with_audio: true });
+    call.start_live(true);
     wait("own Live preview", Duration::from_secs(10), || {
         call.frame(VideoKey::live(lena))
             .is_some_and(|f| f.serial > 5)
@@ -374,7 +374,7 @@ fn lena_joins_sofa_with_jonas_and_mira() {
         Duration::from_secs(10),
         || lena_at_tom() == Some((false, false)) && tom_call.frame(VideoKey::live(lena)).is_none(),
     );
-    call.start_live(LiveSource::Screen { with_audio: true });
+    call.start_live(true);
     wait(
         "Lena's next Live asks Tom again",
         Duration::from_secs(10),

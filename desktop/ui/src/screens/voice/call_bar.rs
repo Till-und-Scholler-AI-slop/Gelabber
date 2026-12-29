@@ -7,9 +7,7 @@
 //! headset (GEL-169); everything else from the user panel's gear.
 
 use egui::{Color32, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_call::{
-    Call, CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus, VideoKey,
-};
+use gelabber_call::{Call, CallState, CallStatus, LiveSeat, LiveSound, MicStatus, VideoKey};
 use gelabber_i18n::{common as shared, settings as settings_texts, voice as texts};
 use uuid::Uuid;
 
@@ -1862,8 +1860,7 @@ fn live_menu(
                 false,
             );
             if go_live.clicked() && reason.is_none() {
-                app.call
-                    .start_live(LiveSource::Screen { with_audio: sound });
+                app.call.start_live(sound);
                 done = true;
             }
             if can_live
