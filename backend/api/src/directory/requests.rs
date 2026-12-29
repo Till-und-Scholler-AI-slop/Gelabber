@@ -581,15 +581,14 @@ async fn tell(state: &AppState, server_id: Uuid, news: Option<JoinRequestNotice>
             return;
         }
     };
-    for &holder in &holders {
-        let frame = UserFrame::JoinRequests {
-            s: server_id,
-            n,
-            w: news.clone().filter(|_| !blockers.contains(&holder)),
-        };
-        if let Err(error) = state.gateway.publish_user(holder, &frame).await {
-            debug!(error = error.code(), %server_id, "join queue count not announced");
-        }
+    let count = |w| UserFrame::JoinRequests { s: server_id, n, w };
+    let (with_news, without) = (count(news.clone()), count(None));
+    let frames = holders.iter().map(|holder| {
+        let blocks = blockers.contains(holder);
+        (*holder, if blocks { &without } else { &with_news })
+    });
+    for (_, error) in state.gateway.publish_users(frames).await {
+        debug!(error = error.code(), %server_id, "join queue count not announced");
     }
     if let Some(news) = news {
         let hearing = holders

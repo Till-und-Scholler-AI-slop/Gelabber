@@ -5,6 +5,11 @@
 use super::*;
 use crate::gateway::protocol::{LivePreview, UserFrame, VoiceStatus};
 
+/// The most commands sent to Redis before their answers are awaited, so one
+/// large fan-out neither buffers without bound nor holds up what other
+/// requests send on the shared connection.
+const PIPELINED: usize = 64;
+
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
 
@@ -387,6 +392,45 @@ impl ConnTable {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Runs `commands` in their order, [`PIPELINED`] per round trip, each with
+    /// `prelude` ahead of it. Returns the ones that failed, by the id they came
+    /// with: one that Redis refuses does not stop the others. A lost connection
+    /// repeats its round trip once ([`Self::with_conn`]), then fails all of it
+    /// and goes on with the next, so commands must be safe to repeat.
+    pub(super) async fn run_all(
+        &self,
+        prelude: Option<redis::Cmd>,
+        commands: Vec<(Uuid, redis::Cmd)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        let mut failed = Vec::new();
+        for chunk in commands.chunks(PIPELINED) {
+            let mut pipe = redis::pipe();
+            pipe.ignore_errors();
+            if let Some(prelude) = &prelude {
+                pipe.add_command(prelude.clone()).ignore();
+            }
+            for (_, command) in chunk {
+                pipe.add_command(command.clone());
+            }
+            let pipe = &pipe;
+            let answers = self
+                .with_conn(|mut conn| async move {
+                    pipe.query_async::<Vec<redis::RedisResult<redis::Value>>>(&mut conn)
+                        .await
+                })
+                .await;
+            let ids = chunk.iter().map(|(id, _)| *id);
+            match answers {
+                Ok(answers) => failed.extend(
+                    ids.zip(answers)
+                        .filter_map(|(id, answer)| Some((id, redis_err(answer.err()?)))),
+                ),
+                Err(err) => failed.extend(ids.map(|id| (id, redis_err(err.clone())))),
+            }
+        }
+        failed
     }
 }
 
