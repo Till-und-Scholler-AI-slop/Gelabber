@@ -2518,7 +2518,9 @@ async function startPeer(
   const openMedia = voice.deps?.openMedia ?? openMediaSocket;
   const getUserMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
   let pc: MediaConnection;
-  if (!voice.deps?.createMediaConnection) preloadMediaSdk();
+  // Tests bring a connection of their own, which needs no SDK.
+  if (voice.deps?.createMediaConnection === createMediaConnection)
+    preloadMediaSdk();
   voice.mediaPath = { ...voice.mediaPath, signalling: null };
   const mintsLive = mayGoLive();
   try {
