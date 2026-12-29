@@ -36,6 +36,14 @@ it("asks nobody for other text, in a small server and where it reaches no one", 
   expect(massMentionReach("@here", { ...server, online: {} })).toBeNull();
 });
 
+// GEL-802: the server reads no code there and notifies everyone.
+it("asks for @everyone between backticks that do not match", () => {
+  for (const text of ["` @everyone ``", "`` @everyone `", "``` @everyone ``"])
+    expect(massMentionReach(text, server)?.count, text).toBe(29);
+  for (const text of ["`` ` @everyone ``", "```\n@everyone\n````"])
+    expect(massMentionReach(text, server), text).toBeNull();
+});
+
 it("counts no bots: a mention reaches people", () => {
   const audience = people.map((one, n) => ({ ...one, bot: n > 20 }));
   expect(massMentionReach("@everyone", { ...server, audience })?.count).toBe(
