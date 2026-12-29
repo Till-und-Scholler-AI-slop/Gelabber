@@ -873,8 +873,6 @@ pub fn row_edited_at(when: &str) -> String {
     }
 }
 
-/// The reply bar's switch (GEL-228): on, the reply reaches the original's
-/// author like an @mention.
 /// A dropped, pasted or chosen file the app could not read.
 pub fn composer_unreadable(name: &str) -> String {
     match get() {
@@ -883,6 +881,8 @@ pub fn composer_unreadable(name: &str) -> String {
     }
 }
 
+/// The reply bar's switch (GEL-228): on, the reply reaches the original's
+/// author like an @mention.
 pub fn composer_reply_notify(name: &str) -> String {
     match get() {
         Locale::De => format!("@ {name} benachrichtigen"),
