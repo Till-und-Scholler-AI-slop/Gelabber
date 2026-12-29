@@ -1453,8 +1453,10 @@ impl Session {
         }
         let _ = blocking(move || {
             prepare_microphone(&engine, &settings);
-            if options != json!({}) {
-                let _ = engine.configure_audio(&options);
+            if options != json!({})
+                && let Err(e) = engine.configure_audio(&options)
+            {
+                tracing::debug!("audio devices: {e}");
             }
         })
         .await;
