@@ -713,7 +713,7 @@ async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
 }
 
 /// GEL-795: after an event a client asks for the conversations it was in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_of_named_channels_shows_only_what_the_caller_sees(pool: PgPool) {
     let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
     let second = a
@@ -768,7 +768,7 @@ async fn unread_of_named_channels_shows_only_what_the_caller_sees(pool: PgPool) 
     assert_eq!(unknown.body, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_names_at_most_fifty_channels(pool: PgPool) {
     let (_a, mut b, _sid, channel) = setup(pool).await;
     let ask = |count: usize| {

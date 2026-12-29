@@ -1427,7 +1427,7 @@ async fn checked(pool: &PgPool, owner: &Client) -> Vec<Uuid> {
 /// GEL-846: on a server with many members an access change checks the voice
 /// rooms of those in voice alone, while it holds the server's lock. Someone
 /// who was in voice once does not count, and their authority is gone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_access_change_checks_only_who_is_in_voice(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let mut owner = register(&state, "owner").await;
@@ -1473,7 +1473,7 @@ async fn an_access_change_checks_only_who_is_in_voice(pool: PgPool) {
 /// GEL-846: a Redis that answers slower than an access change waits for it
 /// does not hold up the server. The change stops asking who is in voice,
 /// checks everyone and goes through; whoever is in voice keeps their call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_access_change_does_not_wait_for_a_slow_redis(pool: PgPool) {
     let redis = common::slow_redis::SlowRedis::start().await;
     let state = common::ws_state(pool.clone());
@@ -1516,7 +1516,7 @@ async fn an_access_change_does_not_wait_for_a_slow_redis(pool: PgPool) {
 /// A ticket asked for while an access change runs is refused or void after
 /// it, whichever comes first: the change does not know of a ticket that is
 /// not given out yet, so the server's lock has to keep the two apart.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ticket_asked_for_during_an_access_change_does_not_outlive_it(pool: PgPool) {
     let state = common::ws_state(pool);
     let mut owner = register(&state, "owner").await;
@@ -1596,7 +1596,7 @@ fn lost_voice(before: &VoiceAccess, after: &VoiceAccess) -> Vec<Uuid> {
 /// a check of every member against every voice room says lost something, be
 /// they seated or only connected to media. Nothing given out before works
 /// for anyone else who lost access.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn random_access_changes_cut_whom_a_check_of_everyone_finds(pool: PgPool) {
     use rand::{RngExt, SeedableRng};
     // Every kind of change below twice.

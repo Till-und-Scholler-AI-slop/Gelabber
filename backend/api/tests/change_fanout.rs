@@ -111,7 +111,7 @@ async fn someone_with(state: &AppState, name: &str, servers: i32, peers: i32) ->
     client
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_status_in_many_servers_and_dms_takes_no_more_round_trips(pool: PgPool) {
     let redis = SlowRedis::start().await;
     let state = through(&redis, pool).await;

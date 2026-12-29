@@ -595,7 +595,7 @@ async fn a_restore_puts_positions_back(pool: PgPool) {
 /// Whoever writes in a channel holds its lock until they commit; its readers
 /// do not queue behind them (GEL-861). What is not committed yet has a later
 /// position than everything a reader sees, so it stays unread.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reading_a_channel_does_not_wait_for_its_writers(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -640,7 +640,7 @@ async fn reading_a_channel_does_not_wait_for_its_writers(pool: PgPool) {
 
 /// A post is deleted without the server's row, so it can go while it is
 /// being read: `404`, as when it was gone before.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reading_a_post_deleted_meanwhile_finds_nothing(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -716,7 +716,7 @@ async fn reading_a_post_deleted_meanwhile_finds_nothing(pool: PgPool) {
 /// devices before the read does. "Nothing unread" after it would close its
 /// notification in a browser and clear the badge in the desktop app
 /// (GEL-861).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_written_while_a_read_counts_is_unread(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let addr = common::serve_ws_state(state.clone()).await;
