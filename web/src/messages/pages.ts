@@ -158,7 +158,8 @@ export function applyMessageChanges(
   return result;
 }
 
-function snapshotStart(
+/** The oldest row a page may hold. */
+export function snapshotStart(
   page: MessagePage,
 ): Pick<Message, "id" | "created_at"> | undefined {
   if (!page.older) return page.messages[0];
