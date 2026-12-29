@@ -221,6 +221,19 @@ describe("themes panel", () => {
   });
 
   // GEL-229: text has to stay readable on every point of a gradient.
+  it("offers every style a theme can have", async () => {
+    account.active = mine.id;
+    await render(shell(true));
+    await page.getByRole("button", { name: "Bearbeiten" }).click();
+    const style = page.getByRole("combobox", { name: "Stil" });
+    await expect.element(style).toBeVisible();
+    expect(
+      [...(style.element() as HTMLSelectElement).options].map(
+        (option) => option.value,
+      ),
+    ).toEqual(["clear", "soft", "terminal"]);
+  });
+
   it("saves a gradient only once its contrast is right", async () => {
     account.active = mine.id;
     await render(shell(true));
