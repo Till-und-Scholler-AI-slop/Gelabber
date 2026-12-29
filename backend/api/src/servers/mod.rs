@@ -856,7 +856,7 @@ async fn update_server(
 
     // Only the base role's flags change access; a rename alone does not.
     let before = match member_permissions {
-        Some(_) => Some(access::snapshot(&mut tx, server_id).await?),
+        Some(_) => Some(access::snapshot(&state, &mut tx, server_id).await?),
         None => None,
     };
     let server = sqlx::query_as::<_, ServerRow>(concat!(
@@ -903,8 +903,7 @@ async fn update_server(
     }
     if let Some(before) = &before {
         membership::require_still_manages(&mut tx, server_id, user.id).await?;
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let afk_moved = server.afk_channel_id != member.server.afk_channel_id;
     if afk_moved && let Some(channel) = server.afk_channel_id {

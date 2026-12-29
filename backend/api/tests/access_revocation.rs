@@ -5,9 +5,11 @@ use axum::http::{Method, StatusCode};
 use common::ws::{self, Ws, connect, send, until};
 use common::{Client, SESSION, Wait};
 use futures_util::StreamExt;
-use gelabber_api::auth::session;
+use gelabber_api::auth::{device::Device, session};
 use gelabber_api::{AppState, EventKind, publish_channel};
-use gelabber_shared::ticket::{channel_authority_key, member_authority_key, session_authority_key};
+use gelabber_shared::ticket::{
+    channel_authority_key, media_demand_key, member_authority_key, session_authority_key,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::time::Duration;
@@ -1377,4 +1379,434 @@ async fn losing_view_channels_leaves_voice_and_the_channels(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     cut(&mut ws, &old).await;
+}
+
+async fn redis_set(key: String, value: &str) {
+    let mut redis = redis::Client::open(common::redis_url())
+        .unwrap()
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    redis::cmd("SET")
+        .arg(key)
+        .arg(value)
+        .arg("EX")
+        .arg(600)
+        .query_async(&mut redis)
+        .await
+        .unwrap()
+}
+
+/// Writes down whose speaking the server checks, for [`checked`].
+async fn log_checks(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE TABLE checked (user_id UUID); \
+         ALTER FUNCTION channel_talks_to(UUID, UUID) RENAME TO channel_talks_to_unlogged; \
+         CREATE FUNCTION channel_talks_to(p_channel UUID, p_user UUID) RETURNS BOOLEAN \
+         LANGUAGE sql VOLATILE AS $$ \
+             INSERT INTO checked VALUES (p_user); \
+             SELECT channel_talks_to_unlogged(p_channel, p_user) $$;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Everyone checked since [`log_checks`] but `owner`, by ID.
+async fn checked(pool: &PgPool, owner: &Client) -> Vec<Uuid> {
+    let mut users: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT user_id FROM checked WHERE user_id <> $1")
+            .bind(owner.user_id().parse::<Uuid>().unwrap())
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    users.sort_unstable();
+    users
+}
+
+/// GEL-846: on a server with many members an access change checks the voice
+/// rooms of those in voice alone, while it holds the server's lock. Someone
+/// who was in voice once does not count, and their authority is gone.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_access_change_checks_only_who_is_in_voice(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let (sid, _, voice, code) = server(&mut owner, "Big").await;
+    let mut seated = register(&state, "seated").await;
+    let mut ticket = register(&state, "ticket").await;
+    let mut once = register(&state, "once").await;
+    for member in [&mut seated, &mut ticket, &mut once] {
+        join(member, &code).await;
+    }
+    sqlx::query(
+        "WITH new AS (INSERT INTO users (email, name, username, password_hash) \
+             SELECT 'idle' || n || '@example.test', 'idle' || n, 'idle' || n, 'unused' \
+             FROM generate_series(1, 40) n RETURNING id) \
+         INSERT INTO server_members (server_id, user_id) SELECT $1, id FROM new",
+    )
+    .bind(sid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut ws = connect(addr, &seated).await;
+    voice_join(&mut ws, sid, voice).await;
+    claim(&mut ticket, voice).await;
+    let key = |member: &Client| member_authority_key(sid, member.user_id().parse().unwrap());
+    redis_set(key(&once), &Uuid::new_v4().to_string()).await;
+
+    log_checks(&pool).await;
+    let mute = json!({"member_permissions": ["view_channels", "send_messages", "join_voice"]});
+    let res = owner
+        .send(Method::PATCH, &format!("/api/servers/{sid}"), Some(mute))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let checked = checked(&pool, &owner).await;
+    let mut in_voice: Vec<Uuid> = [&seated, &ticket]
+        .map(|member| member.user_id().parse().unwrap())
+        .to_vec();
+    in_voice.sort_unstable();
+    assert_eq!(checked, in_voice);
+    assert_eq!(redis_get(key(&once)).await, None);
+}
+
+/// GEL-846: a Redis that answers slower than an access change waits for it
+/// does not hold up the server. The change stops asking who is in voice,
+/// checks everyone and goes through; whoever is in voice keeps their call.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_access_change_does_not_wait_for_a_slow_redis(pool: PgPool) {
+    let redis = common::slow_redis::SlowRedis::start().await;
+    let state = common::ws_state(pool.clone());
+    let slow = common::ws_state_with(pool.clone(), &[("REDIS_URL", redis.url.clone())]);
+    let mut owner = register(&state, "owner").await;
+    let mut talker = register(&state, "talker").await;
+    let mut idle = register(&state, "idle").await;
+    let (sid, _, voice, code) = server(&mut owner, "Slow").await;
+    join(&mut talker, &code).await;
+    join(&mut idle, &code).await;
+    let old = claim(&mut talker, voice).await;
+    let mut slow_owner = Client::with_state(slow.clone());
+    slow_owner.jar = owner.jar.clone();
+    slow_owner.csrf = owner.csrf.clone();
+    log_checks(&pool).await;
+
+    // Slower than the change waits, but no failure: Redis does answer.
+    redis.delay(slow.voice_lookup_wait * 2);
+    let more = json!({"member_permissions": [
+        "view_channels", "send_messages", "send_files", "join_voice", "speak", "camera",
+        "voice_activity", "go_live", "manage_channels",
+    ]});
+    let res = slow_owner
+        .send(Method::PATCH, &format!("/api/servers/{sid}"), Some(more))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let mut everyone: Vec<Uuid> = [&talker, &idle]
+        .map(|member| member.user_id().parse().unwrap())
+        .to_vec();
+    everyone.sort_unstable();
+    assert_eq!(checked(&pool, &owner).await, everyone);
+    let key = member_authority_key(sid, talker.user_id().parse().unwrap());
+    assert_eq!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+}
+
+/// A ticket asked for while an access change runs is refused or void after
+/// it, whichever comes first: the change does not know of a ticket that is
+/// not given out yet, so the server's lock has to keep the two apart.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_ticket_asked_for_during_an_access_change_does_not_outlive_it(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, _, voice, code) = server(&mut owner, "Race").await;
+    join(&mut member, &code).await;
+    let base = json!({"member_permissions": ["view_channels"]});
+    let res = owner
+        .send(Method::PATCH, &format!("/api/servers/{sid}"), Some(base))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let rid = role(&mut owner, sid, "Voice", json!(["join_voice"])).await;
+    let ticket = format!("/api/channels/{voice}/media-ticket");
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    for round in 0..20 {
+        set_roles(&mut owner, sid, member.user_id(), json!([rid])).await;
+        let id = member.user_id().to_owned();
+        let asked = async {
+            tokio::time::sleep(Duration::from_millis(round / 2)).await;
+            member.send(Method::POST, &ticket, None).await
+        };
+        let ((), res) = tokio::join!(set_roles(&mut owner, sid, &id, json!([])), asked);
+        if res.status != StatusCode::OK {
+            assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+            continue;
+        }
+        let code = res.body["ticket"].as_str().unwrap();
+        let raw = redis_get(gelabber_shared::ticket::redis_key(code)).await;
+        let ticket: Value = serde_json::from_str(&raw.unwrap()).unwrap();
+        assert_ne!(
+            redis_get(key.clone()).await.as_deref(),
+            ticket["auth"]["member"].as_str(),
+            "round {round}"
+        );
+    }
+}
+
+/// What every member but the owner may do in voice: flags, rooms they see,
+/// rooms they may speak in.
+type VoiceAccess = Vec<(Uuid, i32, Vec<Uuid>, Vec<Uuid>)>;
+
+async fn voice_access(pool: &PgPool, sid: Uuid) -> VoiceAccess {
+    sqlx::query_as(
+        "SELECT m.user_id, server_member_call_bits(m.server_id, m.user_id), \
+             ARRAY(SELECT c.id FROM channels c WHERE c.server_id = $1 AND c.kind = 'voice' \
+                      AND channel_visible_to(c.id, m.user_id)), \
+             ARRAY(SELECT c.id FROM channels c WHERE c.server_id = $1 AND c.kind = 'voice' \
+                      AND channel_talks_to(c.id, m.user_id)) \
+         FROM server_members m JOIN servers s ON s.id = m.server_id \
+         WHERE m.server_id = $1 AND m.user_id <> s.owner_id ORDER BY m.user_id",
+    )
+    .bind(sid)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Who lost a flag voice needs, sight of a voice room, or with `speak` the
+/// right to speak in one.
+fn lost_voice(before: &VoiceAccess, after: &VoiceAccess) -> Vec<Uuid> {
+    const SPEAK: i32 = 16384;
+    const VOICE: i32 = 16 | 32 | SPEAK | 32768;
+    let gone = |was: &[Uuid], now: &[Uuid]| was.iter().any(|room| !now.contains(room));
+    std::iter::zip(before, after)
+        .filter(
+            |((_, bits, sees, talks), (_, bits_now, sees_now, talks_now))| {
+                bits & !bits_now & VOICE != 0
+                    || gone(sees, sees_now)
+                    || (bits & SPEAK != 0 && gone(talks, talks_now))
+            },
+        )
+        .map(|((user, ..), _)| *user)
+        .collect()
+}
+
+/// GEL-846: on random servers, random access changes cut exactly those whom
+/// a check of every member against every voice room says lost something, be
+/// they seated or only connected to media. Nothing given out before works
+/// for anyone else who lost access.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn random_access_changes_cut_whom_a_check_of_everyone_finds(pool: PgPool) {
+    use rand::{RngExt, SeedableRng};
+    // Every kind of change below twice.
+    const ROUNDS: u64 = 16;
+    const FLAGS: [&str; 7] = [
+        "administrator",
+        "view_channels",
+        "join_voice",
+        "speak",
+        "camera",
+        "go_live",
+        "send_messages",
+    ];
+    let state = common::ws_state_with(pool.clone(), &[("API_RATE_API_PER_MIN", "0".into())]);
+    let mut owner = register(&state, "owner").await;
+    let owner_id: Uuid = owner.user_id().parse().unwrap();
+    let mut cuts = 0;
+    let mut kept = 0;
+    for round in 0..ROUNDS {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(round);
+        let (sid, ..) = server(&mut owner, "Random").await;
+        let mut rooms: Vec<Uuid> = sqlx::query_scalar(
+            "INSERT INTO channels (server_id, name, kind, position) \
+             SELECT $1, 'raum' || n, 'voice', 100 + n FROM generate_series(1, 3) n RETURNING id",
+        )
+        .bind(sid)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        rooms.sort_unstable();
+        // Thirds: seated, connected to media alone, once in voice.
+        let members: Vec<Uuid> = sqlx::query_scalar(
+            "WITH new AS (INSERT INTO users (email, name, username, password_hash) \
+                 SELECT $2 || n || '@example.test', $2 || n, $2 || n, 'unused' \
+                 FROM generate_series(1, 12) n RETURNING id), \
+             joined AS (INSERT INTO server_members (server_id, user_id, joined_at) \
+                 SELECT $1, id, now() - random() * interval '20 minutes' FROM new) \
+             SELECT id FROM new",
+        )
+        .bind(sid)
+        .bind(format!("m{round}x"))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let mut roles = Vec::new();
+        for n in 0..4 {
+            let flags: Vec<&str> = FLAGS
+                .into_iter()
+                .filter(|flag| rng.random_bool(if *flag == "administrator" { 0.1 } else { 0.4 }))
+                .collect();
+            roles.push(role(&mut owner, sid, &format!("Rolle {n}"), json!(flags)).await);
+        }
+        let flags: i32 = [16, 32, 16384, 32768, 131072]
+            .into_iter()
+            .filter(|_| rng.random_bool(0.7))
+            .sum();
+        sqlx::query(
+            "UPDATE servers SET member_permissions = $2, afk_channel_id = $3 WHERE id = $1",
+        )
+        .bind(sid)
+        .bind(flags)
+        .bind(rng.random_bool(0.3).then_some(rooms[0]))
+        .execute(&pool)
+        .await
+        .unwrap();
+        for member in &members {
+            for role in roles.iter().filter(|_| rng.random_bool(0.35)) {
+                sqlx::query("INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)")
+                    .bind(sid).bind(member).bind(role).execute(&pool).await.unwrap();
+            }
+            if rng.random_bool(0.15) {
+                sqlx::query("INSERT INTO server_timeouts (server_id, user_id, until) VALUES ($1, $2, now() + interval '1 hour')")
+                    .bind(sid).bind(member).execute(&pool).await.unwrap();
+            }
+        }
+        if rng.random_bool(0.3) {
+            sqlx::query("INSERT INTO server_safety (server_id, wait_minutes) VALUES ($1, 10)")
+                .bind(sid)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for room in &rooms {
+            for (table, flag) in [
+                ("channel_roles", "limited"),
+                ("channel_send_roles", "send_limited"),
+            ] {
+                if rng.random_bool(0.5) {
+                    continue;
+                }
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "UPDATE channels SET {flag} = true WHERE id = $1"
+                )))
+                .bind(room)
+                .execute(&pool)
+                .await
+                .unwrap();
+                for role in roles.iter().filter(|_| rng.random_bool(0.5)) {
+                    sqlx::query(sqlx::AssertSqlSafe(format!(
+                        "INSERT INTO {table} (server_id, channel_id, role_id) VALUES ($1, $2, $3)"
+                    )))
+                    .bind(sid)
+                    .bind(room)
+                    .bind(role)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            for member in members.iter().filter(|_| rng.random_bool(0.2)) {
+                sqlx::query("INSERT INTO channel_access_members (server_id, channel_id, user_id) SELECT $1, $2, $3 FROM channels WHERE id = $2 AND limited")
+                    .bind(sid).bind(room).bind(member).execute(&pool).await.unwrap();
+            }
+        }
+
+        let nonce = Uuid::new_v4().to_string();
+        let mut receivers = Vec::new();
+        for (n, user) in members.iter().chain([&owner_id]).enumerate() {
+            redis_set(member_authority_key(sid, *user), &nonce).await;
+            if n % 3 == 0 {
+                let (tx, rx) = tokio::sync::mpsc::channel(64);
+                receivers.push(rx);
+                let conn = state.gateway.attach(*user, tx).await;
+                let room = rooms[rng.random_range(0..rooms.len())];
+                (state.gateway.join_voice(conn, *user, sid, room))
+                    .await
+                    .unwrap();
+            } else if n % 3 == 1 {
+                let raw = session::create(&pool, *user, Duration::from_secs(3600), Device::UNKNOWN)
+                    .await
+                    .unwrap();
+                let key = session::fingerprint(&gelabber_api::token::hash(&raw));
+                redis_set(media_demand_key(&key), "1").await;
+            }
+        }
+
+        let mut some = |ids: &[Uuid]| -> Vec<Uuid> {
+            let mut ids = ids.to_vec();
+            ids.retain(|_| rng.random_bool(0.4));
+            ids
+        };
+        let (some_roles, more_roles, some_members) = (some(&roles), some(&roles), some(&members));
+        let pick = |n: usize| (round as usize / 8) % n;
+        let (method, path, body) = match round % 8 {
+            0 => (
+                Method::PATCH,
+                format!("/api/roles/{}", roles[pick(4)]),
+                json!({"permissions": ["send_messages"]}),
+            ),
+            1 => (
+                Method::DELETE,
+                format!("/api/roles/{}", roles[pick(4)]),
+                json!({}),
+            ),
+            2 => (
+                Method::PUT,
+                format!("/api/servers/{sid}/members/{}/roles", members[pick(12)]),
+                json!({"role_ids": some_roles}),
+            ),
+            3 => (
+                Method::PATCH,
+                format!("/api/channels/{}", rooms[pick(3)]),
+                json!({"role_ids": some_roles, "member_ids": some_members}),
+            ),
+            4 => (
+                Method::PATCH,
+                format!("/api/channels/{}", rooms[pick(3)]),
+                json!({"send_role_ids": more_roles}),
+            ),
+            5 => (
+                Method::PATCH,
+                format!("/api/servers/{sid}"),
+                json!({"member_permissions": ["view_channels", "join_voice"]}),
+            ),
+            6 => (
+                Method::PUT,
+                format!("/api/servers/{sid}/members/{}/timeout", members[pick(12)]),
+                json!({"seconds": 3600}),
+            ),
+            _ => (
+                Method::PUT,
+                format!("/api/servers/{sid}/safety"),
+                json!({"mention_limit": null, "blocked_name_words": [], "wait_minutes": 10, "min_account_age_days": null}),
+            ),
+        };
+        let before = voice_access(&pool, sid).await;
+        let res = owner.send(method, &path, Some(body)).await;
+        assert!(
+            res.status.is_success(),
+            "round {round} {path}: {}",
+            res.body
+        );
+        let lost = lost_voice(&before, &voice_access(&pool, sid).await);
+
+        for (n, user) in members.iter().chain([&owner_id]).enumerate() {
+            let cut = lost.contains(user);
+            let valid =
+                redis_get(member_authority_key(sid, *user)).await.as_deref() == Some(&*nonce);
+            let place = format!("round {round}, member {n}, {path}");
+            if n % 3 == 0 {
+                let seats = state.gateway.voice_channels_of(sid, *user).await.unwrap();
+                assert_eq!(seats.is_empty(), cut, "{place}: seat");
+            }
+            if n % 3 == 2 {
+                assert!(!(cut && valid), "{place}: old authority");
+            } else {
+                assert_eq!(valid, !cut, "{place}: authority");
+                *if cut { &mut cuts } else { &mut kept } += 1;
+            }
+        }
+    }
+    assert!(cuts > 10 && kept > 10, "{cuts} cut, {kept} kept");
 }

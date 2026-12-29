@@ -341,8 +341,12 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
             Vec::new()
         }
     };
-    for ShownIn { server_id, shown } in servers {
-        member_profile::publish_member(state, server_id, &profile, &shown).await;
+    let events = servers
+        .iter()
+        .map(|to| member_profile::member_event(to.server_id, &profile, &to.shown))
+        .collect();
+    for (server_id, err) in state.gateway.publish_all(events).await {
+        tracing::warn!(error = err.code(), %server_id, "member event not published");
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \
@@ -364,20 +368,17 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
         p: profile.clone(),
         u: Some(user.status_until),
     };
-    if let Err(err) = state.gateway.publish_user(user.id, &own).await {
-        tracing::warn!(
-            error = err.code(),
-            "profile change not announced to its owner"
-        );
-    }
     let frame = UserFrame::Profile {
         p: profile,
         u: None,
     };
-    for peer in peers {
-        if let Err(err) = state.gateway.publish_user(peer, &frame).await {
-            tracing::warn!(error = err.code(), "profile change frame not published");
-        }
+    let frames = std::iter::once((user.id, &own)).chain(peers.iter().map(|peer| (*peer, &frame)));
+    for (to, err) in state.gateway.publish_users(frames).await {
+        tracing::warn!(
+            error = err.code(),
+            to_owner = to == user.id,
+            "profile change frame not published"
+        );
     }
 }
 
