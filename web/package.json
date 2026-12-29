@@ -18,6 +18,7 @@
     "test:source-audio-smoke": "node scripts/smoke-source-audio.mjs",
     "test:phone-smoke": "node scripts/smoke-phone-layout.mjs",
     "test:chat-scroll-smoke": "node scripts/smoke-chat-scroll.mjs",
+    "test:boot-splash-smoke": "node scripts/smoke-boot-splash.mjs",
     "test:member-list-smoke": "node scripts/smoke-member-list.mjs",
     "measure:screen-sharpness": "node scripts/smoke-screen-sharpness.mjs",
     "test:lazy-parts-smoke": "node scripts/smoke-lazy-parts.mjs",

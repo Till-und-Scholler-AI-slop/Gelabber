@@ -50,6 +50,7 @@ const smokes = [
   ["scripts/smoke-phone-layout.mjs"],
   ["scripts/smoke-lazy-parts.mjs"],
   ["scripts/smoke-member-list.mjs"],
+  ["scripts/smoke-boot-splash.mjs"],
 ];
 
 const failed = [];
