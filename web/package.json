@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && npm run build:vite",
-    "build:vite": "vite build && node scripts/public-pages/prerender.mjs",
+    "build:vite": "vite build && node scripts/public-pages/prerender.mjs && node scripts/compress-assets.mjs",
     "preview": "vite preview",
     "lint": "node --require ./eslint-ts6-register.cjs ./node_modules/eslint/bin/eslint.js --concurrency auto --cache --cache-location node_modules/.cache/.eslintcache .",
     "format": "prettier --write .",

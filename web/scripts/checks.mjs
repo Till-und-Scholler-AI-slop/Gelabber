@@ -42,6 +42,7 @@ const checks = [
   ["scripts/audio/benchmark-rnnoise.mjs"],
   ["scripts/run-within.checks.mjs"],
   ["scripts/accounted.checks.mjs"],
+  ["scripts/compress-assets.checks.mjs"],
 ];
 // The same for the smokes.
 const smokes = [
