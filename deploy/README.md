@@ -839,7 +839,28 @@ checks that every table has the same number of rows on both sides. The dump
 and both row counts stay in `backups/<time>-postgres-18-to-19/`. On success
 the new postgres runs and the rest of the stack is still stopped; on an error
 nothing on the old cluster has changed. Running it again after a successful
-run does nothing.
+run does nothing; after a failed one it starts over. The new cluster is built
+in `19/upgrading` on the volume and becomes `19/docker` only once the row
+counts match, so PostgreSQL 19 does not start on an incomplete one.
+
+Before v0.34 a failed run left its incomplete cluster in `19/docker`. The
+script finds this by a `backups/*-postgres-18-to-19/` folder without
+`SHA256SUMS`, changes nothing and stops. If you never let the instance run on
+that cluster, remove it and run the script again. If the instance has run on
+it, keep it: everything written since is only there. These commands show the
+messages in 19, then remove 19 if the 18 cluster is still on the volume:
+
+```bash
+volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -aq postgres)")
+docker compose up -d --no-deps --wait postgres && docker compose exec postgres sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*), max(created_at) FROM messages"'
+docker compose stop postgres
+docker run --rm -v "$volume:/var/lib/postgresql" postgres:19.0-alpine3.24 sh -c \
+  'test -s /var/lib/postgresql/18/docker/PG_VERSION && rm -rf /var/lib/postgresql/19'
+```
+
+If the instance runs well on 19 and only the old dump folder is left over,
+delete that folder from `backups/`.
 
 The old cluster stays on the volume. Going back means the previous release's
 `compose.yaml` again: it starts PostgreSQL 18 on the old data, as it was
