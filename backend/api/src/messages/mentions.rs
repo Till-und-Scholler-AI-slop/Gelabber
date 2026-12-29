@@ -245,15 +245,19 @@ pub(crate) async fn resolve(
         // Only members are named. Two people: `@everyone` and `@here` both
         // mean the other one. In a group (GEL-311) they mean nobody.
         MessagingChannel::Dm { channel } | MessagingChannel::Group { channel, .. } => {
-            let users: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id=ANY($2) \
-                 AND user_id<>$3 ORDER BY user_id",
-            )
-            .bind(channel.id)
-            .bind(&parsed.users)
-            .bind(author)
-            .fetch_all(&state.db)
-            .await?;
+            let users: Vec<Uuid> = if parsed.users.is_empty() {
+                Vec::new()
+            } else {
+                sqlx::query_scalar(
+                    "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id=ANY($2) \
+                     AND user_id<>$3 ORDER BY user_id",
+                )
+                .bind(channel.id)
+                .bind(&parsed.users)
+                .bind(author)
+                .fetch_all(&state.db)
+                .await?
+            };
             let everyone = channel.kind == ChannelKind::Dm && (parsed.everyone || parsed.here);
             Ok(Resolved {
                 users,
@@ -389,18 +393,22 @@ async fn in_server(
     wanted.extend(reached.iter().copied());
     // Only members who see the channel: a limited one mentions nobody
     // outside its roles.
-    let users: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT m.user_id FROM server_members m \
-         JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL \
-         WHERE m.server_id=$1 AND m.user_id=ANY($2) \
-         AND m.user_id<>$3 AND channel_visible_to($4, m.user_id) ORDER BY m.user_id",
-    )
-    .bind(writer.server)
-    .bind(&wanted)
-    .bind(writer.author)
-    .bind(writer.channel)
-    .fetch_all(&state.db)
-    .await?;
+    let users: Vec<Uuid> = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_scalar(
+            "SELECT m.user_id FROM server_members m \
+             JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL \
+             WHERE m.server_id=$1 AND m.user_id=ANY($2) \
+             AND m.user_id<>$3 AND channel_visible_to($4, m.user_id) ORDER BY m.user_id",
+        )
+        .bind(writer.server)
+        .bind(&wanted)
+        .bind(writer.author)
+        .bind(writer.channel)
+        .fetch_all(&state.db)
+        .await?
+    };
     // Members who see the channel only: someone who left or lost
     // sight since an earlier `@here` drops out.
     let here_users = here.then(|| {
