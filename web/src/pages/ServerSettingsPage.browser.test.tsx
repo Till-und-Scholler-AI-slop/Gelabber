@@ -22,6 +22,8 @@ import {
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+// The app's sheet: the rows have their real heights.
+import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useConfirm } from "../components/confirm.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
@@ -1496,5 +1498,281 @@ it("hands the server to the member searched for, once its name is typed", async 
     .toContainEqual({
       path: "/api/servers/s1/transfer",
       body: { user_id: "u2" },
+    });
+});
+
+describe("the members of a big server", () => {
+  const COUNT = 2000;
+  const name = (n: number) => `Mitglied ${String(n).padStart(4, "0")}`;
+  const ROLE: ServerRole = {
+    id: "r1",
+    name: "Eine Rolle mit einem langen Namen",
+    color: "blue",
+    position: 1,
+    permissions: [],
+  } as never;
+  /** Every third holds the role, so its row wraps on a phone. */
+  const people = (count: number): Member[] =>
+    Array.from({ length: count }, (_, i) => ({
+      user_id: `m${i + 1}`,
+      name: name(i + 1),
+      username: `m${i + 1}`,
+      avatar_url: null,
+      nickname: null,
+      server_avatar_url: null,
+      joined_at: "2026-09-13T00:00:00Z",
+      deactivated: false,
+      bot: false,
+      role: "member" as const,
+      role_ids: i % 3 === 0 ? [ROLE.id] : [],
+    }));
+  const checkbox = (n: number) =>
+    page.getByRole("checkbox", { name: `${name(n)} auswählen` });
+  const scroller = () => document.querySelector(".settings-scroll")!;
+  const section = () => page.getByRole("region", { name: /^Mitglieder/ });
+  const drawn = () =>
+    section()
+      .getByRole("listitem")
+      .elements()
+      .filter((row) => row.classList.contains("server-settings-row"));
+
+  async function openBig(
+    count = COUNT,
+    // The other sections stay as they are while they load.
+    answer: (path: string) => Promise<Response> = () => new Promise(() => {}),
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        answer(new URL(String(input), location.href).pathname),
+      ),
+    );
+    await open(
+      {
+        ...SERVER,
+        owner_id: "u1",
+        role: "owner",
+        permissions: ["moderate_members"],
+        roles: [ROLE],
+        members: people(count),
+      },
+      false,
+      undefined,
+      () => (
+        <div style={{ display: "flex", height: 600 }}>
+          <Outlet />
+        </div>
+      ),
+    );
+    await expect.element(checkbox(1)).toBeInTheDocument();
+  }
+
+  /** Scrolls the page until the row of member `n` is in it. */
+  async function scrollTo(n: number) {
+    const list = section().element().querySelector(".server-settings-list")!;
+    await expect
+      .poll(() => {
+        if (checkbox(n).query()) return true;
+        const box = list.getBoundingClientRect();
+        scroller().scrollBy({
+          top:
+            box.top +
+            ((n - 0.5) / COUNT) * box.height -
+            scroller().getBoundingClientRect().top -
+            300,
+        });
+        return false;
+      })
+      .toBe(true);
+  }
+
+  it("draws the rows near the view only, from the first to the last", async () => {
+    await openBig();
+    expect(drawn().length).toBeLessThan(60);
+    for (const n of [1000, COUNT]) {
+      await scrollTo(n);
+      await expect.element(checkbox(n)).toBeVisible();
+      expect(drawn().length).toBeLessThan(60);
+      const row = checkbox(n).element().closest("li")!;
+      expect(row.getAttribute("aria-posinset")).toBe(String(n));
+      expect(row.getAttribute("aria-setsize")).toBe(String(COUNT));
+    }
+  });
+
+  it("draws every row of a server of 100", async () => {
+    await openBig(100);
+    expect(drawn()).toHaveLength(100);
+  });
+
+  it("keeps the selection of members out of view", async () => {
+    await openBig();
+    await checkbox(2).click();
+    await scrollTo(1500);
+    await checkbox(1500).click();
+    await expect.element(page.getByText("2 ausgewählt")).toBeInTheDocument();
+    await scrollTo(1000);
+    // The row focused last stays, the one before it is gone.
+    await expect.element(checkbox(2)).not.toBeInTheDocument();
+    await scrollTo(2);
+    await expect.element(checkbox(2)).toBeChecked();
+  });
+
+  it("finds a member far down", async () => {
+    await openBig();
+    await page
+      .getByRole("searchbox", { name: "Mitglieder suchen" })
+      .fill(name(1777));
+    await expect.element(checkbox(1777)).toBeVisible();
+    expect(drawn()).toHaveLength(1);
+  });
+
+  it("goes on by Tab from the focused row after it left the view", async () => {
+    await openBig();
+    await checkbox(5).click();
+    await scrollTo(1000);
+    expect(document.activeElement).toBe(checkbox(5).element());
+    // Out of the row, past its date and its menu, or back.
+    const reach = async (n: number, options?: { shift: boolean }) => {
+      for (let i = 0; i < 4; i += 1) {
+        await userEvent.tab(options);
+        if (document.activeElement === checkbox(n).query()) break;
+      }
+      expect(document.activeElement).toBe(checkbox(n).element());
+    };
+    await reach(6);
+    await reach(7);
+    await expect.element(checkbox(7)).toBeInViewport();
+    await reach(6, { shift: true });
+    await reach(5, { shift: true });
+    await reach(4, { shift: true });
+  });
+
+  it("is left and entered by Tab at its first and last member", async () => {
+    await openBig();
+    const lastFilter = section().getByRole("button", {
+      name: "Inaktive Mitglieder entfernen…",
+    });
+    await scrollTo(1000);
+    (lastFilter.element() as HTMLElement).focus({ preventScroll: true });
+    await userEvent.tab();
+    expect(document.activeElement).toBe(checkbox(1).element());
+    // From the section below back into the list.
+    (
+      page
+        .getByRole("heading", { name: "Gesperrte Konten" })
+        .element() as HTMLElement
+    ).focus({ preventScroll: true });
+    await userEvent.tab({ shift: true });
+    expect(
+      document.activeElement!.closest("li")!.getAttribute("aria-posinset"),
+    ).toBe(String(COUNT));
+  });
+
+  it("keeps a row's open menu while the page scrolls", async () => {
+    await openBig();
+    await section()
+      .getByRole("button", { name: `Rollen für ${name(3)}` })
+      .click();
+    const menu = page.getByRole("dialog", { name: `Rollen für ${name(3)}` });
+    await expect.element(menu).toBeVisible();
+    scroller().scrollBy({ top: 40_000 });
+    await expect.element(checkbox(3)).not.toBeInViewport();
+    await expect.element(menu).toBeInTheDocument();
+  });
+
+  it("jumps to the section below the list and stays there", async () => {
+    await openBig();
+    const link = page
+      .getByRole("navigation", { name: "Abschnitte" })
+      .getByRole("link", { name: "Sperren" });
+    await link.click();
+    const heading = page.getByRole("heading", { name: "Gesperrte Konten" });
+    await expect.element(heading).toHaveFocus();
+    // The last rows are drawn above it now.
+    await expect.element(checkbox(COUNT)).toBeInTheDocument();
+    await expect.element(heading).toBeInViewport();
+    await expect.element(link).toHaveAttribute("aria-current", "location");
+  });
+
+  it("holds the rows in view while wrapped ones above are measured", async () => {
+    await page.viewport(390, 700);
+    onTestFinished(() => page.viewport(1280, 800));
+    await openBig();
+    await scrollTo(1000);
+    const heights = new Set(
+      drawn().map((row) => row.getBoundingClientRect().height),
+    );
+    expect(heights.size).toBeGreaterThan(1);
+    const top = (row: Element) => row.getBoundingClientRect().top;
+    for (let step = 0; step < 15; step += 1) {
+      const edge = top(scroller()) + 100;
+      const row = drawn().find((each) => top(each) > edge)!;
+      const before = top(row);
+      const scrolled = new Promise((resolve) =>
+        scroller().addEventListener("scroll", resolve, { once: true }),
+      );
+      scroller().scrollBy({ top: -100 });
+      await scrolled;
+      // The rows that came in above are measured before the next paint.
+      for (let frame = 0; frame < 3; frame += 1)
+        await new Promise(requestAnimationFrame);
+      expect(Math.abs(top(row) - before - 100)).toBeLessThan(3);
+    }
+  });
+
+  // In the section, and among its rows.
+  for (const [where, down] of [
+    ["at the heading", 0],
+    ["far down the list", 5000],
+  ] as const)
+    it(`stays in place ${where} when a section above loads late`, async () => {
+      let answer: (response: Response) => void = () => {};
+      await openBig(COUNT, (path) =>
+        path.endsWith("/invites")
+          ? new Promise((resolve) => (answer = resolve))
+          : new Promise(() => {}),
+      );
+      await page
+        .getByRole("navigation", { name: "Abschnitte" })
+        .getByRole("link", { name: "Mitglieder" })
+        .click();
+      const heading = page.getByRole("heading", { name: /^Mitglieder \(/ });
+      await expect.element(heading).toHaveFocus();
+      scroller().scrollBy({ top: down });
+      const edge = scroller().getBoundingClientRect().top + 100;
+      const top = (row: Element) => row.getBoundingClientRect().top;
+      await expect
+        .poll(() => drawn().some((row) => top(row) > edge && top(row) < 600))
+        .toBe(true);
+      const place = drawn()
+        .find((each) => top(each) > edge)!
+        .getAttribute("aria-posinset");
+      const now = () =>
+        top(document.querySelector(`[aria-posinset="${place}"]`)!);
+      const before = now();
+      const height = scroller().scrollHeight;
+      answer(
+        new Response(
+          JSON.stringify(
+            Array.from({ length: 20 }, (_, i) => ({
+              code: `code${i}`,
+              created_at: "2026-09-13T00:00:00Z",
+              server_id: "s1",
+              created_by: "u1",
+              creator_name: "Mira",
+              creator_avatar_url: null,
+              role_ids: [],
+              expires_at: null,
+              max_uses: null,
+              uses: 0,
+            })),
+          ),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      await expect
+        .poll(() => scroller().scrollHeight)
+        .toBeGreaterThan(height + 300);
+      await expect.poll(() => Math.abs(now() - before)).toBeLessThan(3);
     });
 });
