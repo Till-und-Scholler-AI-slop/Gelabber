@@ -1258,12 +1258,10 @@ Server codes (`backend/media/src/error.rs:32-43`, `ws.rs:113-115`):
 |---|---|---|
 | `bad_request` | malformed / out-of-order id / protocol misuse | no |
 | `forbidden` | not allowed (go-live bit, replace mismatch, watch self) | no |
-| `unsupported_media_version` | | no |
 | `unsupported_codec` | | no |
 | `unavailable` | SFU worker/router unavailable; on `j` also a refused seat, narrowed by `detail` | no |
 | `unauthorized` | ticket invalid, or access revoked mid-call | **yes** |
 | `negotiation_failed` | mediasoup rejected parameters | no |
-| `ice_failed` | | no |
 | `update_required` | client protocol version ≠ 4 | **yes** |
 | `gone` | SFU shutting down | **yes** |
 

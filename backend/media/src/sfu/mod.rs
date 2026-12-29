@@ -434,7 +434,7 @@ impl Sfu {
         let bind: std::net::SocketAddr = config.ice_bind.parse().map_err(SfuError::negotiation)?;
         let manager = WorkerManager::new();
         let mut engines = Vec::with_capacity(config.workers);
-        for slot in 0..config.workers.max(1) {
+        for slot in 0..config.workers {
             engines.push(
                 Engine::start(
                     &manager,
@@ -666,15 +666,11 @@ impl Sfu {
             .cloned()
             .ok_or(SfuError::NotInRoom)
     }
-    pub async fn join_authorized_version(
+    pub async fn join_authorized(
         self: &Arc<Self>,
         authority: AuthorizedTicketClaim,
-        version: u8,
         out: mpsc::Sender<ServerFrame>,
     ) -> Result<PeerId, SfuError> {
-        if version != MEDIA_PROTOCOL_VERSION {
-            return Err(SfuError::ProtocolVersion);
-        }
         // Like the check after the router: a draining pool is recoverable.
         if self.draining.load(Ordering::SeqCst) {
             return Err(SfuError::Gone);

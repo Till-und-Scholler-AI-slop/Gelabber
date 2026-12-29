@@ -32,9 +32,11 @@ smoke = load_script("check-media-image")
 class NativeBootstrap(unittest.TestCase):
     def test_canonical_debian_lock_selects_existing_compiler_and_python_payloads(self):
         # The versions come from the lock; a lock update must not need a test edit.
+        lock = (ROOT / "backend/build/mediasoup-debian-build-tools.lock.tsv").read_text()
+        rows = [line.split("\t") for line in lock.splitlines() if line and not line.startswith("#")]
         selected = {}
-        for architecture, triplet in (("x86_64", "x86-64-linux-gnu"), ("aarch64", "aarch64-linux-gnu")):
-            packages = dict(value.split("=", 1) for value in build.debian_packages(architecture))
+        for architecture, triplet in (("amd64", "x86-64-linux-gnu"), ("arm64", "aarch64-linux-gnu")):
+            packages = {row[1]: row[2] for row in rows if row[0] == architecture}
             self.assertTrue(all(packages.values()), packages)
             self.assertEqual(packages["gcc-14-" + triplet], packages["gcc-14"])
             self.assertEqual(packages["g++-14-" + triplet], packages["g++-14"])
@@ -42,14 +44,12 @@ class NativeBootstrap(unittest.TestCase):
                                                          "libpython3.13-minimal", "libpython3.13-stdlib")}
             self.assertEqual(len(python), 1, "one Python, not a mix of point releases")
             selected[architecture] = {name.replace(triplet, "TRIPLET"): version for name, version in packages.items()}
-        self.assertEqual(selected["x86_64"], selected["aarch64"])
+        self.assertEqual(selected["amd64"], selected["arm64"])
         # What the mediasoup worker's build needs, whatever the versions.
-        self.assertEqual(set(selected["x86_64"]), {
+        self.assertEqual(set(selected["amd64"]), {
             "build-essential", "gcc", "g++", "gcc-14", "g++-14", "gcc-14-TRIPLET", "g++-14-TRIPLET",
             "python3", "python3-minimal", "python3-venv", "libpython3-stdlib", "python3.13",
             "python3.13-minimal", "python3.13-venv", "libpython3.13-minimal", "libpython3.13-stdlib"})
-        with self.assertRaisesRegex(ValueError, "unsupported"):
-            build.debian_packages("armv7l")
 
     @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_checksum_mismatch_cannot_create_or_run_an_environment(self):

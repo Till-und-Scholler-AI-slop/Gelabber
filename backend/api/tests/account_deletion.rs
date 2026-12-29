@@ -308,7 +308,7 @@ async fn deleting_ends_every_session_and_leaves_every_server_at_once(pool: PgPoo
         .unwrap();
     until(&mut bob_ws, |f| f["op"] == "ok").await;
     let mut phone_ws = connect(addr, &ada_phone).await;
-    until(&mut phone_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
+    until(&mut phone_ws, |f| f["op"] == "h").await;
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -769,7 +769,7 @@ async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
     let bobs = post(&mut bob, &dm, json!({ "content": "hey" })).await;
 
     let mut bob_ws = connect(addr, &bob).await;
-    until(&mut bob_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
+    until(&mut bob_ws, |f| f["op"] == "h").await;
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

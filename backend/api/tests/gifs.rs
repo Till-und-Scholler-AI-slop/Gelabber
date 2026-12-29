@@ -61,7 +61,6 @@ async fn feed(
     State(klipy): State<Klipy>,
     Path((key, kind)): Path<(String, String)>,
     Query(query): Query<Vec<(String, String)>>,
-    headers: HeaderMap,
 ) -> Response {
     let q = query
         .iter()
@@ -73,7 +72,6 @@ async fn feed(
         .lock()
         .unwrap()
         .push(format!("GET {key} {kind} {q}"));
-    let _ = headers;
     let title = query
         .iter()
         .find(|(k, _)| k == "q")

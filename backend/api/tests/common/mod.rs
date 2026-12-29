@@ -288,7 +288,7 @@ impl Client {
         befriend(&self.db, self.user_id(), other).await;
     }
 
-    /// Same as [`Self::new`] but with a live Redis (ticket mint / gateway).
+    /// Same as [`Self::new`] but with the short gateway timings of [`ws_state`].
     pub fn with_redis(pool: PgPool) -> Self {
         Self::with_state(ws_state(pool))
     }

@@ -52,14 +52,6 @@ pub fn generate() -> String {
         .collect()
 }
 
-pub fn encode(claim: &TicketClaim) -> Result<String, serde_json::Error> {
-    serde_json::to_string(claim)
-}
-
-pub fn decode(raw: &str) -> Result<TicketClaim, serde_json::Error> {
-    serde_json::from_str(raw)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,8 +79,8 @@ mod tests {
             v: true,
             h: true,
         };
-        let raw = encode(&claim).unwrap();
-        assert_eq!(decode(&raw).unwrap(), claim);
+        let raw = serde_json::to_string(&claim).unwrap();
+        assert_eq!(serde_json::from_str::<TicketClaim>(&raw).unwrap(), claim);
         assert!(raw.contains("\"g\":true"));
     }
 
@@ -103,8 +95,8 @@ mod tests {
             v: false,
             h: false,
         };
-        let raw = encode(&claim).unwrap();
-        assert_eq!(decode(&raw).unwrap(), claim);
+        let raw = serde_json::to_string(&claim).unwrap();
+        assert_eq!(serde_json::from_str::<TicketClaim>(&raw).unwrap(), claim);
         assert!(raw.contains("\"a\":false"), "{raw}");
         assert!(raw.contains("\"v\":false"), "{raw}");
         assert!(raw.contains("\"h\":false"), "{raw}");
@@ -113,7 +105,7 @@ mod tests {
     #[test]
     fn missing_go_live_is_false_and_missing_speak_camera_and_hearing_are_true() {
         let raw = r#"{"u":"00000000-0000-0000-0000-000000000001","s":"00000000-0000-0000-0000-000000000002","c":"00000000-0000-0000-0000-000000000003"}"#;
-        let claim = decode(raw).unwrap();
+        let claim: TicketClaim = serde_json::from_str(raw).unwrap();
         assert!(!claim.g);
         assert!(claim.a, "a ticket from before GEL-84 may speak");
         assert!(claim.v, "a ticket from before GEL-84 may show a camera");
@@ -211,9 +203,15 @@ mod authorization_tests {
             claim
         );
         assert!(claim.well_formed());
-        assert_eq!(decode(&raw).unwrap(), claim.claim);
+        assert_eq!(
+            serde_json::from_str::<TicketClaim>(&raw).unwrap(),
+            claim.claim
+        );
         assert!(
-            serde_json::from_str::<AuthorizedTicketClaim>(&encode(&claim.claim).unwrap()).is_err()
+            serde_json::from_str::<AuthorizedTicketClaim>(
+                &serde_json::to_string(&claim.claim).unwrap()
+            )
+            .is_err()
         );
         let mut bad = claim.clone();
         bad.auth.session = "A".repeat(64);
