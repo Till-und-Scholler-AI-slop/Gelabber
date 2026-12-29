@@ -4,13 +4,9 @@
 // Raster, Fokus and Kino do not fit as buttons with their words: there one
 // button names the current view and the menu holds them too (GEL-512).
 
-import {
-  useState,
-  type ComponentType,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useState, type ComponentType, type RefObject } from "react";
 
+import { walkItems } from "../components/menuKeys.ts";
 import {
   CheckIcon,
   ChevronIcon,
@@ -214,30 +210,4 @@ function MenuSwitch({
       <span className="voice-menu-switch-track" aria-hidden="true" />
     </button>
   );
-}
-
-/** Up, down, Home and End walk the entries, as in any menu. */
-function walkItems(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitemradio"], [role="menuitem"], [role="menuitemcheckbox"]',
-    ),
-  ];
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const down = event.key === "ArrowDown";
-  // From outside the entries (a sheet's title) ↓ goes to the first, ↑ to
-  // the last.
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : at === -1
-          ? down
-            ? 0
-            : items.length - 1
-          : (at + (down ? 1 : -1) + items.length) % items.length;
-  items[next]?.focus();
 }

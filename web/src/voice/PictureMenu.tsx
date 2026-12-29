@@ -5,8 +5,9 @@
 // owner's "Text scharf halten". The quality holds for this call. "Eigenes
 // Fenster" (GEL-238) is there for every picture of someone else.
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { walkItems } from "../components/menuKeys.ts";
 import { CheckIcon, ExternalIcon, GearIcon } from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
@@ -160,7 +161,7 @@ function LiveChoices({
         role="menu"
         aria-label={t("view.quality")}
         className="voice-menu"
-        onKeyDown={walkRadios}
+        onKeyDown={walkItems}
       >
         {CHOICES.map((choice) => (
           <button
@@ -189,24 +190,4 @@ function LiveChoices({
       </div>
     </>
   );
-}
-
-/** Up, down, Home and End walk the choices, as in any menu. */
-function walkRadios(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitemradio"]',
-    ),
-  ];
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length;
-  items[next]?.focus();
 }

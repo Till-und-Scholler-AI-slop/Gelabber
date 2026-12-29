@@ -22,7 +22,6 @@ import {
   useId,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -30,6 +29,7 @@ import {
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { walkItems } from "./menuKeys.ts";
 import {
   CameraIcon,
   CameraOffIcon,
@@ -678,27 +678,6 @@ function LiveControl({
   );
 }
 
-/** Up, down, Home and End walk the entries, as in any menu. */
-function walkMenu(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitem"], [role="menuitemcheckbox"]',
-    ),
-  ];
-  if (items.length === 0) return;
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length;
-  items[next]?.focus();
-}
-
 function MenuEntry({
   ref,
   icon,
@@ -759,7 +738,7 @@ export function LiveMenuItems({
       role="menu"
       aria-label={t("live.goLive")}
       className="voice-menu"
-      onKeyDown={walkMenu}
+      onKeyDown={walkItems}
     >
       {live ? (
         <MenuEntry

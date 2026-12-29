@@ -589,6 +589,24 @@ describe("the floating view's place", () => {
     expect(viewBox().right).toBe(box("main").right - 16);
   });
 
+  it("goes into its menu from the last entry with Up (GEL-960)", async () => {
+    watchingJonas();
+    await render(<Shell shownChannel="plaudern" />);
+    await view().getByRole("button", { name: "Position und Größe" }).click();
+    const items = page.getByRole("menuitemradio");
+    await expect.element(items.first()).toHaveFocus();
+    (items.first().element() as HTMLElement).blur();
+    // Between the corners and the sizes: in the menu, but no entry.
+    page
+      .getByRole("menu")
+      .getByRole("separator")
+      .element()
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      );
+    await expect.element(items.last()).toHaveFocus();
+  });
+
   it("goes to the corner and size picked in its menu, without moving the button away", async () => {
     watchingJonas();
     // A draft of several lines: the composer takes a third of the page.

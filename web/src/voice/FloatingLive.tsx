@@ -11,11 +11,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
 } from "react";
 
+import { walkItems } from "../components/menuKeys.ts";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -588,7 +588,7 @@ function PlaceMenu({ onBeforeChange }: { onBeforeChange: () => void }) {
         placement="bottom-end"
         className="live-float-menu"
       >
-        <div role="none" className="voice-menu" onKeyDown={walkRadios}>
+        <div role="none" className="voice-menu" onKeyDown={walkItems}>
           {FLOAT_CORNERS.map((choice) =>
             item(choice, corner === choice, t(CORNER_NAMES[choice]), () =>
               moveFloatingLive(choice),
@@ -604,24 +604,4 @@ function PlaceMenu({ onBeforeChange }: { onBeforeChange: () => void }) {
       </Popover>
     </>
   );
-}
-
-/** Up, down, Home and End walk the choices, as in any menu. */
-function walkRadios(event: KeyboardEvent<HTMLElement>): void {
-  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitemradio"]',
-    ),
-  ];
-  event.preventDefault();
-  const at = items.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-          items.length;
-  items[next]?.focus();
 }
