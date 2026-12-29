@@ -202,20 +202,39 @@ async fn publish_detail(state: &AppState, server_id: Uuid, delta: serde_json::Va
 /// plus every member whose base role or custom roles grant one. By join
 /// order. Nobody in a blocked server, and no bot (GEL-292): it is told
 /// nothing beside its server's events.
+///
+/// `server_member_bits` decides, but costs about 0.1 ms per member, so it is
+/// asked only about `candidates`: whoever the base role or a custom role
+/// grants a flag or `administrator`. What else it looks at (timeouts, waiting
+/// periods, rules to accept) only takes flags away. A new way to grant one
+/// belongs in `candidates` too. The check names `c.user_id`: with `m.user_id`
+/// Postgres may run it on every member before it joins the candidates.
 pub async fn holders<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
     server_id: Uuid,
     any: impl Into<Permissions>,
 ) -> Result<Vec<Uuid>, ApiError> {
+    let any = any.into();
     Ok(sqlx::query_scalar(
-        "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
-         JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
-         WHERE m.server_id = $1 AND s.blocked_at IS NULL \
-           AND (m.user_id = s.owner_id OR server_member_bits(m.server_id, m.user_id) & $2 <> 0) \
+        "WITH candidates AS ( \
+             SELECT s.owner_id AS user_id FROM servers s WHERE s.id = $1 \
+             UNION \
+             SELECT m.user_id FROM servers s JOIN server_members m ON m.server_id = s.id \
+              WHERE s.id = $1 AND s.member_permissions & $3 <> 0 \
+             UNION \
+             SELECT mr.user_id FROM server_roles r \
+               JOIN server_member_roles mr ON mr.role_id = r.id AND mr.server_id = r.server_id \
+              WHERE r.server_id = $1 AND r.permissions & $3 <> 0) \
+         SELECT m.user_id FROM candidates c \
+         JOIN servers s ON s.id = $1 AND s.blocked_at IS NULL \
+         JOIN server_members m ON m.server_id = s.id AND m.user_id = c.user_id \
+         JOIN users u ON u.id = c.user_id AND u.kind = 'person' \
+         WHERE c.user_id = s.owner_id OR server_member_bits(s.id, c.user_id) & $2 <> 0 \
          ORDER BY m.joined_at, m.user_id",
     )
     .bind(server_id)
-    .bind(any.into().bits())
+    .bind(any.bits())
+    .bind(any.with(Permission::Administrator).bits())
     .fetch_all(db)
     .await?)
 }

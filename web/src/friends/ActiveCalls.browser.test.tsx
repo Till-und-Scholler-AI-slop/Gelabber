@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -34,6 +34,18 @@ vi.mock("../blocks/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/api.ts")>()),
   listBlocks: api.listBlocks,
 }));
+/** Whose friend row was drawn; only those hold a `PresenceAvatar` here. */
+const drawn = vi.hoisted(() => [] as string[]);
+vi.mock("../components/PresenceAvatar.tsx", async (importOriginal) => {
+  const { PresenceAvatar } =
+    await importOriginal<typeof import("../components/PresenceAvatar.tsx")>();
+  return {
+    PresenceAvatar: (props: ComponentProps<typeof PresenceAvatar>) => {
+      drawn.push(props.name);
+      return <PresenceAvatar {...props} />;
+    },
+  };
+});
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
@@ -338,6 +350,57 @@ describe("Gerade aktiv on the friends page (GEL-241)", () => {
     await expect
       .element(page.getByText("@mira", { exact: false }))
       .toHaveTextContent("@mira · Online · Live in Kino · Spieleabend");
+  });
+});
+
+describe("the friend rows drawn again (GEL-886)", () => {
+  const FRIENDS = ["Ada", "Bo", "Cy", "Dee", "Mira"];
+  const list = (away?: string) => ({
+    friends: FRIENDS.map((name) => ({
+      ...friend(name),
+      status: name === away ? "i" : "o",
+    })),
+    incoming: [],
+    outgoing: [],
+  });
+  const detailOf = (name: string) =>
+    page.getByText(`@${id(name)}`, { exact: false });
+
+  beforeEach(async () => {
+    api.listFriends.mockResolvedValue(list());
+    roster({ s1: { Lounge: ["Mira", "Jonas"] } });
+    await wrap(<FriendsPage tab="all" />);
+    await expect
+      .element(detailOf("Mira"))
+      .toHaveTextContent("@mira · Online · In Lounge · Wohnzimmer");
+    drawn.length = 0;
+  });
+
+  it("is only the one who changed the channel", async () => {
+    roster({ s1: { Garten: ["Mira"], Lounge: ["Jonas"] } });
+    await expect
+      .element(detailOf("Mira"))
+      .toHaveTextContent("@mira · Online · In Garten · Wohnzimmer");
+    expect(new Set(drawn)).toEqual(new Set(["Mira"]));
+  });
+
+  it("is none when somebody else joins a call", async () => {
+    roster({ s1: { Lounge: ["Mira", "Jonas"] }, s2: { Kino: ["Lena"] } });
+    await expect.poll(rows).toContainEqual(["Kino", "Beitreten"]);
+    expect(drawn).toEqual([]);
+  });
+
+  it("is only the one whose status the next list changes", async () => {
+    api.listFriends.mockResolvedValue(list("Bo"));
+    await client.invalidateQueries();
+    await expect.element(detailOf("Bo")).toHaveTextContent("@bo · Abwesend");
+    expect(new Set(drawn)).toEqual(new Set(["Bo"]));
+  });
+
+  it("is none while a search keeps them all", async () => {
+    await page.getByRole("searchbox", { name: "Freunde suchen" }).fill("@");
+    await expect.element(detailOf("Dee")).toBeVisible();
+    expect(drawn).toEqual([]);
   });
 });
 

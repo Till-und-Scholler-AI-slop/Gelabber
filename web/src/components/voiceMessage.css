@@ -28,9 +28,16 @@
 }
 
 /* While one is recorded, the bar takes the place of everything in the row.
-   The rest stays mounted: the composer holds on to its field. */
+   The rest stays mounted: the composer holds on to its field. Each is named:
+   see hasSubjects.test.mjs. */
 .lr-composer-row:has(> .lr-voice-bar)
-  > :not(.lr-voice-bar, .lr-voice-button, .sr-only) {
+  > :is(
+    .lr-composer-attach,
+    .lr-draft,
+    .lr-format-float,
+    .lr-composer-icon:not(.lr-voice-button),
+    .lr-composer-send-group
+  ) {
   display: none;
 }
 /* With a finger down a focused field stays focused, or the on-screen keyboard

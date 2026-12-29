@@ -9,6 +9,7 @@ side cannot change what a mode packages, signs or checks without changing
 the table here too.
 """
 import re
+import tomllib
 import unittest
 
 from workflow_data import ROOT, load, names
@@ -326,6 +327,30 @@ class WindowsCoreCache(unittest.TestCase):
             with self.subTest(mode=mode):
                 ran = saves & set(runs(mode)['core-windows'])
                 self.assertEqual(bool(ran), MODES[mode][2]['github.event_name'] == 'push' and mode not in CANDIDATES)
+
+
+class WindowsUnoptimisedApp(unittest.TestCase):
+    """Without packages, core-windows leaves the app's own crates unoptimised (GEL-774)."""
+
+    def setUp(self):
+        self.step = next(step for step in load(WORKFLOW)['jobs']['core-windows']['steps']
+                         if step.get('id') == 'native')
+
+    def test_whatever_ships_is_optimised(self):
+        for mode in BUILT:
+            with self.subTest(mode=mode):
+                inputs, _ = inputs_from(mode)
+                packaged = evaluate(self.step['env']['PACKAGED'], lambda path: inputs[path.removeprefix('inputs.')])
+                self.assertIs(packaged, mode in PACKAGED)
+        self.assertIn("if ($env:PACKAGED -ne 'true')", self.step['run'])
+        self.assertIn('cargo build --release @unoptimised ', self.step['run'])
+
+    def test_the_crates_exist(self):
+        # Cargo only warns about a --config profile for a package it does not know.
+        named = set(re.findall(r"'(gelabber[a-z-]*)'", self.step['run']))
+        members = {tomllib.loads(path.read_text())['package']['name'] for path in (ROOT / 'desktop').glob('*/Cargo.toml')}
+        self.assertTrue(named)
+        self.assertLessEqual(named, members)
 
 
 class WindowsPackage(unittest.TestCase):

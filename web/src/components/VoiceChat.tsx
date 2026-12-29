@@ -258,16 +258,18 @@ export function VoiceChatTitle({
     return (
       <h2 className="voice-chat-title">
         <ChatLinesIcon size={18} />
-        <span>{t("chat.title")}</span>
+        <span className="voice-chat-title-text">{t("chat.title")}</span>
       </h2>
     );
   return (
     <h2 className="voice-chat-title is-named">
       {conversation ? null : <SpeakerIcon size={18} />}
-      <span className="voice-chat-title-name">
+      <span className="voice-chat-title-text voice-chat-title-name">
         <DetailsTitle name={channelName} />
       </span>
-      <span className="voice-chat-title-chat">{t("chat.title")}</span>
+      <span className="voice-chat-title-text voice-chat-title-chat">
+        {t("chat.title")}
+      </span>
     </h2>
   );
 }

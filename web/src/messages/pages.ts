@@ -252,6 +252,10 @@ export function arrivedSince(
  *  past that it opens at the oldest one fetched. */
 export const UNREAD_SEEK_PAGES = 10;
 
+/** How many of them may be cancelled on their way (a reconnect reads the
+ *  loaded pages again) and asked for again without counting. */
+export const UNREAD_SEEK_RETRIES = 3;
+
 export type UnreadAnchor =
   /** Nothing unread follows a loaded row: open at the newest message. */
   | { kind: "end" }

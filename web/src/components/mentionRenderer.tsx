@@ -10,6 +10,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import {
+  byId,
   splitMentions,
   type MentionMember,
   type MentionRole,
@@ -61,31 +62,28 @@ export function mentionRenderer(
   ping?: MessagePing,
   shownName: (member: MentionMember) => string = (member) => member.name,
 ): MentionRenderer {
-  const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
-  const shown = new Map(members.map((m) => [m.id.toLowerCase(), shownName(m)]));
-  const roleById = new Map(roles.map((r) => [r.id.toLowerCase(), r]));
   const pinged = new Set(ping?.roles.map((id) => id.toLowerCase()));
-  // Reached by name or by a role, not by `@here`.
-  const reachedOtherwise = new Set(
-    splitMentions(content, members).flatMap((part) =>
-      part.kind === "user" ? [part.id] : [],
-    ),
-  );
-  for (const id of pinged)
-    for (const holder of roleById.get(id)?.holders ?? [])
-      reachedOtherwise.add(holder.toLowerCase());
-  if (ping?.replied) reachedOtherwise.add(ping.replied.toLowerCase());
   // `@here` is stored as the users it reached, beyond the named ones.
-  const hereReached =
-    !!ping &&
-    (ping.everyone ||
-      ping.mentions.some((id) => !reachedOtherwise.has(id.toLowerCase())));
+  const hereReached = () => {
+    if (!ping || ping.everyone) return !!ping;
+    // Reached by name or by a role, not by `@here`.
+    const reachedOtherwise = new Set(
+      splitMentions(content, members).flatMap((part) =>
+        part.kind === "user" ? [part.id] : [],
+      ),
+    );
+    for (const id of pinged)
+      for (const holder of byId(roles).get(id)?.holders ?? [])
+        reachedOtherwise.add(holder.toLowerCase());
+    if (ping.replied) reachedOtherwise.add(ping.replied.toLowerCase());
+    return ping.mentions.some((id) => !reachedOtherwise.has(id.toLowerCase()));
+  };
   const mentionsMe = !!ping?.mentions.some((id) => id === me);
   return (part: MentionPart, interactive: boolean): ReactNode => {
     if (part.type === "everyone" && !ping?.everyone) return "@everyone";
-    if (part.type === "here" && !hereReached) return "@here";
+    if (part.type === "here" && !hereReached()) return "@here";
     if (part.type === "role") {
-      const role = roleById.get(part.roleId);
+      const role = byId(roles).get(part.roleId);
       if (!role) return `@${translate(chat, "mention.unknownRole")}`;
       if (!pinged.has(part.roleId)) return `@${role.name}`;
       const own = !!me && role.holders.includes(me) && mentionsMe;
@@ -96,16 +94,17 @@ export function mentionRenderer(
       part.type === "mention"
         ? part.userId === me && (!ping || ping.everyone || mentionsMe)
         : !!ping?.everyone || mentionsMe;
-    const name = part.type === "mention" ? names.get(part.userId) : undefined;
+    const member =
+      part.type === "mention" ? byId(members).get(part.userId) : undefined;
     const label =
       part.type === "mention"
-        ? `@${shown.get(part.userId) ?? translate(chat, "mention.unknown")}`
+        ? `@${member ? shownName(member) : translate(chat, "mention.unknown")}`
         : `@${part.type}`;
     // A click opens their profile, a right click their menu (GEL-313).
-    if (part.type === "mention" && name !== undefined && interactive)
+    if (part.type === "mention" && member && interactive)
       return (
         <PersonButton
-          person={{ id: part.userId, name }}
+          person={{ id: part.userId, name: member.name }}
           className={`lr-mention ${own ? "is-me" : ""}`}
         >
           {label}
