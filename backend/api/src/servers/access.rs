@@ -15,8 +15,10 @@
 //! (names, categories, the icon, emoji) send [`publish_changed`] alone.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use sqlx::PgConnection;
+use tokio::time::{Instant, timeout_at};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -76,6 +78,12 @@ impl Snapshot {
     }
 }
 
+/// How long an access change waits for Redis to say who is in voice
+/// (`AppState::voice_lookup_wait`). Nobody can write in the server meanwhile,
+/// so it stays below what a sender notices, and far above what a healthy
+/// Redis needs.
+pub const VOICE_LOOKUP_WAIT: Duration = Duration::from_millis(300);
+
 /// The [`Snapshot`] before a write. Run it inside the exclusive server lock:
 /// a ticket and a seat are given under the shared one, so nobody else gets
 /// into voice until the write is committed.
@@ -91,11 +99,16 @@ pub async fn snapshot(
     .bind(server_id)
     .fetch_all(&mut *db)
     .await?;
-    let users = match in_voice(state, db, server_id, &members).await {
-        Ok(users) => users,
+    let until = Instant::now() + state.voice_lookup_wait;
+    let users = match timeout_at(until, in_voice(state, db, server_id, &members, until)).await {
+        Ok(Ok(users)) => users,
         // Without Redis nobody can be ruled out.
-        Err(err) => {
+        Ok(Err(err)) => {
             warn!(error = err.code(), %server_id, "who is in voice not read, checking every member");
+            members
+        }
+        Err(_) => {
+            warn!(%server_id, "reading who is in voice took too long, checking every member");
             members
         }
     };
@@ -110,9 +123,10 @@ async fn in_voice(
     db: &mut PgConnection,
     server_id: Uuid,
     members: &[Uuid],
+    until: Instant,
 ) -> Result<Vec<Uuid>, ApiError> {
     let mut users = state.gateway.seated(server_id).await?;
-    users.extend(crate::media::end_idle(state, db, server_id, members, &users).await?);
+    users.extend(crate::media::end_idle(state, db, server_id, members, &users, until).await?);
     Ok(members
         .iter()
         .copied()

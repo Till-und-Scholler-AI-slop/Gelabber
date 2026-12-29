@@ -149,6 +149,9 @@ pub struct AppState {
     /// How long kick, ban and server delete wait for the server row
     /// (`servers::membership::SERVER_LOCK_WAIT`).
     pub server_lock_wait: Duration,
+    /// How long an access change waits for Redis to say who is in voice
+    /// ([`crate::servers::access::VOICE_LOOKUP_WAIT`]).
+    pub voice_lookup_wait: Duration,
     /// Which background workers `app()` starts and how often each looks for
     /// work on its own.
     pub workers: Workers,
@@ -504,6 +507,7 @@ impl AppState {
             event_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
+            voice_lookup_wait: crate::servers::access::VOICE_LOOKUP_WAIT,
             workers: Workers::default(),
             worker_passes: Arc::default(),
         })

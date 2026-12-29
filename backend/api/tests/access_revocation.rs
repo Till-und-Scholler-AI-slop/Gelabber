@@ -1409,6 +1409,33 @@ async fn redis_set(key: String, value: &str) {
         .unwrap()
 }
 
+/// Writes down whose speaking the server checks, for [`checked`].
+async fn log_checks(pool: &PgPool) {
+    sqlx::raw_sql(
+        "CREATE TABLE checked (user_id UUID); \
+         ALTER FUNCTION channel_talks_to(UUID, UUID) RENAME TO channel_talks_to_unlogged; \
+         CREATE FUNCTION channel_talks_to(p_channel UUID, p_user UUID) RETURNS BOOLEAN \
+         LANGUAGE sql VOLATILE AS $$ \
+             INSERT INTO checked VALUES (p_user); \
+             SELECT channel_talks_to_unlogged(p_channel, p_user) $$;",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Everyone checked since [`log_checks`] but `owner`, by ID.
+async fn checked(pool: &PgPool, owner: &Client) -> Vec<Uuid> {
+    let mut users: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT user_id FROM checked WHERE user_id <> $1")
+            .bind(owner.user_id().parse::<Uuid>().unwrap())
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    users.sort_unstable();
+    users
+}
+
 /// GEL-846: on a server with many members an access change checks the voice
 /// rooms of those in voice alone, while it holds the server's lock. Someone
 /// who was in voice once does not count, and their authority is gone.
@@ -1439,36 +1466,63 @@ async fn an_access_change_checks_only_who_is_in_voice(pool: PgPool) {
     let key = |member: &Client| member_authority_key(sid, member.user_id().parse().unwrap());
     redis_set(key(&once), &Uuid::new_v4().to_string()).await;
 
-    sqlx::raw_sql(
-        "CREATE TABLE checked (user_id UUID); \
-         ALTER FUNCTION channel_talks_to(UUID, UUID) RENAME TO channel_talks_to_unlogged; \
-         CREATE FUNCTION channel_talks_to(p_channel UUID, p_user UUID) RETURNS BOOLEAN \
-         LANGUAGE sql VOLATILE AS $$ \
-             INSERT INTO checked VALUES (p_user); \
-             SELECT channel_talks_to_unlogged(p_channel, p_user) $$;",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    log_checks(&pool).await;
     let mute = json!({"member_permissions": ["view_channels", "send_messages", "join_voice"]});
     let res = owner
         .send(Method::PATCH, &format!("/api/servers/{sid}"), Some(mute))
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
-    let mut checked: Vec<Uuid> =
-        sqlx::query_scalar("SELECT DISTINCT user_id FROM checked WHERE user_id <> $1")
-            .bind(owner.user_id().parse::<Uuid>().unwrap())
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    checked.sort_unstable();
+    let checked = checked(&pool, &owner).await;
     let mut in_voice: Vec<Uuid> = [&seated, &ticket]
         .map(|member| member.user_id().parse().unwrap())
         .to_vec();
     in_voice.sort_unstable();
     assert_eq!(checked, in_voice);
     assert_eq!(redis_get(key(&once)).await, None);
+}
+
+/// GEL-846: a Redis that answers slower than an access change waits for it
+/// does not hold up the server. The change stops asking who is in voice,
+/// checks everyone and goes through; whoever is in voice keeps their call.
+#[sqlx::test]
+async fn an_access_change_does_not_wait_for_a_slow_redis(pool: PgPool) {
+    let redis = common::slow_redis::SlowRedis::start().await;
+    let state = common::ws_state(pool.clone());
+    let slow = common::ws_state_with(pool.clone(), &[("REDIS_URL", redis.url.clone())]);
+    let mut owner = register(&state, "owner").await;
+    let mut talker = register(&state, "talker").await;
+    let mut idle = register(&state, "idle").await;
+    let (sid, _, voice, code) = server(&mut owner, "Slow").await;
+    join(&mut talker, &code).await;
+    join(&mut idle, &code).await;
+    let old = claim(&mut talker, voice).await;
+    let mut slow_owner = Client::with_state(slow.clone());
+    slow_owner.jar = owner.jar.clone();
+    slow_owner.csrf = owner.csrf.clone();
+    log_checks(&pool).await;
+
+    // Slower than the change waits, but no failure: Redis does answer.
+    redis.delay(slow.voice_lookup_wait * 2);
+    let more = json!({"member_permissions": [
+        "view_channels", "send_messages", "send_files", "join_voice", "speak", "camera",
+        "voice_activity", "go_live", "manage_channels",
+    ]});
+    let res = slow_owner
+        .send(Method::PATCH, &format!("/api/servers/{sid}"), Some(more))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let mut everyone: Vec<Uuid> = [&talker, &idle]
+        .map(|member| member.user_id().parse().unwrap())
+        .to_vec();
+    everyone.sort_unstable();
+    assert_eq!(checked(&pool, &owner).await, everyone);
+    let key = member_authority_key(sid, talker.user_id().parse().unwrap());
+    assert_eq!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
 }
 
 /// A ticket asked for while an access change runs is refused or void after
