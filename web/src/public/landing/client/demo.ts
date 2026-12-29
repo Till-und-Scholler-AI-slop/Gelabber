@@ -272,11 +272,15 @@ export function demo(root: HTMLElement) {
   one("[data-deafen]").addEventListener("click", () =>
     change({ deafened: !state.deafened }),
   );
-  /** The state once your Live is over. */
+  /** The state once your Live is over. You were in front in the room you sit
+   * in, which a text channel may cover. */
   const offAir = (): Partial<State> => ({
     live: false,
     ...(state.front === "you"
-      ? { front: roomOf(state.channel)?.first ?? rooms[0].first, view: "grid" }
+      ? {
+          front: roomOf(state.seat ?? state.channel)?.first ?? rooms[0].first,
+          view: "grid",
+        }
       : {}),
   });
   one("[data-go-live]").addEventListener("click", () => {
