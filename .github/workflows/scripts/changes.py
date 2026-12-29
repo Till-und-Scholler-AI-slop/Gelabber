@@ -3,7 +3,9 @@
 ci.yml pipes the pull request's changed files into this script and starts
 only the jobs of the areas it prints. `--all` (release pull requests, manual
 runs, pushes without a known starting point) starts every area; the paths on
-its stdin, if any, only decide whether MinIO builds from source. The prefixes
+its stdin, if any, only decide whether MinIO builds from source. `--passed`
+names areas, separated by commas, whose jobs passed this tree already
+(tested_tree.py) and do not start; it leaves the images alone. The prefixes
 are the one list of what belongs to an area, so the deployment tests ask this
 script too.
 """
@@ -154,6 +156,8 @@ def main(argv):
         touched, built = set(AREAS), {image['name'] for image in IMAGES}
     else:
         touched, built = areas(paths), images(paths)
+    if '--passed' in argv:
+        touched -= set(argv[argv.index('--passed') + 1].split(','))
     # Unchanged sources: the minio job checks the published images, and
     # builds them only when they are missing (GEL-578; 4 minutes of Go).
     minio_build = {name for name, prefixes in MINIO_BUILD.items()

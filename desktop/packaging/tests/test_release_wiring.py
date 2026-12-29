@@ -177,7 +177,7 @@ class NativeWiring(unittest.TestCase):
     def test_pull_requests_build_and_start_the_native_app(self):
         linux, windows = job(BUILD, 'core-linux'), job(BUILD, 'core-windows')
         self.assertEqual(self.smoke_test(package=False), [
-            'cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber',
+            'cargo build --locked --manifest-path desktop/Cargo.toml --workspace --bins --tests',
             'smoke.sh desktop/target/debug/gelabber 10'])
         self.assertEqual(step(windows, 'Native app smoke test')['run'], './desktop/packaging/native/windows/smoke.ps1')
         self.assertRegex(scripts(windows), r'cargo build --release [^\n]*-p gelabber\n')
