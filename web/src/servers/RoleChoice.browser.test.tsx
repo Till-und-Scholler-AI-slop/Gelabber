@@ -13,6 +13,8 @@ import { serverKeys, useRawServer } from "./queries.ts";
 import { JoinStepHost } from "./JoinStepHost.tsx";
 import { RoleChoiceDialog } from "./RoleChoice.tsx";
 import type { ServerDetail, ServerRole } from "./types.ts";
+import { fakeMember, fakeRole, fakeServerDetail } from "./fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
 const role = (
@@ -20,70 +22,17 @@ const role = (
   name: string,
   position: number,
   extra: Partial<ServerRole> = {},
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-  ...extra,
-});
+): ServerRole => fakeRole(id, name, { position, ...extra });
 // Mira joined Jonas's server through a link that gave them "Neuigkeiten".
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",
-  created_at,
   role: "member",
   role_choice: true,
   permissions: ["send_messages"],
   member_permissions: ["send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [
-    {
-      user_id: "mira",
-      name: "Mira",
-      username: "mira",
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: created_at,
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: ["r-news"],
-    },
-  ],
+  members: [fakeMember("mira", "Mira", { role_ids: ["r-news"] })],
   roles: [
     role("r-mod", "Moderation", 0),
     role("r-games", "Spiele", 1, {
@@ -92,37 +41,23 @@ const SERVER: ServerDetail = {
     }),
     role("r-news", "Neuigkeiten", 2, { self_assignable: true }),
   ],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 let writes: string[] = [];
 let held: string[] = [];
 let client: QueryClient;
 
-const signIn = (username_chosen = true) =>
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "mira",
-      email: "mira@example.test",
-      name: "Mira",
-      username: "mira",
-      username_chosen,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
+const signInMira = (username_chosen = true) =>
+  signIn("mira", "Mira", {
+    email: "mira@example.test",
+    username_chosen,
+    created_at,
   });
 
 beforeEach(() => {
   writes = [];
   held = ["r-news"];
-  signIn();
+  signInMira();
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -141,9 +76,7 @@ beforeEach(() => {
             ? [...held, chosen]
             : held.filter((id) => id !== chosen);
       return Promise.resolve(
-        new Response(JSON.stringify({ user_id: "mira", role_ids: held }), {
-          headers: { "Content-Type": "application/json" },
-        }),
+        Response.json({ user_id: "mira", role_ids: held }),
       );
     }),
   );
@@ -218,11 +151,11 @@ it("can be skipped, by its button or Escape", async () => {
 });
 
 it("stays away without an open step or roles to choose, and waits for the username", async () => {
-  signIn(false);
+  signInMira(false);
   await showStep();
   await expect.element(step).not.toBeInTheDocument();
   client.setQueryData(key(), { ...SERVER, role_choice: false });
-  signIn();
+  signInMira();
   await expect.element(step).not.toBeInTheDocument();
   client.setQueryData(key(), { ...SERVER, roles: [SERVER.roles[0]!] });
   await expect.element(step).not.toBeInTheDocument();

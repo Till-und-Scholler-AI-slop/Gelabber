@@ -52,21 +52,10 @@ vi.mock("../components/ui/Popover.tsx", () => ({
 
 import { LiveWatchCount, LiveWatchersPopover } from "./LiveWatchers.tsx";
 import { useLiveWatchers } from "./useLiveWatchers.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
 const member = (user_id: string, name: string): Member =>
-  ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: "",
-    deactivated: false,
-    bot: false,
-    role: "member",
-    role_ids: [],
-  }) as Member;
+  fakeMember(user_id, name, { joined_at: "" }) as Member;
 const members = [
   member("lena", "Lena"),
   member("jonas", "Jonas"),

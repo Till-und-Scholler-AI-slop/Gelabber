@@ -46,6 +46,8 @@ import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 
@@ -229,19 +231,7 @@ describe("the way into an empty voice channel", () => {
 // GEL-304: the account already sits in a voice channel on another device.
 describe('"Beitreten" while the account is in a call on another device', () => {
   beforeEach(() => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u-self",
-        email: "self@example.com",
-        name: "Self",
-        username: "self",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u-self", "Self");
     setQueryScope("u-self", scopeGeneration());
     queryClient.setQueryData(
       serverKeys.detail("u-self", scopeGeneration(), "s1"),
@@ -306,16 +296,7 @@ describe('"Beitreten" while the account is in a call on another device', () => {
 // GEL-145: a moderator acts on someone in the call from their menu, as far
 // as kick and ban reach: `moderate_members` and a rank above theirs.
 describe("a moderator's entries in a participant's menu", () => {
-  const SELF = {
-    id: "u-self",
-    email: "self@example.com",
-    name: "Self",
-    username: "self",
-    username_chosen: true,
-    avatar_url: null,
-    created_at: "2026-01-01T00:00:00.000Z",
-    locale: "de" as const,
-  };
+  const SELF = fakeUser("u-self", "Self");
   const person = (user_id: string, name: string, role_ids: string[]) => ({
     user_id,
     name,

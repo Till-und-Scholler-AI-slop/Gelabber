@@ -3,31 +3,12 @@
 // stand-in without a LockManager, and their state must not leak elsewhere.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const ada = {
-  id: "user-a",
-  email: "a@example.com",
-  name: "A",
-  username: "a",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-28T09:00:00Z",
-  locale: "de",
-};
+const ada = fakeUser("user-a", "A", { created_at: "2026-09-28T09:00:00Z" });
 
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+  return Response.json(body, { status });
 }
 
 function memoryStorage(): Storage {
@@ -127,7 +108,7 @@ describe("plain-http origin without Web Locks", () => {
 
   it("runs cookie-changing requests strictly one after another", async () => {
     const events: string[] = [];
-    const first = deferred<Response>();
+    const first = Promise.withResolvers<Response>();
     let sessions = 0;
     install({
       "POST /api/auth/login": () => json({ user: ada, csrf_token: "c1" }),
@@ -154,7 +135,7 @@ describe("plain-http origin without Web Locks", () => {
   });
 
   it("rejects a request aborted while queued without sending it", async () => {
-    const first = deferred<Response>();
+    const first = Promise.withResolvers<Response>();
     let sessions = 0;
     install({
       "POST /api/auth/login": () => json({ user: ada, csrf_token: "c1" }),
@@ -184,7 +165,7 @@ describe("plain-http origin without Web Locks", () => {
   // either way. This one pins the queue's own check, as with Web Locks.
   it("never runs an action that was aborted while queued", async () => {
     const { client } = await load();
-    const first = deferred<void>();
+    const first = Promise.withResolvers<void>();
     const ran: string[] = [];
     const one = client.withSessionCookieLockForTests(async () => {
       ran.push("one");

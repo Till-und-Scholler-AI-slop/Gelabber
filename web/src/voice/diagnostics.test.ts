@@ -30,10 +30,11 @@ import {
   watchPictures,
   type Caps,
   type ConnectionSnapshot,
-  type FlowStats,
   type StatsEntry,
 } from "./diagnostics.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeFlow } from "./diagnostics.testing.ts";
 
 const caps: Caps = {
   audioMaxBitrate: 64_000,
@@ -1052,19 +1053,7 @@ describe("voice diagnostics", () => {
     expect(calls).toBeGreaterThan(afterRejoin);
     expect(calls - afterRejoin).toBe(1);
 
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
     useSession.setState({ status: "anonymous", user: null });
     expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
     expect(useVoiceDiagnostics.getState().polling.watch).toBe(false);
@@ -1160,33 +1149,6 @@ describe("source-audio diagnostics", () => {
 });
 
 describe("call quality", () => {
-  function audioFlow(partial: Partial<FlowStats>): FlowStats {
-    return {
-      direction: "recv",
-      kind: "audio",
-      source: "voice",
-      codec: "opus",
-      measuredBitrateBps: null,
-      configuredMaxBitrateBps: null,
-      configuredMaxFps: null,
-      senderPriority: null,
-      senderNetworkPriority: null,
-      packetLoss: null,
-      packetsLost: null,
-      jitterMs: null,
-      rttMs: null,
-      concealedSamples: null,
-      totalSamplesReceived: null,
-      concealedRatio: null,
-      width: null,
-      height: null,
-      fps: null,
-      qualityLimitationReason: null,
-      encoder: null,
-      encoderHardware: null,
-      ...partial,
-    };
-  }
   function snapshot(
     rttMs: number | null,
     loss: (number | null)[],
@@ -1201,9 +1163,9 @@ describe("call quality", () => {
         availableOutgoingBps: null,
       },
       flows: [
-        ...loss.map((packetLoss) => audioFlow({ packetLoss })),
+        ...loss.map((packetLoss) => fakeFlow({ packetLoss })),
         // Video loss is no call quality.
-        audioFlow({ kind: "video", packetLoss: 0.5 }),
+        fakeFlow({ kind: "video", packetLoss: 0.5 }),
       ],
     };
   }
@@ -1230,7 +1192,7 @@ describe("call quality", () => {
 
   it("falls back to the flows' round trip without a transport figure", () => {
     const sample = snapshot(null, [0]);
-    sample.flows[0] = audioFlow({ packetLoss: 0, rttMs: 320 });
+    sample.flows[0] = fakeFlow({ packetLoss: 0, rttMs: 320 });
     expect(callQuality(sample)?.rttMs).toBe(320);
     expect(callQuality(sample)?.level).toBe(2);
   });

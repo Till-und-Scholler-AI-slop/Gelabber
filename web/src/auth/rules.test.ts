@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
-import type { User } from "./types.ts";
 
 import {
   OIDC_ERRORS,
@@ -26,6 +25,7 @@ import {
   validatePassword,
   withProfileEdit,
 } from "./rules.ts";
+import { fakeUser } from "./user.testing.ts";
 
 describe("validation rules (mirror of backend/api/src/auth/validate.rs)", () => {
   it("email", () => {
@@ -173,17 +173,11 @@ describe("copy", () => {
 describe("profilePatch", () => {
   const uploaded =
     "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7";
-  const saved: User = {
-    id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
-    email: "ada@example.com",
-    name: "Ada",
-    username: "ada",
-    username_chosen: true,
+  const saved = fakeUser("0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60", "Ada", {
     avatar_url: uploaded,
     created_at: "2026-01-01T00:00:00Z",
-    locale: "de",
     pronouns: "sie/ihr",
-  };
+  });
 
   it("is empty for an untouched form, so nothing waits for the save bar", () => {
     expect(profilePatch(profileFieldsOf(saved), saved)).toEqual({});

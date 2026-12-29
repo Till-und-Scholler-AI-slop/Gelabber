@@ -30,20 +30,13 @@ import type { Permission, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "./LiveHint.tsx";
 import { useVoiceRoster } from "./roster.ts";
 import { IDLE_VOICE, useVoice } from "./voiceStore.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
-const member = (user_id: string, name: string) => ({
-  user_id,
-  name,
-  username: user_id,
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-09-13T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-});
+const member = (user_id: string, name: string) =>
+  fakeMember(user_id, name, {
+    username: user_id,
+    joined_at: "2026-09-13T00:00:00Z",
+  });
 const server = (permissions: Permission[] = ["join_voice"]) =>
   ({
     id: "s1",

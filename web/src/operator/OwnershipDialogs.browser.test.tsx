@@ -4,8 +4,6 @@ import { render } from "vitest-browser-react";
 
 import type { ServerAdmin, TransferCandidate } from "./types.ts";
 
-type Request = { method: string; path: string; body: unknown };
-
 const fixture = vi.hoisted(() => ({
   owned: [] as ServerAdmin[],
   candidates: [] as TransferCandidate[],
@@ -43,12 +41,9 @@ import {
   DeleteAccountDialog,
   TransferServerDialog,
 } from "./OwnershipDialogs.tsx";
+import { stubRequests, type Request } from "./requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const server = (id: string, name: string, members: number): ServerAdmin => ({
   id,
@@ -77,20 +72,8 @@ beforeEach(() => {
   fixture.owned = [server("s1", "Abend", 3), server("s2", "Keller", 1)];
   fixture.candidates = [ben];
   fixture.loading = null;
-  fixture.requests = [];
   fixture.answer = () => new Response(null, { status: 204 });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   vi.unstubAllGlobals();

@@ -40,32 +40,26 @@ import type {
   ServerDetail,
   ServerRole,
 } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServer,
+  fakeServerDetail,
+} from "./fixtures.testing.ts";
 
 const created_at = "2026-11-01T00:00:00Z";
-const me = {
-  id: "jonas",
-  name: "Jonas",
-  username: "jonas",
-  username_chosen: true,
+const me = fakeUser("jonas", "Jonas", {
   email: "jonas@test.invalid",
-  locale: "de",
-  avatar_url: null,
   created_at,
-};
-
-const member = (user_id: string): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids: [],
 });
+
+const member = (user_id: string): Member =>
+  fakeMember(user_id, user_id, {
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+  });
 const category = (id: string, name = id): Category => ({
   id,
   server_id: "s1",
@@ -76,65 +70,25 @@ const category = (id: string, name = id): Category => ({
   send_limited: false,
   send_role_ids: [],
 });
-const channel = (id: string, category_id: string | null = null): Channel => ({
-  id,
-  server_id: "s1",
-  category_id,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server = (id: string, name = id): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: "lena",
-  created_at,
-  role: "member",
-  permissions: ["moderate_members", "manage_channels", "send_messages"],
-  member_permissions: ["send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-});
+const channel = (id: string, category_id: string | null = null): Channel =>
+  fakeChannel(id, { category_id, created_at });
+const server = (id: string, name = id): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: "lena",
+    created_at,
+    role: "member",
+    permissions: ["moderate_members", "manage_channels", "send_messages"],
+    member_permissions: ["send_messages"],
+  });
 const listItem = server("s1", "Spieleabend");
-const detail: ServerDetail = {
+const detail = fakeServerDetail({
   ...listItem,
   categories: [category("talk", "Talk"), category("games", "Games")],
   channels: [channel("allgemein", "talk"), channel("spiele", "games")],
   members: [member("lena"), member("jonas"), member("mira"), member("tom")],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {
@@ -146,14 +100,6 @@ const notFound = () => json({ error: "not_found" }, 404);
 
 let client: QueryClient;
 let respond: (url: URL, init: RequestInit) => Response | Promise<Response>;
-
-function held() {
-  let resolve!: (r: Response) => void;
-  const promise = new Promise<Response>((r) => {
-    resolve = r;
-  });
-  return { resolve, promise };
-}
 
 function stamp() {
   return takeStamp()!;
@@ -201,7 +147,7 @@ afterEach(() => {
 });
 
 /** Answers each request with the next held reply, in order. */
-function holdEach(...replies: ReturnType<typeof held>[]) {
+function holdEach(...replies: PromiseWithResolvers<Response>[]) {
   respond = () => replies.shift()!.promise;
 }
 
@@ -210,8 +156,8 @@ describe.each([
   ["ban", banMemberOptions],
 ] as const)("a failed %s", (_name, options) => {
   it("does not bring back a member a later one removed", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const a = new MutationObserver(client, options(client, "s1"));
     const b = new MutationObserver(client, options(client, "s1"));
@@ -232,7 +178,7 @@ describe.each([
   });
 
   it("keeps a member who joined while it was in flight", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(client, options(client, "s1"));
     const done = observer
@@ -290,7 +236,7 @@ describe("a kick or ban that succeeds", () => {
 
 describe("a failed channel delete", () => {
   it("puts the channel back and keeps one created meanwhile", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(
       client,
@@ -326,7 +272,7 @@ describe("a failed channel delete", () => {
 
 describe("a failed channel edit", () => {
   it("reverts only its own fields and keeps other changes", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(
       client,
@@ -360,7 +306,7 @@ describe("a failed channel edit", () => {
   });
 
   it("keeps Nur Inhaber limited at once, sends it, and puts the access back (GEL-99)", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     const bodies: unknown[] = [];
     respond = (_url, init) => {
       bodies.push(JSON.parse(String(init.body)));
@@ -383,8 +329,8 @@ describe("a failed channel edit", () => {
   });
 
   it("does not undo a later rename of the same channel", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const a = new MutationObserver(client, updateChannelOptions(client, "s1"));
     const b = new MutationObserver(client, updateChannelOptions(client, "s1"));
@@ -408,7 +354,7 @@ describe("a failed channel edit", () => {
 
 describe("a failed category delete", () => {
   it("puts the category and its channels back and keeps newer rows", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(
       client,
@@ -436,7 +382,7 @@ describe("a failed category delete", () => {
   });
 
   it("leaves a channel moved elsewhere meanwhile where it is", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(
       client,
@@ -474,7 +420,7 @@ describe("a failed category delete", () => {
 
 describe("a failed category rename", () => {
   it("reverts the name and keeps a category added meanwhile", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(
       client,
@@ -502,8 +448,8 @@ describe("a failed category rename", () => {
   });
 
   it("does not undo a later rename of the same category", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const a = new MutationObserver(client, updateCategoryOptions(client, "s1"));
     const b = new MutationObserver(client, updateCategoryOptions(client, "s1"));
@@ -529,7 +475,7 @@ describe.each([
   ["leave", leaveServerOptions],
 ] as const)("a failed server %s", (_name, options) => {
   it("puts the server back and keeps one joined meanwhile", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(client, options(client));
     const done = observer.mutate("s1").catch(() => null);
@@ -545,7 +491,7 @@ describe.each([
   });
 
   it("does not overwrite a list row changed meanwhile", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const observer = new MutationObserver(client, options(client));
     const done = observer.mutate("s1").catch(() => null);
@@ -571,8 +517,8 @@ describe.each([
   });
 
   it("reads the list again only once no other removal is in flight", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const a = new MutationObserver(client, options(client));
     const b = new MutationObserver(client, deleteServerOptions(client));
@@ -637,21 +583,8 @@ describe("a create whose answer is rejected", () => {
   });
 });
 
-const role = (id: string): ServerRole => ({
-  id,
-  server_id: "s1",
-  name: id,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position: 0,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
+const role = (id: string): ServerRole =>
+  fakeRole(id, id, { position: 0, created_at });
 
 describe.each([
   {
@@ -699,11 +632,18 @@ describe.each([
       vi.waitFor(() =>
         expect(client.isFetching({ queryKey: keys().detail })).toBe(0),
       );
-    let creates: ReturnType<typeof held>[];
-    let reads: ReturnType<typeof held>[];
+    let creates: PromiseWithResolvers<Response>[];
+    let reads: PromiseWithResolvers<Response>[];
     beforeEach(() => {
-      creates = [held(), held()];
-      reads = [held(), held(), held()];
+      creates = [
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+      ];
+      reads = [
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+      ];
       const posts = [...creates];
       const gets = [...reads];
       respond = (_url, init) =>
@@ -723,8 +663,8 @@ describe.each([
     it("keeps it when a read answers without it before the create does, then reads again", async () => {
       const before = rows();
       const [first, again] = reads as [
-        ReturnType<typeof held>,
-        ReturnType<typeof held>,
+        PromiseWithResolvers<Response>,
+        PromiseWithResolvers<Response>,
       ];
       const done = start();
       await optimistic(1);
@@ -745,8 +685,8 @@ describe.each([
     it("keeps it when a read that left before it answers after it", async () => {
       const before = rows();
       const [stale, fresh] = reads as [
-        ReturnType<typeof held>,
-        ReturnType<typeof held>,
+        PromiseWithResolvers<Response>,
+        PromiseWithResolvers<Response>,
       ];
       const done = start();
       await optimistic(1);
@@ -765,8 +705,8 @@ describe.each([
     it("shows it once when a read that holds it answers before the create does", async () => {
       const before = rows();
       const [first, again] = reads as [
-        ReturnType<typeof held>,
-        ReturnType<typeof held>,
+        PromiseWithResolvers<Response>,
+        PromiseWithResolvers<Response>,
       ];
       const done = start();
       await optimistic(1);
@@ -891,13 +831,16 @@ describe.each([
       vi.waitFor(() =>
         expect(client.isFetching({ queryKey: keys().detail })).toBe(0),
       );
-    let deletes: ReturnType<typeof held>[];
-    let reads: ReturnType<typeof held>[];
+    let deletes: PromiseWithResolvers<Response>[];
+    let reads: PromiseWithResolvers<Response>[];
     let readsSent: number;
     beforeEach(() => {
       client.setQueryData(keys().detail, holding);
-      deletes = [held()];
-      reads = [held(), held()];
+      deletes = [Promise.withResolvers<Response>()];
+      reads = [
+        Promise.withResolvers<Response>(),
+        Promise.withResolvers<Response>(),
+      ];
       readsSent = 0;
       const pending = [...deletes];
       const gets = [...reads];
@@ -989,8 +932,8 @@ describe.each([
 
   it("puts back only its own row, not one a later one removed", async () => {
     client.setQueryData(key(), [row("x"), row("y"), row("z")]);
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const doneX = remove("x");
     const doneY = remove("y");
@@ -1029,8 +972,8 @@ describe("a failed role change", () => {
   );
 
   it("keeps a later one that was saved, and reads the server again", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     holdEach(first, second);
     const doneMira = give("mira");
     const doneTom = give("tom");
@@ -1045,7 +988,7 @@ describe("a failed role change", () => {
   });
 
   it("keeps a member who joined meanwhile, and reads the server again", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     holdEach(reply);
     const done = give("mira");
     await vi.waitFor(() => expect(rolesOf("mira")).toEqual(["r1"]));

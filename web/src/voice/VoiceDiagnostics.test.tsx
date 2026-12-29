@@ -28,34 +28,16 @@ import {
   type FlowStats,
 } from "./diagnostics.ts";
 import { VoiceDiagnostics } from "./VoiceDiagnostics.tsx";
+import { fakeFlow } from "./diagnostics.testing.ts";
 
-function flow(partial: Partial<FlowStats>): FlowStats {
-  return {
-    direction: "recv",
-    kind: "audio",
-    source: "voice",
-    codec: "opus",
+const flow = (measured: Partial<FlowStats>) =>
+  fakeFlow({
     measuredBitrateBps: 40_000,
-    configuredMaxBitrateBps: null,
-    configuredMaxFps: null,
-    senderPriority: null,
-    senderNetworkPriority: null,
     packetLoss: 0,
     packetsLost: 0,
     jitterMs: 2,
-    rttMs: null,
-    concealedSamples: null,
-    totalSamplesReceived: null,
-    concealedRatio: null,
-    width: null,
-    height: null,
-    fps: null,
-    qualityLimitationReason: null,
-    encoder: null,
-    encoderHardware: null,
-    ...partial,
-  };
-}
+    ...measured,
+  });
 
 function measure(rttMs: number, flows: FlowStats[]): void {
   const voice: ConnectionSnapshot = {
