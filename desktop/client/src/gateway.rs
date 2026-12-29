@@ -74,13 +74,25 @@ pub enum GatewayEvent {
     Resync,
     /// The server or TLS turned the upgrade down (not a network error):
     /// why, until the next open (`None`). Retried only slowly meanwhile.
-    Refused(Option<String>),
+    Refused(Option<Refusal>),
     /// The server closed the socket because the session ended (close code
     /// [`SESSION_ENDED`]), with why: `expired`, `signed_out`, … (GEL-83).
     /// The socket reconnects; the 401 that follows signs the client out.
     SessionEnded(String),
     /// Every other frame: `sig`, `p`, `y`, `err`, `ns`, `rd`, `dm`.
     Frame(ServerFrame),
+}
+
+/// Why the server or TLS turned the connection down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The server's certificate was not accepted.
+    Tls,
+    /// The answer to the upgrade had this HTTP status.
+    Http(u16),
+    /// The account has too many sockets open ([`TOO_MANY_CONNECTIONS`]).
+    TooManyConnections,
+    Other,
 }
 
 /// The close code that says the session ended
@@ -90,9 +102,6 @@ pub const SESSION_ENDED: u16 = 4401;
 /// The close code that says the account has too many sockets open (GEL-541):
 /// the server closes every socket over the account's limit with it.
 pub const TOO_MANY_CONNECTIONS: u16 = 4429;
-
-/// What [`GatewayEvent::Refused`] says after a [`TOO_MANY_CONNECTIONS`] close.
-pub const TOO_MANY_CONNECTIONS_REASON: &str = "too_many_connections";
 
 pub type Handler = Arc<dyn Fn(GatewayEvent) + Send + Sync>;
 
@@ -503,9 +512,9 @@ impl Task {
         self.set_status(GatewayStatus::Open);
     }
 
-    fn refuse(&mut self, reason: String) {
+    fn refuse(&mut self, refusal: Refusal) {
         self.refused = true;
-        (self.handler)(GatewayEvent::Refused(Some(reason)));
+        (self.handler)(GatewayEvent::Refused(Some(refusal)));
     }
 
     async fn run(mut self) {
@@ -539,7 +548,7 @@ impl Task {
                         Closed::Limited => {
                             tracing::warn!("gateway socket closed: too many connections");
                             self.limited = true;
-                            self.refuse(TOO_MANY_CONNECTIONS_REASON.into());
+                            self.refuse(Refusal::TooManyConnections);
                             slow = Some(LIMITED_RETRY);
                         }
                     }
@@ -551,7 +560,7 @@ impl Task {
                         // The server no longer supports this app: as a 426 on REST.
                         self.http.report_update_required();
                     }
-                    self.refuse(failure.reason());
+                    self.refuse(failure.refusal());
                     slow = Some(REFUSED_RETRY);
                 }
             }
@@ -834,8 +843,9 @@ enum Failure {
     Unauthenticated,
     /// 426: the server no longer supports this app's version.
     UpdateRequired,
-    /// Another 4xx, or the certificate was not accepted.
-    Refused(String),
+    /// Another 4xx, or the certificate was not accepted; the text is for
+    /// the log.
+    Refused(Refusal, String),
 }
 
 impl Failure {
@@ -849,26 +859,26 @@ impl Failure {
                 } else if status == 426 {
                     Self::UpdateRequired
                 } else if status.is_client_error() && status != 408 && status != 429 {
-                    Self::Refused(format!("HTTP {}", status.as_u16())) // i18n-ok
+                    Self::Refused(Refusal::Http(status.as_u16()), status.to_string())
                 } else {
                     Self::Network
                 }
             }
-            Error::Tls(error) => Self::Refused(format!("TLS: {error}")), // i18n-ok
+            Error::Tls(error) => Self::Refused(Refusal::Tls, error.to_string()),
             Error::Io(io) => match io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
-                Some(error) => Self::Refused(format!("TLS: {error}")), // i18n-ok
+                Some(error) => Self::Refused(Refusal::Tls, error.to_string()),
                 None => Self::Network,
             },
             _ => Self::Network,
         }
     }
 
-    fn reason(&self) -> String {
+    fn refusal(&self) -> Refusal {
         match self {
-            Self::Network => "network".into(),
-            Self::Unauthenticated => "HTTP 401".into(),
-            Self::UpdateRequired => "HTTP 426".into(),
-            Self::Refused(reason) => reason.clone(),
+            Self::Network => Refusal::Other,
+            Self::Unauthenticated => Refusal::Http(401),
+            Self::UpdateRequired => Refusal::Http(426),
+            Self::Refused(refusal, _) => *refusal,
         }
     }
 }
@@ -879,7 +889,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         // that a v0.32 server sends none (remove in v0.34).
         .ws_url("/ws?knows=events,forums")
         .into_client_request()
-        .map_err(|e| Failure::Refused(e.to_string()))?;
+        .map_err(|e| Failure::Refused(Refusal::Other, e.to_string()))?;
     let cookies = http.cookie_header();
     if let Some(cookie) = &cookies
         && let Ok(value) = cookie.parse()
@@ -892,7 +902,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
         tokio_tungstenite::tungstenite::http::HeaderValue::from_static(crate::http::USER_AGENT),
     );
     let connector =
-        crate::http::ws_connector().map_err(|e| Failure::Refused(format!("TLS: {e}")))?; // i18n-ok
+        crate::http::ws_connector().map_err(|e| Failure::Refused(Refusal::Tls, e.to_string()))?;
     let connect =
         tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector));
     match tokio::time::timeout(Duration::from_secs(10), connect).await {
@@ -1485,7 +1495,7 @@ mod tests {
             events
                 .lock()
                 .iter()
-                .any(|e| matches!(e, GatewayEvent::Refused(Some(reason)) if reason == "HTTP 401"))
+                .any(|e| matches!(e, GatewayEvent::Refused(Some(Refusal::Http(401)))))
         );
         gateway.stop();
     }
@@ -1664,7 +1674,7 @@ mod tests {
                 if n <= 2 {
                     let frame = CloseFrame {
                         code: TOO_MANY_CONNECTIONS.into(),
-                        reason: TOO_MANY_CONNECTIONS_REASON.into(),
+                        reason: "too_many_connections".into(),
                     };
                     let _ = socket.close(Some(frame)).await;
                 } else {
@@ -1682,7 +1692,9 @@ mod tests {
                 let _ = seen.send(event);
             }),
         );
-        let limited = |e: &GatewayEvent| matches!(e, GatewayEvent::Refused(Some(r)) if r == TOO_MANY_CONNECTIONS_REASON);
+        let limited = |e: &GatewayEvent| {
+            matches!(e, GatewayEvent::Refused(Some(Refusal::TooManyConnections)))
+        };
         let until = |done: &dyn Fn(&GatewayEvent) -> bool| {
             let mut got = Vec::new();
             loop {

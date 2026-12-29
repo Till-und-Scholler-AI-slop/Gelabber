@@ -472,10 +472,8 @@ impl GelabberApp {
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);
         if signed_in {
-            let (status, refused) = self
-                .client
-                .with_state(|s| (s.gateway, s.gateway_refused.clone()));
-            screens::shell::connection::show(ui, status, refused.as_deref());
+            let (status, refused) = self.client.with_state(|s| (s.gateway, s.gateway_refused));
+            screens::shell::connection::show(ui, status, refused);
             // The operator's word to everyone (GEL-308).
             let notice = self.client.with_state(|s| s.notice.clone());
             screens::shell::operator_notice::show(&ctx, notice.as_ref());
