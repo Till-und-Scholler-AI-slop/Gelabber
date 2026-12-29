@@ -711,3 +711,59 @@ async fn reading_a_post_deleted_meanwhile_finds_nothing(pool: PgPool) {
         );
     }
 }
+
+/// A message that commits while a read counts can reach the account's other
+/// devices before the read does. "Nothing unread" after it would close its
+/// notification in a browser and clear the badge in the desktop app
+/// (GEL-861).
+#[sqlx::test]
+async fn a_message_written_while_a_read_counts_is_unread(pool: PgPool) {
+    let state = common::ws_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut a = Client::with_state(state.clone());
+    let mut b = Client::with_state(state.clone());
+    for (client, email, name) in [
+        (&mut a, "a@test.example", "Ada"),
+        (&mut b, "b@test.example", "Bob"),
+    ] {
+        client.bootstrap().await;
+        let r = client.register(email, "test-pass-123", name).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+    let (_, general) = server(&mut a, &mut b, "Eins").await;
+    let seen = post(&mut a, &general, "gesehen").await;
+    let mut phone = common::ws::connect(addr, &b).await;
+    common::ws::registered(&mut phone).await;
+
+    // The count stops in a function it calls, its snapshot already taken.
+    sqlx::raw_sql(
+        "ALTER FUNCTION content_hidden_from(UUID, UUID) RENAME TO content_hidden_now; \
+         CREATE FUNCTION content_hidden_from(c UUID, u UUID) RETURNS BOOLEAN \
+         LANGUAGE plpgsql VOLATILE AS $$ BEGIN \
+             PERFORM pg_advisory_xact_lock_shared(861); \
+             RETURN content_hidden_now(c, u); \
+         END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(861)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let path = format!("/api/channels/{general}/read");
+    let reading = tokio::spawn(async move { b.send(Method::PUT, &path, Some(json!({}))).await });
+    common::advisory_waiters(&pool, 1, || reading.is_finished()).await;
+    let missed = post(&mut a, &general, "gerade erst").await;
+    gate.commit().await.unwrap();
+
+    let r = reading.await.unwrap();
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let frame = common::ws::until(&mut phone, |f| f["op"] == "rd").await;
+    for row in [&r.body, &frame["d"][0]] {
+        assert_eq!(row["read_message_id"], seen["id"], "{row}");
+        assert_eq!(row["unread_count"], 1, "{row}");
+        assert_eq!(row["latest_order"], missed["created_order"], "{row}");
+    }
+}
