@@ -26,20 +26,14 @@ vi.mock("../auth/mail.ts", async (original) => ({
 import { ApiError } from "../api/client.ts";
 import { resetSessionForTests } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { ConfirmEmailPage } from "./ConfirmEmailPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
+const lena = fakeUser("u1", "Lena", {
   email: "lena@example.test",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 
 /** The page opened from the mail; the confirmation answers `answer`. */
 async function open(answer: () => Promise<unknown>) {

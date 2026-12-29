@@ -21,6 +21,7 @@ import {
   type MentionRole,
 } from "./mentions.ts";
 import { replaceTyped } from "./typed.ts";
+import { fakeRole } from "../servers/fixtures.testing.ts";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
 const BOB = "0190f7a2-0000-7000-8000-00000000000b";
@@ -435,21 +436,11 @@ describe("role mentions (GEL-107)", () => {
     expect(
       mentionRoles({
         roles: [
-          {
-            id: MOD,
-            server_id: "s1",
-            name: "Moderation",
+          fakeRole(MOD, "Moderation", {
             color: "green",
-            color2: null,
-            icon: null,
-            permissions: [],
             position: 0,
-            hoist: false,
             mentionable: true,
-            self_assignable: false,
-            description: null,
-            created_at: "2026-12-01T00:00:00Z",
-          },
+          }),
         ],
         members: [
           member(ADA, [MOD]),

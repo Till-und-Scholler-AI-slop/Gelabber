@@ -37,6 +37,8 @@ import {
   type SavedMessages,
 } from "./store.ts";
 import { followSavedConversations } from "./sync.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const message = (channel: string, n: number, by = "bea"): Message => ({
   id: `${channel}-m${n}`,
@@ -174,16 +176,8 @@ describe("the store", () => {
 });
 
 describe("an account's conversations", () => {
-  const person = (id: string): User => ({
-    id,
-    email: `${id}@example.com`,
-    name: id,
-    username: id,
-    username_chosen: true,
-    avatar_url: null,
-    created_at: "2026-01-01T00:00:00.000Z",
-    locale: "de",
-  });
+  const person = (id: string): User =>
+    fakeUser(id, id, { email: `${id}@example.com`, username: id });
   const read = (channel: string, server: string | null): ReadState => ({
     channel_id: channel,
     server_id: server,
@@ -211,61 +205,45 @@ describe("an account's conversations", () => {
   const loungeWith = (
     channels: Partial<Channel>[],
     more: Partial<ServerDetail> = {},
-  ): ServerDetail => ({
-    ...lounge,
-    owner_id: "bea",
-    icon_url: null,
-    banner_url: null,
-    description: "",
-    created_at: "2026-01-01T00:00:00.000Z",
-    role: "member",
-    permissions: [],
-    member_permissions: [],
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 300,
-    system_channel_id: null,
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
-    categories: [],
-    channels: channels.map((channel) => ({
-      id: "c1",
-      server_id: "s1",
-      category_id: null,
-      name: "allgemein",
-      kind: "text",
+  ): ServerDetail =>
+    fakeServerDetail({
+      ...lounge,
+      owner_id: "bea",
+      icon_url: null,
+      banner_url: null,
+      description: "",
       created_at: "2026-01-01T00:00:00.000Z",
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-      ...channel,
-    })),
-    members: [],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-    ...more,
-  });
+      role: "member",
+      permissions: [],
+      member_permissions: [],
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
+      default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 300,
+      system_channel_id: null,
+      role_choice: false,
+      join_approval: false,
+      join_request_prompt: null,
+      join_message_required: false,
+      needs_rules: false,
+      rail_folder: null,
+      stats_since: "2026-12-21T00:00:00Z",
+      adult: false,
+      adult_notice: false,
+      accent: null,
+      whiteboard: true,
+      webhooks: true,
+      channels: channels.map((channel) =>
+        fakeChannel("c1", {
+          name: "allgemein",
+          created_at: "2026-01-01T00:00:00.000Z",
+          ...channel,
+        }),
+      ),
+      ...more,
+    });
 
   let client: QueryClient;
   let stop = () => {};

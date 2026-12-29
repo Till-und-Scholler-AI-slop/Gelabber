@@ -4,68 +4,24 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/session.ts";
-import type {
-  AuditEntry,
-  AuditPage,
-  Member,
-  ServerDetail,
-} from "../servers/types.ts";
+import type { AuditEntry, AuditPage, Member } from "../servers/types.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
+import { fakeMember, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
-const member = (user_id: string, name: string): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-01-01T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids: [],
-});
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const member = (user_id: string, name: string): Member =>
+  fakeMember(user_id, name, {
+    joined_at: "2026-01-01T00:00:00Z",
+    role: user_id === "lena" ? "owner" : "member",
+  });
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
   created_at: "2026-01-01T00:00:00Z",
   role: "owner",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
   members: [member("lena", "Lena"), member("ada", "Ada")],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 const ada = { id: "ada", name: "Ada", avatar_url: null };
 const entry = (id: number, overrides: Partial<AuditEntry> = {}) => ({
   id,
@@ -99,13 +55,8 @@ beforeEach(() => {
       const reply = answer(url);
       return Promise.resolve(
         typeof reply === "number"
-          ? new Response(JSON.stringify({ error: "internal" }), {
-              status: reply,
-              headers: { "Content-Type": "application/json" },
-            })
-          : new Response(JSON.stringify(reply), {
-              headers: { "Content-Type": "application/json" },
-            }),
+          ? Response.json({ error: "internal" }, { status: reply })
+          : Response.json(reply),
       );
     }),
   );

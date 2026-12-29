@@ -15,6 +15,7 @@ import {
   refreshNotificationPrivacy,
   type NotificationPrivacy,
 } from "./notificationPrivacy.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 vi.mock("../pwa/notifications.ts", () => ({
   closeMessageNotifications: vi.fn(() => Promise.resolve()),
@@ -192,19 +193,7 @@ describe("refreshNotificationPrivacy", () => {
   });
 
   async function refreshed(before: boolean, after: boolean) {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
     const stamp = { userId: "u1", generation: scopeGeneration() };
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {

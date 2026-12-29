@@ -17,17 +17,12 @@ import {
   removalMutationOptions,
 } from "./reactions.ts";
 import type { Message, MessagePage } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "me",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("me", "Ada", {
   email: "ada@test.invalid",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-10-05T00:00:00Z",
-};
+});
 const row = (
   revision: number,
   content = "text",
@@ -45,10 +40,7 @@ const row = (
   mention_everyone: false,
   attachments: [],
 });
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown) => Response.json(body);
 let client: QueryClient;
 let authUser = user;
 let respond: (method: string) => Response | Promise<Response>;
@@ -73,13 +65,6 @@ function event(type: "e" | "d", revision: number, message?: Message) {
     r: revision,
     d: message,
   });
-}
-function held() {
-  let resolve!: (r: Response) => void;
-  const promise = new Promise<Response>((r) => {
-    resolve = r;
-  });
-  return { resolve, promise };
 }
 beforeEach(async () => {
   resetSessionForTests();
@@ -213,7 +198,7 @@ describe("separate reaction intent overlay", () => {
     expect(cached()?.[0]).toEqual(answer);
   });
   it("a failed click cannot roll back an intervening edit or another user's reaction", async () => {
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     respond = (method) =>
       method === "PUT"
         ? late.promise
@@ -234,19 +219,14 @@ describe("separate reaction intent overlay", () => {
       expect(observer.getCurrentResult().isPending).toBe(true),
     );
     event("e", 5, row(5, "new text", [{ emoji: "👍", user_ids: ["other"] }]));
-    late.resolve(
-      new Response(JSON.stringify({ error: "forbidden" }), {
-        status: 403,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    late.resolve(Response.json({ error: "forbidden" }, { status: 403 }));
     await pending;
     expect(cached()?.[0]).toEqual(
       row(5, "new text", [{ emoji: "👍", user_ids: ["other"] }]),
     );
   });
   it("a delayed lower revision reply loses to edit and does not resurrect a delete", async () => {
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     respond = () => late.promise;
     const observer = new MutationObserver(
       client,
@@ -283,12 +263,12 @@ describe("separate reaction intent overlay", () => {
   it("a 21st different reaction says the limit of 20 (GEL-539)", async () => {
     respond = (method) =>
       method === "PUT"
-        ? new Response(
-            JSON.stringify({
+        ? Response.json(
+            {
               error: "validation_failed",
               fields: { emoji: "limit" },
-            }),
-            { status: 422, headers: { "Content-Type": "application/json" } },
+            },
+            { status: 422 },
           )
         : json({ messages: [row(1)], has_more: false });
     const react = () =>
@@ -326,7 +306,7 @@ describe("separate reaction intent overlay", () => {
     ]);
   });
   it("old account replies cannot write into a new account cache", async () => {
-    const late = held();
+    const late = Promise.withResolvers<Response>();
     respond = () => late.promise;
     const old = takeStamp()!;
     const observer = new MutationObserver(

@@ -28,73 +28,28 @@ import { ChannelPage } from "../pages/ChannelPage.tsx";
 import { CommunityOverview } from "../pages/CommunityOverview.tsx";
 import { serverKeys } from "../servers/queries.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
-import {
-  getGateway,
-  resetGatewayForTests,
-  type SocketLike,
-} from "../ws/client.ts";
+import { getGateway, resetGatewayForTests } from "../ws/client.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { useForumBridge } from "./queries.ts";
 import { listPlaces, rememberPostSort, usePostFilters } from "./sort.ts";
 import type { NewPost, PostCard } from "./types.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { TestSocket } from "../ws/socket.testing.ts";
 
 export const ME = "lena";
 const DAY = Date.parse("2026-12-01T12:00:00Z");
 const day = (n: number) => new Date(DAY + n * 86_400_000).toISOString();
 
-class Socket implements SocketLike {
-  private readonly listeners = new Map<
-    string,
-    Set<(event: { data?: string }) => void>
-  >();
-  send() {}
-  close() {
-    this.emit("close");
-  }
-  addEventListener(type: string, handler: (event: { data?: string }) => void) {
-    const known = this.listeners.get(type) ?? new Set();
-    this.listeners.set(type, known.add(handler));
-  }
-  removeEventListener(
-    type: string,
-    handler: (event: { data?: string }) => void,
-  ) {
-    this.listeners.get(type)?.delete(handler);
-  }
-  emit(type: string, data?: string) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ data });
-  }
-}
+export const member = (id: string, name: string): Member =>
+  fakeMember(id, name, { username: id, joined_at: day(0) });
 
-export const member = (id: string, name: string): Member => ({
-  user_id: id,
-  name,
-  username: id,
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: day(0),
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-});
-
-const channel = (id: string, patch: Partial<Channel>): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at: day(0),
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  ...patch,
-});
+const channel = (id: string, patch: Partial<Channel>): Channel =>
+  fakeChannel(id, { created_at: day(0), ...patch });
 
 /** A post whose last activity was on day `n`. */
 export const card = (
@@ -118,6 +73,22 @@ export const card = (
   closed: false,
   following: false,
   unread_count: 0,
+  ...patch,
+});
+
+/** A message of Tom's. */
+export const message = (patch: Partial<Message>): Message => ({
+  id: "m1",
+  channel_id: "allgemein",
+  author: { id: "tom", name: "Tom", avatar_url: null },
+  content: "",
+  created_at: day(0),
+  edited_at: null,
+  attachments: [],
+  reactions: [],
+  mentions: [],
+  mention_everyone: false,
+  revision: 1,
   ...patch,
 });
 
@@ -189,11 +160,7 @@ type Call = { method: string; path: string; search: URLSearchParams };
 
 /** What the server holds; tests change it and send the frame that says so. */
 export class World {
-  server: ServerDetail = {
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
+  server: ServerDetail = fakeServerDetail({
     id: "s1",
     name: "Runde",
     owner_id: "jonas",
@@ -201,30 +168,6 @@ export class World {
     role: "member",
     permissions: ["send_messages", "send_files", "add_reactions"],
     member_permissions: ["send_messages"],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-    categories: [],
     channels: [
       channel("allgemein", {}),
       channel("hilfe", {
@@ -241,9 +184,7 @@ export class World {
       }),
     ],
     members: [member(ME, "Lena"), member("tom", "Tom")],
-    roles: [],
-    emoji: [],
-  };
+  });
   posts: PostCard[] = [];
   rows: ReadState[] = [];
   pageSize = 25;
@@ -256,7 +197,7 @@ export class World {
   readonly writes: { call: string; body: unknown }[] = [];
   /** What was read, in order. */
   readonly reads: string[] = [];
-  private readonly socket = new Socket();
+  private readonly socket = new TestSocket();
   private readonly byNonce = new Map<string, PostCard>();
 
   get forum(): Channel {
@@ -289,7 +230,7 @@ export class World {
     this.says({ op: "resync" });
   }
   says(frame: unknown) {
-    this.socket.emit("message", JSON.stringify(frame));
+    this.socket.frame(frame);
   }
 
   private page(forum: string, { search }: Call): Answer {
@@ -353,19 +294,14 @@ export class World {
     const post = this.posts.find((row) => row.id === id);
     if (!post) return [];
     return [
-      {
+      message({
         id: `${id}-1`,
         channel_id: id,
         author: post.author,
         content: post.excerpt ?? "",
         created_at: post.created_at,
-        edited_at: null,
         attachments: post.media ?? [],
-        reactions: [],
-        mentions: [],
-        mention_everyone: false,
-        revision: 1,
-      },
+      }),
     ];
   }
 
@@ -439,19 +375,7 @@ export class World {
   };
 
   start() {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: ME,
-        email: "lena@example.com",
-        name: "Lena",
-        username: ME,
-        username_chosen: true,
-        avatar_url: null,
-        created_at: day(0),
-        locale: "de",
-      },
-    });
+    signIn(ME, "Lena", { created_at: day(0) });
     vi.stubGlobal("fetch", vi.fn(this.fetch));
     // Only for the gateway: the test runner has a socket of its own.
     const RealSocket = globalThis.WebSocket;

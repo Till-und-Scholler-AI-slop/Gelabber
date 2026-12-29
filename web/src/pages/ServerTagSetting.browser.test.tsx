@@ -8,6 +8,7 @@ import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import type { ServerTagChoices } from "../discover/serverTag.ts";
 import { ServerTagSetting } from "./ServerTagSetting.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const server = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api/client.ts", async (original) => ({
@@ -32,19 +33,7 @@ beforeEach(() => {
   stored = { server_id: null, tags: [FILM] };
   directory = true;
   refuse = false;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u-ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u-ada", "Ada");
   server.api.mockImplementation(
     async (
       path: string,

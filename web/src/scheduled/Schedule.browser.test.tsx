@@ -1,10 +1,8 @@
 // Scheduled messages (GEL-96) against a server that keeps a list: the real
 // message pane with its composer and the line above it, and the list.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -47,17 +45,17 @@ import { ScheduledDialog } from "./ScheduledDialog.tsx";
 import "../components/ui/ui.css";
 import "../index.css";
 import "../components/chat.css";
+import { fakeUser } from "../auth/user.testing.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
+import { renderMessagePane } from "../components/messagePane.testing.tsx";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
 
-const user = {
-  id: "u1",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00.000Z",
-  locale: "de" as const,
-};
+const user = fakeUser("u1", "Ada");
 const question = {
   id: "m1",
   channel_id: "c1",
@@ -108,24 +106,10 @@ function scheduled(row: Partial<Scheduled> & { id: string }): Scheduled {
   };
 }
 
-/** Read to its end. Any other answer to "mark as read" puts a notice over the
- * chat 600 ms after it opened, which moves what a test is clicking. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
-  read_message_id: "m1",
-  read_at: "2026-11-27T08:00:00Z",
-  read_order: 1,
-  membership_at: "2026-11-01T00:00:00Z",
-  latest_order: 1,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+const read = fakeRead();
 
 type Body = Record<string, unknown>;
-const verein: Body = {
+const verein: Body = fakeServerDetail({
   id: "s1",
   name: "Verein",
   owner_id: "u2",
@@ -133,40 +117,7 @@ const verein: Body = {
   created_at: "2026-01-01T00:00:00.000Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 /** The server's list. */
 let rows: Scheduled[];
 /** What it answers to the next change instead of doing it. */
@@ -257,10 +208,7 @@ beforeEach(() => {
       );
       return body === null
         ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify(body), {
-            status,
-            headers: { "Content-Type": "application/json" },
-          });
+        : Response.json(body, { status });
     }),
   );
   // The storage takes every file at once.
@@ -289,27 +237,16 @@ afterEach(() => {
 });
 
 async function open(pane: Partial<Parameters<typeof MessagePane>[0]> = {}) {
-  await render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canSendFiles
-          canReact
-          {...pane}
-        />
-      </div>
-      <ScheduledDialog />
-      <ConfirmHost />
-    </QueryClientProvider>,
+  await renderMessagePane(
+    { canSendFiles: true, ...pane },
+    {
+      beside: (
+        <>
+          <ScheduledDialog />
+          <ConfirmHost />
+        </>
+      ),
+    },
   );
   await expect.element(page.getByText("Wer kommt mit?")).toBeVisible();
 }
@@ -750,38 +687,19 @@ describe("the list", () => {
   });
 
   it("suggests in a forum post only who sees the forum (GEL-272)", async () => {
-    const member = (user_id: string, name: string) => ({
-      user_id,
-      name,
-      username: name.toLowerCase(),
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: "2026-01-01T00:00:00.000Z",
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    });
+    const member = (user_id: string, name: string) =>
+      fakeMember(user_id, name, { joined_at: "2026-01-01T00:00:00.000Z" });
     server = {
       ...verein,
       member_permissions: ["view_channels"],
       channels: [
-        {
-          id: "f1",
-          server_id: "s1",
-          category_id: null,
+        fakeChannel("f1", {
           name: "hilfe",
           kind: "forum",
           created_at: "2026-01-01T00:00:00.000Z",
           limited: true,
-          role_ids: [],
           member_ids: ["u1", "u3"],
-          user_limit: null,
-          audio_quality: "standard",
-          topic: null,
-          content_warning: null,
-        },
+        }),
       ],
       members: [
         member("u1", "Ada"),
@@ -851,17 +769,7 @@ describe("the list", () => {
       .element(page.getByRole("listbox", { name: "Emojis" }))
       .toBeVisible();
     // No frame is drawn between the pick and the next key.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(text).toHaveValue("Alt 😀 ab");
   });
 
