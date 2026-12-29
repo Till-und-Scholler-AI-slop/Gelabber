@@ -64,6 +64,8 @@ export const notifications = defineCatalog(
     "push.needsPermission":
       "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
     "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
+    "push.failed":
+      "Push konnte gerade nicht eingerichtet werden. Öffne die Einstellungen später noch einmal.",
     "permission.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
@@ -239,6 +241,8 @@ export const notifications = defineCatalog(
     "push.kind.voice": "Calls and Live",
     "push.needsPermission": "Works once the browser allows notifications.",
     "push.unavailable": "This browser gets no push here.",
+    "push.failed":
+      "Push could not be set up right now. Open the settings again later.",
     "permission.failed": "Could not ask for permission. Try again.",
 
     "privacy.title": "Lock screen",

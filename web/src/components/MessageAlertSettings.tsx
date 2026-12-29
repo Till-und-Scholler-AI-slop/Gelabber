@@ -40,7 +40,9 @@ export function MessageAlertSettings() {
       ? "permission.pushNotSetUp"
       : push === "unavailable"
         ? "push.unavailable"
-        : null;
+        : push === "failed"
+          ? "push.failed"
+          : null;
   // Kept on this device, sent with every sync; the subscription and the
   // browser's permission stay (GEL-235).
   const choosePush = (
