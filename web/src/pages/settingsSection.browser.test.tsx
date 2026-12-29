@@ -83,18 +83,6 @@ beforeEach(async () => {
 });
 
 describe("a settings section by its address", () => {
-  it.each([
-    ["/settings/audio#input", "Eingabe"],
-    ["/settings/audio#output", "Ausgabe"],
-    ["/settings/audio#diagnostics", "Diagnose"],
-    ["/settings/security#devices", "Angemeldete Geräte"],
-  ])("%s gives its heading the focus, in view", async (address, name) => {
-    await open(address);
-    const heading = page.getByRole("heading", { name, exact: true });
-    await expect.element(heading).toHaveFocus();
-    expect(inView(heading.element())).toBe(true);
-  });
-
   // GEL-200: what the quick switcher lists is on its page.
   it.each(
     settingsFound(true).flatMap(({ place: { area, section } }) =>

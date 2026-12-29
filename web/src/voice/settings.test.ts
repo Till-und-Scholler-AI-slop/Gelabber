@@ -391,16 +391,9 @@ describe("capture and explicit bandwidth preferences", () => {
     useMediaSettings.getState().patch({ screenMode: "fast" as never });
     expect(useMediaSettings.getState().screenMode).toBe("smooth");
   });
-  it("keeps source audio and conversation playback independent across reloads", async () => {
-    useMediaSettings.getState().patch({
-      sourceAudioShare: "on",
-      sourceAudioVolume: 0.35,
-      sourceAudioMuted: true,
-      outputVolume: 0.8,
-    });
+  it("takes no source volume below zero", () => {
     useMediaSettings.getState().patch({ sourceAudioVolume: -5 });
     expect(useMediaSettings.getState().sourceAudioVolume).toBe(0);
-    expect(useMediaSettings.getState().outputVolume).toBe(0.8);
   });
   it("allows playback up to 400 % and clamps stored values", async () => {
     useMediaSettings

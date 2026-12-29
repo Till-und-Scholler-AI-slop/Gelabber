@@ -1345,7 +1345,7 @@ fn a_204_leaves_the_connection_clean_for_the_next_answer() {
 fn a_closed_connection_leaves_its_port_free() {
     use std::net::Shutdown;
     let api = FakeApi::start(true, |_, _, _| None);
-    let mut free = || {
+    let free = || {
         let mut stream =
             TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
         let port = stream.local_addr().expect("addr");

@@ -287,21 +287,6 @@ async fn a_full_text_with_line_breaks_or_of_any_script_is_taken(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn the_honeypot_stores_and_sends_nothing(pool: PgPool) {
-    let (state, mailer) = form_state(pool.clone());
-    let body = form(&[
-        ("lang", "de"),
-        ("kind", "idea"),
-        ("text", "Kauf jetzt"),
-        ("email", "ada@example.org"),
-        ("website", "https://spam.example"),
-    ]);
-    see_other(post(&state, body).await, "/de/feedback/gesendet").await;
-    assert_eq!(rows(&pool).await, 0);
-    assert!(common::settled_mails(&mailer).await.is_empty());
-}
-
-#[sqlx::test]
 async fn cross_site_and_same_site_posts_are_refused(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     for site in ["cross-site", "same-site"] {

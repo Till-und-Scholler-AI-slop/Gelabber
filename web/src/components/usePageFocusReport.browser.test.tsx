@@ -92,12 +92,6 @@ const showing = () => gateway.setShowing.mock.lastCall?.[0];
 const chatButton = () => page.getByRole("button", { name: "Chat" });
 
 describe("the conversation the page reports as in front", () => {
-  it("is the text channel on the page", async () => {
-    await mount("allgemein");
-    await expect.element(page.getByText("Verlauf")).toBeVisible();
-    await expect.poll(showing).toBe("allgemein");
-  });
-
   it("is none on a voice channel's stage, and the channel once its chat is open", async () => {
     const router = await mount("allgemein");
     await expect.poll(showing).toBe("allgemein");

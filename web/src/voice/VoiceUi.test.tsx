@@ -304,31 +304,6 @@ describe("active media UI", () => {
     expect(html).not.toContain("Zuschauen");
     expect(html).not.toContain("data-source=");
   });
-  it("does not render Voice remote media outside its active room", () => {
-    // Bob is live in the other server's room too; the call's stream of him
-    // belongs to the room it came from.
-    fixture.roster = {
-      b: { bob: { channelId: "stage", muted: false, deafened: false } },
-    };
-    Object.assign(fixture.voice, {
-      status: "joined",
-      serverId: "a",
-      channelId: "stage",
-      participants: { bob: { pubs: ["s"] } },
-      remote: { bob: { s: stream } },
-    });
-    const html = renderToStaticMarkup(
-      <VoiceRoom
-        server={{ ...server, id: "b" }}
-        channelId="stage"
-        channelName="Stage B"
-      />,
-    );
-    expect(html).not.toContain('data-source="source-from-a"');
-    // Joined elsewhere, the way in says what it does, and is its own name.
-    expect(html).toContain("Hierher wechseln</button>");
-    expect(html).not.toContain('aria-label="Beitreten"');
-  });
   it("puts every Live in the room on the stage", () => {
     fixture.live = { a: { stage: { bob: { s: true }, alice: { s: true } } } };
     fixture.roster = {

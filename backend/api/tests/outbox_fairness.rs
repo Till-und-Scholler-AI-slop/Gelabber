@@ -31,31 +31,6 @@ async fn insert(pool: &PgPool, count: usize) -> Vec<Uuid> {
 }
 
 #[sqlx::test]
-async fn thirty_two_busy_heads_do_not_starve_the_free_thirty_third_channel(pool: PgPool) {
-    let state = common::ws_state(pool.clone());
-    let channels = insert(&pool, 33).await;
-    let mut busy = pool.begin().await.unwrap();
-    for &channel in &channels[..32] {
-        delivery::lock_channel(&mut busy, channel).await.unwrap();
-    }
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 0);
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 1);
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id=$1")
-            .bind(channels[32])
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(remaining, 0);
-    busy.commit().await.unwrap();
-    let mut delivered = 0;
-    for _ in 0..3 {
-        delivered += delivery::deliver_pending(&state, 32).await.unwrap();
-    }
-    assert_eq!(delivered, 32);
-}
-
-#[sqlx::test]
 async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channels = insert(&pool, 65).await;

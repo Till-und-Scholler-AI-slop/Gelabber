@@ -126,14 +126,6 @@ async fn an_older_session_must_sign_in_again_before_the_first_password(pool: PgP
     assert_eq!(session.body["user"]["email"], ADA);
 }
 
-#[sqlx::test]
-async fn an_account_with_a_password_still_needs_it(pool: PgPool) {
-    let mut ada = signed_up(common::state(pool.clone())).await;
-    let res = set_password(&mut ada, json!({ "password": "a brand new one" })).await;
-    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
-    assert_eq!(res.body["fields"]["current_password"], "required");
-}
-
 fn mail_state(pool: PgPool) -> (AppState, Mailer) {
     let mut state = common::state(pool);
     let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());

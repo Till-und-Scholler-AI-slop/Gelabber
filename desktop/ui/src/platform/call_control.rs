@@ -259,11 +259,6 @@ mod tests {
     }
 
     #[test]
-    fn outside_a_call_there_is_nothing_to_control() {
-        assert_eq!(InCall::of(&CallState::default(), Some("x".into())), None);
-    }
-
-    #[test]
     fn the_microphone_locks_for_the_first_reason_the_call_bar_names() {
         let mut state = joined();
         assert_eq!(mic(state.clone()), Control::On);

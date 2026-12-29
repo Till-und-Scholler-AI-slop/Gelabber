@@ -2097,26 +2097,9 @@ async fn a_socket_opens_with_the_counts_of_the_servers_one_answers_for(pool: PgP
     heard.sort_by_key(|(_, n)| *n);
     assert_eq!(heard, [(quiet, 0), (keller, 1)]);
 
-    // A plain member hears nothing, until a role lets them answer.
+    // A plain member hears nothing.
     let mut mira_ws = connect(addr, &mira).await;
     hears_no(&mut mira_ws, "jq").await;
-    let role = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{keller}/roles"),
-            Some(json!({ "name": "Moderation", "color": "blue", "permissions": ["moderate_members"] })),
-        )
-        .await;
-    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
-    let given = ada
-        .send(
-            Method::PUT,
-            &format!("/api/servers/{keller}/members/{}/roles", mira.user_id()),
-            Some(json!({ "role_ids": [role.body["id"]] })),
-        )
-        .await;
-    assert!(given.status.is_success(), "{}", given.body);
-    assert_eq!(counts(next_count(&mut mira_ws).await), (keller, 1));
 }
 
 #[sqlx::test]

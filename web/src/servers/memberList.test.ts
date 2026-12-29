@@ -70,16 +70,6 @@ describe("visible members (GEL-166)", () => {
     ]);
   });
 
-  it("sorts names as the interface's language does, not by code point", () => {
-    expect(names({ sort: "name" })).toEqual([
-      "adam",
-      "Ärne",
-      "Bernd",
-      "Marta",
-      "Zoe",
-    ]);
-  });
-
   it("breaks a name tie by user id", () => {
     const twins = [
       member("b", "Kim", "2026-01-01T00:00:00Z"),

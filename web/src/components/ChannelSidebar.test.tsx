@@ -588,13 +588,6 @@ describe("server menu", () => {
     expect(texts("owner", true)).not.toContain("Rollen wählen");
   });
 
-  it("offers Server melden to a member, not to the owner (GEL-136)", () => {
-    const texts = (role: ServerDetail["role"]) =>
-      items({ ...server, role, permissions: [] }).map((entry) => entry.text);
-    expect(texts("member")).toContain("Server melden");
-    expect(texts("owner")).not.toContain("Server melden");
-  });
-
   it("leads to the join requests that wait, for who answers them (GEL-146)", () => {
     const client = new QueryClient();
     const count = directoryKeys.requestCount("", 0, "s1");

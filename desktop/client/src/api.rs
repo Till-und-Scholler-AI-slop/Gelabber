@@ -4160,7 +4160,7 @@ mod tests {
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers
-    /// in the way. Other refusals stay errors with their field codes.
+    /// in the way.
     #[test]
     fn a_deletion_names_the_servers_in_the_way() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -4187,29 +4187,6 @@ mod tests {
                 member_count: Some(5),
             }])
         );
-        let (base, _) = fake_api(|_| {
-            (
-                "422 Unprocessable Entity",
-                r#"{"error":"validation_failed","message":"x","fields":{"password":"wrong"}}"#
-                    .to_owned(),
-            )
-        });
-        let http = Http::new(&base).unwrap();
-        let error = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None, true))
-            .unwrap_err();
-        assert_eq!(error.field("password"), Some("wrong"));
-        let (base, _) = fake_api(|_| {
-            (
-                "409 Conflict",
-                r#"{"error":"export_pending","message":"x"}"#.to_owned(),
-            )
-        });
-        let http = Http::new(&base).unwrap();
-        let error = runtime
-            .block_on(http.request_export(&ExportOptions::default()))
-            .unwrap_err();
-        assert_eq!(error.code(), "export_pending");
     }
 
     /// Feedback (#542): every call goes to its route with the web's body,

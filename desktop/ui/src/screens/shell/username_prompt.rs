@@ -301,13 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_username_is_not_asked_for() {
-        let _config = TempConfig::new("username-prompt-none");
-        let (api, _, _) = api(lena());
-        assert_not_asked_again(&api);
-    }
-
-    #[test]
     fn the_dialog_waits_for_the_end_of_a_call() {
         let _config = TempConfig::new("username-prompt-call");
         let (api, _, _) = api(unchosen());

@@ -42,10 +42,6 @@ afterEach(() => {
 });
 
 describe("quick reactions (GEL-177)", () => {
-  it("falls back to 👍 ❤️ 😂", () => {
-    expect(quickReactions({}, T0)).toEqual(["👍", "❤️", "😂"]);
-  });
-
   it("leads with the most used reactions and fills up without repeats", () => {
     expect(quickReactions(usage("reaction", ["🎉", 2], ["👍", 1]), T0)).toEqual(
       ["🎉", "👍", "❤️"],

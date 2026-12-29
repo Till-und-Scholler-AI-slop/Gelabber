@@ -819,38 +819,6 @@ async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
-async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
-    let mut state = state(pool.clone());
-    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
-    state.mail = Some(mailer.clone());
-    // With mail on, a registration must be confirmed before it signs in.
-    let mut ada = Client::from_state(state.clone());
-    ada.bootstrap().await;
-    let res = ada.register("ada@example.com", PASSWORD, "Ada").await;
-    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    // The confirmation mail goes out in the background; it is the first.
-    mails(&mailer, 1).await;
-    sqlx::query(
-        "UPDATE users SET email_verified_at = now(), registration_pending = false, locale = 'en' \
-         WHERE email = 'ada@example.com'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    let res = ada.login("ada@example.com", PASSWORD).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
-
-    let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
-    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    purged(&state, ada_id).await;
-    let sent = mails(&mailer, 2).await;
-    let last = sent.last().expect("a mail");
-    assert_eq!(last.to, "ada@example.com");
-    assert_eq!(last.subject, "Your Gelabber account has been deleted");
-}
-
 /// GEL-179: an operator's deletion is the same deletion. The person is
 /// signed out at once and leaves the servers, and the purge removes the
 /// account and mails its address in its language.

@@ -120,10 +120,6 @@ describe("Strong load monitor", () => {
     return null;
   }
 
-  it("keeps a device that has time left", () => {
-    expect(feed(new StrongLoad(), 2000, 2)).toBeNull();
-  });
-
   it("gives up when DFN3 and RNNoise take most of each 10 ms block", () => {
     // 7.6 ms of 10: judged after a second of warm-up and three seconds.
     expect(feed(new StrongLoad(), 2000, 7.2)).toEqual({

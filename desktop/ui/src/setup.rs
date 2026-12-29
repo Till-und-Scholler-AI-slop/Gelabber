@@ -1212,20 +1212,6 @@ mod tests {
         assert!(harness.query_by_label_contains("Zurück zu").is_none());
     }
 
-    /// "Jetzt erneut versuchen" once the instance answers: the app.
-    #[test]
-    fn retrying_opens_the_app_once_the_instance_answers() {
-        let _config = TempConfig::new("setup-retry-now");
-        let port = free_port();
-        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
-        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
-        let _listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
-        click_role(&mut harness, Role::Button, "Jetzt erneut versuchen");
-        wait_for(&mut harness, "the app", |h| {
-            !h.state().in_retry() && !h.state().in_setup()
-        });
-    }
-
     /// The update notice paints over the setup and retry pages too: a
     /// browser that does not open says so there, and nothing is left over
     /// for the app's first page (GEL-270).

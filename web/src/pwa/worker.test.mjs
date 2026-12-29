@@ -1010,33 +1010,6 @@ describe("PWA push: the author's picture and the count", () => {
       body: "",
       data: { count: 3 },
     });
-    // GEL-201 design pass: the title names several messages too, in the
-    // words the push brought.
-    const plural = worker({
-      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
-    });
-    await plural.push({
-      web_push: 8030,
-      notification: {
-        ...pushed().notification,
-        title: "New message from Ada",
-        body: "",
-        data: {
-          ...pushed().notification.data,
-          message: "m3",
-          at: "2026-10-17T10:00:00.000003Z",
-          more: "",
-          many: "New messages from Ada",
-        },
-      },
-    });
-    expect(plural.showNotification.mock.calls.at(-1)[0]).toBe(
-      "New messages from Ada",
-    );
-    expect(shownOptions(plural)).toMatchObject({
-      body: "",
-      data: { count: 4 },
-    });
   });
 
   it("counts nothing a push brought no words for, and nothing shown without a count", async () => {

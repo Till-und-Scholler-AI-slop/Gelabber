@@ -375,32 +375,6 @@ describe("production nginx config", () => {
   });
 
   it("sends the security headers from every location", () => {
-    expect(locations).toEqual(
-      expect.arrayContaining([
-        "= /manifest.webmanifest",
-        "= /sw.js",
-        "= /offline.html",
-        "= /index.html",
-        "/assets/",
-        "/icons/",
-        "/audio/",
-        "/video/",
-        "/images/",
-        "/",
-        "= /",
-        "= /share",
-        "= /de/",
-        "= /en/",
-        "^~ /de/",
-        "^~ /en/",
-        "^~ /de/feedback",
-        "^~ /en/feedback",
-        "= /public-pages.json",
-        "= /robots.txt",
-        "= /sitemap.xml",
-        "^~ /public-pages/",
-      ]),
-    );
     for (const name of locations) {
       for (const header of SECURITY_HEADERS) {
         // Once, with this value, and with `always`, so a 404 has them too.

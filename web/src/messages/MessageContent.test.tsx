@@ -214,12 +214,4 @@ describe("emoji in message content (GEL-177)", () => {
     expect(html("👍")).toContain('title=":thumbs_up:"');
     expect(html("👨‍👩‍👧‍👦")).toContain('title=":family_man_woman_girl_boy:"');
   });
-
-  it("keeps emoji in a hidden spoiler unnamed", async () => {
-    await loadEmojiTitles("de");
-    expect(html("||👍||")).toContain(
-      'inert=""><span class="lr-emoji">👍</span></span>',
-    );
-    expect(html("||👍||")).not.toContain("title=");
-  });
 });

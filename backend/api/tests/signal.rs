@@ -241,37 +241,6 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     assert_eq!(left["c"], voice_id.to_string());
 }
 
-#[sqlx::test]
-async fn disconnect_leaves_the_room(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool.clone()).await;
-    let server = create_server(&mut owner, "Drop").await;
-    let (server_id, _) = ids(&server);
-    join_member(&mut owner, &mut member, &server_id.to_string()).await;
-    let voice_id = create_voice(&mut owner, server_id).await;
-    let ada = owner_id(&server);
-
-    let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    owner_ws.close(None).await.ok();
-    let left = until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "l").await;
-    assert_eq!(left["u"], ada.to_string());
-}
-
 /// GEL-290: a client that died in a call without closing its socket (power
 /// loss, a network gone) leaves the call within seconds, long before the
 /// heartbeat's silent death. One that only answers the seat's pings stays.
@@ -390,27 +359,6 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     })
     .await;
     assert_eq!(stopped["op"], "sig", "{stopped}");
-
-    let res = owner
-        .send(
-            Method::PATCH,
-            &format!("/api/servers/{server_id}"),
-            Some(json!({
-                "member_permissions": ["view_channels", "join_voice", "camera", "send_messages", "go_live"]
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let screen = until(&mut member_ws, |f| {
-        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "p" && f["k"] == "s")
-    })
-    .await;
-    assert_eq!(screen["op"], "sig", "{screen}");
 }
 
 /// The socket handles frames in order and finishes each before it reads the

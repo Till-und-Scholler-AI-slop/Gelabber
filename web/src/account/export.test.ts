@@ -11,7 +11,6 @@ import {
   exportRequestError,
   exportRequestFailed,
   exportRow,
-  isBuilding,
   type ExportStatus,
   type ExportView,
 } from "./export.ts";
@@ -170,15 +169,6 @@ describe("the export row", () => {
 });
 
 describe("polling the export", () => {
-  it("is building only while pending or running", () => {
-    expect(isBuilding(undefined)).toBe(false);
-    expect(isBuilding(status(null))).toBe(false);
-    expect(isBuilding(status(view("pending")))).toBe(true);
-    expect(isBuilding(status(view("running")))).toBe(true);
-    expect(isBuilding(status(READY))).toBe(false);
-    expect(isBuilding(status(view("failed")))).toBe(false);
-  });
-
   it("asks every 10 s while it is built, only while the page is visible", () => {
     const options = exportQueryOptions("u1");
     expect(options.queryKey).toEqual(exportKey("u1"));

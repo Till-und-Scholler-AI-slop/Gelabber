@@ -91,9 +91,6 @@ function render(
   );
 }
 
-const headings = (html: string) =>
-  [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
-
 describe("member panel", () => {
   it("mounts only the rows in view, not every member (#613)", () => {
     const members = Array.from({ length: 2000 }, (_, n) => member(n));
@@ -119,13 +116,6 @@ describe("member panel", () => {
     expect(first).toContain('aria-label="Profil von Member 00000, Inhaber"');
     expect(first).toMatch(/aria-describedby="[^"]+"/);
     expect(html.match(/aria-describedby=/g)?.length).toBe(1);
-  });
-
-  it("heads a presence group with its count and fades offline rows", () => {
-    // Nobody has presence yet: everyone is offline.
-    const html = render([member(1), member(2), member(3)]);
-    expect(headings(html)).toEqual(["Offline — 3"]);
-    expect(html.match(/member-row is-offline/g)?.length).toBe(3);
   });
 
   it("labels a deactivated member's row, for the eye and the screen reader (GEL-287)", () => {

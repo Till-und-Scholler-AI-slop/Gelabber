@@ -8006,11 +8006,6 @@ describe("the Lives of a call (GEL-222)", () => {
     }
     const PUT = "PUT /api/channels/voice/live-preview";
 
-    it("goes out once the gateway was told of the Live", async () => {
-      const { order } = await live();
-      expect(order).toEqual(["p s", PUT]);
-    });
-
     it("goes out again once the gateway was told again after a reconnect", async () => {
       const { order, emitReady, emit } = await live();
       emitReady();

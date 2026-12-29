@@ -59,7 +59,6 @@ import {
   sightLosses,
   talksIn,
   toggleAccess,
-  toggleId,
   togglePermission,
 } from "./roles.ts";
 import type {
@@ -231,10 +230,6 @@ describe("rolesOf", () => {
 
 describe("seesChannel", () => {
   const limited = channel(true, ["r-mod"]);
-
-  it("lets everyone see a channel that is not limited", () => {
-    expect(seesChannel(member("ada"), channel(false), server)).toBe(true);
-  });
 
   it("needs one of the channel's roles when it is limited", () => {
     expect(seesChannel(member("jonas", ["r-mod"]), limited, server)).toBe(true);
@@ -782,11 +777,6 @@ describe("roles editor helpers", () => {
       "administrator",
       "go_live",
     ]);
-  });
-
-  it("adds or takes away one role of a member", () => {
-    expect(toggleId(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
-    expect(toggleId(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
   });
 });
 

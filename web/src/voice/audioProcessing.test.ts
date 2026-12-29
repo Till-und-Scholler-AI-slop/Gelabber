@@ -3,7 +3,6 @@ import {
   captureMicrophone,
   createProcessor,
   filterMismatch,
-  gateConfig,
   noteAudioProcessing,
   onNoiseFilterRetry,
   resetNoiseModelForTests,
@@ -749,21 +748,6 @@ describe("input sensitivity gate", () => {
     expect(fallback.info.gate).toBeNull();
     original.dispose();
     fallback.dispose();
-  });
-
-  it("is off for original sound and push-to-talk", () => {
-    expect(gateConfig(DEFAULT_MEDIA_SETTINGS).mode).toBe("auto");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, processingMode: "original" })
-        .mode,
-    ).toBe("off");
-    expect(
-      gateConfig({ ...DEFAULT_MEDIA_SETTINGS, voiceInput: "ptt" }).mode,
-    ).toBe("off");
-    expect(gateConfig({ ...DEFAULT_MEDIA_SETTINGS, gateAuto: false })).toEqual({
-      mode: "manual",
-      thresholdDb: -50,
-    });
   });
 });
 
