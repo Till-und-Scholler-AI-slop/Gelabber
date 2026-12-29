@@ -453,6 +453,8 @@ class Workflow(unittest.TestCase):
         ran, commands = run_areas({}, ['web/src/main.tsx'])
         self.assertEqual(ran, {'web'})
         self.assertIn('-c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD', commands)
+        # An earlier run passed the same merge (GEL-772).
+        self.assertEqual(run_areas({'REUSED_RUN': '42'}, ['web/src/main.tsx'])[0], set())
 
     def test_a_push_runs_the_areas_since_its_starting_point(self):
         # GEL-360: a merge into a version branch no longer runs every area;

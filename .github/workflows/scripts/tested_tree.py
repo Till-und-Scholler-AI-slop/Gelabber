@@ -17,6 +17,11 @@ areas in REUSABLE that the merged pull request's run passed on the same tree
 (GEL-771): `passed` reads the changed paths from stdin and prints those areas.
 It prints none when a path is a cache key input or the branch has lost an
 area's caches, because only pushes save caches.
+
+A pull request's run repeats an earlier green one when neither the merge's
+tree nor the base commit changed, for example after an amended commit
+message (GEL-772): `repeated` prints that run and copies its record, so a
+later push still finds what was tested.
 """
 import json
 import os
@@ -24,6 +29,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 ARTIFACT = 'tested-tree'
 WORKFLOW = '.github/workflows/ci.yml'
@@ -37,6 +43,8 @@ CACHE_INPUTS = ('Cargo.lock', 'Cargo.toml', 'package-lock.json', 'rust-toolchain
 CACHE_INPUT_PREFIXES = ('backend/media/Dockerfile', 'backend/build/', 'desktop/native/libwebrtc',
                         'desktop/native/scripts/build-libwebrtc', 'desktop/native/patches/', '.github/')
 
+# How many of a branch's green runs `repeated` looks at: each costs a download.
+RECENT = 5
 # The areas a push to a version branch can leave out, with the key prefixes of
 # the caches their jobs save.
 REUSABLE = {'backend': ('v0-rust-lint-', 'v0-rust-native-debian-'), 'web': ('node-cache-',), 'deploy': ()}
@@ -50,10 +58,11 @@ def gh(*args):
     return subprocess.check_output(('gh', *args), text=True)
 
 
-def record(areas, sha, tree, candidate=False, crates=None):
+def record(areas, sha, tree, candidate=False, crates=None, base=None):
     """What a pull request's run passed, as stored in the artifact. `crates`:
-    those whose tests ran (rust_tests.py), None for all."""
-    return {'schema': 1, 'sha': sha, 'tree': tree, 'candidate': candidate,
+    those whose tests ran (rust_tests.py), None for all. `base`: the commit
+    of the base branch that it was merged with."""
+    return {'schema': 1, 'sha': sha, 'tree': tree, 'base': base, 'candidate': candidate,
             'crates': 'all' if crates is None else sorted(crates),
             'areas': sorted(area for area, touched in areas.items()
                             if touched == 'true' and area != 'minio-build')}
@@ -106,14 +115,35 @@ def records(repo, sha, base='main'):
                          f'repos/{repo}/actions/runs?event=pull_request&status=success'
                          f'&head_sha={pull["head"]["sha"]}&per_page=100'))
     for run in candidate_runs([run for page in runs for run in page['workflow_runs']], pull, repo):
-        with tempfile.TemporaryDirectory() as folder:
-            try:
-                gh('run', 'download', str(run['id']), '--repo', repo, '--name', ARTIFACT, '--dir', folder)
-            except subprocess.CalledProcessError:
-                print(f'run {run["id"]} has no {ARTIFACT}', file=sys.stderr)
-                continue
-            tested = json.loads((Path(folder) / f'{ARTIFACT}.json').read_text())
-        yield run['id'], pull['number'], tested
+        tested = recorded(repo, run['id'])
+        if tested:
+            yield run['id'], pull['number'], tested
+
+
+def recorded(repo, run):
+    """The record of the run, or None when it left none."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            gh('run', 'download', str(run), '--repo', repo, '--name', ARTIFACT, '--dir', folder)
+        except subprocess.CalledProcessError:
+            print(f'run {run} has no {ARTIFACT}', file=sys.stderr)
+            return None
+        return json.loads((Path(folder) / f'{ARTIFACT}.json').read_text())
+
+
+def repeated(repo, branch, tree, base):
+    """An earlier green run of the pull request branch with this tree on this
+    base, as (run id, record), or None. The same diff started the same jobs."""
+    runs = json.loads(gh('api', f'repos/{repo}/actions/workflows/ci.yml/runs?event=pull_request&status=success'
+                               f'&branch={quote(branch, safe="")}&per_page={RECENT}'))['workflow_runs']
+    for run in runs:
+        if run['head_repository']['full_name'] != repo:
+            continue
+        tested = recorded(repo, run['id'])
+        if (tested and tested.get('schema') == 1 and tested.get('tree') == tree and tested.get('base') == base
+                and not tested.get('candidate')):
+            return run['id'], tested
+    return None
 
 
 def find(repo, sha, tree, candidate=False):
@@ -197,7 +227,7 @@ def main(argv):
             except (OSError, KeyError, TypeError, ValueError) as error:
                 print(f'cannot place the changes ({error}): all tests', file=sys.stderr)
         record_ = record(json.loads(os.environ['AREAS']), os.environ['GITHUB_SHA'], git('rev-parse', 'HEAD^{tree}'),
-                         os.environ.get('CANDIDATE') == 'true', crates)
+                         os.environ.get('CANDIDATE') == 'true', crates, git('rev-parse', 'HEAD^1'))
         Path(f'{ARTIFACT}.json').write_text(json.dumps(record_, indent=2) + '\n')
         print(json.dumps(record_))
     elif argv[:1] == ['find']:
@@ -208,6 +238,16 @@ def main(argv):
             print(f'::warning::no reuse: {error}', file=sys.stderr)
             run = None
         print(f'run={run or ""}')
+    elif argv[:1] == ['repeated']:
+        try:
+            found = repeated(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_HEAD_REF'],
+                             git('rev-parse', 'HEAD^{tree}'), git('rev-parse', 'HEAD^1'))
+        except Exception as error:  # noqa: BLE001 - any doubt means no reuse
+            print(f'::warning::no reuse: {error}', file=sys.stderr)
+            found = None
+        if found:
+            Path(f'{ARTIFACT}.json').write_text(json.dumps(found[1], indent=2) + '\n')
+        print(f'run={found[0] if found else ""}')
     elif argv[:1] == ['passed']:
         try:
             areas = passed(os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_REF_NAME'], os.environ['GITHUB_SHA'],
@@ -226,7 +266,7 @@ def main(argv):
             start = before
         print(f'since={start}')
     else:
-        sys.exit('usage: tested_tree.py record|find|passed|since')
+        sys.exit('usage: tested_tree.py record|find|passed|repeated|since')
 
 
 if __name__ == '__main__':
