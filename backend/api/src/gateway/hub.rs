@@ -1361,6 +1361,10 @@ impl Gateway {
         self.events.publish(draft).await
     }
 
+    pub async fn publish_all(&self, drafts: Vec<EventDraft>) -> Vec<(Uuid, ApiError)> {
+        self.events.publish_all(drafts).await
+    }
+
     pub async fn current_seq(&self, topic: Topic) -> Result<u64, ApiError> {
         self.events.current_seq(topic).await
     }
@@ -1709,6 +1713,32 @@ impl Gateway {
             })
             .await
             .map_err(redis_err)
+    }
+
+    /// [`Self::publish_user`] for many accounts of one change, in their order
+    /// and many per round trip. Returns the accounts whose frame failed.
+    pub async fn publish_users(
+        &self,
+        frames: impl IntoIterator<Item = (Uuid, &super::protocol::UserFrame)>,
+    ) -> Vec<(Uuid, ApiError)> {
+        self.connections.ensure_subscriber();
+        let mut failed = Vec::new();
+        let mut commands = Vec::new();
+        for (user, frame) in frames {
+            match serde_json::to_string(frame) {
+                Ok(raw) => {
+                    let mut command = redis::cmd("PUBLISH");
+                    command.arg(format!("{USER_PREFIX}{user}")).arg(raw);
+                    commands.push((user, command));
+                }
+                Err(err) => failed.push((
+                    user,
+                    ApiError::Internal(format!("serialize user frame: {err}")),
+                )),
+            }
+        }
+        failed.extend(self.connections.run_all(None, commands).await);
+        failed
     }
 
     /// Sends `frame` to every socket on every API process. Call it after
