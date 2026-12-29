@@ -34,10 +34,7 @@ function answer(status: number, body: unknown) {
   const fetch = vi.fn(async () =>
     status === 204
       ? new Response(null, { status })
-      : new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        }),
+      : Response.json(body, { status }),
   );
   vi.stubGlobal("fetch", fetch);
   return fetch;

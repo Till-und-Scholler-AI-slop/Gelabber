@@ -22,6 +22,7 @@ import {
   OperatorConversationEntry,
   OperatorConversationPage,
 } from "./OperatorConversation.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 type Request = { method: string; path: string };
 
@@ -47,19 +48,7 @@ beforeEach(() => {
     unread: 0,
     messages: [],
   };
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   // The page is in front: what it shows is read.
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.stubGlobal(
@@ -72,10 +61,7 @@ beforeEach(() => {
       fixture.requests.push(request);
       if (request.method === "PUT") {
         if (fixture.refuses)
-          return new Response(JSON.stringify({ error: "internal" }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" },
-          });
+          return Response.json({ error: "internal" }, { status: 500 });
         fixture.inbox = {
           ...fixture.inbox,
           unread: 0,
@@ -86,9 +72,7 @@ beforeEach(() => {
         };
         return new Response(null, { status: 204 });
       }
-      return new Response(JSON.stringify(fixture.inbox), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json(fixture.inbox);
     }),
   );
 });

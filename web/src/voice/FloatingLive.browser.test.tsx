@@ -43,7 +43,6 @@ vi.mock("./callPlace.ts", () => ({
   useCallPlace: () => ({ members: MEMBERS, channels: channels.list }),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { NotificationOfferView } from "../components/NotificationOffer.tsx";
@@ -63,6 +62,8 @@ import { CallSoundButton } from "./QuickCallSettings.tsx";
 import { useVoiceRoster } from "./roster.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { IDLE_VOICE, useVoice, type VoiceState } from "./voiceStore.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { pictureStream, stopPictures } from "./pictureStream.testing.ts";
 
 /** The call bar's height, as VoiceSessionControls measures it into
  * `--lr-media-space`. */
@@ -260,31 +261,6 @@ function Shell({
   );
 }
 
-const stops: (() => void)[] = [];
-
-/** A stream with a moving picture, as a Live sends one. */
-function pictureStream(): MediaStream {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 36;
-  const context = canvas.getContext("2d")!;
-  let frame = 0;
-  let next = 0;
-  const draw = () => {
-    frame += 1;
-    context.fillStyle = frame % 2 ? "#246" : "#642";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    next = requestAnimationFrame(draw);
-  };
-  draw();
-  const stream = canvas.captureStream();
-  stops.push(() => {
-    cancelAnimationFrame(next);
-    stream.getTracks().forEach((track) => track.stop());
-  });
-  return stream;
-}
-
 function inCall(patch: Partial<VoiceState>): void {
   useVoice.setState({
     ...IDLE_VOICE,
@@ -364,19 +340,7 @@ beforeEach(async () => {
     hidden: null,
     chosen: null,
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
 });
 
 afterEach(() => {
@@ -385,7 +349,7 @@ afterEach(() => {
   document.documentElement.style.removeProperty("--lr-media-space");
   document.documentElement.style.removeProperty("--lr-toast-space");
   useVoiceRoster.setState({ live: {} });
-  for (const stop of stops.splice(0)) stop();
+  stopPictures();
   useVoice.setState({ ...IDLE_VOICE });
 });
 

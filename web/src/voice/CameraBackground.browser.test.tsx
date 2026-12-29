@@ -24,6 +24,7 @@ import {
 import { voice } from "./sessionState.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
+import { silentGateway } from "./gateway.testing.ts";
 
 const SLOW = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.";
 const ROOM = [200, 60, 20] as const;
@@ -89,15 +90,7 @@ beforeEach(() => {
   });
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getUserMedia: async () => openCamera(),
   });
   useVoice.setState({ status: "joined", serverId: "s", channelId: "c" });

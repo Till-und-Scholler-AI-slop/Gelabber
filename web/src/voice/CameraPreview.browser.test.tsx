@@ -7,6 +7,7 @@ import { configureVoice, resetVoiceForTests, useVoice } from "./session.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 import { VoiceControls } from "../components/VoiceControls.tsx";
+import { silentGateway } from "./gateway.testing.ts";
 
 /** Every capture the page was given, with what it asked for. */
 let captures: { stream: MediaStream; asked: MediaTrackConstraints }[] = [];
@@ -37,15 +38,7 @@ beforeEach(() => {
   );
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getUserMedia: async ({ video }) => {
       if (refuse) throw refuse;
       const canvas = document.createElement("canvas");

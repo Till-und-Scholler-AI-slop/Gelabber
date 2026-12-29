@@ -16,42 +16,19 @@ vi.mock("../auth/session.ts", () => ({
 }));
 
 import { BlockedServerNotice } from "./BlockedServerNotice.tsx";
+import { fakeServer } from "./fixtures.testing.ts";
 
-const server = (
-  role: Server["role"],
-  block: Measure | null = null,
-): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Abendrunde",
-  owner_id: role === "owner" ? "me" : "owner",
-  created_at: "2026-01-01T00:00:00Z",
-  role,
-  permissions: [],
-  member_permissions: [],
-  blocked: true,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  block,
-});
+const server = (role: Server["role"], block: Measure | null = null): Server =>
+  fakeServer({
+    id: "s1",
+    name: "Abendrunde",
+    owner_id: role === "owner" ? "me" : "owner",
+    created_at: "2026-01-01T00:00:00Z",
+    role,
+    permissions: [],
+    blocked: true,
+    block,
+  });
 
 const block = (overrides: Partial<Measure> = {}): Measure => ({
   reason: "Spam im Verzeichnis",

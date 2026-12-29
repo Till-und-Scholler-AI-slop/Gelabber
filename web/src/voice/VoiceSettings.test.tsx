@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -20,21 +19,7 @@ vi.mock("./devices.ts", async (original) => {
 const route = vi.hoisted(() => ({ hash: "" }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
-  Link: ({
-    to,
-    params,
-    className,
-    children,
-  }: {
-    to: string;
-    params?: { area?: string };
-    className?: string;
-    children: ReactNode;
-  }) => (
-    <a href={to.replace("$area", params?.area ?? "")} className={className}>
-      {children}
-    </a>
-  ),
+  ...(await import("../components/settingsLink.testing.tsx")),
   useLocation: (options?: {
     select?: (location: { hash: string }) => unknown;
   }) =>

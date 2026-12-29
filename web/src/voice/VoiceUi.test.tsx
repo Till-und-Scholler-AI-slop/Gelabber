@@ -8,6 +8,7 @@ import { useLocale } from "../i18n/locale.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { VoiceFlags } from "./roster.ts";
 import type { VoiceState } from "./session.ts";
+import { IDLE_VOICE } from "./voiceStore.ts";
 
 const fixture = vi.hoisted(() => ({
   voice: {} as VoiceState,
@@ -182,6 +183,7 @@ import { CallSound } from "./QuickCallSettings.tsx";
 import { resetPushToTalkForTests, usePushToTalk } from "./pushToTalk.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
 
 const stream = { id: "source-from-a" } as MediaStream;
 const server = {
@@ -218,34 +220,7 @@ function entry(html: string, label: string): string | null {
 }
 
 beforeEach(() => {
-  fixture.voice = {
-    status: "idle",
-    connection: "idle",
-    mic: "live",
-    lostCall: null,
-    serverId: null,
-    channelId: null,
-    channelName: null,
-    muted: false,
-    deafened: false,
-    modMuted: false,
-    modDeafened: false,
-    testMuted: false,
-    cameraPreview: false,
-    camera: false,
-    sharing: false,
-    liveSeat: "ready",
-    sourceWatchSupported: true,
-    sourceAudio: { s: "off" },
-    sourceSubscriptions: {},
-    liveViewModes: {},
-    liveLimits: {},
-    localCamera: null,
-    localScreen: null,
-    remote: {},
-    participants: {},
-    playbackBlocked: false,
-  };
+  fixture.voice = { ...IDLE_VOICE, sourceWatchSupported: true };
   fixture.roster = {};
   fixture.watches = {};
   fixture.live = {
@@ -277,21 +252,7 @@ describe("active media UI", () => {
       <VoiceRoom
         server={{
           ...server,
-          members: [
-            {
-              user_id: "alice",
-              name: "Alice",
-              username: "alice",
-              avatar_url: null,
-              nickname: null,
-              server_avatar_url: null,
-              joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
-          ],
+          members: [fakeMember("alice", "Alice", { joined_at: "" })],
         }}
         channelId="stage"
         channelName="Stage"
@@ -360,33 +321,12 @@ describe("active media UI", () => {
         server={{
           ...server,
           members: [
-            {
-              user_id: "alice",
-              name: "Alice",
-              username: "alice",
+            fakeMember("alice", "Alice", {
               avatar_url:
                 "/api/avatars/0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60/7c9e6679-7425-40de-944b-e07fc1f90ae7",
-              nickname: null,
-              server_avatar_url: null,
               joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
-            {
-              user_id: "bob",
-              name: "Bob",
-              username: "bob",
-              avatar_url: null,
-              nickname: null,
-              server_avatar_url: null,
-              joined_at: "",
-              deactivated: false,
-              bot: false,
-              role: "member",
-              role_ids: [],
-            },
+            }),
+            fakeMember("bob", "Bob", { joined_at: "" }),
           ],
         }}
         channelId="stage"
@@ -1540,19 +1480,7 @@ describe("active media UI", () => {
       ["jonas", "Jonas"],
       ["mira", "Mira"],
       ["tom", "Tom"],
-    ].map(([user_id, name]) => ({
-      user_id,
-      name,
-      username: name.toLowerCase(),
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: "",
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    }));
+    ].map(([user_id, name]) => fakeMember(user_id, name, { joined_at: "" }));
     const home = { ...server, members: people } as unknown as ServerDetail;
     fixture.live = { a: { sofa: { jonas: { s: true } } } };
     fixture.roster = {

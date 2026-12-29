@@ -14,19 +14,11 @@ import {
   useSession,
 } from "./session.ts";
 import type { User } from "./types.ts";
+import { fakeUser } from "./user.testing.ts";
 
 const NO_CONSENT = { accept_terms: false, age_confirmed: false };
 
-const ada: User = {
-  id: "user-a",
-  email: "ada@example.com",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-13T00:00:00Z",
-  locale: "de",
-};
+const ada = fakeUser("user-a", "Ada", { created_at: "2026-09-13T00:00:00Z" });
 const bob: User = {
   ...ada,
   id: "user-b",
@@ -35,18 +27,7 @@ const bob: User = {
 };
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
-function deferred() {
-  let resolve!: (response: Response) => void;
-  const promise = new Promise<Response>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
+  return Response.json(body, { status });
 }
 
 type Call = { key: string; init: RequestInit };
@@ -80,7 +61,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("does not repeat A's profile write after another tab changes the cookie to B", async () => {
-    const firstPatch = deferred();
+    const firstPatch = Promise.withResolvers<Response>();
     let cookieUser = ada;
     let writes = 0;
     const calls = install({
@@ -116,7 +97,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("a late A 401 preserves B's session, cache, and gateway", async () => {
-    const oldResponse = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
     let who = ada;
     install({
       "POST /api/auth/login": () =>
@@ -144,7 +125,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("retries exactly once with renewed CSRF when the same identity still holds", async () => {
-    const firstPatch = deferred();
+    const firstPatch = Promise.withResolvers<Response>();
     let writes = 0;
     const calls = install({
       "POST /api/auth/login": () =>
@@ -173,7 +154,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("skips bootstrap and retry when A's CSRF error arrives after B login", async () => {
-    const firstPatch = deferred();
+    const firstPatch = Promise.withResolvers<Response>();
     let who = ada;
     let writes = 0;
     const calls = install({
@@ -203,8 +184,8 @@ describe("controlled responses across session changes", () => {
   });
 
   it("ignores a CSRF bootstrap already in flight when logout wins", async () => {
-    const bootstrap = deferred();
-    const bootstrapStarted = deferred();
+    const bootstrap = Promise.withResolvers<Response>();
+    const bootstrapStarted = Promise.withResolvers<Response>();
     let writes = 0;
     const calls = install({
       "POST /api/auth/login": () =>
@@ -243,8 +224,8 @@ describe("controlled responses across session changes", () => {
   it.each(["login", "register", "bootstrap"])(
     "a late %s cannot undo logout",
     async (operation) => {
-      const oldResponse = deferred();
-      const started = deferred();
+      const oldResponse = Promise.withResolvers<Response>();
+      const started = Promise.withResolvers<Response>();
       const hold = () => {
         started.resolve(json(200, {}));
         return oldResponse.promise;
@@ -289,8 +270,8 @@ describe("controlled responses across session changes", () => {
   );
 
   it("a route-guard bootstrap queued during login cannot undo the successful sign-in", async () => {
-    const response = deferred(),
-      started = deferred();
+    const response = Promise.withResolvers<Response>(),
+      started = Promise.withResolvers<Response>();
     const calls = install({
       "POST /api/auth/login": () => {
         started.resolve(json(200, {}));
@@ -315,7 +296,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("a late success cannot replace B's CSRF token", async () => {
-    const oldResponse = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
     let who = ada;
     install({
       "POST /api/auth/login": () =>
@@ -333,7 +314,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("same-account sign-in drops the previous session cache and held GET payload", async () => {
-    const oldResponse = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
     install({
       "POST /api/auth/login": () =>
         json(200, { user: ada, csrf_token: "csrf-a" }),
@@ -356,7 +337,7 @@ describe("controlled responses across session changes", () => {
   });
 
   it("does not let an old anonymous 401 sign out a new anonymous-to-A login", async () => {
-    const oldResponse = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
     install({
       "GET /api/servers": () => oldResponse.promise,
       "POST /api/auth/login": () =>
@@ -372,7 +353,7 @@ describe("controlled responses across session changes", () => {
   it.each([401, 403])(
     "rejects stale effects even after A logs back in (status %s)",
     async (status) => {
-      const oldResponse = deferred();
+      const oldResponse = Promise.withResolvers<Response>();
       let writes = 0;
       const calls = install({
         "POST /api/auth/login": () =>
@@ -416,7 +397,7 @@ describe("controlled responses across session changes", () => {
           finishBody = resolve;
         }),
     );
-    const bodyStarted = deferred();
+    const bodyStarted = Promise.withResolvers<Response>();
     const originalText = response.text;
     response.text = () => {
       bodyStarted.resolve(json(200, {}));
@@ -439,8 +420,8 @@ describe("controlled responses across session changes", () => {
   });
 
   it("does not let a failed old bootstrap make the new login anonymous", async () => {
-    const oldResponse = deferred();
-    const started = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<Response>();
     install({
       "GET /api/auth/session": () => {
         started.resolve(json(200, {}));
@@ -460,8 +441,8 @@ describe("controlled responses across session changes", () => {
   });
 
   it("serializes a newer login behind an already-started login", async () => {
-    const oldResponse = deferred();
-    const started = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<Response>();
     let attempts = 0;
     install({
       "POST /api/auth/login": () =>
@@ -583,8 +564,8 @@ describe("controlled responses across session changes", () => {
   );
 
   it("retries logout for A without restoring A in the UI", async () => {
-    const sessionResponse = deferred();
-    const sessionStarted = deferred();
+    const sessionResponse = Promise.withResolvers<Response>();
+    const sessionStarted = Promise.withResolvers<Response>();
     let attempts = 0;
     const calls = install({
       "POST /api/auth/login": () =>
@@ -645,8 +626,8 @@ describe("controlled responses across session changes", () => {
   });
 
   it("a late logout response cannot replace B's token", async () => {
-    const oldResponse = deferred();
-    const started = deferred();
+    const oldResponse = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<Response>();
     let who = ada;
     install({
       "POST /api/auth/login": () =>
@@ -670,8 +651,8 @@ describe("controlled responses across session changes", () => {
 
   it("an aborted intent cannot retry even if the mock bootstrap returns successfully", async () => {
     const controller = new AbortController();
-    const sessionResponse = deferred();
-    const sessionStarted = deferred();
+    const sessionResponse = Promise.withResolvers<Response>();
+    const sessionStarted = Promise.withResolvers<Response>();
     let writes = 0;
     const calls = install({
       "POST /api/auth/login": () =>

@@ -33,6 +33,7 @@ import {
   useVoice,
 } from "./session.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { silentGateway } from "./gateway.testing.ts";
 
 /** What the picker hands over next. */
 let surface = "monitor";
@@ -60,15 +61,7 @@ beforeEach(() => {
   useMediaSettings.getState().patch({ sourceAudioShare: "on" });
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: () => {},
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(),
     getDisplayMedia: async () => capture(),
     firstPicture: async () => {},
   });
