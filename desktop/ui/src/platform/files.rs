@@ -49,15 +49,20 @@ impl Request {
     }
 }
 
+/// `patterns`, written in lower case, in both cases: not every chooser
+/// matches a pattern regardless of case.
 fn owned(patterns: &[&str]) -> Vec<String> {
-    patterns.iter().map(|p| (*p).to_owned()).collect()
+    let upper = patterns.iter().map(|p| p.to_uppercase());
+    let upper = upper.filter(|p| !patterns.contains(&p.as_str()));
+    patterns
+        .iter()
+        .map(|p| (*p).to_owned())
+        .chain(upper)
+        .collect()
 }
 
-/// The pictures the chat shows (#574), in both cases: not every chooser
-/// matches a pattern regardless of case.
-const PICTURES: &[&str] = &[
-    "*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp", "*.JPG", "*.JPEG", "*.PNG", "*.GIF", "*.WEBP",
-];
+/// The pictures the chat shows (#574).
+const PICTURES: &[&str] = &["*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp"];
 
 /// What a chooser said.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1137,6 +1142,38 @@ mod tests {
 
     fn image(mode: Mode) -> Request {
         Request::new("Bild", &["*.png"], mode)
+    }
+
+    /// GEL-843: a camera's `IMG_0001.JPG` shows in every picker, also where
+    /// the chooser tells upper from lower case.
+    #[test]
+    fn pictures_with_an_upper_case_ending_can_be_chosen() {
+        let pictures = &crate::screens::settings::controls::IMAGE_FILTER;
+        let feedback = &crate::screens::feedback::dialog::FILTER;
+        let mut asked = attach_request("Datei anhängen");
+        // Its first filter takes any file.
+        asked.filters.remove(0);
+        for request in [
+            Request::new("Bild", pictures, Mode::Open),
+            Request::new("Bild", feedback, Mode::Open),
+            asked,
+        ] {
+            let programs = programs(&nothing(), &request);
+            let zenity = &programs
+                .iter()
+                .find(|(p, _)| p.contains("zenity"))
+                .unwrap()
+                .1;
+            let filter = zenity
+                .iter()
+                .find(|a| a.starts_with("--file-filter="))
+                .unwrap();
+            let shown: Vec<&str> = filter.split(' ').collect();
+            for ending in ["*.jpg", "*.JPG", "*.JPEG", "*.png", "*.PNG", "*.WEBP"] {
+                let times = shown.iter().filter(|p| **p == ending).count();
+                assert_eq!(times, 1, "{ending} in {filter}");
+            }
+        }
     }
 
     /// Without a portal on the bus and without the programs: the window.
