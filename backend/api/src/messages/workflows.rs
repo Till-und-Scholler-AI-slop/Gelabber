@@ -314,9 +314,16 @@ async fn read(
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let mut tx = state.db.begin().await?;
     if let super::MessagingChannel::Server { member, .. } = &access {
+        // Not the channel lock: writers draw `created_order` under it and hold
+        // it until they commit, so nothing uncommitted lies below a message
+        // that is visible here. The upsert's row lock orders the account's
+        // own reads.
         membership::lock_server_conn(&mut tx, member.server.id, false).await?;
+    } else {
+        // A deleted DM goes channel first, then memberships: without this
+        // lock that deadlocks with the membership held below.
+        delivery::lock_channel(&mut tx, channel_id).await?;
     }
-    delivery::lock_channel(&mut tx, channel_id).await?;
     let channel = crate::servers::channel::get(&mut *tx, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -363,8 +370,9 @@ async fn read(
     // Nothing to read in an empty conversation.
     let Some((message_id, at, created_order)) = newest else {
         let row = read_states(user.id, Some(channel_id), None)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         tx.commit().await?;
         return Ok(row);
     };
@@ -373,7 +381,12 @@ async fn read(
         SET membership_at=EXCLUDED.membership_at,message_at=EXCLUDED.message_at,message_id=EXCLUDED.message_id,created_order=EXCLUDED.created_order
         WHERE channel_read_state.membership_at<>EXCLUDED.membership_at
            OR channel_read_state.created_order<EXCLUDED.created_order")
-        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await?
+        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await
+        // A post is deleted without the server's row ([`raced`]).
+        .map_err(|err| match raced(&err) {
+            true => ApiError::NotFound,
+            false => err.into(),
+        })?
         .rows_affected() > 0;
     let row = read_states(user.id, Some(channel_id), None)
         .fetch_one(&mut *tx)
