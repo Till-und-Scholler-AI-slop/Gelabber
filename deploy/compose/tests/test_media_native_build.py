@@ -174,6 +174,96 @@ class DebianArchiveIntegrity(unittest.TestCase):
         self.assertEqual(calls, "")
 
 
+class NativeDependencyReuse(unittest.TestCase):
+    """Outside CI a checkout's first build starts from the dependencies of the
+    last full build (GEL-770). Docker is a stand-in that "compiles" into the
+    folder mounted as the target; cp copies where the system cannot clone."""
+    FULL = ("nextest", "run", "--locked", "--workspace", "--all-targets")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.commands = self.root / "commands"
+        self.commands.mkdir()
+        self.command("docker", """#!/usr/bin/env python3
+import os, pathlib, sys
+if sys.argv[1:3] == ['image', 'inspect']:
+    print('sha256:' + os.environ['IMAGE'] * 64)
+    sys.exit()
+inside = next(a for a in sys.argv if a.startswith('CARGO_TARGET_DIR=')).split('=', 1)[1]
+host = next(a for a in sys.argv if a.endswith(':' + inside)).rsplit(':', 1)[0]
+build = pathlib.Path(host) / 'debug/build'
+print('inside', inside)
+for crate in ('mediasoup-sys', 'gelabber-api'):
+    print(crate, 'reused' if (build / crate / 'out').exists() else 'compiled')
+    (build / crate).mkdir(parents=True, exist_ok=True)
+    (build / crate / 'out').write_text('built')
+sys.exit(int(os.environ.get('EXIT', '0')))
+""")
+        self.command("cp", """#!/bin/sh
+case $1 in
+  -cRp|-a) [ -z "${NO_CLONE:-}" ] || exit 1; [ "$1" = -a ] && shift; shift; exec /bin/cp -Rp "$@" ;;
+esac
+exec /bin/cp "$@"
+""")
+
+    def command(self, name, script):
+        (self.commands / name).write_text(script)
+        (self.commands / name).chmod(0o755)
+
+    def build(self, checkout, *arguments, lock="one", **env):
+        workspace = self.root / checkout
+        (workspace / "backend").mkdir(parents=True, exist_ok=True)
+        (workspace / "backend/Cargo.toml").write_text("[workspace]\n")
+        (workspace / "backend/Cargo.lock").write_text(lock)
+        environment = {**os.environ, "PATH": f"{self.commands}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(workspace),
+                       "CARGO_HOME": str(self.root / "cargo"), "XDG_CACHE_HOME": str(self.root / "cache"),
+                       "UPGRADE_FROM": "v0", "IMAGE": "a", **env}
+        if "GITHUB_ACTIONS" not in env:
+            environment.pop("GITHUB_ACTIONS", None)
+        result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), *(arguments or self.FULL)],
+                                env=environment, capture_output=True, text=True, timeout=30)
+        return result, dict(line.split() for line in result.stdout.splitlines())
+
+    def test_a_new_checkout_reuses_the_dependencies_and_compiles_its_own_crates(self):
+        _, first = self.build("first")
+        self.assertEqual(first["mediasoup-sys"], "compiled")
+        result, second = self.build("second", "nextest", "run", "-p", "gelabber-api")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((second["mediasoup-sys"], second["gelabber-api"]), ("reused", "compiled"))
+        # Meson's absolute paths in the clone hold only at one place.
+        self.assertEqual(first["inside"], second["inside"])
+
+    def test_another_image_or_profile_compiles_its_own(self):
+        self.build("first")
+        self.assertEqual(self.build("image", IMAGE="b")[1]["mediasoup-sys"], "compiled")
+        self.assertEqual(self.build("profile", CARGO_PROFILE_DEV_DEBUG="0")[1]["mediasoup-sys"], "compiled")
+
+    def test_only_a_full_build_that_passed_is_saved(self):
+        self.build("partial", "nextest", "run", "-p", "gelabber-api")
+        result, _ = self.build("failed", EXIT="100")
+        self.assertEqual(result.returncode, 100)
+        self.assertEqual(self.build("next")[1]["mediasoup-sys"], "compiled")
+
+    def test_a_changed_lock_file_replaces_what_was_saved(self):
+        self.build("first")
+        self.build("second", lock="two")
+        [saved] = (self.root / "cache/gelabber-native-deps").iterdir()
+        self.assertEqual((saved / "Cargo.lock").read_text(), "two")
+
+    def test_without_copy_on_write_everything_is_compiled_and_nothing_left_behind(self):
+        result, _ = self.build("first", NO_CLONE="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.build("second", NO_CLONE="1")[1]["mediasoup-sys"], "compiled")
+        self.assertEqual(list((self.root / "cache/gelabber-native-deps").iterdir()), [])
+
+    def test_ci_keeps_its_own_cache_and_path(self):
+        _, first = self.build("first", GITHUB_ACTIONS="true")
+        self.assertEqual(first["inside"], str(self.root / "first/backend/target/native-debian"))
+        self.assertFalse((self.root / "cache").exists())
+
+
 class NativeCiBoundary(unittest.TestCase):
     """Execute the wrapper with a recording Docker boundary, never a daemon."""
     def run_wrapper(self, *, image="sha256:" + "a" * 64, exit_code=0,
@@ -195,7 +285,7 @@ class NativeCiBoundary(unittest.TestCase):
             docker.chmod(0o755)
             result = subprocess.run(["sh", str(ROOT / "backend/build/run-native-ci.sh"), *arguments],
                                     env={**os.environ, "PATH": str(commands) + os.pathsep + os.environ["PATH"],
-                                         "GITHUB_WORKSPACE": str(workspace), "CARGO_HOME": str(cache),
+                                         "GITHUB_WORKSPACE": str(workspace), "GITHUB_ACTIONS": "true", "CARGO_HOME": str(cache),
                                          "PYTHON": "/foreign/host/python", "CI_TEST_CALLS": str(calls),
                                          "CI_TEST_IMAGE": image, "CI_TEST_EXIT": str(exit_code)},
                                     capture_output=True, text=True, timeout=10)
