@@ -2367,7 +2367,7 @@ fn save_new_password(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
 }
 
 /// A reset that removed a provider's sign-in says so and leads to
-/// Einstellungen › Sicherheit; one that removed none says nothing of it.
+/// Einstellungen › Anmeldung & Sicherheit; one that removed none says nothing of it.
 #[test]
 fn a_reset_that_removed_a_provider_sign_in_says_so() {
     let _config = TempConfig::new("auth-reset-providers");
@@ -2376,11 +2376,11 @@ fn a_reset_that_removed_a_provider_sign_in_says_so() {
     save_new_password(&mut harness);
     wait_for_text(
         &mut harness,
-        "Verbinde deinen Anbieter unter Sicherheit neu.",
+        "Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu.",
     );
-    click_role(&mut harness, Role::Button, "Sicherheit");
-    wait_for(&mut harness, "Einstellungen › Sicherheit", |h| {
-        h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Verbinde deinen Anbieter unter Sicherheit neu.").is_none()
+    click_role(&mut harness, Role::Button, "Anmeldung & Sicherheit");
+    wait_for(&mut harness, "the page", |h| {
+        h.query_by_label("Passwort geändert. Andere Geräte sind abgemeldet. Verbinde deinen Anbieter unter Anmeldung & Sicherheit neu.").is_none()
     });
     assert_eq!(href(&mut harness), "/settings/security");
 

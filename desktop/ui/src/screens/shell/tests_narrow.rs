@@ -205,20 +205,24 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     assert!(last.bottom() < next.top(), "{last:?} {next:?}");
 }
 
-/// A voice channel at 320 points: the buttons beside "Beitreten" go under
-/// it.
+/// A voice channel at 320 points: "Beitreten" and the buttons beside it fit
+/// in the window, apart from each other.
 #[test]
 fn the_smallest_window_keeps_the_voice_buttons_whole() {
     let _config = TempConfig::new("narrow-voice");
     let route = format!("/s/{HOME}/c/{WOHNZIMMER}");
     let (_api, h) = app(&route, "200", 480.0, 1200.0);
     assert!(close(width(&h), 320.0));
+    let mut left = 0.0;
     for label in [
-        voice::room_test_microphone(),
+        voice::room_join(),
+        voice::controls_mute(),
         voice_settings::quick_call_settings(),
     ] {
         let r = rect(&h, label);
+        assert!(r.left() >= left, "{label} {r:?} overlaps the one before");
         assert!(r.right() <= 320.0, "{label} {r:?} is cut off");
+        left = r.right();
     }
 }
 

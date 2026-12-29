@@ -96,6 +96,24 @@ pub fn paint_turned(
     color: Color32,
     quarters: u8,
 ) {
+    paint_as(painter, icon, min, size, color, quarters, false);
+}
+
+/// The icon around `center` with its left and right swapped.
+pub fn paint_mirrored(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color32) {
+    let min = center - Vec2::splat(size / 2.0);
+    paint_as(painter, icon, min, size, color, 0, true);
+}
+
+fn paint_as(
+    painter: &Painter,
+    icon: Icon,
+    min: Pos2,
+    size: f32,
+    color: Color32,
+    quarters: u8,
+    mirrored: bool,
+) {
     let ctx = painter.ctx();
     let ppp = ctx.pixels_per_point();
     let (x, y) = (min.x * ppp, min.y * ppp);
@@ -139,7 +157,8 @@ pub fn paint_turned(
         Vec2::new(w as f32 / ppp, h as f32 / ppp),
     );
     if quarters.is_multiple_of(4) {
-        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        let (left, right) = if mirrored { (1.0, 0.0) } else { (0.0, 1.0) };
+        let uv = Rect::from_min_max(Pos2::new(left, 0.0), Pos2::new(right, 1.0));
         painter.image(texture.id(), rect, uv, color);
         return;
     }

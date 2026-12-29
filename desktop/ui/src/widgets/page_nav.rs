@@ -2,6 +2,7 @@
 //! how a page comes in when another one is chosen. Where the window has no
 //! room for the list beside the page, the list is a page of its own and
 //! "Zurück" leads back to it: the caller draws [`PageNav`] into the page.
+//! A search over it finds what the pages hold, in the list's place.
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
@@ -11,6 +12,9 @@ use crate::icons::Icon;
 use crate::screens::layout::HEADER_HEIGHT;
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, motion, space};
+
+/// The height of the search field.
+const FIELD: f32 = 37.0;
 
 /// One page in the list.
 #[derive(Clone, Debug)]
@@ -44,9 +48,31 @@ pub struct PageGroup {
     pub links: Vec<PageLink>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Something the search found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageHit {
+    pub label: String,
+    /// The page it is on.
+    pub detail: String,
+    /// What [`PageNavEvent::Found`] says when it is chosen.
+    pub to: String,
+}
+
+/// The search over the list.
+#[derive(Clone, Copy)]
+pub struct PageSearch<'a> {
+    /// Names the field, in it while it is empty.
+    pub label: &'a str,
+    /// Where nothing was found.
+    pub nothing: &'a str,
+    /// The hits for what was typed, the best first.
+    pub find: &'a dyn Fn(&str) -> Vec<PageHit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageNavEvent {
     Open(&'static str),
+    Found(String),
     /// The arrow in the head: out of the settings.
     Back,
 }
@@ -58,6 +84,19 @@ pub struct PageNav<'a> {
     back: &'a str,
     groups: &'a [PageGroup],
     current: Option<&'static str>,
+    search: Option<PageSearch<'a>>,
+}
+
+/// What is typed in the search, while the list is shown.
+#[derive(Clone, Debug, Default)]
+struct Typed {
+    query: String,
+    /// The hit Enter opens.
+    active: usize,
+    /// The field had the focus then: Esc takes it before the frame starts.
+    focused: bool,
+    /// The frame it was shown in last: away from the list it is forgotten.
+    frame: u64,
 }
 
 impl<'a> PageNav<'a> {
@@ -74,7 +113,13 @@ impl<'a> PageNav<'a> {
             back,
             groups,
             current: None,
+            search: None,
         }
+    }
+
+    pub fn search(mut self, search: PageSearch<'a>) -> Self {
+        self.search = Some(search);
+        self
     }
 
     pub fn current(mut self, page: Option<&'static str>) -> Self {
@@ -115,7 +160,17 @@ impl<'a> PageNav<'a> {
         let at = pos2(left, arrow.center().y - title.height() / 2.0);
         title.paint(ui.painter(), at);
 
-        let list = Rect::from_min_max(pos2(area.left(), area.top() + HEADER_HEIGHT), area.max);
+        let mut top = area.top() + HEADER_HEIGHT;
+        let mut hits = None;
+        if let Some(search) = &self.search {
+            let field = Rect::from_min_size(
+                pos2(area.left() + space::S2, top),
+                vec2(area.width() - 2.0 * space::S2, FIELD),
+            );
+            top = field.bottom() + space::S1;
+            hits = self.field(ui, search, field, &mut event);
+        }
+        let list = Rect::from_min_max(pos2(area.left(), top), area.max);
         let mut child = ui.new_child(UiBuilder::new().max_rect(list));
         child.set_clip_rect(list.intersect(ui.clip_rect()));
         child.spacing_mut().scroll.floating_allocated_width = 0.0;
@@ -124,11 +179,154 @@ impl<'a> PageNav<'a> {
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                if let Some(id) = self.links(ui, &theme) {
-                    event = Some(PageNavEvent::Open(id));
+                match (&hits, &self.search) {
+                    (Some((hits, active)), Some(search)) => {
+                        if let Some(to) = self.hits(ui, &theme, search, hits, *active) {
+                            event = Some(PageNavEvent::Found(to));
+                        }
+                    }
+                    _ => {
+                        if let Some(id) = self.links(ui, &theme) {
+                            event = Some(PageNavEvent::Open(id));
+                        }
+                    }
                 }
             });
+        if matches!(event, Some(PageNavEvent::Found(_))) {
+            self.keep(ui, Typed::default());
+        }
         event
+    }
+
+    fn keep(&self, ui: &Ui, typed: Typed) {
+        ui.data_mut(|d| d.insert_temp(self.id.with("typed"), typed));
+    }
+
+    /// The search field, and the hits with the one Enter opens once
+    /// something is typed. The arrows go through them, Esc empties the field.
+    fn field(
+        &self,
+        ui: &mut Ui,
+        search: &PageSearch<'_>,
+        at: Rect,
+        event: &mut Option<PageNavEvent>,
+    ) -> Option<(Vec<PageHit>, usize)> {
+        let ctx = ui.ctx().clone();
+        let frame = ctx.cumulative_frame_nr();
+        let mut typed = ui
+            .data(|d| d.get_temp::<Typed>(self.id.with("typed")))
+            .filter(|typed| typed.frame + 1 >= frame)
+            .unwrap_or_default();
+        typed.frame = frame;
+        let id = super::field::field_id(self.id.with("search"));
+        let focused = ctx.memory(|m| m.has_focus(id)) || typed.focused;
+        let before = typed.query.clone();
+        if focused && !typed.query.is_empty() {
+            let none = egui::Modifiers::NONE;
+            let key = |key| ctx.input_mut(|i| i.consume_key(none, key));
+            if key(egui::Key::Escape) {
+                typed.query.clear();
+            }
+            typed.active += usize::from(key(egui::Key::ArrowDown));
+            typed.active -= usize::from(key(egui::Key::ArrowUp) && typed.active > 0);
+        }
+        let mut child = ui.new_child(UiBuilder::new().max_rect(at));
+        let field = super::TextField::new(self.id.with("search"), &mut typed.query)
+            .name(search.label)
+            .placeholder(search.label)
+            .show(&mut child);
+        // Emptied by Esc, or left with Enter, the field keeps the focus.
+        if focused && !field.response.has_focus() && (field.submitted || typed.query != before) {
+            field.response.request_focus();
+        }
+        typed.focused = ctx.memory(|m| m.has_focus(id));
+        if typed.query != before {
+            typed.active = 0;
+        }
+        let query = typed.query.trim();
+        if query.is_empty() {
+            self.keep(ui, typed);
+            return None;
+        }
+        let hits = (search.find)(query);
+        typed.active = typed.active.min(hits.len().saturating_sub(1));
+        if field.submitted
+            && let Some(hit) = hits.get(typed.active)
+        {
+            *event = Some(PageNavEvent::Found(hit.to.clone()));
+        }
+        let active = typed.active;
+        self.keep(ui, typed);
+        Some((hits, active))
+    }
+
+    fn hits(
+        &self,
+        ui: &mut Ui,
+        theme: &Theme,
+        search: &PageSearch<'_>,
+        hits: &[PageHit],
+        active: usize,
+    ) -> Option<String> {
+        let c = &theme.c;
+        let width = ui.available_width();
+        if hits.is_empty() {
+            let block = Block::single(ui, search.nothing, text::META, c.muted);
+            let (rect, response) = ui.allocate_exact_size(vec2(width, control::SM), Sense::hover());
+            let at = pos2(
+                rect.left() + space::S4,
+                rect.center().y - block.height() / 2.0,
+            );
+            block.paint(ui.painter(), at);
+            super::announce(&response, egui::Role::Status, search.nothing);
+            return None;
+        }
+        let mut opened = None;
+        for (i, hit) in hits.iter().enumerate() {
+            let (row, _) = ui.allocate_exact_size(vec2(width, control::LG), Sense::hover());
+            let rect = row.shrink2(vec2(space::S2, 1.0));
+            let id = self.id.with(("hit", &hit.to));
+            let response = ui.interact(rect, id, Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &hit.label));
+            ui.ctx()
+                .accesskit_node_builder(id, |node| node.set_description(hit.detail.clone()));
+            let on = i == active;
+            let hover = eased(
+                ui.ctx(),
+                id.with("hover"),
+                response.hovered() && !on,
+                Color32::TRANSPARENT,
+                c.hover,
+            );
+            let fill = if on { c.selected } else { hover };
+            ui.painter()
+                .rect_filled(rect, corner(theme.radius.sm), fill);
+            if response.has_focus() && keyboard_focus(ui.ctx()) {
+                focus_ring_inset(ui.painter(), rect, theme.radius.sm, theme);
+            }
+            if on {
+                ui.scroll_to_rect(rect, None);
+            }
+            let room = rect.width() - 2.0 * space::S2;
+            let line = crate::screens::shell::common::line;
+            let label = line(ui, &hit.label, text::UI, c.text, room);
+            // A page of its own is on no other.
+            let detail =
+                (!hit.detail.is_empty()).then(|| line(ui, &hit.detail, text::META, c.muted, room));
+            let height = label.height() + detail.as_ref().map_or(0.0, Block::height);
+            let at = pos2(rect.left() + space::S2, rect.center().y - height / 2.0);
+            label.paint(ui.painter(), at);
+            if let Some(detail) = detail {
+                detail.paint(ui.painter(), at + vec2(0.0, label.height()));
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                opened = Some(hit.to.clone());
+            }
+        }
+        opened
     }
 
     fn links(&self, ui: &mut Ui, theme: &Theme) -> Option<&'static str> {
@@ -253,6 +451,28 @@ impl<'a> PageNav<'a> {
         }
         response.clicked()
     }
+}
+
+/// "Zurück" to the list or to the page before, in a page's header, where the
+/// channel list's button stands on other pages.
+pub fn back_button(ui: &mut Ui, page: Rect) -> bool {
+    back_button_from(ui, page, 0.0)
+}
+
+/// How much further the title and "Zurück" stand where that button stays.
+pub const BESIDE_TOGGLE: f32 = control::SM + space::S1;
+
+/// [`back_button`], `lead` further in.
+pub fn back_button_from(ui: &mut Ui, page: Rect, lead: f32) -> bool {
+    let at = Rect::from_min_size(
+        pos2(
+            page.left() + space::S3 + lead,
+            page.top() + (HEADER_HEIGHT - control::SM) / 2.0,
+        ),
+        egui::Vec2::splat(control::SM),
+    );
+    let button = IconButton::new(Icon::Chevron, gelabber_i18n::common::back());
+    ui.add(button.turned(1).at(at)).clicked()
 }
 
 /// How far a page chosen in the list has come in.
@@ -389,6 +609,73 @@ mod tests {
             last.top() >= HEADER_HEIGHT && last.bottom() <= 240.0,
             "{last:?}"
         );
+    }
+
+    /// The hits stand in the list's place: the arrows go through them, Enter
+    /// opens one, and Esc brings the list back.
+    #[test]
+    fn the_search_finds_and_opens_with_the_keyboard() {
+        use egui::Key;
+        #[derive(Default)]
+        struct Found(Vec<String>);
+        let mut h = Harness::builder()
+            .with_size(vec2(224.0, 400.0))
+            .with_context_setup(|ctx| {
+                crate::fonts::install(ctx);
+                crate::theme::set(ctx, Theme::dark());
+            })
+            .build_ui_state(
+                |ui, found: &mut Found| {
+                    let groups = [PageGroup {
+                        label: None,
+                        links: vec![PageLink::new("a", "Liste")],
+                    }];
+                    let find = |query: &str| {
+                        let hit = |label: &str| PageHit {
+                            label: label.into(),
+                            detail: "Seite".into(),
+                            to: format!("/{label}"),
+                        };
+                        ["Ton", "Tonhöhe", "Bild"]
+                            .iter()
+                            .filter(|l| l.to_lowercase().starts_with(&query.to_lowercase()))
+                            .map(|l| hit(l))
+                            .collect()
+                    };
+                    let nav = PageNav::new("find", "Titel", "Zurück", &groups).search(PageSearch {
+                        label: "Suchen",
+                        nothing: "Nichts gefunden",
+                        find: &find,
+                    });
+                    if let Some(PageNavEvent::Found(to)) = nav.show(ui) {
+                        found.0.push(to);
+                    }
+                },
+                Found::default(),
+            );
+        h.run_steps(2);
+        let typed = |h: &mut Harness<'static, Found>, text: &str| {
+            h.get_by_label("Suchen").focus();
+            h.run_steps(2);
+            h.get_by_label("Suchen").type_text(text);
+            h.run_steps(3);
+        };
+        typed(&mut h, "ton");
+        assert!(h.query_by_label("Liste").is_none());
+        h.get_by_label("Tonhöhe");
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+        assert_eq!(h.state().0, ["/Tonhöhe"]);
+        h.get_by_label("Liste");
+
+        typed(&mut h, "x");
+        h.get_by_label("Nichts gefunden");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        h.get_by_label("Liste");
+        assert_eq!(h.state().0.len(), 1);
     }
 
     /// Another page fades in and is under way in its first frame; one level

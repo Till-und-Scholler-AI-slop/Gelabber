@@ -20,19 +20,10 @@ crate::strings! {
     /// After the name a webhook's message goes by (GEL-337).
     webhook = "Webhook" | "Webhook";
 
-    /// The badges of a profile card (GEL-106): name, what it means on a
-    /// card, and in the settings how one gets it.
-    badge_title = "Abzeichen" | "Badges";
-    badge_hint = "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf."
-        | "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.";
     badge_operator = "Betreiber" | "Operator";
     badge_operator_meaning = "Betreibt Gelabber für euch." | "Runs Gelabber for you.";
-    badge_operator_how = "Für Betreiber, die es unter „Betrieb“ einschalten."
-        | "For operators who turn it on under “Operations”.";
     badge_owner = "Server-Inhaber" | "Server owner";
     badge_owner_meaning = "Inhaber dieses Servers." | "Owner of this server.";
-    badge_owner_how = "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden."
-        | "For the owner of a server, in profiles opened from there.";
 
     profile_own = "Dein Profil" | "Your profile";
     profile_server = "Server" | "Server";
@@ -155,20 +146,6 @@ pub fn badge_age_meaning(years: u64) -> String {
         ),
         Locale::En => format!(
             "The account is at least {years} {} old.",
-            plural(years, "year", "years")
-        ),
-    }
-}
-
-/// How one gets it, in the settings.
-pub fn badge_age_how(years: u64) -> String {
-    match get() {
-        Locale::De => format!(
-            "Für Konten, die mindestens {years} {} alt sind.",
-            plural(years, "Jahr", "Jahre")
-        ),
-        Locale::En => format!(
-            "For accounts at least {years} {} old.",
             plural(years, "year", "years")
         ),
     }

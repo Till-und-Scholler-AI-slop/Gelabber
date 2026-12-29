@@ -1,29 +1,40 @@
-//! The room's buttons and chips (room.css, ui.css): "Beitreten" and its
-//! secondary buttons, the stage bar's view switch, Kino button and menu
-//! (which holds the views too in a narrow header), and Kino's exit and
-//! label chips.
+//! What the voice page's header and its lower edge are made of: the
+//! header's buttons, "Ansicht" with its menu, "Beitreten", and the line
+//! that says what the stage leaves out.
 
 use egui::{Color32, Id, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::voice as texts;
 
-use super::look::pill;
-use super::stage::{StageView, View};
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, paint_mid};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
-use crate::widgets::{IconButton, eased, eased_fill, focus_ring, keyboard_focus, snap};
+use crate::widgets::{eased, eased_fill, focus_ring, keyboard_focus, snap};
 
-/// The primary lg join button (`.voice-room-join`): min-width 180,
-/// `SpeakerIcon 20` + label, at the left of `row`.
-pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -> Response {
+/// How wide [`join_button`] is where `room` is free: rather than be cut it
+/// goes without its picture.
+pub fn join_width(ui: &Ui, label: &str, room: f32) -> f32 {
+    let style = text::BODY.weight(600.0);
+    let label = Block::single(ui, label, style, Color32::PLACEHOLDER);
+    let whole = icons::LG + 8.0 + label.width() + 42.0;
+    if whole > room {
+        return room.min(label.width() + 24.0).floor();
+    }
+    whole.max(180.0).min(room)
+}
+
+/// The page's main button, with the speaker before its word where it fits.
+pub fn join_button(ui: &mut Ui, theme: &Theme, rect: Rect, label: &str, id: Id) -> Response {
     let c = theme.c;
-    let style = text::UI.size(14.0).weight(600.0);
-    let block = Block::single(ui, label, style, c.accent_ink);
-    let content = 20.0 + 8.0 + block.width();
-    let width = (content + 40.0 + 2.0).max(180.0);
-    let rect = Rect::from_min_size(row.min, Vec2::new(width, 44.0));
+    let style = text::BODY.weight(600.0);
+    let block = common::line(ui, label, style, c.accent_ink, rect.width() - 16.0);
+    let icon = icons::LG + 8.0;
+    let icon = if icon + block.width() + 24.0 < rect.width() {
+        icon
+    } else {
+        0.0
+    };
     let response = common::click(ui, rect, id);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let rest = theme.accent_fill();
@@ -57,15 +68,12 @@ pub fn join_button(ui: &mut Ui, theme: &Theme, row: Rect, label: &str, id: Id) -
         corner(theme.radius.sm),
         egui::Stroke::NONE,
     );
-    let x = rect.center().x - content / 2.0;
-    icons::paint(
-        ui.painter(),
-        Icon::Speaker,
-        pos2(x, rect.center().y - 10.0),
-        20.0,
-        c.accent_ink,
-    );
-    paint_mid(ui.painter(), &block, x + 28.0, rect.center().y);
+    let x = rect.center().x - (icon + block.width()) / 2.0;
+    if icon > 0.0 {
+        let at = pos2(x, rect.center().y - icons::LG / 2.0);
+        icons::paint(ui.painter(), Icon::Speaker, at, icons::LG, c.accent_ink);
+    }
+    paint_mid(ui.painter(), &block, x + icon, rect.center().y);
     response
 }
 
@@ -96,207 +104,70 @@ pub fn ghost_row(ui: &mut Ui, label: &str, left: f32, width: f32) -> Response {
     response
 }
 
-/// The views the header offers: the current one, and the two to choose
-/// from.
-#[derive(Clone, Copy, Debug)]
-pub struct Views {
-    pub current: StageView,
-    pub offered: [StageView; 2],
+/// The height of a header button; without its word it is as wide.
+const HEADER_BUTTON: f32 = 32.0;
+
+/// How wide [`header_button`] is with `word`.
+pub fn header_button_width(ui: &Ui, word: Option<&str>) -> f32 {
+    word.map_or(HEADER_BUTTON, |word| {
+        let word = Block::single(ui, word, text::UI, Color32::PLACEHOLDER);
+        8.0 + icons::MD + 6.0 + word.width() + 10.0
+    })
 }
 
-/// The view switch (`ChipGroup "Ansicht"`): the offered views in one 36px
-/// frame; returns the choice when it changed. `right` is its right edge.
-pub fn view_switch(
-    ui: &mut Ui,
-    right: f32,
-    center_y: f32,
-    views: Views,
-) -> (Rect, Option<StageView>) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let view = views.current;
-    let options = views.offered.map(|v| {
-        let (icon, label) = view_look(v);
-        (v, icon, label)
-    });
-    let widths: Vec<(f32, Block, Block)> = options
-        .iter()
-        .map(|(v, _, label)| {
-            let on = *v == view;
-            let a = Block::single(ui, label, text::UI, if on { c.text } else { c.muted });
-            let b = Block::single(ui, label, text::UI, c.text);
-            (10.0 + 15.0 + 6.0 + a.width() + 10.0, a, b)
-        })
-        .collect();
-    let inner: f32 = widths.iter().map(|w| w.0).sum::<f32>() + 2.0;
-    let frame = Rect::from_min_size(
-        pos2(right - inner - 8.0, center_y - 18.0),
-        vec2(inner + 8.0, 36.0),
-    );
-    ui.painter().rect(
-        frame,
-        corner(theme.radius.sm),
-        c.panel,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let mut x = frame.left() + 4.0;
-    let mut chosen = None;
-    let id = Id::unique("gelabber-stage-views");
-    for (i, ((v, icon, label), (w, block, hover_block))) in options.iter().zip(widths).enumerate() {
-        let rect = Rect::from_min_size(pos2(x, center_y - 14.0), vec2(w, 28.0));
-        x += w + 2.0;
-        let on = *v == view;
-        let response = common::click(ui, rect, id.with(i));
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, *label));
-        if on {
-            ui.painter().rect(
-                rect,
-                corner(theme.radius.sm),
-                c.surface,
-                Stroke::new(1.0, c.border),
-                StrokeKind::Inside,
-            );
-        } else if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, corner(theme.radius.sm), c.hover);
-        }
-        let lit = on || response.hovered();
-        let color = if lit { c.text } else { c.muted };
-        icons::paint(
-            ui.painter(),
-            *icon,
-            pos2(rect.left() + 10.0, center_y - 7.5),
-            15.0,
-            color,
-        );
-        let shown = if lit { &hover_block } else { &block };
-        paint_mid(
-            ui.painter(),
-            shown,
-            rect.left() + 10.0 + 15.0 + 6.0,
-            center_y,
-        );
-        if response.has_focus() && keyboard_focus(ui.ctx()) {
-            focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-        }
-        if response.clicked() && !on {
-            chosen = Some(*v);
-        }
-        if response.has_focus() {
-            let step = ui.input(|i| {
-                i.key_pressed(egui::Key::ArrowLeft)
-                    || i.key_pressed(egui::Key::ArrowRight)
-                    || i.key_pressed(egui::Key::ArrowUp)
-                    || i.key_pressed(egui::Key::ArrowDown)
-            });
-            if step {
-                let other = 1 - i;
-                ui.memory_mut(|m| m.request_focus(id.with(other)));
-                chosen = Some(options[other].0);
-            }
-        }
-    }
-    (frame, chosen)
-}
-
-/// The Kino button, tooltip "Kino (K)". `right` is its right edge.
-pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
-    let label = texts::room_cinema();
-    let response = header_button(ui, right, center_y, kino_button_id(), Icon::Theater, label);
-    let response = response.on_hover_text(texts::room_cinema_title());
-    (response.rect, response.clicked())
-}
-
-/// "Leute holen" (GEL-202); in a `compact` header its icon alone. `right`
-/// is its right edge.
-pub fn ring_button(ui: &mut Ui, right: f32, center_y: f32, compact: bool) -> (Rect, bool) {
-    let label = texts::ring_open();
-    if compact {
-        let at = Rect::from_min_size(pos2(right - 32.0, center_y - 16.0), Vec2::splat(32.0));
-        let button = IconButton::new(Icon::Users, label)
-            .size(32.0)
-            .icon_size(18.0)
-            .at(at);
-        return (at, ui.add(button).clicked());
-    }
-    let id = Id::unique("gelabber-ring-open");
-    let response = header_button(ui, right, center_y, id, Icon::Users, label);
-    (response.rect, response.clicked())
-}
-
-/// A header button with its label (`.voice-stage-kino`): 34 high, a 15px
-/// icon before it.
-fn header_button(
-    ui: &mut Ui,
-    right: f32,
-    center_y: f32,
+/// A button of the header that ends at `right`: the icon, and its word
+/// where the line has room for it. The caller names it.
+pub fn header_button(
+    ui: &Ui,
     id: Id,
+    right: f32,
+    center_y: f32,
     icon: Icon,
-    name: &str,
+    word: Option<&str>,
+    on: bool,
 ) -> Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = Block::single(ui, name, text::UI, c.text);
-    let w = 12.0 + 15.0 + 6.0 + label.width() + 12.0 + 2.0;
-    let rect = Rect::from_min_size(pos2(right - w, center_y - 17.0), vec2(w, 34.0));
+    let width = header_button_width(ui, word);
+    let rect = Rect::from_min_size(
+        pos2(right - width, center_y - HEADER_BUTTON / 2.0),
+        vec2(width, HEADER_BUTTON),
+    );
     let response = common::click(ui, rect, id);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered(),
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.sm),
-        fill,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    icons::paint(
-        ui.painter(),
-        icon,
-        pos2(rect.left() + 13.0, center_y - 7.5),
-        15.0,
-        c.text,
-    );
-    paint_mid(
-        ui.painter(),
-        &label,
-        rect.left() + 13.0 + 15.0 + 6.0,
-        center_y,
-    );
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
+    let lit = on || response.hovered();
+    let from = Color32::TRANSPARENT;
+    let fill = eased(ui.ctx(), id.with("fill"), lit, from, c.hover);
+    let ink = if lit { c.text } else { c.muted };
+    let painter = ui.painter();
+    painter.rect_filled(rect, corner(theme.radius.sm), fill);
+    if let Some(word) = word {
+        let at = pos2(rect.left() + 8.0, center_y - icons::MD / 2.0);
+        icons::paint(painter, icon, at, icons::MD, ink);
+        let word = Block::single(ui, word, text::UI, ink);
+        paint_mid(painter, &word, at.x + icons::MD + 6.0, center_y);
+    } else {
+        icons::paint_centered(painter, icon, rect, icons::MD, ink);
     }
+    common::focus_visible(ui, &response, rect, theme.radius.sm);
     response
 }
 
-/// What the stage's menu chose.
+/// What "Ansicht" offers for the stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewChoice {
-    View(StageView),
-    Kino,
+    /// The whole stage in full screen.
     Fullscreen,
+    /// "Alle gleich groß".
+    Even,
+    /// The people around the table (GEL-205).
+    Room,
 }
 
-/// The views as entries of the stage's menu, where the header has no room
-/// for them as buttons (GEL-512).
-#[derive(Clone, Copy, Debug)]
-pub struct MenuViews {
-    pub views: Views,
-    pub kino: bool,
-}
-
-/// An entry of the stage's menu.
+/// An entry of the menu.
 #[derive(Clone, Copy, PartialEq)]
 enum Entry {
-    /// Closes the menu and does its part.
-    Choice(ViewChoice),
+    /// Closes the menu and does its part; checked while it is so.
+    Choice(ViewChoice, bool),
     /// What the stage leaves out on this device (GEL-180): a switch, and
     /// the menu stays open to see what it does.
     Switch(Leaves),
@@ -324,29 +195,19 @@ impl Leaves {
     }
 }
 
-/// Kino's way out.
-pub fn kino_exit_id() -> Id {
-    Id::unique("gelabber-kino-exit")
-}
-
-/// The Kino button's id, where the focus comes back after Kino.
-pub fn kino_button_id() -> Id {
-    Id::unique("gelabber-stage-kino")
-}
-
 fn view_menu_id() -> Id {
     Id::unique("gelabber-stage-view-menu")
 }
 
-/// The view menu's button's id, where the focus comes back after the menu
-/// and after Kino.
+/// "Ansicht", where the focus comes back after its menu and after the full
+/// screen.
 pub fn view_menu_button_id() -> Id {
     view_menu_id().with("button")
 }
 
 /// Whether the view menu is open: it was drawn open in this pass or the
-/// one before. A menu the header stopped drawing (Kino, the chat closed,
-/// a wider window) is closed, and does not come back by itself.
+/// one before. A menu the header stopped drawing (full screen, a wider
+/// window) is closed, and does not come back by itself.
 fn view_menu_open(ctx: &egui::Context) -> bool {
     let frame = ctx.cumulative_frame_nr();
     ctx.data(|d| d.get_temp::<u64>(view_menu_id()))
@@ -365,288 +226,192 @@ fn set_view_menu(ctx: &egui::Context, open: bool) {
     });
 }
 
-/// The view's icon and name.
-fn view_look(view: StageView) -> (Icon, &'static str) {
-    match view {
-        StageView::Pictures(View::Raster) => (Icon::Grid, texts::room_view_grid()),
-        StageView::Pictures(View::Fokus) => (Icon::Focus, texts::room_view_focus()),
-        StageView::Raum => (Icon::Room, texts::room_view_room()),
+/// "Ansicht" ending at `right`, with its menu: `choices` and whether each is
+/// on, then what the stage leaves out. Returns the choice once made; it, Esc
+/// or a press outside closes the menu, and the first two give the focus back
+/// to the button. ↑ ↓ Home End walk the entries.
+pub fn view_button(
+    ui: &mut Ui,
+    right: f32,
+    center_y: f32,
+    word: bool,
+    choices: &[(ViewChoice, bool)],
+) -> (Rect, Option<ViewChoice>) {
+    let label = texts::room_view_label();
+    let mut open = view_menu_open(ui.ctx());
+    let word = word.then_some(label);
+    let id = view_menu_button_id();
+    let button = header_button(ui, id, right, center_y, Icon::Grid, word, open);
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if word.is_none() {
+        let side = crate::widgets::tooltip::Side::Below;
+        crate::widgets::tooltip::Tooltip::new(label).on_hover(&button, side);
     }
-}
-
-/// The stage's menu button (`StageViewMenu`), which opens [`view_menu`]:
-/// "…", or in a header 640 wide or less, with `view`, one button with the
-/// Kino button's look that names the current view, `ChevronIcon 12` after
-/// it (GEL-512). `right` is its right edge.
-pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<StageView>) -> Rect {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let named = view.map(|view| {
-        let (icon, name) = view_look(view);
-        (icon, name, Block::single(ui, name, text::UI, c.text))
-    });
-    let w = match &named {
-        Some((_, _, label)) => 12.0 + 15.0 + 6.0 + label.width() + 6.0 + 12.0 + 12.0 + 2.0,
-        None => 8.0 + 16.0 + 8.0 + 2.0,
-    };
-    let rect = Rect::from_min_size(pos2(right - w, center_y - 17.0), vec2(w, 34.0));
-    let response = common::click(ui, rect, view_menu_button_id());
-    let open = view_menu_open(ui.ctx());
-    let (said, title) = match &named {
-        Some((_, name, _)) => (texts::room_view_menu(name), texts::room_view_label()),
-        None => (
-            texts::room_stage_options().to_owned(),
-            texts::room_stage_options(),
-        ),
-    };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
-    let response = response.on_hover_text(title);
-    let fill = eased(
-        ui.ctx(),
-        response.id.with("hover"),
-        response.hovered() || open,
-        Color32::TRANSPARENT,
-        c.hover,
-    );
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.sm),
-        fill,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    if let Some((icon, _, label)) = &named {
-        icons::paint(
-            ui.painter(),
-            *icon,
-            pos2(rect.left() + 13.0, center_y - 7.5),
-            15.0,
-            c.text,
-        );
-        let x = rect.left() + 13.0 + 15.0 + 6.0;
-        paint_mid(ui.painter(), label, x, center_y);
-        icons::paint(
-            ui.painter(),
-            Icon::Chevron,
-            pos2(x + label.width() + 6.0, center_y - 6.0),
-            12.0,
-            c.muted,
-        );
-    } else {
-        icons::paint_centered(ui.painter(), Icon::More, rect, 16.0, c.text);
-    }
-    if response.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    let open = if response.clicked() { !open } else { open };
-    if response.clicked() {
+    if button.clicked() {
+        open = !open;
         set_view_menu(ui.ctx(), open);
     }
-    // `aria-haspopup="menu"` and `aria-expanded`, as on the web.
-    ui.ctx().accesskit_node_builder(response.id, |n| {
+    ui.ctx().accesskit_node_builder(id, |n| {
         n.set_has_popup(egui::accesskit::HasPopup::Menu);
         n.set_expanded(open);
     });
-    rect
+    let rect = button.rect;
+    if !open {
+        return (rect, None);
+    }
+    (rect, view_menu(ui, rect, choices))
 }
 
-/// The stage's menu under its button (`anchor`): with `views` the offered
-/// ones as radio entries, the current one checked at the end, and "Kino"
-/// with its key; "Bühne im Vollbild" with `fullscreen`; then, under a rule,
-/// the switches of what the stage leaves out. Returns the choice once made;
-/// a choice, Esc or a press outside closes it, and a choice or Esc gives
-/// the focus back to the button. ↑ ↓ Home End walk the entries.
-pub fn view_menu(
-    ui: &mut Ui,
-    anchor: Rect,
-    views: Option<MenuViews>,
-    fullscreen: bool,
-) -> Option<ViewChoice> {
+fn view_menu(ui: &mut Ui, anchor: Rect, choices: &[(ViewChoice, bool)]) -> Option<ViewChoice> {
     let ctx = ui.ctx().clone();
-    let id = view_menu_id();
-    if !view_menu_open(&ctx) {
-        return None;
-    }
     const WIDTH: f32 = 272.0;
+    let entries = choices
+        .iter()
+        .map(|(choice, on)| Entry::Choice(*choice, *on));
+    let switches = [Leaves::OwnPicture, Leaves::PeopleWithoutPicture].map(Entry::Switch);
+    let entries: Vec<Entry> = entries.chain(switches).collect();
+    let last = entries.len() - 1;
     let shown = crate::widgets::popover::Popover::new("voice-stage-view-menu", anchor)
         .align_end()
         .min_width(WIDTH)
         .show(&ctx, |ui| {
-            let theme = Theme::of(ui.ctx());
-            let c = theme.c;
+            let c = Theme::of(ui.ctx()).c;
             let width = WIDTH - 18.0;
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let mut chosen = None;
-            let mut entries = Vec::new();
-            if let Some(views) = views {
-                entries.extend(views.views.offered.map(ViewChoice::View));
-                entries.extend(views.kino.then_some(ViewChoice::Kino));
-            }
-            entries.extend(fullscreen.then_some(ViewChoice::Fullscreen));
-            let mut entries: Vec<Entry> = entries.into_iter().map(Entry::Choice).collect();
-            let rule = (!entries.is_empty()).then_some(entries.len());
-            entries.extend([Leaves::OwnPicture, Leaves::PeopleWithoutPicture].map(Entry::Switch));
-            let last = entries.len() - 1;
-            for (i, entry) in entries.into_iter().enumerate() {
-                if rule == Some(i) {
-                    let y = ui.cursor().min.y + 4.0;
-                    let x = ui.cursor().min.x;
-                    crate::widgets::rule_h(ui.painter(), c.border, x..=x + width, y);
-                    ui.add_space(4.0 + 1.0 + 4.0 + 2.0);
+            for (i, entry) in entries.iter().enumerate() {
+                if i == choices.len() && i > 0 {
+                    let at = ui.cursor().min;
+                    let y = at.y + 4.0;
+                    crate::widgets::rule_h(ui.painter(), c.border, at.x..=at.x + width, y);
+                    ui.add_space(9.0);
                 }
-                let (icon, name) = match entry {
-                    Entry::Choice(ViewChoice::View(v)) => {
-                        let (icon, name) = view_look(v);
-                        (Some(icon), name)
-                    }
-                    Entry::Choice(ViewChoice::Kino) => (Some(Icon::Theater), texts::room_cinema()),
-                    Entry::Choice(ViewChoice::Fullscreen) => {
-                        (Some(Icon::Expand), texts::room_stage_fullscreen())
-                    }
-                    Entry::Switch(leaves) => (None, leaves.label()),
-                };
-                let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
-                let response = ui.interact(row, id.with(("entry", i)), egui::Sense::click());
+                let response = view_entry(ui, *entry, i, width);
+                if i == 0 {
+                    crate::widgets::popover::focus_first(&response);
+                }
                 if response.clicked() {
                     match entry {
-                        Entry::Choice(choice) => chosen = Some(choice),
+                        Entry::Choice(choice, _) => chosen = Some(*choice),
                         Entry::Switch(leaves) => prefs::update(ui.ctx(), |p| {
                             let on = leaves.of(p);
                             *on = !*on;
                         }),
                     }
                 }
-                let checked = match entry {
-                    Entry::Choice(ViewChoice::View(v)) => {
-                        views.is_some_and(|views| views.views.current == v)
-                    }
-                    Entry::Choice(_) => false,
-                    Entry::Switch(leaves) => *leaves.of(&mut prefs::get(ui.ctx())),
-                };
-                let role = match entry {
-                    Entry::Choice(ViewChoice::View(_)) => egui::Role::MenuItemRadio,
-                    Entry::Choice(_) => egui::Role::MenuItem,
-                    Entry::Switch(_) => egui::Role::MenuItemCheckBox,
-                };
-                response.widget_info(|| {
-                    if role == egui::Role::MenuItem {
-                        egui::WidgetInfo::labeled(role, true, name)
-                    } else {
-                        egui::WidgetInfo::selected(role, true, checked, name)
-                    }
-                });
-                if i == 0 {
-                    crate::widgets::popover::focus_first(&response);
-                }
-                if response.hovered() || (response.has_focus() && keyboard_focus(ui.ctx())) {
-                    ui.painter()
-                        .rect_filled(row, corner(theme.radius.sm), c.hover);
-                }
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                let cy = row.center().y;
-                if let Some(icon) = icon {
-                    icons::paint(
-                        ui.painter(),
-                        icon,
-                        pos2(row.left() + 10.0, cy - 8.5),
-                        17.0,
-                        c.muted,
-                    );
-                }
-                let block = Block::single(ui, name, text::UI, c.text);
-                paint_mid(ui.painter(), &block, row.left() + 10.0 + 17.0 + 10.0, cy);
-                if let Entry::Switch(_) = entry {
-                    let track = Rect::from_min_size(
-                        pos2(row.right() - 10.0 - 32.0, cy - 9.0),
-                        vec2(32.0, 18.0),
-                    );
-                    switch_track(ui, track, response.id, checked);
-                } else if checked {
-                    icons::paint(
-                        ui.painter(),
-                        Icon::Check,
-                        pos2(row.right() - 10.0 - 17.0, cy - 8.5),
-                        17.0,
-                        c.text,
-                    );
-                } else if entry == Entry::Choice(ViewChoice::Kino) {
-                    let key = Block::single(ui, "K", text::META, c.muted);
-                    let r = Rect::from_min_size(
-                        pos2(row.right() - 10.0 - key.width() - 12.0, cy - 9.0),
-                        vec2(key.width() + 12.0, 18.0),
-                    );
-                    ui.painter().rect(
-                        r,
-                        corner(theme.radius.sm),
-                        Color32::TRANSPARENT,
-                        Stroke::new(1.0, c.border),
-                        StrokeKind::Inside,
-                    );
-                    paint_mid(ui.painter(), &key, r.left() + 6.0, cy);
-                }
-                // ↑ ↓ Home End walk the entries, as in any menu.
-                if response.has_focus() {
-                    // The menu's own arrows, not egui's move to the nearest
-                    // widget (as `row_menu`).
-                    ui.memory_mut(|m| {
-                        m.set_focus_lock_filter(
-                            response.id,
-                            egui::EventFilter {
-                                horizontal_arrows: true,
-                                vertical_arrows: true,
-                                ..Default::default()
-                            },
-                        )
-                    });
-                    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-                    let to = if key(egui::Key::ArrowDown) {
-                        Some(if i == last { 0 } else { i + 1 })
-                    } else if key(egui::Key::ArrowUp) {
-                        Some(if i == 0 { last } else { i - 1 })
-                    } else if key(egui::Key::Home) {
-                        Some(0)
-                    } else if key(egui::Key::End) {
-                        Some(last)
-                    } else {
-                        None
-                    };
-                    if let Some(to) = to {
-                        ui.memory_mut(|m| m.request_focus(id.with(("entry", to))));
-                        crate::widgets::set_keyboard_focus(ui.ctx(), true);
-                    }
-                }
-                if i < last {
-                    ui.add_space(2.0);
-                }
+                walk(ui, &response, i, last);
             }
             chosen
         });
-    // Closed by a choice or Esc, the focus goes back to the button (egui
-    // has let go of it on Esc already); a press outside goes where it
-    // pressed.
-    let back = |ctx: &egui::Context| {
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            ctx.memory_mut(|m| m.request_focus(view_menu_button_id()));
-        }
-    };
-    match shown {
-        Some(None) => {
-            set_view_menu(&ctx, true);
-            None
-        }
-        Some(Some(choice)) => {
-            set_view_menu(&ctx, false);
-            ctx.memory_mut(|m| m.request_focus(view_menu_button_id()));
-            Some(choice)
-        }
-        None => {
-            set_view_menu(&ctx, false);
-            back(&ctx);
-            None
-        }
+    set_view_menu(&ctx, shown == Some(None));
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if matches!(shown, Some(Some(_))) || shown.is_none() && esc {
+        ctx.memory_mut(|m| m.request_focus(view_menu_button_id()));
     }
+    shown.flatten()
+}
+
+/// One row of the menu: its icon, its name and at the end a check or the
+/// switch.
+fn view_entry(ui: &mut Ui, entry: Entry, index: usize, width: f32) -> Response {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let (icon, name, role, on) = match entry {
+        Entry::Choice(ViewChoice::Fullscreen, _) => (
+            Some(Icon::Expand),
+            texts::tile_fullscreen(),
+            egui::Role::MenuItem,
+            false,
+        ),
+        Entry::Choice(ViewChoice::Even, on) => (
+            Some(Icon::Grid),
+            texts::room_view_even(),
+            egui::Role::MenuItemCheckBox,
+            on,
+        ),
+        Entry::Choice(ViewChoice::Room, on) => (
+            Some(Icon::Room),
+            texts::room_view_room(),
+            egui::Role::MenuItemCheckBox,
+            on,
+        ),
+        Entry::Switch(leaves) => (
+            None,
+            leaves.label(),
+            egui::Role::MenuItemCheckBox,
+            *leaves.of(&mut prefs::get(ui.ctx())),
+        ),
+    };
+    let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
+    let id = view_menu_id().with(("entry", index));
+    let response = ui.interact(row, id, egui::Sense::click());
+    response.widget_info(|| {
+        if role == egui::Role::MenuItem {
+            egui::WidgetInfo::labeled(role, true, name)
+        } else {
+            egui::WidgetInfo::selected(role, true, on, name)
+        }
+    });
+    if response.hovered() || (response.has_focus() && keyboard_focus(ui.ctx())) {
+        let radius = corner(theme.radius.sm);
+        ui.painter().rect_filled(row, radius, c.hover);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let cy = row.center().y;
+    let left = row.left() + 10.0;
+    let mark = |x: f32| pos2(x, cy - icons::MD / 2.0);
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), icon, mark(left), icons::MD, c.muted);
+    }
+    let block = Block::single(ui, name, text::UI, c.text);
+    paint_mid(ui.painter(), &block, left + icons::MD + 10.0, cy);
+    let right = row.right() - 10.0;
+    match entry {
+        Entry::Switch(_) => {
+            let min = pos2(right - 32.0, cy - 9.0);
+            let track = Rect::from_min_size(min, vec2(32.0, 18.0));
+            switch_track(ui, track, response.id, on);
+        }
+        Entry::Choice(ViewChoice::Fullscreen, _) => {
+            let key = Block::single(ui, "F", text::META, c.muted);
+            paint_mid(ui.painter(), &key, right - key.width(), cy);
+        }
+        Entry::Choice(..) if on => {
+            let at = mark(right - icons::MD);
+            icons::paint(ui.painter(), Icon::Check, at, icons::MD, c.text);
+        }
+        Entry::Choice(..) => {}
+    }
+    response
+}
+
+/// The menu's own arrows, not egui's move to the nearest widget.
+fn walk(ui: &Ui, response: &Response, index: usize, last: usize) {
+    if !response.has_focus() {
+        return;
+    }
+    let arrows = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let to = if key(egui::Key::ArrowDown) {
+        if index == last { 0 } else { index + 1 }
+    } else if key(egui::Key::ArrowUp) {
+        index.checked_sub(1).unwrap_or(last)
+    } else if key(egui::Key::Home) {
+        0
+    } else if key(egui::Key::End) {
+        last
+    } else {
+        return;
+    };
+    ui.memory_mut(|m| m.request_focus(view_menu_id().with(("entry", to))));
+    crate::widgets::set_keyboard_focus(ui.ctx(), true);
 }
 
 /// `.voice-menu-switch-track`: the small switch at a menu entry's end; the
@@ -661,7 +426,7 @@ fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
     let mix = |from, to| crate::widgets::lerp(from, to, t);
     ui.painter().rect(
         rect,
-        corner(9.0),
+        corner(rect.height() / 2.0),
         mix(c.surface, c.accent),
         Stroke::new(1.0, mix(c.border_strong, c.accent)),
         StrokeKind::Inside,
@@ -674,211 +439,69 @@ fn switch_track(ui: &Ui, rect: Rect, id: Id, on: bool) {
         .circle_filled(knob, 6.0, mix(c.muted, c.accent_ink));
 }
 
-/// What the stage leaves out (`.voice-stage-left-out`, GEL-180), in one
-/// line: "Kamera an" while the own picture is hidden, and how many people
-/// without a picture are.
+/// What the stage leaves out (GEL-180), in one line: that the own camera
+/// sends while its picture is hidden, and how many people without a picture
+/// are.
 pub struct LeftOut {
     camera_on: Option<Block>,
-    mark: Color32,
     people: Option<Block>,
 }
 
-const LEFT_OUT_GAP: f32 = 10.0;
-
 impl LeftOut {
-    /// `None` with nothing left out. `plain`: in Kino, over the picture.
-    pub fn new(ui: &Ui, own_picture: bool, people: usize, plain: bool) -> Option<Self> {
+    /// `None` with nothing left out.
+    pub fn new(ui: &Ui, own_picture: bool, people: usize) -> Option<Self> {
         if !own_picture && people == 0 {
             return None;
         }
         let c = Theme::of(ui.ctx()).c;
-        let (mark, muted) = if plain {
-            (Color32::WHITE, Color32::WHITE)
-        } else {
-            (c.accent_text, c.muted)
-        };
         let count = texts::room_people_hidden(people as u64);
+        let camera = texts::room_camera_on();
         Some(Self {
-            camera_on: own_picture.then(|| {
-                Block::single(ui, texts::room_camera_on(), text::META.weight(600.0), mark)
-            }),
-            mark,
-            people: (people > 0).then(|| Block::single(ui, &count, text::META, muted)),
+            camera_on: own_picture
+                .then(|| Block::single(ui, camera, text::META.weight(600.0), c.accent_text)),
+            people: (people > 0).then(|| Block::single(ui, &count, text::META, c.muted)),
         })
     }
 
     pub fn height(&self) -> f32 {
-        text::META.line_px() + if self.camera_on.is_some() { 4.0 } else { 0.0 }
+        text::META.line_px() + 4.0
     }
 
-    /// The line from `x`, its middle at `cy`.
-    pub fn paint(&self, ui: &Ui, mut x: f32, cy: f32) {
+    /// The line in the middle of `area`'s foot.
+    pub fn paint(&self, ui: &Ui, area: Rect) {
         let theme = Theme::of(ui.ctx());
+        let gap = 10.0;
+        let camera_w = |label: &Block| 8.0 + icons::SM + 6.0 + label.width() + 8.0;
+        let widths = [
+            self.camera_on.as_ref().map(camera_w),
+            self.people.as_ref().map(Block::width),
+        ];
+        let parts = widths.iter().flatten().count() as f32;
+        let width: f32 = widths.iter().flatten().sum::<f32>() + gap * (parts - 1.0);
+        let mut x = area.center().x - width / 2.0;
+        let cy = area.bottom() - self.height() / 2.0;
         if let Some(label) = &self.camera_on {
-            let rect = Rect::from_min_size(
-                pos2(x, cy - self.height() / 2.0),
-                vec2(8.0 + 14.0 + 6.0 + label.width() + 8.0, self.height()),
-            );
-            ui.painter()
-                .rect_filled(rect, corner(theme.radius.full), theme.c.selected);
-            self.camera_mark(ui, rect, 8.0);
-            x = rect.right() + LEFT_OUT_GAP;
+            let min = pos2(x, cy - self.height() / 2.0);
+            let rect = Rect::from_min_size(min, vec2(camera_w(label), self.height()));
+            let round = corner(theme.radius.full);
+            ui.painter().rect_filled(rect, round, theme.c.selected);
+            let at = pos2(x + 8.0, cy - icons::SM / 2.0);
+            let ink = theme.c.accent_text;
+            icons::paint(ui.painter(), Icon::Camera, at, icons::SM, ink);
+            paint_mid(ui.painter(), label, at.x + icons::SM + 6.0, cy);
+            let id = Id::unique("gelabber-stage-camera-on");
+            let mark = ui.interact(rect, id, egui::Sense::hover());
+            crate::widgets::announce(&mark, egui::Role::Label, texts::room_camera_on());
+            mark.on_hover_text(texts::room_own_camera_on_hint());
+            x = rect.right() + gap;
         }
-        self.people_count(ui, x, cy);
-    }
-
-    /// In Kino, over the picture's bottom left corner.
-    pub fn paint_over(&self, ui: &Ui, bottom_left: egui::Pos2) {
-        let mark_w = self.camera_on.as_ref().map(|b| 14.0 + 6.0 + b.width());
-        let count_w = self.people.as_ref().map(Block::width);
-        let gap = if mark_w.is_some() && count_w.is_some() {
-            LEFT_OUT_GAP
-        } else {
-            0.0
-        };
-        let height = text::META.line_px() + 12.0;
-        let rect = Rect::from_min_size(
-            bottom_left - vec2(0.0, height),
-            vec2(
-                20.0 + mark_w.unwrap_or(0.0) + gap + count_w.unwrap_or(0.0),
-                height,
-            ),
-        );
-        let theme = Theme::of(ui.ctx());
-        ui.painter()
-            .rect_filled(rect, corner(theme.radius.sm), pill(0.72));
-        let mut x = rect.left() + 10.0;
-        if let Some(w) = mark_w {
-            self.camera_mark(
-                ui,
-                Rect::from_min_size(pos2(x, rect.top()), vec2(w, height)),
-                0.0,
-            );
-            x += w + gap;
+        if let Some(count) = &self.people {
+            paint_mid(ui.painter(), count, x, cy);
+            let min = pos2(x, cy - count.height() / 2.0);
+            let rect = Rect::from_min_size(min, count.size());
+            let id = Id::unique("gelabber-stage-people-hidden");
+            let said = ui.interact(rect, id, egui::Sense::hover());
+            crate::widgets::announce(&said, egui::Role::Label, &count.visible_text());
         }
-        self.people_count(ui, x, rect.center().y);
     }
-
-    fn camera_mark(&self, ui: &Ui, rect: Rect, pad: f32) {
-        let Some(label) = &self.camera_on else { return };
-        let cy = rect.center().y;
-        let x = rect.left() + pad;
-        icons::paint(
-            ui.painter(),
-            Icon::Camera,
-            pos2(x, cy - 7.0),
-            14.0,
-            self.mark,
-        );
-        paint_mid(ui.painter(), label, x + 14.0 + 6.0, cy);
-        let mark = ui.interact(
-            rect,
-            Id::unique("gelabber-stage-camera-on"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&mark, egui::Role::Label, texts::room_camera_on());
-        mark.on_hover_text(texts::room_own_camera_on_hint());
-    }
-
-    fn people_count(&self, ui: &Ui, x: f32, cy: f32) {
-        let Some(count) = &self.people else { return };
-        paint_mid(ui.painter(), count, x, cy);
-        let rect = Rect::from_min_size(pos2(x, cy - count.height() / 2.0), count.size());
-        let said = ui.interact(
-            rect,
-            Id::unique("gelabber-stage-people-hidden"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&said, egui::Role::Label, &count.visible_text());
-    }
-}
-
-/// Kino's bar, top 24 left 16: "Kino verlassen Esc" and the label of the
-/// picture in front. Returns whether the exit was pressed.
-pub fn kino_bar(ui: &mut Ui, room: Rect, label: Option<(bool, String, String)>) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let white = Color32::WHITE;
-    let grey = Color32::from_rgb(0xc9, 0xcd, 0xd0);
-    let top = room.top() + 24.0;
-    let cy = top + 17.0;
-    let text_s = Block::single(ui, texts::room_leave_cinema(), text::UI, white);
-    let kbd = Block::single(
-        ui,
-        texts::room_esc_key(),
-        TextStyle::new(11.0, 400.0, 1.4),
-        grey,
-    );
-    let kbd_w = kbd.width() + 10.0 + 2.0;
-    let w = 12.0 + 15.0 + 8.0 + text_s.width() + 8.0 + kbd_w + 12.0;
-    let exit = Rect::from_min_size(pos2(room.left() + 16.0, top), vec2(w, 34.0));
-    let response = common::click(ui, exit, kino_exit_id());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, texts::room_leave_cinema())
-    });
-    let alpha = if response.hovered() { 0.88 } else { 0.72 };
-    ui.painter()
-        .rect_filled(exit, corner(theme.radius.sm), pill(alpha));
-    icons::paint(
-        ui.painter(),
-        Icon::TheaterExit,
-        pos2(exit.left() + 12.0, cy - 7.5),
-        15.0,
-        white,
-    );
-    let mut x = exit.left() + 12.0 + 15.0 + 8.0;
-    paint_mid(ui.painter(), &text_s, x, cy);
-    x += text_s.width() + 8.0;
-    let kbd_rect = Rect::from_min_size(
-        pos2(x, cy - (kbd.height() + 4.0) / 2.0),
-        vec2(kbd_w, kbd.height() + 4.0),
-    );
-    ui.painter().rect(
-        kbd_rect,
-        corner(theme.radius.xs),
-        Color32::TRANSPARENT,
-        Stroke::new(1.0, Color32::from_white_alpha(64)),
-        StrokeKind::Inside,
-    );
-    kbd.paint(ui.painter(), kbd_rect.min + vec2(6.0, 2.0));
-    if let Some((live, name, place)) = label {
-        let max = room.width() - 160.0 - w - 10.0;
-        let mut x = exit.right() + 10.0;
-        let chip_left = x;
-        let badge = live.then(|| {
-            Block::single(
-                ui,
-                texts::live_badge(),
-                TextStyle::new(10.0, 600.0, 1.3),
-                c.on_live,
-            )
-        });
-        let strong = Block::single(ui, &name, text::UI.weight(900.0), white);
-        let rest = Block::single(ui, &format!("· {place}"), text::UI.weight(400.0), grey);
-        let mut content = strong.width() + 8.0 + rest.width();
-        if let Some(b) = &badge {
-            content += b.width() + 10.0 + 8.0;
-        }
-        let chip = Rect::from_min_size(
-            pos2(chip_left, top),
-            vec2((content + 24.0).min(max.max(60.0)), 34.0),
-        );
-        ui.painter()
-            .rect_filled(chip, corner(theme.radius.sm), pill(0.72));
-        let painter = ui.painter().with_clip_rect(chip.shrink2(vec2(12.0, 0.0)));
-        x += 12.0;
-        if let Some(b) = badge {
-            let r = Rect::from_min_size(
-                pos2(x, cy - (b.height() + 2.0) / 2.0),
-                vec2(b.width() + 10.0, b.height() + 2.0),
-            );
-            painter.rect_filled(r, corner(theme.radius.xs), c.live);
-            b.paint(&painter, r.min + vec2(5.0, 1.0));
-            x = r.right() + 8.0;
-        }
-        paint_mid(&painter, &strong, x, cy);
-        x += strong.width() + 8.0;
-        paint_mid(&painter, &rest, x, cy);
-    }
-    response.clicked()
 }

@@ -277,11 +277,10 @@ impl CreatePoll {
         }
 
         // Its 64 px hold the gaps around it.
-        controls::switch_row_open(
+        controls::switch_row(
             ui,
             "poll-multiple",
             texts::allow_multiple(),
-            None,
             &mut self.multiple,
             false,
         );

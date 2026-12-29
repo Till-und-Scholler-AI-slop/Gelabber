@@ -110,7 +110,7 @@ pub(super) fn poll_loads(ui: &Ui, app: &mut AppCtx, s: &mut Template, server: Uu
 pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Template, server: Uuid) {
     let link = match &s.own {
         None => {
-            super::hint(ui, servers::template_loading());
+            controls::hint(ui, servers::template_loading());
             return;
         }
         Some(Err(_)) => {
@@ -127,9 +127,7 @@ pub(super) fn section(ui: &mut Ui, app: &AppCtx, s: &mut Template, server: Uuid)
         link_row(ui, app, s, &link.code, width);
         ui.add_space(8.0);
         let updated = texts::template_updated(&medium_date_time(link.updated_at));
-        let hint = controls::hint(ui, &updated);
-        let read = ui.interact(hint, ui.scope_id().with("template-updated"), Sense::hover());
-        crate::widgets::announce(&read, egui::Role::Label, &updated);
+        controls::hint(ui, &updated);
         ui.add_space(12.0);
     }
     let mut save = false;
@@ -221,7 +219,7 @@ pub(super) fn dialog(ctx: &egui::Context, app: &AppCtx, s: &mut Template, server
             ui.spacing_mut().item_spacing.y = 20.0;
             let layout = match &s.own {
                 _ if loading => {
-                    super::hint(ui, servers::template_loading());
+                    controls::hint(ui, servers::template_loading());
                     return;
                 }
                 Some(Ok(own)) => &own.layout,

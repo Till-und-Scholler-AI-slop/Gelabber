@@ -876,13 +876,7 @@ pub fn show_in_app(ctx: &egui::Context) {
         .show(
             ctx,
             |ui| {
-                let reason = crate::screens::settings::controls::hint(ui, no_dialog());
-                let reason = ui.interact(
-                    reason,
-                    egui::Id::unique("gelabber-file-picker-reason"),
-                    egui::Sense::hover(),
-                );
-                crate::widgets::announce(&reason, egui::Role::Label, no_dialog());
+                crate::screens::settings::controls::hint(ui, no_dialog());
                 ui.add_space(12.0);
                 let mut act = folder_row(ui, &folder);
                 ui.add_space(8.0);
@@ -1009,13 +1003,7 @@ fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Opti
     if let Some(note) = note {
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink2(egui::vec2(12.0, 10.0))));
-        let shown = crate::screens::settings::controls::hint(&mut child, note);
-        let shown = child.interact(
-            shown,
-            egui::Id::unique("gelabber-file-picker-note"),
-            egui::Sense::hover(),
-        );
-        crate::widgets::announce(&shown, egui::Role::Label, note);
+        crate::screens::settings::controls::hint(&mut child, note);
         return None;
     }
     let Listing::Read(entries) = listing else {

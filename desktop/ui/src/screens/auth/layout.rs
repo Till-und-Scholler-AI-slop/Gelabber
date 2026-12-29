@@ -55,7 +55,7 @@ pub fn frame(ui: &mut Ui, app: &mut AppCtx, id: &str, card: impl FnOnce(&mut Ui,
     }
     if let Some(locale) = response.language {
         if signed_in {
-            crate::screens::settings::appearance::choose_language(ui.ctx(), app.client, locale);
+            crate::screens::settings::locale::choose_language(ui.ctx(), app.client, locale);
         } else {
             prefs::show_locale(ui.ctx(), locale);
         }

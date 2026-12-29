@@ -80,7 +80,7 @@ struct ReplyForm {
     focus_text: bool,
 }
 
-/// `sentAlongLine`: "Web-App · Linux · 0.10.0 · Deutsch · /s/…", leaving out
+/// `sentAlongLine`: "Web-App, Linux, 0.10.0, Deutsch, /s/…", leaving out
 /// what was not sent along.
 pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     let app = match context.client {
@@ -89,7 +89,7 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     };
     let system = context
         .os
-        .map(|os| super::security::os_name(os).unwrap_or(texts::context_unknown_system()));
+        .map(|os| super::devices::os_name(os).unwrap_or(texts::context_unknown_system()));
     let locale = Locale::parse(&context.locale).map(language::option);
     [
         Some(app),
@@ -102,7 +102,7 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     .flatten()
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
-    .join(" · ")
+    .join(", ")
 }
 
 fn fields(at: chrono::DateTime<Utc>) -> intl::DateTime {
@@ -849,7 +849,7 @@ mod tests {
         };
         assert_eq!(
             sent_along_line(&context),
-            "Web-App · Linux · 0.10.0 · Deutsch · /s/x"
+            "Web-App, Linux, 0.10.0, Deutsch, /s/x"
         );
         let bare = FeedbackEntryContext {
             client: FeedbackClient::Desktop,
@@ -858,7 +858,7 @@ mod tests {
             locale: "en".into(),
             page: None,
         };
-        assert_eq!(sent_along_line(&bare), "Desktop-App · Unbekannt · English");
+        assert_eq!(sent_along_line(&bare), "Desktop-App, Unbekannt, English");
     }
 
     /// Each entry as a thread: kind, status, Du and Betreiber, "Neu" on the
@@ -884,10 +884,11 @@ mod tests {
         ] {
             assert!(harness.query_by_label(shown).is_some(), "{shown}");
         }
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Link, "Feedback, neue Antwort")
-                .is_some()
+        // The list says where the answer waits.
+        let link = harness.get_by_role_and_label(Role::Link, "App & Hilfe");
+        assert_eq!(
+            link.accesskit_node().description().as_deref(),
+            Some("neue Antwort")
         );
         wait_for(&mut harness, "the read call", |_| !posts.lock().is_empty());
         harness.run_steps(10);
@@ -905,7 +906,7 @@ mod tests {
                 .next()
                 .map(id_of)
         });
-        wait_for_label(&mut harness, "Web-App · Linux · 0.10.0 · Deutsch · /s/x");
+        wait_for_label(&mut harness, "Web-App, Linux, 0.10.0, Deutsch, /s/x");
     }
 
     #[test]
@@ -918,11 +919,6 @@ mod tests {
         );
         let mut harness = launcher(&api, "/settings/feedback");
         wait_for_label(&mut harness, "Noch kein Feedback.");
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Link, "Feedback")
-                .is_some()
-        );
         click_role(&mut harness, Role::Button, "Feedback geben");
         wait_for_label(&mut harness, "Mit App-Version und Seite");
     }
@@ -1132,7 +1128,7 @@ mod tests {
         wait_for(&mut harness, "the status", |_| {
             api.saw("GET /feedback/status")
         });
-        crate::app::testkit::wait_for_path(&mut harness, "/settings/appearance");
+        crate::app::testkit::wait_for_path(&mut harness, "/settings/app");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Feedback")

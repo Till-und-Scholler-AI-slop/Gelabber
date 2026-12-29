@@ -16,11 +16,12 @@ use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
+use crate::screens::voice;
 use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
 use crate::theme::layout::ListSizes;
-use crate::widgets::{AvatarFrame, edge_v, framed, hairline_h};
+use crate::widgets::{AvatarFrame, IconButton, edge_v, framed, hairline_h};
 
 struct Entry {
     id: Uuid,
@@ -280,12 +281,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         TextStyle::new(12.0, 400.0, 1.5),
         c.muted,
     );
-    paint_mid(
-        &painter,
-        &n,
-        rect.right() - 16.0 - n.width(),
-        rect.top() + 25.5,
-    );
+    // Beside the call one is in, more people come in from here.
+    let call = channel.map(|channel| (server, channel));
+    let inside = call.is_some() && app.call.with_state(voice::session::joined) == call;
+    let mut end = rect.right() - 16.0;
+    if let Some((server, channel)) = call.filter(|_| inside) {
+        let at = Rect::from_center_size(pos2(end - 12.0, rect.top() + 25.5), Vec2::splat(32.0));
+        let label = gelabber_i18n::voice::ring_open();
+        if ui.add(IconButton::new(Icon::Plus, label).at(at)).clicked() {
+            voice::ring::open(ui.ctx(), app, server, channel);
+        }
+        end = at.left() - 4.0;
+    }
+    paint_mid(&painter, &n, end - n.width(), rect.top() + 25.5);
     hairline_h(
         &painter,
         &theme,
@@ -577,7 +585,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             (Icon::MicOff, c.muted)
                         } else {
                             // `.voice-state-icons-speaker` (room.css).
-                            (Icon::Speaker, c.online)
+                            (Icon::Speaker, c.muted)
                         };
                         icons::paint(ui.painter(), icon, slot1.min, 14.0, tone);
                         if *deafened {

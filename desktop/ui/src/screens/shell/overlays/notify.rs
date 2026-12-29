@@ -867,7 +867,7 @@ fn server_extras(
     choice: &mut Choice,
 ) {
     let switch = |ui: &mut Ui, id: &str, label: &str, mut on: bool| {
-        controls::switch_row_open(ui, id, label, None, &mut on, saving).then_some(on)
+        controls::switch_row(ui, id, label, &mut on, saving).then_some(on)
     };
     let label = texts::suppress_everyone();
     if let Some(on) = switch(ui, "notify-suppress", label, own.suppress_everyone) {

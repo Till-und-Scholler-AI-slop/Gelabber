@@ -248,8 +248,8 @@ pub fn has_frame(frame: Option<&str>) -> bool {
     FRAMES.iter().any(|(name, _)| Some(*name) == frame)
 }
 
-/// Paints the card's frame along the inside of `rect`, whose corners are 13
-/// round.
+/// Paints the card's frame along the inside of `rect`, the card without its
+/// 1px border.
 pub fn paint_frame(
     painter: &Painter,
     rect: Rect,
@@ -260,7 +260,7 @@ pub fn paint_frame(
     let line = |inset: f32, width: f32, color: Color32| {
         painter.rect_stroke(
             rect.shrink(inset),
-            corner(13.0 - inset),
+            corner(f32::from(super::card::ROUND) - 1.0 - inset),
             Stroke::new(width, color),
             StrokeKind::Inside,
         );

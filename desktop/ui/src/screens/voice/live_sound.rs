@@ -175,15 +175,16 @@ pub fn settings(ui: &mut Ui, call: &Call, owner: Uuid, width: f32) {
 /// The width of the strip's slider.
 pub const STRIP_SLIDER: f32 = 112.0;
 
-/// The watch strip's mute, `mute_width` wide, and volume from `left` on: of
-/// `owner`'s Live over that picture (`LiveStripVolume`), of all Lives over
-/// the whole stage (`AllLivesStripVolume`).
+/// The full screen's mute, `mute_width` wide, and with `slider` the volume
+/// from `left` on: of `owner`'s Live over that picture, of all Lives over the
+/// whole stage.
 pub fn strip(
     ui: &mut Ui,
     call: &Call,
     owner: Option<Uuid>,
     (left, center_y): (f32, f32),
     mute_width: f32,
+    slider: bool,
 ) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -216,12 +217,16 @@ pub fn strip(
     };
     ui.painter()
         .rect_filled(mute, corner(theme.radius.sm), fill);
-    icons::paint_centered(ui.painter(), speaker(off), mute, 17.0, Color32::WHITE);
+    icons::paint_centered(ui.painter(), speaker(off), mute, icons::MD, Color32::WHITE);
+    common::focus_visible(ui, &pressed, mute, theme.radius.sm);
     if pressed.clicked() {
         match one {
             Some(sound) => sound.toggle(&ctx, call),
             None => prefs::update(&ctx, |p| p.source_audio_muted = !off),
         }
+    }
+    if !slider {
+        return;
     }
 
     let slider = Rect::from_min_size(

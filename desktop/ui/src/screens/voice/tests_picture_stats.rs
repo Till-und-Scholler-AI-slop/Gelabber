@@ -14,7 +14,7 @@ use crate::screens::voice::video::tests::solid;
 use crate::screens::voice::{call_bar, session, tile};
 
 const DETAILS: &str = "Technische Angaben";
-const OPTIONS: &str = "Bildoptionen";
+const OPTIONS: &str = "Weitere Aktionen";
 
 fn figures(bitrate_bps: Option<f64>) -> Figures {
     Figures {
@@ -38,7 +38,7 @@ fn drawn(pic: Picture, width: f32, place: tile::Place, now: CallState) -> (H, Ca
     call.show_frame(pic.key.expect("a picture"), solid(64, 36, 200, 128, 128, 1));
     let mut h = harness(client, call.clone(), move |ui, app| {
         let rect = Rect::from_min_size(pos2(40.0, 40.0), vec2(width, width * 9.0 / 16.0));
-        tile::picture(ui, app, rect, &pic, None, place, false, true, 1.0, Some(0));
+        super::show_picture(ui, app, rect, &pic, None, place, Some(0));
     });
     h.run_steps(4);
     (h, call)
@@ -57,7 +57,7 @@ fn line(h: &H) -> Option<String> {
 fn the_own_cameras_menu_switches_the_details_on_this_device() {
     let _config = TempConfig::new("picture-stats-own");
     let key = VideoKey::camera(LENA);
-    let place = tile::Place::Grid;
+    let place = tile::Place::Wall;
     let (mut h, call) = drawn(camera(LENA, true), 640.0, place, in_sofa(MicStatus::Live));
     measure(&call, key, figures(Some(2_430_000.0)));
     h.run_steps(2);
@@ -94,9 +94,9 @@ fn a_watched_lives_menu_has_the_details_too() {
     let _config = TempConfig::new("picture-stats-watched");
     let mut live = picture(JONAS, Kind::Live, "Jonas", false);
     live.watching = true;
-    let place = tile::Place::Focus;
+    let place = tile::Place::Wall;
     let (mut h, call) = drawn(live, 640.0, place, in_sofa(MicStatus::Live));
-    h.get_by_label("Ton und Bild").click();
+    h.get_by_label(OPTIONS).click();
     h.run_steps(4);
     h.get_by_label("Bildqualität");
     h.get_by_role_and_label(Role::CheckBox, DETAILS).click();
@@ -120,10 +120,10 @@ fn small_pictures_have_no_details() {
     use tile::Place;
     let _config = TempConfig::new("picture-stats-small");
     for (width, place, shown) in [
-        (640.0, Place::Grid, true),
-        (300.0, Place::Grid, false),
-        (300.0, Place::Focus, true),
-        (640.0, Place::Strip, false),
+        (640.0, Place::Wall, true),
+        (300.0, Place::Wall, true),
+        (640.0, Place::Stage, false),
+        (160.0, Place::Stage, false),
         (640.0, Place::Float, false),
     ] {
         let now = in_sofa(MicStatus::Live);
@@ -131,8 +131,8 @@ fn small_pictures_have_no_details() {
         prefs::update(&h.ctx, |p| p.picture_stats = true);
         h.run_steps(2);
         assert_eq!(line(&h).is_some(), shown, "{place:?} {width}");
-        let menu = h.query_by_label(OPTIONS).is_some();
-        assert_eq!(menu, !matches!(place, Place::Strip | Place::Float));
+        // They are switched on at every size.
+        h.get_by_label(OPTIONS);
     }
 }
 
@@ -143,7 +143,7 @@ fn the_details_cover_neither_tag_nor_button() {
         let mut now = in_sofa(MicStatus::Live);
         now.live_sound = LiveSound::Sharing;
         let live = picture(LENA, Kind::Live, "Lena", true);
-        let (mut h, call) = drawn(live, width, tile::Place::Focus, now);
+        let (mut h, call) = drawn(live, width, tile::Place::Wall, now);
         prefs::update(&h.ctx, |p| p.picture_stats = true);
         measure(&call, VideoKey::live(LENA), figures(Some(2_430_000.0)));
         h.run_steps(2);

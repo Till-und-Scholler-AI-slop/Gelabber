@@ -1888,13 +1888,13 @@ mod tests {
         };
         assert_eq!(
             upload_quota_line(&quota),
-            format!("Heute hochgeladen: 320 MB von 1 GB, wird um {time} zurückgesetzt")
+            format!("Heute 320 MB von 1 GB, neu ab {time}")
         );
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
             assert_eq!(
                 upload_quota_line(&quota),
-                format!("Uploaded today: 320 MB of 1 GB, resets at {time}")
+                format!("Today 320 MB of 1 GB, resets at {time}")
             );
         }
         quota.limit = None;

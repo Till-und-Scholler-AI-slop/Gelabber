@@ -193,6 +193,7 @@ crate::strings! {
     format_code = "Code" | "Code";
     format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
+    composer_more = "Mehr" | "More";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_gif_with_files = "Entferne zuerst die Dateien." | "Remove the files first.";
     composer_files_with_gif = "Entferne zuerst das GIF." | "Remove the GIF first.";

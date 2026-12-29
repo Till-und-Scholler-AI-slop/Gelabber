@@ -141,7 +141,7 @@ fn a_conversation_is_called_from_its_header_and_a_running_call_joined() {
         has(h, Role::Button, "Anrufen")
     });
     roster(&api, GROUP, &[JONAS, MIRA]);
-    wait_for_label(&mut h, "Anruf läuft · 2 Personen");
+    wait_for_label(&mut h, "Anruf läuft, 2 Personen");
     assert!(!has(&h, Role::Button, "Anrufen"));
     click_role(&mut h, Role::Button, "Beitreten");
     assert_eq!(joined(&call), Some((GROUP.to_owned(), false)));
@@ -292,8 +292,8 @@ fn a_conversations_call_has_the_stage_and_its_chat() {
     wait_until(&mut h, "Jonas on the stage", |h| {
         has(h, Role::Button, "Optionen für Jonas")
     });
-    let state = |state: &str| h.query_all_by_label(state).count();
-    assert_eq!((state("Im Anruf"), state("Im Raum")), (2, 0));
+    let state = |state: &str| h.query_all_by_label_contains(state).count();
+    assert_eq!((state(", Im Anruf"), state(", Im Raum")), (2, 0));
     for server_only in [
         "Leute holen",
         "Mitgliederliste ausblenden",

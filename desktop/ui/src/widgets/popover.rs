@@ -371,8 +371,8 @@ pub fn hold_keys(ctx: &egui::Context, anchor: Rect) {
 }
 
 /// Whether a popover is open. Its Esc is its own to close it, as
-/// Popover.tsx stops the key: the page's Esc (als gelesen markieren, Kino
-/// verlassen) waits for the next.
+/// Popover.tsx stops the key: the page's Esc (als gelesen markieren,
+/// Vollbild beenden) waits for the next.
 pub fn any_open(ctx: &egui::Context) -> bool {
     !shown(ctx).is_empty()
 }

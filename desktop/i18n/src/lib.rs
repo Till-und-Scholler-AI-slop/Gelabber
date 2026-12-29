@@ -353,8 +353,8 @@ mod tests {
     fn a_text_in_every_language_leaves_the_current_one() {
         let _english = on_this_thread(Locale::En);
         assert_eq!(
-            in_every_language(settings::area_audio_label),
-            ["Audio", "Audio"]
+            in_every_language(settings::area_media_label),
+            ["Ton & Video", "Sound & video"]
         );
         assert_eq!(
             in_every_language(settings::area_appearance_label),

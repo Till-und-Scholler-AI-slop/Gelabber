@@ -71,6 +71,13 @@ pub fn show(
     let ui = &mut ui.new_child(UiBuilder::new().max_rect(area));
     ui.set_clip_rect(area.intersect(ui.clip_rect()));
     page.follow(ui, client);
+    if page.view.is_some()
+        && page
+            .fitted
+            .is_some_and(|size| size != page.free(area).size())
+    {
+        page.show_all(area);
+    }
     let id = Id::unique("gelabber-whiteboard");
     let board = ui.interact(area, id, Sense::CLICK | Sense::DRAG);
     let label = texts::elements(page.scene.elements.len());
@@ -119,6 +126,18 @@ pub fn show(
     }
 }
 
+/// All of the board in `area`, without anything to press.
+pub fn picture(ui: &Ui, client: &Client, theme: &Theme, area: Rect, page: &mut Page) {
+    page.follow(ui, client);
+    let view = View::all(page.scene.everything(), area.size());
+    let painter = &ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    for drawn in &page.scene.elements {
+        if let Some(shape) = drawn.shape() {
+            shapes::paint(painter, theme, view, area, shape, drawn.text.as_ref());
+        }
+    }
+}
+
 impl Page {
     /// The tool in the hand: none that draws on a full board or without the
     /// right to.
@@ -139,11 +158,13 @@ impl Page {
         let everything = self.scene.everything();
         let room = everything.map_or(area, |_| self.free(area));
         self.view = Some(View::all(everything, room.size()));
+        self.fitted = Some(self.free(area).size());
     }
 
     pub(super) fn zoom_around(&mut self, scale: f32, area: Rect) {
         if let Some(view) = &mut self.view {
             view.zoom(scale, area, area.center());
+            self.fitted = None;
         }
     }
 
@@ -198,7 +219,14 @@ fn keys(ui: &Ui, client: &Client, area: Rect, rights: &Rights, page: &mut Page) 
         return false;
     }
     let writes = !rights.held;
-    if writes && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+    // Redo first: its keys hold those of undo.
+    let redo = |i: &mut egui::InputState| {
+        i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || i.consume_key(Modifiers::COMMAND, Key::Y)
+    };
+    if writes && ui.input_mut(redo) {
+        page.redo(client);
+    } else if writes && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
         page.undo(client);
     }
     let pressed: Vec<Key> = ui.input(|i| {
@@ -246,10 +274,12 @@ fn wheel(ui: &Ui, board: &Response, area: Rect, page: &mut Page) {
     let at = fingers.as_ref().map_or(at, |fingers| fingers.center_pos);
     if zoom != 1.0 {
         view.zoom(view.scale * zoom, area, at);
+        page.fitted = None;
     }
     let by = scroll + fingers.map_or(Vec2::ZERO, |fingers| fingers.translation_delta);
     if by != Vec2::ZERO {
         view.pan(by);
+        page.fitted = None;
     }
 }
 
@@ -352,6 +382,7 @@ fn follow_pointer(
         Does::Pan { at } => {
             if let Some(view) = &mut page.view {
                 view.pan(pos - *at);
+                page.fitted = None;
             }
             *at = pos;
         }

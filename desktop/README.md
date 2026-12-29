@@ -91,7 +91,7 @@ takes the language this device showed last (`locale` in `settings.json`),
 else the system's (Linux: `LC_ALL`, then `LC_MESSAGES`, then `LANG`;
 Windows: the user's locale), else English. Signed in, it follows the
 account's language (`user.locale`): on sign-in, on the gateway frame `lc`
-and after a change under Einstellungen → Darstellung → Sprache, and keeps
+and after a change under Einstellungen → App & Hilfe → Sprache, and keeps
 it in `settings.json` for the next start. The text lives in the
 `gelabber-i18n` crate (`i18n/`); tests and the parity tool start in German.
 
@@ -317,7 +317,7 @@ opens the invite in the running app, or starts it.
 
 The Windows app updates itself (`ui/src/platform/update.rs`,
 docs/native/platform.md). About 15 s after the start and then every 6 hours
-(unless switched off in Settings › App; `update.json` next to
+(unless switched off in Settings › App & help; `update.json` next to
 `desktop.json`) it reads
 `https://github.com/Till-und-Scholler-AI-slop/Gelabber/releases/latest/download/latest-native.json`.
 `release-asset-windows` in `desktop-release.yml` attaches it to every
@@ -461,7 +461,7 @@ and the installed uninstaller (`authenticode.ps1 verify`).
     (`nvav1enc` from GStreamer 1.24, `vaav1enc`, `vaav1lpenc`; with
     `av1parse` from gst-plugins-bad), `GELABBER_AV1_ENCODER=<element>|none`
     (`av1enc` in CI). VP8/VP9 are libvpx's.
-  - "Video nur in Software kodieren" (Settings › Video › Fehlerbehebung)
+  - "Video nur in Software kodieren" (Settings › Sound & video › Troubleshooting)
     calls `gm_set_software_video_encoding`. Encoders created after it skip
     the hardware, also one named in a variable above: H264 runs on the
     software element or Microsoft's software encoder, AV1 on libaom. Without

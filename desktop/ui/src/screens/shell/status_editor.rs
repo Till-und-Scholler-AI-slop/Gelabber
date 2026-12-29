@@ -1,6 +1,6 @@
-//! The status editor (GEL-111), one part for the account menu's status
-//! card and Settings › Profil: the emoji button left of the text, "Löschen
-//! nach" under them. The emoji comes from the reactions' picker without a
+//! The status editor (GEL-111), as the account menu's status card has it:
+//! the emoji button left of the text, "Löschen nach" under them. The card in
+//! Settings › Profil has the same parts in place. The emoji comes from the reactions' picker without a
 //! server's own; picking the chosen one again removes it.
 
 use std::sync::Arc;
@@ -217,8 +217,6 @@ pub(crate) struct Edited {
 pub(crate) struct StatusEditor<'a> {
     field: &'static str,
     label: &'a str,
-    hint: Option<&'a str>,
-    error: Option<&'a str>,
     reserve: f32,
 }
 
@@ -227,20 +225,8 @@ impl<'a> StatusEditor<'a> {
         Self {
             field,
             label,
-            hint: None,
-            error: None,
             reserve: 0.0,
         }
-    }
-
-    pub(crate) fn hint(mut self, hint: Option<&'a str>) -> Self {
-        self.hint = hint;
-        self
-    }
-
-    pub(crate) fn error(mut self, error: Option<&'a str>) -> Self {
-        self.error = error;
-        self
     }
 
     /// Leaves `width` free right of the text field (a button there).
@@ -249,7 +235,7 @@ impl<'a> StatusEditor<'a> {
         self
     }
 
-    /// Its height without hint or error.
+    /// Its height.
     pub(crate) fn height() -> f32 {
         let label = layout_unit(text::UI.line_px()) + 6.0;
         label + 37.0 + 12.0 + label + 37.0
@@ -281,8 +267,6 @@ impl<'a> StatusEditor<'a> {
         let field = TextField::new(self.field, &mut draft.text)
             .name(self.label)
             .char_limit(TEXT_MAX)
-            .hint(self.hint)
-            .error(self.error)
             .show(&mut field_ui);
         let mut changed = field.response.changed();
         let row = Rect::from_min_size(row_top, vec2(width, 37.0));
@@ -296,26 +280,27 @@ impl<'a> StatusEditor<'a> {
         let at = ui.cursor().min;
         Block::single(ui, shell::status_clear_after(), text::UI, c.text).paint(ui.painter(), at);
         ui.add_space(label_h);
-        let choices = draft.choices();
-        let options: Vec<(String, String)> = choices.iter().map(|c| (c.key(), c.label())).collect();
-        let mut value = draft.clear.unwrap_or_default().key();
-        let id = select_id(self.field);
-        if controls::select_named(
-            ui,
-            id.as_str(),
-            Some(shell::status_clear_after()),
-            &options,
-            &mut value,
-        ) {
-            draft.clear = choices.into_iter().find(|c| c.key() == value);
-            changed = true;
-        }
+        changed |= clear_select(ui, self.field, draft);
         Edited {
             changed,
             submitted: field.submitted,
             row,
         }
     }
+}
+
+/// "Löschen nach" of `field`'s status, as wide as `ui`; true when the end
+/// changed.
+pub(crate) fn clear_select(ui: &mut Ui, field: &str, draft: &mut StatusDraft) -> bool {
+    let choices = draft.choices();
+    let options: Vec<(String, String)> = choices.iter().map(|c| (c.key(), c.label())).collect();
+    let mut value = draft.clear.unwrap_or_default().key();
+    let name = Some(shell::status_clear_after());
+    let changed = controls::select_named(ui, &select_id(field), name, &options, &mut value);
+    if changed {
+        draft.clear = choices.into_iter().find(|c| c.key() == value);
+    }
+    changed
 }
 
 /// The emoji button of `field`: the picker's title, and the button's name

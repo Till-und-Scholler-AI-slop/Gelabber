@@ -46,11 +46,10 @@ impl Rules {
             self.pick = None;
         }
         let mut on = self.pick.unwrap_or(rules.required);
-        if controls::switch_row_open(
+        if controls::switch_row(
             ui,
             "rules-required",
-            texts::rules_required_label(),
-            Some(texts::rules_required_hint()),
+            controls::Named::new(texts::rules_required_label()).hint(texts::rules_required_hint()),
             &mut on,
             saving,
         ) {

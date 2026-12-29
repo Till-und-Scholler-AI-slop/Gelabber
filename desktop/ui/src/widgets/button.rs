@@ -459,6 +459,8 @@ pub struct IconButton<'a> {
     title: Option<&'a str>,
     /// The icon turned clockwise by quarters (`rotate`).
     turn: u8,
+    /// Its left and right change places.
+    mirrored: bool,
 }
 
 impl<'a> IconButton<'a> {
@@ -476,6 +478,7 @@ impl<'a> IconButton<'a> {
             plain: false,
             title: None,
             turn: 0,
+            mirrored: false,
         }
     }
 
@@ -488,6 +491,12 @@ impl<'a> IconButton<'a> {
     /// The icon turned clockwise by `quarters` × 90°.
     pub fn turned(mut self, quarters: u8) -> Self {
         self.turn = quarters;
+        self
+    }
+
+    /// The icon as in a mirror: what goes back goes on.
+    pub fn mirrored(mut self) -> Self {
+        self.mirrored = true;
         self
     }
 
@@ -616,7 +625,9 @@ impl Widget for IconButton<'_> {
             super::focus_ring_edge(painter, shown, theme.radius.sm, &theme);
         }
         let size = self.icon_size * scale;
-        if self.turn == 0 {
+        if self.mirrored {
+            icons::paint_mirrored(painter, self.icon, rect.center(), size, fg);
+        } else if self.turn == 0 {
             icons::paint_centered(painter, self.icon, rect, size, fg);
         } else {
             let min = rect.center() - Vec2::splat(size / 2.0);

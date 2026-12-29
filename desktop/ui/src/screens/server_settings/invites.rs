@@ -7,9 +7,10 @@ use uuid::Uuid;
 
 use super::dates::{expiry, medium_date};
 use super::rows::{list_top, more_menu, row_frame_of};
-use super::{Load, State, hint, roles};
+use super::{Load, State, roles};
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::screens::settings::controls::hint;
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::screens::shell::dialogs::{self, InviteState};
 use crate::task::{Pending, poll};

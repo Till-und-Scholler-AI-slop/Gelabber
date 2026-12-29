@@ -69,8 +69,7 @@ impl Schedule {
         self.sent.is_some()
     }
 
-    /// Opens the menu of times over "Senden", once the menu that asks for
-    /// it is gone.
+    /// Opens the menu of times, once the menu that asks for it is gone.
     pub fn open(&mut self) {
         self.opens = true;
     }
@@ -156,6 +155,20 @@ fn long_press(ui: &Ui, send: &Response) -> bool {
     left <= 0.0
 }
 
+/// The menu of times over the "+" (`anchor`) of a narrow composer, which has
+/// no "Senden" of its own. `off`: there is nothing to send. Returns the time
+/// that was chosen.
+pub fn from_menu(
+    ui: &mut Ui,
+    state: &mut ComposerState,
+    anchor: Rect,
+    off: bool,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    state.schedule.menu &= !off && state.gif.is_none();
+    choose(ui, state, anchor, None, now)
+}
+
 /// The menu of times over `send` and the dialog behind it. `off`: there is
 /// nothing to send. Returns the time that was chosen.
 pub fn controls(
@@ -176,9 +189,22 @@ pub fn controls(
         schedule.menu = true;
         schedule.held = true;
     }
+    choose(ui, state, send.rect, Some(send.id), now)
+}
+
+/// The menu over `anchor` and the dialog, as far as they are open; `opener`,
+/// at the row's end, takes the focus back when the menu is left.
+fn choose(
+    ui: &mut Ui,
+    state: &mut ComposerState,
+    anchor: Rect,
+    opener: Option<egui::Id>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let schedule = &mut state.schedule;
     let mut at = None;
     if schedule.menu {
-        match menu(ui, send.rect, now) {
+        match menu(ui, anchor, opener.is_some(), now) {
             Menu::Open => {}
             Menu::Close => schedule.menu = false,
             Menu::At(chosen) => {
@@ -191,7 +217,10 @@ pub fn controls(
             }
         }
         if !schedule.menu && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            send.request_focus();
+            match opener {
+                Some(id) => ui.memory_mut(|m| m.request_focus(id)),
+                None => state.focus = true,
+            }
         }
     }
     if std::mem::take(&mut schedule.opens) {
@@ -222,8 +251,8 @@ enum Menu {
 }
 
 /// The times to choose from, each with its day and time, and "Datum und
-/// Uhrzeit wählen…".
-fn menu(ui: &Ui, anchor: Rect, now: DateTime<Utc>) -> Menu {
+/// Uhrzeit wählen…". `at_end`: its right edge is the anchor's.
+fn menu(ui: &Ui, anchor: Rect, at_end: bool, now: DateTime<Utc>) -> Menu {
     let shown = |at| time::format_moment(at, TimeStyle::Date, now);
     let offered: Vec<(String, String, DateTime<Utc>)> = presets(now, &Local)
         .into_iter()
@@ -239,35 +268,36 @@ fn menu(ui: &Ui, anchor: Rect, now: DateTime<Utc>) -> Menu {
         .fold(measure(pick, text::UI), f32::max)
         + 20.0;
     let mut chosen = Menu::Open;
-    let shown = Popover::new("schedule", anchor)
-        .above()
-        .align_end()
-        .show(ui.ctx(), |ui| {
-            let name = ui.interact(
-                ui.max_rect(),
-                egui::Id::unique("schedule-menu"),
-                Sense::hover(),
-            );
-            crate::widgets::announce(&name, egui::Role::Menu, texts::schedule_menu());
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (i, (label, shown, at)) in offered.iter().enumerate() {
-                let look = RowLook {
-                    label,
-                    aside: Some(shown),
-                    ..RowLook::default()
-                };
-                if row_menu::row(ui, row_menu::item_id(0, i), look, width.ceil()).clicked() {
-                    chosen = Menu::At(*at);
-                }
-            }
+    let mut popover = Popover::new("schedule", anchor).above();
+    if at_end {
+        popover = popover.align_end();
+    }
+    let shown = popover.show(ui.ctx(), |ui| {
+        let name = ui.interact(
+            ui.max_rect(),
+            egui::Id::unique("schedule-menu"),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&name, egui::Role::Menu, texts::schedule_menu());
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (i, (label, shown, at)) in offered.iter().enumerate() {
             let look = RowLook {
-                label: pick,
+                label,
+                aside: Some(shown),
                 ..RowLook::default()
             };
-            let last = row_menu::item_id(0, offered.len());
-            if row_menu::row(ui, last, look, width.ceil()).clicked() {
-                chosen = Menu::Pick;
+            if row_menu::row(ui, row_menu::item_id(0, i), look, width.ceil()).clicked() {
+                chosen = Menu::At(*at);
             }
-        });
+        }
+        let look = RowLook {
+            label: pick,
+            ..RowLook::default()
+        };
+        let last = row_menu::item_id(0, offered.len());
+        if row_menu::row(ui, last, look, width.ceil()).clicked() {
+            chosen = Menu::Pick;
+        }
+    });
     if shown.is_none() { Menu::Close } else { chosen }
 }

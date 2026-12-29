@@ -1,5 +1,5 @@
 //! "Mit anderem Gerät anmelden" on /login (GEL-266): the code a signed-in
-//! device approves under Einstellungen › Sicherheit › Gerät anmelden, and
+//! device approves under Einstellungen › Anmeldung & Sicherheit › Geräte, and
 //! its QR code. While it shows, the app asks every 2 s whether the code
 //! was approved; an approval signs in as a password does. A code that
 //! expired or is gone is replaced by a new one. Closing the view drops the

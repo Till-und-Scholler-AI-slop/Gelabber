@@ -202,7 +202,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     }
     // The way to the whiteboard shows once the server is loaded.
     if bar(ui, &theme, rect, detail.is_some()) {
-        crate::screens::whiteboard::open(app, server);
+        crate::screens::whiteboard::open(ui.ctx(), app, server);
     }
     let Some(detail) = detail else {
         skeleton(ui, rect);

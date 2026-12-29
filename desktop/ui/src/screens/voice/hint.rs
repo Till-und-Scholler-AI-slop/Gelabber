@@ -157,9 +157,8 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let first = list.first()?;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let badge_style = text::TIME.weight(600.0);
     let style = text::META;
-    let badge = Block::single(ui, "LIVE", badge_style, c.on_live);
+    let badge = Block::single(ui, "LIVE", text::CAPS, c.on_live);
     let more = list.len() - 1;
     let who = summary::name_list(&first.who);
     let sentence = summary::live_sentence(&first.who, first.own);

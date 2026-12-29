@@ -1,10 +1,8 @@
-//! One person or picture in a room (voice/Participant.tsx, VoiceTile.tsx,
-//! room.css): the card with the avatar, the free seat, the chip in the
-//! row of people without a camera, the person in Fokus's and Kino's row,
-//! and a camera or Live on the stage with its name pill, Live badge and
-//! hover actions.
+//! A picture on the stage, a camera or a Live, with its caption, its
+//! buttons and its menu; and the menu of a person in the call, which their
+//! place and their camera share.
 
-use egui::{Color32, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Id, Painter, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
@@ -23,7 +21,7 @@ use crate::screens::shell::person_menu;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Popover, framed, snap};
+use crate::widgets::{Popover, popover};
 
 /// The participant menu of `user` is open, anchored at this rect.
 fn menu_id() -> Id {
@@ -41,7 +39,7 @@ fn menu_open(ctx: &egui::Context, user: Uuid) -> bool {
 }
 
 /// The participant menu (`ParticipantMenu`): the name, the volume and
-/// whether their camera shows; for a moderator who ranks above the person also
+/// whether their camera shows, and what a picture's menu has for it; for a moderator who ranks above the person also
 /// "Für alle stummschalten", "Für alle taub schalten", "Verschieben nach …"
 /// with its channels, and "Trennen" (GEL-145); then the person menu
 /// (GEL-313) under a rule. Width 288, padding 12,
@@ -64,6 +62,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         .in_server(Some(room.server));
     let person_entries = person_menu::entries(ui.ctx(), app, &who);
     let call = app.call.clone();
+    let picture = room.cameras.iter().find(|p| p.id.user == user).cloned();
     let shown = Popover::new(("voice-participant", user), anchor)
         .align_end()
         .min_width(288.0)
@@ -102,6 +101,17 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 inner + 24.0,
             );
             let mut chosen = camera.clicked().then_some(MenuChoice::HideCamera(!hidden));
+            if let Some(key) = picture.as_ref().and_then(|p| p.key) {
+                let label = if window::is_open(child.ctx(), key) {
+                    texts::tile_close_window()
+                } else {
+                    texts::tile_own_window()
+                };
+                if super::chips::ghost_row(&mut child, label, left, inner + 24.0).clicked() {
+                    chosen = Some(MenuChoice::Window);
+                }
+                child.scope(|ui| picture_stats::switch(ui, inner, 0.0));
+            }
             if person.moderate {
                 let picked =
                     moderation_rows(&mut child, &person, destinations.as_deref(), left, inner);
@@ -128,6 +138,12 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 ..volume::level(ctx, user)
             };
             levels::set(ctx, &call, user, level);
+            true
+        }
+        Some(Some(MenuChoice::Window)) => {
+            if let Some(picture) = &picture {
+                act(ui.ctx(), &call, picture, Act::Window);
+            }
             true
         }
         Some(Some(MenuChoice::Mute(on))) => {
@@ -168,6 +184,8 @@ fn close_menu(ctx: &egui::Context) {
 enum MenuChoice {
     /// Hides their camera here or shows it again (GEL-180).
     HideCamera(bool),
+    /// Their camera in a window of its own, or back from it.
+    Window,
     /// An entry of the person menu (GEL-313).
     Person(person_menu::Act),
     Mute(bool),
@@ -384,112 +402,86 @@ fn open_profile(ctx: &egui::Context, app: &AppCtx, server: Uuid, p: &Person) {
     }
 }
 
-/// The avatar as the "Profil von …" button (`.voice-room-avatar`).
-fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid, p: &Person) {
-    let hit = ui.interact(
-        rect,
-        id,
-        if p.member {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
+/// Someone's circle on the stage, where the focus goes after they took a
+/// seat.
+pub fn avatar_id(user: Uuid) -> Id {
+    Id::unique(("voice-room-avatar", user))
+}
+
+/// The avatar as the "Profil von …" button.
+pub fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid, p: &Person) {
+    let sense = if p.member {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let hit = ui.interact(rect, id, sense);
     if p.member && hit.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    hit.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            p.member,
-            texts::participant_profile_label(&p.name),
-        )
-    });
+    let said = texts::participant_profile_label(&p.name);
+    hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, p.member, &said));
+    common::focus_visible(ui, &hit, rect, rect.width() / 2.0);
     if hit.clicked() {
         open_profile(ui.ctx(), app, server, p);
     }
 }
 
-/// The "…" button (`IconButton xs`): 28×28, radius 5.
-fn more_button(
-    ui: &mut Ui,
-    rect: Rect,
-    id: Id,
-    name: &str,
-    visible: f32,
-    on_picture: bool,
-) -> Response {
+/// The "…" of someone's `place`, there while the pointer or the keyboard is
+/// on it; a right click on the place opens the menu too.
+pub fn person_more(ui: &mut Ui, p: &Person, rect: Rect, body: &Response, place: Rect) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = texts::participant_options_label(name);
+    let label = texts::participant_options_label(&p.name);
+    let id = body.id.with("more-button");
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let response = response.on_hover_text(&label);
-    if visible <= 0.0 {
-        return response;
+    let seen = ui.rect_contains_pointer(place) || response.has_focus() || menu_open(ui.ctx(), p.id);
+    let shown = crate::widgets::motion::toggled(ui.ctx(), id, seen);
+    if shown > 0.0 {
+        let fill = if response.hovered() {
+            c.hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, corner(theme.radius.sm), fill.gamma_multiply(shown));
+        let ink = if response.hovered() { c.text } else { c.muted };
+        icons::paint_centered(
+            painter,
+            Icon::More,
+            rect,
+            icons::MD,
+            ink.gamma_multiply(shown),
+        );
+        common::focus_visible(ui, &response, rect, theme.radius.sm);
     }
-    let hovered = response.hovered();
-    let (fill, fg) = if on_picture {
-        (pill(if hovered { 0.82 } else { 0.62 }), Color32::WHITE)
-    } else if hovered {
-        (c.hover, c.text)
-    } else {
-        (Color32::TRANSPARENT, c.muted)
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, corner(theme.radius.sm), fill.gamma_multiply(visible));
-    icons::paint_centered(painter, Icon::More, rect, 16.0, fg.gamma_multiply(visible));
-    if hovered {
+    if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response
+    if response.clicked() || body.secondary_clicked() {
+        open_menu(ui.ctx(), p.id, rect);
+    }
 }
 
-/// The marks in a card's corner: volume chip, local mute, then the voice
-/// state icons, `speaker` with the green speaker (cards only); `mark` is
-/// the colour of the closed mic and headset (pink on pictures).
-#[allow(clippy::too_many_arguments)]
-fn marks(
-    ui: &Ui,
-    painter: &Painter,
-    x: f32,
-    center_y: f32,
-    p: &Person,
-    color: Color32,
-    mark: Color32,
-    speaker: bool,
-) {
+/// The marks before the name on a picture: a changed volume, that this
+/// device plays nothing of them, a closed microphone and headset.
+fn marks(ui: &Ui, painter: &Painter, x: f32, center_y: f32, p: &Person) {
     let theme = Theme::of(ui.ctx());
     let mut x = x;
     if !p.me {
-        let lv = volume::level(ui.ctx(), p.id);
-        if let Some(w) = volume::chip(ui, painter, x, center_y, lv) {
+        let level = volume::level(ui.ctx(), p.id);
+        if let Some(w) = volume::chip(ui, painter, x, center_y, level) {
             x += w + 4.0;
         }
-        if lv.muted {
-            x += volume::muted_mark(painter, x, center_y, color) + 4.0;
+        if level.muted {
+            x += volume::muted_mark(painter, x, center_y, Color32::WHITE) + 4.0;
         }
     }
-    if speaker {
-        look::state_icons(
-            painter,
-            &theme,
-            pos2(x, center_y - 7.0),
-            14.0,
-            p,
-            Some(theme.c.online),
-            mark,
-        );
-    } else if p.mic_off() || p.headset_off() {
-        look::state_icons(
-            painter,
-            &theme,
-            pos2(x, center_y - 7.0),
-            14.0,
-            p,
-            None,
-            mark,
-        );
+    if p.mic_off() || p.headset_off() {
+        let at = pos2(x, center_y - 7.0);
+        look::state_icons(painter, &theme, at, icons::SM, p, MARK_ON_PICTURE);
     }
 }
 
@@ -499,163 +491,6 @@ fn has_marks(ctx: &egui::Context, p: &Person) -> bool {
     p.mic_off()
         || p.headset_off()
         || (!p.me && (lv.muted || (lv.volume - 1.0).abs() > f64::EPSILON))
-}
-
-/// A person card (`.voice-room-participant`, not staged): 16:10, the 64px
-/// avatar with its connection dot, the name and the status line, the
-/// marks top left, "…" top right on hover.
-pub fn card(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let shown = snap(ui.ctx(), rect);
-    let painter = ui.painter().clone();
-    let id = Id::unique(("voice-card", p.id));
-    let hover = ui.rect_contains_pointer(shown);
-    let body = ui.interact(shown, id, Sense::click());
-    // Who speaks is the avatar's ring and the status line; the border stays.
-    painter.rect(
-        shown,
-        corner(theme.radius.lg),
-        c.surface,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let inner_w = shown.width() - 2.0 - 24.0;
-    let name_text = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
-    let name = Block::wrapped(ui, &name_text, text::UI.weight(600.0), c.text, inner_w);
-    let status_color = if p.speaking { c.online_text } else { c.muted };
-    let status = Block::wrapped(ui, &p.status(), text::META, status_color, inner_w);
-    let content = 64.0 + 2.0 + 6.0 + name.height() + status.height();
-    let inner_top = rect.top() + 1.0 + 14.0;
-    let inner_h = rect.height() - 2.0 - 26.0;
-    let top = inner_top + (inner_h - content) / 2.0;
-    let cx = rect.center().x;
-    let avatar = Rect::from_min_size(pos2(cx - 32.0, top), Vec2::splat(64.0));
-    look::avatar(
-        ui,
-        app.images,
-        avatar,
-        Some(p.id),
-        &p.account,
-        p.avatar.as_deref(),
-        20.0,
-        c.surface,
-        p.frame,
-        p.speaking,
-    );
-    // The connection dot: 15px at 2 % from the corner, 2px surface ring.
-    let dot = Rect::from_min_max(
-        avatar.max - Vec2::splat(64.0 * 0.02 + 15.0),
-        avatar.max - Vec2::splat(64.0 * 0.02),
-    );
-    painter.circle_filled(dot.center(), 7.5, c.surface);
-    painter.circle_filled(dot.center(), 5.5, c.online);
-    let ty = avatar.bottom() + 2.0 + 6.0;
-    name.paint(&painter, pos2(cx - name.width() / 2.0, ty));
-    status.paint(
-        &painter,
-        pos2(cx - status.width() / 2.0, ty + name.height()),
-    );
-    marks(
-        ui,
-        &painter,
-        shown.left() + 1.0 + 8.0,
-        shown.top() + 1.0 + 8.0 + 7.0,
-        p,
-        c.muted,
-        c.muted,
-        true,
-    );
-    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
-    if p.member && !p.me {
-        let open = menu_open(ui.ctx(), p.id);
-        let more = Rect::from_min_size(
-            pos2(shown.right() - 1.0 - 6.0 - 28.0, shown.top() + 1.0 + 6.0),
-            Vec2::splat(28.0),
-        );
-        let t = ui.ctx().animate_bool_with_time(
-            id.with("more"),
-            hover || open,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
-        );
-        if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-        if body.secondary_clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-}
-
-/// A free seat (`.voice-room-seat`): a dashed 64px circle and "Beitreten".
-/// Circle and label sit centred between a top padding of 14 and a bottom
-/// one of 12. The whole seat is a way in for the pointer and lights up
-/// under it; returns whether it was clicked. It takes no focus and has no
-/// name: the keyboard and screen readers keep the one "Beitreten" button,
-/// which up to four of the same name would only repeat.
-pub fn seat(ui: &Ui, rect: Rect, id: Id) -> bool {
-    let (diameter, top, bottom) = (64.0, 14.0, 12.0);
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let response = ui.interact(rect, id, Sense::CLICK);
-    let hovered = response.hovered();
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let (ink, ring) = if hovered {
-        (c.text, c.accent)
-    } else {
-        (c.subtle, c.border_strong)
-    };
-    let label = Block::single(ui, texts::room_join(), text::META, ink);
-    let content = diameter + 6.0 + 2.0 + label.height();
-    let y = rect.top() + top + (rect.height() - top - bottom - content) / 2.0;
-    let r = diameter / 2.0;
-    let center = pos2(rect.center().x, y + r);
-    look::dashed_circle(ui.painter(), center, r, 1.5, ring);
-    label.paint(
-        ui.painter(),
-        pos2(
-            rect.center().x - label.width() / 2.0,
-            y + diameter + 6.0 + 2.0,
-        ),
-    );
-    response.clicked()
-}
-
-/// A chip's name, and under it that the person's camera is hidden here:
-/// the only state a chip says in words (GEL-180).
-fn chip_text(ui: &Ui, p: &Person) -> (Block, Option<Block>) {
-    let c = Theme::of(ui.ctx()).c;
-    let name = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
-    (
-        Block::single(ui, &name, text::UI.weight(600.0), c.text),
-        p.camera_hidden
-            .then(|| Block::single(ui, &p.status(), text::META, c.muted)),
-    )
-}
-
-/// The width of a chip in the row of people without a camera.
-pub fn chip_width(ui: &Ui, p: &Person) -> f32 {
-    let (name, status) = chip_text(ui, p);
-    let text_w = name.width().max(status.map_or(0.0, |s| s.width()));
-    let marks_w = marks_width(ui, p);
-    let base = 1.0 + 5.0 + 32.0 + 10.0 + text_w + 10.0 + marks_w + 14.0 + 1.0;
-    if p.member && !p.me {
-        // "…" pulls back 8px past the end; its 1px border still
-        // keeps 2px of it, after a gap the -10px margin takes back.
-        base + 2.0 - 8.0
-    } else {
-        base
-    }
 }
 
 fn marks_width(ui: &Ui, p: &Person) -> f32 {
@@ -684,522 +519,6 @@ fn marks_width(ui: &Ui, p: &Person) -> f32 {
     }
 }
 
-/// A chip (`.voice-stage-people > .voice-room-participant`): 44 high,
-/// round, a 32px avatar, the name, its marks, "…" opening on hover.
-pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let shown = snap(ui.ctx(), rect);
-    let painter = ui.painter().clone();
-    let id = Id::unique(("voice-chip", p.id));
-    let body = ui.interact(shown, id, Sense::click());
-    painter.rect(
-        shown,
-        corner(theme.radius.full),
-        c.surface,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let cy = shown.center().y;
-    let avatar = Rect::from_min_size(pos2(shown.left() + 1.0 + 5.0, cy - 16.0), Vec2::splat(32.0));
-    look::avatar(
-        ui,
-        app.images,
-        avatar,
-        Some(p.id),
-        &p.account,
-        p.avatar.as_deref(),
-        13.0,
-        c.surface,
-        p.frame,
-        p.speaking,
-    );
-    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
-    let (name, status) = chip_text(ui, p);
-    let x = avatar.right() + 10.0;
-    let mut text_w = name.width();
-    if let Some(status) = status {
-        let top = cy - (name.height() + status.height()) / 2.0;
-        name.paint(&painter, pos2(x, top));
-        status.paint(&painter, pos2(x, top + name.height()));
-        text_w = text_w.max(status.width());
-        let at = Rect::from_min_size(pos2(x, top + name.height()), status.size());
-        ui.interact(at, id.with("status"), Sense::hover())
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.status()));
-    } else {
-        common::paint_mid(&painter, &name, x, cy);
-    }
-    let mx = x + text_w + 10.0;
-    if has_marks(ui.ctx(), p) {
-        marks(ui, &painter, mx, cy, p, c.muted, c.muted, false);
-    }
-    if p.member && !p.me {
-        let open = menu_open(ui.ctx(), p.id);
-        let hover = ui.rect_contains_pointer(shown) || open;
-        let more = Rect::from_min_size(
-            pos2(shown.right() - 1.0 - 14.0 + 8.0 - 28.0, cy - 14.0),
-            Vec2::splat(28.0),
-        );
-        let t = if hover { 1.0 } else { 0.0 };
-        if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-        if body.secondary_clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-}
-
-/// A person in Fokus's or Kino's row: a 40px avatar and the name on a
-/// surface card (Kino: the panel at 92 % with a shadow). In Fokus the
-/// avatar sits at the start, the name and one status line beside it: live,
-/// else watching the Live in front (`watching`), else the camera hidden
-/// here, else the state.
-#[allow(clippy::too_many_arguments)]
-pub fn strip_person(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    rect: Rect,
-    server: Uuid,
-    p: &Person,
-    kino: bool,
-    opacity: f32,
-    watching: bool,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let painter = ui.painter().clone();
-    let id = Id::unique(("voice-strip-person", p.id));
-    let body = ui.interact(rect, id, Sense::click());
-    if opacity <= 0.0 {
-        return;
-    }
-    let fill = if kino {
-        let shadow = egui::epaint::Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha((0.45 * 255.0 * opacity) as u8),
-        };
-        painter.add(shadow.as_shape(rect, corner(theme.radius.sm)));
-        c.panel.gamma_multiply(0.92)
-    } else {
-        c.surface
-    };
-    painter.rect_filled(rect, corner(theme.radius.sm), fill.gamma_multiply(opacity));
-    let name = if p.me { None } else { Some(p.name.as_str()) };
-    let style = text::META.weight(600.0);
-    let block = match name {
-        Some(n) => line(ui, n, style, c.text, rect.width() - 16.0),
-        None => text::Rich::new(style)
-            .push(&p.name, style, c.text)
-            .push(
-                &format!(" {}", texts::participant_self()),
-                style.weight(400.0),
-                c.text.gamma_multiply(0.75),
-            )
-            .layout(ui),
-    };
-    let avatar = if kino {
-        let content = 40.0 + 6.0 + block.height();
-        let top = rect.top() + (rect.height() - content) / 2.0;
-        Rect::from_min_size(pos2(rect.center().x - 20.0, top), Vec2::splat(40.0))
-    } else {
-        Rect::from_min_size(
-            pos2(rect.left() + 14.0, rect.center().y - 20.0),
-            Vec2::splat(40.0),
-        )
-    };
-    look::avatar(
-        ui,
-        app.images,
-        avatar,
-        Some(p.id),
-        &p.account,
-        p.avatar.as_deref(),
-        15.0,
-        fill,
-        p.frame,
-        p.speaking,
-    );
-    if kino {
-        block.paint(
-            &painter,
-            pos2(rect.center().x - block.width() / 2.0, avatar.bottom() + 6.0),
-        );
-    } else {
-        strip_text(ui, &painter, rect, avatar, p, watching, opacity);
-    }
-    avatar_button(ui, app, avatar, id.with("avatar"), server, p);
-    if has_marks(ui.ctx(), p) {
-        marks(
-            ui,
-            &painter,
-            rect.left() + 6.0,
-            rect.top() + 6.0 + 7.0,
-            p,
-            c.muted,
-            MARK_ON_PICTURE,
-            false,
-        );
-    }
-    if p.member && !p.me {
-        let more = Rect::from_min_size(
-            pos2(rect.right() - 4.0 - 28.0, rect.top() + 4.0),
-            Vec2::splat(28.0),
-        );
-        let open = menu_open(ui.ctx(), p.id);
-        let t = if ui.rect_contains_pointer(rect) || open {
-            opacity
-        } else {
-            0.0
-        };
-        if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-        if body.secondary_clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-}
-
-/// Fokus's row beside the avatar: the name (meta 600, "(du)" at 400 and
-/// 75 %), under it one status line (meta) with its 12px icon: "Du bist
-/// live" / "Ist live" in the Live text colour, else "Schaut zu" or "Kamera
-/// ausgeblendet" muted, else the state, green while speaking.
-fn strip_text(
-    ui: &Ui,
-    painter: &Painter,
-    rect: Rect,
-    avatar: Rect,
-    p: &Person,
-    watching: bool,
-    opacity: f32,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let x = avatar.right() + 10.0;
-    let max = (rect.right() - 14.0 - x).max(1.0);
-    let styled = crate::name::Name::new(ui, &p.name_style, text::META.weight(600.0));
-    let style = styled.text_style();
-    let name = if p.me {
-        text::Rich::new(style)
-            .push(&p.name, style, c.text.gamma_multiply(opacity))
-            .push(
-                &format!(" {}", texts::participant_self()),
-                style.weight(400.0),
-                c.text.gamma_multiply(0.75 * opacity),
-            )
-            .layout(ui)
-    } else {
-        styled.line(ui, &p.name, c.text.gamma_multiply(opacity), max)
-    };
-    let (icon, words, color) = if p.live {
-        (
-            Some(Icon::Live),
-            if p.me {
-                texts::live_you_are_live()
-            } else {
-                texts::strip_is_live()
-            },
-            c.live_text,
-        )
-    } else if watching {
-        (Some(Icon::Eye), texts::strip_watching(), c.muted)
-    } else if p.camera_hidden {
-        (None, texts::room_camera_hidden(), c.muted)
-    } else if p.speaking {
-        (None, p.state(), c.online_text)
-    } else {
-        (None, p.state(), c.muted)
-    };
-    let color = color.gamma_multiply(opacity);
-    let icon_w = if icon.is_some() { 12.0 + 4.0 } else { 0.0 };
-    let status = line(ui, words, text::META, color, (max - icon_w).max(1.0));
-    let top = rect.center().y - (name.height() + status.height()) / 2.0;
-    name.paint(painter, pos2(x, top));
-    let cy = top + name.height() + status.height() / 2.0;
-    if let Some(icon) = icon {
-        icons::paint(painter, icon, pos2(x, cy - 6.0), 12.0, color);
-    }
-    common::paint_mid(painter, &status, x + icon_w, cy);
-    let line_rect = Rect::from_min_size(
-        pos2(x, cy - status.height() / 2.0),
-        vec2(icon_w + status.width(), status.height()),
-    );
-    ui.interact(
-        line_rect,
-        Id::unique(("voice-strip-status", p.id)),
-        Sense::hover(),
-    )
-    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
-}
-
-/// How far a seat's cushion reaches past the avatar on it.
-const CUSHION: f32 = 7.0;
-
-/// A row of the room view's list (`.voice-seat-list`): the avatar at 36px,
-/// the name and the state beside it, then the marks and "…" at the end.
-pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let shown = snap(ui.ctx(), rect);
-    let painter = ui.painter().clone();
-    let id = Id::unique(("voice-seat-row", p.id));
-    let body = ui.interact(shown, id, Sense::click());
-    let cy = shown.center().y;
-    let avatar = Rect::from_min_size(
-        pos2(shown.left() + 4.0, cy - ROW_AVATAR / 2.0),
-        Vec2::splat(ROW_AVATAR),
-    );
-    look::avatar(
-        ui,
-        app.images,
-        avatar,
-        Some(p.id),
-        &p.account,
-        p.avatar.as_deref(),
-        14.0,
-        c.bg,
-        p.frame,
-        p.speaking,
-    );
-    avatar_button(ui, app, avatar, room_avatar_id(p.id), server, p);
-    let more = Rect::from_min_size(
-        pos2(shown.right() - 8.0 - 28.0, cy - 14.0),
-        Vec2::splat(28.0),
-    );
-    let marks_w = marks_width(ui, p);
-    let marks_x = more.left() - 12.0 - marks_w;
-    let x = avatar.right() + 12.0;
-    let name = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
-    let text_w = (marks_x - 12.0 - x).max(0.0);
-    let name = crate::name::Name::new(ui, &p.name_style, text::UI.weight(600.0))
-        .line(ui, &name, c.text, text_w);
-    let color = if p.speaking { c.online_text } else { c.muted };
-    let state = p.status();
-    let status = line(ui, &state, text::META, color, text_w);
-    let top = cy - (name.height() + status.height()) / 2.0;
-    name.paint(&painter, pos2(x, top));
-    let at = pos2(x, top + name.height());
-    status.paint(&painter, at);
-    ui.interact(
-        Rect::from_min_size(at, status.size()),
-        id.with("status"),
-        Sense::hover(),
-    )
-    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &state));
-    if has_marks(ui.ctx(), p) {
-        marks(ui, &painter, marks_x, cy, p, c.muted, c.muted, false);
-    }
-    if p.member && !p.me {
-        let lit = menu_open(ui.ctx(), p.id) || ui.rect_contains_pointer(shown);
-        let visible = if lit { 1.0 } else { 0.0 };
-        if more_button(ui, more, id.with("more-button"), &p.name, visible, false).clicked()
-            || body.secondary_clicked()
-        {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-}
-
-/// The avatar in a row of the room view's list.
-pub const ROW_AVATAR: f32 = 36.0;
-
-/// Someone's avatar in the room view, where the focus goes after they took
-/// a seat.
-pub fn room_avatar_id(user: Uuid) -> Id {
-    Id::unique(("voice-room-avatar", user))
-}
-
-/// A person on the people stage (`Participant fill`, a call of two or more
-/// without pictures): radius 10, the avatar a third of the tile's height
-/// with a 3px ring 2px out while speaking, the name 16/600 and the state
-/// 13px under it, the voice mark in the top left corner (10px in, 16px;
-/// speaking the green speaker), "…" top right on hover. Under 180px high
-/// the name is 12px, the state line goes and the mark is 13px at 7px.
-/// `on_seat`: on a seat of the room view (`.voice-seats`, GEL-205), without
-/// the tile's card, the avatar on a cushion and the name 13px.
-pub fn person_tile(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    rect: Rect,
-    server: Uuid,
-    p: &Person,
-    on_seat: bool,
-) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let shown = snap(ui.ctx(), rect);
-    let painter = ui.painter().clone();
-    let id = Id::unique(("voice-person-tile", p.id));
-    let hover = ui.rect_contains_pointer(shown);
-    let body = ui.interact(shown, id, Sense::click());
-    if !on_seat {
-        painter.rect(
-            shown,
-            corner(10.0),
-            c.surface,
-            Stroke::new(1.0, c.border),
-            StrokeKind::Inside,
-        );
-    }
-    let (diameter, small) = if on_seat {
-        (stage::seat_avatar(shown.height()), true)
-    } else {
-        stage::person_tile(shown.height())
-    };
-    // The text column: 90 % of the padding box (padding 12, border 1).
-    let pad = if on_seat { 6.0 } else { 1.0 + 12.0 };
-    let inner_w = shown.width() - 2.0 * pad;
-    let text_w = if on_seat { inner_w } else { inner_w * 0.9 };
-    let name_text = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
-    let name_size = match (on_seat, small) {
-        (true, _) => 13.0,
-        (false, true) => 12.0,
-        (false, false) => 16.0,
-    };
-    let name_style = TextStyle::new(name_size, 600.0, 1.3);
-    let name =
-        crate::name::Name::new(ui, &p.name_style, name_style).line(ui, &name_text, c.text, text_w);
-    let status = (!small).then(|| {
-        let color = if p.speaking { c.online_text } else { c.muted };
-        line(
-            ui,
-            &p.status(),
-            TextStyle::new(13.0, 400.0, 1.3),
-            color,
-            text_w,
-        )
-    });
-    // `gap: 4px` (0 small) and the text's `margin-top: 10px` (8 small).
-    let gap = match (on_seat, small) {
-        (true, _) => 12.0,
-        (false, true) => 8.0,
-        (false, false) => 4.0 + 10.0,
-    };
-    let content = diameter + gap + name.height() + status.as_ref().map_or(0.0, |s| s.height());
-    let inner_top = shown.top() + pad;
-    let inner_h = shown.height() - 2.0 * pad;
-    let top = (inner_top + (inner_h - content) / 2.0).round();
-    let cx = shown.center().x;
-    let avatar = Rect::from_min_size(pos2(cx - diameter / 2.0, top), Vec2::splat(diameter));
-    let clip = ui.painter().with_clip_rect(if on_seat {
-        painter.clip_rect()
-    } else {
-        shown.shrink(1.0)
-    });
-    if on_seat {
-        painter.circle_filled(avatar.center(), diameter / 2.0 + CUSHION, c.selected);
-    }
-    if p.speaking {
-        // `outline: 3px solid var(--lr-online); outline-offset: 2px`.
-        clip.circle_stroke(
-            avatar.center(),
-            diameter / 2.0 + 2.0 + 1.5,
-            Stroke::new(3.0, c.speaking),
-        );
-    }
-    let frame = p.frame.filter(|_| !p.speaking);
-    framed(ui, avatar, frame, c.surface, || {
-        common::avatar(
-            ui,
-            app.images,
-            avatar,
-            Some(p.id),
-            &p.account,
-            p.avatar.as_deref(),
-            (diameter * 0.38).round(),
-            1.0,
-            c.surface,
-        );
-    });
-    let ty = avatar.bottom() + gap;
-    let name_at = pos2(cx - name.width() / 2.0, ty);
-    name.paint(&clip, name_at);
-    if let Some(status) = &status {
-        status.paint(&clip, pos2(cx - status.width() / 2.0, ty + name.height()));
-    }
-    // The state is said to a screen reader, on a small tile too, where it
-    // is not drawn (`.is-small .voice-room-participant-status`).
-    let status_rect = match &status {
-        Some(s) => Rect::from_min_size(pos2(cx - s.width() / 2.0, ty + name.height()), s.size()),
-        None => Rect::from_min_size(pos2(name_at.x, ty + name.height()), vec2(name.width(), 1.0)),
-    };
-    let status_text = p.status();
-    ui.interact(status_rect, id.with("status"), Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &status_text));
-    // The marks: a changed volume, the local mute, then the voice state.
-    let (inset, icon) = if small { (7.0, 13.0) } else { (10.0, 16.0) };
-    let cy = shown.top() + 1.0 + inset + icon / 2.0;
-    let mut x = shown.left() + 1.0 + inset;
-    if !p.me {
-        let lv = volume::level(ui.ctx(), p.id);
-        if let Some(w) = volume::chip(ui, &painter, x, cy, lv) {
-            x += w + 4.0;
-        }
-        if lv.muted {
-            x += volume::muted_mark(&painter, x, cy, c.muted) + 4.0;
-        }
-    }
-    look::state_icons(
-        &painter,
-        &theme,
-        pos2(x, cy - icon / 2.0),
-        icon,
-        p,
-        p.speaking.then_some(c.online_text),
-        c.muted,
-    );
-    let avatar_id = if on_seat {
-        room_avatar_id(p.id)
-    } else {
-        id.with("avatar")
-    };
-    avatar_button(ui, app, avatar, avatar_id, server, p);
-    // The name is the profile's button too (`.voice-room-profile-name`).
-    if p.member {
-        let hit = ui.interact(
-            Rect::from_min_size(name_at, name.size()),
-            id.with("name"),
-            Sense::click(),
-        );
-        hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name_text));
-        if hit.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if hit.clicked() {
-            open_profile(ui.ctx(), app, server, p);
-        }
-    }
-    if p.member && !p.me {
-        let open = menu_open(ui.ctx(), p.id);
-        let more = Rect::from_min_size(
-            pos2(shown.right() - 1.0 - 6.0 - 28.0, shown.top() + 1.0 + 6.0),
-            Vec2::splat(28.0),
-        );
-        let t = ui.ctx().animate_bool_with_time(
-            id.with("more"),
-            hover || open,
-            crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
-        );
-        if more_button(ui, more, id.with("more-button"), &p.name, t, false).clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-        if body.secondary_clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-}
-
 /// What the own Live's tile says about its sound (the web's
 /// `sourceProps`); nothing while none is asked for.
 pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
@@ -1213,559 +532,21 @@ pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
     }
 }
 
-/// A dark note over the picture's lower part (`.voice-fullscreen-error`).
-fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, pad: Vec2, fill: Color32) {
+/// A dark note over the picture's lower part.
+fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, fill: Color32) {
+    let pad = Vec2::splat(10.0);
     let width = rect.width() - 24.0;
-    let block = Block::wrapped(
-        ui,
-        text_s,
-        text::UI.line_height(1.4),
-        Color32::WHITE,
-        width - 2.0 * pad.x,
-    );
+    let words = width - 2.0 * pad.x;
+    let block = Block::wrapped(ui, text_s, text::UI, Color32::WHITE, words);
     let h = block.height() + 2.0 * pad.y;
-    let note = Rect::from_min_size(
-        pos2(rect.left() + 12.0, rect.bottom() - 28.0 - h),
-        vec2(width, h),
-    );
-    painter.rect_filled(note, corner(6.0), fill);
+    let min = pos2(rect.left() + 12.0, rect.bottom() - 28.0 - h);
+    let note = Rect::from_min_size(min, vec2(width, h));
+    let radius = Theme::of(ui.ctx()).radius.sm;
+    painter.rect_filled(note, corner(radius), fill);
     block.paint(painter, note.min + pad);
-    ui.interact(
-        note,
-        Id::unique(("gelabber-tile-note", text_s)),
-        Sense::hover(),
-    )
-    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text_s));
-}
-
-/// Where a picture sits on the stage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    /// Raster.
-    Grid,
-    /// Raster while the stage has the whole screen: nothing to pin there.
-    FullGrid,
-    /// Fokus's (or Kino's) picture in front.
-    Focus,
-    /// Fokus's row.
-    Strip,
-    /// Kino's front picture.
-    KinoFocus,
-    /// Kino's small pictures.
-    KinoStrip,
-    /// The floating view (floating.rs): a small picture off the stage, at
-    /// the stage's frame rate, without the stage's pin and large view.
-    Float,
-}
-
-impl Place {
-    fn strip(self) -> bool {
-        matches!(self, Self::Strip | Self::KinoStrip)
-    }
-
-    /// The labels and buttons of a small picture.
-    fn small(self) -> bool {
-        self.strip() || self == Self::Float
-    }
-}
-
-/// What a picture's actions asked for.
-#[derive(Default)]
-pub struct PictureOut {
-    pub select: bool,
-    pub pin: bool,
-    pub fullscreen: bool,
-    pub watch: Option<bool>,
-    /// "Bildqualität" chosen (GEL-32): sharp, smooth, or as sent (`None`).
-    pub view_mode: Option<Option<bool>>,
-}
-
-/// A camera or Live on the stage (`VoiceTile` in `.voice-stage-item`).
-/// `watchers`, on a Live of the channel's stage, is how many watch it: its
-/// caption is then the LIVE badge, the name and that count, which opens
-/// the list of watchers, and it has no Live tag.
-#[allow(clippy::too_many_arguments)]
-pub fn picture(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    rect: Rect,
-    pic: &Picture,
-    person: Option<&Person>,
-    place: Place,
-    pinned: bool,
-    awake: bool,
-    opacity: f32,
-    watchers: Option<usize>,
-) -> PictureOut {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let mut out = PictureOut::default();
-    let id = Id::unique(("voice-picture", pic.id.user, pic.id.kind == Kind::Live));
-    let radius = match place {
-        Place::KinoFocus => 0.0,
-        Place::Strip | Place::KinoStrip | Place::Float => theme.radius.sm,
-        _ => theme.radius.lg,
-    };
-    let painter = ui.painter().clone();
-    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
-    // Someone else's watched Live in front can be zoomed (GEL-218); in a
-    // window of its own it has a zoom of its own.
-    let zoomable = pic.can_zoom() && matches!(place, Place::Focus | Place::KinoFocus) && !in_window;
-    let mut zoomed = if zoomable {
-        zoom::held(ui.ctx(), pic.id)
-    } else {
-        Zoom::WHOLE
-    };
-    let body = ui.interact(rect, id, zoom::sense(zoomed));
-    let hover = ui.rect_contains_pointer(rect);
-    if opacity <= 0.0 {
-        return out;
-    }
-    if place == Place::KinoStrip {
-        let shadow = egui::epaint::Shadow {
-            offset: [0, 6],
-            blur: 18,
-            spread: 0,
-            color: Color32::from_black_alpha((0.45 * 255.0 * opacity) as u8),
-        };
-        painter.add(shadow.as_shape(rect, corner(radius)));
-    }
-    painter.rect_filled(rect, corner(radius), VIDEO_BG);
-    let live = pic.id.kind == Kind::Live;
-    let fit = if live || matches!(place, Place::Focus | Place::KinoFocus) {
-        Fit::Contain
-    } else {
-        Fit::Cover
-    };
-    // Someone else's Live is watched by choice; until then, "Zuschauen".
-    let needs_watch = live && !pic.own && !pic.watching;
-    if in_window && let Some(key) = pic.key {
-        window::retitle(ui.ctx(), key, &pic.label);
-    }
-    // The large view over the stage has the picture to itself: one ask
-    // and one GPU copy, not a second at the tile's size under it. The
-    // floating view shows off the stage, where no large view draws.
-    let in_large_view = place != Place::Float && super::page::large_view(ui.ctx()) == Some(pic.id);
-    let frame = pic
-        .key
-        .filter(|_| !in_window && !in_large_view)
-        .and_then(|k| app.call.frame(k));
-    let wait_id = id.with("waiting");
-    if in_window {
-        // The picture plays in its own window; the tile says so.
-        let color = Color32::from_white_alpha((0.72 * 255.0) as u8);
-        let words = Block::single(ui, texts::tile_in_window(), text::META, color);
-        let label = texts::tile_close_window();
-        let bw = Block::single(ui, label, text::UI.weight(600.0), Color32::WHITE).width() + 26.0;
-        let total = words.height() + 8.0 + 32.0;
-        let top = rect.center().y - total / 2.0;
-        let at = pos2(rect.center().x - words.width() / 2.0, top);
-        words.paint(&painter, at);
-        ui.interact(
-            Rect::from_min_size(at, words.size()),
-            id.with("in-window"),
-            Sense::hover(),
-        )
-        .widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Label, true, texts::tile_in_window())
-        });
-        let button = Rect::from_min_size(
-            pos2(rect.center().x - bw / 2.0, top + words.height() + 8.0),
-            vec2(bw, 32.0),
-        );
-        if ui
-            .put(button, crate::widgets::Button::new(label).small())
-            .clicked()
-            && let Some(key) = pic.key
-        {
-            window::close(ui.ctx(), key);
-        }
-    }
-    match (&frame, needs_watch || in_window || in_large_view) {
-        (Some(frame), false) => {
-            ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
-            let fit = if zoomable {
-                let whole = video::drawn_rect(rect, frame, Fit::Contain);
-                zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
-                Fit::Zoomed(zoomed)
-            } else {
-                fit
-            };
-            if let Some(key) = pic.key {
-                let fps = if place.strip() { 15 } else { 30 };
-                video::request_fit(ui, app.call, key, rect, Some(frame), fit, fps);
-            }
-            if !pic.own {
-                video::received(ui, rect);
-            }
-            video::paint(
-                ui,
-                id.with("video"),
-                rect,
-                frame.clone(),
-                fit,
-                pic.mirror,
-                radius,
-            );
-        }
-        (_, true) if in_window || in_large_view => {}
-        (_, true) => {
-            let label = Block::single(
-                ui,
-                texts::watch_watch(),
-                text::UI.weight(600.0),
-                c.accent_ink,
-            );
-            let button = Rect::from_center_size(
-                rect.center(),
-                vec2(label.width() + 28.0, label.height() + 18.0),
-            );
-            let response = ui.interact(button, id.with("watch"), Sense::click());
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, texts::watch_watch())
-            });
-            theme
-                .accent_fill()
-                .paint(&painter, button, corner(theme.radius.sm), Stroke::NONE);
-            label.paint(&painter, pos2(button.left() + 14.0, button.top() + 9.0));
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                out.watch = Some(true);
-            }
-        }
-        (None, false) => {
-            if let Some(key) = pic.key {
-                video::request(ui, app.call, key, rect, 30);
-            }
-            // A Live is watched again; nothing re-asks for a camera, so its
-            // tile offers no "Neu laden".
-            let reload = !matches!(pic.id.kind, Kind::Camera);
-            if placeholder(
-                ui,
-                &painter,
-                rect,
-                wait_id,
-                &pic.label,
-                pic.key.is_some(),
-                reload,
-            ) {
-                ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
-                if let Some(key) = pic.key {
-                    video::forget(ui.ctx(), app.call, key);
-                }
-                if live && !pic.own {
-                    app.call.watch(pic.id.user, false);
-                    app.call.watch(pic.id.user, true);
-                }
-            }
-        }
-    }
-    let kino_focus = place == Place::KinoFocus;
-    let mut corner_y = rect.top() + if kino_focus { 68.0 } else { 8.0 };
-    if zoomable {
-        if frame.is_some() {
-            zoom::focus_ring(ui, &body, radius);
-            if place == Place::Focus || awake {
-                zoom::cursor(ui, &body, zoomed);
-            }
-            let at = if place == Place::KinoFocus {
-                // Under Kino's way out and the name beside it.
-                rect.min + vec2(16.0, 68.0)
-            } else {
-                zoom::label_place(rect)
-            };
-            zoom::label(ui, &body, at, &mut zoomed);
-            if zoomed.zoomed() {
-                corner_y = at.y + zoom::LABEL_HEIGHT + 6.0;
-            }
-        }
-        zoom::hold(ui.ctx(), pic.id, zoomed);
-    }
-    // The speaking ring lies over the picture, under the labels.
-    let edge = look::speaking(ui, ("picture", pic.id), pic.speaking);
-    look::picture_speaking_edge(ui, &painter, rect, radius, edge);
-    let strip = place.small();
-    let float = place == Place::Float;
-    // The Live badge, top left; beside it, on the own Live, what becomes of
-    // its sound (`.voice-video-tags`). With the caption's badge only the
-    // sound stays, in the badge's place.
-    if live && !kino_focus {
-        let style = TextStyle::new(11.0, 600.0, 1.3);
-        let label = Block::single(ui, texts::live_badge(), style, c.on_live);
-        let inset = if strip { 6.0 } else { 8.0 };
-        let mut badge = Rect::from_min_size(
-            rect.min + vec2(inset, inset),
-            vec2(label.width() + 12.0, label.height() + 4.0),
-        );
-        // On the stage the caption has the badge, in the floating view
-        // its bar.
-        if watchers.is_none() && !float {
-            painter.rect_filled(badge, corner(theme.radius.xs), c.live);
-            label.paint(&painter, badge.min + vec2(6.0, 2.0));
-            corner_y = badge.bottom() + 6.0;
-        } else {
-            badge.max.x = badge.min.x - 4.0;
-        }
-        // A tag beside the badge: an icon, its word where there is room, and
-        // the full sentence for screen readers and on hover.
-        let mut left = badge.right() + 4.0;
-        let mut tag = |ui: &mut Ui, icon: Icon, color: Color32, word: &str, notice: &str| {
-            let room = rect.right() - inset - left - 28.0;
-            let word = (!strip).then(|| line(ui, word, style, c.text, room.max(1.0)));
-            let word_w = word.as_ref().map_or(0.0, |w| 4.0 + w.width());
-            let chip = Rect::from_min_size(
-                pos2(left, badge.top()),
-                vec2(6.0 + 12.0 + word_w + 6.0, badge.height()),
-            );
-            painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
-            let at = pos2(chip.left() + 6.0, chip.center().y - 6.0);
-            icons::paint(&painter, icon, at, 12.0, color);
-            if let Some(word) = word {
-                word.paint(&painter, pos2(chip.left() + 22.0, badge.top() + 2.0));
-            }
-            ui.interact(chip, id.with(("live-tag", icon as usize)), Sense::hover())
-                .on_hover_text(notice)
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, notice));
-            left = chip.right() + 4.0;
-            corner_y = chip.bottom() + 6.0;
-        };
-        let sound = (pic.own && !strip).then(|| app.call.with_state(|s| s.live_sound.clone()));
-        if let Some(sound) = sound
-            && let Some(notice) = live_sound_notice(&sound)
-        {
-            if matches!(sound, gelabber_call::LiveSound::Sharing) {
-                tag(ui, Icon::Speaker, c.text, texts::tile_with_sound(), &notice);
-            } else {
-                // Sound that should go out and does not: noticed, no alarm.
-                let word = texts::tile_without_sound();
-                tag(ui, Icon::SpeakerOff, c.warning, word, &notice);
-            }
-        }
-        // Who has not joined sees a picture of it (GEL-222).
-        if pic.own && !float && prefs::get(ui.ctx()).live_preview {
-            let words = texts::live_preview_visible();
-            tag(ui, Icon::Eye, c.text, words, words);
-        }
-    }
-    // The name pill, bottom left; a Live's caption on the channel's stage.
-    // The floating view's bar says whose Live it is.
-    if !kino_focus && !float {
-        match watchers.filter(|_| live) {
-            Some(count) => live_caption(ui, &painter, rect, pic, person, strip, count),
-            None => name_pill(ui, &painter, rect, pic, person, strip, live),
-        }
-    }
-    if pic.key.is_some_and(|k| window::failed(ui.ctx(), k)) {
-        tile_note(
-            ui,
-            &painter,
-            rect,
-            texts::window_failed(),
-            vec2(10.0, 10.0),
-            Color32::from_rgba_unmultiplied(22, 25, 27, 242),
-        );
-    }
-    // "…" for someone else's camera.
-    if !live
-        && !kino_focus
-        && let Some(p) = person.filter(|p| p.member && !p.me)
-    {
-        let inset = if strip { 4.0 } else { 10.0 };
-        let more = Rect::from_min_size(
-            rect.max - vec2(inset + 28.0, inset + 28.0),
-            Vec2::splat(28.0),
-        );
-        let open = menu_open(ui.ctx(), p.id);
-        let t = if hover || open { 1.0 } else { 0.0 };
-        if more_button(ui, more, id.with("more"), &p.name, t, true).clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-        if body.secondary_clicked() {
-            open_menu(ui.ctx(), p.id, more);
-        }
-    }
-    // Hover actions, top right.
-    let show_actions = hover || (kino_focus && awake);
-    let actions_t = ui.ctx().animate_bool_with_time(
-        id.with("actions"),
-        show_actions,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::FEEDBACK),
-    );
-    let (size, gap, top, right) = match place {
-        Place::KinoFocus => (34.0, 6.0, 12.0, 16.0),
-        Place::Strip | Place::KinoStrip | Place::Float => (32.0, 2.0, 4.0, 4.0),
-        _ => (32.0, 6.0, 10.0, 10.0),
-    };
-    let mut buttons: Vec<(Icon, &str, bool, u8)> = Vec::new();
-    // `PictureMenu`: on a small picture only a watched Live has one.
-    if pic.watched_live() || (frame.is_some() && !place.small()) {
-        let open = view_open(ui.ctx()) == Some((pic.id, false));
-        buttons.push((Icon::Gear, view_name(pic), open, 5));
-    }
-    if live && pic.watching {
-        buttons.push((Icon::EyeOff, texts::tile_stop_watching(), false, 0));
-    }
-    // `LiveSoundAction`: this Live's sound; a small picture on the stage has
-    // it in its menu only.
-    let sound = live_sound::Sound::of(ui.ctx(), pic.id.user);
-    if live && !pic.own && pic.watching && !place.strip() {
-        buttons.push((sound.icon(), texts::live_sound_off(), sound.off(), 3));
-    }
-    // The pin and the large view are the stage's.
-    if !matches!(place, Place::KinoFocus | Place::Float | Place::FullGrid) {
-        buttons.push((Icon::Pin, texts::tile_pin(), pinned, 1));
-    }
-    if !float {
-        buttons.push((Icon::Expand, texts::tile_fullscreen(), false, 2));
-    }
-    // "Weitere Aktionen": someone else's video, which can have a window;
-    // the floating view offers the web's actions only.
-    if !pic.own && pic.key.is_some() && !float {
-        buttons.push((Icon::More, texts::tile_more_actions(), false, 4));
-    }
-    let mut x = rect.right() - right;
-    // In the floating view along the bottom, away from the bar's
-    // "Ausblenden" (`.live-float .voice-video-actions`).
-    let y = if float {
-        rect.bottom() - top - size
-    } else {
-        rect.top() + top
-    };
-    for (icon, label, pressed, action) in buttons.iter().rev() {
-        let r = Rect::from_min_size(pos2(x - size, y), Vec2::splat(size));
-        x -= size + gap;
-        let response = ui.interact(r, id.with(("action", *action)), Sense::click());
-        response.widget_info(|| match action {
-            3 => egui::WidgetInfo::selected(egui::Role::Button, true, *pressed, *label),
-            _ => egui::WidgetInfo::labeled(egui::Role::Button, true, *label),
-        });
-        let tip = match action {
-            2 => texts::tile_fullscreen_title(),
-            3 => sound.title(),
-            _ => label,
-        };
-        let response = response.on_hover_text(tip);
-        if actions_t > 0.0 {
-            let alpha = if kino_focus {
-                0.72
-            } else if response.hovered() || *pressed {
-                0.82
-            } else {
-                0.62
-            };
-            painter.rect_filled(
-                r,
-                corner(theme.radius.sm),
-                pill(alpha).gamma_multiply(actions_t * opacity),
-            );
-            let fg = if *pressed { c.accent } else { Color32::WHITE };
-            icons::paint_centered(
-                &painter,
-                *icon,
-                r,
-                16.0,
-                fg.gamma_multiply(actions_t * opacity),
-            );
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        }
-        if response.clicked() {
-            match action {
-                0 => out.watch = Some(false),
-                1 => out.pin = true,
-                3 => sound.toggle(ui.ctx(), app.call),
-                4 => {
-                    let open = more_open(ui.ctx()) == Some(pic.id);
-                    set_more_open(ui.ctx(), (!open).then_some((pic.id, r)));
-                }
-                5 => toggle_view(ui.ctx(), pic.id, false),
-                _ => out.fullscreen = true,
-            }
-        }
-        if *action == 4 {
-            tile_menu(ui, pic, r);
-        }
-        if *action == 5 {
-            out.view_mode = view_menu(ui, app.call, pic, r, false).or(out.view_mode);
-        }
-    }
-    let large = rect.width() >= picture_stats::LARGE || matches!(place, Place::Focus);
-    if let Some(key) = pic.key.filter(|_| frame.is_some() && !place.small())
-        && (large || kino_focus)
-        && let Some(line) = picture_stats::Line::of(ui, app.call, key)
-    {
-        let left = rect.left() + if kino_focus { 16.0 } else { 8.0 };
-        let buttons_bottom = rect.top() + top + size;
-        if left + line.size().x + 8.0 > x && corner_y < buttons_bottom {
-            corner_y = buttons_bottom + 8.0;
-        }
-        line.paint(ui, key, pos2(left, corner_y), opacity);
-    }
-    if !in_large_view {
-        // Above the name, and in Kino above the small pictures.
-        let (side, bottom) = match place {
-            Place::KinoFocus => (16.0, stage::KINO_ABOVE_STRIP),
-            Place::Strip | Place::KinoStrip => (6.0, 28.0),
-            _ => (8.0, 44.0),
-        };
-        let area = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(side, bottom));
-        let owner = person.map_or(texts::people_someone(), |p| &p.name);
-        picture_hint::show(ui, app.call, pic, owner, area);
-    }
-    // A press on the floating picture goes back to the call; no double
-    // click to the large view there, as the first press leaves the view.
-    if body.double_clicked() && !float {
-        out.fullscreen = true;
-    } else if body.clicked() {
-        out.select = true;
-    }
-    if place == Place::Strip && hover {
-        // `brightness(1.08)` on a selectable picture.
-        painter.rect_filled(rect, corner(radius), Color32::from_white_alpha(5));
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    out
-}
-
-fn more_id() -> Id {
-    Id::unique("gelabber-voice-tile-menu")
-}
-
-fn more_open(ctx: &egui::Context) -> Option<stage::PicId> {
-    ctx.data(|d| d.get_temp::<Option<(stage::PicId, Rect)>>(more_id()))
-        .flatten()
-        .map(|(id, _)| id)
-}
-
-fn set_more_open(ctx: &egui::Context, open: Option<(stage::PicId, Rect)>) {
-    ctx.data_mut(|d| d.insert_temp(more_id(), open));
-}
-
-fn view_id() -> Id {
-    Id::unique("gelabber-voice-view-menu")
-}
-
-pub(super) fn view_name(pic: &Picture) -> &'static str {
-    if pic.watched_live() {
-        texts::view_label()
-    } else {
-        texts::view_options()
-    }
-}
-
-/// Whose picture's menu is open, and whether from the watch strip.
-fn view_open(ctx: &egui::Context) -> Option<(stage::PicId, bool)> {
-    ctx.data(|d| d.get_temp::<Option<(stage::PicId, bool)>>(view_id()))
-        .flatten()
-}
-
-/// Opens or closes the menu of `pic`.
-pub(super) fn toggle_view(ctx: &egui::Context, pic: stage::PicId, strip: bool) {
-    let open = view_open(ctx) == Some((pic, strip));
-    ctx.data_mut(|d| d.insert_temp(view_id(), (!open).then_some((pic, strip))));
+    let id = Id::unique(("gelabber-tile-note", text_s));
+    let said = ui.interact(note, id, Sense::hover());
+    crate::widgets::announce(&said, egui::Role::Label, text_s);
 }
 
 pub(super) fn menu_title(ui: &mut Ui, label: &str, width: f32) {
@@ -1780,7 +561,7 @@ pub(super) fn menu_title(ui: &mut Ui, label: &str, width: f32) {
     title.paint(ui.painter(), pos2(row.left() + 6.0, row.top() + 11.0));
 }
 
-/// The choices of `PictureMenu`: as sent, sharp text, smooth.
+/// The choices of "Bildqualität": as sent, sharp text, smooth.
 fn view_choices() -> [(Option<bool>, &'static str, &'static str); 3] {
     [
         (None, texts::view_auto(), texts::view_auto_hint()),
@@ -1789,157 +570,684 @@ fn view_choices() -> [(Option<bool>, &'static str, &'static str); 3] {
     ]
 }
 
-/// `PictureMenu`: on someone else's Live its sound (GEL-215), then
-/// "Bildqualität" (GEL-32), "Wie gesendet", "Text scharf" or "Flüssig", each
-/// with its hint, the chosen one checked; on every picture "Technische
-/// Angaben".
-/// Under the gear on the tile, over the button in the watch strip; returns
-/// the choice once made.
-pub(super) fn view_menu(
+/// Where a picture is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Large, on the stage's wall: someone's Live can be zoomed there.
+    Wall,
+    /// Beside the wall, in the row or in someone's place.
+    Stage,
+    /// The floating view (floating.rs), off the stage.
+    Float,
+}
+
+/// How a picture is drawn in this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Shown {
+    pub place: Place,
+    /// Where it is now, on its way or not.
+    pub rect: Rect,
+    /// Where it stays: the stream is asked for at this size once, not at
+    /// every step of the way.
+    pub target: Rect,
+    pub radius: f32,
+}
+
+impl Shown {
+    /// No room for more than the name, one button and a click.
+    fn small(&self) -> bool {
+        self.place != Place::Wall && self.target.width() < 240.0
+    }
+}
+
+/// What a press on a picture or in its menu asked for.
+#[derive(Default)]
+pub struct PictureOut {
+    /// The picture itself was pressed.
+    pub pressed: bool,
+    pub fullscreen: bool,
+    pub act: Option<Act>,
+}
+
+/// What the picture's buttons and its menu do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    Watch(bool),
+    /// "Bildqualität" (GEL-32): sharp, smooth, or as sent (`None`).
+    Quality(Option<bool>),
+    Window,
+    EndLive,
+}
+
+/// Does what `act` says for `pic`.
+pub fn act(ctx: &egui::Context, call: &Call, pic: &Picture, act: Act) {
+    match act {
+        Act::Watch(on) => call.watch(pic.id.user, on),
+        Act::Quality(mode) => call.set_view_mode(pic.id.user, mode),
+        Act::Window => {
+            if let Some(key) = pic.key {
+                window::toggle(ctx, key, &pic.label);
+            }
+        }
+        Act::EndLive => call.stop_live(),
+    }
+}
+
+/// The picture's key on the graphics card and among the widgets: one for
+/// the stage, the full screen and everything in between, so that it stays
+/// the same picture wherever it goes.
+pub fn picture_id(pic: stage::PicId) -> Id {
+    Id::unique(("voice-picture", pic.user, pic.kind == Kind::Live))
+}
+
+/// A camera or a Live. `watchers`: how many watch the Live, where its
+/// caption counts them.
+pub fn picture(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    pic: &Picture,
+    person: Option<&Person>,
+    shown: Shown,
+    watchers: Option<usize>,
+) -> PictureOut {
+    let mut out = PictureOut::default();
+    let id = picture_id(pic.id);
+    let Shown {
+        place,
+        rect,
+        target,
+        radius,
+    } = shown;
+    let small = shown.small();
+    let float = place == Place::Float;
+    let live = pic.id.kind == Kind::Live;
+    let painter = ui.painter().clone();
+    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
+    // In a window of its own it has a zoom of its own.
+    let zoomable = pic.can_zoom() && place == Place::Wall && !in_window;
+    let mut zoomed = if zoomable {
+        zoom::held(ui.ctx(), pic.id)
+    } else {
+        Zoom::WHOLE
+    };
+    let body = ui.interact(rect, id, zoom::sense(zoomed));
+    painter.rect_filled(rect, corner(radius), VIDEO_BG);
+    let fit = if live || place == Place::Wall {
+        Fit::Contain
+    } else {
+        Fit::Cover
+    };
+    // Someone else's Live is watched by choice.
+    let needs_watch = live && !pic.own && !pic.watching;
+    if in_window && let Some(key) = pic.key {
+        window::retitle(ui.ctx(), key, &pic.label);
+    }
+    // The full screen has the picture to itself: one ask and one GPU copy,
+    // not a second at the tile's size under it.
+    let in_large_view = !float && super::fullscreen::picture(ui.ctx()) == Some(pic.id);
+    let elsewhere = in_window || in_large_view;
+    let frame = pic
+        .key
+        .filter(|_| !elsewhere)
+        .and_then(|k| app.call.frame(k));
+    let wait_id = id.with("waiting");
+    let mut said: &str = &pic.label;
+    let watch = texts::watch_live_of(person.map_or(texts::people_someone(), |p| &p.name));
+    match &frame {
+        _ if in_window => in_own_window(ui, &painter, pic, rect, small),
+        _ if in_large_view => {}
+        _ if needs_watch => {
+            said = &watch;
+            to_watch(ui, &painter, rect, small, body.hovered());
+        }
+        Some(frame) => {
+            ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
+            let fit = if zoomable {
+                let whole = video::drawn_rect(rect, frame, Fit::Contain);
+                zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
+                Fit::Zoomed(zoomed)
+            } else {
+                fit
+            };
+            if let Some(key) = pic.key {
+                let fps = if small && !float { 15 } else { 30 };
+                video::request_fit(ui, app.call, key, target, Some(frame), fit, fps);
+            }
+            if !pic.own {
+                video::received(ui, rect);
+            }
+            let id = id.with("video");
+            video::paint(ui, id, rect, frame.clone(), fit, pic.mirror, radius);
+        }
+        None => {
+            if let Some(key) = pic.key {
+                video::request(ui, app.call, key, target, 30);
+            }
+            // Nothing asks again for a camera, so its picture offers no
+            // "Neu laden"; a Live is watched again.
+            if placeholder(
+                ui,
+                &painter,
+                rect,
+                wait_id,
+                &pic.label,
+                pic.key.is_some(),
+                live,
+            ) {
+                ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
+                if let Some(key) = pic.key {
+                    video::forget(ui.ctx(), app.call, key);
+                }
+                if !pic.own {
+                    app.call.watch(pic.id.user, false);
+                    app.call.watch(pic.id.user, true);
+                }
+            }
+        }
+    }
+    if !zoomable {
+        body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, said));
+    }
+    let mut corner_y = rect.top() + EDGE;
+    if zoomable && frame.is_some() {
+        zoom::cursor(ui, &body, zoomed);
+        let at = zoom::label_place(rect);
+        zoom::label(ui, &body, at, &mut zoomed);
+        if zoomed.zoomed() {
+            corner_y = at.y + zoom::LABEL_HEIGHT + 6.0;
+        }
+    }
+    if zoomable {
+        zoom::hold(ui.ctx(), pic.id, zoomed);
+    }
+    // The ring of the voice lies over the picture, under the labels.
+    let edge = look::speaking(ui, ("picture", pic.id), pic.speaking);
+    look::picture_speaking_edge(ui, &painter, rect, radius, edge);
+    zoom::focus_ring(ui, &body, radius);
+    if live && pic.own && !float {
+        let bottom = own_tags(ui, app, &painter, id, rect, small);
+        corner_y = corner_y.max(bottom);
+    }
+    // The floating view's bar says whose Live it is.
+    if live && !float {
+        live_caption(ui, &painter, rect, pic, person, small, watchers);
+    } else if !live {
+        name_pill(ui, &painter, rect, pic, person, small);
+    }
+    if pic.key.is_some_and(|k| window::failed(ui.ctx(), k)) {
+        let fill = Color32::from_rgba_unmultiplied(22, 25, 27, 242);
+        tile_note(ui, &painter, rect, texts::window_failed(), fill);
+    }
+    let buttons = Buttons {
+        end: live && pic.own && small,
+        sound: pic.watched_live() && (float || !small),
+        full: !float && !small && !needs_watch,
+        // A Live that nobody watches here has nothing to set.
+        more: if live {
+            !needs_watch && !(pic.own && small)
+        } else {
+            !small || !pic.own
+        },
+    };
+    let left = buttons.show(ui, app, pic, person, &body, rect, &mut out);
+    if let Some(key) = pic.key.filter(|_| frame.is_some())
+        && place == Place::Wall
+        && let Some(line) = picture_stats::Line::of(ui, app.call, key)
+    {
+        if rect.left() + EDGE + line.size().x + EDGE > left {
+            corner_y = corner_y.max(rect.top() + EDGE + BUTTON + EDGE);
+        }
+        line.paint(ui, key, pos2(rect.left() + EDGE, corner_y), 1.0);
+    }
+    if !in_large_view {
+        // Above the caption.
+        let bottom = if small { 32.0 } else { 44.0 };
+        let area = Rect::from_min_max(rect.min + vec2(EDGE, 0.0), rect.max - vec2(EDGE, bottom));
+        let owner = person.map_or(texts::people_someone(), |p| &p.name);
+        picture_hint::show(ui, app.call, pic, owner, area);
+    }
+    if body.clicked() {
+        out.pressed = true;
+        if needs_watch {
+            out.act = Some(Act::Watch(true));
+        }
+    }
+    if place == Place::Stage && body.hovered() {
+        painter.rect_filled(rect, corner(radius), Color32::from_white_alpha(5));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    out
+}
+
+/// From a picture's edge to its caption and its buttons, which are this
+/// large, and the space between two of them.
+const EDGE: f32 = 8.0;
+const BUTTON: f32 = 32.0;
+const BUTTON_GAP: f32 = 4.0;
+
+/// The last `frame` of a picture that ended, while it fades out.
+pub fn leaving(
+    ui: &Ui,
+    pic: stage::PicId,
+    frame: &std::sync::Arc<gelabber_call::Frame>,
+    rect: Rect,
+    radius: f32,
+    fit: Fit,
+    mirror: bool,
+) {
+    ui.painter().rect_filled(rect, corner(radius), VIDEO_BG);
+    let id = picture_id(pic).with("video");
+    video::paint(ui, id, rect, frame.clone(), fit, mirror, radius);
+}
+
+/// Someone's Live as who has not joined sees it: its preview picture, where
+/// there is one, whose it is, and the way in where `join` names it. True
+/// once pressed.
+pub fn outside_live(
+    ui: &mut Ui,
+    preview: Option<&egui::TextureHandle>,
+    pic: &Picture,
+    person: Option<&Person>,
+    shown: Shown,
+    join: Option<&str>,
+) -> bool {
+    let Shown { rect, radius, .. } = shown;
+    let small = shown.small();
+    let sense = if join.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let body = ui.interact(rect, picture_id(pic.id), sense);
+    let painter = ui.painter().clone();
+    painter.rect_filled(rect, corner(radius), VIDEO_BG);
+    if let Some(texture) = preview {
+        super::live_preview::cover(&painter, rect, radius, texture);
+        painter.rect_filled(rect, corner(radius), Color32::from_black_alpha(96));
+    }
+    live_caption(ui, &painter, rect, pic, person, small, None);
+    let Some(words) = join else {
+        crate::widgets::announce(&body, egui::Role::Image, &pic.label);
+        return false;
+    };
+    watch_sign(ui, &painter, rect, words, small, body.hovered());
+    let name = person.map_or(texts::people_someone(), |p| &p.name);
+    let said = texts::place_state(words, &texts::room_live_tile(name));
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+    common::focus_visible(ui, &body, rect, radius);
+    if body.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    body.clicked()
+}
+
+/// The buttons at a picture's top right, there while the pointer or the
+/// keyboard is on it: its sound, the full screen, and "…" with the rest.
+struct Buttons {
+    end: bool,
+    sound: bool,
+    full: bool,
+    more: bool,
+}
+
+impl Buttons {
+    /// Returns where the leftmost one starts.
+    #[allow(clippy::too_many_arguments)]
+    fn show(
+        &self,
+        ui: &mut Ui,
+        app: &AppCtx,
+        pic: &Picture,
+        person: Option<&Person>,
+        body: &Response,
+        rect: Rect,
+        out: &mut PictureOut,
+    ) -> f32 {
+        let c = Theme::of(ui.ctx()).c;
+        let id = body.id;
+        let camera = pic.id.kind == Kind::Camera;
+        let other = person.filter(|p| camera && p.member && !p.me);
+        let menu = picture_menu_open(ui.ctx()) == Some((pic.id, false))
+            || other.is_some_and(|p| menu_open(ui.ctx(), p.id));
+        let sound = live_sound::Sound::of(ui.ctx(), pic.id.user);
+        let options = other.map(|p| texts::participant_options_label(&p.name));
+        let more = options.as_deref().unwrap_or(texts::tile_more_actions());
+        // From the right.
+        let list = [
+            self.more.then_some((Icon::More, more, more, menu)),
+            self.full.then_some((
+                Icon::Expand,
+                texts::tile_fullscreen(),
+                texts::tile_fullscreen_title(),
+                false,
+            )),
+            self.sound.then_some((
+                sound.icon(),
+                texts::live_sound_off(),
+                sound.title(),
+                sound.off(),
+            )),
+            self.end
+                .then_some((Icon::Stop, texts::live_end(), texts::live_end(), false)),
+        ];
+        let size = if rect.width() < 240.0 { 24.0 } else { BUTTON };
+        let edge = if rect.width() < 240.0 { 4.0 } else { EDGE };
+        let ids: Vec<Id> = (0..list.len()).map(|i| id.with(("action", i))).collect();
+        let focused = ui.memory(|m| m.focused());
+        let seen = ui.rect_contains_pointer(rect)
+            || menu
+            || focused.is_some_and(|f| f == id || ids.contains(&f));
+        let shown = crate::widgets::motion::toggled(ui.ctx(), id.with("actions"), seen);
+        let mut x = rect.right() - edge;
+        for (i, button) in list.into_iter().enumerate() {
+            let Some((icon, name, tip, on)) = button else {
+                continue;
+            };
+            let at = Rect::from_min_size(pos2(x - size, rect.top() + edge), Vec2::splat(size));
+            x = at.left() - BUTTON_GAP;
+            let response = ui.interact(at, ids[i], Sense::click());
+            response.widget_info(|| {
+                if i == 2 {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, on, name)
+                } else {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+                }
+            });
+            let response = response.on_hover_text(tip);
+            // The own Live is a small preview: ending it is always at hand.
+            let shown = if i == 3 { 1.0 } else { shown };
+            if shown > 0.0 {
+                let alpha = if response.hovered() || on { 0.82 } else { 0.62 };
+                let radius = Theme::of(ui.ctx()).radius.sm;
+                let painter = ui.painter();
+                painter.rect_filled(at, corner(radius), pill(alpha).gamma_multiply(shown));
+                let ink = match icon {
+                    Icon::Stop => c.live,
+                    _ if on && i == 2 => c.accent,
+                    _ => Color32::WHITE,
+                };
+                icons::paint_centered(painter, icon, at, icons::MD, ink.gamma_multiply(shown));
+                common::focus_visible(ui, &response, at, radius);
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let open = i == 0 && (response.clicked() || body.secondary_clicked());
+            match (i, other) {
+                (0, Some(p)) if open => open_menu(ui.ctx(), p.id, at),
+                (0, Some(_)) => {}
+                (0, None) => {
+                    if open {
+                        toggle_picture_menu(ui.ctx(), pic.id, false);
+                    }
+                    out.act = picture_menu(ui, app.call, pic, at, false).or(out.act);
+                }
+                (1, _) if response.clicked() => out.fullscreen = true,
+                (2, _) if response.clicked() => sound.toggle(ui.ctx(), app.call),
+                (3, _) if response.clicked() => out.act = Some(Act::EndLive),
+                _ => {}
+            }
+        }
+        x
+    }
+}
+
+/// "Zuschauen" on a Live that does not play here. The whole picture is the
+/// button; this only says so.
+fn to_watch(ui: &Ui, painter: &Painter, rect: Rect, small: bool, hovered: bool) {
+    watch_sign(ui, painter, rect, texts::watch_watch(), small, hovered);
+}
+
+/// The words of [`to_watch`] in the middle of `rect`, or only the eye where
+/// they have no room.
+pub fn watch_sign(ui: &Ui, painter: &Painter, rect: Rect, words: &str, small: bool, hovered: bool) {
+    let theme = Theme::of(ui.ctx());
+    if small {
+        let at = Rect::from_center_size(rect.center() - vec2(0.0, 8.0), Vec2::splat(BUTTON));
+        let fill = pill(if hovered { 0.82 } else { 0.62 });
+        painter.circle_filled(at.center(), BUTTON / 2.0, fill);
+        icons::paint_centered(painter, Icon::Eye, at, icons::MD, Color32::WHITE);
+        return;
+    }
+    let ink = theme.c.accent_ink;
+    let label = Block::single(ui, words, text::UI.weight(600.0), ink);
+    let size = vec2(14.0 + icons::MD + 8.0 + label.width() + 14.0, 36.0);
+    let button = Rect::from_center_size(rect.center(), size);
+    let rest = theme.accent_fill();
+    let fill = if hovered {
+        rest.map(|c| crate::theme::brightness(c, 1.07))
+    } else {
+        rest
+    };
+    fill.paint(painter, button, corner(theme.radius.sm), Stroke::NONE);
+    let y = button.center().y;
+    let x = button.left() + 14.0;
+    icons::paint(
+        painter,
+        Icon::Eye,
+        pos2(x, y - icons::MD / 2.0),
+        icons::MD,
+        ink,
+    );
+    common::paint_mid(painter, &label, x + icons::MD + 8.0, y);
+}
+
+/// The picture plays in a window of its own; the tile says so.
+fn in_own_window(ui: &mut Ui, painter: &Painter, pic: &Picture, rect: Rect, small: bool) {
+    let color = Color32::from_white_alpha(184);
+    let words = line(
+        ui,
+        texts::tile_in_window(),
+        text::META,
+        color,
+        rect.width() - 2.0 * EDGE,
+    );
+    let button = if small { 0.0 } else { 8.0 + BUTTON };
+    let top = rect.center().y - (words.height() + button) / 2.0;
+    let at = pos2(rect.center().x - words.width() / 2.0, top);
+    words.paint(painter, at);
+    let id = picture_id(pic.id).with("in-window");
+    let said = ui.interact(Rect::from_min_size(at, words.size()), id, Sense::hover());
+    crate::widgets::announce(&said, egui::Role::Label, texts::tile_in_window());
+    if small {
+        return;
+    }
+    let close = crate::widgets::Button::new(texts::tile_close_window()).small();
+    let width = close.natural_width(ui);
+    let at = pos2(rect.center().x - width / 2.0, top + words.height() + 8.0);
+    let at = Rect::from_min_size(at, vec2(width, BUTTON));
+    if ui.put(at, close).clicked()
+        && let Some(key) = pic.key
+    {
+        window::close(ui.ctx(), key);
+    }
+}
+
+/// On the own Live, top left: what becomes of its sound, and that who has
+/// not joined sees a picture of it (GEL-222). Returns where they end.
+fn own_tags(ui: &mut Ui, app: &AppCtx, painter: &Painter, id: Id, rect: Rect, small: bool) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let mut tags = Vec::new();
+    let sound = app.call.with_state(|s| s.live_sound.clone());
+    if let Some(notice) = live_sound_notice(&sound) {
+        tags.push(if matches!(sound, gelabber_call::LiveSound::Sharing) {
+            (Icon::Speaker, c.text, texts::tile_with_sound(), notice)
+        } else {
+            // Sound that should go out and does not: noticed, no alarm.
+            let word = texts::tile_without_sound();
+            (Icon::SpeakerOff, c.warning, word, notice)
+        });
+    }
+    if prefs::get(ui.ctx()).live_preview {
+        let words = texts::live_preview_visible();
+        tags.push((Icon::Eye, c.text, words, words.to_owned()));
+    }
+    let edge = if small { 4.0 } else { EDGE };
+    let mut left = rect.left() + edge;
+    let mut bottom = rect.top();
+    for (icon, color, word, notice) in tags {
+        let room = rect.right() - left - 140.0;
+        // On the small preview only the icons.
+        let word = (!small).then(|| line(ui, word, text::META, c.text, room.max(1.0)));
+        let word_w = word.as_ref().map_or(0.0, |word| 4.0 + word.width());
+        let size = vec2(6.0 + 12.0 + word_w + 6.0, text::META.line_px() + 4.0);
+        let chip = Rect::from_min_size(pos2(left, rect.top() + edge), size);
+        painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
+        let at = pos2(chip.left() + 6.0, chip.center().y - 6.0);
+        icons::paint(painter, icon, at, 12.0, color);
+        if let Some(word) = word {
+            word.paint(painter, pos2(chip.left() + 22.0, chip.top() + 2.0));
+        }
+        ui.interact(chip, id.with(("live-tag", icon as usize)), Sense::hover())
+            .on_hover_text(&notice)
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &notice));
+        left = chip.right() + 4.0;
+        bottom = chip.bottom() + 6.0;
+    }
+    bottom
+}
+
+fn picture_menu_id() -> Id {
+    Id::unique("gelabber-voice-picture-menu")
+}
+
+/// Whose picture's menu is open, and whether from the full screen's bar.
+fn picture_menu_open(ctx: &egui::Context) -> Option<(stage::PicId, bool)> {
+    ctx.data(|d| d.get_temp::<Option<(stage::PicId, bool)>>(picture_menu_id()))
+        .flatten()
+}
+
+/// Opens or closes the menu of `pic`.
+pub(super) fn toggle_picture_menu(ctx: &egui::Context, pic: stage::PicId, bar: bool) {
+    let open = picture_menu_open(ctx) == Some((pic, bar));
+    ctx.data_mut(|d| d.insert_temp(picture_menu_id(), (!open).then_some((pic, bar))));
+}
+
+/// The "…" of a picture: on someone's Live its sound (GEL-215) and
+/// "Bildqualität" (GEL-32); on every picture a window of its own and the
+/// technical details; last what ends it here. Over the button in the full
+/// screen's `bar`, else under it.
+pub(super) fn picture_menu(
     ui: &mut Ui,
     call: &Call,
     pic: &Picture,
     anchor: Rect,
-    strip: bool,
-) -> Option<Option<bool>> {
+    bar: bool,
+) -> Option<Act> {
     let ctx = ui.ctx().clone();
-    if view_open(&ctx) != Some((pic.id, strip)) {
+    if picture_menu_open(&ctx) != Some((pic.id, bar)) {
         return None;
     }
-    // `.voice-share-menu`: 320 wide, the popover's padding and border inside.
     const WIDTH: f32 = 320.0;
-    let popover = Popover::new(("voice-view-menu", pic.id.user, strip), anchor)
+    let popover = Popover::new(("voice-picture-menu", pic.id.user, bar), anchor)
         .align_end()
         .min_width(WIDTH);
-    let popover = if strip { popover.above() } else { popover };
+    let popover = if bar { popover.above() } else { popover };
     let shown = popover.show(&ctx, |ui| {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
+        let c = Theme::of(ui.ctx()).c;
         let width = WIDTH - 18.0;
-        // `.voice-menu-item`: 8 by 10 padding, a 17px icon, a 10px gap.
-        let text_x = 10.0 + 17.0 + 10.0;
-        // `.voice-menu`: 2px between the entries.
+        ui.set_width(width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let mut chosen = None;
-        if !pic.watched_live() {
-            picture_stats::switch(ui, width, 0.0);
-            return chosen;
+        if pic.watched_live() {
+            live_sound::settings(ui, call, pic.id.user, width);
+            menu_title(ui, texts::view_quality(), width);
+            for (i, (mode, name, hint)) in view_choices().into_iter().enumerate() {
+                if quality_row(ui, pic.view_mode == mode, name, hint, i == 0, width) {
+                    chosen = Some(Act::Quality(mode));
+                }
+            }
+            rule(ui, c.border, width);
         }
-        live_sound::settings(ui, call, pic.id.user, width);
-        menu_title(ui, texts::view_quality(), width);
-        for (i, (mode, name, hint)) in view_choices().into_iter().enumerate() {
-            let hint = Block::wrapped(ui, hint, text::META, c.muted, width - text_x - 10.0);
-            let height = 8.0 + text::UI.line_px() + 2.0 + hint.height() + 8.0;
-            let (row, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-            let checked = pic.view_mode == mode;
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, name)
-            });
-            if i == 0 {
-                crate::widgets::popover::focus_first(&response);
-            }
-            if response.hovered() {
-                ui.painter()
-                    .rect_filled(row, corner(theme.radius.sm), c.hover);
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            common::focus_visible(ui, &response, row, theme.radius.sm);
-            let line_y = row.top() + 8.0 + text::UI.line_px() / 2.0;
-            if checked {
-                icons::paint(
-                    ui.painter(),
-                    Icon::Check,
-                    pos2(row.left() + 10.0, line_y - 8.5),
-                    17.0,
-                    c.muted,
-                );
-            }
-            let block = Block::single(ui, name, text::UI, c.text);
-            common::paint_mid(ui.painter(), &block, row.left() + text_x, line_y);
-            hint.paint(
-                ui.painter(),
-                pos2(
-                    row.left() + text_x,
-                    row.top() + 8.0 + text::UI.line_px() + 2.0,
-                ),
-            );
-            if response.clicked() {
-                chosen = Some(mode);
-            }
-            if i < 2 {
-                ui.add_space(2.0);
+        chosen = window_row(ui, pic).or(chosen);
+        picture_stats::switch(ui, width, 0.0);
+        let end = if pic.watched_live() {
+            Some((Icon::EyeOff, texts::tile_stop_watching(), Act::Watch(false)))
+        } else if pic.own && pic.id.kind == Kind::Live {
+            Some((Icon::Stop, texts::live_end(), Act::EndLive))
+        } else {
+            None
+        };
+        if let Some((icon, label, act)) = end {
+            rule(ui, c.border, width);
+            let danger = act == Act::EndLive;
+            if popover::menu_item(ui, Some(icon), label, danger).clicked() {
+                chosen = Some(act);
             }
         }
-        ui.add_space(4.0);
-        let top = ui.cursor().min;
-        crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
-        ui.add_space(1.0 + 4.0);
-        picture_stats::switch(ui, width, text_x - 10.0);
         chosen
     });
-    match shown {
-        Some(Some(mode)) => {
-            ctx.data_mut(|d| d.insert_temp::<Option<(stage::PicId, bool)>>(view_id(), None));
-            Some(mode)
-        }
-        Some(None) => None,
-        None => {
-            ctx.data_mut(|d| d.insert_temp::<Option<(stage::PicId, bool)>>(view_id(), None));
-            None
-        }
+    let chosen = shown.flatten();
+    if shown.is_none() || chosen.is_some() {
+        ctx.data_mut(|d| {
+            d.insert_temp::<Option<(stage::PicId, bool)>>(picture_menu_id(), None);
+        });
     }
+    chosen
 }
 
-/// `TileMenu` with `OwnWindow`: "Eigenes Fenster" or "Fenster schließen",
-/// under the "…" at its end.
-fn tile_menu(ui: &mut Ui, pic: &Picture, anchor: Rect) {
-    let ctx = ui.ctx().clone();
-    if more_open(&ctx) != Some(pic.id) {
-        return;
-    }
-    let Some(key) = pic.key else { return };
-    let open = window::is_open(&ctx, key);
-    let label = if open {
+/// "Eigenes Fenster" or "Fenster schließen", for someone else's picture.
+fn window_row(ui: &mut Ui, pic: &Picture) -> Option<Act> {
+    let key = pic.key.filter(|_| !pic.own)?;
+    let label = if window::is_open(ui.ctx(), key) {
         texts::tile_close_window()
     } else {
         texts::tile_own_window()
     };
-    let shown = Popover::new(
-        ("voice-tile-menu", pic.id.user, pic.id.kind == Kind::Live),
-        anchor,
-    )
-    .align_end()
-    .show(&ctx, |ui| {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
-        let width = 180.0 - 18.0;
-        let block = Block::single(ui, label, text::UI, c.text);
-        let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::MenuItemCheckBox, true, open, label)
-        });
-        crate::widgets::popover::focus_first(&response);
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, corner(theme.radius.sm), c.hover);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        common::paint_mid(ui.painter(), &block, rect.left() + 10.0, rect.center().y);
-        response.clicked()
-    });
-    match shown {
-        Some(true) => {
-            window::toggle(&ctx, key, &pic.label);
-            set_more_open(&ctx, None);
-        }
-        Some(false) => {}
-        None => set_more_open(&ctx, None),
-    }
+    let row = popover::menu_item(ui, Some(Icon::External), label, false);
+    row.clicked().then_some(Act::Window)
 }
 
-/// No picture yet: the label, then a spinner and "Video wird geladen …",
-/// after 8 s "Kein Bild empfangen".
-/// Returns true when "Neu laden" was pressed.
+fn rule(ui: &mut Ui, color: Color32, width: f32) {
+    ui.add_space(4.0);
+    let top = ui.cursor().min;
+    crate::widgets::rule_h(ui.painter(), color, top.x..=top.x + width, top.y);
+    ui.add_space(1.0 + 4.0);
+}
+
+/// One of "Bildqualität" with its hint, the chosen one checked; true once
+/// pressed.
+fn quality_row(
+    ui: &mut Ui,
+    checked: bool,
+    name: &str,
+    hint: &str,
+    first: bool,
+    width: f32,
+) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let text_x = 10.0 + icons::MD + 10.0;
+    let hint = Block::wrapped(ui, hint, text::META, c.muted, width - text_x - 10.0);
+    let height = 8.0 + text::UI.line_px() + 2.0 + hint.height() + 8.0;
+    let (row, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItemRadio, true, checked, name));
+    if first {
+        popover::focus_first(&response);
+    }
+    if response.hovered() {
+        let radius = corner(theme.radius.sm);
+        ui.painter().rect_filled(row, radius, c.hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    common::focus_visible(ui, &response, row, theme.radius.sm);
+    let y = row.top() + 8.0 + text::UI.line_px() / 2.0;
+    if checked {
+        let at = pos2(row.left() + 10.0, y - icons::MD / 2.0);
+        icons::paint(ui.painter(), Icon::Check, at, icons::MD, c.muted);
+    }
+    let block = Block::single(ui, name, text::UI, c.text);
+    common::paint_mid(ui.painter(), &block, row.left() + text_x, y);
+    let at = row.min + vec2(text_x, 8.0 + text::UI.line_px() + 2.0);
+    hint.paint(ui.painter(), at);
+    ui.add_space(2.0);
+    response.clicked()
+}
+
+/// No picture yet: the name, then a spinner and "Video wird geladen …",
+/// after 8 s "Kein Bild empfangen". True once "Neu laden" was pressed.
 fn placeholder(
     ui: &mut Ui,
     painter: &Painter,
@@ -1954,285 +1262,171 @@ fn placeholder(
         .ctx()
         .data_mut(|d| *d.get_temp_mut_or_insert_with(wait_id, || now));
     let waited = now - since;
-    let color = Color32::from_white_alpha((0.72 * 255.0) as u8);
-    let style = text::UI;
+    let color = Color32::from_white_alpha(184);
+    let room = rect.width() - 2.0 * EDGE;
+    let middle = rect.center();
+    let centred = |block: &Block, top: f32| {
+        block.paint(painter, pos2(middle.x - block.width() / 2.0, top));
+    };
     if !expected || waited < stage::FRAME_LOADING {
-        let block = line(ui, label, style, color, rect.width() - 24.0);
-        common::paint_mid(
-            painter,
-            &block,
-            rect.center().x - block.width() / 2.0,
-            rect.center().y,
-        );
+        let block = line(ui, label, text::UI, color, room);
+        centred(&block, middle.y - block.height() / 2.0);
         if expected {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
+            let soon = std::time::Duration::from_millis(100);
+            ui.ctx().request_repaint_after(soon);
         }
         return false;
+    }
+    if waited >= stage::FRAME_STALLED {
+        let block = line(ui, texts::tile_no_picture(), text::UI, color, room);
+        if !reload {
+            centred(&block, middle.y - block.height() / 2.0);
+            return false;
+        }
+        let top = middle.y - (block.height() + 8.0 + BUTTON) / 2.0;
+        centred(&block, top);
+        let button = crate::widgets::Button::new(texts::tile_reload()).small();
+        let width = button.natural_width(ui);
+        let at = pos2(middle.x - width / 2.0, top + block.height() + 8.0);
+        let at = Rect::from_min_size(at, vec2(width, BUTTON));
+        return ui.put(at, button).clicked();
     }
     let still = crate::theme::motion::reduced(ui.ctx());
-    let text = if waited < stage::FRAME_STALLED {
-        if still {
-            let left = stage::FRAME_STALLED - waited;
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(left));
-        } else {
-            crate::widgets::motion::keep_moving(ui.ctx());
-        }
-        texts::tile_loading()
+    if still {
+        let left = std::time::Duration::from_secs_f64(stage::FRAME_STALLED - waited);
+        ui.ctx().request_repaint_after(left);
     } else {
-        texts::tile_no_picture()
-    };
-    let block = Block::single(ui, text, style, color);
-    let stalled = waited >= stage::FRAME_STALLED;
-    // A spinner above the words while loading, "Neu laden" under them after.
-    let total = 16.0 + 8.0 + block.height();
-    let top = rect.center().y - total / 2.0;
-    if stalled && !reload {
-        let at = rect.center() - block.size() / 2.0;
-        block.paint(painter, at);
-        return false;
+        crate::widgets::motion::keep_moving(ui.ctx());
     }
-    if stalled {
-        let words = rect.center().y - (block.height() + 8.0 + 32.0) / 2.0;
-        block.paint(painter, pos2(rect.center().x - block.width() / 2.0, words));
-        let label = Block::single(
-            ui,
-            texts::tile_reload(),
-            text::UI.weight(600.0),
-            Color32::WHITE,
-        );
-        let w = label.width() + 24.0 + 2.0;
-        let button = Rect::from_min_size(
-            pos2(rect.center().x - w / 2.0, words + block.height() + 8.0),
-            vec2(w, 32.0),
-        );
-        return ui
-            .put(
-                button,
-                crate::widgets::Button::new(texts::tile_reload()).small(),
-            )
-            .clicked();
-    }
-    {
-        let center = pos2(rect.center().x, top + 8.0);
-        painter.circle_stroke(center, 7.0, Stroke::new(2.0, Color32::from_white_alpha(64)));
-        let turn = if still { 0.0 } else { now as f32 / 0.9 };
-        let a = turn.fract() * std::f32::consts::TAU;
-        let points: Vec<egui::Pos2> = (0..=8)
-            .map(|k| {
-                let t = a + k as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
-                center + vec2(t.cos(), t.sin()) * 7.0
-            })
-            .collect();
-        painter.add(egui::Shape::line(points, Stroke::new(2.0, Color32::WHITE)));
-    }
-    block.paint(
-        painter,
-        pos2(rect.center().x - block.width() / 2.0, top + 24.0),
-    );
+    let block = line(ui, texts::tile_loading(), text::UI, color, room);
+    let top = middle.y - (icons::MD + 8.0 + block.height()) / 2.0;
+    let center = pos2(middle.x, top + 8.0);
+    let dim = Color32::from_white_alpha(64);
+    painter.circle_stroke(center, 7.0, Stroke::new(2.0, dim));
+    let turn = if still { 0.0 } else { now as f32 / 0.9 };
+    let start = turn.fract() * std::f32::consts::TAU;
+    let arc = (0..=8).map(|k| {
+        let angle = start + k as f32 / 8.0 * std::f32::consts::FRAC_PI_2;
+        center + Vec2::angled(angle) * 7.0
+    });
+    let ink = Stroke::new(2.0, Color32::WHITE);
+    painter.add(egui::Shape::line(arc.collect(), ink));
+    centred(&block, top + icons::MD + 8.0);
     false
 }
 
-/// The label on a picture: marks, the name and " (du)" (400, 75 %) on a
-/// dark pill; smaller in the rows.
+/// The dark pill of a caption `width` wide at the picture's bottom left.
+fn caption(ui: &Ui, painter: &Painter, rect: Rect, width: f32, small: bool) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let (edge, height) = if small { (4.0, 24.0) } else { (EDGE, 28.0) };
+    let min = pos2(rect.left() + edge, rect.bottom() - edge - height);
+    let at = Rect::from_min_size(min, vec2(width, height));
+    painter.rect_filled(at, corner(theme.radius.sm), pill(0.62));
+    at
+}
+
+fn caption_style(small: bool) -> TextStyle {
+    if small {
+        text::META.weight(600.0)
+    } else {
+        text::UI.weight(600.0)
+    }
+}
+
+/// The name on a camera, after the marks of a closed microphone or headset.
 fn name_pill(
     ui: &Ui,
     painter: &Painter,
     rect: Rect,
     pic: &Picture,
     person: Option<&Person>,
-    strip: bool,
-    live: bool,
+    small: bool,
 ) {
-    let theme = Theme::of(ui.ctx());
-    let (style, pad_x, pad_y, inset, gap, radius) = if strip {
-        (
-            TextStyle::new(11.0, 600.0, 1.3),
-            6.0,
-            1.0,
-            6.0,
-            4.0,
-            theme.radius.xs,
-        )
-    } else {
-        (
-            text::UI.weight(600.0),
-            10.0,
-            0.0,
-            10.0,
-            6.0,
-            theme.radius.sm,
-        )
-    };
-    let max_w = if strip {
-        rect.width() - 12.0
-    } else if live {
-        rect.width() - 20.0
-    } else {
-        rect.width() - 58.0
-    };
-    let marks_w = match person {
-        Some(p) if !live && has_marks(ui.ctx(), p) => marks_width(ui, p) + gap,
-        _ => 0.0,
-    };
-    let label = if live || !pic.own {
-        line(
-            ui,
-            &pic.label,
-            style,
-            Color32::WHITE,
-            max_w - 2.0 * pad_x - marks_w,
-        )
-    } else {
-        let own = format!(" {}", texts::participant_self());
-        let name = pic.label.trim_end_matches(own.as_str());
-        text::Rich::new(style)
-            .push(name, style, Color32::WHITE)
-            .push(&own, style.weight(400.0), Color32::from_white_alpha(191))
-            .layout(ui)
-    };
-    let h = if strip {
-        label.height() + 2.0 * pad_y
-    } else {
-        28.0
-    };
-    let w = (label.width() + marks_w + 2.0 * pad_x).min(max_w);
-    let pill_rect = Rect::from_min_size(
-        pos2(rect.left() + inset, rect.bottom() - inset - h),
-        vec2(w, h),
-    );
-    painter.rect_filled(pill_rect, corner(radius), pill(0.62));
-    let cy = pill_rect.center().y;
-    let mut x = pill_rect.left() + pad_x;
-    if marks_w > 0.0
-        && let Some(p) = person
-    {
-        marks(
-            ui,
-            painter,
-            x,
-            cy,
-            p,
-            Color32::WHITE,
-            MARK_ON_PICTURE,
-            false,
-        );
-        x += marks_w;
+    let pad = 8.0;
+    let marks_w = person
+        .filter(|p| has_marks(ui.ctx(), p))
+        .map_or(0.0, |p| marks_width(ui, p) + 6.0);
+    let room = rect.width() - 2.0 * EDGE - 2.0 * pad - marks_w;
+    let white = Color32::WHITE;
+    let name = line(ui, &pic.label, caption_style(small), white, room.max(1.0));
+    let at = caption(ui, painter, rect, 2.0 * pad + marks_w + name.width(), small);
+    let y = at.center().y;
+    if let Some(p) = person.filter(|_| marks_w > 0.0) {
+        marks(ui, painter, at.left() + pad, y, p);
     }
-    common::paint_mid(painter, &label, x, cy);
+    common::paint_mid(painter, &name, at.left() + pad + marks_w, y);
+    if let Some(p) = person {
+        let id = picture_id(pic.id).with("name");
+        let said = ui.interact(at, id, Sense::hover());
+        let words = texts::place_state(&pic.label, &p.status());
+        crate::widgets::announce(&said, egui::Role::Label, &words);
+    }
 }
 
-/// A Live's caption on the channel's stage (`.voice-live-caption`): the
-/// LIVE badge (10px caps on the Live colour), the owner's name ("(du)" for
-/// the own) and, after a divider, the eye and how many watch it. The count
-/// is a button that opens the list of watchers. Gap 8 and padding 0 8 on a
-/// 28px pill, 10px in; in the rows the caps pill, gap 5, 6px in.
+/// A Live's caption: LIVE, whose it is and how many watch it. The count is
+/// a button that opens the list of watchers; a small picture has it only on
+/// the own Live, in place of the name.
 fn live_caption(
     ui: &mut Ui,
     painter: &Painter,
     rect: Rect,
     pic: &Picture,
     person: Option<&Person>,
-    strip: bool,
-    count: usize,
+    small: bool,
+    count: Option<usize>,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let (style, pad_x, pad_y, inset, gap, radius) = if strip {
-        (
-            text::CAPS.tracking(0.0),
-            6.0,
-            1.0,
-            6.0,
-            5.0,
-            theme.radius.xs,
-        )
-    } else {
-        (text::UI.weight(600.0), 8.0, 0.0, 10.0, 8.0, theme.radius.sm)
-    };
+    let white = Color32::WHITE;
+    let (pad, gap) = (6.0, 6.0);
+    let style = caption_style(small);
+    let badge = Block::single(ui, "LIVE", text::CAPS, c.on_live);
+    let badge_w = badge.width() + 10.0;
+    let count = count.filter(|_| !small || pic.own);
+    let number = count.map(|n| {
+        let number = gelabber_i18n::intl::count(n as u64);
+        (n, Block::single(ui, &number, style, white))
+    });
+    // The eye and the number, as wide as a finger at least.
+    let count_w = |number: &Block| (8.0 + 14.0 + 4.0 + number.width() + 4.0).max(24.0);
+    let counted = number.as_ref().map_or(0.0, |(_, number)| count_w(number));
     let name = match person {
         Some(p) if p.me => texts::people_you(&p.name),
         Some(p) => p.name.clone(),
         None => texts::people_member().to_owned(),
     };
-    let badge_style = TextStyle::new(10.0, 600.0, 1.3);
-    let badge = Block::single(
-        ui,
-        &texts::live_badge().to_uppercase(),
-        badge_style,
-        c.on_live,
-    );
-    let number = Block::single(
-        ui,
-        &gelabber_i18n::intl::count(count as u64),
-        style,
-        Color32::WHITE,
-    );
-    let (eye, count_pad, count_h) = if strip {
-        (14.0, 5.0, 14.0)
-    } else {
-        (14.0, 8.0, 18.0)
-    };
-    let count_w = gap + 1.0 + count_pad + eye + 5.0 + number.width();
-    let badge_w = badge.width() + 10.0;
-    let max_w = rect.width() - 2.0 * inset;
-    let name_max = (max_w - 2.0 * pad_x - badge_w - count_w - gap).max(1.0);
-    let label = line(ui, &name, style, Color32::WHITE, name_max);
-    let h = if strip {
-        label.height().max(badge.height() + 2.0) + 2.0 * pad_y
-    } else {
-        28.0
-    };
-    let w = (2.0 * pad_x + badge_w + gap + label.width() + count_w).min(max_w);
-    let pill_rect = Rect::from_min_size(
-        pos2(rect.left() + inset, rect.bottom() - inset - h),
-        vec2(w, h),
-    );
-    painter.rect_filled(pill_rect, corner(radius), pill(0.62));
-    let cy = pill_rect.center().y;
-    let mut x = pill_rect.left() + pad_x;
-    let badge_rect = Rect::from_min_size(
-        pos2(x, cy - (badge.height() + 2.0) / 2.0),
+    let named = !(small && pic.own);
+    let room = rect.width() - 2.0 * EDGE - 2.0 * pad - badge_w - gap - counted;
+    let name = named.then(|| line(ui, &name, style, white, room.max(1.0)));
+    let name_w = name.as_ref().map_or(0.0, |name| gap + name.width());
+    let width = 2.0 * pad + badge_w + name_w + counted;
+    let at = caption(ui, painter, rect, width, small);
+    let y = at.center().y;
+    let tag = Rect::from_min_size(
+        pos2(at.left() + pad, y - (badge.height() + 2.0) / 2.0),
         vec2(badge_w, badge.height() + 2.0),
     );
-    painter.rect_filled(badge_rect, corner(theme.radius.xs), c.live);
-    badge.paint(painter, badge_rect.min + vec2(5.0, 1.0));
-    x = badge_rect.right() + gap;
-    common::paint_mid(painter, &label, x, cy);
-    x += label.width() + gap;
-    // The count: a divider, the eye and the number; a press lists them.
-    let button = Rect::from_min_size(pos2(x, cy - count_h / 2.0), vec2(count_w - gap, count_h));
+    painter.rect_filled(tag, corner(theme.radius.xs), c.live);
+    badge.paint(painter, tag.min + vec2(5.0, 1.0));
+    if let Some(name) = &name {
+        common::paint_mid(painter, name, tag.right() + gap, y);
+    }
+    let Some((n, number)) = number else { return };
+    let button = Rect::from_min_max(pos2(at.right() - pad - counted, at.top()), at.max);
     let owner = pic.id.user;
-    let response = ui.interact(
-        button,
-        Id::unique(("voice-live-count", owner)),
-        Sense::click(),
-    );
-    let text_s = super::watchers::count_label(count);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text_s));
-    let open = super::watchers::is_open(ui.ctx(), owner);
+    let id = Id::unique(("voice-live-count", owner));
+    let response = ui.interact(button, id, Sense::click());
+    let said = super::watchers::count_label(n);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &said));
+    let lit = response.hovered() || super::watchers::is_open(ui.ctx(), owner);
+    let ink = if lit { c.live_text } else { white };
+    let eye = pos2(button.left() + 8.0, y - 7.0);
+    icons::paint(painter, Icon::Eye, eye, icons::SM, ink);
+    common::paint_mid(painter, &number, eye.x + icons::SM + 4.0, y);
+    common::focus_visible(ui, &response, button, theme.radius.sm);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    painter.vline(
-        button.left() + 0.5,
-        button.y_range(),
-        Stroke::new(1.0, Color32::from_white_alpha((0.3 * 255.0) as u8)),
-    );
-    let eye_x = button.left() + 1.0 + count_pad;
-    icons::paint(
-        painter,
-        Icon::Eye,
-        pos2(eye_x, cy - eye / 2.0),
-        eye,
-        if response.hovered() || open {
-            c.live_text
-        } else {
-            Color32::WHITE
-        },
-    );
-    common::paint_mid(painter, &number, eye_x + eye + 5.0, cy);
     if response.clicked() {
         super::watchers::toggle(ui.ctx(), owner, button);
     } else {

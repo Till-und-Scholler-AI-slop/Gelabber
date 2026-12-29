@@ -1236,7 +1236,7 @@ mod tests {
 
         click_role(&mut h, Role::Button, "Weitere Aktionen");
         click_role(&mut h, Role::MenuItem, "Blockierte Personen");
-        wait_for_path(&mut h, "/settings/blocked");
+        wait_for_path(&mut h, "/settings/privacy");
         wait_until_idle(&mut h);
         h.state_mut().app().expect("app").navigate("/d/friends");
         wait_for_label(&mut h, JONAS_LINE);
