@@ -10,7 +10,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{Connection, FromRow};
 use uuid::Uuid;
 
 use super::{Message, MessageRow, messaging_channel, written_from};
@@ -352,11 +352,19 @@ async fn read(
 ) -> Result<ReadState, ApiError> {
     let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
-    let mut tx = state.db.begin().await?;
+    let mut conn = state.db.acquire().await?;
+    let mut tx = conn.begin().await?;
     if let super::MessagingChannel::Server { member, .. } = &access {
+        // Not the channel lock: writers draw `created_order` under it and hold
+        // it until they commit, so nothing uncommitted lies below a message
+        // that is visible here. The upsert's row lock orders the account's
+        // own reads.
         membership::lock_server_conn(&mut tx, member.server.id, false).await?;
+    } else {
+        // A deleted DM goes channel first, then memberships: without this
+        // lock that deadlocks with the membership held below.
+        delivery::lock_channel(&mut tx, channel_id).await?;
     }
-    delivery::lock_channel(&mut tx, channel_id).await?;
     let channel = crate::servers::channel::get(&mut *tx, channel_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -403,8 +411,9 @@ async fn read(
     // Nothing to read in an empty conversation.
     let Some((message_id, at, created_order)) = newest else {
         let row = read_states(user.id, Some(channel_id), None)
-            .fetch_one(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         tx.commit().await?;
         return Ok(row);
     };
@@ -413,16 +422,56 @@ async fn read(
         SET membership_at=EXCLUDED.membership_at,message_at=EXCLUDED.message_at,message_id=EXCLUDED.message_id,created_order=EXCLUDED.created_order
         WHERE channel_read_state.membership_at<>EXCLUDED.membership_at
            OR channel_read_state.created_order<EXCLUDED.created_order")
-        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await?
+        .bind(user.id).bind(channel_id).bind(joined_at).bind(at).bind(message_id).bind(created_order).execute(&mut *tx).await
+        // A post is deleted without the server's row ([`raced`]).
+        .map_err(|err| match raced(&err) {
+            true => ApiError::NotFound,
+            false => err.into(),
+        })?
         .rows_affected() > 0;
-    let row = read_states(user.id, Some(channel_id), None)
+    let mut row = read_states(user.id, Some(channel_id), None)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    // A message committed while the counts ran may reach the account's
+    // devices first. "Nothing unread" would then close its notification, so
+    // it is counted before anyone hears that.
+    for _ in 1..READ_ATTEMPTS {
+        if row.unread_count > 0 || !written_since(&mut conn, user.id, &row).await? {
+            break;
+        }
+        match read_states(user.id, Some(channel_id), None)
+            .fetch_optional(&mut *conn)
+            .await?
+        {
+            Some(counted) => row = counted,
+            None => break,
+        }
+    }
+    drop(conn);
     if moved {
         announce_read(state, session, std::slice::from_ref(&row), false).await;
     }
     Ok(row)
+}
+
+/// Whether someone else wrote in the conversation after `row` was counted.
+/// The order keeps the planner on the index both conditions bound.
+async fn written_since(
+    db: &mut sqlx::PgConnection,
+    user: Uuid,
+    row: &ReadState,
+) -> sqlx::Result<bool> {
+    let newer: Option<i64> = sqlx::query_scalar(
+        "SELECT created_order FROM messages WHERE channel_id=$1 AND created_order>$2 \
+           AND author_id<>$3 AND NOT sender_only ORDER BY created_order DESC LIMIT 1",
+    )
+    .bind(row.channel_id)
+    .bind(row.latest_order.unwrap_or(0))
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(newer.is_some())
 }
 
 /// Tells the account's other sockets (other tabs, other devices). Best
