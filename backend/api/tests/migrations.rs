@@ -23,6 +23,7 @@ async fn index(pool: &PgPool, name: &str) -> Option<(i64, bool)> {
 
 #[sqlx::test(migrations = false)]
 async fn a_restart_builds_the_index_again_whose_build_failed(pool: PgPool) {
+    common::without_schema(&pool).await;
     up_to(51).run(&pool).await.unwrap();
     // Migration 0052 builds a unique index, which these two messages fail.
     sqlx::raw_sql(
@@ -93,6 +94,7 @@ async fn a_broken_index_that_no_pending_migration_builds_is_only_reported(pool: 
 
 #[sqlx::test(migrations = false)]
 async fn an_index_that_another_session_still_builds_is_left_to_it(pool: PgPool) {
+    common::without_schema(&pool).await;
     up_to(105).run(&pool).await.unwrap();
     let name = "messages_words_idx";
     // The build waits for this transaction, which has written to the table.

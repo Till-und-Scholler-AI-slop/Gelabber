@@ -425,6 +425,14 @@ jobs:
             sleep 1
           done
 
+      # Each database test copies the migrated schema instead of replaying
+      # every migration. Where this fails, the tests
+      # apply the migrations themselves and report the broken one.
+      - name: Migrated template database
+        run: |
+          backend/build/migrated-template.sh gelabber-rust-postgres ||
+            echo "::warning::The template database has no schema, so every test applies the migrations itself."
+
       - name: Test workspace
         env:
           PART: ${{ matrix.part }}

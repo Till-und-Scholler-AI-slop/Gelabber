@@ -488,6 +488,7 @@ async fn a_template_keeps_the_order(pool: PgPool) {
 /// Servers from before keep the order they had: by creation.
 #[sqlx::test(migrations = false)]
 async fn the_migration_numbers_what_is_there(pool: PgPool) {
+    common::without_schema(&pool).await;
     up_to(146).run(&pool).await.unwrap();
     sqlx::raw_sql(
         "INSERT INTO users (id, email, name, username, password_hash)
