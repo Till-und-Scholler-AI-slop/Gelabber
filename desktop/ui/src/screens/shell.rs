@@ -488,6 +488,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 let fold = chat_fold(ui.ctx(), app, screen, s, c)
                     .filter(|_| layout::members_chosen(ui.ctx()));
                 voice_page(ui, app, place, s, c, fold);
+                let mut stage = page;
+                stage.min.y += layout::HEADER_HEIGHT;
+                overview::rooms::growing(ui, c, stage);
             } else {
                 let mut main = page_ui(ui, place);
                 chat::channel_page(&mut main, app, s, c);

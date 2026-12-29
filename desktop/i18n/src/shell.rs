@@ -964,22 +964,6 @@ pub fn row_menu_in_room(count: u64) -> String {
     }
 }
 
-/// `serverMenu.joinRequests`: the way to their queue.
-pub fn server_menu_join_requests(count: u64) -> String {
-    match get() {
-        Locale::De => plural(
-            count,
-            format!("{count} Person möchte beitreten"),
-            format!("{count} Leute möchten beitreten"),
-        ),
-        Locale::En => plural(
-            count,
-            format!("{count} person wants to join"),
-            format!("{count} people want to join"),
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

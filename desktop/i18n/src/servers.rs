@@ -150,34 +150,22 @@ crate::strings! {
     welcome_text_more = "Mehr anzeigen" | "Show more";
     welcome_text_less = "Weniger anzeigen" | "Show less";
     overview_alone = "Noch keine weiteren Mitglieder." | "No other members yet.";
-    /// The "@" on a "Verpasst" card.
-    overview_mentioned = "Du wurdest erwähnt" | "You were mentioned";
     overview_missed = "Verpasst" | "Missed";
     overview_shared = "Geteilt" | "Shared";
     /// A "Verpasst" card: mark the channel read.
     overview_mark_read = "Als gelesen markieren" | "Mark as read";
     overview_open = "Öffnen" | "Open";
-    /// Beside the greeting when nothing was missed.
-    overview_all_read = "Alles gelesen" | "All caught up";
     /// A Live card's button.
     overview_watch_short = "Zuschauen" | "Watch";
     /// The own stream's name and the own messages' author.
     overview_you = "Du" | "You";
-    /// The requests to join that wait for an answer, and the way to them
-    /// (GEL-146).
-    overview_join_requests = "Beitrittsanfragen" | "Join requests";
     overview_join_requests_open = "Ansehen" | "View";
-    /// "Im Anruf": who sits in which voice channel.
-    overview_calls = "Im Anruf" | "In a call";
     /// A voice channel's row in "Im Anruf": into that call.
     overview_join = "Beitreten" | "Join";
-    /// The row of the call the user is in.
-    overview_call_here = "Du bist hier" | "You’re here";
 
     /// What the server plans (GEL-280).
     events_heading = "Events" | "Events";
     events_create = "Event erstellen" | "Create event";
-    events_none = "Es ist kein Event geplant." | "No event is planned.";
     events_going = "Dabei" | "Going";
     events_going_not_saved = "Nicht gespeichert." | "Not saved.";
     events_running = "Läuft" | "Now";
@@ -538,24 +526,6 @@ pub fn channel_access_header(summary: &str) -> String {
     }
 }
 
-/// The unread messages a card does not show: "{count} weitere".
-pub fn overview_more(count: u64) -> String {
-    let n = crate::intl::count(count);
-    match get() {
-        Locale::De => format!("{n} weitere"),
-        Locale::En => format!("{n} more"),
-    }
-}
-
-/// The same with only one channel unread: "{count} ältere anzeigen".
-pub fn overview_older(count: u64) -> String {
-    let n = crate::intl::count(count);
-    match get() {
-        Locale::De => format!("{n} ältere anzeigen"),
-        Locale::En => format!("Show {n} older"),
-    }
-}
-
 /// The unread channels past the shown cards: "{count} weitere Kanäle".
 pub fn overview_more_channels(count: u64) -> String {
     let n = crate::intl::count(count);
@@ -591,20 +561,19 @@ pub fn category_apply(count: u64) -> String {
     }
 }
 
-/// The first card's reply field: "Antworten in {channel}", the channel as
-/// the overview names it ("#allgemein", a voice channel's name alone).
-pub fn overview_reply(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("Antworten in {channel}"),
-        Locale::En => format!("Reply in {channel}"),
-    }
-}
-
 /// A stream: "Bildschirm von {name} ansehen".
 pub fn overview_watch(name: &str) -> String {
     match get() {
         Locale::De => format!("Bildschirm von {name} ansehen"),
         Locale::En => format!("Watch {name}’s screen"),
+    }
+}
+
+/// A room's faces on the overview: a click opens its page.
+pub fn overview_open_room(room: &str) -> String {
+    match get() {
+        Locale::De => format!("{room} öffnen"),
+        Locale::En => format!("Open {room}"),
     }
 }
 

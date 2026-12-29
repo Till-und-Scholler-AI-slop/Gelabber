@@ -620,7 +620,7 @@ struct ServerFacts {
 fn waiting_entries(facts: &ServerFacts) -> Vec<Entry> {
     let mut out = Vec::new();
     if facts.requests > 0 {
-        let label = shell::server_menu_join_requests(facts.requests);
+        let label = gelabber_i18n::servers::overview_join_requests_waiting(facts.requests);
         out.push(item(&label, Icon::UserPlus, Act::JoinRequests));
     }
     if facts.flags > 0 {
@@ -2651,7 +2651,7 @@ pub(super) mod tests {
         assert_eq!(
             own[..5],
             [
-                "2 Leute möchten beitreten",
+                "2 Personen möchten beitreten",
                 "Beitritte fortsetzen",
                 "—",
                 "Leute einladen",

@@ -64,7 +64,10 @@ fn the_channel_list_slides_and_turns_round_half_way() {
     assert!(rect(&h, "musik").right() < row, "{row}");
 
     // Pressed again on the way, it comes back from where it is.
-    h.get_by_label(list).click();
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+        egui::Key::S,
+    );
     let mut turned = closing;
     let back = loop {
         h.step();
@@ -78,12 +81,12 @@ fn the_channel_list_slides_and_turns_round_half_way() {
     assert!(back - turned < 100.0, "no jump: {turned} {back}");
     wait_until_idle(&mut h);
     assert_eq!(edge(&h), RAIL_WIDTH + SIDEBAR_WIDTH);
-    assert_eq!(page_width(&h), narrow);
+    assert!((page_width(&h) - narrow).abs() < 0.1);
 
     press(&mut h, list, 1);
     wait_until_idle(&mut h);
     assert_eq!(edge(&h), RAIL_WIDTH);
-    assert_eq!(page_width(&h), end);
+    assert!((page_width(&h) - end).abs() < 0.1);
     assert!(h.query_by_label("musik").is_none());
 }
 

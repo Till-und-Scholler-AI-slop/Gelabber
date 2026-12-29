@@ -100,11 +100,7 @@ fn a_member_sees_an_event_and_says_it_is_going() {
     let (mut h, _api, held) = opened(false, vec![planned]);
     wait_for(&mut h, "the event", |h| heading(h, "Filmabend"));
     assert!(heading(&h, "Events"));
-    for part in [
-        ", Wohnzimmer, von Ada",
-        "Bringt Snacks mit.",
-        "+6 · 7 dabei",
-    ] {
+    for part in [", Wohnzimmer, von Ada", "Bringt Snacks mit.", "7 dabei"] {
         assert!(
             h.query_all_by_label_contains(part).next().is_some(),
             "{part}"
@@ -140,24 +136,28 @@ fn a_running_event_offers_its_call_until_it_is_over() {
     wait_for(&mut h, "the event", |h| heading(h, "Filmabend"));
     assert!(!heading(&h, "Gestern"));
     assert!(h.query_all_by_label_contains(", Läuft, ").next().is_some());
-    // "Beitreten" stands in the event only: nobody is in a call.
-    click_role(&mut h, Role::Button, "Beitreten");
+    crate::app::testkit::click_last(&mut h, Role::Button, "Beitreten");
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{VOICE}"));
 }
 
-/// Nothing planned: only who may create one sees the section.
+/// Nothing planned: no section, only the button for who may create one
+/// (sh39).
 #[test]
-fn without_events_the_section_is_for_who_may_create_one() {
+fn without_events_only_the_button_is_there() {
     let _config = TempConfig::new("events-none");
+    let button = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+        h.query_by_role_and_label(Role::Button, "Event erstellen")
+            .is_some()
+    };
     let (mut h, _api, _) = opened(true, Vec::new());
-    wait_for_label(&mut h, "Es ist kein Event geplant.");
-    assert!(heading(&h, "Events"));
+    wait_for(&mut h, "the button", button);
+    assert!(!heading(&h, "Events"));
     let (mut h, api, _) = opened(false, Vec::new());
     wait_for(&mut h, "the overview", |_| {
         api.saw(&format!("GET /servers/{HOME}/events"))
     });
     wait_until_idle(&mut h);
-    assert!(!heading(&h, "Events"));
+    assert!(!heading(&h, "Events") && !button(&h));
 }
 
 /// The dialog says what is missing, sends the event as entered, shows the

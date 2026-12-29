@@ -302,12 +302,6 @@ pub struct ShellState {
     pub shared: HashMap<Uuid, SharedFiles>,
     /// server → how its welcome text shows.
     pub welcome: HashMap<Uuid, super::welcome::View>,
-    /// channel → the text in the overview's reply field.
-    pub replies: HashMap<Uuid, String>,
-    /// A picture of the overview's cards shown large.
-    pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
-    /// A text file of the overview's cards opened large.
-    pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The channel asked for last (GEL-178), until the server has it.
     pub creating_channel: Option<super::new_channel::Creating>,
     /// The new voice channel whose row is still to be shown.

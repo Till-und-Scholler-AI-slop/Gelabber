@@ -261,6 +261,18 @@ pub fn edge_bar(painter: &Painter, theme: &Theme, x: f32, center_y: f32) {
     );
 }
 
+/// The LIVE chip, its left end and middle at `at`; returns where it is.
+pub fn live_chip(ui: &Ui, at: egui::Pos2) -> Rect {
+    let theme = Theme::of(ui.ctx());
+    let block = Block::single(ui, "LIVE", crate::text::CAPS, theme.c.on_live);
+    let size = Vec2::new(block.width() + 10.0, 18.0);
+    let chip = Rect::from_min_size(egui::pos2(at.x, at.y - size.y / 2.0), size);
+    let round = crate::theme::corner(theme.radius.sm);
+    ui.painter().rect_filled(chip, round, theme.c.live);
+    paint_mid(ui.painter(), &block, chip.left() + 5.0, at.y);
+    chip
+}
+
 /// An avatar circle: the picture, or the initials (600, `font` px) on the
 /// person's tint. `opacity` fades it over `under` (offline members).
 #[allow(clippy::too_many_arguments)]
