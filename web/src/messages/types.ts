@@ -73,7 +73,7 @@ export type Message = {
   /** `@everyone`: every member is mentioned. */
   mention_everyone: boolean;
   /** The roles the message mentioned with effect (GEL-107), whose holders
-   * are in `mentions`. A server before v0.19 sends none. */
+   * are in `mentions`; absent on a message not sent yet. */
   mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;

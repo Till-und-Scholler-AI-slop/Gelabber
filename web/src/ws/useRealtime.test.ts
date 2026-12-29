@@ -26,7 +26,7 @@ import {
   parseProfileChange,
 } from "../profile/changes.ts";
 import { getServer } from "../servers/api.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { refetchOnAccessChange, serverKeys } from "../servers/queries.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
@@ -42,7 +42,6 @@ import { followSession } from "./useGateway.ts";
 import {
   ACCESS_CHANGE_QUIET_MS,
   READY_SPREAD_MS,
-  applyAccessChange,
   applyAccountDeleted,
   applyGatewayEvent,
   attachRealtimeRecovery,
@@ -1388,7 +1387,7 @@ describe("server access changes", () => {
     for (const key of [detail, other, list, history])
       queryClient.setQueryData(key, {});
 
-    applyAccessChange(queryClient, "user-a", 1, "s1");
+    refetchOnAccessChange(queryClient, "user-a", 1, "s1");
 
     const stale = (key: readonly unknown[]) =>
       queryClient.getQueryState(key)?.isInvalidated;

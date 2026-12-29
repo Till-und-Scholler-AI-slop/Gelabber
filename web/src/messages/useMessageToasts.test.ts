@@ -663,8 +663,6 @@ describe("a new message", () => {
     expect(away.notified[0].path).toBe("/s/srv/c/lobby#chat");
   });
 
-  // GEL-201 design pass: where the system shows the title on one line, a
-  // long name does not push the server out.
   describe("in a forum post (GEL-272)", () => {
     const away = { desktop: true, hidden: true, focused: false };
     /** The account follows "frage" of #hilfe, whose level the row has. */
@@ -869,6 +867,8 @@ describe("a new message", () => {
     });
   });
 
+  // GEL-201 design pass: where the system shows the title on one line, a
+  // long name does not push the server out.
   it("cuts each part of the title on its own", async () => {
     const w = world({ desktop: true, hidden: true, focused: false });
     w.client.setQueryData(serverKeys.detail("me", 0, "srv"), {

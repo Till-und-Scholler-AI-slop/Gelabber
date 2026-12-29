@@ -2,7 +2,7 @@
 // the links in index.html, the icons the manifest names, and the one call
 // that starts worker and notification taps. The browser smoke
 // (scripts/smoke-pwa.mjs) checks the same in Chromium against a running
-// nginx, but is not part of CI; this runs with the unit tests.
+// nginx, but not on an ordinary pull request; this runs with the unit tests.
 /* global URL */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

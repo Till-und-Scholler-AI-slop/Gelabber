@@ -251,11 +251,6 @@ export const toBoard = (view: View, at: Point): Point => ({
   y: view.y + at.y / view.scale,
 });
 
-export const toView = (view: View, at: Point): Point => ({
-  x: (at.x - view.x) * view.scale,
-  y: (at.y - view.y) * view.scale,
-});
-
 /** Zooms and brings the place of the board that was at `from` to `to`, both
  * in the view: the same for the wheel, two for a pinch or a drag. */
 export function zoomTo(

@@ -50,7 +50,6 @@ import { forgetVoiceServer } from "../voice/roster.ts";
 import { leaveVoice, useVoice } from "../voice/session.ts";
 import { getGateway, type GapRecovery, type Gateway } from "./client.ts";
 import { WHITEBOARD_REFUSED, type ChatEvent } from "./protocol.ts";
-import { shouldLeaveView } from "./leaveView.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -101,19 +100,6 @@ export function isAccessChange(event: ChatEvent): boolean {
   );
 }
 
-/** Reads the server's detail and the server list again, after the caller's
- * own role or server writes of it have settled: the caller's rights and the
- * channels they see may have changed. An open channel that is gone sends
- * `ChannelPage` to the server's first channel. */
-export function applyAccessChange(
-  client: QueryClient,
-  userId: string,
-  generation: number,
-  serverId: string,
-): void {
-  refetchOnAccessChange(client, userId, generation, serverId);
-}
-
 /** How long a server stays quiet before its change is read (GEL-278). */
 export const ACCESS_CHANGE_QUIET_MS = 250;
 
@@ -122,7 +108,7 @@ const accessTimers = new WeakMap<
   Map<string, ReturnType<typeof setTimeout>>
 >();
 
-/** [`applyAccessChange`] once the server's changes have been quiet for
+/** [`refetchOnAccessChange`] once the server's changes have been quiet for
  * `ACCESS_CHANGE_QUIET_MS`: a burst of edits reads it once. */
 export function scheduleAccessChange(
   client: QueryClient,
@@ -141,7 +127,7 @@ export function scheduleAccessChange(
     key,
     setTimeout(() => {
       timers.delete(key);
-      applyAccessChange(client, userId, generation, serverId);
+      refetchOnAccessChange(client, userId, generation, serverId);
     }, ACCESS_CHANGE_QUIET_MS),
   );
 }
@@ -634,7 +620,7 @@ export function applyGatewayEvent(
   // After an ownership move, the new owner's rights and the old owner's
   // role changed too.
   if (isOwnerChange(event)) {
-    applyAccessChange(client, userId, generation, event.s);
+    refetchOnAccessChange(client, userId, generation, event.s);
     return null;
   }
   const member = changedMember(event);
@@ -710,7 +696,8 @@ export function useRealtimeBridge(
       dropVoice(serverId);
       onSelfRemoved?.(serverId);
       notify(removalNotice(removal));
-      if (shouldLeaveView(viewingServerId, serverId)) {
+      // A removal from one server must not take the user out of another.
+      if (viewingServerId === serverId) {
         forgetServer(client, userId, serverId, { keepDetail: true });
         void navigate({ to: "/", replace: true, ignoreBlocker: true }).then(
           () => {
@@ -765,7 +752,7 @@ export function useRealtimeBridge(
         if (!applyServerBlocked(client, userId, generation, serverId)) return;
         onSelfRemoved?.(serverId);
         notify(translate(auth, "error.serverBlocked"));
-        if (shouldLeaveView(viewingServerId, serverId))
+        if (viewingServerId === serverId)
           void navigate({ to: "/", replace: true, ignoreBlocker: true });
       }
     });

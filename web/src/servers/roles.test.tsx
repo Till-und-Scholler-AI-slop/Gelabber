@@ -251,8 +251,6 @@ describe("seesChannel", () => {
     const opened = { ...channel(true, ["r-mod"]), member_ids: ["ada"] };
     expect(seesChannel(member("ada"), opened, server)).toBe(true);
     expect(seesChannel(member("tom", ["r-reg"]), opened, server)).toBe(false);
-    // From a server before v0.19: no single members.
-    expect(seesChannel(member("ada"), limited, server)).toBe(false);
   });
 
   it("lets an administrator see every limited channel (GEL-319)", () => {

@@ -932,7 +932,7 @@ Typing bar visual (`web/src/components/TypingBar.tsx:31-46`, `web/src/components
 
 ### 6.3 Kicked / banned
 
-`web/src/ws/useRealtime.ts:306-358`, `web/src/ws/leaveView.ts:1-8`. Triggered by
+`web/src/ws/useRealtime.ts:306-358`. Triggered by
 `err` `kicked`/`banned` with `s`, or a server-topic `e` `t:"d"` with `i == me`
 (`d.k == "b"` ⇒ banned). Actions in order:
 1. If in voice on that server: `leaveVoice()` (sends sig `l`).

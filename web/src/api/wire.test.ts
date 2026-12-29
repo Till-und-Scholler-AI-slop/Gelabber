@@ -54,7 +54,7 @@ describe("what the server hands over", () => {
     expect(isMessage({ ...message, reactions: [{ emoji: "👍" }] })).toBe(false);
   });
 
-  it("takes a message without role mentions, as a server before v0.19 sends it (GEL-107)", () => {
+  it("takes a message with or without role mentions (GEL-107)", () => {
     expect(isMessage(message)).toBe(true);
     expect(isMessage({ ...message, mention_roles: ["r1"] })).toBe(true);
     expect(isMessage({ ...message, mention_roles: [1] })).toBe(false);
@@ -275,7 +275,7 @@ describe("paging past left-out rows", () => {
 
 describe("everything a server sends, filled in", () => {
   // One object per type with every field the backend's structs serialise,
-  // optional ones included, as v0.13 and v0.14 send them.
+  // optional ones included.
   it("takes a message with every optional part", () => {
     const full = {
       ...message,

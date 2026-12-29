@@ -261,7 +261,6 @@ describe("ws protocol", () => {
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });
 
-  // What lets a newer server send its new frames, as `rg` was (GEL-202).
   it("accepts the frames about forum posts (GEL-272)", () => {
     for (const frame of [
       { op: "po", s: "s1", c: "f1", p: "p1" },
@@ -272,6 +271,7 @@ describe("ws protocol", () => {
       expect(decode(JSON.stringify(frame))).toEqual(frame);
   });
 
+  // What lets a newer server send its new frames, as `rg` was (GEL-202).
   it("skips a frame of a newer server", () => {
     const frame = { op: "newer", s: "srv", c: "voice", n: { id: "r1" } };
     expect(decode(JSON.stringify(frame))).toBeNull();

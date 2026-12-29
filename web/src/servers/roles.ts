@@ -125,8 +125,7 @@ export function seesChannel(
   return member.role_ids.some((id) => channel.role_ids.includes(id));
 }
 
-/** What decides who sees a channel. `member_ids` is absent from a server
- * before v0.19: no single members. */
+/** What decides who sees a channel. */
 type ChannelAccess = Pick<Channel, "limited" | "role_ids" | "member_ids">;
 
 /**
@@ -318,9 +317,9 @@ export const TALKS: Talk = { talks: true };
 /**
  * Whether the signed-in user `userId` talks in the channel, the server's
  * rule: the owner and administrators always, everyone where the channel is
- * not `send_limited`, else holders of one of its `send_role_ids`. A channel
- * of a server before v0.19 has no list: everyone talks. The server-wide
- * flags (`send_messages`, `speak`) apply on top and are not asked here.
+ * not `send_limited`, else holders of one of its `send_role_ids`. The
+ * server-wide flags (`send_messages`, `speak`) apply on top and are not
+ * asked here.
  */
 export function talksIn(
   server: Pick<ServerDetail, "role" | "permissions" | "members" | "roles">,
