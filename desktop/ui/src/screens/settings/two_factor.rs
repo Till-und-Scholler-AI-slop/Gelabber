@@ -240,11 +240,16 @@ pub(super) fn actions(
     errors: &FormErrors,
 ) -> (bool, bool) {
     match errors.cooldown() {
-        0 => dialog_actions(ui, Button::new(label).pending(pending)),
+        0 => dialog_actions(ui, Button::new(label).primary().pending(pending)),
         seconds => {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
-            dialog_actions(ui, Button::new(&submit_cooldown(seconds)).disabled(true))
+            dialog_actions(
+                ui,
+                Button::new(&submit_cooldown(seconds))
+                    .primary()
+                    .disabled(true),
+            )
         }
     }
 }

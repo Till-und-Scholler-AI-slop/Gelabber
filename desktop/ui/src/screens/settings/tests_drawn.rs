@@ -912,6 +912,50 @@ fn anmeldung_lists_the_passkeys() {
     });
 }
 
+/// GEL-839: the button that removes a passkey is the danger button, as on
+/// the web; the one that changes the password stays the primary one.
+#[test]
+fn only_the_removal_of_a_passkey_is_a_danger_button() {
+    use egui::accesskit::Role;
+    /// The colour the dialog's button `label` is written in.
+    fn written(h: &H, label: &str) -> Option<egui::Color32> {
+        fn walk(shape: &egui::Shape, label: &str, button: egui::Rect) -> Option<egui::Color32> {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, label, button)),
+                egui::Shape::Text(t)
+                    if t.galley.text() == label
+                        && button.contains(t.visual_bounding_rect().center()) =>
+                {
+                    let section = t.galley.job.sections.first()?;
+                    Some(t.override_text_color.unwrap_or(section.format.color))
+                }
+                _ => None,
+            }
+        }
+        let button = h.query_all_by_role_and_label(Role::Button, label).last()?;
+        let button = button.rect();
+        let shapes = &h.output().shapes;
+        // The dialog is drawn over the page.
+        shapes
+            .iter()
+            .rev()
+            .find_map(|s| walk(&s.shape, label, button))
+    }
+    with_config("sign-in-passkey-remove", || {
+        let c = crate::theme::Theme::dark().c;
+        assert_ne!(c.on_danger, c.accent_ink);
+        let mut h = security_with(with_passkeys(true, false, true, 1));
+        h.get_by_role_and_label(Role::Button, "Entfernen").click();
+        h.run_steps(4);
+        assert_eq!(written(&h, "Entfernen"), Some(c.on_danger));
+
+        let mut h = security_with(with_passkeys(true, false, true, 1));
+        h.get_by_role_and_label(Role::Button, "Ändern").click();
+        h.run_steps(4);
+        assert_eq!(written(&h, "Passwort ändern"), Some(c.accent_ink));
+    });
+}
+
 /// The one passkey of an account without a password or provider cannot
 /// go, and says why; a passkey lets a provider go without a password.
 #[test]
