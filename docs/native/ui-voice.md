@@ -230,8 +230,8 @@ fitGrid(count, width, height, gap, aspect = {min:1, max:16/9})   // :56-86
       best = {columns, rows, width: floor(tileW), height: floor(tileH)}
   return best
 
-rasterRects(count, width, height, gap=12)        // :97-119
-  fit = fitGrid(count, width, height, gap); if null return []
+rasterRects(count, width, height)                // :97-119
+  fit = fitGrid(count, width, height, 12); if null return []
   span(n, size) = n*size + (n-1)*gap
   top = round((height - span(fit.rows, fit.height)) / 2)
   for index in 0..count:
@@ -245,8 +245,8 @@ focusOf(shares, cameras, pinned, me)             // :124-140
   ?? first share with userId != me ?? shares[0]
   ?? first camera with userId != me ?? cameras[0] ?? null
 
-focusRects(stripCount, width, height, gap=12)    // :150-185
-  strip = stripCount > 0 ? 96 + gap : 0
+focusRects(stripCount, width, height)            // :150-185
+  strip = stripCount > 0 ? 96 + 12 : 0
   fit = fitGrid(1, width, height - strip, 0, {min:16/9, max:16/9}); if null return null
   tile = max(0, min(171, floor((width - 10*(stripCount-1)) / stripCount)))
   row  = stripCount*tile + (stripCount-1)*10

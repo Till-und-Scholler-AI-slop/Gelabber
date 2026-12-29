@@ -548,7 +548,6 @@ describe("every setting on its own", () => {
     outputVolume: 1.6,
     inputGain: 1.5,
     sourceAudioShare: "on",
-    sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
     liveDucking: true,
@@ -623,7 +622,6 @@ describe("every setting on its own", () => {
       hideOwnPicture,
       onlyWithPicture,
       pictureStats,
-      sourceAudioApp,
       voiceInput,
       shortcuts,
       pttReleaseDelay,
@@ -647,7 +645,6 @@ describe("every setting on its own", () => {
       hideOwnPicture,
       onlyWithPicture,
       pictureStats,
-      sourceAudioApp,
       voiceInput,
       shortcuts,
       pttReleaseDelay,
@@ -670,7 +667,7 @@ describe("every setting on its own", () => {
     expect(await reload()).toEqual(CHOSEN);
   });
 
-  it("keeps the sounds on, the upload unlimited and no app or key chosen for settings saved before them", async () => {
+  it("keeps the sounds on, the upload unlimited and no key chosen for settings saved before them", async () => {
     await storage().setItem("gelabber.media", { state: {} as never });
     await useMediaSettings.persist.rehydrate();
     expect(useMediaSettings.getState()).toMatchObject({
@@ -678,7 +675,6 @@ describe("every setting on its own", () => {
       callSoundGroups: ALL_CALL_SOUND_GROUPS,
       messageSound: true,
       videoUploadLimit: 0,
-      sourceAudioApp: "",
       shortcuts: {},
     });
   });

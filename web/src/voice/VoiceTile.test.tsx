@@ -167,7 +167,7 @@ describe("watching full size", () => {
         stream={null}
         label="Mia — Live"
         screen
-        onStopWatching={() => undefined}
+        sourceWatch={{ watching: true, toggle: () => undefined }}
         onClose={() => undefined}
       />,
     );

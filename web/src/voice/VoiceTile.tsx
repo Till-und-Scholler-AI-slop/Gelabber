@@ -105,8 +105,6 @@ type VoiceTileProps = {
   sourceAudioNotice?: string;
   /** Whether that sound goes out. */
   sourceAudioOn?: boolean;
-  /** Watching this Live without being in the call: how to stop. */
-  onStopWatching?: () => void;
   /** A Live on the channel's stage: its caption is the LIVE badge, the
    * owner's name and `watchers`, the count of who watches. */
   liveCaption?: { name: string; watchers: ReactNode };
@@ -256,7 +254,6 @@ function VideoSurface({
   sourceWatch,
   sourceAudioNotice,
   sourceAudioOn = false,
-  onStopWatching,
   liveCaption,
   poppedOut = false,
   zoom = NO_ZOOM,
@@ -431,9 +428,7 @@ function VideoSurface({
     }
     setReloads((count) => count + 1);
   };
-  const stopWatching = sourceWatch?.watching
-    ? sourceWatch.toggle
-    : onStopWatching;
+  const stopWatching = sourceWatch?.watching ? sourceWatch.toggle : undefined;
   const liveOwner = sourceWatch?.watching ? sourceWatch.owner : undefined;
   const offersFullscreen = fullscreen && !poppedOut;
   const hintLive = isScreen && own ? OWN_LIVE : liveOwner;
@@ -448,7 +443,7 @@ function VideoSurface({
   const wide = useWideTile(figureRef, statsOn);
   const statsShow = statsOn && (wide || spotlight || immersive);
   // Stream sound plays for someone else's screen or Live.
-  const streamSound = Boolean(isScreen && (sourceWatch || onStopWatching));
+  const streamSound = Boolean(isScreen && sourceWatch);
   const fit = isScreen || spotlight || immersive;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const zoomed = zooming.onKeyDown(event);
@@ -688,26 +683,24 @@ function VideoSurface({
         />
       ) : null}
       {immersive ? (
-        <>
-          <WatchStrip
-            label={label}
-            joined={joined}
-            streamSound={streamSound}
-            viewOwner={liveOwner}
-            picture={movable}
-            hasMenu={hasMenu}
-            autoFocus={viewer}
-            onStopWatching={
-              stopWatching
-                ? () => {
-                    exitFullscreen();
-                    stopWatching();
-                  }
-                : undefined
-            }
-            onExit={exitFullscreen}
-          />
-        </>
+        <WatchStrip
+          label={label}
+          joined={joined}
+          streamSound={streamSound}
+          viewOwner={liveOwner}
+          picture={movable}
+          hasMenu={hasMenu}
+          autoFocus={viewer}
+          onStopWatching={
+            stopWatching
+              ? () => {
+                  exitFullscreen();
+                  stopWatching();
+                }
+              : undefined
+          }
+          onExit={exitFullscreen}
+        />
       ) : (
         <>
           <div className="voice-video-scrim" aria-hidden="true" />
@@ -823,7 +816,6 @@ export function WatchStrip({
       <button
         type="button"
         className="voice-watch-button"
-        data-viewer-close=""
         autoFocus={autoFocus}
         onClick={onExit}
       >

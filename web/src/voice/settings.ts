@@ -207,9 +207,6 @@ export type MediaSettings = {
   inputGain: number;
   /** Whether a share carries sound; `sharesSourceAudio` reads it. */
   sourceAudioShare: SourceAudioShare;
-  /** The Tauri app's choice of application sound. Unused here, but kept, as
-   * the native app imports these settings from that app's storage. */
-  sourceAudioApp: string;
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
@@ -314,7 +311,6 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   outputVolume: 1,
   inputGain: 1,
   sourceAudioShare: "auto",
-  sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
   liveDucking: false,
@@ -515,7 +511,6 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     outputVolume: state.outputVolume,
     inputGain: state.inputGain,
     sourceAudioShare: state.sourceAudioShare,
-    sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
     liveDucking: state.liveDucking,
@@ -605,7 +600,6 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.sourceAudioShare !== undefined
               ? asSourceAudioShare(partial.sourceAudioShare)
               : prev.sourceAudioShare,
-          sourceAudioApp: partial.sourceAudioApp ?? prev.sourceAudioApp,
           sourceAudioVolume:
             partial.sourceAudioVolume !== undefined
               ? clampPlaybackVolume(partial.sourceAudioVolume)
@@ -780,10 +774,6 @@ export const useMediaSettings = create<MediaSettingsState>()(
           videoEncoder: asVideoEncoderMode(stored.videoEncoder),
           preferredCodec: asPreferredCodec(stored.preferredCodec),
           sourceAudioShare: asSourceAudioShare(stored.sourceAudioShare),
-          sourceAudioApp:
-            typeof stored.sourceAudioApp === "string"
-              ? stored.sourceAudioApp
-              : "",
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
@@ -876,7 +866,6 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   outputVolume: true,
   inputGain: true,
   sourceAudioShare: true,
-  sourceAudioApp: false,
   sourceAudioVolume: true,
   sourceAudioMuted: true,
   liveFloat: true,
@@ -1004,39 +993,6 @@ export function videoConstraintsFor(
     width: { ideal: spec.width, max: spec.width },
     height: { ideal: spec.height, max: spec.height },
     frameRate: { ideal: fps, max: fps },
-  };
-}
-
-export type StreamEstimate = {
-  resolution: string;
-  fps: string;
-  maxBitrate: number | null;
-};
-
-/** What the settings UI shows — same numbers the capturer and sender use. */
-export function streamEstimate(
-  kind: StreamKind,
-  profile: StreamProfileId,
-): StreamEstimate {
-  const spec = STREAM_PROFILES[profile];
-  if (profile === "balanced" && kind === "camera") {
-    return {
-      resolution: "720p ideal, max. 1080p",
-      fps: "30 FPS",
-      maxBitrate: null,
-    };
-  }
-  if (profile === "balanced" && kind === "screen") {
-    return {
-      resolution: "max. 1080p",
-      fps: "15 FPS ideal, max. 30",
-      maxBitrate: null,
-    };
-  }
-  return {
-    resolution: spec.height === 2160 ? "4K (2160p)" : `${spec.height}p`,
-    fps: `${spec.fps} FPS`,
-    maxBitrate: null,
   };
 }
 

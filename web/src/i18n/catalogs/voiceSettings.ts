@@ -7,8 +7,6 @@ export const voiceSettings = defineCatalog(
   {
     "diagnostics.title": "Diagnose",
     percent: "{percent} %",
-    "form.intro":
-      "Passe Mikrofon, Lautsprecher und Kamera an. Die Übertragung hat standardmäßig keine Bitratengrenze durch Gelabber.",
     "form.applyNote":
       "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet.",
     "input.title": "Eingabe",
@@ -346,8 +344,6 @@ export const voiceSettings = defineCatalog(
   {
     "diagnostics.title": "Diagnostics",
     percent: "{percent}%",
-    "form.intro":
-      "Adjust your microphone, speakers and camera. By default, Gelabber puts no bitrate limit on what you send.",
     "form.applyNote":
       "Changes apply from the next start and, where supported, to running streams too.",
     "input.title": "Input",
