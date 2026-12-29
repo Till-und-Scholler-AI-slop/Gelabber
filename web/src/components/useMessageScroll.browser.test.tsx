@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -700,5 +700,160 @@ describe("message list: a read of the history while it asks for an older page (G
     // Once it ended the list asks again, though the reader did not move.
     setReading(false);
     await expect.poll(() => asks).toBe(asked + 1);
+  });
+});
+
+describe("message list: looking for the first unread row in older pages (GEL-878)", () => {
+  const PAGE = 10;
+  const PAGES = 25;
+  /** Page 0 is loaded; the first row of page `n` is the oldest it has. */
+  const firstOf = (page: number) => (PAGES - page) * PAGE;
+  /** Read up to the row before the first one of `page`. */
+  const unreadFrom = (page: number): ReadMark => ({
+    id: `m${firstOf(page) - 1}`,
+    order: firstOf(page) - 1,
+  });
+  let seek = { asks: 0, opened: 0, arrive: nothing, cancel: nothing };
+  let layOutAgain = nothing;
+
+  function Seeking({ newAfter }: { newAfter: ReadMark }) {
+    const [pages, setPages] = useState(0);
+    const [reading, setReading] = useState(false);
+    const [height, setHeight] = useState(40);
+    const [items, setItems] = useState(() =>
+      Array.from({ length: PAGE }, (_, i) => message(firstOf(0) + i)),
+    );
+    // Asked for twice while it is on its way, a page is read once.
+    const onItsWay = useRef(false);
+    const onLoadOlder = useCallback(() => {
+      if (onItsWay.current) return;
+      onItsWay.current = true;
+      seek.asks++;
+      setReading(true);
+    }, []);
+    const onOpened = useCallback(() => {
+      seek.opened++;
+    }, []);
+    useEffect(() => {
+      seek.arrive = () => {
+        onItsWay.current = false;
+        flushSync(() => {
+          const start = firstOf(pages + 1);
+          setItems((rows) => [
+            ...Array.from({ length: PAGE }, (_, i) => message(start + i)),
+            ...rows,
+          ]);
+          setPages(pages + 1);
+          setReading(false);
+        });
+      };
+      // The loaded pages were read again instead, and are the same.
+      seek.cancel = () => {
+        onItsWay.current = false;
+        flushSync(() => setReading(false));
+      };
+      layOutAgain = () => flushSync(() => setHeight((px) => px + 1));
+    }, [pages]);
+    const { scrollRef, contentRef, virtualizer, handlers } = useMessageScroll({
+      active: true,
+      items,
+      newAfter,
+      hasOlder: pages < PAGES,
+      loadingOlder: reading,
+      reading,
+      onLoadOlder,
+      ready: true,
+      loadError: null,
+      onAtLatest,
+      latestRequest: 0,
+      focusRequest: null,
+      unreadJump: 0,
+      onOpened,
+      estimateSize: rowSize,
+    });
+    return (
+      <div
+        ref={scrollRef}
+        role="log"
+        {...handlers}
+        style={{ height: 300, overflowY: "auto", overflowAnchor: "none" }}
+      >
+        <div
+          ref={contentRef}
+          style={{ height: virtualizer.getTotalSize(), position: "relative" }}
+        >
+          {virtualizer.getVirtualItems().map((row) => (
+            <div
+              key={row.key}
+              data-index={row.index}
+              data-id={items[row.index]!.id}
+              ref={virtualizer.measureElement}
+              style={{ position: "absolute", top: row.start, height }}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  async function open(newAfter: ReadMark) {
+    seek = { asks: 0, opened: 0, arrive: nothing, cancel: nothing };
+    const screen = await render(<Seeking newAfter={newAfter} />);
+    return screen.container.querySelector<HTMLElement>('[role="log"]')!;
+  }
+  /** The list asked for its `n`th page, and shows that it is read. */
+  const asked = async (n: number) => {
+    await expect.poll(() => seek.asks).toBe(n);
+    await frame();
+  };
+  /** How far below the list's top a row is; null where it is not drawn. */
+  const topOf = (list: HTMLElement, n: number) => {
+    const row = list.querySelector(`[data-id="m${n}"]`);
+    return row
+      ? row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      : null;
+  };
+
+  it("finds it on the last page it may load, though a read again cancelled one", async () => {
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 11; ask++) {
+      await asked(ask);
+      expect(seek.opened).toBe(0);
+      if (ask === 4) seek.cancel();
+      else seek.arrive();
+    }
+    await settled();
+    expect(seek.opened).toBe(1);
+    // In the top third.
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(topOf(list, firstOf(10))).toBeLessThanOrEqual(100);
+  });
+
+  it("waits for the last page when the rows are laid out again meanwhile", async () => {
+    const list = await open(unreadFrom(10));
+    for (let ask = 1; ask <= 9; ask++) {
+      await asked(ask);
+      seek.arrive();
+    }
+    await asked(10);
+    layOutAgain();
+    await settled();
+    expect(seek.opened).toBe(0);
+    seek.arrive();
+    await settled();
+    expect(seek.opened).toBe(1);
+    expect(topOf(list, firstOf(10))).toBeGreaterThanOrEqual(0);
+    expect(topOf(list, firstOf(10))).toBeLessThanOrEqual(100);
+  });
+
+  it("opens all the same when every page is cancelled", async () => {
+    await open(unreadFrom(20));
+    // Three are free, ten count.
+    for (let ask = 1; ask <= 13; ask++) {
+      await asked(ask);
+      expect(seek.opened).toBe(0);
+      seek.cancel();
+    }
+    await expect.poll(() => seek.opened).toBe(1);
   });
 });
