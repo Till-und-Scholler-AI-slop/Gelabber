@@ -18,6 +18,9 @@ export default {
   testRunner: "vitest",
   vitest: { configFile: "vitest.mutation.config.ts" },
   coverageAnalysis: "perTest",
+  // Vitest checks no types, and the comment Stryker would add against type
+  // errors changes pages whose exact text a test checks (public/offline.html).
+  disableTypeChecks: false,
   // Stryker rewrites the tsconfig with ts.parseConfigFileTextToJson, which
   // TypeScript 7 no longer has; ours needs no rewrite, so it gets no file.
   tsconfigFile: "tsconfig.stryker-none.json",
