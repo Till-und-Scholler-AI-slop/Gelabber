@@ -987,7 +987,10 @@ impl Gateway {
                         cmd.query_async::<i64>(&mut conn).await
                     }
                 })
-                .await;
+                .await
+                .inspect_err(|err| {
+                    tracing::debug!(error = err.code(), "malformed presence members not removed");
+                });
         }
         // The status may have been written since it was read above (an
         // announce for a member already in the set), so the removal re-checks
@@ -1009,11 +1012,15 @@ impl Gateway {
                         call.invoke_async::<Vec<String>>(&mut conn).await
                     }
                 })
-                .await;
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::debug!(error = err.code(), "stale presence members not removed");
+                    Vec::new()
+                });
             // A status that ran out never said offline: whoever saw the
             // member online hears it now, from the first snapshot to notice.
             // An invisible one (#590) was never seen, so it stays quiet.
-            for user_id in pruned.unwrap_or_default() {
+            for user_id in pruned {
                 if let Ok(user_id) = user_id.parse::<Uuid>()
                     && !stale
                         .iter()
