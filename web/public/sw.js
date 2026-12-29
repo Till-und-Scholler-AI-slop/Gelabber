@@ -439,10 +439,13 @@ async function showRecalled(data) {
       !(await strictAboutSilentPushes())
     )
       return;
-    const current = other ?? { title: data.title, body: data.body, data: null };
+    const current = other ?? { title: data.title, body: data.body };
     // The deleted message no longer counts among those the next
-    // notification of the conversation stands for.
+    // notification of the conversation stands for. A newer one on screen
+    // still counts itself.
     const left = standing(shown) - 1;
+    const kept = other && { ...other.data };
+    if (kept && typeof kept.count === "number") kept.count = Math.max(1, left);
     const told = {
       path: data.path,
       user: data.user,
@@ -457,7 +460,7 @@ async function showRecalled(data) {
       icon: current.icon || APP_ICON,
       badge: BADGE,
       actions: current.actions,
-      data: current.data ?? told,
+      data: kept ?? told,
     });
   });
 }
