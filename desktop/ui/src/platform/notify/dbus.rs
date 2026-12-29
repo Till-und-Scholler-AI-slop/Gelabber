@@ -168,7 +168,7 @@ fn connect(bus: Option<String>) -> Result<(Connection, bool, bool), String> {
         .and_then(|m| m.body().deserialize())
         .map_err(|e| format!("no notification service: {e}"))?; // i18n-ok
     let can = |what: &str| capabilities.iter().any(|c| c == what);
-    Ok((conn.clone(), can("body-markup"), can("actions")))
+    Ok((conn, can("body-markup"), can("actions")))
 }
 
 /// The service's `Inhibited` property (KDE Plasma's, among others): true

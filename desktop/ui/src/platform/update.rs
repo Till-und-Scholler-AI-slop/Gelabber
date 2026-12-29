@@ -76,8 +76,7 @@ pub fn pubkey() -> &'static str {
 }
 
 /// The manifest as desktop-release.yml writes it (the Tauri app's format).
-/// Keys it does not know are left alone: the apps up to 0.17 read `notes`,
-/// which the release never wrote.
+/// Keys it does not know are left alone.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Latest {
     pub version: String,
@@ -156,14 +155,14 @@ pub fn endpoint() -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     text: String,
-    detail: Option<String>,
+    detail: String,
 }
 
 impl Problem {
     fn new(text: &str, detail: String) -> Self {
         Self {
             text: text.to_owned(),
-            detail: Some(detail),
+            detail,
         }
     }
 
@@ -171,7 +170,7 @@ impl Problem {
     fn network(error: &reqwest::Error) -> Self {
         Self {
             text: NetworkFault::of(error).text().to_owned(),
-            detail: Some(network::detail(error)),
+            detail: network::detail(error),
         }
     }
 
@@ -219,10 +218,7 @@ impl Problem {
 
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.detail {
-            Some(detail) => write!(f, "{} ({detail})", self.text),
-            None => f.write_str(&self.text),
-        }
+        write!(f, "{} ({})", self.text, self.detail)
     }
 }
 
@@ -240,7 +236,7 @@ pub async fn check(http: reqwest::Client) -> Result<Option<Found>, Problem> {
     let bytes = response.bytes().await.map_err(|e| Problem::network(&e))?;
     let latest: Latest = serde_json::from_slice(&bytes).map_err(|e| Problem {
         text: texts::update_unreadable().to_owned(),
-        detail: Some(format!("{MANIFEST}: {e}")),
+        detail: format!("{MANIFEST}: {e}"),
     })?;
     Ok(newer(&latest, env!("CARGO_PKG_VERSION"), &target()))
 }
@@ -1276,7 +1272,7 @@ impl Updater {
     fn report(&mut self, problem: Problem) {
         tracing::warn!("update check: {problem}");
         self.error = Some(problem.text);
-        self.detail = problem.detail;
+        self.detail = Some(problem.detail);
     }
 
     /// A download that failed: the notice says why, Details what the
@@ -1284,7 +1280,7 @@ impl Updater {
     fn download_failed(&mut self, problem: Problem) {
         tracing::warn!("update: {problem}");
         self.phase = Phase::Failed(problem.text);
-        self.detail = problem.detail;
+        self.detail = Some(problem.detail);
     }
 
     /// No accepted update at work: a check may replace what was found.
@@ -1417,12 +1413,6 @@ impl Updater {
             }
             None => {}
         }
-    }
-
-    /// Tests: a check's answer as if it had come.
-    #[cfg(test)]
-    fn set_found(&mut self, found: Option<Found>) {
-        self.found = found;
     }
 }
 
@@ -1564,7 +1554,7 @@ mod tests {
         let mut updater = Updater::new(Install::Manual);
         let offline = Problem {
             text: "offline".into(),
-            detail: Some("refused".into()),
+            detail: "refused".into(),
         };
         updater.checking = Some(Arc::new(Mutex::new(Some(Err(offline)))));
         updater.take_check();
@@ -1639,10 +1629,7 @@ mod tests {
             ));
             let problem = result.unwrap_err();
             assert_eq!(problem.text, "Das Update ist zu groß.", "{url}");
-            assert_eq!(
-                problem.detail.as_deref(),
-                Some("gelabber-setup.exe: > 16 bytes")
-            );
+            assert_eq!(problem.detail, "gelabber-setup.exe: > 16 bytes");
         }
         assert!(!dir.exists());
     }
@@ -1749,7 +1736,7 @@ mod tests {
             ))
             .unwrap_err();
         assert_eq!(problem.text, gelabber_i18n::shell::network_unreachable());
-        let detail = problem.detail.unwrap();
+        let detail = problem.detail;
         assert!(detail.to_lowercase().contains("refused"), "{detail}");
         assert!(!dir.exists());
     }
@@ -1801,7 +1788,7 @@ mod tests {
             forged.text,
             "Die Signatur des Updates stimmt nicht. Es wird nicht installiert."
         );
-        assert!(forged.detail.is_some());
+        assert!(!forged.detail.is_empty());
         assert!(!path.exists());
         let missing = client.block_on(download(
             &http,
@@ -1815,7 +1802,7 @@ mod tests {
         // The status sits behind Details, not in the sentence (GEL-540).
         let missing = missing.unwrap_err();
         assert_eq!(missing.text, texts::update_download_rejected());
-        let detail = missing.detail.unwrap();
+        let detail = missing.detail;
         assert!(detail.contains("404"), "{detail}");
         assert_eq!(
             asked.lock().as_ref().unwrap().as_slice(),
@@ -1843,7 +1830,7 @@ mod tests {
             assert!(!problem.text.contains("RAW-CAUSE"), "{problem:?}");
             assert!(!problem.text.contains("403"), "{problem:?}");
             assert!(problem.text.ends_with('.'), "a sentence: {problem:?}");
-            let detail = problem.detail.as_deref().unwrap_or_default();
+            let detail = problem.detail.as_str();
             assert!(
                 detail.contains("RAW-CAUSE") || detail.contains("403"),
                 "{problem:?}"
@@ -1906,11 +1893,11 @@ mod tests {
             });
             updater.key = KEY_A;
             updater.next = Instant::now() + Duration::from_secs(3600);
-            updater.set_found(Some(Found {
+            updater.found = Some(Found {
                 version: "0.9.1".into(),
                 whats_new: None,
                 package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-            }));
+            });
             updater.requested = true;
             assert!(!updater.tick(&client, Instant::now()));
             assert!(!until_downloaded(&mut updater, &client));
@@ -2187,11 +2174,11 @@ mod tests {
         let tarball = setup_view(&ctx).unwrap();
         assert!(!tarball.installs, "the tarball does not install itself");
         // Its update links the release page; "Update installieren" does nothing.
-        manual.set_found(Some(Found {
+        manual.found = Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: None,
-        }));
+        });
         ask(&ctx, SetupAsk::Install);
         manual.setup(&ctx);
         assert!(!manual.requested);
@@ -2237,11 +2224,11 @@ mod tests {
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
         updater.key = KEY_A;
         updater.next = Instant::now() + Duration::from_secs(3600);
-        updater.set_found(Some(Found {
+        updater.found = Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        }));
+        });
         updater.requested = true;
         assert!(!updater.tick(&client, Instant::now()));
         // The pass that sees it checked ends the app and leaves the
@@ -2265,11 +2252,11 @@ mod tests {
         let dir = temp_dir("install-setup");
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
         updater.key = KEY_A;
-        updater.set_found(Some(Found {
+        updater.found = Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        }));
+        });
         updater.dismissed = Some("0.9.1".into());
         ask(&ctx, SetupAsk::Install);
         updater.setup(&ctx);
@@ -2300,11 +2287,11 @@ mod tests {
             dir: temp_dir("restart"),
         });
         updater.next = Instant::now() + Duration::from_secs(3600);
-        updater.set_found(Some(Found {
+        updater.found = Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        }));
+        });
         updater.requested = true;
         assert!(!updater.tick(&client, Instant::now()));
         assert!(matches!(updater.phase, Phase::Downloading { .. }));
@@ -2330,11 +2317,11 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("update-later");
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
-        updater.lock().set_found(Some(Found {
+        updater.lock().found = Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: None,
-        }));
+        });
         let u = updater.clone();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
@@ -2397,9 +2384,7 @@ mod tests {
         use egui_kittest::kittest::{NodeT, Queryable};
         let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
-        updater
-            .lock()
-            .set_found(newer(&latest, "0.17.0", "linux-x86_64"));
+        updater.lock().found = newer(&latest, "0.17.0", "linux-x86_64");
         let status = |locale| {
             let _locale = gelabber_i18n::on_this_thread(locale);
             let u = updater.clone();
