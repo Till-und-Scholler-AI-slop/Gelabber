@@ -260,9 +260,11 @@ describe("read eligibility and recovery", () => {
       "channel",
       "target",
     ];
+    let read!: ReturnType<typeof messageContext>;
     const observer = new QueryObserver(client, {
       queryKey: key,
-      queryFn: ({ signal }) => messageContext("channel", "target", signal),
+      queryFn: ({ signal }) =>
+        (read = messageContext("channel", "target", signal)),
       retry: false,
     });
     const unsubscribe = observer.subscribe(() => {});
@@ -278,7 +280,7 @@ describe("read eligibility and recovery", () => {
         after: "2026-01-01T00:00:00Z|target",
       }),
     );
-    await Promise.resolve();
+    await Promise.allSettled([read]);
     expect(client.getQueryData(key)).toBeUndefined();
   });
   it("debounces separate replay frames, scopes refreshes and lets an in-flight search finish", async () => {

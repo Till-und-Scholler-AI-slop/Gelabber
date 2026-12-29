@@ -150,14 +150,25 @@ it("can be skipped, by its button or Escape", async () => {
     .toEqual(["DELETE /api/servers/s1/members/me/role-choice"]);
 });
 
+/** The host offers the step a frame after the server is there, and hears of
+ * a changed server in a task of its own: by the second frame it is open. */
+const settled = async () => {
+  await new Promise((done) => setTimeout(done));
+  for (let frame = 0; frame < 2; frame++)
+    await new Promise((done) => requestAnimationFrame(done));
+};
+
 it("stays away without an open step or roles to choose, and waits for the username", async () => {
   signInMira(false);
   await showStep();
+  await settled();
   await expect.element(step).not.toBeInTheDocument();
   client.setQueryData(key(), { ...SERVER, role_choice: false });
   signInMira();
+  await settled();
   await expect.element(step).not.toBeInTheDocument();
   client.setQueryData(key(), { ...SERVER, roles: [SERVER.roles[0]!] });
+  await settled();
   await expect.element(step).not.toBeInTheDocument();
   client.setQueryData(key(), SERVER);
   await expect.element(step).toBeVisible();

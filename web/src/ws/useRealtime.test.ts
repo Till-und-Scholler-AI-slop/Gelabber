@@ -557,16 +557,29 @@ describe("gap recovery on the existing gateway protocol", () => {
     const off = attachRealtimeRecovery(queryClient, stamp, ws, {
       readySpreadMs: 0,
     });
+    // A second client whose bridge stays: once its round has read, one that
+    // outlived the cleanup, first in the queue, would have read as well.
+    const live = client();
+    await observe(live);
+    const offLive = attachRealtimeRecovery(live, stamp, ws, {
+      readySpreadMs: 0,
+    });
+    expect(reads).toBe(2);
     socket.frame({ op: "gap", s: "server", c: "channel" });
     off();
-    await Promise.resolve();
-    expect(reads).toBe(1);
+    await vi.waitFor(() =>
+      expect(live.getQueryState(options(live).queryKey)?.dataUpdateCount).toBe(
+        2,
+      ),
+    );
+    expect(reads).toBe(3);
+    offLive();
     cleanups.push(
       attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
     );
     socket.frame({ op: "gap", s: "server", c: "channel" });
     await logout();
-    expect(reads).toBe(1);
+    expect(reads).toBe(3);
   });
 });
 

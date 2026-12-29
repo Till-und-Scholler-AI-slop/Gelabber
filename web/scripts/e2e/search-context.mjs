@@ -1,4 +1,4 @@
-/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
+/* global process, document, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -713,7 +713,14 @@ try {
   await check(
     "account replacement cancels the private request and releases drafts",
     async () => {
+      const drafts = () =>
+        member.page.evaluate(() =>
+          Object.keys(localStorage).filter((key) =>
+            key.startsWith("gelabber:chat-draft:"),
+          ),
+        );
       const release = await beginBlocked();
+      assert.notEqual((await drafts()).length, 0, "no draft to release");
       await Promise.all([
         member.page.waitForEvent("requestfailed", {
           predicate: (r) => r.url().endsWith(`/${cancelTarget.id}/context`),
@@ -748,10 +755,7 @@ try {
           .count(),
         0,
       );
-      const storage = await member.page.evaluate(() =>
-        Object.keys(sessionStorage).filter((key) => key.includes("draft")),
-      );
-      assert.equal(storage.length, 0);
+      assert.deepEqual(await drafts(), []);
     },
   );
 } finally {
