@@ -22,9 +22,6 @@ export const profiles = {
       "active-call-responsive-controls",
       "receive-loss-one-viewer-steps-down",
     ],
-    // Scenarios of the suite this profile leaves out, each with its reason;
-    // run.mjs prints them at the start of the run. None at present.
-    leftOut: {},
     // Known to fail, each with the issue that ends it and its reason (and
     // site): such a FAIL keeps the gate green; another FAIL or a PASS turns
     // it red, a PASS until the entry goes (selection.mjs).

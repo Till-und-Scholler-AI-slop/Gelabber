@@ -23,6 +23,9 @@ import {
   TeardownFailure,
 } from "./teardown.mjs";
 
+const API_PORT = 18086;
+const REDIS_PORT = 16386;
+const STORAGE_PORT = 19086;
 const exec = promisify(execFile);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const local = (u) =>
@@ -30,13 +33,7 @@ const local = (u) =>
     ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname),
     "Fault runtime must use loopback services",
   );
-export async function startFaultApi({
-  envPath,
-  manifestPath,
-  apiPort = 18086,
-  redisPort = 16386,
-  storagePort = 19086,
-}) {
+export async function startFaultApi({ envPath, manifestPath }) {
   assert.equal(
     (await stat(envPath)).mode & 0o077,
     0,
@@ -71,7 +68,7 @@ export async function startFaultApi({
   );
   // A dead runner's API still holds the port and the fault database: it goes
   // before both are checked (GEL-457).
-  const pidFile = `/tmp/gelabber-e2e-fault-api-${apiPort}.pid`;
+  const pidFile = `/tmp/gelabber-e2e-fault-api-${API_PORT}.pid`;
   const leftover = await clearLeftover(pidFile, manifest.binaryPath, "API");
   const pgEnv = {
     ...process.env,
@@ -120,17 +117,17 @@ export async function startFaultApi({
   }
   try {
     const portProbe = createServer();
-    portProbe.listen({ host: "127.0.0.1", port: apiPort, exclusive: true });
+    portProbe.listen({ host: "127.0.0.1", port: API_PORT, exclusive: true });
     await once(portProbe, "listening").catch((error) => {
       throw heldByLeftover(leftover, error);
     });
     await new Promise((r) => portProbe.close(r));
-    const redis = await tcpFaultProxy(env.REDIS_URL, redisPort);
+    const redis = await tcpFaultProxy(env.REDIS_URL, REDIS_PORT);
     proxies.push(redis);
     const storage = await storageFaultProxy(
       env.MINIO_ENDPOINT,
       env.MINIO_BUCKET,
-      storagePort,
+      STORAGE_PORT,
     );
     proxies.push(storage);
     const database = await tcpFaultProxy(env.DATABASE_URL, 0);
@@ -139,7 +136,7 @@ export async function startFaultApi({
     apiDb.hostname = "127.0.0.1";
     apiDb.port = String(database.port);
     logfile = await open(
-      `/tmp/gelabber-e2e-fault-api-${apiPort}.log`,
+      `/tmp/gelabber-e2e-fault-api-${API_PORT}.log`,
       "w",
       0o600,
     );
@@ -147,7 +144,7 @@ export async function startFaultApi({
       env: {
         ...process.env,
         ...env,
-        API_ADDR: `127.0.0.1:${apiPort}`,
+        API_ADDR: `127.0.0.1:${API_PORT}`,
         DATABASE_URL: apiDb.href,
         REDIS_URL: `redis://127.0.0.1:${redis.port}`,
         MINIO_ENDPOINT: `http://127.0.0.1:${storage.port}`,
@@ -171,7 +168,7 @@ export async function startFaultApi({
       await recordOwned(pidFile, child.pid, manifest.binaryPath);
       recorded = true;
     }
-    const origin = `http://127.0.0.1:${apiPort}`;
+    const origin = `http://127.0.0.1:${API_PORT}`;
     let ready = false;
     const deadline = Date.now() + 30_000;
     do {
@@ -284,7 +281,7 @@ export async function startFaultApi({
           .find(
             (row) =>
               row.length > 9 &&
-              parseInt(row[1].split(":")[1], 16) === apiPort &&
+              parseInt(row[1].split(":")[1], 16) === API_PORT &&
               parseInt(row[2].split(":")[1], 16) === peerPort &&
               inodes.has(row[9]),
           );
