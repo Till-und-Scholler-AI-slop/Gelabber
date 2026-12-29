@@ -178,12 +178,15 @@ impl SearchState {
     /// `None` without a next page.
     pub fn more_button(&self) -> Option<(&'static str, bool)> {
         self.next_cursor()?;
+        // While the first page of another search is out, the hits shown are
+        // not its own: a next page from their end would leave out hits.
+        let own = self.request.is_none();
         Some(if self.more.is_some() {
             (texts::search_loading_more(), false)
         } else if self.pages_oldest {
-            (texts::search_newer(), true)
+            (texts::search_newer(), own)
         } else {
-            (texts::search_older(), true)
+            (texts::search_older(), own)
         })
     }
 
@@ -1246,5 +1249,21 @@ mod tests {
         };
         s.more = s.fetch(&client, s.next_cursor());
         assert_eq!(s.more_button(), Some(("Lädt…", false)));
+    }
+
+    /// The hits of the search before stay until the new ones come; their end
+    /// is no place to go on from in the new search.
+    #[test]
+    fn no_next_page_while_another_search_is_out() {
+        let client = Client::new("http://127.0.0.1:9").expect("client");
+        let mut s = SearchState {
+            asked: Search::read("Brot", &[]),
+            scope: Some(SearchScope::Channel(Uuid::nil())),
+            pages: vec![page(&[30], true)],
+            ..SearchState::default()
+        };
+        assert_eq!(s.more_button(), Some(("Ältere Treffer", true)));
+        s.request = s.fetch(&client, None);
+        assert_eq!(s.more_button(), Some(("Ältere Treffer", false)));
     }
 }
