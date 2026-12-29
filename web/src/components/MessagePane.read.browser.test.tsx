@@ -1,10 +1,9 @@
 // GEL-225 in the real message pane: Shift+Esc says what it marked read
 // and offers "Rückgängig"; "Als ungelesen markieren" moves "Neu" to the
 // message it was chosen on.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
@@ -14,12 +13,13 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Server } from "../servers/types.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Message } from "../messages/types.ts";
-import { MessagePane } from "./MessagePane.tsx";
 import { clearToasts, useToasts } from "./toasts.ts";
 import "./chat.css";
+import { fakeServer } from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "./messagePane.testing.tsx";
 
 const message = (order: number, content: string): Message => ({
   id: `m${order}`,
@@ -54,56 +54,21 @@ const read = (order: number): ReadState => ({
   mention_count: 0,
 });
 
-const spieleabend: Server = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const spieleabend = fakeServer({
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",
   created_at: "2026-01-01T00:00:00.000Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-};
+});
 
 let unread: ReadState;
 let refused: string | null;
 const requests: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   // In the background: the pane marks nothing read by itself.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   requests.length = 0;
@@ -122,9 +87,8 @@ beforeEach(() => {
         "/api/messages/read-restore": [read(1)],
       };
       return Promise.resolve(
-        new Response(JSON.stringify(answers[path] ?? []), {
+        Response.json(answers[path] ?? [], {
           status: path === refused ? 500 : 200,
-          headers: { "Content-Type": "application/json" },
         }),
       );
     }),
@@ -143,25 +107,16 @@ async function renderPane() {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   client.setQueryData(serverKeys.list("u1", scopeGeneration()), [spieleabend]);
-  const screen = await render(
-    <QueryClientProvider client={client}>
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canReact
-          notify={{
-            scope: "channel",
-            id: "c1",
-            name: "#planung",
-            serverId: "s1",
-          }}
-        />
-      </div>
-    </QueryClientProvider>,
+  const screen = await renderMessagePane(
+    {
+      notify: {
+        scope: "channel",
+        id: "c1",
+        name: "#planung",
+        serverId: "s1",
+      },
+    },
+    { client },
   );
   await expect.element(page.getByText("Dritte")).toBeVisible();
   return screen;

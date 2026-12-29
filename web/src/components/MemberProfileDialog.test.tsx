@@ -23,6 +23,21 @@ const NOTHING_SHARED = {
   server_profile: null,
 } satisfies Partial<PublicProfile>;
 
+/** What Max sees of Mira's account. */
+const mira = (more: Partial<PublicProfile> = {}): PublicProfile => ({
+  ...NOTHING_SHARED,
+  id: "mira",
+  name: "Mira",
+  username: "mira",
+  avatar_url: null,
+  created_at: "2025-03-04T00:00:00Z",
+  deactivated: false,
+  bot: false,
+  can_message: true,
+  can_friend: true,
+  ...more,
+});
+
 const fixture = vi.hoisted(() => ({
   user: null as unknown as User,
   card: undefined as PublicProfile | undefined,
@@ -61,6 +76,13 @@ vi.mock("./ui/Popover.tsx", () => ({
 
 import { InServer } from "../people/InServer.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
 const role = (
@@ -68,112 +90,41 @@ const role = (
   name: string,
   position: number,
   permissions: Permission[] = [],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions,
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
+): ServerRole => fakeRole(id, name, { permissions, position, created_at });
 const member = (
   user_id: string,
   name: string,
   role_ids: string[] = [],
-): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
-const user = (id: string, name: string): User => ({
-  id,
-  name,
-  username: name.toLowerCase(),
-  username_chosen: true,
-  email: `${id}@example.test`,
-  avatar_url: null,
-  created_at: "2025-02-03T00:00:00Z",
-  locale: "de",
-});
+): Member =>
+  fakeMember(user_id, name, {
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
+const user = (id: string, name: string): User =>
+  fakeUser(id, name, {
+    email: `${id}@example.test`,
+    created_at: "2025-02-03T00:00:00Z",
+  });
 
 function server(permissions: Permission[]): ServerDetail {
-  return {
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
+  return fakeServerDetail({
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
     created_at,
     role: "member",
     permissions,
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    categories: [],
-    channels: [
-      {
-        id: "c1",
-        server_id: "s1",
-        category_id: null,
-        name: "allgemein",
-        kind: "text",
-        created_at,
-        limited: false,
-        role_ids: [],
-        user_limit: null,
-        audio_quality: "standard",
-        topic: null,
-        content_warning: null,
-      },
-    ],
+    channels: [fakeChannel("c1", { name: "allgemein", created_at })],
     // Out of position order on purpose.
     roles: [role("r-reg", "Stammgäste", 1), role("r-mod", "Moderation", 0)],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
     members: [
       member("lena", "Lena"),
       member("max", "Max", ["r-mod"]),
       member("mira", "Mira", ["r-reg", "r-mod"]),
       member("ada", "Ada"),
     ],
-  };
+  });
 }
 
 function render(
@@ -367,18 +318,7 @@ describe("member profile, roles and account (GEL-88)", () => {
 
   it("shows the member's roles as chips in position order, and when the account was made", () => {
     fixture.user = user("max", "Max");
-    fixture.card = {
-      ...NOTHING_SHARED,
-      id: "mira",
-      name: "Mira",
-      username: "mira",
-      avatar_url: null,
-      created_at: "2025-03-04T00:00:00Z",
-      deactivated: false,
-      bot: false,
-      can_message: true,
-      can_friend: true,
-    };
+    fixture.card = mira({ created_at: "2025-03-04T00:00:00Z" });
     const html = render("mira");
     expect(
       [...html.matchAll(/<li class="role-chip">.*?<\/span>([^<]+)</g)].map(
@@ -392,24 +332,14 @@ describe("member profile, roles and account (GEL-88)", () => {
 
   it("shows since when they are friends, and what both share (GEL-102)", () => {
     fixture.user = user("max", "Max");
-    fixture.card = {
-      ...NOTHING_SHARED,
-      id: "mira",
-      name: "Mira",
-      username: "mira",
-      avatar_url: null,
-      created_at: "2025-03-04T00:00:00Z",
-      deactivated: false,
-      bot: false,
-      can_message: true,
+    fixture.card = mira({
       can_friend: false,
       friends_since: "2026-11-05T12:00:00Z",
       mutual_servers: {
         items: [{ id: "s1", name: "Wohnzimmer", icon_url: null }],
         more: 0,
       },
-      mutual_friends: { items: [], more: 0 },
-    };
+    });
     const html = render("mira");
     expect(details(html)["Befreundet seit"]).toBe("05.11.2026");
     expect(html).toContain("<h4>Gemeinsame Server</h4>");
@@ -468,18 +398,7 @@ describe("member profile, roles and account (GEL-88)", () => {
   it("speaks English", () => {
     setLocale("en");
     fixture.user = user("max", "Max");
-    fixture.card = {
-      ...NOTHING_SHARED,
-      id: "mira",
-      name: "Mira",
-      username: "mira",
-      avatar_url: null,
-      created_at: "2025-03-04T00:00:00Z",
-      deactivated: false,
-      bot: false,
-      can_message: true,
-      can_friend: true,
-    };
+    fixture.card = mira();
     const html = render("mira", ["manage_server"]);
     expect(Object.keys(details(html))).toEqual(
       expect.arrayContaining(["Roles", "Account created"]),
@@ -492,17 +411,6 @@ describe("member profile, roles and account (GEL-88)", () => {
 describe("member profile, what their settings allow", () => {
   afterEach(() => {
     fixture.card = undefined;
-  });
-  const mira = (allowed: { can_message: boolean; can_friend: boolean }) => ({
-    ...NOTHING_SHARED,
-    id: "mira",
-    name: "Mira",
-    username: "mira",
-    avatar_url: null,
-    created_at: "2025-03-04T00:00:00Z",
-    deactivated: false,
-    bot: false,
-    ...allowed,
   });
   const actions = (html: string) =>
     [

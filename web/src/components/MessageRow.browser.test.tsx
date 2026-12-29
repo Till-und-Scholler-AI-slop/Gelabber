@@ -40,7 +40,6 @@ vi.mock("../messages/types.ts", async (original) => ({
   asPreviewList: (value: unknown) => (Array.isArray(value) ? value : []),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { useForwardTarget } from "./forwardTarget.ts";
 import { useReportTarget } from "../reports/reportTarget.ts";
 import {
@@ -92,6 +91,8 @@ import { avatarFrames } from "./profileStyle.ts";
 import { typed } from "./shortcutSheet.testing.ts";
 import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { typeAcrossFrame } from "../messages/typing.testing.ts";
 
 const message: Message = {
   id: "m1",
@@ -127,19 +128,7 @@ beforeEach(() => {
   // Both outlive the row, as they do when it scrolls out of view.
   bindDraftAccount(null);
   resetEditDrafts();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 type RowProps = {
@@ -846,17 +835,7 @@ describe("emoji by name in the editor (GEL-344)", () => {
       .element(screen.getByRole("listbox", { name: "Emojis" }))
       .toBeVisible();
     // No frame is drawn between the pick and the next key.
-    const held: FrameRequestCallback[] = [];
-    const frame = vi
-      .spyOn(window, "requestAnimationFrame")
-      .mockImplementation((callback) => held.push(callback));
-    try {
-      await userEvent.keyboard("{Tab}a");
-    } finally {
-      frame.mockRestore();
-    }
-    for (const callback of held) callback(performance.now());
-    await userEvent.keyboard("b");
+    await typeAcrossFrame("{Tab}a", "b");
     await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ab");
   });
 });

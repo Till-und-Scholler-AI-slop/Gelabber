@@ -11,25 +11,14 @@ import { DetailsTitle } from "./DetailsTitle.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import "../index.css";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const BEA = "0190f7a2-0000-7000-8000-00000000000b";
 const TOPIC = `Fragen an <@${BEA}>, @here und alles, was in dieser Runde sonst noch ansteht oder liegen blieb
 Mehr im [Plan](https://example.org/plan)`;
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
@@ -39,11 +28,7 @@ beforeEach(() => {
         : pathname.endsWith("/attachments")
           ? { files: [] }
           : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });

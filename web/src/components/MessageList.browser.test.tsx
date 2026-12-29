@@ -30,7 +30,6 @@ vi.mock("./MessageRow.tsx", async (importOriginal) => {
   };
 });
 
-import { useSession } from "../auth/store.ts";
 import { InterfacePreferences } from "../interface/InterfacePreferences.tsx";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
@@ -43,6 +42,7 @@ import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { MessageList } from "./MessagePane.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 // Tailwind does not run in these tests: the utilities that make the list
 // scroll inside its 500 px and place its rows.
@@ -67,19 +67,7 @@ document.head.append(utilities);
 beforeEach(() => {
   resetEditDrafts();
   resetQuickReactionsForTests();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 // Ada (the reader) and Bea take turns, a minute apart: every message is a

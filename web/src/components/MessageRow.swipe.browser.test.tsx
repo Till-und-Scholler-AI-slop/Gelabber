@@ -13,7 +13,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 
 import "../index.css";
 import "./chat.css";
-import { useSession } from "../auth/store.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
 import type { Message } from "../messages/types.ts";
@@ -21,6 +20,7 @@ import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
 import { LONG_PRESS_MS } from "./longPress.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { finger } from "./touch.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const message: Message = {
   id: "m1",
@@ -40,19 +40,7 @@ beforeEach(async () => {
   await page.viewport(390, 700);
   bindDraftAccount(null);
   resetEditDrafts();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vibrate = vi.fn(() => true);
   vi.spyOn(navigator, "vibrate").mockImplementation(
     vibrate as typeof navigator.vibrate,

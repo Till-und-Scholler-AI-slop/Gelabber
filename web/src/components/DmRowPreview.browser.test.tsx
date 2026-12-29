@@ -17,6 +17,7 @@ import type { DirectMessage, LastMessage } from "../dms/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { DmRow } from "./DmSidebar.tsx";
 import "../index.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const ME = "u-ada";
 
@@ -93,19 +94,7 @@ const time = (name: string) =>
 
 describe("a conversation's second line", () => {
   beforeEach(() => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: ME,
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn(ME, "Ada");
   });
   afterEach(() => {
     useInterfacePreferences.getState().patch({ dmPreview: true });
