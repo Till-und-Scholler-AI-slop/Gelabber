@@ -19,27 +19,21 @@ crate::strings! {
     logout_title = "Von Gelabber abmelden?" | "Sign out of Gelabber?";
     logout_ends_call = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
-    logout_loses_unsent = "Noch nicht gesendete Nachrichten gehen verloren."
-        | "Messages you haven’t sent yet will be lost.";
+    logout_loses_unsent = "Ungesendete Nachrichten gehen verloren." | "Unsent messages will be lost.";
     logout_loses_edit = "Deine offene Bearbeitung geht verloren."
         | "Your open edit will be lost.";
-    logout_loses_settings = "Deine ungespeicherten Änderungen in den Servereinstellungen gehen verloren."
-        | "Your unsaved changes in the server settings will be lost.";
+    logout_loses_settings = "Ungespeicherte Einstellungen gehen verloren." | "Unsaved settings will be lost.";
     logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
     logout_confirm = "Abmelden" | "Sign out";
 
-    connection_reconnecting = "Keine Verbindung – wird wiederhergestellt…"
-        | "No connection – reconnecting…";
+    connection_reconnecting = "Verbinde neu …" | "Reconnecting …";
     connection_restored = "Verbindung wiederhergestellt" | "Connection restored";
     /// The desktop app's own: TLS turned the connection down.
-    connection_certificate = "Keine Verbindung – das Zertifikat des Servers wird nicht akzeptiert"
-        | "No connection – the server’s certificate is not accepted";
+    connection_certificate = "Zertifikat des Servers ungültig" | "The server’s certificate is not valid";
     /// The desktop app's own: the server turned the upgrade down.
-    connection_refused = "Keine Verbindung – vom Server abgelehnt"
-        | "No connection – refused by the server";
+    connection_refused = "Vom Server abgelehnt" | "Refused by the server";
     /// The account is over its socket limit (GEL-541).
-    connection_too_many = "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
-        | "Too many Gelabber windows are open for this account. Close one to connect.";
+    connection_too_many = "Zu viele Fenster offen. Schließ eines." | "Too many windows open. Close one.";
 
     // The operator's notice for everyone (GEL-308): its title when it
     // names no time, and its close button.
@@ -116,8 +110,7 @@ crate::strings! {
     inbox_title = "Posteingang" | "Inbox";
     inbox_tab_mentions = "Erwähnungen" | "Mentions";
     inbox_tab_unread = "Ungelesen" | "Unread";
-    inbox_mentions_empty = "Keine Erwähnungen in den letzten 30 Tagen."
-        | "No mentions in the last 30 days.";
+    inbox_mentions_empty = "Keine Erwähnungen." | "No mentions.";
     inbox_mentions_failed = "Die Erwähnungen konnten nicht geladen werden."
         | "The mentions could not be loaded.";
     inbox_unread_empty = "Keine ungelesenen Nachrichten." | "No unread messages.";
@@ -130,14 +123,19 @@ crate::strings! {
     switcher_title = "Wechseln zu" | "Switch to";
     switcher_label = "Server, Kanal, Person oder Einstellung"
         | "Server, channel, person or setting";
-    switcher_placeholder = "Server, Kanal, Person oder Einstellung suchen"
-        | "Search servers, channels, people or settings";
-    switcher_prefixes = "Beginne mit # für Textkanäle und Foren, ! für Sprachkanäle, * für Server oder @ für Personen."
-        | "Start with # for text channels and forums, ! for voice channels, * for servers or @ for people.";
+    switcher_placeholder = "Suchen" | "Search";
+    /// The toggles in the field: `#`, `!`, `*` and `@` do the same.
+    switcher_only_channels = "Nur Kanäle" | "Channels only";
+    switcher_only_voice = "Nur Sprachkanäle" | "Voice channels only";
+    switcher_only_servers = "Nur Server" | "Servers only";
+    switcher_only_people = "Nur Personen" | "People only";
+    /// Over the groups while nothing is typed.
+    switcher_unread = "Ungelesen" | "Unread";
+    switcher_recent = "Zuletzt besucht" | "Recent";
+    switcher_more = "Weitere" | "More";
+    switcher_actions = "Aktionen" | "Actions";
     switcher_open_invite = "Einladung öffnen" | "Open invite";
     switcher_open_template = "Vorlage öffnen" | "Open template";
-    switcher_hint = "↑ ↓ auswählen · Enter öffnen · Esc schließen"
-        | "↑ ↓ select · Enter open · Esc close";
 
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
@@ -155,43 +153,34 @@ crate::strings! {
     keys_space = "Leertaste" | "Space";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
+    /// The ten that lead.
+    shortcuts_first = "Die wichtigsten" | "The main ones";
     shortcuts_general = "Allgemein" | "General";
     shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
     shortcuts_writing = "Beim Schreiben" | "While writing";
-    shortcuts_send = "Nachricht senden oder Bearbeitung speichern"
-        | "Send the message or save the edit";
+    shortcuts_send = "Senden oder speichern" | "Send or save";
     shortcuts_new_line = "Neue Zeile" | "New line";
     shortcuts_cancel_writing = "Antwort oder Bearbeitung abbrechen"
         | "Cancel the reply or the edit";
-    shortcuts_edit_last = "Im leeren Eingabefeld: letzte eigene Nachricht bearbeiten"
-        | "In the empty message field: edit your last message";
+    shortcuts_edit_last = "Letzte eigene Nachricht bearbeiten" | "Edit your last message";
     shortcuts_emoji = "Emoji einfügen" | "Insert an emoji";
     shortcuts_gif = "GIF suchen" | "Search for a GIF";
     shortcuts_attach = "Datei anhängen" | "Attach a file";
-    shortcuts_bold = "Markierten Text fett setzen" | "Make the selected text bold";
-    shortcuts_italic = "Markierten Text kursiv setzen, ohne Markierung: Posteingang"
-        | "Make the selected text italic, without a selection: inbox";
-    shortcuts_underline = "Markierten Text unterstreichen" | "Underline the selected text";
-    shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
-        | "Open a server, channel or conversation";
+    shortcuts_bold = "Fett" | "Bold";
+    shortcuts_italic = "Kursiv, ohne Markierung Posteingang" | "Italic, without a selection the inbox";
+    shortcuts_underline = "Unterstrichen" | "Underlined";
+    shortcuts_switcher = "Schnell wechseln" | "Switch quickly";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";
-    shortcuts_search_wide = "Auf dem Server oder in allen Direktnachrichten suchen"
-        | "Search the server or all direct messages";
-    shortcuts_channel_list = "Kanalliste ein- oder ausblenden" | "Show or hide the channel list";
-    shortcuts_member_list = "Mitgliederliste oder Profil ein- oder ausblenden"
-        | "Show or hide the member list or the profile";
+    shortcuts_search_wide = "Überall suchen" | "Search everywhere";
+    shortcuts_channel_list = "Kanalliste ein oder aus" | "Channel list on or off";
+    shortcuts_member_list = "Mitgliederliste ein oder aus" | "Member list on or off";
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
-    shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
-        | "Previous or next unread channel";
-    shortcuts_mention_channel = "Vorheriger oder nächster Kanal mit Erwähnung"
-        | "Previous or next channel with a mention";
+    shortcuts_unread_channel = "Zum nächsten ungelesenen Kanal" | "To the next unread channel";
+    shortcuts_mention_channel = "Zur nächsten Erwähnung" | "To the next mention";
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
-    shortcuts_move_server = "Angewählten Server nach oben oder unten schieben"
-        | "Move the focused server up or down";
-    shortcuts_move_channel = "Angewählten Kanal oder Kategorie nach oben oder unten schieben"
-        | "Move the focused channel or category up or down";
-    shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
-        | "Close, otherwise mark the conversation as read";
+    shortcuts_move_server = "Server verschieben" | "Move the server";
+    shortcuts_move_channel = "Kanal oder Kategorie verschieben" | "Move the channel or category";
+    shortcuts_escape = "Schließen oder als gelesen markieren" | "Close or mark as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_settings = "Einstellungen öffnen" | "Open settings";
     shortcuts_help = "Diese Übersicht" | "This overview";
@@ -225,9 +214,8 @@ crate::strings! {
     shortcuts_entry_menu = "Menü des Eintrags oder der Nachricht öffnen"
         | "Open the menu of the entry or message";
     shortcuts_entry = "Vorheriger oder nächster Eintrag" | "Previous or next entry";
-    shortcuts_entry_ends = "Im Menü: erster oder letzter Eintrag" | "In a menu: first or last entry";
-    shortcuts_entry_side = "Im Menü: Untermenü schließen oder öffnen, in Listen: zwischen Eintrag und Aktionen wechseln"
-        | "In a menu: close or open the submenu, in lists: move between an entry and its actions";
+    shortcuts_entry_ends = "Erster oder letzter Eintrag" | "First or last entry";
+    shortcuts_entry_side = "Untermenü öffnen oder schließen" | "Open or close the submenu";
     shortcuts_viewer = "In der Bildansicht" | "In the image viewer";
     shortcuts_picture = "Vorheriges oder nächstes Bild" | "Previous or next picture";
     shortcuts_picture_zoom = "Vergrößern oder verkleinern" | "Zoom in or out";
@@ -240,13 +228,11 @@ crate::strings! {
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
     shortcuts_camera = "Kamera ein oder aus" | "Camera on or off";
     shortcuts_leave = "Anruf verlassen" | "Leave the call";
-    shortcuts_voice_input = "Zwischen Sprachaktivierung und Push-to-Talk wechseln"
-        | "Switch between voice activity and push to talk";
+    shortcuts_voice_input = "Push-to-Talk ein oder aus" | "Push to talk on or off";
     shortcuts_call_channel = "Zum Sprachkanal deines Anrufs" | "Go to your call’s voice channel";
     shortcuts_fullscreen = "Vollbild ein oder aus" | "Full screen on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
-    shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
-        | "In full screen: mute on or off";
+    shortcuts_fullscreen_mute = "Stumm im Vollbild" | "Mute in full screen";
     /// The desktop app's own shortcut, as "Adresse wechseln …".
     shortcuts_switch_server = "Adresse wechseln" | "Change address";
 
@@ -277,14 +263,12 @@ crate::strings! {
     server_menu_resume_joins = "Beitritte fortsetzen" | "Resume joins";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
-    channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
-    channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
-        | "None of your roles lets you view channels. Ask someone who manages the server.";
+    channels_empty_member = "Noch keine Kanäle für dich." | "No channels for you yet.";
+    channels_no_view = "Du siehst hier keine Kanäle. Frag die Moderatoren." | "You can’t see any channels here. Ask the moderators.";
     /// The heading over the channels the user pinned (GEL-182).
     channels_pinned = "Angeheftet" | "Pinned";
     /// Every channel is muted, and the user hides those.
-    channels_all_hidden = "Alle Kanäle sind stumm und ausgeblendet. Im Servermenü blendest du sie wieder ein."
-        | "All channels are muted and hidden. Show them again in the server menu.";
+    channels_all_hidden = "Alle Kanäle sind stumm und ausgeblendet." | "All channels are muted and hidden.";
     channels_empty_category = "Leer" | "Empty";
     /// The bar at an edge of the channel list: unread channels lie beyond
     /// it, with a mention or without (GEL-213).
@@ -331,8 +315,6 @@ crate::strings! {
         | "More than 99 mentions further up";
     rail_mentions_below_over99 = "Mehr als 99 Erwähnungen weiter unten"
         | "More than 99 mentions further down";
-    channels_access_stays = "Wer den Kanal sieht, ändert sich nicht."
-        | "Who sees the channel does not change.";
     rail_not_saved = "Anordnung nicht gespeichert." | "Arrangement not saved.";
     rail_folder_add_to = "Zu Ordner hinzufügen…" | "Add to folder…";
     rail_folder_new = "Neuer Ordner" | "New folder";
@@ -342,8 +324,6 @@ crate::strings! {
     rail_folder_ungroup = "Ordner auflösen" | "Ungroup";
     rail_folder_rename_title = "Ordner umbenennen" | "Rename folder";
     rail_folder_name = "Name (optional)" | "Name (optional)";
-    rail_folder_name_hint = "Ohne Namen heißt der Ordner nach seinen Servern."
-        | "Without a name, the folder is called after its servers.";
     rail_folder_create = "Ordner erstellen" | "Create folder";
     rail_live_above = "Live weiter oben" | "Live further up";
     rail_live_below = "Live weiter unten" | "Live further down";
@@ -364,19 +344,15 @@ crate::strings! {
 
     /// The desktop app's own: a stored notification level this version
     /// does not know cannot be saved back.
-    notify_unknown_level = "Diese Stufe kennt diese Version von Gelabber nicht. Bitte wähle zuerst eine Stufe."
-        | "This version of Gelabber doesn’t know this level. Please pick a level first.";
+    notify_unknown_level = "Diese Stufe ist zu neu für deine Version." | "This level is too new for your version.";
 
     /// The desktop app's own: a request that found no server (refused, no
     /// such host, no route), GEL-540.
-    network_unreachable = "Der Server ist nicht erreichbar. Prüfe die Verbindung."
-        | "The server can’t be reached. Check the connection.";
+    network_unreachable = "Server nicht erreichbar. Prüfe deine Verbindung." | "Server can’t be reached. Check your connection.";
     /// The desktop app's own: the secure connection to the server failed.
-    network_tls = "Die sichere Verbindung zum Server ist fehlgeschlagen."
-        | "The secure connection to the server failed.";
+    network_tls = "Keine sichere Verbindung zum Server." | "No secure connection to the server.";
     /// The desktop app's own: the connection broke off mid-request.
-    network_interrupted = "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen."
-        | "The connection to the server broke off. Please try again.";
+    network_interrupted = "Verbindung abgebrochen. Versuche es noch einmal." | "Connection lost. Try again.";
 
     /// The desktop app's own: an attachment upload the storage turned down.
     error_upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
@@ -443,8 +419,8 @@ pub fn removed_banned_from(server: &str) -> String {
 /// ("HTTP 403").
 pub fn connection_refused_with(status: u16) -> String {
     match get() {
-        Locale::De => format!("Keine Verbindung – vom Server abgelehnt (HTTP {status})"),
-        Locale::En => format!("No connection – refused by the server (HTTP {status})"),
+        Locale::De => format!("Vom Server abgelehnt (HTTP {status})"),
+        Locale::En => format!("Refused by the server (HTTP {status})"),
     }
 }
 
@@ -496,6 +472,14 @@ pub fn row_menu_category_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Kategorie {name}"),
         Locale::En => format!("Category {name}"),
+    }
+}
+
+/// A voice channel beside its server, which is often named like it.
+pub fn switcher_voice_detail(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Sprachkanal in {server}"),
+        Locale::En => format!("Voice channel in {server}"),
     }
 }
 

@@ -137,7 +137,7 @@ mod tests {
         click_role(
             &mut h,
             A11y::CheckBox,
-            "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind",
+            "Auch neue Direktnachrichten unter Nicht-Freunden pausieren",
         );
         click_role(&mut h, A11y::Button, "Pausieren");
         wait_for(&mut h, "the pause", |_| !sent.lock().is_empty());
@@ -173,11 +173,11 @@ mod tests {
         for (pause, shown) in [
             (
                 json!({"until": null, "dms": false}),
-                Some("Beitritte pausiert, bis du sie fortsetzt"),
+                Some("Beitritte pausiert"),
             ),
             (
                 json!({"until": null, "dms": true}),
-                Some("Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt"),
+                Some("Beitritte und neue Direktnachrichten pausiert"),
             ),
             (json!({"until": ended, "dms": false}), None),
         ] {

@@ -106,9 +106,14 @@ fn a_member_sees_an_event_and_says_it_is_going() {
             "{part}"
         );
     }
-    for button in ["Event erstellen", "Bearbeiten", "Beitreten"] {
+    for button in ["Event erstellen", "Bearbeiten"] {
         let shown = h.query_by_role_and_label(Role::Button, button);
         assert!(shown.is_none(), "{button}");
+    }
+    // The way into the free room stands over the events; none in them.
+    let event = h.get_by_role_and_label(Role::Heading, "Filmabend").rect();
+    for join in h.query_all_by_role_and_label(Role::Button, "Beitreten") {
+        assert!(join.rect().bottom() < event.top());
     }
     let toggled = |h: &Harness| {
         let button = h.get_by_role_and_label(Role::Button, "Dabei");

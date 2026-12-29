@@ -1111,7 +1111,7 @@ mod tests {
             client.with_state(|s| s.has_unsent())
         });
         choose_sign_out(&mut harness);
-        let unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+        let unsent = "Ungesendete Nachrichten gehen verloren.";
         assert!(harness.query_by_label(unsent).is_some());
         assert!(harness.query_by_label(DONT_ASK).is_none());
         call_off(&mut harness);

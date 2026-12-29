@@ -851,16 +851,13 @@ mod tests {
         let cases = [
             (
                 NetworkFault::Unreachable,
-                "Der Server ist nicht erreichbar. Prüfe die Verbindung.",
+                "Server nicht erreichbar. Prüfe deine Verbindung.",
             ),
             (NetworkFault::TimedOut, "Gelabber antwortet nicht."),
-            (
-                NetworkFault::Tls,
-                "Die sichere Verbindung zum Server ist fehlgeschlagen.",
-            ),
+            (NetworkFault::Tls, "Keine sichere Verbindung zum Server."),
             (
                 NetworkFault::Interrupted,
-                "Die Verbindung zum Server ist abgebrochen. Bitte noch einmal versuchen.",
+                "Verbindung abgebrochen. Versuche es noch einmal.",
             ),
         ];
         for (fault, sentence) in cases {
@@ -877,7 +874,7 @@ mod tests {
         let text = &toasts.items[0].text;
         assert_eq!(
             text,
-            "Nachricht nicht gelöscht. Der Server ist nicht erreichbar. Prüfe die Verbindung."
+            "Nachricht nicht gelöscht. Server nicht erreichbar. Prüfe deine Verbindung."
         );
         assert!(!text.contains("os error"), "{text}");
     }

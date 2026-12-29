@@ -100,8 +100,7 @@ crate::strings! {
     channel_access_self_assignable = "Jedes Mitglied kann diese Rolle selbst wählen."
         | "Every member can pick this role.";
     channel_member_choose = "Mitglied hinzufügen" | "Add member";
-    channel_members_none = "Niemand gefunden, der den Kanal noch nicht sieht."
-        | "No one found who doesn’t see the channel yet.";
+    channel_members_none = "Niemand gefunden." | "No one found.";
     /// The first row of "Schreiben" and "Sprechen": nobody held back.
     channel_send_everyone = "Alle, die den Kanal sehen" | "Everyone who sees the channel";
     /// "Schreiben" or "Sprechen" whose roles were all deleted.
@@ -111,8 +110,7 @@ crate::strings! {
     invite_copy = "Link kopieren" | "Copy link";
     /// Makes a new link even when an own one from before is shown.
     invite_fresh = "Neuer Link" | "New link";
-    invite_replace_failed = "Der neue Link konnte nicht erstellt werden. Der bisherige gilt weiter."
-        | "The new link couldn’t be created. The previous one still works.";
+    invite_replace_failed = "Kein neuer Link erstellt. Der alte gilt weiter." | "No new link created. The old one still works.";
     invite_leads_to_request = "Wer diesen Link öffnet, fragt den Beitritt erst an."
         | "Anyone who opens this link requests to join first.";
     invite_terms_editor = "Link-Optionen ändern" | "Change link options";
@@ -122,9 +120,6 @@ crate::strings! {
     invite_roles = "Rollen vergeben" | "Give roles";
     invite_roles_warning = "Wer diesen Link hat, bekommt diese Rollen."
         | "Anyone with this link gets these roles.";
-    /// Only where new members wait (GEL-157).
-    invite_roles_no_wait = "Mitglieder mit einer Rolle haben keine Wartezeit."
-        | "Members with a role have no waiting period.";
     /// The friends in the invite dialog (GEL-123).
     invite_friends = "An Freunde senden" | "Send to friends";
     invite_send = "Senden" | "Send";
@@ -180,6 +175,7 @@ crate::strings! {
     events_channel = "Sprachkanal" | "Voice channel";
     events_description = "Beschreibung (optional)" | "Description (optional)";
     events_cancel = "Event absagen" | "Cancel event";
+    events_cancel_hint = "Alle, die dabei sind, bekommen Bescheid." | "Everyone going will be told.";
     events_cancel_title = "Event absagen?" | "Cancel event?";
     events_start_too_soon = "Der Beginn muss in der Zukunft liegen."
         | "The start must be in the future.";
@@ -228,8 +224,7 @@ crate::strings! {
     /// and once after joining.
     role_choice_title = "Rollen wählen" | "Choose roles";
     role_choice_joining = "Was interessiert dich?" | "What are you into?";
-    role_choice_none = "Dieser Server hat keine Rollen zum Auswählen."
-        | "This server has no roles to choose.";
+    role_choice_none = "Hier gibt es keine wählbaren Rollen." | "There are no roles to choose here.";
     /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
@@ -249,19 +244,16 @@ crate::strings! {
     /// The pause of every way in (GEL-157): its dialog, its choices and
     /// the banner while it runs.
     pause_joins_title = "Beitritte pausieren" | "Pause joins";
-    pause_joins_message = "Solange die Pause läuft, kommt niemand neu auf den Server: keine Einladungen, kein Beitritt über das Verzeichnis und keine Beitrittsanfragen."
-        | "While the pause runs, nobody new gets into the server: no invites, no joining from the directory and no join requests.";
+    pause_joins_message = "Solange kann niemand beitreten oder anfragen." | "Until then nobody can join or request to.";
     pause_joins_duration = "Wie lange" | "For how long";
     pause_joins_1h = "1 Stunde" | "1 hour";
     pause_joins_6h = "6 Stunden" | "6 hours";
     pause_joins_24h = "24 Stunden" | "24 hours";
     pause_joins_until_resumed = "Bis zum Fortsetzen" | "Until resumed";
-    pause_joins_dms = "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind"
-        | "Also pause new direct messages between members who are not friends";
+    pause_joins_dms = "Auch neue Direktnachrichten unter Nicht-Freunden pausieren" | "Also pause new direct messages between non-friends";
     pause_joins_confirm = "Pausieren" | "Pause";
-    joins_paused_open = "Beitritte pausiert, bis du sie fortsetzt" | "Joins paused until you resume them";
-    joins_paused_open_dms = "Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt"
-        | "Joins and new direct messages paused until you resume them";
+    joins_paused_open = "Beitritte pausiert" | "Joins paused";
+    joins_paused_open_dms = "Beitritte und neue Direktnachrichten pausiert" | "Joins and new direct messages paused";
     joins_resume = "Fortsetzen" | "Resume";
     error_members_not_pruned = "Inaktive Mitglieder nicht entfernt." | "Inactive members not removed.";
     error_role_not_created = "Rolle nicht erstellt." | "Role not created.";
@@ -713,16 +705,6 @@ pub fn events_by(name: &str) -> String {
 /// From when to when an event is.
 pub fn events_from_to(start: &str, end: &str) -> String {
     format!("{start} – {end}")
-}
-
-/// What cancelling an event does.
-pub fn events_cancel_hint(title: &str) -> String {
-    match get() {
-        Locale::De => {
-            format!("„{title}“ wird gelöscht. Alle, die dabei sind, bekommen Bescheid.")
-        }
-        Locale::En => format!("“{title}” will be deleted. Everyone going will be told."),
-    }
 }
 
 #[cfg(test)]

@@ -265,7 +265,7 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
         c.muted,
     );
     let keys = format!("{} K", shell::keys_ctrl());
-    let kbd = kbd(ui, &painter, &keys, field.right() - 6.0, cy, theme);
+    let kbd = common::kbd(ui, &painter, &keys, field.right() - 6.0, cy, theme);
     let words = line(
         ui,
         label,
@@ -279,25 +279,6 @@ fn bar(ui: &mut Ui, theme: &Theme, rect: Rect, whiteboard: bool) -> bool {
         super::overlays::open_switcher(ui.ctx());
     }
     opened
-}
-
-/// A `<kbd>`: 500 11px, padding 3 5, a strong hairline, radius 5, its
-/// right edge at `right`.
-fn kbd(ui: &Ui, painter: &egui::Painter, keys: &str, right: f32, cy: f32, theme: &Theme) -> Rect {
-    let c = theme.c;
-    let block = Block::single(ui, keys, text::TIME.weight(500.0), c.muted);
-    let r = Rect::from_min_max(
-        pos2(right - block.width() - 12.0, cy - 9.5),
-        pos2(right, cy + 9.5),
-    );
-    painter.rect_stroke(
-        r,
-        corner(theme.radius.sm),
-        Stroke::new(1.0, c.border_strong),
-        StrokeKind::Inside,
-    );
-    paint_mid(painter, &block, r.left() + 6.0, cy);
-    r
 }
 
 /// "Guten Abend, Rafi", while nobody is in a call; beside it the way to

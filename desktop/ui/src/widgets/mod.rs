@@ -65,7 +65,7 @@ pub use field::{FieldOutput, TextField};
 pub use glide::Glide;
 pub use link::Link;
 pub use menu::menu;
-pub use modal::{Modal, ModalOutput, ModalWidth};
+pub use modal::{Modal, ModalOutput, ModalWidth, quick_height};
 pub use popover::{Popover, menu_item};
 pub use separator::{edge_h, edge_v, hairline_h, hairline_v, line, rule_h, rule_v};
 pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};

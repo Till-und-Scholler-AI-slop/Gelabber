@@ -400,16 +400,12 @@ fn go_for_everyone(
     let Some((position, count, heading)) = standing(&after, row, &personal.unseen) else {
         return;
     };
-    let mut text = match (row, &heading) {
+    let text = match (row, &heading) {
         (ListRow::Category(_), _) => shell::rail_position(position, count),
         (_, Some(heading)) => shell::channels_position_in(position, count, heading),
         (_, None) => shell::channels_position_loose(position, count),
     };
     if let ListMove::Channel { id, to } = made {
-        let limited = |c: &&gelabber_client::Category| Some(c.id) == to.category && c.limited;
-        if from != to.category && after.categories.iter().any(|c| limited(&c)) {
-            text = format!("{text}. {}", shell::channels_access_stays());
-        }
         let kind = after.channels.iter().find(|c| c.id == id).map(|c| c.kind);
         if let Some(into) = kind.and_then(|kind| after.category_showing(kind, to)) {
             fold(ctx, personal.account, &after, into, false);

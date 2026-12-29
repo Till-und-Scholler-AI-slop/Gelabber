@@ -187,7 +187,7 @@ mod tests {
             .with_step_dt(0.05)
             .with_context_setup(crate::fonts::install)
             .build_ui(move |ui| show(ui, shared.get(), None));
-        let lost = "Keine Verbindung – wird wiederhergestellt…";
+        let lost = "Verbinde neu …";
         let back = "Verbindung wiederhergestellt";
         harness.run_steps(2);
         assert!(harness.query_by_label(lost).is_none());
@@ -225,20 +225,14 @@ mod tests {
         let mut n = Notices::default();
         let refused = n.update(GatewayStatus::Reconnecting, Some(Refusal::Http(403)), 0.0);
         assert_eq!(refused, Some(Notice::Refused(Refusal::Http(403))));
-        assert_eq!(
-            refused.unwrap().text(),
-            "Keine Verbindung – vom Server abgelehnt (HTTP 403)"
-        );
+        assert_eq!(refused.unwrap().text(), "Vom Server abgelehnt (HTTP 403)");
         // It stays past the reconnect delay while the slow retry runs.
         assert!(matches!(
             n.update(GatewayStatus::Connecting, Some(Refusal::Http(403)), 10.0),
             Some(Notice::Refused(_))
         ));
         let tls = n.update(GatewayStatus::Reconnecting, Some(Refusal::Tls), 11.0);
-        assert_eq!(
-            tls.unwrap().text(),
-            "Keine Verbindung – das Zertifikat des Servers wird nicht akzeptiert"
-        );
+        assert_eq!(tls.unwrap().text(), "Zertifikat des Servers ungültig");
         // Over the account's socket limit (GEL-541): what to do about it.
         let limited = n.update(
             GatewayStatus::Reconnecting,
@@ -247,7 +241,7 @@ mod tests {
         );
         assert_eq!(
             limited.unwrap().text(),
-            "In diesem Konto sind zu viele Gelabber-Fenster offen. Schließ eines, um dich zu verbinden."
+            "Zu viele Fenster offen. Schließ eines."
         );
         // Accepted again: restored, like any other comeback.
         assert_eq!(

@@ -858,7 +858,7 @@ fn the_quick_switcher_opens_a_followed_post() {
     wait_for_label(&mut harness, "hilfe, 2 ungelesene Benachrichtigungen");
     wait_until_idle(&mut harness);
     crate::screens::shell::overlays::open_switcher(&harness.ctx.clone());
-    let field = gelabber_i18n::shell::switcher_placeholder();
+    let field = gelabber_i18n::shell::switcher_label();
     wait_for_label(&mut harness, field);
     harness.get_by_label(field).focus();
     harness.run_steps(2);

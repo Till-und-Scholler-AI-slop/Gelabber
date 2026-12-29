@@ -855,7 +855,7 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, dialog: &mut EventDialog) -> bool {
         && let Some(sure) = confirm::dialog(
             &ctx,
             texts::events_cancel_title(),
-            Some(&texts::events_cancel_hint(&event.title)),
+            Some(&texts::events_cancel_hint()),
             texts::events_cancel(),
             false,
             false,

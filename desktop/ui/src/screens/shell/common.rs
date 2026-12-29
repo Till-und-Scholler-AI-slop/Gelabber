@@ -396,6 +396,38 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
 }
 
+const KBD: TextStyle = crate::text::TIME.weight(500.0);
+
+/// How wide [`kbd`] draws `keys`.
+pub fn kbd_width(ui: &Ui, keys: &str) -> f32 {
+    Block::single(ui, keys, KBD, Color32::PLACEHOLDER).width() + 12.0
+}
+
+/// The keys that do it, in a quiet frame, its right edge at `right`.
+pub fn kbd(
+    ui: &Ui,
+    painter: &egui::Painter,
+    keys: &str,
+    right: f32,
+    cy: f32,
+    theme: &Theme,
+) -> Rect {
+    let c = theme.c;
+    let block = Block::single(ui, keys, KBD, c.muted);
+    let r = Rect::from_min_max(
+        pos2(right - block.width() - 12.0, cy - 9.5),
+        pos2(right, cy + 9.5),
+    );
+    painter.rect_stroke(
+        r,
+        corner(theme.radius.sm),
+        egui::Stroke::new(1.0, c.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    paint_mid(painter, &block, r.left() + 6.0, cy);
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::testkit::{

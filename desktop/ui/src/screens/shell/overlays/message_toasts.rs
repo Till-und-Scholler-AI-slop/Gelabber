@@ -2235,9 +2235,7 @@ mod tests {
                 let mut h = harness_with(offline(), size, Some(Refusal::Http(503)));
                 // A second: both have settled, the card (6 s) still shows.
                 h.run_steps(60);
-                let pill = h
-                    .get_by_label("Keine Verbindung – vom Server abgelehnt (HTTP 503)")
-                    .rect();
+                let pill = h.get_by_label("Vom Server abgelehnt (HTTP 503)").rect();
                 let card = h.get_by_label_contains("Jonas ist live in Sofa.").rect();
                 assert!(card.top() >= pill.bottom(), "{pill:?} {card:?}");
                 assert!(card.top() - pill.bottom() < 24.0, "{pill:?} {card:?}");

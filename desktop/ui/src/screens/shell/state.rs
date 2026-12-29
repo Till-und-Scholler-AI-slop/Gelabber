@@ -105,8 +105,6 @@ pub struct InviteState {
     pub opened_at: f64,
     /// The friends the link goes to with one click.
     pub friends: super::invite_friends::InviteFriends,
-    /// "Rollen vergeben" (GEL-127).
-    pub roles: super::invite_roles::InviteRoles,
 }
 
 impl InviteState {
@@ -127,7 +125,6 @@ impl InviteState {
             made: false,
             opened_at: chrono::Utc::now().timestamp_millis() as f64,
             friends: Default::default(),
-            roles: Default::default(),
         }
     }
 

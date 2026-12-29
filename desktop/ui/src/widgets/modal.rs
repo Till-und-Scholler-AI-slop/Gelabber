@@ -40,6 +40,8 @@ pub enum ModalWidth {
     Wide,
     /// 640px.
     Large,
+    /// 896px, and as tall as the window leaves, as [`ModalWidth::Page`].
+    Sheet,
     /// 1152px, and as tall as the window leaves: the body gets all of the
     /// height and scrolls in itself.
     Page,
@@ -51,6 +53,7 @@ impl ModalWidth {
             Self::Default => 448.0,
             Self::Wide => 512.0,
             Self::Large => 640.0,
+            Self::Sheet => 896.0,
             Self::Page => 1152.0,
         }
     }
@@ -87,7 +90,9 @@ impl<'a> Modal<'a> {
         }
     }
 
-    /// Opened by a shortcut to type into: it stands at once.
+    /// Opened by a shortcut to type into: it stands at once and high in the
+    /// window, so that it grows downwards. Its title is only read out, and
+    /// Esc or a click beside it closes it.
     pub fn quick(mut self) -> Self {
         self.quick = true;
         self
@@ -169,9 +174,13 @@ impl<'a> Modal<'a> {
             let backdrop = ui.allocate_rect(screen, Sense::click());
             let width = self.width.px().min(screen.width() - 2.0 * WINDOW_GAP);
             let max_h = screen.height() - 2.0 * WINDOW_GAP;
-            let page = self.width == ModalWidth::Page;
+            let page = matches!(self.width, ModalWidth::Sheet | ModalWidth::Page);
             let height = if page { max_h } else { wanted.min(max_h) };
-            let place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            let mut place = Rect::from_center_size(screen.center(), Vec2::new(width, height));
+            if quick {
+                let top = screen.bottom() - WINDOW_GAP - quick_height(ctx);
+                place = Rect::from_min_size(pos2(place.left(), top), place.size());
+            }
             // A new height glides; the contents are laid out for the end.
             let card = motion::moved_rect(ctx, self.id.with("card"), place, times::PANEL);
             let card = super::snap(ctx, card);
@@ -201,9 +210,11 @@ impl<'a> Modal<'a> {
             let at = pos2(card.left() + SIDE, card.top() + 21.0);
             // Room for "Schließen" beside it.
             let title = Block::wrapped(ui, self.title, text::TITLE_SM, c.text, width - 90.0);
-            title.paint(&painter, at);
+            if !quick {
+                title.paint(&painter, at);
+            }
             let heading = ui.interact(
-                Rect::from_min_size(at, title.size()),
+                Rect::from_min_size(at, if quick { Vec2::ZERO } else { title.size() }),
                 ui.scope_id().with("modal-title"),
                 Sense::hover(),
             );
@@ -213,7 +224,11 @@ impl<'a> Modal<'a> {
                 Vec2::splat(control::MD),
             );
             let focus_before = ctx.memory(|m| m.focused());
-            let body_top = at.y + title.height() + 12.0;
+            let body_top = if quick {
+                card.top() + 1.0
+            } else {
+                at.y + title.height() + 12.0
+            };
             let below = if has_footer { FOOTER } else { 1.0 };
             let outer = ctx.data_mut(|d| {
                 let outer = d.get_temp::<Slot>(slot_id());
@@ -221,9 +236,10 @@ impl<'a> Modal<'a> {
                 outer
             });
             // Ends where the shown card ends, also on the way to its height.
+            let side = if quick { QUICK_SIDE } else { SIDE };
             let view = Rect::from_min_max(
-                pos2(card.left() + SIDE - BLEED, body_top),
-                pos2(card.right() - SIDE + BLEED, card.bottom() - below),
+                pos2(card.left() + side - BLEED, body_top),
+                pos2(card.right() - side + BLEED, card.bottom() - below),
             );
             let step = self.step;
             let step_id = self.id.with("step");
@@ -233,7 +249,12 @@ impl<'a> Modal<'a> {
                     pos2(card.left() + SIDE, body_top + 8.0),
                     pos2(
                         card.right() - SIDE,
-                        view.bottom() - if has_footer { 0.0 } else { 24.0 },
+                        // A sheet is a list, which runs on to the edge.
+                        if has_footer || self.width == ModalWidth::Sheet {
+                            view.bottom()
+                        } else {
+                            view.bottom() - 24.0
+                        },
                     ),
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
@@ -255,8 +276,8 @@ impl<'a> Modal<'a> {
                 let padding = egui::Margin {
                     left: BLEED as i8,
                     right: BLEED as i8,
-                    top: 8,
-                    bottom: if has_footer { 8 } else { 24 },
+                    top: if quick { 0 } else { 8 },
+                    bottom: if has_footer || quick { 8 } else { 24 },
                 };
                 let out = scroll::soft(&mut area_ui, area, c.elevated, BLEED, |ui| {
                     egui::Frame::NONE.inner_margin(padding).show(ui, |ui| {
@@ -282,16 +303,16 @@ impl<'a> Modal<'a> {
             let filled = slot.is_some_and(|slot| slot.filled);
             // Last in the Tab order, as it is last in the DOM; focused
             // first only when the dialog asked for nothing else.
-            let close_button = ui.add(
-                IconButton::new(Icon::Close, gelabber_i18n::common::close())
-                    .icon_size(icons::MD)
-                    .at(close_rect),
-            );
-            if first && ctx.memory(|m| m.focused()) == focus_before {
-                close_button.request_focus();
-            }
-            if close_button.clicked() {
-                close = true;
+            if !quick {
+                let close_button = ui.add(
+                    IconButton::new(Icon::Close, gelabber_i18n::common::close())
+                        .icon_size(icons::MD)
+                        .at(close_rect),
+                );
+                if first && ctx.memory(|m| m.focused()) == focus_before {
+                    close_button.request_focus();
+                }
+                close |= close_button.clicked();
             }
             let measured = body_top - card.top() + content + below;
             if (measured - wanted).abs() > 0.5 && !page || filled != has_footer {
@@ -325,6 +346,16 @@ impl<'a> Modal<'a> {
             close_requested: close,
         }
     }
+}
+
+/// Beside the contents of a [`Modal::quick`]: its rows reach out by
+/// [`BLEED`], 8px from the card's edge.
+const QUICK_SIDE: f32 = BLEED + 8.0;
+
+/// How high a [`Modal::quick`] gets at most.
+pub fn quick_height(ctx: &egui::Context) -> f32 {
+    let room = ctx.content_rect().height() - 2.0 * WINDOW_GAP;
+    room.min((room * 0.6 + 200.0).round())
 }
 
 /// The footer of the dialog being drawn.

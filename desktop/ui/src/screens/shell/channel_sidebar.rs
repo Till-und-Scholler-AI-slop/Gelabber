@@ -2457,10 +2457,7 @@ mod tests {
         let api = FakeApi::start(true, no_channels(member_workspace));
         let mut h = launcher(&api, &format!("/s/{HOME}"));
         settle(&mut h);
-        assert!(
-            h.query_by_label("Für dich gibt es hier noch keine Kanäle.")
-                .is_some()
-        );
+        assert!(h.query_by_label("Noch keine Kanäle für dich.").is_some());
         assert!(h.query_by_label("Noch keine Kanäle.").is_none());
         assert!(h.query_by_label("Kanal erstellen").is_none());
     }
@@ -2476,8 +2473,8 @@ mod tests {
         use crate::app::testkit::{FakeApi, HOME, Reply, launcher, lena, member_workspace};
         use crate::platform::paths::testing::TempConfig;
 
-        const WHY: &str = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.";
-        const NONE_FOR_YOU: &str = "Für dich gibt es hier noch keine Kanäle.";
+        const WHY: &str = "Du siehst hier keine Kanäle. Frag die Moderatoren.";
+        const NONE_FOR_YOU: &str = "Noch keine Kanäle für dich.";
         for (flags, note) in [
             (&["create_invites"][..], WHY),
             (&["create_invites", "manage_channels"][..], WHY),

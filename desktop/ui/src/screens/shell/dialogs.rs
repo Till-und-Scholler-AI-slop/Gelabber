@@ -756,7 +756,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 } else {
                     ui.add_space(8.0);
                     let given = &s.terms.roles;
-                    s.roles.show(ui, app, s.server, &offered, given)
+                    invite_roles::show(ui, &offered, given)
                 };
                 if changed.is_some() || toggled.is_some() {
                     match changed {

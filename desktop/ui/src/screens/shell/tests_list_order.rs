@@ -332,8 +332,7 @@ fn a_folded_category_opens_under_a_held_channel() {
 }
 
 /// Strg/⌘+Umschalt+↑/↓ moves the focused channel, also on into the next
-/// category; it keeps the focus. Into a limited category, the app says that
-/// the same people see it.
+/// category; it keeps the focus.
 #[test]
 fn the_keys_move_the_focused_channel() {
     let _config = TempConfig::new("list-keys");
@@ -354,7 +353,7 @@ fn the_keys_move_the_focused_channel() {
         (
             DOWN,
             "regeln [Texte] allgemein [Lounge] kino [Leitung] musik planung",
-            "Position 1 von 2 in Leitung. Wer den Kanal sieht, ändert sich nicht.",
+            "Position 1 von 2 in Leitung",
         ),
         (
             UP,

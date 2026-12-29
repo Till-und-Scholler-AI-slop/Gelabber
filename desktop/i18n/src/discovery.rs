@@ -29,9 +29,6 @@ crate::strings! {
     topic_study = "Lernen" | "Study";
     topic_community = "Community" | "Community";
     topic_other = "Sonstiges" | "Other";
-    /// What members see of their own server (GEL-168).
-    listed_open = "In Entdecken, Beitritt offen" | "In Discover, open to join";
-    listed_request = "In Entdecken, Beitritt auf Anfrage" | "In Discover, join by request";
     /// The listing behind a server tag (GEL-98).
     card_title = "Server im Verzeichnis" | "Server in the directory";
     card_unavailable = "Dieser Server ist nicht verfügbar." | "This server is not available.";
