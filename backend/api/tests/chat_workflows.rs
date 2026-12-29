@@ -608,4 +608,12 @@ async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
     let boundary = json!({"id": ids[139]});
     assert_eq!(read(&mut b, &channel, &boundary).await["unread_count"], 10);
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 10);
+    // Behind a read position too, and the mentions are not cut at 100.
+    let reader: Uuid = b.user_id().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO messages(channel_id,author_id,content,mentions) SELECT $1,$2,'@',ARRAY[$3] FROM generate_series(1,150)",
+    ).bind(cid).bind(author).bind(reader).execute(&pool).await.unwrap();
+    let row = summary(&mut b, &channel).await;
+    assert_eq!(row["unread_count"], 100, "{row}");
+    assert_eq!(row["mention_count"], 150, "{row}");
 }
