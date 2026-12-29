@@ -63,6 +63,8 @@ JOBS = {
     'libwebrtc-linux': BUILT,
     'libwebrtc-windows': BUILT,
     'core-linux': BUILT,
+    # The app's own tests beside the core's (GEL-793), as on Windows.
+    'app-tests-linux': CI,
     'notices': BUILT,
     'core-windows': BUILT,
     # A release build runs no tests of the app; CI ran them on the same tree.
@@ -94,6 +96,7 @@ STEPS = {
     ('core-linux', 'Voice test backtrace'): set(),
     # The core from the cache of earlier checks, as on Windows (GEL-586).
     **{('core-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
+    **{('app-tests-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
     ('core-linux', 'Save the native core'): {'push to v*', 'push to main'},
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
