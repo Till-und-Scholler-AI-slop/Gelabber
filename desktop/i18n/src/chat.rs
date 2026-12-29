@@ -1,6 +1,6 @@
 //! The conversation (web/src/i18n/catalogs/chat.ts): message list, rows,
 //! composer, attachments, link previews, reactions, GIFs, search, message
-//! toasts and the texts of message notifications. Batch N3 also keeps here
+//! toasts and the texts of message notifications. It also keeps
 //! what the chat files and the shared widgets need from other web
 //! namespaces (the header's bell and member toggle, the password field,
 //! the discard question), with the web's wording.
@@ -15,14 +15,12 @@ crate::strings! {
     pane_search_hint = "Wörter, eine Phrase in Anführungszeichen oder Filter wie from: und has:"
         | "Words, a phrase in quotes, or filters like from: and has:";
     pane_search_placeholder = "Suchen" | "Search";
-    pane_search_label = "In dieser Unterhaltung suchen" | "Search this conversation";
     pane_read_not_saved = "Lesestatus nicht gespeichert." | "Read status not saved.";
     pane_jump = "Springen" | "Jump";
     pane_mark_read = "Als gelesen markieren" | "Mark as read";
     pane_back_to_chat = "Zurück zum Chat" | "Back to chat";
     pane_to_latest = "Zu den neuesten Nachrichten" | "Jump to the latest messages";
     pane_to_previous = "Zurück zur vorherigen Stelle" | "Back to where you were";
-    list_label = "Nachrichten" | "Messages";
     list_failed = "Nachrichten konnten nicht geladen werden." | "Couldn’t load messages.";
     list_older_failed = "Ältere Nachrichten konnten nicht geladen werden." | "Couldn’t load older messages.";
     list_reload = "Erneut laden" | "Reload";
@@ -124,7 +122,6 @@ crate::strings! {
     forward_gone = "Diese Nachricht gibt es nicht mehr." | "This message no longer exists.";
 
     // The message menu (right click, "Mehr", long press).
-    menu_react = "Reagieren" | "React";
     /// Saved messages and their reminders (GEL-120): the entries of a
     /// message's menu, the question when to remind, and the list.
     bookmarks_save = "Für später speichern" | "Save for later";
@@ -151,9 +148,9 @@ crate::strings! {
     /// Who reacted (GEL-100).
     menu_view_reactions = "Reaktionen ansehen" | "View reactions";
     menu_copy_text = "Text kopieren" | "Copy text";
-    /// The read position goes to just before the message (GEL-225).
     menu_pin = "Nachricht anpinnen" | "Pin message";
     menu_unpin = "Nachricht abpinnen" | "Unpin message";
+    /// The read position goes to just before the message (GEL-225).
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
     menu_report = "Nachricht melden" | "Report message";
     /// To the server's moderators, not the operator (GEL-136).
@@ -190,7 +187,6 @@ crate::strings! {
     composer_reply_hint = "· Esc bricht ab" | "· Esc cancels";
     composer_cancel_reply_label = "Antworten abbrechen" | "Cancel reply";
     composer_drop_hint = "Loslassen zum Anhängen" | "Drop to attach";
-    composer_attachments_label = "Anhänge" | "Attachments";
     composer_remove_file = "Anhang entfernen" | "Remove attachment";
     /// The pencil on an attached file (GEL-307): its name, a picture's alt
     /// text.
@@ -243,9 +239,6 @@ crate::strings! {
     audio_play_failed = "Die Datei konnte nicht abgespielt werden." | "Couldn’t play the file.";
 
     // Sending.
-    send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
-        | "This send is already running or no longer exists.";
-    send_wrong_channel = "Falscher Kanal für den Sendeversuch." | "Wrong channel for this send.";
     send_presign_failed = "Dateifreigabe fehlgeschlagen." | "Preparing the upload failed.";
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
     send_upload_stopped = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
@@ -281,10 +274,6 @@ crate::strings! {
     /// A dropped or chosen folder (`composer.folder`).
     composer_folder = "Ordner können nicht angehängt werden. Häng die Dateien darin an."
         | "Folders can't be attached. Attach the files inside.";
-    upload_timed_out = "Der Upload hat zu lange gedauert und wurde abgebrochen."
-        | "The upload took too long and was cancelled.";
-    upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
-    upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
 
     // Scheduled messages (GEL-96).
     schedule_open = "Planen…" | "Schedule…";
@@ -376,9 +365,7 @@ crate::strings! {
     attachment_animation_too_large = "Animation zu groß" | "Animation too large";
 
     // Link previews.
-    preview_enlarge = "Bild vergrößern" | "Enlarge image";
     preview_remove = "Vorschauen entfernen" | "Remove previews";
-    preview_youtube_title = "YouTube-Video" | "YouTube video";
     preview_play_label = "Video abspielen" | "Play video";
     preview_play_audio_label = "Audio abspielen" | "Play audio";
 
@@ -411,7 +398,6 @@ crate::strings! {
     mention_list_label = "Erwähnen" | "Mention";
     mention_everyone = "Alle Mitglieder" | "All members";
     mention_here = "Alle, die gerade online sind" | "Everyone online right now";
-    mention_here_reached = "Alle, die gerade online waren" | "Everyone who was online then";
     mention_unknown = "Unbekannt" | "Unknown";
     /// A role token of a role the server no longer has (GEL-107).
     mention_unknown_role = "unbekannte Rolle" | "unknown role";
@@ -421,7 +407,6 @@ crate::strings! {
     time_insert_button = "Einfügen" | "Insert";
     time_hint = "Alle sehen die Zeit in ihrer eigenen Zeitzone."
         | "Everyone sees the time in their own time zone.";
-    time_date = "Datum" | "Date";
     time_clock = "Uhrzeit" | "Time";
     time_clock_invalid_h23 = "Schreib die Uhrzeit wie 20:00." | "Write the time like 20:00.";
     time_clock_invalid_h12 = "Schreib die Uhrzeit wie 8:00 PM." | "Write the time like 8:00 pm.";
@@ -430,11 +415,9 @@ crate::strings! {
     time_style = "Anzeige" | "Shown as";
     time_style_date = "Datum und Uhrzeit" | "Date and time";
     time_style_relative = "Abstand zu jetzt" | "Time from now";
-    typing_someone = "Jemand" | "Someone";
 
     // GIFs.
     gif_search = "GIF suchen" | "Search GIFs";
-    gif_grid_label = "GIF-Auswahl" | "GIF picker";
     gif_loading_more = "Lädt …" | "Loading…";
     gif_more = "Weitere GIFs anzeigen" | "Show more GIFs";
     gif_loading = "GIFs werden geladen …" | "Loading GIFs…";
@@ -460,7 +443,6 @@ crate::strings! {
     gif_star_failed = "Der Favorit wurde nicht gespeichert." | "Couldn’t save the favourite.";
 
     // Search in a conversation, and a found message in its context.
-    search_label = "Nachrichten suchen" | "Search messages";
     /// The switch above the hits: a server's whole or the open channel.
     search_this_server = "Dieser Server" | "This server";
     search_this_channel = "Dieser Kanal" | "This channel";
@@ -491,7 +473,6 @@ crate::strings! {
     search_has_link = "Link" | "Link";
     search_no_people = "Niemand mit diesem Namen" | "Nobody with this name";
     search_use_day = "Übernehmen" | "Apply";
-    context_label = "Nachrichtenkontext" | "Message context";
     context_back_to_results = "Zurück zu den Treffern" | "Back to results";
     context_loading = "Nachrichtenkontext wird geladen…" | "Loading message context…";
     context_missing = "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr."
@@ -882,22 +863,6 @@ pub fn composer_reply_notify(name: &str) -> String {
     }
 }
 
-/// A reply's accessible name: "Antwort auf {name}: {summary}. …".
-pub fn row_reply_label(name: &str, summary: &str) -> String {
-    match get() {
-        Locale::De => format!("Antwort auf {name}: {summary}. Zur Nachricht springen"),
-        Locale::En => format!("Reply to {name}: {summary}. Jump to message"),
-    }
-}
-
-/// The message menu's accessible name.
-pub fn menu_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Nachricht von {name}"),
-        Locale::En => format!("Message from {name}"),
-    }
-}
-
 /// "Mit {emoji} reagieren".
 pub fn menu_react_with(emoji: &str) -> String {
     match get() {
@@ -1184,14 +1149,6 @@ pub fn attachment_gif_title(title: &str) -> String {
     }
 }
 
-/// "Vorschau: {name}".
-pub fn preview_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Vorschau: {name}"),
-        Locale::En => format!("Preview: {name}"),
-    }
-}
-
 /// "Bild vergrößern: {name}".
 pub fn preview_enlarge_label(name: &str) -> String {
     match get() {
@@ -1408,14 +1365,6 @@ pub fn search_hit_label_in(name: &str, place: &str, text: &str) -> String {
     }
 }
 
-/// "Gefundene Nachricht von {name}".
-pub fn context_found_label(name: &str) -> String {
-    match get() {
-        Locale::De => format!("Gefundene Nachricht von {name}"),
-        Locale::En => format!("Found message from {name}"),
-    }
-}
-
 /// "Chat in {voice}": where a message of a voice channel's chat landed.
 pub fn toast_voice_chat(voice: &str) -> String {
     match get() {
@@ -1437,22 +1386,6 @@ pub fn mention_role_members(count: u64) -> String {
     match get() {
         Locale::De => plural(count, format!("{n} Mitglied"), format!("{n} Mitglieder")),
         Locale::En => plural(count, format!("{n} member"), format!("{n} members")),
-    }
-}
-
-/// "{author} hat dich erwähnt · {label}".
-pub fn notify_mentioned_title(author: &str, label: &str) -> String {
-    match get() {
-        Locale::De => format!("{author} hat dich erwähnt · {label}"),
-        Locale::En => format!("{author} mentioned you · {label}"),
-    }
-}
-
-/// "Neue Nachricht von {author}".
-pub fn notify_new_message_from(author: &str) -> String {
-    match get() {
-        Locale::De => format!("Neue Nachricht von {author}"),
-        Locale::En => format!("New message from {author}"),
     }
 }
 
