@@ -547,8 +547,8 @@ async function pushChoice() {
 // (Firefox does so; Chromium and Safari rarely or never tell). Without this
 // the server would keep pushing to the old one until the app is opened
 // again (`syncPush` in src/pwa/push.ts). The device's choice goes along:
-// the server gives a new subscription without one every push. A session that has ended in the
-// meantime answers 401 and nothing changes.
+// the server gives a new subscription without one every push. A session
+// that has ended in the meantime answers 401 and nothing changes.
 async function renewSubscription(event) {
   let fresh = event.newSubscription ?? null;
   if (!fresh) {
