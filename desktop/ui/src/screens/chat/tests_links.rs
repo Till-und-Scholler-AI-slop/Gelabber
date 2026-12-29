@@ -338,6 +338,33 @@ fn invite_links_show_a_card_to_join() {
     assert!(api.saw("POST /invites/abc/join"));
 }
 
+/// A server that did not answer for the card (restarting, offline) is asked
+/// again, and the card comes.
+#[test]
+fn a_card_that_failed_to_load_is_asked_for_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("links-invite-retry");
+    let down = AtomicBool::new(true);
+    let api = api_with(
+        |origin| format!("{origin}/invite/abc"),
+        move |method, path| match (method, path) {
+            ("GET", "/invites/abc") if down.swap(false, Ordering::SeqCst) => {
+                Some(Reply::error(503, "unavailable"))
+            }
+            ("GET", "/invites/abc") => Some(Reply::json(json!({
+                "code": "abc",
+                "server": {"id": HOME, "name": "Spieleabend", "icon_url": null, "member_count": 12},
+                "expires_at": null,
+                "member": false
+            }))),
+            _ => None,
+        },
+    );
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, gelabber_i18n::auth::invite_load_failed());
+    wait_for_label(&mut harness, "Spieleabend");
+}
+
 /// GEL-153: where new members need approval the card leads to the link's
 /// page, and says how the request stands once that changed.
 #[test]
