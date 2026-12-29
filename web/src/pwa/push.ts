@@ -14,8 +14,8 @@ import { activeServiceWorker } from "./register.ts";
 
 type PushRegistration = Pick<ServiceWorkerRegistration, "pushManager">;
 
-/** `off`: notifications are not allowed; `unavailable`: no service worker
- * here; `no_key`: the server has no push set up (GEL-219). */
+/** `off`: notifications are not allowed; `unavailable`: this browser gets no
+ * push here; `no_key`: the server has no push set up (GEL-219). */
 export type PushResult = "on" | "off" | "unavailable" | "no_key";
 
 export function decodeKey(key: string): Uint8Array<ArrayBuffer> {
