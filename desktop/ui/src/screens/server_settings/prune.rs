@@ -112,13 +112,16 @@ impl Dialog {
         if controls::asking(ctx) {
             return true;
         }
+        // Closed now, the removal would go on and nothing would say how it
+        // ended.
+        if pending {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            return true;
+        }
         if cancel || output.close_requested {
             return false;
         }
-        if submit
-            && !pending
-            && let Some(count) = count
-        {
+        if submit && let Some(count) = count {
             controls::ask(
                 ctx,
                 Confirm::danger(
@@ -129,7 +132,7 @@ impl Dialog {
                 ),
             );
         }
-        if pending || self.counting.is_some() {
+        if self.counting.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         true

@@ -2508,6 +2508,48 @@ mod tests {
         assert!(state(&harness.ctx).lock().prune.is_none());
     }
 
+    /// GEL-842: once the removal runs, neither "Abbrechen" nor Esc closes
+    /// the dialog: it would go on, and nothing would say how it ended.
+    #[test]
+    fn the_prune_dialog_stays_until_the_removal_answered() {
+        use crate::app::testkit::{FakeApi, HOME, click_role, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("prune-pending");
+        let (answer, held) = std::sync::mpsc::channel::<()>();
+        let held = parking_lot::Mutex::new(held);
+        let inner = kickable(std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("POST", format!("/servers/{HOME}/prune").as_str()) {
+                held.lock().recv().expect("the test lets it go");
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        state(&harness.ctx).lock().prune = Some(prune::Dialog::default());
+        wait_for_label(&mut harness, "Das entfernt 2 Mitglieder.");
+        click_role(&mut harness, A11y::Button, "Entfernen");
+        wait_for_label(&mut harness, "2 Mitglieder entfernen?");
+        controls::answer_for_test(&harness.ctx, "prune-members", true);
+        wait_for(&mut harness, "the removal on its way", |_| {
+            api.asked(&format!("POST /api/servers/{HOME}/prune"))
+        });
+
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(3);
+        assert!(state(&harness.ctx).lock().prune.is_some(), "Esc");
+        harness
+            .get_by_role_and_label(A11y::Button, "Abbrechen")
+            .click();
+        harness.run_steps(3);
+        assert!(state(&harness.ctx).lock().prune.is_some(), "Abbrechen");
+
+        answer.send(()).expect("the answer waits");
+        wait_for_label(&mut harness, "2 Mitglieder entfernt");
+        assert!(state(&harness.ctx).lock().prune.is_none());
+    }
+
     /// The ban question takes an optional reason, which goes with the ban
     /// for the audit log (GEL-140), and how far back the member's messages
     /// are deleted, none unless chosen (GEL-118).
