@@ -1,10 +1,13 @@
-"""Which pull request run a push to main reuses (.github/workflows/scripts/tested_tree.py)."""
+"""Which pull request run a push reuses (.github/workflows/scripts/tested_tree.py)."""
 import importlib.util
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import workflow_data
 
@@ -113,6 +116,59 @@ class CandidateTest(unittest.TestCase):
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE), TREE, candidate=True))
         self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, 'f' * 40, candidate=True),
                                                 TREE, candidate=True))
+
+
+class PassedTest(unittest.TestCase):
+    """The areas a push to a version branch does not run again (GEL-771)."""
+
+    KEYS = ('v0-rust-lint-Linux-x64-1', 'v0-rust-native-debian-1-Linux-x64-2', 'node-cache-Linux-x64-npm-3')
+    API = {'gelabber-api'}
+
+    def passed(self, paths=('backend/api/src/lib.rs', 'web/src/main.tsx'), keys=KEYS, crates=API, tree=TREE,
+               base='v0.14', areas=ALL):
+        """`passed` for a push of TREE to v0.14, against a fake GitHub."""
+        tested = tested_tree.record(areas, SHA, tree, crates=crates)
+
+        def gh(*args):
+            if args[:2] == ('run', 'download'):
+                (Path(args[args.index('--dir') + 1]) / 'tested-tree.json').write_text(json.dumps(tested))
+                return ''
+            path = args[-1]
+            if path.endswith('/pulls'):
+                return json.dumps([pull(base={'ref': base})])
+            if '/actions/caches?ref=refs/heads/v0.14&' in path:
+                return json.dumps({'actions_caches': [{'key': key} for key in keys]})
+            return json.dumps([{'workflow_runs': [run(1)]}])
+
+        with mock.patch.object(tested_tree, 'gh', gh), mock.patch('sys.stderr', io.StringIO()):
+            return tested_tree.passed(REPO, 'v0.14', SHA, TREE, list(paths))
+
+    def test_what_the_pull_requests_run_passed_on_this_tree(self):
+        self.assertEqual(self.passed(), {'backend', 'web', 'deploy'})
+        self.assertEqual(self.passed(areas={**ALL, 'web': 'false'}), {'backend', 'deploy'})
+
+    def test_another_tree_or_base_passed_nothing(self):
+        self.assertEqual(self.passed(tree='f' * 40), set())
+        self.assertEqual(self.passed(base='v0.13'), set())
+
+    def test_a_push_that_changes_a_cache_key_runs_everything_and_saves_the_caches(self):
+        self.assertEqual(self.passed(paths=['web/src/main.tsx', 'backend/Cargo.lock']), set())
+
+    def test_an_area_whose_caches_the_branch_lost_runs_and_saves_them(self):
+        for missing, left in ((0, {'web', 'deploy'}), (1, {'web', 'deploy'}), (2, {'backend', 'deploy'})):
+            with self.subTest(missing=self.KEYS[missing]):
+                keys = [key for key in self.KEYS if key != self.KEYS[missing]]
+                self.assertEqual(self.passed(keys=keys), left)
+
+    def test_the_backend_runs_when_the_push_needs_more_crates(self):
+        # The push also holds a commit whose own push run was cancelled (GEL-363).
+        shared = ['backend/shared/src/lib.rs']
+        self.assertEqual(self.passed(paths=shared), {'web', 'deploy'})
+        self.assertEqual(self.passed(paths=shared, crates=None), {'backend', 'web', 'deploy'})
+
+    def test_a_record_without_crates_does_not_stand_for_the_backend(self):
+        old = {key: value for key, value in tested_tree.record(ALL, SHA, TREE).items() if key != 'crates'}
+        self.assertEqual(tested_tree.reusable(old, TREE, self.API, self.KEYS), {'web', 'deploy'})
 
 
 class CacheInputsTest(unittest.TestCase):
