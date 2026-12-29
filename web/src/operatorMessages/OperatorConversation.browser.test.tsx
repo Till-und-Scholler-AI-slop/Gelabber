@@ -28,6 +28,7 @@ type Request = { method: string; path: string };
 const fixture = vi.hoisted(() => ({
   requests: [] as Request[],
   inbox: null as unknown as OperatorInbox,
+  refuses: false,
 }));
 
 const message = (
@@ -39,6 +40,7 @@ const message = (
 
 beforeEach(() => {
   fixture.requests = [];
+  fixture.refuses = false;
   fixture.inbox = {
     instance: "gelabber.example",
     contact: null,
@@ -69,6 +71,11 @@ beforeEach(() => {
       };
       fixture.requests.push(request);
       if (request.method === "PUT") {
+        if (fixture.refuses)
+          return new Response(JSON.stringify({ error: "internal" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          });
         fixture.inbox = {
           ...fixture.inbox,
           unread: 0,
@@ -275,6 +282,27 @@ describe("the operators' conversation", () => {
     // Read again afterwards, and not marked a second time.
     await vi.waitFor(() => expect(reads()).toHaveLength(2));
     expect(marks()).toHaveLength(1);
+  });
+
+  // GEL-806
+  it("asks a server that refuses again only when the window comes back", async () => {
+    fixture.inbox = {
+      ...fixture.inbox,
+      unread: 1,
+      messages: [message("m1", "Hallo", false)],
+    };
+    fixture.refuses = true;
+    await renderAt("/d/operator");
+    await vi.waitFor(() => expect(reads()).toHaveLength(2));
+    // Long enough for the refusal to be drawn and answered.
+    for (let frame = 0; frame < 10; frame += 1)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(marks()).toHaveLength(1);
+
+    fixture.refuses = false;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(fixture.inbox.unread).toBe(0));
+    expect(marks()).toHaveLength(2);
   });
 
   it("marks nothing when everything is read already", async () => {
