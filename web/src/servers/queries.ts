@@ -567,17 +567,25 @@ function snapshot(
   };
 }
 
-/** Writes the whole snapshot back, wiping anything newer: only for the burst
- * writes that check no later write of theirs is in flight. Other writes undo
- * only their own change (`putBack`, `unpatchChannel`). */
+/** Undoes a failed burst write: writes the whole snapshot back, but only
+ * while the cache still holds what the write itself showed. Anything newer
+ * (another write, a live event) would be wiped: false then, and the caller
+ * reads the server again. Other writes undo only their own change
+ * (`putBack`, `unpatchChannel`). */
 function restore(
   client: QueryClient,
-  userId: string,
-  generation: number,
+  ctx: {
+    userId: string;
+    generation: number;
+    snap: Snapshot;
+    shown: Snapshot;
+  },
   serverId: string,
-  snap: Snapshot | undefined,
-): void {
-  if (!snap) return;
+): boolean {
+  const { userId, generation, snap, shown } = ctx;
+  const current = snapshot(client, userId, generation, serverId);
+  if (current.list !== shown.list || current.detail !== shown.detail)
+    return false;
   if (snap.list)
     client.setQueryData(serverKeys.list(userId, generation), snap.list);
   if (snap.detail) {
@@ -586,6 +594,7 @@ function restore(
       snap.detail,
     );
   }
+  return true;
 }
 
 /** Swaps a `tmp:` row for the real one (or drops it on failure). */
@@ -697,6 +706,23 @@ function putBack<T>(
  * left, a channel deleted elsewhere): there is nothing to put back. */
 const targetGone = (error: unknown) =>
   error instanceof ApiError && error.code === "not_found";
+
+/** Undoes a failed removal from a cached list: only its own row goes back. */
+function undoRemoval<T>(
+  client: QueryClient,
+  queryKey: readonly unknown[],
+  before: readonly T[] | undefined,
+  id: string,
+  key: (row: T) => string,
+  error: unknown,
+): void {
+  const was = before?.find((row) => key(row) === id);
+  if (!before || !was || targetGone(error)) return;
+  client.setQueryData<T[]>(
+    queryKey,
+    (rows) => rows && putBack(rows, before, was, key),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Servers
@@ -952,13 +978,12 @@ export function useUpdateServer(serverId: string) {
           serverKeys.listingSettings(stamp.userId, stamp.generation, serverId),
           (listing) => listing && { ...listing, listed: false },
         );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _patch, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (lastInFlight() && !resync.current)
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
-      else resync.current = true;
+      if (!restore(client, ctx, serverId)) resync.current = true;
       notifyError(error, translate(servers, "error.serverNotSaved"));
     },
     onSuccess: (server, _patch, ctx) => {
@@ -1903,9 +1928,8 @@ export function useCreateInvite(serverId: string) {
   });
 }
 
-export function useRevokeInvite(serverId: string) {
-  const client = useQueryClient();
-  return useMutation({
+export function revokeInviteOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
     mutationFn: (code: string) => remote.revokeInvite(code),
     onMutate: (code) => {
       const stamp = takeStamp();
@@ -1919,17 +1943,24 @@ export function useRevokeInvite(serverId: string) {
       );
       return { ...stamp, previous };
     },
-    onError: (error, _code, ctx) => {
+    onError: (error, code, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (ctx.previous) {
-        client.setQueryData(
-          serverKeys.invites(ctx.userId, ctx.generation, serverId),
-          ctx.previous,
-        );
-      }
+      undoRemoval(
+        client,
+        serverKeys.invites(ctx.userId, ctx.generation, serverId),
+        ctx.previous,
+        code,
+        (invite) => invite.code,
+        error,
+      );
       notifyError(error, translate(servers, "error.inviteNotRevoked"));
     },
   });
+}
+
+export function useRevokeInvite(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(revokeInviteOptions(client, serverId));
 }
 
 /** Revokes every usable invite link of the server, read afresh (GEL-121),
@@ -2389,9 +2420,8 @@ export function usePruneMembers(serverId: string) {
   });
 }
 
-export function useUnbanMember(serverId: string) {
-  const client = useQueryClient();
-  return useMutation({
+export function unbanMemberOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
     mutationFn: (memberId: string) => remote.unbanMember(serverId, memberId),
     onMutate: (memberId) => {
       const stamp = takeStamp();
@@ -2405,20 +2435,27 @@ export function useUnbanMember(serverId: string) {
       );
       return { ...stamp, previous };
     },
-    onError: (error, _memberId, ctx) => {
+    onError: (error, memberId, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (ctx.previous) {
-        client.setQueryData(
-          serverKeys.bans(ctx.userId, ctx.generation, serverId),
-          ctx.previous,
-        );
-      }
+      undoRemoval(
+        client,
+        serverKeys.bans(ctx.userId, ctx.generation, serverId),
+        ctx.previous,
+        memberId,
+        (ban) => ban.user_id,
+        error,
+      );
       notifyError(error, translate(servers, "error.memberNotUnbanned"));
     },
     onSuccess: (_data, _memberId, ctx) => {
       if (stampHolds(ctx)) refreshAudit(client, ctx, serverId);
     },
   });
+}
+
+export function useUnbanMember(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(unbanMemberOptions(client, serverId));
 }
 
 /** What an invite link leads to (its page, a card in chat): the server,
@@ -2563,11 +2600,9 @@ function roleBurst(client: QueryClient, userId: string, serverId: string) {
   return {
     mutationKey,
     last,
-    /** On error: true when the snapshot may be restored. */
-    failed(): boolean {
-      if (last() && !resyncRoles.has(id)) return true;
+    /** On an error that could not be undone: the burst ends with a read. */
+    resync(): void {
       resyncRoles.add(id);
-      return false;
     },
     /** On settle: true when the burst ended after a failure. */
     settled(): boolean {
@@ -2866,12 +2901,12 @@ export function updateRoleOptions(
           ),
         }),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _vars, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       notifyError(error, translate(servers, "error.roleNotSaved"));
     },
     onSuccess: (role, _vars, ctx) => {
@@ -2935,12 +2970,12 @@ export function deleteRoleOptions(
         serverId,
         withoutRole(id),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _id, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       notifyError(error, translate(servers, "error.roleNotDeleted"));
     },
     onSuccess: (_data, id, ctx) => {
@@ -2989,12 +3024,12 @@ export function setMemberRolesOptions(
           ),
         }),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _vars, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       if (staleRoles(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.memberRolesNotSaved"));
@@ -3073,12 +3108,12 @@ export function setRoleMembersOptions(
             : add.includes(member.user_id),
         ),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _change, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       if (staleHolders(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.memberRolesNotSaved"));
@@ -3131,12 +3166,12 @@ export function chooseRoleOptions(
             : member.role_ids.includes(roleId),
         ),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _choice, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       // The role is gone or not for members to choose any more.
       if (
         error instanceof ApiError &&
@@ -3344,12 +3379,12 @@ export function reorderRolesOptions(
         serverId,
         inOrder(roleIds),
       );
-      return { ...stamp, snap };
+      const shown = snapshot(client, stamp.userId, stamp.generation, serverId);
+      return { ...stamp, snap, shown };
     },
     onError: (error, _ids, ctx) => {
       if (!stampHolds(ctx)) return;
-      if (burst.failed())
-        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (!restore(client, ctx, serverId)) burst.resync();
       // A role was added or deleted elsewhere: the order was not complete.
       if (staleRoles(error))
         refetchServer(client, ctx.userId, ctx.generation, serverId);
