@@ -34,6 +34,7 @@ import {
   isHighContrast,
   MAX_IMPORT_BYTES,
   MAX_THEMES,
+  THEME_STYLES,
   randomColors,
   SIDEBAR_COLOR_KEYS,
   withGradient,
@@ -77,7 +78,6 @@ import "./themes.css";
 
 // Their names are the `themes` catalog's `color.<key>`, `style.<style>` and
 // `filter.<filter>`.
-const STYLES = ["clear", "soft", "terminal"] as const;
 const FILTERS = ["all", "light", "dark", "own"] as const;
 type Filter = (typeof FILTERS)[number];
 const MODES = ["light", "dark"] as const satisfies readonly ThemeMode[];
@@ -555,7 +555,7 @@ export function ThemesPanel() {
                       })
                     }
                   >
-                    {STYLES.map((style) => (
+                    {THEME_STYLES.map((style) => (
                       <option key={style} value={style}>
                         {t(`style.${style}`)}
                       </option>
