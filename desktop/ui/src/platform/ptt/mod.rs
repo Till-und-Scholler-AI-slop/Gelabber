@@ -1,11 +1,11 @@
 //! Global shortcuts (GEL-256): the keys the user assigned to the call's
-//! actions, push-to-talk's among them (as the Tauri app had it), held
+//! actions, push-to-talk's among them, held
 //! anywhere on the desktop, not only while the window has the focus. This
 //! only reports each key going down and up; the call keeps the gate and
 //! `call_control` does the action.
 //!
 //! - Windows: a low-level keyboard and/or mouse hook on a thread of its
-//!   own (`hook.rs`, as the Tauri app has it), one for every key. Every key
+//!   own (`hook.rs`), one for every key. Every key
 //!   is passed on.
 //! - Linux: the GlobalShortcuts portal of xdg-desktop-portal (`portal.rs`),
 //!   one session with every key. The desktop owns the keys: ours are the
@@ -32,7 +32,6 @@ pub enum Event {
     },
     /// No global keys: the window keeps its own. Windows refuses a hook at
     /// once, as the command's error.
-    #[cfg_attr(windows, allow(dead_code))]
     Failed {
         reason: String,
     },
@@ -350,7 +349,6 @@ fn portal_trigger(shortcut: &Shortcut) -> Option<String> {
 
 /// The modifiers' virtual keys as the low-level hook reports them, left
 /// and right: Strg, Alt, Umschalt, Windows.
-#[cfg_attr(not(windows), allow(dead_code))]
 const MODIFIER_KEYS: [(u32, usize); 8] = [
     (0xa2, 0),
     (0xa3, 0),
@@ -364,12 +362,10 @@ const MODIFIER_KEYS: [(u32, usize); 8] = [
 
 /// The scan code of the left Strg that Windows makes up with Alt Gr: not
 /// a Strg the user holds.
-#[cfg_attr(not(windows), allow(dead_code))]
 const ALT_GR_CONTROL_SCAN: u32 = 0x21d;
 
 /// A key or side button as the Windows hook sees it go down or up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Input {
     Key {
         vk: u32,
@@ -384,7 +380,6 @@ pub enum Input {
 /// One action's key for the hook: the main key, and the modifiers it needs
 /// (`None`: any, push-to-talk on a key alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct HookTrigger {
     pub action: CallAction,
     pub trigger: Trigger,
@@ -411,7 +406,6 @@ fn hook_triggers(wanted: &[Wanted]) -> Vec<HookTrigger> {
 /// key events (nothing else is asked or kept), and which action's key is
 /// down. A key counts as it goes down with exactly its modifiers, and lets
 /// go as its main key comes up, whatever happened to the modifiers.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Watcher {
     triggers: Vec<HookTrigger>,
     /// Strg, Alt, Umschalt, Windows: how many of each side are down.
@@ -419,7 +413,6 @@ pub struct Watcher {
     down: Vec<bool>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl Watcher {
     pub fn new(triggers: Vec<HookTrigger>) -> Self {
         let down = vec![false; triggers.len()];
@@ -522,7 +515,6 @@ impl Watcher {
 }
 
 /// Whether `input` is `trigger` going down (`Some(true)`) or up.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn matches(trigger: Trigger, input: Input) -> Option<bool> {
     match (trigger, input) {
         (

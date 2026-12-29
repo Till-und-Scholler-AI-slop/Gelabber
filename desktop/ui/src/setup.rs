@@ -37,7 +37,6 @@ pub type Remember = Box<dyn Fn(&str)>;
 /// puts the remembered sign-in back).
 pub type Prepare = Box<dyn Fn(&Client)>;
 
-/// `CONNECT_TIMEOUT` of the Tauri app's reachability check.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The whole of the request that asks whether Gelabber answers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -201,15 +200,7 @@ pub struct Launcher {
 
 impl Launcher {
     /// With `server`, starts Gelabber right away; otherwise asks first.
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        server: Option<String>,
-        remember: Remember,
-    ) -> Self {
-        Self::with_prepare(cc, server, remember, None)
-    }
-
-    /// Like [`Self::new`], with a hook for each new client.
+    /// `prepare` is a hook for each new client.
     pub fn with_prepare(
         cc: &eframe::CreationContext<'_>,
         server: Option<String>,
@@ -1715,7 +1706,7 @@ mod tests {
             server_origin("http://localhost:5173").as_deref(),
             Ok("http://localhost:5173")
         );
-        // Default ports drop out of the origin, as in the Tauri app.
+        // Default ports drop out of the origin.
         assert_eq!(
             server_origin("HTTPS://Chat.Example.org:443/").as_deref(),
             Ok("https://chat.example.org")
