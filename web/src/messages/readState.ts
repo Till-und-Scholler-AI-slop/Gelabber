@@ -22,7 +22,7 @@ import { create } from "zustand";
 import { sideViewKeys } from "./sideViews.ts";
 import type { Message } from "./types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
-import type { ReadSync } from "../ws/protocol.ts";
+import type { ChatEvent, ReadSync } from "../ws/protocol.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
 import {
   holdUnread,
@@ -70,6 +70,14 @@ const readRows = (value: unknown) =>
 const readRow = (value: unknown) => whole(value, isReadState, "read state");
 export const listReadState = (signal?: AbortSignal) =>
   api<unknown>("/messages/unread", { signal }).then(readRows);
+/** Most conversations the server takes in one `channels`. */
+const CHANNELS_LIMIT = 50;
+/** The rows of these conversations; one the user does not see has none. A
+ * server before v0.34 answers every row; the filter: remove in v0.35. */
+const listChannelsReadState = (ids: ReadonlySet<string>) =>
+  api<unknown>(`/messages/unread?channels=${[...ids].join(",")}`)
+    .then(readRows)
+    .then((rows) => rows.filter((row) => ids.has(row.channel_id)));
 /** Every text channel of a server read to its newest message (#245). The
  * answer is the rows that moved. */
 export const markServerRead = (serverId: string) =>
@@ -141,6 +149,19 @@ const latestSnapshot = (stamp: ScopeStamp) =>
   snapshots.get(snapshotSlot(stamp)) ?? NO_SNAPSHOT;
 /** Focus and the poll refresh only a snapshot at least this old. */
 const SNAPSHOT_FRESH_MS = 10_000;
+/** Events ask for their channels alone only while the newest snapshot is
+ * younger than this. A hidden tab does not poll and gets no events of the
+ * servers that are not open; their badges come from the snapshot. */
+const SNAPSHOT_HOLDS_MS = 60_000;
+
+/** Someone else joined, left or changed their profile: no unread row
+ * depends on it. What a role, a kick or a deleted account changes comes with
+ * other events. */
+function leavesUnreadAlone({ c, i, d }: ChatEvent, userId: string): boolean {
+  if (c || !i || i === userId) return false;
+  if (d === null || typeof d !== "object" || !("k" in d)) return false;
+  return d.k === "j" || d.k === "l" || d.k === "m";
+}
 
 export const readStateOptions = (stamp: ScopeStamp) => ({
   queryKey: readKey(stamp),
@@ -204,16 +225,73 @@ export function attachReadRecovery(
   const invalidateWorkflows = (channel?: string) => {
     for (const key of sideViewKeys(stamp, channel)) invalidate(key);
   };
+  // Conversations with events whose rows are still to be asked for, while
+  // `counting` says that a request for others is on its way.
+  const uncounted = new Set<string>();
+  let counting = false;
+  const cachedRows = () =>
+    new Map(
+      client
+        .getQueryData<ReadState[]>(readKey(stamp))
+        ?.map((row) => [row.channel_id, row]),
+    );
+  /** Reads the rows of `uncounted` into the snapshot, or a new snapshot
+   * where that cannot be right. */
+  const recount = async (): Promise<void> => {
+    if (counting || uncounted.size === 0) return;
+    const ids = new Set(uncounted);
+    uncounted.clear();
+    const before = cachedRows();
+    const snapshot = latestSnapshot(stamp);
+    if (
+      ids.size > CHANNELS_LIMIT ||
+      [...ids].some((id) => !before.has(id)) ||
+      performance.now() - snapshot.at >= SNAPSHOT_HOLDS_MS ||
+      // A snapshot on its way may be older than the event and would undo it.
+      client.getQueryState(readKey(stamp))?.fetchStatus !== "idle"
+    )
+      return invalidate(readKey(stamp));
+    const asked = snapshotRequests;
+    counting = true;
+    const rows = await listChannelsReadState(ids).catch(() => []);
+    counting = false;
+    if (!active || !stampHolds(stamp)) return;
+    if (latestSnapshot(stamp).request <= asked) {
+      // Gone, out of sight, or the request failed.
+      if (rows.length < ids.size) {
+        uncounted.clear();
+        return invalidate(readKey(stamp));
+      }
+      // A row that changed meanwhile, read here or marked unread, may be
+      // newer than the answer: it is asked for again.
+      const now = cachedRows();
+      const current = new Map(
+        rows
+          .filter(({ channel_id: id }) => now.get(id) === before.get(id))
+          .map((row) => [row.channel_id, row]),
+      );
+      for (const id of ids) if (!current.has(id)) uncounted.add(id);
+      client.setQueryData<ReadState[]>(readKey(stamp), (cached) =>
+        cached?.map((row) => current.get(row.channel_id) ?? row),
+      );
+    }
+    return recount();
+  };
   const channels = new Set<string>();
+  // Side views of every channel; the whole unread state.
   let all = false;
+  let whole = false;
   // The newest request number when the latest event of the pending batch
   // arrived. Only a snapshot asked for after that has every event of it.
   let since: number | undefined;
-  const refresh = (channelId?: string) => {
+  const refresh = (channelId?: string, unread = true) => {
     if (!active || !stampHolds(stamp)) return;
     if (channelId) channels.add(channelId);
     else all = true;
-    since = snapshotRequests;
+    if (unread) {
+      whole ||= !channelId;
+      since = snapshotRequests;
+    }
     clearTimeout(timer);
     const flush = () => {
       clearTimeout(timer);
@@ -221,7 +299,8 @@ export function attachReadRecovery(
       maxTimer = undefined;
       if (!active || !stampHolds(stamp)) return;
       const pending = all ? [undefined] : [...channels];
-      all = false;
+      const read = whole ? "all" : [...channels];
+      all = whole = false;
       channels.clear();
       const covered =
         since !== undefined && latestSnapshot(stamp).request > since;
@@ -229,7 +308,13 @@ export function attachReadRecovery(
       // WS frames arrive in separate tasks. A trailing debounce coalesces
       // replay bursts without repeatedly aborting SQL or paginated searches.
       // A snapshot asked for after the latest of them already has them all.
-      if (!covered) invalidate(readKey(stamp));
+      if (!covered) {
+        if (read === "all") invalidate(readKey(stamp));
+        else {
+          read.forEach((id) => uncounted.add(id));
+          void recount();
+        }
+      }
       pending.forEach(invalidateWorkflows);
     };
     timer = setTimeout(flush, 750);
@@ -261,7 +346,9 @@ export function attachReadRecovery(
     }
   };
   const cleanup = [
-    gateway.onEvent((event) => refresh(event.c)),
+    gateway.onEvent((event) =>
+      refresh(event.c, !leavesUnreadAlone(event, stamp.userId)),
+    ),
     gateway.onReady(() => refresh()),
     gateway.onGap(() => refresh()),
     gateway.onResync(() => refresh()),

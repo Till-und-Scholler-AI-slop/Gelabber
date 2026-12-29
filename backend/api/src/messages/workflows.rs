@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use axum::{
     Router,
-    extract::State,
+    extract::{Query, State},
     response::Json,
     routing::{get, put},
 };
@@ -237,12 +237,45 @@ fn read_states<'q>(
         .bind(QUIET_DAYS as i32)
 }
 
+/// Most conversations one read names; a client with more reads them all.
+const UNREAD_CHANNELS_MAX: usize = 50;
+
+#[derive(Deserialize)]
+struct UnreadParams {
+    /// Only the rows of these conversations, ids separated by commas. One the
+    /// caller cannot see, or that does not exist, has no row in the answer.
+    channels: Option<String>,
+}
+
+impl UnreadParams {
+    fn channels(&self) -> Result<Option<Vec<Uuid>>, ApiError> {
+        let Some(raw) = &self.channels else {
+            return Ok(None);
+        };
+        let invalid = |code| {
+            let mut fields = FieldErrors::new();
+            fields.insert("channels", code);
+            ApiError::Validation(fields)
+        };
+        let ids: Vec<&str> = raw.split(',').take(UNREAD_CHANNELS_MAX + 1).collect();
+        if ids.len() > UNREAD_CHANNELS_MAX {
+            return Err(invalid("too_many"));
+        }
+        ids.into_iter()
+            .map(|id| Uuid::parse_str(id).map_err(|_| invalid("invalid")))
+            .collect::<Result<_, _>>()
+            .map(Some)
+    }
+}
+
 async fn unread(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    Query(params): Query<UnreadParams>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let channels = params.channels()?;
     Ok(Json(
-        read_states(user.id, None, None)
+        read_states(user.id, None, channels.as_deref())
             .fetch_all(&state.db)
             .await?,
     ))

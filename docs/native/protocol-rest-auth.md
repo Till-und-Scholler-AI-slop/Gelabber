@@ -1601,7 +1601,7 @@ A server detail has `forums: true`: a v0.32 client offers to create a forum only
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
-| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | From v0.17 every client gets the voice channel rows |
+| `GET /api/messages/unread` | `listReadState` | — | `200 ReadState[]` for every text channel of every server + every DM, and for every voice channel (its chat, v0.16, GEL-211) | From v0.17 every client gets the voice channel rows. v0.34 (GEL-795): `?channels=<id>,<id>` answers only the rows of these conversations, 50 at most (`422 channels: too_many`, `422 channels: invalid` for what is no id); one the caller cannot see has no row. An older server ignores it and answers every row |
 | `PUT /api/channels/{id}/read` | `markChannelRead` / `markRead` | `{}` (to newest since joining) or `{message_id}`; JSON body required | `200 ReadState` | position only moves forward; `404` message not in channel |
 | `PUT /api/servers/{id}/read` | `markServerRead` | no body | `200 ReadState[]` (only rows that moved) | `read_bulk` limit |
 | `PUT /api/categories/{id}/read` | `markCategoryRead` | no body | `200 ReadState[]` (only rows that moved), of the category's channels the user sees; one `rd` frame | v0.31, GEL-171; `404` a category the user does not see; `read_bulk` limit |
