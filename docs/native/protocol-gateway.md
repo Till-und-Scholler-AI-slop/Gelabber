@@ -71,7 +71,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | `ws_dead` | `API_WS_DEAD_MS` | 30 000 ms | server closes when nothing (text/ping/pong/binary) arrived for ≥ 30 s, checked on each heartbeat tick | `conn.rs:177-180` |
 | `ws_idle` | `API_WS_IDLE_MS` | 300 000 ms | without an *activity* frame for 5 min the server marks this socket idle (`i`); never while the socket holds a voice seat that is not deafened, and the 5 min start when it leaves or deafens (#566); a seat in the server's AFK channel (§5.2.4) does not count | `conn.rs` `idle_timer` |
 | presence TTL | `API_WS_PRESENCE_TTL_MS` | 45 000 ms | Redis TTL of presence keys, refreshed by heartbeats | `config.rs:86`, `live.rs:241-248` |
-| typing TTL | `API_WS_TYPING_TTL_MS` | 6 000 ms | Redis TTL of a typing key. **The server sends no `on:false` at expiry** — the client must time out | `live.rs:441-485` |
+| typing TTL | — | 6 000 ms, in the clients | the server keeps no typing state and sends no `on:false` at expiry: **the client must time out** (§6.2) | `live.rs` (`set_typing`) |
 | replay buffer | `API_WS_REPLAY` | 256 events per topic | bounded Redis list for resume | `config.rs:84`, `event_log.rs:78` |
 | focus TTL | — | `2 × ws_dead` = 60 000 ms | a `f:on` claim, refreshed each heartbeat tick while focused | `conn.rs:68-69,185-187` |
 | security backstop | — | 10 s (1 s while holding a voice seat) | session + ACL recheck cadence | `conn.rs:24-31,282-320` |

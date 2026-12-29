@@ -13,7 +13,6 @@ fn gateway() -> Gateway {
         redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     )
 }
 /// A process whose seats run out after 300 ms: it stands for one that

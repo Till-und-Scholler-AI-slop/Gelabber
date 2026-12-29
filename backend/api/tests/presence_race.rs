@@ -28,7 +28,6 @@ fn gateway() -> Gateway {
         redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
         8,
         Duration::from_secs(30),
-        Duration::from_secs(2),
     )
 }
 

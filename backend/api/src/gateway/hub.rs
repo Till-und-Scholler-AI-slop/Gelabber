@@ -262,7 +262,6 @@ pub struct Gateway {
     pub events: EventLog,
     pub voice: VoiceRoster,
     presence_ttl: Duration,
-    typing_ttl: Duration,
 }
 
 impl ConnTable {
@@ -512,12 +511,7 @@ impl VoiceRoster {
 }
 
 impl Gateway {
-    pub fn new(
-        redis: redis::Client,
-        replay: usize,
-        presence_ttl: Duration,
-        typing_ttl: Duration,
-    ) -> Self {
+    pub fn new(redis: redis::Client, replay: usize, presence_ttl: Duration) -> Self {
         let connections = ConnTable::new(redis);
         Self {
             connections: connections.clone(),
@@ -527,7 +521,6 @@ impl Gateway {
             },
             voice: VoiceRoster { connections },
             presence_ttl,
-            typing_ttl,
         }
     }
 
@@ -545,10 +538,6 @@ impl Gateway {
 
     pub fn presence_ttl(&self) -> Duration {
         self.presence_ttl
-    }
-
-    pub fn typing_ttl(&self) -> Duration {
-        self.typing_ttl
     }
 
     pub async fn detach(&self, id: ConnId) -> Option<(Uuid, HashSet<Uuid>, HashSet<(Uuid, Uuid)>)> {
@@ -1791,7 +1780,6 @@ mod resilience_tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             512,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         )
     }
     fn event(s: Uuid, c: Uuid, n: u64) -> Event {

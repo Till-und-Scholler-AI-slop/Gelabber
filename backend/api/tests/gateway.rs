@@ -1508,9 +1508,8 @@ async fn disconnect_stops_typing_immediately(pool: PgPool) {
     let (server_id, channel_id) = ids(&server);
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
 
-    // Typing would run out after a minute: a stop within the wait comes
-    // from the detach.
-    let state = common::ws_state_with(pool, &[("API_WS_TYPING_TTL_MS", "60000".into())]);
+    // The server never ends typing on its own: a stop comes from the detach.
+    let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
     let mut member_ws = connect(addr, &session_cookie(&member), None).await;
@@ -2198,12 +2197,7 @@ async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPo
     let (s, c) = ids(&server);
     let (proxy, paused) = pubsub_proxy().await;
     let mut state = common::ws_state(pool);
-    let gateway = gelabber_api::gateway::Gateway::new(
-        proxy,
-        8,
-        Duration::from_secs(2),
-        Duration::from_millis(400),
-    );
+    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
     state.gateway = gateway.clone();
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();
