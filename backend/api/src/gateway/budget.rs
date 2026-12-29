@@ -1,9 +1,10 @@
 //! Per-socket budget for the frames a client sends (GEL-55).
 //!
-//! Every frame costs the socket a session and access check in the gateway
-//! pool, and typing and voice signal frames are sent on to every subscriber,
-//! each of which checks its access to receive them. Token buckets bound
-//! that per socket, before any database or Redis work:
+//! Every frame but a heartbeat or a cursor costs the socket a session and
+//! access check in the gateway pool, and typing and voice signal frames are
+//! sent on to every subscriber, each of which checks its access to receive
+//! them. Token buckets bound that per socket, before any database or Redis
+//! work:
 //!
 //! - every frame needs a token of the frame budget. Without one the socket
 //!   holds the frame and reads nothing more until the budget refills, so a

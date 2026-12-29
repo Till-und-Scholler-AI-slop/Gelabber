@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use egui::{Id, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_client::{
-    BOARD_REACH, BoardColor, BoardElement, BoardShape, BoardSize, Client, Permission,
+    BOARD_REACH, BoardColor, BoardElement, BoardShape, BoardSize, Client, Hold, Permission,
     clear_whiteboard_op,
 };
 use gelabber_i18n::whiteboard as texts;
@@ -108,13 +108,15 @@ struct Rights {
     me: Uuid,
     /// Holds `manage_server`: erases what others drew, and clears.
     manages: bool,
-    /// Why they cannot draw.
-    held: Option<String>,
+    /// They cannot draw.
+    held: bool,
+    /// Why, where the page does not say it already.
+    reason: Option<String>,
 }
 
 impl Rights {
     fn may_change(&self, element: &BoardElement) -> bool {
-        self.held.is_none() && element.author_id == self.me
+        !self.held && element.author_id == self.me
     }
 }
 
@@ -160,6 +162,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
         rights.manages.then_some(loaded),
     );
     let area = Rect::from_min_max(pos2(rect.left(), rect.top() + HEADER_HEIGHT), rect.max);
+    let area = crate::screens::shell::rules::row(ui, app, server, area);
     if loaded {
         let page = ui.ctx().data_mut(|d| {
             let new = || Arc::new(Mutex::new(Page::new(server)));
@@ -179,16 +182,19 @@ fn rights(ctx: &egui::Context, app: &AppCtx, server: Uuid) -> Option<Rights> {
     let now = app.client.http().server_now();
     app.client.with_state(|s| {
         let view = &s.detail(server)?.server;
-        let hold = timeout::hold(ctx, view, now).map(|hold| timeout::sentence(hold, now));
+        let hold = timeout::hold(ctx, view, now);
         let mute = !view.can(Permission::SendMessages);
         let preview = s.previewing(server);
-        let held = hold
+        let reason = hold
+            .filter(|hold| *hold != Hold::Rules)
+            .map(|hold| timeout::sentence(hold, now))
             .or_else(|| mute.then(|| texts::read_only().to_owned()))
             .or_else(|| preview.then(|| gelabber_i18n::chat::composer_preview().to_owned()));
         Some(Rights {
             me: s.me()?.id,
             manages: view.can(Permission::ManageServer) && !preview,
-            held,
+            held: hold.is_some() || mute || preview,
+            reason,
         })
     })
 }

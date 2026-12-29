@@ -7,7 +7,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -19,7 +19,7 @@ import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import type { Message } from "../messages/types.ts";
 import type { MissedCard } from "../servers/overview.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { ServerDetail } from "../servers/types.ts";
 import { closeInbox, useInboxView } from "../components/inboxView.ts";
 import {
   JoinRequestsCard,
@@ -28,72 +28,18 @@ import {
   SharedItem,
   StreamVideo,
 } from "./CommunityOverview.tsx";
-
-class Sentinel extends EventTarget {
-  release = vi.fn(async () => {
-    this.dispatchEvent(new Event("release"));
-  });
-}
-
-const sentinels: Sentinel[] = [];
-const request = vi.fn(async (type: string) => {
-  void type;
-  const sentinel = new Sentinel();
-  sentinels.push(sentinel);
-  return sentinel;
-});
-
-let stopDrawing = () => {};
-
-/** A stream as a camera or a Live sends one. Its track is there at once;
- * its moving picture comes when `start` runs, as frames reach a tile some
- * time after its stream. */
-function canvasStream(): { stream: MediaStream; start: () => void } {
-  const canvas = document.createElement("canvas");
-  canvas.width = 64;
-  canvas.height = 36;
-  const context = canvas.getContext("2d")!;
-  // 0: a frame is sent only when asked for.
-  const stream = canvas.captureStream(0);
-  const [track] = stream.getVideoTracks() as CanvasCaptureMediaStreamTrack[];
-  let frame = 0;
-  let next = 0;
-  const draw = () => {
-    frame += 1;
-    context.fillStyle = frame % 2 ? "#246" : "#642";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    track?.requestFrame();
-    next = requestAnimationFrame(draw);
-  };
-  stopDrawing = () => {
-    cancelAnimationFrame(next);
-    stream.getTracks().forEach((each) => each.stop());
-  };
-  return { stream, start: draw };
-}
-
-/** A stream whose picture plays already. */
-function pictureStream(): MediaStream {
-  const source = canvasStream();
-  source.start();
-  return source.stream;
-}
+import { fakeChannel } from "../servers/fixtures.testing.ts";
+import {
+  pictureStream,
+  stopPictures,
+  waitingStream,
+} from "../voice/pictureStream.testing.ts";
+import { stubWakeLock } from "../voice/wakeLock.testing.ts";
 
 // GEL-152: a Live watched in the call plays on its card of the overview too.
 describe("screen wake lock of a Live's card", () => {
-  beforeEach(() => {
-    // The page's own lock, whatever this Chromium grants a headless page.
-    Object.defineProperty(navigator, "wakeLock", {
-      configurable: true,
-      value: { request },
-    });
-  });
-  afterEach(() => {
-    stopDrawing();
-    delete (navigator as { wakeLock?: unknown }).wakeLock;
-    request.mockClear();
-    sentinels.length = 0;
-  });
+  const { request, sentinels } = stubWakeLock();
+  afterEach(stopPictures);
 
   it("keeps the screen on while someone else's Live plays, not for the own screen", async () => {
     const stream = pictureStream();
@@ -107,7 +53,7 @@ describe("screen wake lock of a Live's card", () => {
   });
 
   it("holds nothing while the card waits for its first frame", async () => {
-    const source = canvasStream();
+    const source = waitingStream();
     const screen = await render(
       <StreamVideo stream={source.stream} own={false} />,
     );
@@ -139,20 +85,10 @@ async function mountMissedCard(
     server: marks,
   }: { alone?: boolean; server?: Partial<ServerDetail> } = {},
 ) {
-  const channel: Channel = {
-    id: "c1",
-    server_id: "s1",
-    category_id: null,
+  const channel = fakeChannel("c1", {
     name: "allgemein",
-    kind: "text",
     created_at: "2026-01-01T00:00:00Z",
-    limited: false,
-    role_ids: [],
-    user_limit: null,
-    audio_quality: "standard",
-    topic: null,
-    content_warning: null,
-  };
+  });
   const card: MissedCard = {
     channel,
     unread: 42,

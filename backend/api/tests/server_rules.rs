@@ -67,7 +67,7 @@ async fn assert_writes(client: &mut Client, text: &str, who: &str) {
 /// characters, read by every member and by nobody before joining, and logged
 /// without the text. New rules must be accepted unless the edit says
 /// otherwise, and without a text nothing must.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_rules_are_written_with_the_server_and_read_by_its_members(pool: PgPool) {
     let state = state(pool);
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -156,7 +156,7 @@ async fn the_rules_are_written_with_the_server_and_read_by_its_members(pool: PgP
 /// Who joins reads the server but neither writes, reacts, sends files nor
 /// joins voice until they accept, whatever role they hold; their flags stay
 /// granted. The owner and who was there before are not asked.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_newcomer_takes_part_only_after_accepting(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -258,7 +258,7 @@ async fn a_newcomer_takes_part_only_after_accepting(pool: PgPool) {
 
 /// Being let in after a request to join (GEL-153) does not stand in for
 /// accepting the rules.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_accepted_request_still_leads_to_the_rules(pool: PgPool) {
     let state = state(pool);
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -294,7 +294,7 @@ async fn an_accepted_request_still_leads_to_the_rules(pool: PgPool) {
 
 /// "Ask everyone again" is the owner's alone and reaches everybody else. An
 /// answer to the rules of before does not count. The log names it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_asks_everyone_again(pool: PgPool) {
     let state = state(pool.clone());
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -351,7 +351,7 @@ async fn the_owner_asks_everyone_again(pool: PgPool) {
 /// Switching the requirement off lets everybody take part at once. Switched
 /// on again it asks nobody who joined meanwhile, but still who had not
 /// accepted before.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn switching_the_requirement_off_lifts_the_restriction(pool: PgPool) {
     let state = state(pool);
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -375,7 +375,7 @@ async fn switching_the_requirement_off_lifts_the_restriction(pool: PgPool) {
 }
 
 /// A timeout answers first, then the rules, then the waiting period.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_rules_answer_between_a_timeout_and_the_waiting_period(pool: PgPool) {
     let state = state(pool);
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -402,7 +402,7 @@ async fn the_rules_answer_between_a_timeout_and_the_waiting_period(pool: PgPool)
 /// Asking again leaves a running call alone: the seat stays through the
 /// server's rechecks, its microphone and its next media ticket work, and a
 /// permission taken away still ends it. Another channel is a new join.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn asking_again_does_not_cut_a_running_call(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = user(&state, "ada@example.com", "Ada").await;
@@ -460,7 +460,7 @@ async fn asking_again_does_not_cut_a_running_call(pool: PgPool) {
 
 /// Neither side of a handover is locked out: the former owner never had to
 /// accept, and an owner never has to.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_handover_asks_neither_owner(pool: PgPool) {
     let state = state(pool);
     let mut ada = user(&state, "ada@example.com", "Ada").await;

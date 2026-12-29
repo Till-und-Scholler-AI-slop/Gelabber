@@ -31,7 +31,6 @@ pub enum Route {
     /// its field; nothing is sent before "Anfrage senden".
     Friend(String),
     /// `/d/requests` (#563): incoming message requests.
-    DmRequests,
     /// `/d/operator` (GEL-191): the official messages from the operators,
     /// read-only.
     OperatorMessages,
@@ -181,7 +180,8 @@ impl Route {
             ["d"] => Self::Dms,
             ["d", "friends"] => Self::Friends,
             ["friend", code] => Self::Friend((*code).to_owned()),
-            ["d", "requests"] => Self::DmRequests,
+            // The requests' own page until v0.34; its notifications' links stay.
+            ["d", "requests"] => Self::Friends,
             ["d", "operator"] => Self::OperatorMessages,
             ["d", c] => id(c).map_or_else(|| Self::NotFound(path.to_owned()), Self::Dm),
             ["s", s] => id(s).map_or_else(|| Self::NotFound(path.to_owned()), Self::Server),
@@ -231,7 +231,6 @@ impl Route {
             Self::Dms => "/d".into(),
             Self::Friends => "/d/friends".into(),
             Self::Friend(code) => format!("/friend/{code}"),
-            Self::DmRequests => "/d/requests".into(),
             Self::OperatorMessages => "/d/operator".into(),
             Self::Dm(c) => format!("/d/{c}"),
             Self::Profile => "/profile".into(),
@@ -284,7 +283,6 @@ mod tests {
             Route::Settings(Some("appearance".into())),
             Route::Dms,
             Route::Friends,
-            Route::DmRequests,
             Route::OperatorMessages,
             Route::Dm(c),
             Route::Invite("abc".into()),

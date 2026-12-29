@@ -33,11 +33,12 @@ pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 pub struct AppState {
     /// Connection pool for domain queries (later issues).
     pub db: PgPool,
-    /// The gateway's per-socket session and access checks (every frame in,
-    /// every delivered batch, the security timer). A pool of their own keeps
-    /// thousands of sockets from queueing ahead of REST requests and the
-    /// outbox worker, whose events they wait for (#611, #612). The same pool
-    /// as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0 and in tests.
+    /// The gateway's per-socket session and access checks (every frame in
+    /// but heartbeats and cursors, every delivered batch, the timers). A pool
+    /// of their own keeps thousands of sockets from queueing ahead of REST
+    /// requests and the outbox worker, whose events they wait for (#611,
+    /// #612). The same pool as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0
+    /// and in tests.
     pub gateway_db: PgPool,
     /// Parsed `DATABASE_URL`; `/ready` opens a fresh connection from it so a
     /// refused or misconfigured Postgres surfaces its real error immediately
@@ -148,6 +149,9 @@ pub struct AppState {
     /// How long kick, ban and server delete wait for the server row
     /// (`servers::membership::SERVER_LOCK_WAIT`).
     pub server_lock_wait: Duration,
+    /// How long an access change waits for Redis to say who is in voice
+    /// ([`crate::servers::access::VOICE_LOOKUP_WAIT`]).
+    pub voice_lookup_wait: Duration,
     /// Which background workers `app()` starts and how often each looks for
     /// work on its own.
     pub workers: Workers,
@@ -497,6 +501,7 @@ impl AppState {
             event_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
+            voice_lookup_wait: crate::servers::access::VOICE_LOOKUP_WAIT,
             workers: Workers::default(),
             worker_passes: Arc::default(),
         })

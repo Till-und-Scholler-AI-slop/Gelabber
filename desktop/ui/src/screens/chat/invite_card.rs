@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Sense, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{ApiError, Client, InvitePreview, RequestState, Server};
 use gelabber_i18n::{auth, chat as texts, common, discovery};
 use parking_lot::Mutex;
@@ -323,9 +323,9 @@ fn paint_card(
     let c = theme.c;
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let inner = rect.shrink2(vec2(12.0, 0.0));
@@ -456,9 +456,16 @@ fn labelled(ui: &Ui, rect: Rect, id: egui::Id, text: &str) {
 }
 
 /// The server's picture, or its initials on its tint.
-fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: Option<&str>) {
+pub(crate) fn paint_tile(
+    ui: &Ui,
+    images: &Images,
+    tile: Rect,
+    id: Uuid,
+    name: &str,
+    icon: Option<&str>,
+) {
     let theme = Theme::of(ui.ctx());
-    let radius = corner(theme.radius.md);
+    let radius = corner(theme.radius.sm);
     if let Some(ImageState::Ready(texture)) = icon.map(|url| images.get(ui.ctx(), url)) {
         ui.painter().add(
             egui::epaint::RectShape::filled(tile, radius, Color32::WHITE).with_texture(
@@ -470,12 +477,7 @@ fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: 
     }
     ui.painter()
         .rect_filled(tile, radius, theme.tile(tile_tone(&id.to_string())));
-    let letters = Block::single(
-        ui,
-        &initials(name),
-        text::TextStyle::new(15.0, 600.0, 1.0),
-        theme.c.text,
-    );
+    let letters = Block::single(ui, &initials(name), text::glyph(16.0), theme.c.text);
     letters.paint(ui.painter(), tile.center() - letters.size() / 2.0);
 }
 

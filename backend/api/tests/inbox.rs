@@ -125,7 +125,7 @@ fn texts(page: &Value) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn lists_mentions_across_servers_and_dms_newest_first(pool: PgPool) {
     let World {
         mut ada,
@@ -196,7 +196,7 @@ async fn lists_mentions_across_servers_and_dms_newest_first(pool: PgPool) {
     assert_eq!(entries[1]["message"]["reply"]["excerpt"], "Wer kocht?");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaves_out_what_bob_cannot_read_or_wrote(pool: PgPool) {
     let World {
         mut ada,
@@ -302,7 +302,7 @@ async fn leaves_out_what_bob_cannot_read_or_wrote(pool: PgPool) {
 /// `@everyone` reaches whoever was a member when it was written, unless
 /// they ignore crowds in that server (GEL-207), as does `@here`; a personal
 /// mention still counts there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn crowds_count_from_joining_until_ignored(pool: PgPool) {
     let World {
         mut ada,
@@ -349,7 +349,7 @@ async fn crowds_count_from_joining_until_ignored(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pages_walk_every_mention_once(pool: PgPool) {
     let World {
         mut ada,

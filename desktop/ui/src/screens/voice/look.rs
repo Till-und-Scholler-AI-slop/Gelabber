@@ -12,7 +12,7 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::shell::common;
 use crate::theme::{Theme, corner};
-use crate::widgets::{AvatarFrame, framed};
+use crate::widgets::{AvatarFrame, framed, motion};
 
 /// Video background and the pills over pictures (theme-independent).
 pub const VIDEO_BG: Color32 = Color32::from_rgb(0x0b, 0x0d, 0x0e);
@@ -38,16 +38,26 @@ pub fn glow_opacity(ui: &Ui) -> f32 {
         2.0 - phase * 2.0
     };
     let eased = x * x * (3.0 - 2.0 * x);
-    ui.ctx().request_repaint();
+    motion::keep_moving(ui.ctx());
     0.45 + 0.55 * eased
+}
+
+/// How much of someone's speaking ring shows: on at once with their voice,
+/// held through a pause between two words, then fading.
+pub fn speaking(ui: &Ui, person: impl std::hash::Hash + std::fmt::Debug, now: bool) -> f32 {
+    motion::held(ui.ctx(), ("speaking", person), now)
 }
 
 /// The ring and glow around a speaking avatar circle (or pill) in `rect`: a 2px
 /// ring, then a 4px ring at 30 % and an 8px blur spread 4 at 45 %, both
 /// breathing. Drawn before the avatar, which covers their inner edges.
-pub fn speaking_ring(ui: &Ui, painter: &Painter, rect: Rect, own_ring: bool) {
+/// `share` of [`speaking`] of it shows.
+pub fn speaking_ring(ui: &Ui, painter: &Painter, rect: Rect, own_ring: bool, share: f32) {
+    if share <= 0.0 {
+        return;
+    }
     let theme = Theme::of(ui.ctx());
-    let speaking = theme.c.speaking;
+    let speaking = theme.c.speaking.gamma_multiply(share);
     let r = rect.height() / 2.0;
     let opacity = glow_opacity(ui);
     // CSS blurs with a Gaussian of σ = blur / 2; egui's blur is a linear
@@ -83,8 +93,11 @@ pub fn speaking_ring(ui: &Ui, painter: &Painter, rect: Rect, own_ring: bool) {
 /// The edge of a speaking picture (`.voice-video-tile.is-speaking`): an
 /// inset 22px glow spread 6 at 50 %, breathing, under a 3px inset ring.
 /// No avatar shows on a picture, so this edge is its speaking cue.
-pub fn picture_speaking_edge(ui: &Ui, painter: &Painter, rect: Rect, radius: f32) {
-    let speaking = Theme::of(ui.ctx()).c.speaking;
+pub fn picture_speaking_edge(ui: &Ui, painter: &Painter, rect: Rect, radius: f32, share: f32) {
+    if share <= 0.0 {
+        return;
+    }
+    let speaking = Theme::of(ui.ctx()).c.speaking.gamma_multiply(share);
     let t = glow_opacity(ui);
     for i in 0..6 {
         let a = 0.5 * t * (1.0 - i as f32 / 6.0) * 0.35;
@@ -120,10 +133,9 @@ pub fn avatar(
     speaking: bool,
 ) {
     let painter = ui.painter().clone();
-    if speaking {
-        speaking_ring(ui, &painter, rect, true);
-    }
-    framed(ui, rect, frame.filter(|_| !speaking), under, || {
+    let ring = self::speaking(ui, (id, name), speaking);
+    speaking_ring(ui, &painter, rect, true, ring);
+    framed(ui, rect, frame.filter(|_| ring <= 0.0), under, || {
         common::avatar(ui, images, rect, id, name, url, font, 1.0, under);
     });
 }
@@ -143,23 +155,28 @@ pub fn state_icons(
     mark: Color32,
 ) {
     let held = |by_moderator: bool| if by_moderator { theme.c.danger } else { mark };
-    let mut shown: Vec<(Icon, Color32)> = Vec::new();
-    if p.mic_off() {
-        shown.push((Icon::MicOff, held(p.moderator_muted)));
-    } else if let Some(color) = speaker {
-        shown.push((Icon::Speaker, color));
-    }
-    if p.headset_off() {
-        shown.push((Icon::HeadsetOff, held(p.moderator_deafened)));
-    }
+    // A mark that comes or goes crosses over with what was in its place.
+    let share = |mark: &str, on: bool| motion::toggled(painter.ctx(), (mark, p.id), on);
+    let (mic, headset) = (
+        share("mic-off", p.mic_off()),
+        share("headset-off", p.headset_off()),
+    );
     let mut x = min.x;
-    for (i, (icon, color)) in shown.into_iter().enumerate() {
-        if i > 0 {
-            x += 2.0;
+    let mut paint = |marks: [Option<(Icon, Color32, f32)>; 2]| {
+        let marks = marks.into_iter().flatten().filter(|m| m.2 > 0.0);
+        let at = if x > min.x { x + 2.0 } else { x };
+        for (icon, color, share) in marks {
+            let color = color.gamma_multiply(share);
+            icons::paint(painter, icon, pos2(at, min.y), size, color);
+            x = at + size;
         }
-        icons::paint(painter, icon, pos2(x, min.y), size, color);
-        x += size;
-    }
+    };
+    paint([
+        Some((Icon::MicOff, held(p.moderator_muted), mic)),
+        speaker.map(|color| (Icon::Speaker, color, 1.0 - mic)),
+    ]);
+    let headset = (Icon::HeadsetOff, held(p.moderator_deafened), headset);
+    paint([Some(headset), None]);
 }
 
 /// A dashed circle (`border: 1.5px dashed`), as Chromium dashes a round

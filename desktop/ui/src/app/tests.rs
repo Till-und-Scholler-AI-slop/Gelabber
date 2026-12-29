@@ -432,25 +432,15 @@ fn a_narrow_channel_page_keeps_the_toasts_under_its_live_strip() {
 
 /// A call goes on outside the workspace, and its bar with it, as the
 /// web mounts its dock for every signed-in user (GEL-487): on the
-/// invite page the page's end scrolls clear of the bar, on the
 /// not-found page a toast keeps above it, and "Verlassen" takes the
-/// click on both.
+/// click.
 #[test]
-fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
+fn the_call_bar_shows_on_the_not_found_page() {
     use egui_kittest::kittest::{NodeT, Queryable};
-    use testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+    use testkit::{FakeApi, HOME, click, launcher, wait_for, workspace};
     let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
     let _config = crate::platform::paths::testing::TempConfig::new("app-call-bar-outside");
-    let api = FakeApi::start(true, |method, path, _| match (method, path) {
-        ("GET", "/invites/abc") => Some(Reply::json(serde_json::json!({
-            "server": {
-                "id": "00000000-0000-4000-8000-0000000000f1",
-                "name": "Spielwiese", "icon_url": null, "member_count": 3
-            },
-            "member": false
-        }))),
-        _ => workspace(method, path),
-    });
+    let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, "/");
     wait_for(&mut harness, "the shell", |h| {
         h.query_all_by_label("Wohnzimmer").next().is_some()
@@ -465,45 +455,6 @@ fn the_call_bar_shows_on_the_invite_and_not_found_pages() {
         });
     };
 
-    // Short, so the invite card reaches the bottom: without the bar's
-    // room the page's last button ends under the bar.
-    harness.set_size(egui::vec2(1280.0, 420.0));
-    in_call(&mut harness);
-    harness
-        .state_mut()
-        .app()
-        .expect("app")
-        .navigate("/invite/abc");
-    wait_for(&mut harness, "the invite", |h| {
-        h.query_by_label("Beitreten").is_some()
-    });
-    wait_for(&mut harness, "the call bar on the invite page", |h| {
-        h.query_by_label("Verlassen").is_some()
-    });
-    harness.event(egui::Event::PointerMoved(egui::pos2(640.0, 100.0)));
-    for _ in 0..10 {
-        harness.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -200.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-    }
-    harness.run_steps(30);
-    // At the page's end the card (its last button, then its padding
-    // and border) ends above the bar's top edge.
-    let card_end =
-        harness.get_by_label("Abbrechen").rect().bottom() + crate::theme::space::S8 + 1.0;
-    let bar_top = harness.ctx.content_rect().bottom() - crate::theme::layout::DOCK_HEIGHT;
-    assert!(
-        card_end <= bar_top,
-        "the card ends at {card_end}, the bar starts at {bar_top}"
-    );
-    click(&mut harness, "Verlassen");
-
-    harness.set_size(egui::vec2(1280.0, 800.0));
     in_call(&mut harness);
     harness
         .state_mut()
@@ -788,7 +739,7 @@ fn an_app_too_old_for_its_server_says_so() {
     testkit::wait_for_label(&mut harness, "Update herunterladen");
     assert!(
         harness
-            .query_by_label_contains("Diese App ist zu alt für diesen Server")
+            .query_by_label_contains("Diese App ist zu alt")
             .is_some()
     );
     let recording = crate::platform::open_testing::Recording::start();
@@ -814,7 +765,7 @@ fn a_server_too_old_for_its_app_says_so() {
     testkit::wait_for_label(&mut harness, "Später");
     assert!(
         harness
-            .query_by_label_contains("Dieser Server ist zu alt für diese App")
+            .query_by_label_contains("Dein Betreiber muss Gelabber aktualisieren")
             .is_some()
     );
     assert!(harness.query_by_label("Update herunterladen").is_none());
@@ -844,7 +795,7 @@ fn a_supported_or_unnamed_server_version_shows_nothing() {
     }
 }
 
-/// "Server antwortet nicht" links to the status page the instance
+/// "Gelabber antwortet nicht" links to the status page the instance
 /// names (`status_url` of `/public-pages.json`, GEL-308), in the
 /// browser; without one there is no link.
 #[test]
@@ -980,11 +931,12 @@ fn unsaved_settings(
         }
         workspace(method, path)
     });
-    let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+    let page = format!("/s/{HOME}/settings#server-settings-auftritt");
+    let mut harness = launcher(&api, &page);
     wait_for_label(&mut harness, "Servername");
     wait_until_idle(&mut harness);
     crate::screens::auth::tests::type_into(&mut harness, "Servername", " neu");
-    wait_for_label(&mut harness, "Zurücksetzen");
+    wait_for_label(&mut harness, "Nicht gespeichert");
     assert!(harness.state_mut().app().expect("the app").nav().unsaved());
     (api, harness)
 }

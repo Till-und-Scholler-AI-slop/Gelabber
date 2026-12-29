@@ -9,98 +9,35 @@ import type {
   ServerDetail,
   ServerRole,
 } from "./types.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "./fixtures.testing.ts";
 
-const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, name: string): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids: [],
-});
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
+const member = (user_id: string, name: string): Member =>
+  fakeMember(user_id, name, { role: user_id === "lena" ? "owner" : "member" });
 const server = (
   permissions: Permission[],
   members = [member("lena", "Lena"), member("jonas", "Jonas")],
-): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Spieleabend",
-  owner_id: "lena",
-  created_at,
-  role: "member",
-  permissions,
-  member_permissions: ["view_channels"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members,
-  // Out of position order on purpose.
-  roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Spieleabend",
+    owner_id: "lena",
+    role: "member",
+    permissions,
+    member_permissions: ["view_channels"],
+    members,
+    // Out of position order on purpose.
+    roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+  });
 const channel = (
   access: Partial<Pick<Channel, "limited" | "role_ids" | "member_ids">> = {},
-): Channel => ({
-  id: "c1",
-  server_id: "s1",
-  category_id: null,
-  name: "planung",
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  ...access,
-});
+): Channel => fakeChannel("c1", { name: "planung", ...access });
 const audience = (c: Channel) => channelStart(server([]), c, false).audience;
 
 afterEach(() => setLocale("de"));

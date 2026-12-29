@@ -320,7 +320,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         c.danger_bg,
         mix(c.danger_bg, Color32::BLACK, 0.12),
     );
-    painter.rect_filled(leave, corner(theme.radius.md), fill);
+    painter.rect_filled(leave, corner(theme.radius.sm), fill);
     let pad = if leave_label.is_some() { 13.0 } else { 9.0 };
     icons::paint(
         &painter,
@@ -679,7 +679,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tooltip::new(&names).on_hover_or_focus(&response, Side::Above);
         }
         if response.hovered() {
-            painter.rect_filled(button, corner(theme.radius.md), c.hover);
+            painter.rect_filled(button, corner(theme.radius.sm), c.hover);
         }
         let under = if response.hovered() { c.hover } else { c.panel };
         let mut ax = button.left() + 6.0;
@@ -688,9 +688,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             // The 2px panel ring (room.css wins over the green one), the
             // glow over it.
             painter.circle_filled(r.center(), 14.0, under);
-            if p.speaking {
-                look::speaking_ring(ui, &painter, r, false);
-            }
+            let ring = look::speaking(ui, (Some(p.id), &p.account), p.speaking);
+            look::speaking_ring(ui, &painter, r, false, ring);
             common::avatar(
                 ui,
                 app.images,
@@ -1304,7 +1303,7 @@ fn settings_arrow(
     let lit = open || response.hovered();
     if lit {
         ui.painter()
-            .rect_filled(rect, corner(theme.radius.md), c.hover);
+            .rect_filled(rect, corner(theme.radius.sm), c.hover);
     }
     let fg = if lit { c.text } else { c.muted };
     let at = pos2(rect.center().x - 6.0, cy - 6.0);
@@ -1418,7 +1417,7 @@ fn control(
     let painter = ui.painter();
     painter.rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         fill,
         Stroke::NONE,
         StrokeKind::Inside,
@@ -1520,7 +1519,7 @@ fn status(
             let bars = Rect::from_min_size(pos2(x, cy - 18.0), Vec2::splat(36.0));
             let level = state.quality.min(4);
             if response.hovered() {
-                painter.rect_filled(bars, corner(theme.radius.md), c.hover);
+                painter.rect_filled(bars, corner(theme.radius.sm), c.hover);
             }
             let tone = match level {
                 4 | 3 => c.online,
@@ -1562,7 +1561,7 @@ fn status(
                 *other == CallStatus::Connecting && !crate::theme::motion::reduced(ui.ctx());
             let alpha = if pulses {
                 let t = ui.input(|i| i.time) as f32;
-                ui.ctx().request_repaint();
+                crate::widgets::motion::keep_moving(ui.ctx());
                 let phase = (t / 1.2).fract();
                 let k = if phase < 0.5 {
                     phase * 2.0
@@ -1841,7 +1840,6 @@ fn live_menu(
     let reason = live_unavailable(can_live, state.live_seat);
     let shown = Popover::new("live-menu", button.rect)
         .align_end()
-        .scrolls()
         .min_width(320.0)
         .show(&ctx, |ui| {
             let theme = Theme::of(ui.ctx());
@@ -2080,7 +2078,7 @@ fn own_live(
         Tooltip::new(&tip).on_hover_or_focus(&response, Side::Above);
     }
     let painter = ui.painter().clone();
-    painter.rect_filled(rect, corner(theme.radius.md), c.live);
+    painter.rect_filled(rect, corner(theme.radius.sm), c.live);
     let mut cx = rect.left() + 9.0;
     icons::paint(&painter, Icon::Live, pos2(cx, cy - 8.5), 17.0, c.on_live);
     cx += 17.0 + 4.0;

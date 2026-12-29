@@ -460,7 +460,6 @@ fn found_row(found: &Found, theme: &Theme) -> Row {
     Row {
         label,
         detail: Some(detail),
-        note: None,
         trailing: None,
         icon: RowIcon::Glyph(icon),
         badge: Badge::default(),
@@ -479,7 +478,6 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
             e.label.clone()
         },
         detail: e.detail.clone(),
-        note: None,
         trailing: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm | Kind::Person, _) => RowIcon::Avatar {
@@ -552,27 +550,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let rows: Vec<Row> = found.iter().map(|f| found_row(f, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
     let mut picked = None;
-    let output = Modal::new("quick-switcher", shell::switcher_title()).show(
-        &ctx,
-        |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            picked = picker::show(
-                ui,
-                app.images,
-                "quick-switcher",
-                &mut s.picker,
-                shell::switcher_label(),
-                shell::switcher_placeholder(),
-                &rows,
-                &empty,
-                s.waiting.is_some(),
-            );
-            // The hint: body gap 20 + margin-top 12.
-            ui.add_space(32.0);
-            text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
-        },
-        None,
-    );
+    let output = Modal::new("quick-switcher", shell::switcher_title())
+        .quick()
+        .show(
+            &ctx,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                picked = picker::show(
+                    ui,
+                    app.images,
+                    "quick-switcher",
+                    &mut s.picker,
+                    shell::switcher_label(),
+                    shell::switcher_placeholder(),
+                    &rows,
+                    &empty,
+                    s.waiting.is_some(),
+                );
+                // The hint: body gap 20 + margin-top 12.
+                ui.add_space(32.0);
+                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
+            },
+            None,
+        );
     if let Some(i) = picked {
         match &found[i] {
             Found::Place(Entry {

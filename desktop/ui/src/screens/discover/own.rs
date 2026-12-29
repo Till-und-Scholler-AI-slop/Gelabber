@@ -8,13 +8,14 @@ use gelabber_client::{OwnJoinRequest, RequestState};
 use gelabber_i18n::discovery as texts;
 use uuid::Uuid;
 
-use super::{Answer, DESCRIPTION, META, NAME, State};
+use super::{Answer, State};
 use crate::app::AppCtx;
+use crate::route::Route;
 use crate::rules::format_day;
 use crate::task::{Pending, poll};
-use crate::text::Block;
+use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::Button;
+use crate::widgets::{Button, empty};
 
 #[derive(Default)]
 pub(super) struct Own {
@@ -72,14 +73,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx) {
     super::follow_account(s, super::account(app));
     super::take_answers(app, s);
     s.own.follow(ui.ctx(), app);
-    super::column(ui, "own-requests", |ui| {
-        super::head(ui, texts::own_title(), texts::own_lead());
-        ui.add_space(18.0);
-        content(ui, app, s);
+    let page = ui.max_rect();
+    super::column(ui, "own-requests", texts::own_title(), |ui| {
+        content(ui, app, s, page);
     });
 }
 
-fn content(ui: &mut Ui, app: &AppCtx, s: &mut State) {
+fn content(ui: &mut Ui, app: &mut AppCtx, s: &mut State, page: Rect) {
     let Some(rows) = s.own.rows.clone() else {
         if s.own.failed {
             let loading = s.own.request.is_some();
@@ -90,7 +90,21 @@ fn content(ui: &mut Ui, app: &AppCtx, s: &mut State) {
         return;
     };
     if rows.is_empty() {
-        super::nothing(ui, texts::own_empty());
+        let listed = super::shown(&s.status) == Some(true);
+        let way = if listed {
+            texts::own_empty_discover()
+        } else {
+            gelabber_i18n::servers::join_title()
+        };
+        let rest = super::rest(ui, page);
+        if empty(ui, rest, texts::own_empty(), vec![Button::new(way)]).is_some() {
+            if listed {
+                app.nav
+                    .navigate(&Route::Discover(Default::default()).path());
+            } else {
+                crate::screens::shell::join::open(ui.ctx());
+            }
+        }
         return;
     }
     let top = ui.cursor().min;
@@ -131,7 +145,7 @@ fn row(ui: &mut Ui, app: &AppCtx, request: &OwnJoinRequest, width: f32, withdraw
     let mut lines = vec![(
         egui::Role::Heading,
         request.name.clone(),
-        Block::wrapped(ui, &request.name, NAME, c.text, text_w),
+        Block::wrapped(ui, &request.name, text::TITLE_SM, c.text, text_w),
     )];
     let mut line = |text: String, style, color| {
         let block = Block::wrapped(ui, &text, style, color, text_w);
@@ -142,10 +156,10 @@ fn row(ui: &mut Ui, app: &AppCtx, request: &OwnJoinRequest, width: f32, withdraw
         if let Some(at) = request.retry_at {
             text = format!("{text}. {}", texts::actions_declined_until(&format_day(at)));
         }
-        line(text, DESCRIPTION, c.text);
+        line(text, text::BODY, c.text);
     }
     let asked = texts::own_requested_on(&format_day(request.created_at));
-    line(asked, META, c.muted);
+    line(asked, text::META, c.muted);
 
     // Rows as in the directory: 14 + 13 around the text or the tile, 1
     // between the lines and for the rule.
@@ -162,7 +176,7 @@ fn row(ui: &mut Ui, app: &AppCtx, request: &OwnJoinRequest, width: f32, withdraw
     super::tile(
         ui,
         app,
-        pos2(top.x, mid - 28.0),
+        Rect::from_center_size(pos2(top.x + 28.0, mid), egui::Vec2::splat(56.0)),
         request.server_id,
         &request.name,
         icon,

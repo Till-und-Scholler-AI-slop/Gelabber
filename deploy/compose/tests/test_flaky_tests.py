@@ -275,13 +275,15 @@ class Workflows(unittest.TestCase):
             jobs = {job_id: job for job_id, job in yaml.safe_load((ROOT / workflow).read_text())['jobs'].items()
                     if any('nextest run' in str(step.get('run', '')) for step in job.get('steps', []))}
             self.assertTrue(jobs, workflow)
+            all_used = set()
             for job_id, job in jobs.items():
                 steps = job['steps']
                 runs = '\n'.join(str(step.get('run', '')) for step in steps)
                 summary = re.search(r'flaky_tests\.py summary (.*)', runs).group(1).split()
                 upload = next(step['with']['path'] for step in steps if step.get('name') == 'Upload the test report')
                 used = sorted(set(re.findall(r'nextest run --profile (\S+) ', runs)))
-                self.assertIn('ci', used)
+                self.assertTrue(used, f'{job_id} names no profile')
+                all_used.update(used)
                 for name in used:
                     with self.subTest(job=job_id, profile=name):
                         profile = dict(profiles['ci'], **profiles[name])
@@ -290,6 +292,7 @@ class Workflows(unittest.TestCase):
                         report = f'{workspace}/target/nextest/{name}/{profile["junit"]["path"]}'
                         self.assertIn(report, summary)
                         self.assertIn(report, upload)
+            self.assertIn('ci', all_used)
 
     def test_push_runs_record_the_reports_of_both_workspaces(self):
         ci = (ROOT / '.github/workflows/ci.yml').read_text()
@@ -298,7 +301,8 @@ class Workflows(unittest.TestCase):
         self.assertIn('pattern: junit-*', job)
         self.assertIn('flaky_tests.py issues junit\n', job)
         self.assertIn("github.event_name == 'push'", job)
-        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux', 'junit-desktop-windows'):
+        for name in ('junit-rust-${{ matrix.part }}', 'junit-desktop-linux', 'junit-desktop-linux-app',
+                     'junit-desktop-windows'):
             self.assertIn(f'name: {name}\n', ci + (ROOT / '.github/workflows/desktop-native.yml').read_text())
 
 

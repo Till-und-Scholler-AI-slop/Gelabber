@@ -7,6 +7,7 @@ import {
   card,
   followed,
   World,
+  message,
 } from "./forumWorld.testing.tsx";
 import type { PostCard } from "./types.ts";
 
@@ -257,36 +258,30 @@ it("keeps the server's overview from saying that everything was read", async () 
   await expect.element(read).toBeVisible();
 });
 
-it("searches the forum: posts by their title, and messages with their post", async () => {
-  world.posts = [card("frage", 1), card("karten", 2)];
+/** Answers the server's search for "karten" with `posts` and one message of
+ * the post `title`. */
+function answerSearch(posts: () => PostCard[], title: string) {
   world.instead = ({ path }) =>
     path === "/api/servers/s1/messages/search"
       ? {
           status: 200,
           body: {
             messages: [
-              {
-                id: "m1",
-                channel_id: "frage",
-                author: { id: "tom", name: "Tom", avatar_url: null },
-                content: "Fünf Karten",
-                created_at: "2026-12-01T12:00:00Z",
-                edited_at: null,
-                attachments: [],
-                reactions: [],
-                mentions: [],
-                mention_everyone: false,
-                revision: 1,
-              },
+              message({ channel_id: "frage", content: "Fünf Karten" }),
             ],
             has_more: false,
             total: 1,
             matched: ["karten"],
-            posts: [world.posts[1]],
-            places: { frage: { forum_id: "hilfe", title: "Wie viele?" } },
+            posts: posts(),
+            places: { frage: { forum_id: "hilfe", title } },
           },
         }
       : undefined;
+}
+
+it("searches the forum: posts by their title, and messages with their post", async () => {
+  world.posts = [card("frage", 1), card("karten", 2)];
+  answerSearch(() => [world.posts[1]], "Wie viele?");
   const { at } = await world.open("hilfe");
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
@@ -310,34 +305,7 @@ it("finds no post by its title in a forum whose content warning is not confirmed
     card("Karten sterben", 1),
     card("Karten kaufen", 2, { forum_id: "galerie" }),
   ];
-  world.instead = ({ path }) =>
-    path === "/api/servers/s1/messages/search"
-      ? {
-          status: 200,
-          body: {
-            messages: [
-              {
-                id: "m1",
-                channel_id: "frage",
-                author: { id: "tom", name: "Tom", avatar_url: null },
-                content: "Fünf Karten",
-                created_at: "2026-12-01T12:00:00Z",
-                edited_at: null,
-                attachments: [],
-                reactions: [],
-                mentions: [],
-                mention_everyone: false,
-                revision: 1,
-              },
-            ],
-            has_more: false,
-            total: 1,
-            matched: ["karten"],
-            posts: found,
-            places: { frage: { forum_id: "hilfe", title: "Wer stirbt?" } },
-          },
-        }
-      : undefined;
+  answerSearch(() => found, "Wer stirbt?");
   await world.open("galerie");
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
@@ -364,19 +332,14 @@ it("searches again when a message or a post of the forum changes", async () => {
       ? {
           status: 200,
           body: {
-            messages: world.posts.map((post) => ({
-              id: "m1",
-              channel_id: post.id,
-              author: post.author,
-              content,
-              created_at: post.created_at,
-              edited_at: null,
-              attachments: [],
-              reactions: [],
-              mentions: [],
-              mention_everyone: false,
-              revision: 1,
-            })),
+            messages: world.posts.map((post) =>
+              message({
+                channel_id: post.id,
+                author: post.author,
+                content,
+                created_at: post.created_at,
+              }),
+            ),
             has_more: false,
             matched: ["karten"],
             posts: [],

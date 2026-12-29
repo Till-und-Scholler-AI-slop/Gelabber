@@ -487,10 +487,10 @@ fn mention_row(ui: &mut Ui, app: &AppCtx, row: &MentionRow, act: &mut Option<Act
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if response.hovered() {
-            common::fill(painter, rect, theme.radius.md, c.hover);
+            common::fill(painter, rect, theme.radius.sm, c.hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        common::focus_visible(ui, &response, rect, theme.radius.md);
+        common::focus_visible(ui, &response, rect, theme.radius.sm);
         if let Some(writer) = writer {
             Avatar::new(Some(writer.id), &writer.name)
                 .image(writer.avatar.as_deref(), app.images)
@@ -558,7 +558,7 @@ fn unread_tab(
         let words = shell::inbox_only(name);
         let block = common::line(ui, &words, text::UI, theme.c.text, width * 0.5);
         let chip = Rect::from_min_size(bar.min, vec2(12.0 + block.width() + 4.0 + 28.0, 32.0));
-        common::fill(ui.painter(), chip, theme.radius.md, theme.c.surface);
+        common::fill(ui.painter(), chip, theme.radius.sm, theme.c.surface);
         common::paint_mid(ui.painter(), &block, chip.left() + 12.0, chip.center().y);
         let chip_label = ui.interact(
             chip,
@@ -653,10 +653,10 @@ fn unread_row(ui: &mut Ui, app: &AppCtx, row: &UnreadRow, act: &mut Option<Act>)
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let painter = ui.painter().clone();
     if response.hovered() {
-        common::fill(&painter, rect, theme.radius.md, c.hover);
+        common::fill(&painter, rect, theme.radius.sm, c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    common::focus_visible(ui, &response, open_rect, theme.radius.md);
+    common::focus_visible(ui, &response, open_rect, theme.radius.sm);
     let sign = Rect::from_min_size(
         pos2(rect.left() + 12.0, rect.center().y - 16.0),
         Vec2::splat(32.0),

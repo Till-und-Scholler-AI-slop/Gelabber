@@ -134,7 +134,6 @@ impl Dialog {
                         let row = Row {
                             label: member.name.clone(),
                             detail: None,
-                            note: None,
                             trailing: asked.then(|| texts::ring_asked().to_owned()),
                             icon: RowIcon::Avatar {
                                 id: Some(member.user_id),

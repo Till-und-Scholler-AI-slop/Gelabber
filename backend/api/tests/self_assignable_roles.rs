@@ -60,7 +60,7 @@ fn id_of(client: &Client) -> Uuid {
 }
 
 /// The option and a flag exclude each other, whichever comes second.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_with_a_flag_cannot_be_picked_and_a_pickable_one_gets_none(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -100,7 +100,7 @@ async fn a_role_with_a_flag_cannot_be_picked_and_a_pickable_one_gets_none(pool: 
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_description_is_one_line_of_a_hundred_characters(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let role = r.regulars.clone();
@@ -120,7 +120,7 @@ async fn a_description_is_one_line_of_a_hundred_characters(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn picking_and_dropping_a_role_opens_and_closes_its_channels(pool: PgPool) {
     let (state, mut owner, mut bob, sid, mut ws) = watched(pool.clone()).await;
     let games = pickable(&mut owner, sid, "Spiele").await;
@@ -168,7 +168,7 @@ async fn picking_and_dropping_a_role_opens_and_closes_its_channels(pool: PgPool)
     assert_eq!(assigned, 1, "only the manager's: {log:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_servers_pickable_roles_can_be_picked(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -211,7 +211,7 @@ async fn only_the_servers_pickable_roles_can_be_picked(pool: PgPool) {
 
 /// "Spiele" stands above every other role; whoever picks it still ranks
 /// where their other roles put them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picked_role_gives_no_rank(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -256,7 +256,7 @@ async fn a_picked_role_gives_no_rank(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picked_role_ends_no_waiting_period_and_keeps_nobody_from_pruning(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -291,7 +291,7 @@ async fn a_picked_role_ends_no_waiting_period_and_keeps_nobody_from_pruning(pool
 
 /// The step after joining: for who joins while there are roles to pick,
 /// until they close it, once per membership.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joining_offers_the_roles_once(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -324,7 +324,7 @@ async fn joining_offers_the_roles_once(pool: PgPool) {
     assert_eq!(detail(&mut emil, sid).await["role_choice"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_copy_takes_the_option_and_the_description_and_the_log_names_both(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let change = json!({ "description": "Für Rundenspiele", "self_assignable": true });

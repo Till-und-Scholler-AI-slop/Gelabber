@@ -51,26 +51,10 @@ pub(super) fn overlays(
             crate::widgets::Popover::new(("role-card", role), anchor)
                 .min_width(160.0)
                 .show(&ctx, |ui| {
-                    // `.lr-role-card__name`, in the role's colour or with
-                    // its dot; `__count` 2px under it.
                     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
                     let tint = theme.role_name(color);
                     let style = TextStyle::new(14.0, 600.0, 1.5);
-                    let title = Block::single(ui, &name, style, tint.unwrap_or(c.text));
-                    let dot = if tint.is_none() { 6.0 + 8.0 } else { 0.0 };
-                    let size = vec2(title.width() + dot, title.height());
-                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    title.paint(ui.painter(), rect.min);
-                    if tint.is_none() {
-                        let center = pos2(
-                            rect.left() + title.width() + 6.0 + 4.0,
-                            rect.top() + style.line_px() / 2.0,
-                        );
-                        let painter = ui.painter();
-                        crate::screens::shell::common::role_name_dot(
-                            painter, &theme, center, color,
-                        );
-                    }
+                    let response = crate::text::label(ui, &name, style, tint.unwrap_or(c.text));
                     response
                         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
                     let count = texts::mention_role_members(holders);

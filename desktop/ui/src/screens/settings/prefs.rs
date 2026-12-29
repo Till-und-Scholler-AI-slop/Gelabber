@@ -1127,7 +1127,7 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
     let (time, scroll) = if prefs.motion.reduced(ctx) {
         (0.0, ScrollAnimation::none())
     } else {
-        (crate::theme::motion::STANDARD, ScrollAnimation::default())
+        (crate::theme::motion::PANEL, ScrollAnimation::default())
     };
     if ctx.global_style().animation_time != time {
         ctx.all_styles_mut(|s| {

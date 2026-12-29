@@ -265,6 +265,9 @@ fn it_opens_from_the_overview_and_the_voice_channel_and_closes_to_them() {
 
     // "Leeren" asks first.
     click_role(&mut h, Role::Button, "Whiteboard");
+    wait_for_path(&mut h, &path());
+    // The app drops what comes for a board that is not open yet.
+    wait_until_idle(&mut h);
     api.gateway.push(someones_note());
     wait_for_label(&mut h, "Whiteboard, 1 Element");
     click(&mut h, "Leeren");

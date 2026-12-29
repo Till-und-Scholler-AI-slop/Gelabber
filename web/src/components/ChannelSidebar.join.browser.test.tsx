@@ -40,6 +40,9 @@ vi.mock("../voice/session.ts", async (importOriginal) => ({
 
 import { ChannelList } from "./ChannelSidebar.tsx";
 import { useVoiceChatState } from "./voiceChatState.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "./channelList.testing.tsx";
+import { coarsePointer } from "./touch.testing.ts";
 
 beforeEach(() => {
   session.joinVoice.mockClear();
@@ -48,65 +51,22 @@ beforeEach(() => {
 });
 
 const created_at = "2026-09-13T00:00:00Z";
-const channel = (id: string, kind: Channel["kind"]): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind,
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const serverWith = (permissions: Permission[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Spieleabend",
-  owner_id: "u1",
-  created_at,
-  role: "member",
-  permissions,
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [
-    channel("allgemein", "text"),
-    channel("sofa", "voice"),
-    channel("werkstatt", "voice"),
-  ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+const channel = (id: string, kind: Channel["kind"]): Channel =>
+  fakeChannel(id, { kind, created_at });
+const serverWith = (permissions: Permission[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Spieleabend",
+    owner_id: "u1",
+    created_at,
+    role: "member",
+    permissions,
+    channels: [
+      channel("allgemein", "text"),
+      channel("sofa", "voice"),
+      channel("werkstatt", "voice"),
+    ],
+  });
 
 /** The channel list in a router, as the workspace mounts it. `inCall`: the
  * voice channel the own call runs in. */
@@ -115,7 +75,6 @@ async function mount({
   inCall = null,
 }: { permissions?: Permission[]; inCall?: string | null } = {}) {
   const server = serverWith(permissions);
-  const noop = () => {};
   function Sidebar() {
     const { channelId } = useParams({ strict: false });
     return (
@@ -125,16 +84,7 @@ async function mount({
           rows={sidebarRows(server)}
           activeChannelId={channelId}
           voiceChannelId={inCall}
-          liveChannels={{}}
-          manageChannels={false}
-          onEditChannel={noop}
-          onDuplicateChannel={() => {}}
-          onCreateChannel={noop}
-          onEditCategory={noop}
-          onOpenProfile={noop}
-          onSetStatus={noop}
-          onChannelNotifications={noop}
-          onCategoryNotifications={noop}
+          {...quietList}
         />
         <Outlet />
         <p style={{ position: "fixed", right: 0, bottom: 0 }}>abseits</p>
@@ -371,19 +321,7 @@ describe("joining a voice channel from the channel list", () => {
         (line) => line.textContent,
       );
     const onTouch = async (permissions: Permission[]) => {
-      const real = window.matchMedia.bind(window);
-      const touch = vi
-        .spyOn(window, "matchMedia")
-        .mockImplementation((query) =>
-          query === "(pointer: coarse)"
-            ? ({
-                matches: true,
-                media: query,
-                addEventListener: () => {},
-                removeEventListener: () => {},
-              } as unknown as MediaQueryList)
-            : real(query),
-        );
+      const touch = coarsePointer();
       try {
         await mount({ permissions });
         await expect.element(row("sofa")).toBeVisible();

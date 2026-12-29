@@ -27,6 +27,7 @@ import type { Listing } from "../discover/types.ts";
 import { closeListingCard } from "../people/requests.ts";
 import { ListingCardHost } from "./ListingCardHost.tsx";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const film: Listing = {
   server_id: "s-film",
@@ -46,19 +47,7 @@ const film: Listing = {
 let listing: () => Promise<Listing>;
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u-ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u-ada", "Ada");
   listing = async () => film;
   server.api.mockImplementation(async (path) => {
     switch (path) {

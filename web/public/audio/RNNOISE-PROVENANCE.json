@@ -8,7 +8,8 @@
   "modelSha256": "4ac81c5c0884ec4bd5907026aaae16209b7b76cd9d7f71af582094a2f98f4b43",
   "emsdkImage": "emscripten/emsdk@sha256:af45409f3199d88db4b1b03af0098532c8fb33a375ac257463eeb0a622870d06",
   "emsdkVersion": "3.1.74",
-  "wasmSha256": "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c",
+  "wasmSha256": "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd",
+  "weights": "int8 for the seven large layers (DISABLE_DEBUG_FLOAT, upstream's default)",
   "license": "RNNOISE-LICENSE.txt",
   "format": {
     "sampleRate": 48000,

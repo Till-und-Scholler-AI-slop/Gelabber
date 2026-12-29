@@ -6,10 +6,12 @@
 
 pub(crate) mod access;
 mod active_calls;
+pub mod add_friend;
 mod arranging;
 mod blocked;
 pub mod blocks;
 pub(crate) mod call_status;
+mod channel_dialog;
 mod channel_moves;
 pub(crate) mod channel_sidebar;
 mod collapsed;
@@ -28,11 +30,13 @@ pub mod groups;
 mod home;
 mod invite_friends;
 mod invite_roles;
+pub mod join;
 mod join_steps;
 mod joins_pause;
 pub(crate) mod member_messages;
 mod members;
 mod new_channel;
+mod new_server;
 pub(crate) mod operator;
 pub(crate) mod operator_messages;
 pub mod operator_notice;
@@ -45,10 +49,12 @@ pub(crate) mod preview;
 mod rail;
 mod role_choice;
 pub(crate) mod row_menu;
-mod rules;
+pub(crate) mod rules;
 pub(crate) mod server_profile;
 mod state;
 pub(crate) mod status_editor;
+#[cfg(test)]
+mod tests_channel_dialog;
 #[cfg(test)]
 mod tests_content_notice;
 #[cfg(test)]
@@ -103,7 +109,7 @@ use crate::screens::chat::composer::Tool;
 use crate::screens::layout::{self, Columns, RAIL_WIDTH};
 use crate::screens::{chat, discover, server_settings, settings, voice, whiteboard};
 use crate::theme::{Theme, in_sidebar, layout::DOCK_HEIGHT};
-use crate::widgets::hairline_v;
+use crate::widgets::{edge_v, page_nav};
 
 pub use state::{Memory, Place};
 
@@ -161,6 +167,19 @@ pub fn leave_server(ctx: &egui::Context, client: &gelabber_client::Client, serve
 /// when the list came.
 fn leave_settled(failed: bool, list_loaded: bool, listed: bool) -> bool {
     failed || (list_loaded && !listed)
+}
+
+/// Whether the page stands beside the rail alone: it has no list, as the
+/// directory, or there is none yet, before the first server.
+fn sidebarless(ctx: &egui::Context, app: &AppCtx, route: &Route) -> bool {
+    match route {
+        _ if crate::screens::missing(ctx, app) => true,
+        Route::Discover(_) | Route::OwnRequests => true,
+        Route::Home => app
+            .client
+            .with_state(|s| s.servers_loaded && s.servers.is_empty()),
+        _ => false,
+    }
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx) {
@@ -237,7 +256,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // A narrow window shows the list over the page instead (GEL-259).
     let beside = members_shown && layout::members_beside(screen.width());
     let over = members_shown && !beside;
-    let cols = layout::columns(ui.ctx(), screen, members_shown);
+    let mut cols = layout::columns(ui.ctx(), screen, members_shown);
+    let bare = sidebarless(ui.ctx(), app, &route);
+    let slide = egui::Id::unique("gelabber-sidebar-slide");
+    if bare {
+        crate::widgets::unfold::openness(ui.ctx(), slide, false);
+        (cols.sidebar, cols.sidebar_open, cols.over) = (0.0, 0.0, false);
+    }
     // Kino's bar spans the window; otherwise it starts where the page does.
     let bar = bar_height(ui, app, screen, (!kino).then_some(cols));
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
@@ -259,7 +284,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         return;
     }
 
-    let folded = layout::collapsed(ui.ctx());
+    let folded = layout::collapsed(ui.ctx()) || bare;
     let rail_full = Rect::from_min_max(
         screen.min,
         pos2(screen.left() + RAIL_WIDTH, screen.bottom()),
@@ -280,6 +305,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         pos2(rail.right(), screen.top()),
         pos2(rail.right() + cols.sidebar, screen.bottom()),
     );
+    // After a page without a list the page moves off this one.
+    if !bare {
+        cols.sidebar *= crate::widgets::unfold::openness(ui.ctx(), slide, true);
+    }
     // The sidebar's own part ends where the user panel starts. The panel
     // is one strip with the call bar: a bar taller with a notice in its own
     // row makes it as tall, so their top lines meet (GEL-515).
@@ -300,7 +329,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let sidebars = theme.sidebars.as_ref().unwrap_or(&theme);
     if folded {
         ui.painter().rect_filled(dock, 0.0, sidebars.c.rail);
-        hairline_v(
+        edge_v(
             ui.painter(),
             sidebars,
             dock.right() - 1.0,
@@ -309,7 +338,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     } else {
         let fill = sidebars.sidebar_fill();
         fill.paint(ui.painter(), column, CornerRadius::ZERO, Stroke::NONE);
-        hairline_v(
+        edge_v(
             ui.painter(),
             sidebars,
             column.right() - 1.0,
@@ -323,23 +352,40 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         | Route::Channel(s, _)
         | Route::ServerSettings(s)
         | Route::Whiteboard(s) => (Some(s), false, Some(s)),
-        Route::Dms | Route::Friends | Route::DmRequests | Route::OperatorMessages => {
-            (None, true, None)
-        }
+        Route::Dms | Route::Friends | Route::OperatorMessages => (None, true, None),
         Route::Dm(c) => (None, true, Some(c)),
         _ => (None, false, None),
     };
     in_sidebar(ui, |ui| rail::show(ui, app, rail, active_server, dm_active));
     // Before the pages: an open row menu takes Esc and the arrows first.
     row_menu::show(ui, app);
+    // Server settings have their pages in the channel list's place; what
+    // comes there fades in.
+    let lists_pages = matches!(route, Route::ServerSettings(s) if server_settings::has_pages(app, s))
+        && blocked_route(app, &route).is_none();
+    let list = if lists_pages { "settings" } else { "channels" };
+    let list_shown = page_nav::enter(ui.ctx(), "shell-sidebar", list, None).shown;
+    let channels = |ui: &mut Ui, app: &mut AppCtx, s, channel, overview| {
+        in_sidebar(ui, |ui| {
+            let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+            side.multiply_opacity(list_shown);
+            channel_sidebar::show(&mut side, app, sidebar, s, channel, overview);
+        });
+    };
+    friends::settle(ui.ctx(), app);
     // The navigation ends with the user panel; the page (`<main>`) follows.
     let main_at = pos2(cols.page_left(screen), screen.top());
     // Then, as the web's DOM has them, the channel list's edge and the
     // button at the page's start; edges::paint draws them over the page.
     let panel = |ui: &mut Ui, app: &mut AppCtx| {
         in_sidebar(ui, |ui| user_panel::show(ui, app, dock, context));
-        edges::channels(ui, column, cols, !folded);
-        edges::toggle(ui, main_at.x, main_at.y);
+        if !bare {
+            edges::channels(ui, column, cols, !folded);
+        }
+        // Where the settings have their list as a page, "Zurück" stands here.
+        if !bare && !(folded && lists_pages) {
+            edges::toggle(ui, main_at.x, main_at.y);
+        }
         crate::app::content_anchor(ui, main_at);
     };
     // SelectedServer: a server an operator blocked opens to its notice.
@@ -347,6 +393,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // Folded, the sidebars draw nothing; the shortcuts work without them.
     let open = !folded;
     match route.clone() {
+        _ if crate::screens::missing(ui.ctx(), app) => {
+            panel(ui, app);
+            let page = layout::page_rect(content, cols, false);
+            crate::screens::auth::not_found::pane(&mut page_ui(ui, page, cols), app, page);
+        }
         _ if let Some(server) = &blocked_server => {
             if open {
                 in_sidebar(ui, |ui| {
@@ -368,9 +419,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     }
                     _ => None,
                 };
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, channel, channel.is_none())
-                });
+                channels(ui, app, s, channel, channel.is_none());
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -378,9 +427,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::Server(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, true)
-                });
+                channels(ui, app, s, None, true);
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, beside);
@@ -400,9 +447,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             // A post stands in the lists as its forum.
             let listed = app.client.with_state(|state| state.listed_channel(c));
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, Some(listed), false)
-                });
+                channels(ui, app, s, Some(listed), false);
             }
             panel(ui, app);
             let voice_room = is_voice(app, c);
@@ -429,9 +474,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::ServerSettings(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, false);
-                });
+                if lists_pages {
+                    in_sidebar(ui, |ui| {
+                        let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
+                        side.multiply_opacity(list_shown);
+                        server_settings::sidebar(&mut side, app, s);
+                    });
+                } else {
+                    channels(ui, app, s, None, false);
+                }
             }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
@@ -439,9 +490,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         Route::Whiteboard(s) => {
             if open {
-                in_sidebar(ui, |ui| {
-                    channel_sidebar::show(ui, app, sidebar, s, None, false)
-                });
+                channels(ui, app, s, None, false);
             }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
@@ -473,14 +522,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             friends::friends_page(&mut main, app, layout::page_rect(content, cols, false));
-        }
-        Route::DmRequests => {
-            if open {
-                in_sidebar(ui, |ui| dm_sidebar::show(ui, app, sidebar, None));
-            }
-            panel(ui, app);
-            let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
-            friends::requests_page(&mut main, app, layout::page_rect(content, cols, false));
         }
         Route::OperatorMessages => {
             if open {
@@ -515,64 +556,24 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
         }
         Route::Discover(search) => {
-            if open {
-                in_sidebar(ui, |ui| {
-                    let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
-                    discover::sidebar(&mut side, app, Some(&search));
-                });
-            }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             discover::page(&mut main, app, &search);
         }
-        // Beside the directory while there is one.
         Route::OwnRequests => {
-            if open && discover::enabled(ui.ctx(), app) == Some(true) {
-                in_sidebar(ui, |ui| {
-                    let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
-                    discover::sidebar(&mut side, app, None);
-                });
-            } else if open {
-                in_sidebar(ui, |ui| channel_sidebar::brand(ui, sidebar));
-            }
             panel(ui, app);
             let mut main = page_ui(ui, layout::page_rect(content, cols, false), cols);
             discover::own::page(&mut main, app);
-        }
-        Route::Operator(page) => {
-            if open {
-                in_sidebar(ui, |ui| channel_sidebar::brand(ui, sidebar));
-            }
-            panel(ui, app);
-            let path = operator::web_path(page.as_deref());
-            let page = layout::page_rect(content, cols, false);
-            operator::show(&mut page_ui(ui, page, cols), app, page, &path);
         }
         _ => {
             // `/`: the brand sidebar; the page sends the user on.
             if open {
                 in_sidebar(ui, |ui| channel_sidebar::brand(ui, sidebar));
             }
-            let empty = app
-                .client
-                .with_state(|s| s.servers_loaded && s.servers.is_empty());
-            if empty && open {
-                let block = crate::text::Block::wrapped(
-                    ui,
-                    gelabber_i18n::shell::no_servers(),
-                    crate::text::BODY.line_height(1.6),
-                    sidebars.c.muted,
-                    sidebar.width() - 1.0 - 44.0,
-                );
-                block.paint(
-                    ui.painter(),
-                    pos2(sidebar.left() + 22.0, sidebar.top() + 52.0 + 24.0),
-                );
-            }
             panel(ui, app);
             let page = layout::page_rect(content, cols, false);
             if !home::redirect(ui, app) {
-                home::welcome(&mut page_ui(ui, page, cols), app, page);
+                home::first_server(&mut page_ui(ui, page, cols), app, page);
             } else if home::loading(ui.ctx(), app) {
                 crate::widgets::skeleton::main(
                     &page_ui(ui, page, cols),
@@ -602,7 +603,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     call_bar(ui, app, screen, Some(cols));
     preview::banner(ui.ctx(), app, &route);
     joins_pause::banner(ui.ctx(), app, &route);
-    rules::banner(ui.ctx(), app, &route);
     join_steps::open(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
@@ -646,7 +646,7 @@ fn voice_page(
             // Beside the stage, the stage's button closes it.
             chat::voice_chat(&mut side, app, server, channel, true);
             // `border-left` of the column, over what the chat painted.
-            hairline_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
+            edge_v(ui.painter(), &Theme::of(ui.ctx()), split, page.y_range());
         }
         layout::ChatLayout::Panel => {
             let mut main = page_ui(ui, page, cols);
@@ -1053,11 +1053,7 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         }
         None if matches!(
             route,
-            Route::Dms
-                | Route::Friends
-                | Route::DmRequests
-                | Route::OperatorMessages
-                | Route::Dm(_)
+            Route::Dms | Route::Friends | Route::OperatorMessages | Route::Dm(_)
         ) =>
         {
             app.client.with_state(|s| {
@@ -1217,9 +1213,9 @@ mod tests {
         let (a, b, server) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
         switch_account(&ctx, a);
         state::remember(&ctx, Some(a), |m| m.place = Some(Place::Server(server)));
-        dialogs::open_add(&ctx, state::AddStep::Join);
+        join::open(&ctx);
         state::with(&ctx, |s| {
-            s.invite_prompt = Some((server, "Wohnzimmer".into()))
+            s.first_server = Some(new_server::Form::first("Wohnzimmer".into()))
         });
         overlays::ask(
             &ctx,
@@ -1241,7 +1237,7 @@ mod tests {
         switch_account(&ctx, b);
         assert!(!dialog_open(&ctx));
         assert!(!overlays::is_open(&ctx));
-        assert!(state::with(&ctx, |s| s.invite_prompt.is_none()));
+        assert!(state::with(&ctx, |s| s.first_server.is_none()));
         assert_eq!(
             memory_of(&ctx, a).and_then(|m| m.place),
             Some(Place::Server(server))
@@ -1259,7 +1255,7 @@ mod tests {
         let _config = TempConfig::new("shortcuts-modal");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "Zurück zum Server");
         controls::ask(
             &harness.ctx.clone(),
             controls::Confirm::danger("probe", "Wirklich?", None, "Ja"),

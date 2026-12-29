@@ -11,6 +11,7 @@ import {
   useVoice,
 } from "./session.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { silentGateway } from "./gateway.testing.ts";
 
 /** Every source the picker gave. */
 let picked: MediaStream[] = [];
@@ -34,15 +35,7 @@ beforeEach(() => {
   sent.mockClear();
   configureVoice({
     userId: () => "me",
-    gateway: {
-      send: sent,
-      onSig: () => () => {},
-      onErr: () => () => {},
-      onReady: () => () => {},
-      onAccount: () => () => {},
-      silent: () => false,
-      reconnect: () => {},
-    },
+    gateway: silentGateway(sent),
     getDisplayMedia: async () => {
       const stream = canvasStream();
       picked.push(stream);

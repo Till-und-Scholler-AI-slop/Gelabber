@@ -10,14 +10,12 @@ import {
   timeoutSignal,
 } from "./client.ts";
 import { useServerVersion } from "../serverVersion.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 type Call = { url: string; init: RequestInit };
 
 function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 
 function install(handler: (call: Call, index: number) => Response) {
@@ -223,16 +221,10 @@ describe("api client", () => {
         return jsonResponse(200, { user: null, csrf_token: "fresh" });
       }
       return jsonResponse(200, {
-        user: {
-          id: "u1",
+        user: fakeUser("u1", "U1", {
           email: "u1@example.test",
-          name: "U1",
-          username: "u1",
-          username_chosen: true,
-          avatar_url: null,
           created_at: "2026-01-01T00:00:00Z",
-          locale: "de",
-        },
+        }),
         csrf_token: "rotated",
       });
     });

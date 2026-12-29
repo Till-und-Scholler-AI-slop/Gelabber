@@ -148,7 +148,7 @@ async fn join_every_way(
     code
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn each_join_path_records_its_source(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -175,7 +175,7 @@ async fn each_join_path_records_its_source(pool: PgPool) {
 
 /// The code stays when the inviter's account goes; their name does not,
 /// from the moment they delete it, and the purge leaves the entry intact.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
     // Without a grace period (GEL-291): phase one runs at once.
     let mut state = state(pool);
@@ -221,7 +221,7 @@ async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
     assert_eq!(entry(&list, id_of(&cara)), &gone, "{list}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_moderators_read_the_joins(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -259,7 +259,7 @@ async fn only_moderators_read_the_joins(pool: PgPool) {
 
 /// A member from before the source was recorded has no entry; the clients
 /// show "Unknown" for them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_without_a_recorded_source_is_left_out(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -360,7 +360,7 @@ async fn lines_age(pool: &PgPool, interval: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -416,7 +416,7 @@ async fn each_join_path_writes_one_line_in_the_starter_channel(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_react_to_a_line_and_nobody_edits_it(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -467,7 +467,7 @@ async fn members_react_to_a_line_and_nobody_edits_it(pool: PgPool) {
     assert_eq!(announced(&mut ada, &channel).await, ["Cara"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_rejoins_within_a_day_gets_no_second_line(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -498,7 +498,7 @@ async fn who_rejoins_within_a_day_gets_no_second_line(pool: PgPool) {
     assert_eq!(announced(&mut ada, &second).await, ["Bob"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rush_writes_ten_lines_a_minute(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -534,7 +534,7 @@ async fn a_rush_writes_ten_lines_a_minute(pool: PgPool) {
     assert_eq!(announced(&mut ada, &channel).await.len(), 11);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_manages_the_server_chooses_the_channel_or_none(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -591,7 +591,7 @@ async fn whoever_manages_the_server_chooses_the_channel_or_none(pool: PgPool) {
 
 /// The line holds their name, so it does not stay with the messages they
 /// leave to the others.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_account_takes_its_line_along(pool: PgPool) {
     let mut state = state(pool);
     state.account_deletion_grace_days = 0;

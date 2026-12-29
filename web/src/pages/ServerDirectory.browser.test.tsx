@@ -17,6 +17,8 @@ import {
 } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const remote = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api/client.ts", async (original) => ({
@@ -45,19 +47,7 @@ beforeEach(() => {
     tag: null,
     tag_emoji: null,
   };
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u-ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u-ada", "Ada");
   remote.api.mockImplementation(
     async (_path: string, options?: { body?: Partial<ListingSettings> }) => {
       if (options?.body)
@@ -165,7 +155,7 @@ describe("a listed server marked 18+ and unmarked again", () => {
   };
 
   beforeEach(() => {
-    film = {
+    film = fakeServerDetail({
       id: "s-film",
       name: "Filmclub",
       icon_url: null,
@@ -173,40 +163,8 @@ describe("a listed server marked 18+ and unmarked again", () => {
       owner_id: "u-ada",
       created_at: "2026-01-01T00:00:00Z",
       permissions: ["manage_server"],
-      member_permissions: [],
-      blocked: false,
-      timeout_until: null,
-      waiting_until: null,
-      joins_pause: null,
-      default_notify_level: "all",
-      afk_channel_id: null,
-      afk_timeout_s: 900,
-      system_channel_id: null,
-      banner_url: null,
       description: "Jeden Freitag ein Film.",
-      role_choice: false,
-      join_approval: false,
-      join_request_prompt: null,
-      join_message_required: false,
-      needs_rules: false,
-      rail_folder: null,
-      stats_since: "2026-12-21T00:00:00Z",
-      adult: false,
-      adult_notice: false,
-      accent: null,
-      whiteboard: true,
-      webhooks: true,
-      welcome: null,
-      directory_join_mode: null,
-      channel_notices: [],
-      forums: true,
-      rules: null,
-      members: [],
-      channels: [],
-      categories: [],
-      roles: [],
-      emoji: [],
-    };
+    });
     const listing = remote.api.getMockImplementation()!;
     remote.api.mockImplementation(
       async (path: string, options?: { body?: { adult?: boolean } }) => {

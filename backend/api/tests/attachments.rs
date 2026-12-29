@@ -112,7 +112,7 @@ async fn put_object(client: &Client, attachment_id: &str, content_type: &str, by
         .expect("put");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn presign_requires_session_and_membership(pool: PgPool) {
     let mut anon = Client::new(pool.clone());
     anon.bootstrap().await;
@@ -147,7 +147,7 @@ async fn presign_requires_session_and_membership(pool: PgPool) {
     assert_eq!(denied.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn name_and_size_are_enforced(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -185,7 +185,7 @@ async fn name_and_size_are_enforced(pool: PgPool) {
 /// GEL-614: the operator raises the largest file. A 90 MB file goes up,
 /// joins a message and comes down whole; the clients read both limits
 /// from the upload quota, and a file over the setting is still refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_operator_sets_the_largest_file(pool: PgPool) {
     const MIB: i64 = 1024 * 1024;
     let state = common::state_with(pool, &[("API_ATTACHMENT_MAX_MB", "100")]);
@@ -227,7 +227,7 @@ async fn the_operator_sets_the_largest_file(pool: PgPool) {
 
 /// Without the setting the limits stay as they were: 25 MiB a file and
 /// 100 MiB a message, as the upload quota tells the clients.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_the_setting_the_limits_stay(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let quota = owner.send(Method::GET, "/api/me/upload-quota", None).await;
@@ -241,7 +241,7 @@ async fn without_the_setting_the_limits_stay(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_files_is_required_to_presign_and_attach(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -272,7 +272,7 @@ async fn send_files_is_required_to_presign_and_attach(pool: PgPool) {
     assert_eq!(denied.body["error"], "forbidden");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn message_carries_attachment_after_upload(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -368,7 +368,7 @@ async fn message_carries_attachment_after_upload(pool: PgPool) {
     assert_eq!(reuse.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn attachment_only_message_and_file_only_edit(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -410,7 +410,7 @@ async fn attachment_only_message_and_file_only_edit(pool: PgPool) {
     assert_eq!(edited.body["attachments"][0]["filename"], "a.png");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn jpeg_png_and_webp_bind_for_the_other_member(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -460,7 +460,7 @@ async fn jpeg_png_and_webp_bind_for_the_other_member(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mismatched_upload_is_dropped_and_not_referenced(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -511,7 +511,7 @@ async fn mismatched_upload_is_dropped_and_not_referenced(pool: PgPool) {
     assert_eq!(member_status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cannot_steal_someone_elses_upload(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -546,7 +546,7 @@ async fn cannot_steal_someone_elses_upload(pool: PgPool) {
 /// `?download=1` saves the file instead of showing it (#201 review): the
 /// picture link stays `inline`, the variant says `attachment`, with the exact
 /// name as `filename*` and a quote-free ASCII fallback.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn download_variant_asks_to_save_the_file(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -630,7 +630,7 @@ async fn post_files(client: &mut Client, channel_id: &str, ids: &[String]) -> (S
 /// GEL-306: a send repeated with the same nonce finds its files bound to
 /// the message it already wrote; it answers with that message, not with an
 /// error about the files.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_repeated_send_with_files_answers_with_the_first_message(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -648,7 +648,7 @@ async fn a_repeated_send_with_files_answers_with_the_first_message(pool: PgPool)
 }
 
 /// Issue #255: several files in one message, in the order they were sent.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn three_images_and_a_pdf_in_one_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -690,7 +690,7 @@ async fn three_images_and_a_pdf_in_one_message(pool: PgPool) {
     assert_eq!(headers["x-content-type-options"], "nosniff");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn eleventh_file_and_oversized_message_are_rejected(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -723,7 +723,7 @@ async fn eleventh_file_and_oversized_message_are_rejected(pool: PgPool) {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn declared_type_must_match_the_bytes(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -758,7 +758,7 @@ async fn declared_type_must_match_the_bytes(pool: PgPool) {
 
 /// A small file can declare a canvas every viewer's browser would have to
 /// decode: past 16384 px a side or 64 megapixels it is refused at bind.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_image_too_large_to_decode_is_refused(pool: PgPool) {
     use gelabber_api::image_size::fixtures;
     let (mut owner, _) = two_users(pool).await;
@@ -837,7 +837,7 @@ async fn an_image_too_large_to_decode_is_refused(pool: PgPool) {
 /// make every viewer's browser decode any size, so it is refused as not
 /// matching its type, again on a retry. A file shown as a download is not
 /// measured.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_without_a_readable_size_is_refused(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -891,7 +891,7 @@ fn gif_with_late_frame(width: u16, height: u16) -> Vec<u8> {
     gif
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn renamed_html_is_served_as_plain_text_download(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -916,7 +916,7 @@ async fn renamed_html_is_served_as_plain_text_download(pool: PgPool) {
 /// GEL-305: any type goes up. What the server does not know is stored as
 /// `application/octet-stream` and only ever a download, whichever link
 /// asks for it; so are HTML, SVG and XML, which could run script.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn any_other_type_is_a_download_only(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -972,7 +972,7 @@ async fn any_other_type_is_a_download_only(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn video_and_audio_play_inline(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1001,7 +1001,7 @@ async fn video_and_audio_play_inline(pool: PgPool) {
 
 /// Review of #255: Excel CSVs on German systems are Windows-1252, its
 /// "Unicode text" is UTF-16; both are text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn text_in_other_encodings_is_accepted(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1028,7 +1028,7 @@ async fn text_in_other_encodings_is_accepted(pool: PgPool) {
 
 /// Review of #255: up to ten files go up one after another; the first must
 /// still bind after a slow set, not only within its own upload link.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_upload_outlives_its_upload_link(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1048,7 +1048,7 @@ async fn pending_upload_outlives_its_upload_link(pool: PgPool) {
 /// own link and every header the client must send, CSRF included, so a
 /// client that only replays those headers (as `putPresigned` always did)
 /// uploads, binds and downloads without ever seeing MinIO.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn proxied_upload_and_download_stay_on_the_app_origin(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1116,7 +1116,7 @@ async fn proxied_upload_and_download_stay_on_the_app_origin(pool: PgPool) {
 
 /// #348: the API's upload link keeps the rules of MinIO's signed one: only
 /// the uploader, with the CSRF header, the signed type and the signed size.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn proxied_upload_keeps_the_rules_of_a_signed_link(pool: PgPool) {
     use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
     let (mut owner, mut member) = two_users(pool).await;
@@ -1180,7 +1180,7 @@ async fn proxied_upload_keeps_the_rules_of_a_signed_link(pool: PgPool) {
 }
 
 /// #348: past its ten minutes the API's upload link is gone like MinIO's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn proxied_upload_link_expires_with_put_ttl(pool: PgPool) {
     let (mut owner, _) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1204,7 +1204,7 @@ async fn proxied_upload_link_expires_with_put_ttl(pool: PgPool) {
 
 /// GEL-329: without `read_history` a file of a message from before the
 /// member joined is not found; one sent since is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_older_files_are_not_found(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1280,7 +1280,7 @@ async fn upload_voice(client: &mut Client, channel_id: &str, duration_ms: i64) -
 
 /// GEL-309: every reader gets the length and the waveform with the message,
 /// a reply says what it answers, and any other file names neither.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_message_carries_its_length_and_waveform(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1338,7 +1338,7 @@ async fn a_voice_message_carries_its_length_and_waveform(pool: PgPool) {
 
 /// GEL-309: the length and the waveform are the sender's claims, within
 /// bounds.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_message_with_a_bad_length_or_waveform_is_refused(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1365,7 +1365,7 @@ async fn a_voice_message_with_a_bad_length_or_waveform_is_refused(pool: PgPool) 
 }
 
 /// GEL-309: a voice message is a message of its own.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_message_takes_no_text_and_no_other_file(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
@@ -1404,7 +1404,7 @@ async fn a_voice_message_takes_no_text_and_no_other_file(pool: PgPool) {
 /// GEL-112: the sender marks a file as a spoiler, everyone reads the mark,
 /// and only the author changes it. That is no edit of the text: the message
 /// is not marked edited, but its revision goes up, so every client takes it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_author_marks_files_as_spoilers(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;

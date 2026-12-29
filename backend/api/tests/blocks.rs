@@ -163,7 +163,7 @@ fn refused(res: &Response, status: StatusCode, code: &str) {
     assert_eq!(res.body["error"], code, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn blocking_is_idempotent_listed_and_undone(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let ada = w.ada.user_id().to_owned();
@@ -195,7 +195,7 @@ async fn blocking_is_idempotent_listed_and_undone(pool: PgPool) {
     assert!(blocks(&mut w.ada).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_thousand_blocks_are_the_most(pool: PgPool) {
     let mut w = world(common::state(pool.clone())).await;
     let ada = w.ada.user_id().to_owned();
@@ -217,7 +217,7 @@ async fn a_thousand_blocks_are_the_most(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn new_ways_in_are_closed_both_ways(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let ada = w.ada.user_id().to_owned();
@@ -279,7 +279,7 @@ async fn history(client: &mut Client, channel: &str) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_existing_dm_stays_readable_and_closes_for_writing(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let ada = w.ada.user_id().to_owned();
@@ -472,7 +472,7 @@ fn undescribed(message: &Value) -> bool {
 /// GEL-21: the one blocked edits a message the blocker has already seen.
 /// The edit answers as ever and is stored as their own view; the blocker
 /// keeps what they saw, also after an unblock.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
     let mut state = common::state(pool);
     // Its thumbnails would change the photo between two reads.
@@ -654,7 +654,7 @@ async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
 /// GEL-108: under a block a removed attachment is gone for both, as a
 /// deleted message is; the text he changes with it stays his. The alt text
 /// he kept for himself goes with its picture.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_attachment_the_blocked_one_removes_is_gone_for_both(pool: PgPool) {
     let mut w = world(common::state(pool.clone())).await;
     let bob = w.bob.user_id().to_owned();
@@ -700,7 +700,7 @@ async fn an_attachment_the_blocked_one_removes_is_gone_for_both(pool: PgPool) {
 
 /// GEL-112: the blocker keeps the picture she has seen, so a spoiler mark
 /// the blocked one sets covers it for both, as a removal counts for both.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_spoiler_the_blocked_one_marks_is_covered_for_both(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob = w.bob.user_id().to_owned();
@@ -726,7 +726,7 @@ async fn a_spoiler_the_blocked_one_marks_is_covered_for_both(pool: PgPool) {
     assert_eq!(hers["attachments"][0]["spoiler"], true, "{hers}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn blocking_ends_friendship_and_requests(pool: PgPool) {
     let state = common::state(pool);
     let mut w = world(state.clone()).await;
@@ -800,7 +800,7 @@ async fn react(client: &mut Client, message: &str) -> Response {
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reactions_in_a_closed_dm_reach_nobody(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob = w.bob.user_id().to_owned();
@@ -882,7 +882,7 @@ fn reaction_path(message: &str, emoji: &str) -> String {
     format!("/api/messages/{message}/reactions/{encoded}")
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hidden_reactions_leave_the_blockers_emoji_slots_free(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob = w.bob.user_id().to_owned();
@@ -929,7 +929,7 @@ async fn hidden_reactions_leave_the_blockers_emoji_slots_free(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_blockers_own_request_waits_out_the_block(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let bob = w.bob.user_id().to_owned();
@@ -979,7 +979,7 @@ async fn unread_row(client: &mut Client, channel: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mentions_from_someone_blocked_do_not_count(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let ada = w.ada.user_id().to_owned();
@@ -1002,7 +1002,7 @@ async fn mentions_from_someone_blocked_do_not_count(pool: PgPool) {
     assert_eq!(row["mention_count"], 1, "{row}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn account_deletion_takes_its_blocks_both_ways(pool: PgPool) {
     // Without a grace period (GEL-291): phase one runs at once.
     let mut state = common::state(pool.clone());
@@ -1030,7 +1030,7 @@ async fn account_deletion_takes_its_blocks_both_ways(pool: PgPool) {
 
 // ---- Live events ----------------------------------------------------------
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_blocker_hears_of_a_block(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -1108,7 +1108,7 @@ async fn only_the_blocker_hears_of_a_block(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_blocker_hears_nothing_of_hidden_messages(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -1234,7 +1234,7 @@ async fn the_blocker_hears_nothing_of_hidden_messages(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_of_a_seen_message_reaches_his_sockets_alone(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -1364,7 +1364,7 @@ async fn an_edit_of_a_seen_message_reaches_his_sockets_alone(pool: PgPool) {
 }
 
 /// GEL-21: his own text shows the previews of its own links only.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_of_a_seen_message_keeps_only_its_own_previews(pool: PgPool) {
     let mut w = world(common::state(pool.clone())).await;
     let bob = w.bob.user_id().to_owned();
@@ -1453,7 +1453,7 @@ async fn dm_peer(client: &mut Client, user: &str) -> Value {
 /// text, pronouns, status text, banner or colours, on the card, in the
 /// member list, which still lists the blocker, and in the DM list, and the
 /// banner does not load. The blocker reads theirs whole. An unblock gives it all back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
     let mut w = world(common::state(pool)).await;
     let ada = w.ada.user_id().to_owned();
@@ -1564,7 +1564,7 @@ fn snapshot_status(snap: &Value, user: &str) -> Option<String> {
 /// one opened later, in live presence, snapshots, `pf` and the server's
 /// profile event. From the moment of the unblock they read the blocker's
 /// real status and summary again, without a reload.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_one_blocked_sees_the_blocker_offline_and_reduced_live(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -1656,7 +1656,7 @@ async fn the_one_blocked_sees_the_blocker_offline_and_reduced_live(pool: PgPool)
 /// while its Pub/Sub reconnected: the `resync` that stands in for lost
 /// notices has the socket read whom its account is blocked by again, so
 /// the blocker is gone from the next snapshot and reaches it reduced.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_without_its_notice_is_honoured_after_resync(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let addr = common::serve_ws_state(state.clone()).await;

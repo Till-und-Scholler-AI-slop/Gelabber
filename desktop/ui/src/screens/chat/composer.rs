@@ -31,8 +31,8 @@ use crate::screens::shell::row_menu::{self, RowLook};
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::{Button, Popover};
 
 /// `CONTENT_MAX` (messages/rules.ts).
 pub(crate) const CONTENT_MAX: i64 = 2000;
@@ -295,6 +295,8 @@ pub struct ComposerInput<'a> {
     /// Without `can_send` because of one's own timeout (GEL-113) or
     /// waiting period (GEL-157): the note, which says until when.
     pub held: Option<&'a str>,
+    /// `held` is the rules: "Regeln" beside it opens them.
+    pub rules: bool,
     /// Without `can_send` only because a preview of the server as a role
     /// runs (GEL-110): the role writes here, and the note says nothing is
     /// sent.
@@ -426,6 +428,8 @@ impl ReplyCheck {
 
 /// What the composer asks for.
 pub enum ComposerAction {
+    /// The server's rules, which hold back writing.
+    ShowRules,
     Send {
         text: String,
         reply: Option<gelabber_client::ReplyTo>,
@@ -870,6 +874,16 @@ pub fn show(
             Sense::hover(),
         );
         crate::widgets::announce(&read, egui::Role::Label, &note);
+        if input.rules {
+            let label = gelabber_i18n::servers::rules_label();
+            let button = || Button::new(label).small();
+            let width = button().natural_width(ui);
+            let center = pos2(r.right() - 6.0 - width / 2.0, r.center().y);
+            let at = Rect::from_center_size(center, vec2(width, 32.0));
+            if ui.put(at, button()).clicked() {
+                actions.push(ComposerAction::ShowRules);
+            }
+        }
         return actions;
     }
     let left = area.left() + 16.0;
@@ -990,11 +1004,11 @@ pub fn show(
         field,
         corner(radius),
         f.bg,
-        Stroke::new(1.0, border),
+        crate::widgets::line(ui.ctx(), border),
         StrokeKind::Inside,
     );
     if focused && !drop_target {
-        crate::widgets::field_focus_ring(ui.painter(), field, radius, border);
+        crate::widgets::field_focus_ring(ui.painter(), field, radius, &theme, false);
     }
     // `anchor-name: --lr-composer` (the whole composer, the pane wide): the
     // toasts sit above it, 16px in from the pane's edge.
@@ -2119,6 +2133,7 @@ mod tests {
                     can_send: true,
                     only_roles: None,
                     held: None,
+                    rules: false,
                     preview: false,
                     can_send_files,
                     polls: false,
@@ -2171,7 +2186,7 @@ mod tests {
         assert!(gif.accesskit_node().is_disabled());
         assert_eq!(
             gif.accesskit_node().description().as_deref(),
-            Some("GIFs sind auf dieser Instanz ausgeschaltet.")
+            Some("Dein Betreiber hat GIFs ausgeschaltet.")
         );
         gif.click();
         harness.run_steps(2);
@@ -2602,6 +2617,7 @@ mod tests {
                     can_send: true,
                     only_roles: None,
                     held: None,
+                    rules: false,
                     preview: false,
                     can_send_files: true,
                     polls: false,
@@ -3246,6 +3262,7 @@ mod tests {
             can_send: true,
             only_roles: None,
             held: None,
+            rules: false,
             preview: false,
             can_send_files: true,
             polls: false,

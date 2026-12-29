@@ -9,6 +9,7 @@ import {
 import { sendMessageAttempt } from "../messages/queries.ts";
 import { asGif, type Gif } from "../messages/types.ts";
 import { favouriteOf, gifBox, gifLabel, gifMediaUrl, gifPage } from "./api.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 const gif: Gif = {
   provider: "klipy",
@@ -20,22 +21,12 @@ const gif: Gif = {
   still: "https://static.klipy.com/ii/a/b.jpg",
 };
 
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (status: number, body: unknown) => Response.json(body, { status });
 
-const user = {
-  id: "a",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const user = fakeUser("a", "Ada", {
   email: "a@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const author = { id: user.id, name: user.name, avatar_url: null };
 
 let calls: { key: string; body: unknown }[];

@@ -125,14 +125,14 @@ impl Definition {
             mode: Mode::Dark,
             style: Style::Clear,
             colors: BaseColors {
-                background: hex(0x17191a),
-                panel: hex(0x1d2021),
-                surface: hex(0x272b2d),
+                background: hex(0x1f2324),
+                panel: hex(0x191c1d),
+                surface: hex(0x2d3235),
                 rail: hex(0x131617),
                 text: hex(0xeef0ee),
                 muted: hex(0xa4abb1),
                 accent: hex(0xf3b752),
-                border: hex(0x2c3032),
+                border: hex(0x343a3d),
                 sidebars: None,
             },
             gradients: Gradients::default(),
@@ -147,10 +147,10 @@ impl Definition {
             mode: Mode::Light,
             style: Style::Clear,
             colors: BaseColors {
-                background: hex(0xf8f5f0),
-                panel: hex(0xf4f0e9),
-                surface: hex(0xece7df),
-                rail: hex(0xeee9e1),
+                background: hex(0xfaf8f4),
+                panel: hex(0xefeae2),
+                surface: hex(0xe9e3da),
+                rail: hex(0xe6e0d6),
                 text: hex(0x252829),
                 muted: hex(0x5c646b),
                 accent: hex(0xe8a638),
@@ -364,7 +364,16 @@ impl Definition {
     }
 }
 
-/// Every `--lr-*` colour variable, resolved.
+/// Every colour a screen may use, resolved for one palette.
+///
+/// Four surfaces lie on one another, each a step nearer: `rail`, `panel`
+/// (the sidebars), `bg` (the content) and `elevated` (what floats). What
+/// floats is drawn in a palette of its own ([`on_page`]), whose `surface`,
+/// `hover` and `selected` stand out from `elevated`.
+///
+/// `accent` is for what waits for someone, where someone is, and the one
+/// main action of a page; a choice is `selected`. `online` is green, `live`
+/// coral and `danger` red, and nothing else is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub bg: Color32,
@@ -377,6 +386,9 @@ pub struct Colors {
     pub subtle: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    /// The line between two of the surfaces, transparent where they set
+    /// themselves apart ([`crate::widgets::edge_h`]).
+    pub edge: Color32,
     pub accent: Color32,
     pub accent_ink: Color32,
     pub accent_text: Color32,
@@ -403,11 +415,10 @@ pub struct Colors {
     /// `--lr-role-*`, by [`gelabber_client::RoleColor::PALETTE`]
     /// ([`Theme::role_color`]).
     pub roles: [Color32; 12],
-    /// `--lr-role-*-name`, by [`gelabber_client::RoleColor::PALETTE`]: the
-    /// role's colour for a name where it reads at 4.5:1 on every surface
-    /// names sit on, rows on hover included; `None` keeps the name's own
-    /// colour and shows the role's dot (GEL-321).
-    pub role_names: [Option<Color32>; 12],
+    /// The same for names, by [`gelabber_client::RoleColor::PALETTE`]: the
+    /// role's hue, as dark or as light as it takes to read at 4.5:1 on every
+    /// surface names sit on, rows on hover included.
+    pub role_names: [Color32; 12],
     pub code: CodeColors,
 }
 
@@ -444,10 +455,13 @@ impl CodeColors {
 /// `--lr-radius-*` in px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Radii {
+    /// A mark: a badge, a swatch.
     pub xs: f32,
+    /// A control: a button, a field, a row.
     pub sm: f32,
-    pub md: f32,
+    /// A card or a menu.
     pub lg: f32,
+    /// A dialog.
     pub xl: f32,
     pub full: f32,
 }
@@ -469,12 +483,22 @@ pub fn corner(r: f32) -> CornerRadius {
     CornerRadius::same(r.round().clamp(0.0, 255.0) as u8)
 }
 
+/// Which of a theme's palettes: the page with its sidebars, or what floats
+/// over them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    Page,
+    Raised,
+}
+
 /// The active theme: resolved colours, radii and shadows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     pub definition: Definition,
     /// The sidebars of a theme with its own text on them ([`in_sidebar`]).
     pub sidebars: Option<Arc<Theme>>,
+    /// What floats over the page ([`on_page`]); none in that palette itself.
+    pub raised: Option<Arc<Theme>>,
     pub c: Colors,
     /// Those of this palette; [`crate::gradient`] draws them.
     pub gradients: Gradients,
@@ -520,30 +544,66 @@ impl Theme {
     pub fn shown(definition: Definition, saturation: Saturation) -> Self {
         let definition = fixed(definition).faded(saturation);
         let sidebars = definition.sidebar_palette();
+        let of = |palette, layer| Self::of_palette(palette, saturation, layer);
+        let page = definition.page_palette();
         Self {
-            sidebars: sidebars.map(|palette| Arc::new(Self::of_palette(palette, saturation))),
-            ..Self::of_palette(definition.page_palette(), saturation).named(definition)
+            sidebars: sidebars.map(|palette| Arc::new(of(palette, Layer::Page))),
+            raised: Some(Arc::new(
+                of(page.clone(), Layer::Raised).named(definition.clone()),
+            )),
+            ..of(page, Layer::Page).named(definition)
         }
     }
 
     /// The tokens of one palette, already faded to `saturation`; without
     /// sidebars of its own.
-    fn of_palette(definition: Definition, saturation: Saturation) -> Self {
+    fn of_palette(definition: Definition, saturation: Saturation, layer: Layer) -> Self {
         let c = definition.colors;
         let floor = definition.floors();
         let own = |rgb: u32| saturation.fade(hex(rgb));
         let dark = definition.mode == Mode::Dark;
         let (page, panel) = (definition.page_stops(), definition.sidebar_stops());
-        // The page, the sidebars and `surface`; the sidebars and `surface`.
-        let areas = [&page[..], &panel, &[c.surface]].concat();
-        let lists = [&panel[..], &[c.surface]].concat();
         let elevated = if dark {
-            mix(c.panel, c.text, 0.04)
+            // Nearer than the nearest of the two.
+            let nearest = if luminance(c.panel) > luminance(c.background) {
+                c.panel
+            } else {
+                c.background
+            };
+            mix(nearest, c.text, 0.055)
         } else {
             mix(c.background, Color32::WHITE, 0.6)
         };
-        let selected = mix(c.panel, c.accent, 0.18);
-        let hover = mix(c.panel, c.text, 0.08);
+        // Rows lie on the sidebars and on the page.
+        let (surface, rows) = match layer {
+            Layer::Page => (c.surface, mix(c.panel, c.background, 0.5)),
+            Layer::Raised => (mix(elevated, c.text, 0.05), elevated),
+        };
+        // Stronger where the sidebars and the page lie further apart.
+        let lift = (8..=20)
+            .map(|percent| f64::from(percent) / 100.0)
+            .find(|lift| {
+                let row = mix(rows, c.text, *lift);
+                let under = [c.panel, c.background];
+                layer == Layer::Raised || under.iter().all(|on| contrast(row, *on) >= 1.05)
+            })
+            .unwrap_or(0.2);
+        let hover = mix(rows, c.text, lift);
+        let selected = mix(rows, c.text, lift + 0.05);
+        // The page, the sidebars and `surface`; the sidebars and `surface`.
+        let areas = [&page[..], &panel, &[surface]].concat();
+        let lists = [&panel[..], &[surface]].concat();
+        // Where the themes' own surfaces lie too close, or lines are what
+        // someone needs, a line parts them.
+        let apart = |a: &[Color32], b: &[Color32]| {
+            a.iter()
+                .all(|a| b.iter().all(|b| contrast(*a, *b) >= 1.045))
+        };
+        let edge = if floor == HIGH || !apart(&[c.rail], &panel) || !apart(&panel, &page) {
+            c.border
+        } else {
+            Color32::TRANSPARENT
+        };
         let online = ensure_contrast(
             own(if dark { 0x85d69b } else { 0x287a45 }),
             &areas,
@@ -551,7 +611,11 @@ impl Theme {
         );
         let accent_text =
             ensure_contrast(c.accent, &[&areas[..], &[selected]].concat(), floor.text);
-        let muted = ensure_contrast(c.muted, &[&lists[..], &[hover]].concat(), floor.text);
+        let muted = ensure_contrast(
+            c.muted,
+            &[&lists[..], &[hover, selected]].concat(),
+            floor.text,
+        );
         // On air: a warm coral apart from the danger red and the accent; it
         // stands out from the surfaces (3:1) unless that costs its ink 4.5:1.
         let coral = saturation.fade(live_apart_from(
@@ -585,13 +649,8 @@ impl Theme {
         });
         let roles = gelabber_client::RoleColor::PALETTE
             .map(|role| saturation.fade(role.hex().map_or(c.text, hex)));
-        let role_names = roles.map(|color| {
-            areas
-                .iter()
-                .chain([&hover])
-                .all(|bg| contrast(color, *bg) >= floor.text)
-                .then_some(color)
-        });
+        let named_on = [&areas[..], &[elevated, hover]].concat();
+        let role_names = roles.map(|color| readable_hue(color, &named_on, floor.text));
         let veil = |rgb: u32, alpha: u8| {
             let c = own(rgb);
             Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
@@ -599,7 +658,7 @@ impl Theme {
         let colors = Colors {
             bg: c.background,
             panel: c.panel,
-            surface: c.surface,
+            surface,
             rail: c.rail,
             elevated,
             text: c.text,
@@ -607,6 +666,7 @@ impl Theme {
             subtle,
             border: c.border,
             border_strong,
+            edge,
             accent: c.accent,
             accent_ink: readable_ink(&definition.accent_stops()),
             accent_text,
@@ -651,10 +711,10 @@ impl Theme {
             role_names,
             code: CodeColors::on(c.panel, definition.mode, saturation, floor.text),
         };
-        let [xs, sm, md, lg, xl] = match definition.style {
-            Style::Clear => [3.0, 5.0, 7.0, 10.0, 14.0],
-            Style::Soft => [6.0, 8.0, 12.0, 16.0, 20.0],
-            Style::Terminal => [1.0, 2.0, 2.0, 2.0, 3.0],
+        let [xs, sm, lg, xl] = match definition.style {
+            Style::Clear => [4.0, 6.0, 10.0, 14.0],
+            Style::Soft => [6.0, 10.0, 16.0, 20.0],
+            Style::Terminal => [1.0, 2.0, 2.0, 3.0],
         };
         let shadow = |y: i8, blur: u8, color: Color32| Shadow {
             offset: [0, y],
@@ -679,13 +739,13 @@ impl Theme {
             field: FieldTokens {
                 bg: colors.panel,
                 border: colors.border_strong,
-                border_focus: colors.accent_text,
-                radius: md,
+                // Brighter while someone writes; the accent is the keyboard's.
+                border_focus: mix(colors.border_strong, colors.text, 0.5),
+                radius: sm,
             },
             radius: Radii {
                 xs,
                 sm,
-                md,
                 lg,
                 xl,
                 full: 999.0,
@@ -696,6 +756,7 @@ impl Theme {
             danger_hover: brightness(colors.danger_bg, 1.1),
             definition,
             sidebars: None,
+            raised: None,
         }
     }
 
@@ -725,49 +786,33 @@ impl Theme {
         Some(self.c.roles[at])
     }
 
-    /// A name's colour for its role (GEL-321): the role's colour where the
-    /// theme reads it as text, else `None` (the name keeps its own colour
-    /// and the role's dot follows it). A role without a colour gives none.
+    /// A name's colour for its role, readable in every theme. A role without
+    /// a colour gives none.
     pub fn role_name(&self, color: gelabber_client::RoleColor) -> Option<Color32> {
         let at = gelabber_client::RoleColor::PALETTE
             .iter()
             .position(|c| *c == color)?;
-        self.c.role_names[at]
+        Some(self.c.role_names[at])
     }
 
-    /// What a name's colour comes to in this theme (GEL-82): a role's
-    /// colour, or its gradient when both ends read as text, else the text
-    /// colour with the role's dot (of the first colour); the person's own
-    /// colour where it reads, else the text colour without a dot.
-    pub fn name_ink(&self, paint: gelabber_client::NamePaint) -> NameInk {
+    /// What a name is drawn in (GEL-82): its role's colour or gradient, or
+    /// the person's own colour; `None` for the place's own text colour.
+    pub fn name_fill(&self, paint: gelabber_client::NamePaint) -> Option<NameFill> {
         use gelabber_client::NamePaint;
-        let role = |fill: Option<NameFill>, color| match fill {
-            Some(fill) => NameInk {
-                fill: Some(fill),
-                dot: None,
-            },
-            None => NameInk {
-                fill: None,
-                dot: Some(color),
-            },
-        };
         match paint {
-            NamePaint::Plain => NameInk::default(),
+            NamePaint::Plain => None,
             NamePaint::Role {
                 color,
                 color2: None,
-            } => role(self.role_name(color).map(NameFill::Solid), color),
+            }
+            | NamePaint::Own(color) => self.role_name(color).map(NameFill::Solid),
             NamePaint::Role {
                 color,
                 color2: Some(to),
             } => {
                 let ends = self.role_name(color).zip(self.role_name(to));
-                role(ends.map(|(a, b)| NameFill::Gradient(a, b)), color)
+                ends.map(|(a, b)| NameFill::Gradient(a, b))
             }
-            NamePaint::Own(color) => NameInk {
-                fill: self.role_name(color).map(NameFill::Solid),
-                dot: None,
-            },
         }
     }
 
@@ -881,33 +926,39 @@ fn activate(ctx: &egui::Context, active: Arc<Theme>, page: Option<Arc<Theme>>) {
 /// panel, the member list. In a theme with its own text on the sidebars
 /// `draw` finds their palette as the active theme.
 pub fn in_sidebar<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    use crate::widgets::scroll::{surface_of, surface_ui};
     let ctx = ui.ctx().clone();
     let page = Theme::of(&ctx);
-    let Some(own) = page.sidebars.clone() else {
-        return draw(ui);
+    let own = page.sidebars.clone();
+    let fill = own.as_ref().unwrap_or(&page).sidebar_fill();
+    let mut side = surface_ui(ui, surface_of(fill));
+    let Some(own) = own else {
+        return draw(&mut side);
     };
-    let style = ui.style().clone();
-    *ui.visuals_mut() = crate::style::visuals(&own);
+    *side.visuals_mut() = crate::style::visuals(&own);
     activate(&ctx, own, Some(page.clone()));
-    let out = draw(ui);
+    let out = draw(&mut side);
     activate(&ctx, page, None);
-    ui.set_style(style);
     out
 }
 
-/// Draws what opens over the app, a menu, tooltip or dialog, in the page's
-/// palette, also when it opens from a sidebar.
+/// Draws what opens over the app, a menu, tooltip or dialog: in the page's
+/// palette, also when it opens from a sidebar, with the hover and the
+/// surfaces of what floats.
 pub fn on_page<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
-    let Some(page) = ctx
+    let page = ctx
         .data(|d| d.get_temp::<Option<Arc<Theme>>>(page_id()))
-        .flatten()
-    else {
+        .flatten();
+    let under = Theme::of(ctx);
+    let Some(raised) = page.as_ref().unwrap_or(&under).raised.clone() else {
         return draw();
     };
-    let sidebar = Theme::of(ctx);
-    activate(ctx, page.clone(), None);
+    activate(ctx, raised.clone(), None);
     let out = draw();
-    activate(ctx, sidebar, Some(page));
+    // Unless a click in there chose another theme.
+    if Arc::ptr_eq(&Theme::of(ctx), &raised) {
+        activate(ctx, under, page);
+    }
     out
 }
 
@@ -1032,6 +1083,22 @@ fn ensure_contrast(foreground: Color32, backgrounds: &[Color32], ratio: f64) -> 
         .map(|step| mix(foreground, target, f64::from(step) / 100.0))
         .find(|c| passes(*c))
         .unwrap_or(target)
+}
+
+/// `color` as dark or as light as it takes to read on `backgrounds`, in its
+/// own hue: a role stays the red or the green it is.
+fn readable_hue(color: Color32, backgrounds: &[Color32], ratio: f64) -> Color32 {
+    let reads = |c: &Color32| worst(*c, backgrounds) >= ratio;
+    if reads(&color) {
+        return color;
+    }
+    let (h, s, l) = to_hsl(color);
+    let darker = worst(INK_DARK, backgrounds) > worst(Color32::WHITE, backgrounds);
+    let end = if darker { 0.0 } else { 1.0 };
+    (1..=50)
+        .map(|step| hsl(h, s, l + (end - l) * f64::from(step) / 50.0))
+        .find(reads)
+        .unwrap_or_else(|| ensure_contrast(color, backgrounds, ratio))
 }
 
 fn hsl(hue: f64, saturation: f64, lightness: f64) -> Color32 {
@@ -1310,7 +1377,10 @@ pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
         let mut areas = palette.page_stops();
         areas.extend(palette.sidebar_stops());
         areas.push(palette.colors.surface);
-        (areas, Theme::of_palette(palette, Saturation::Full).c)
+        (
+            areas,
+            Theme::of_palette(palette, Saturation::Full, Layer::Page).c,
+        )
     })
     .collect();
     if palettes
@@ -1328,7 +1398,8 @@ pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
     issues
 }
 
-/// `--lr-space-*` (4px grid).
+/// Gaps: 4, 8, 12, 16, 24 and 32. The three others are what screens still
+/// use; each goes with its last use.
 pub mod space {
     pub const S1: f32 = 4.0;
     pub const S1_5: f32 = 6.0;
@@ -1403,13 +1474,26 @@ pub mod layout {
     };
 }
 
-/// `--lr-dur-*` in seconds and the press scale.
+/// How long movements take, in seconds, and the press scale. What moves
+/// goes through [`crate::widgets::motion`].
 pub mod motion {
-    pub const MICRO: f32 = 0.100;
-    pub const FAST: f32 = 0.120;
-    pub const STANDARD: f32 = 0.180;
-    pub const LARGE: f32 = 0.240;
-    pub const EXIT: f32 = 0.130;
+    /// An answer to the hand: pressing, a colour that goes back.
+    pub const FEEDBACK: f32 = 0.100;
+    /// A menu, a category, a new message, another order.
+    pub const SMALL: f32 = 0.150;
+    pub const SMALL_EXIT: f32 = 0.100;
+    /// A dialog, a sidebar, the call bar, a notice.
+    pub const PANEL: f32 = 0.180;
+    pub const PANEL_EXIT: f32 = 0.130;
+    /// The stage, a jump to a message.
+    pub const STAGE: f32 = 0.240;
+    pub const STAGE_EXIT: f32 = 0.170;
+    /// What a shortcut opens to type into: never in the way of the keys.
+    pub const KEYBOARD: f32 = 0.080;
+    /// The speaking ring: on, waits through a pause, off.
+    pub const VOICE: f32 = 0.080;
+    pub const HOLD: f32 = 0.200;
+    pub const VOICE_EXIT: f32 = 0.250;
     pub const PRESS_SCALE: f32 = 0.97;
 
     /// How long an animation of `seconds` takes: no time under reduced
@@ -1436,15 +1520,7 @@ pub mod motion {
     }
 }
 
-/// A name's colour in a theme ([`Theme::name_ink`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NameInk {
-    /// `None`: the place's own text colour.
-    pub fill: Option<NameFill>,
-    /// The role's dot after a name the theme cannot colour (GEL-321).
-    pub dot: Option<gelabber_client::RoleColor>,
-}
-
+/// A name's colour in a theme ([`Theme::name_fill`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameFill {
     Solid(Color32),
@@ -1462,34 +1538,45 @@ mod tests {
         format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
     }
 
+    /// What this app derives in its own way: rows under the pointer and
+    /// chosen ones, and the texts that are measured on them; the field
+    /// someone writes in; radii; the colours of names. The web follows.
+    fn is_own(token: &str) -> bool {
+        let name = token.trim_start_matches("--lr-");
+        const OWN: [&str; 9] = [
+            "accent-text",
+            "elevated",
+            "field-border-focus",
+            "field-radius",
+            "focus",
+            "hover",
+            "muted",
+            "selected",
+            "subtle",
+        ];
+        OWN.contains(&name) || name.starts_with("radius") || name.ends_with("-name")
+    }
+
     /// The `--lr-*` tokens of `theme` that web/src/theme/tokens.test.mjs
-    /// writes to tokens.fixture.json: hex colours and px radii.
+    /// writes to tokens.fixture.json and that are not [`is_own`].
     fn css_tokens(t: &Theme) -> BTreeMap<String, String> {
         let c = &t.c;
-        let px = |r: f32| format!("{r}px");
         let mut out: BTreeMap<String, String> = [
             ("accent", h(c.accent)),
             ("accent-ink", h(c.accent_ink)),
-            ("accent-text", h(c.accent_text)),
             ("bg", h(c.bg)),
             ("border", h(c.border)),
             ("border-strong", h(c.border_strong)),
             ("danger", h(c.danger)),
             ("danger-bg", h(c.danger_bg)),
-            ("elevated", h(c.elevated)),
-            ("focus", h(c.focus)),
-            ("hover", h(c.hover)),
             ("live", h(c.live)),
             ("live-text", h(c.live_text)),
-            ("muted", h(c.muted)),
             ("on-danger", h(c.on_danger)),
             ("on-live", h(c.on_live)),
             ("online", h(c.online)),
             ("online-text", h(c.online_text)),
             ("panel", h(c.panel)),
             ("rail", h(c.rail)),
-            ("selected", h(c.selected)),
-            ("subtle", h(c.subtle)),
             ("surface", h(c.surface)),
             ("text", h(c.text)),
             ("warning", h(c.warning)),
@@ -1499,17 +1586,8 @@ mod tests {
             ("code-number", h(c.code.number)),
             ("code-function", h(c.code.function)),
             ("code-punctuation", h(c.code.punctuation)),
-            ("radius", px(t.radius.md)),
-            ("radius-xs", px(t.radius.xs)),
-            ("radius-sm", px(t.radius.sm)),
-            ("radius-small", px(t.radius.sm)),
-            ("radius-md", px(t.radius.md)),
-            ("radius-lg", px(t.radius.lg)),
-            ("radius-xl", px(t.radius.xl)),
             ("field-bg", h(t.field.bg)),
             ("field-border", h(t.field.border)),
-            ("field-border-focus", h(t.field.border_focus)),
-            ("field-radius", px(t.field.radius)),
         ]
         .into_iter()
         .map(|(k, v)| (format!("--lr-{k}"), v))
@@ -1517,13 +1595,9 @@ mod tests {
         for (i, tile) in c.tiles.iter().enumerate() {
             out.insert(format!("--lr-tile-{}", i + 1), h(*tile));
         }
-        // Only the colours a name takes; the others are `inherit` there.
         for role in gelabber_client::RoleColor::PALETTE {
             let color = t.role_color(role).expect("a palette colour");
             out.insert(format!("--lr-role-{}", role.name()), h(color));
-            if let Some(name) = t.role_name(role) {
-                out.insert(format!("--lr-role-{}-name", role.name()), h(name));
-            }
         }
         out
     }
@@ -1580,6 +1654,26 @@ mod tests {
                 preset.id
             );
             let base = &web["colors"];
+            // The app's own three have surfaces of their own here; what is
+            // derived from the web's is compared all the same.
+            let mut preset = preset;
+            if ["dark", "light", "light-dark-sidebars"].contains(&preset.id.as_str()) {
+                let of = |key: &str| {
+                    let hex6 = base[key]
+                        .as_str()
+                        .expect("a colour")
+                        .trim_start_matches('#');
+                    hex(u32::from_str_radix(hex6, 16).expect("a hex colour"))
+                };
+                preset.colors = BaseColors {
+                    background: of("background"),
+                    panel: of("panel"),
+                    surface: of("surface"),
+                    rail: of("rail"),
+                    border: of("border"),
+                    ..preset.colors
+                };
+            }
             let c = preset.colors;
             let ink = c.sidebars;
             for (key, got) in [
@@ -1610,6 +1704,7 @@ mod tests {
                     .as_object()
                     .expect("tokens")
                     .iter()
+                    .filter(|(k, _)| !is_own(k))
                     .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
                     .collect()
             };
@@ -1995,93 +2090,109 @@ mod tests {
         );
     }
 
-    // GEL-323: on the dark preset every colour reads as a name; no preset
-    // colours a name for a role without a colour.
+    // Every role's colour reads as a name in every theme, in the role's own
+    // hue, and the dark theme shows it unchanged.
     #[test]
-    fn role_names_per_theme() {
-        use gelabber_client::RoleColor;
-        let dark = Theme::dark();
-        for color in RoleColor::PALETTE {
-            assert_eq!(dark.role_name(color), dark.role_color(color), "{color:?}");
-        }
-        for preset in crate::screens::settings::themes::presets() {
-            let theme = Theme::from_definition(preset);
-            assert_eq!(theme.role_name(RoleColor::NoColor), None);
-        }
-    }
-
-    /// GEL-82: a gradient only where both ends read as names, else the
-    /// text colour and the first colour's dot; a person's own colour where
-    /// it reads, else the text colour without a dot. Per preset and for a
-    /// custom theme whose surfaces fail some colours.
-    #[test]
-    fn name_inks_per_theme() {
+    fn a_name_takes_its_roles_colour_in_every_theme() {
         use gelabber_client::{NamePaint, RoleColor};
         let mut custom = Definition::light();
-        custom.id = "custom".into();
         custom.colors.background = hex(0xfafafa);
         custom.colors.panel = hex(0xffffff);
         custom.colors.text = hex(0x111111);
-        let mut themes: Vec<Theme> = crate::screens::settings::themes::presets()
-            .into_iter()
-            .map(Theme::from_definition)
-            .collect();
-        themes.push(Theme::from_definition(custom));
-        let mut both_kinds = (false, false);
-        for theme in &themes {
-            let name = &theme.definition.id;
-            assert_eq!(theme.name_ink(NamePaint::Plain), NameInk::default());
-            for a in RoleColor::PALETTE {
-                let own = theme.name_ink(NamePaint::Own(a));
-                assert_eq!(own.dot, None, "{name}: no dot for an own colour");
-                assert_eq!(own.fill, theme.role_name(a).map(NameFill::Solid), "{name}");
-                for b in RoleColor::PALETTE.into_iter().filter(|b| *b != a) {
-                    let ink = theme.name_ink(NamePaint::Role {
-                        color: a,
-                        color2: Some(b),
-                    });
-                    match (theme.role_name(a), theme.role_name(b)) {
-                        (Some(from), Some(to)) => {
-                            // The palette's own colours, as the web's stops.
-                            assert_eq!(
-                                (Some(from), Some(to)),
-                                (theme.role_color(a), theme.role_color(b))
-                            );
-                            assert_eq!(ink.fill, Some(NameFill::Gradient(from, to)), "{name}");
-                            assert_eq!(ink.dot, None);
-                            both_kinds.0 = true;
-                        }
-                        _ => {
-                            assert_eq!(
-                                ink,
-                                NameInk {
-                                    fill: None,
-                                    dot: Some(a)
-                                },
-                                "{name}"
-                            );
-                            both_kinds.1 = true;
-                        }
+        let mut all = crate::screens::settings::themes::presets();
+        all.push(custom);
+        for definition in all {
+            let theme = Theme::from_definition(definition);
+            let id = &theme.definition.id;
+            for theme in [Some(&theme), theme.raised.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                let c = theme.c;
+                assert_eq!(theme.role_name(RoleColor::NoColor), None);
+                assert_eq!(theme.name_fill(NamePaint::Plain), None);
+                for a in RoleColor::PALETTE {
+                    let name = theme.role_name(a).expect("a palette colour");
+                    for on in [c.bg, c.panel, c.surface, c.elevated, c.hover] {
+                        let ratio = contrast(name, on);
+                        assert!(ratio >= 4.5, "{id} {a:?} on {}: {ratio:.2}", h(on));
+                    }
+                    let turned = (to_hsl(name).0 - to_hsl(c.roles[at(a)]).0).abs();
+                    assert!(turned.min(360.0 - turned) < 6.0, "{id} {a:?}: {}", h(name));
+                    let solid = Some(NameFill::Solid(name));
+                    assert_eq!(theme.name_fill(NamePaint::Own(a)), solid);
+                    for b in RoleColor::PALETTE.into_iter().filter(|b| *b != a) {
+                        let fill = theme.name_fill(NamePaint::Role {
+                            color: a,
+                            color2: Some(b),
+                        });
+                        let to = theme.role_name(b).expect("a palette colour");
+                        assert_eq!(fill, Some(NameFill::Gradient(name, to)), "{id}");
                     }
                 }
             }
         }
-        assert_eq!(both_kinds, (true, true), "some theme passes, some fails");
-        // On the dark preset every gradient draws.
         let dark = Theme::dark();
-        let blue_violet = dark.name_ink(NamePaint::Role {
-            color: RoleColor::Blue,
-            color2: Some(RoleColor::Violet),
-        });
-        assert_eq!(
-            blue_violet.fill,
-            Some(NameFill::Gradient(hex(0x6fb3d9), hex(0xb29ae6)))
-        );
-        // A light custom theme fails the pale yellow as an own colour.
-        let light = themes.last().unwrap();
-        assert_eq!(
-            light.name_ink(NamePaint::Own(RoleColor::Yellow)),
-            NameInk::default()
-        );
+        for color in RoleColor::PALETTE {
+            assert_eq!(dark.role_name(color), dark.role_color(color), "{color:?}");
+        }
+    }
+
+    fn at(color: gelabber_client::RoleColor) -> usize {
+        gelabber_client::RoleColor::PALETTE
+            .iter()
+            .position(|c| *c == color)
+            .expect("a palette colour")
+    }
+
+    // What floats is nearer than the content, the content nearer than the
+    // sidebars; a row under the pointer and a chosen one show on each.
+    #[test]
+    fn surfaces_and_rows_stand_apart_in_every_theme() {
+        for definition in crate::screens::settings::themes::presets() {
+            let theme = Theme::from_definition(definition);
+            let id = &theme.definition.id;
+            let raised = theme.raised.as_deref().expect("the palette of what floats");
+            let c = theme.c;
+            let parted = [(c.rail, c.panel), (c.panel, c.bg)]
+                .iter()
+                .all(|(a, b)| contrast(*a, *b) >= 1.045);
+            assert!(parted || c.edge == c.border, "{id}: no line and no step");
+            for (what, on, under) in [
+                ("hover on the sidebar", c.hover, c.panel),
+                ("hover on the page", c.hover, c.bg),
+                ("hover in a menu", raised.c.hover, c.elevated),
+                ("a choice on the sidebar", c.selected, c.panel),
+                ("a choice in a menu", raised.c.selected, c.elevated),
+                ("a choice beside hover", c.selected, c.hover),
+            ] {
+                let ratio = contrast(on, under);
+                assert!(ratio >= 1.05, "{id}: {what} {ratio:.3}");
+            }
+            for (ink, on) in [
+                (c.text, c.selected),
+                (c.muted, c.selected),
+                (raised.c.text, raised.c.selected),
+                (raised.c.muted, raised.c.selected),
+            ] {
+                assert!(contrast(ink, on) >= 4.5, "{id}: {} on {}", h(ink), h(on));
+            }
+        }
+    }
+
+    // Selected text keeps its own colour on the accent behind it.
+    #[test]
+    fn selected_text_stays_readable_in_every_theme() {
+        for definition in crate::screens::settings::themes::presets() {
+            let theme = Theme::from_definition(definition);
+            let c = theme.c;
+            let selection = crate::style::visuals(&theme).selection;
+            assert_eq!(selection.stroke.color, c.text);
+            for under in [c.bg, c.panel] {
+                let on = under.blend(selection.bg_fill);
+                let ratio = contrast(c.text, on);
+                assert!(ratio >= 4.5, "{}: {ratio:.2}", theme.definition.id);
+            }
+        }
     }
 }

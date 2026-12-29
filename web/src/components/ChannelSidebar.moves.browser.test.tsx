@@ -17,18 +17,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("./plainLink.testing.ts")),
 }));
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: () => ({ count: 0, dot: false }),
@@ -76,25 +65,17 @@ import { isMac } from "./shellShortcuts.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { useSidebarRows } from "./voiceRows.ts";
 import "../index.css";
+import { quietList } from "./channelList.testing.tsx";
 
 function List({ server }: { server: ServerDetail }) {
-  const noop = () => {};
   return (
     <ChannelList
       server={server}
       rows={useSidebarRows(server)}
       activeChannelId={undefined}
       voiceChannelId={null}
-      liveChannels={{}}
+      {...quietList}
       manageChannels={server.permissions.includes("manage_channels")}
-      onEditChannel={noop}
-      onDuplicateChannel={noop}
-      onCreateChannel={noop}
-      onEditCategory={noop}
-      onOpenProfile={noop}
-      onSetStatus={noop}
-      onChannelNotifications={noop}
-      onCategoryNotifications={noop}
     />
   );
 }

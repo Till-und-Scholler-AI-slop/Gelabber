@@ -23,22 +23,13 @@ vi.mock("../auth/mail.ts", async (original) => ({
 
 import { ApiError } from "../api/client.ts";
 import { SECURITY_PATH } from "../auth/signInMethods.ts";
-import type { User } from "../auth/types.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
 import { Toasts } from "../components/Toasts.tsx";
 import { setLocale } from "../i18n/locale.ts";
 import { ResetPasswordPage } from "./ResetPasswordPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 
 /** The reset page from a mailed link, the start page it goes on to and
  * Sicherheit, with the window's toasts. */

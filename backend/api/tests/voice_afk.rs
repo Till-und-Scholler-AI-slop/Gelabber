@@ -88,7 +88,7 @@ async fn moved(state: &AppState) -> usize {
     sweep(state).await.expect("sweep")
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_idle_member_is_moved_and_cannot_speak_there(pool: PgPool) {
     let (
         Team {
@@ -157,7 +157,7 @@ async fn an_idle_member_is_moved_and_cannot_speak_there(pool: PgPool) {
 
 /// Input or speech on any device of the account counts, and a moderator's
 /// move starts the time anew.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn activity_on_any_device_keeps_a_member_in_the_channel(pool: PgPool) {
     let (
         Team {
@@ -197,7 +197,7 @@ async fn activity_on_any_device_keeps_a_member_in_the_channel(pool: PgPool) {
     assert_eq!(moved(&state).await, 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_is_live_or_may_not_join_stays(pool: PgPool) {
     let (
         Team {
@@ -264,7 +264,7 @@ async fn claim_ended(client: &Client, sid: Uuid) {
 }
 
 /// Two API processes, each with a seat of the member, sweep at once.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_processes_move_a_member_once(pool: PgPool) {
     let (
         Team {
@@ -289,7 +289,7 @@ async fn two_processes_move_a_member_once(pool: PgPool) {
 
 /// Choosing a channel where people talk ends their microphones, the owner's
 /// too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_made_the_afk_channel_falls_silent(pool: PgPool) {
     let Team {
         mut ada,
@@ -315,7 +315,7 @@ async fn a_channel_made_the_afk_channel_falls_silent(pool: PgPool) {
 
 /// The AFK channel does not keep a member online, and the join the client
 /// makes after the move is no activity.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_afk_channel_does_not_keep_a_member_online(pool: PgPool) {
     let (
         Team {
@@ -349,7 +349,7 @@ async fn the_afk_channel_does_not_keep_a_member_online(pool: PgPool) {
     until(&mut ada_ws, presence("i")).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_afk_settings_take_a_voice_channel_and_an_offered_time(pool: PgPool) {
     let Team {
         mut ada,

@@ -587,7 +587,7 @@ pub(super) fn with_icon(ui: &mut Ui, icon: Icon, words: &str, color: Color32) {
 }
 
 pub(super) fn danger(ui: &mut Ui, words: &str) {
-    const STYLE: TextStyle = TextStyle::new(12.0, 500.0, 1.4);
+    const STYLE: TextStyle = text::GROUP;
     let color = Theme::of(ui.ctx()).c.danger;
     let width = ui.available_width();
     say(ui, &Block::wrapped(ui, words, STYLE, color, width), words);

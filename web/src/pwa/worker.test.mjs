@@ -1,4 +1,4 @@
-/* global Response, Request, URL, AbortSignal, btoa, setTimeout */
+/* global Event, EventTarget, Response, Request, URL, AbortSignal, btoa, setTimeout */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -38,6 +38,47 @@ function appWindow(path, state = {}) {
     ...state,
   };
   return client;
+}
+
+/** The offline page as the worker shows it at `pathname`, with its last
+ * script, the one that retries, run. */
+function openOffline(pathname) {
+  const script = [...offlinePage.matchAll(/<script>(.*?)<\/script>/gs)].at(-1);
+  const taps = [];
+  const window = new EventTarget();
+  const document = Object.assign(new EventTarget(), {
+    hidden: false,
+    querySelectorAll: (selector) =>
+      selector === ".retry"
+        ? [
+            {
+              addEventListener: (type, tap) =>
+                type === "click" && taps.push(tap),
+            },
+          ]
+        : [],
+  });
+  const location = { pathname, reload: vi.fn(), replace: vi.fn() };
+  const navigator = { onLine: false };
+  runInNewContext(script[1], {
+    addEventListener: window.addEventListener.bind(window),
+    document,
+    location,
+    navigator,
+  });
+  return {
+    ...location,
+    window,
+    tap() {
+      const event = { preventDefault: vi.fn() };
+      taps.forEach((tap) => tap(event));
+      return event;
+    },
+    comeBack({ onLine }) {
+      navigator.onLine = onLine;
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
 }
 
 function worker({
@@ -325,8 +366,32 @@ describe("PWA offline worker", () => {
   });
 
   it("retries the address the user wanted, not the start page", () => {
-    expect(offlinePage).toContain("location.reload()");
-    expect(offlinePage).toContain('addEventListener("online", retry)');
+    const link = openOffline("/s/srv/c/chan");
+    const tap = link.tap();
+    expect(tap.preventDefault).toHaveBeenCalledOnce();
+    expect(link.reload).toHaveBeenCalledOnce();
+
+    const online = openOffline("/s/srv/c/chan");
+    online.window.dispatchEvent(new Event("online"));
+    expect(online.reload).toHaveBeenCalledOnce();
+
+    // Back from the background: only once there is a connection.
+    const suspended = openOffline("/s/srv/c/chan");
+    suspended.comeBack({ onLine: false });
+    expect(suspended.reload).not.toHaveBeenCalled();
+    suspended.comeBack({ onLine: true });
+    expect(suspended.reload).toHaveBeenCalledOnce();
+
+    for (const { replace } of [link, online, suspended])
+      expect(replace).not.toHaveBeenCalled();
+
+    // Opened by its own address there is nothing to go back to.
+    const itself = openOffline("/offline.html");
+    itself.tap();
+    expect(itself.replace).toHaveBeenCalledExactlyOnceWith("/");
+    expect(itself.reload).not.toHaveBeenCalled();
+
+    // Without the script the links lead to the same address.
     expect(offlinePage).not.toContain('href="/"');
   });
 });

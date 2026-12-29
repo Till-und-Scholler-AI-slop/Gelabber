@@ -330,7 +330,7 @@ async fn put_safety(
     let waits_changed = (old.wait_minutes, old.min_account_age_days)
         != (safety.wait_minutes, safety.min_account_age_days);
     let before = if waits_changed {
-        Some(access::snapshot(&mut tx, server_id).await?)
+        Some(access::snapshot(&state, &mut tx, server_id).await?)
     } else {
         None
     };
@@ -352,8 +352,7 @@ async fn put_safety(
     .execute(&mut *tx)
     .await?;
     if let Some(before) = &before {
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let changes = Changes::default()
         .field("mention_limit", old.mention_limit, safety.mention_limit)

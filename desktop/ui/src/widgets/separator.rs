@@ -8,7 +8,7 @@
 //! every line stays one crisp device pixel instead of an antialiased 1.25
 //! or 1.5, and lines drawn at different positions keep the same width.
 
-use egui::{Color32, Painter, Rangef, Rect, pos2};
+use egui::{Color32, Painter, Rangef, Rect, Stroke, pos2};
 
 use crate::theme::Theme;
 
@@ -18,6 +18,23 @@ pub const HAIRLINE: f32 = 1.0;
 /// The width in points that covers whole device pixels.
 fn width(ppp: f32) -> f32 {
     (HAIRLINE * ppp).floor().max(1.0) / ppp
+}
+
+/// The stroke of a frame or an edge: as wide as a hairline, whole device
+/// pixels at 125 % and 150 % too.
+pub fn line(ctx: &egui::Context, color: Color32) -> Stroke {
+    Stroke::new(width(ctx.pixels_per_point()), color)
+}
+
+/// The line between two of the theme's surfaces, in the row that starts at
+/// `y`: only where the theme's surfaces do not set themselves apart.
+pub fn edge_h(painter: &Painter, theme: &Theme, x: impl Into<Rangef>, y: f32) {
+    rule_h(painter, theme.c.edge, x, y);
+}
+
+/// [`edge_h`] in the column that starts at `x`.
+pub fn edge_v(painter: &Painter, theme: &Theme, x: f32, y: impl Into<Rangef>) {
+    rule_v(painter, theme.c.edge, x, y);
 }
 
 /// The device-pixel edge nearest to `v`.

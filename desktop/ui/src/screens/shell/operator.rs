@@ -1,24 +1,20 @@
 //! `/operator` in the app (#517): the operator area is the web's only, so
-//! the page is a card that opens it in the system browser, and the user
-//! menu's "Betrieb" opens it there directly. What waits there (GEL-172)
-//! is counted here for the menu's dot: `GET /api/operator` is read when
-//! the account is first shown, every minute, when the window gets the
-//! focus back and on `oc`.
+//! its address and the user menu's "Betrieb" open it in the system browser.
+//! What waits there (GEL-172) is counted here for the menu's dot:
+//! `GET /api/operator` is read when the account is first shown, every
+//! minute, when the window gets the focus back and on `oc`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Id, Rect, Ui, pos2};
+use egui::Id;
 use gelabber_client::{ApiError, OperatorCounts};
 use gelabber_i18n::operator as texts;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::screens::auth::layout;
 use crate::task::{Pending, poll};
-use crate::theme::space;
-use crate::widgets::Button;
 
 /// `OVERVIEW_REFETCH_MS` (web/src/operator/queries.ts).
 pub(super) const STALE: Duration = Duration::from_secs(60);
@@ -50,27 +46,14 @@ pub fn open_in_browser(ctx: &egui::Context, app: &AppCtx, path: &str) {
     crate::platform::open_link(ctx, &app.client.http().url(path));
 }
 
-/// The hand-off card in the page column: `.lr-auth-card mx-auto my-10
-/// w-full max-w-sm`, its heading and a full-width button in
-/// `.auth-actions`.
-pub fn show(ui: &mut Ui, app: &mut AppCtx, page: Rect, path: &str) {
-    let width = page.width().min(384.0);
-    let min = pos2(page.center().x - width / 2.0, page.top() + space::S10);
-    layout::card_at(ui, app, min, width, |ui, app| {
-        layout::heading(ui, texts::handoff_title());
-        ui.add_space(space::S6);
-        if ui
-            .add(
-                Button::new(texts::handoff_open())
-                    .primary()
-                    .fill()
-                    .external(),
-            )
-            .clicked()
-        {
-            open_in_browser(ui.ctx(), app, path);
-        }
-    });
+/// `/operator` in the app: the browser opens the page at once, and the app
+/// stays where it was.
+pub fn hand_off(ctx: &egui::Context, app: &mut AppCtx, page: Option<&str>) {
+    open_in_browser(ctx, app, &web_path(page));
+    app.toasts.notify(texts::handoff_title());
+    if !app.nav.back() {
+        app.nav.replace("/");
+    }
 }
 
 /// `GET /api/operator`'s counts for the signed-in operator.

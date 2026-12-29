@@ -43,6 +43,7 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
 }));
 
 import { CreatedLink, InvitationsPage } from "./InvitationsPage.tsx";
+import { htmlText } from "../../html.testing.ts";
 
 const invitation = (overrides: Partial<Invitation> = {}): Invitation => ({
   id: "i1",
@@ -82,20 +83,15 @@ beforeEach(() => {
 afterEach(() => setLocale("de", { persist: false }));
 
 const render = () => renderToStaticMarkup(<InvitationsPage />);
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 const chipLabels = (label: string) =>
   fixture.chips.find((chips) => chips.label === label)?.options;
 
 describe("Beta-Einladungen page", () => {
   it("shows the registration mode", () => {
     fixture.result = { data: page([]) };
-    expect(text(render())).toContain("Registrierung: nur mit Einladung");
+    expect(htmlText(render())).toContain("Registrierung: nur mit Einladung");
     fixture.overview = overview({ registration: "open" });
-    expect(text(render())).toContain(
+    expect(htmlText(render())).toContain(
       "Registrierung: offen für alle · Einladungen füllen dann nur das Formular vor.",
     );
     fixture.overview = undefined;
@@ -129,7 +125,7 @@ describe("Beta-Einladungen page", () => {
       /<input type="checkbox" class="ui-check" disabled=""\/><span class="ui-choice-text">Per E-Mail schicken<small>Diese Instanz verschickt keine E-Mails\.<\/small><\/span>/,
     );
     setLocale("en", { persist: false });
-    expect(text(render())).toContain(
+    expect(htmlText(render())).toContain(
       "Send by email This instance sends no email.",
     );
     // Not while the overview loads.
@@ -145,7 +141,7 @@ describe("Beta-Einladungen page", () => {
     expect(html).toContain("Neuer Einladungslink");
     expect(html).toContain(`value="${link}"`);
     expect(html).toContain("readOnly");
-    expect(text(html)).toContain("Link kopieren");
+    expect(htmlText(html)).toContain("Link kopieren");
     expect(html).not.toContain("per E-Mail an");
     html = renderToStaticMarkup(
       <CreatedLink link={link} mailedTo="ada@example.test" />,
@@ -187,7 +183,7 @@ describe("Beta-Einladungen page", () => {
       ]),
     };
     const html = render();
-    const body = text(html);
+    const body = htmlText(html);
     expect(body).toContain(
       "Link E-Mail Notiz Erstellt von Läuft ab Status Aktionen",
     );
@@ -219,7 +215,7 @@ describe("Beta-Einladungen page", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.result = { data: page([invitation()]) };
-    const body = text(render());
+    const body = htmlText(render());
     expect(body).toContain("Beta invitations");
     expect(body).toContain("Registration: by invitation only");
     expect(body).toContain("New invitation");

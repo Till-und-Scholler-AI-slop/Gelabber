@@ -260,7 +260,7 @@ impl Suggest {
                         }
                         let size = vec2(WIDTH - 10.0, rows.len() as f32 * suggest::ROW);
                         ui.allocate_rect(Rect::from_min_size(at, size), Sense::hover());
-                        self.open = Some(ui.min_rect().expand(5.0));
+                        self.open = Some(crate::widgets::popover::panel(ui.ctx()));
                     });
             }
             Some(Shown::NoPeople) => {
@@ -289,7 +289,7 @@ impl Suggest {
                     .takes_focus(false)
                     .show(ctx, |ui| {
                         let picked = self.day_panel(ui, field, key);
-                        self.open = Some(ui.min_rect().expand(9.0));
+                        self.open = Some(crate::widgets::popover::panel(ui.ctx()));
                         picked
                     });
                 match picked {
@@ -324,7 +324,7 @@ impl Suggest {
         let labels = Key::DATES.map(Key::label);
         let selected = Key::DATES.iter().position(|k| *k == key).unwrap_or(0);
         let id = field.with("day-kind");
-        if let Some(chosen) = controls::chips(ui, id, &labels, selected, 28.0, None) {
+        if let Some(chosen) = controls::chips(ui, id, &labels, selected, 28.0) {
             return Some((Key::DATES[chosen], String::new()));
         }
         let today = Local::now().date_naive();

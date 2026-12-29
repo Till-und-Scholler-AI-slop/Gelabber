@@ -30,6 +30,7 @@ import { serverKeys } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
 import { WhiteboardPage } from "./WhiteboardPage.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const LENA = "00000000-0000-4000-8000-00000000000a";
 const MIRA = "01000000-0000-4000-8000-00000000000b";
@@ -163,19 +164,7 @@ const server = {
 let board: BoardServer;
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: LENA,
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
+  signIn(LENA, "Lena", { created_at });
   board = new BoardServer();
   const gateway = new Gateway({ open: () => board });
   gateway.start();

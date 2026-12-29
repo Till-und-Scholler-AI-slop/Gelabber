@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::common;
 use crate::icons::{self, Icon};
-use crate::text::{Block, TextStyle};
+use crate::text::Block;
 use crate::theme::{Theme, brightness, corner};
 
 /// An unread channel's row, in the scroller's coordinates.
@@ -90,7 +90,7 @@ pub fn bar(ui: &Ui, list: Rect, hint: Hint, up: bool) -> bool {
     let painter = ui.painter();
     painter.add(theme.shadow_1.as_shape(rect, corner(radius)));
     fill.paint(painter, rect, corner(radius), egui::Stroke::NONE);
-    let text = Block::single(ui, label, TextStyle::new(12.0, 600.0, 1.0), ink);
+    let text = Block::single(ui, label, crate::text::GROUP, ink);
     let width = 12.0 + 6.0 + text.width();
     let left = rect.center().x - width / 2.0;
     let arrow = pos2(left, rect.center().y - 6.0);

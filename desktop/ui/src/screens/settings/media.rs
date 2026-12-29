@@ -354,14 +354,12 @@ fn toggle(ui: &mut Ui, id: &str, label: &str, on: &mut bool, disabled: bool) -> 
     changed
 }
 
-/// A settings-area button: 36px, accent text (settings.css override).
+/// A settings-area button: 36px.
 pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> bool {
-    let theme = Theme::of(ui.ctx());
     // `size="sm"` padding (12px) at the form's 36px min-height.
     let b = Button::new(label)
         .width(button_width(ui, label))
         .disabled(disabled);
-    let b = b.text_color(theme.c.accent_text);
     let b = if ghost { b.ghost() } else { b };
     ui.add(b).clicked()
 }
@@ -632,14 +630,8 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if !rights.voice_activity {
                 hint(ui, texts::media_ptt_only());
             } else {
-                if let Some(i) = controls::chips(
-                    ui,
-                    "voice-input",
-                    &modes,
-                    usize::from(ptt),
-                    36.0,
-                    Some(c.accent_text),
-                ) {
+                if let Some(i) = controls::chips(ui, "voice-input", &modes, usize::from(ptt), 36.0)
+                {
                     p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
                 }
                 gap(ui);
@@ -905,7 +897,6 @@ fn call_sound_group(
     if toggle(ui, &id, sound_group_label(group), &mut on, off) {
         groups.set(group, on);
     }
-    let accent = Theme::of(ui.ctx()).c.accent_text;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for sound in group.sounds() {
@@ -915,7 +906,6 @@ fn call_sound_group(
                 .icon(Icon::Play)
                 .small()
                 .height(36.0)
-                .text_color(accent)
                 .disabled(silent)
                 .ui(ui);
             if play.clicked() {
@@ -999,12 +989,12 @@ fn disclosure(
     let body_top = summary.bottom();
     let painter = ui.painter().clone();
     let frame_idx = painter.add(egui::Shape::Noop);
-    painter.rect_filled(summary, corner(theme.radius.md), hover);
+    painter.rect_filled(summary, corner(theme.radius.sm), hover);
     // The chevron: a 6px box with two borders, rotated.
     let t = ui.ctx().animate_bool_with_time(
         id.with("open"),
         *open,
-        crate::theme::motion::time(ui.ctx(), crate::theme::motion::STANDARD),
+        crate::theme::motion::time(ui.ctx(), crate::theme::motion::PANEL),
     );
     let center = pos2(summary.left() + 14.0 + 4.0, summary.center().y);
     let ang = (-45.0_f32 + 90.0 * t).to_radians();
@@ -1058,7 +1048,7 @@ fn disclosure(
         frame_idx,
         egui::epaint::RectShape::new(
             frame,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             Color32::TRANSPARENT,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
@@ -1074,8 +1064,7 @@ fn ducking_strength(ui: &mut Ui, id: &str, strength: &mut DuckingStrength, off: 
         texts::media_output_ducking_strong(),
     ];
     let chosen = DuckingStrength::ALL.iter().position(|s| s == strength);
-    let chips =
-        |ui: &mut Ui| controls::chips(ui, id, &names, chosen.unwrap_or_default(), 36.0, None);
+    let chips = |ui: &mut Ui| controls::chips(ui, id, &names, chosen.unwrap_or_default(), 36.0);
     if let Some(i) = ui.add_enabled_ui(!off, chips).inner {
         *strength = DuckingStrength::ALL[i];
     }
@@ -1629,13 +1618,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 let painter = ui.painter();
                 painter.rect(
                     rect,
-                    corner(theme.radius.md),
+                    corner(theme.radius.sm),
                     if checked {
                         c.selected
                     } else {
                         Color32::TRANSPARENT
                     },
-                    Stroke::new(1.0, if checked { c.accent } else { c.border }),
+                    Stroke::new(1.0, if checked { c.text } else { c.border }),
                     StrokeKind::Inside,
                 );
                 controls::radio_mark(ui, pos2(rect.left() + 13.0, rect.top() + 8.0), checked);

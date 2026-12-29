@@ -12,8 +12,8 @@ use crate::text::{self, Block, Rich, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::tooltip::{Side, Tooltip};
 
-const LINE: TextStyle = TextStyle::new(13.5, 400.0, 1.5);
-const TIME: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+const LINE: TextStyle = crate::text::UI.weight(400.0);
+const TIME: TextStyle = crate::text::TIME;
 /// The runs of the line that are more than text.
 const NAME: usize = 1;
 const LINK: usize = 3;
@@ -102,7 +102,7 @@ impl Line {
             .push(before, LINE, c.muted)
             .push(name, LINE.weight(600.0), c.text)
             .push(&format!("{after} "), LINE, c.muted)
-            .push(&link, LINE, c.accent_text)
+            .push(&link, LINE, c.text)
             .push(if link.is_empty() { " " } else { "  " }, LINE, c.muted)
             .push(&when, TIME, c.muted)
             .wrap(width)

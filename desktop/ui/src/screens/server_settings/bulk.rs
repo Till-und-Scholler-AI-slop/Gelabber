@@ -17,7 +17,7 @@ use crate::screens::shell::overlays::confirm::Moderation;
 use crate::task::Pending;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, ButtonVariant, Checkbox, InlineStatus, Modal};
+use crate::widgets::{Button, Checkbox, InlineStatus, Modal};
 
 /// The questions' keys.
 const BAN: &str = "bulk-ban";
@@ -86,7 +86,12 @@ impl Bulk {
         let mut on = self.selected.contains(&member.user_id);
         let off = self.call.is_some() || (self.selected.len() >= BULK_MAX && !on);
         let label = texts::members_select(&member.name);
-        let response = ui.put(rect, Checkbox::new(&mut on).label(&label).disabled(off));
+        // In a child: `put` would move the cursor to under the checkbox, and
+        // the next row into this one.
+        let builder = egui::UiBuilder::new().max_rect(rect);
+        let response = controls::place(ui, builder, |ui| {
+            ui.add(Checkbox::new(&mut on).label(&label).disabled(off))
+        });
         if response.changed() {
             if on {
                 self.selected.insert(member.user_id);
@@ -107,19 +112,17 @@ impl Bulk {
         let theme = Theme::of(ui.ctx());
         let busy = self.call.is_some();
         let assignable = !assignable(app, detail).is_empty();
-        controls::row(ui, 8.0, 36.0, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::splat(crate::theme::space::S2);
             if !self.selected.is_empty() {
                 let count = texts::members_selected(self.selected.len());
                 let block = text::Block::single(ui, &count, text::UI.weight(600.0), theme.c.text);
-                let (rect, shown) = ui.allocate_exact_size(block.size(), egui::Sense::hover());
-                block.paint(ui.painter(), rect.min);
+                let size = egui::vec2(block.width(), crate::theme::control::SM);
+                let (rect, shown) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let y = rect.center().y - block.height() / 2.0;
+                block.paint(ui.painter(), egui::pos2(rect.left(), y));
                 crate::widgets::announce(&shown, egui::Role::Label, &count);
-                let button = |label| {
-                    Button::new(label)
-                        .small()
-                        .variant(ButtonVariant::DangerOutline)
-                        .disabled(busy)
-                };
+                let button = |label| Button::new(label).small().disabled(busy);
                 if rights.remove && ui.add(button(moderation::moderation_ban())).clicked() {
                     self.ask(ui.ctx(), detail, true);
                 }
@@ -296,18 +299,12 @@ impl Bulk {
                 controls::select(ui, "bulk-assign-role", &options, chosen);
                 ui.ctx()
                     .accesskit_node_builder(select, |node| node.set_label(label));
-                ui.add_space(20.0);
                 let mut out = (false, false);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 36.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let submit = Button::new(texts::members_bulk_assign_submit()).primary();
-                        out.1 = ui.add(submit).clicked();
-                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                    },
-                );
+                crate::widgets::modal::footer(ui, |ui| {
+                    let submit = Button::new(texts::members_bulk_assign_submit()).primary();
+                    out.1 = ui.add(submit).clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                });
                 out
             },
             None,

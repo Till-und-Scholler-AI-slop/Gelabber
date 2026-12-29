@@ -6,6 +6,8 @@ import { formatNumber } from "../i18n/format.ts";
 
 export const CONTENT_MAX = 2000;
 export const PAGE_SIZE = 50;
+/** The most rows one read of a history answers with. */
+export const LIMIT_MAX = 100;
 export const FILENAME_MAX = 255;
 /** Files per message (issue #255). */
 export const ATTACHMENTS_MAX = 10;

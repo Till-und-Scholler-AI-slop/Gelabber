@@ -1,12 +1,10 @@
-/* global URL */
 // The actual voice-only scenario from media-extra.mjs against fake browsers:
 // each actor's snapshots follow a script of samples, the last one repeating.
-import vm from "node:vm";
-import { readFile } from "node:fs/promises";
 import { check, CheckFailure } from "./harness.mjs";
 import * as native from "./native-evaluate.mjs";
 import * as teardown from "./teardown.mjs";
 import { activePeers } from "./media.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 
 /** One snapshot: `packets` received, `plays` playback paths of the one
  * expected source (or `perSource`, one count per source), `foreign` paths
@@ -79,24 +77,7 @@ export async function voiceOnlyControl({ owner, member }) {
       waitForPath: async () => [],
     },
   };
-  const context = vm.createContext({}),
-    url = new URL("./media-extra.mjs", import.meta.url);
-  const source = new vm.SourceTextModule(await readFile(url, "utf8"), {
-    context,
-    identifier: url.href,
-  });
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
+  const source = await loadMocked("./media-extra.mjs", mocks);
   let result, error;
   const h = {
     run: async (id, _predecessors, task) => {
@@ -108,7 +89,7 @@ export async function voiceOnlyControl({ owner, member }) {
       }
     },
   };
-  await source.namespace.mediaExtraScenarios(h, f, {
+  await source.mediaExtraScenarios(h, f, {
     begin: async () => {},
     reset: async () => {},
     options: { budget: 5_000, relay: false },

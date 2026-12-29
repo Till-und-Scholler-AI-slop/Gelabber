@@ -1,38 +1,16 @@
-//! What a server made from a layout has (GEL-142, web LayoutPreview.tsx):
-//! the short list on a starter layout's card, and the whole structure
-//! behind a template link.
+//! What a server made from a template link has (GEL-142, web
+//! LayoutPreview.tsx).
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Layout, LayoutChannel, LayoutRole};
+use gelabber_client::{Layout, LayoutRole};
 use gelabber_i18n::{roles as role_texts, servers as texts};
 
 use super::server_settings::permission_labels;
 use super::server_settings::roles::dot;
-use super::shell::common::{channel_icon, channel_tag};
+use super::shell::common::channel_icon;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-
-/// A channel's name in a line of text, as mentions write it.
-fn written(channel: &LayoutChannel) -> String {
-    channel_tag(channel.kind, channel.name())
-}
-
-/// "#allgemein, Wohnzimmer", and its roles in a line of their own.
-pub fn summary(layout: &Layout) -> String {
-    let mut out = layout
-        .channels
-        .iter()
-        .map(written)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if !layout.roles.is_empty() {
-        let names: Vec<&str> = layout.roles.iter().map(|role| role.name.as_str()).collect();
-        out.push('\n');
-        out.push_str(&texts::layout_role_names(&names.join(", ")));
-    }
-    out
-}
 
 /// The tallest the whole structure gets before it scrolls.
 const BOX_MAX: f32 = 320.0;
@@ -40,7 +18,7 @@ const BOX_MAX: f32 = 320.0;
 /// [`show`] in a box. A long one scrolls, with the arrow keys too.
 pub fn boxed(ui: &mut Ui, layout: &Layout) {
     let theme = Theme::of(ui.ctx());
-    let border = egui::Stroke::new(1.0, theme.c.border);
+    let border = crate::widgets::line(ui.ctx(), theme.c.border);
     let id = ui.scope_id().with("layout-preview");
     let step = if ui.memory(|m| m.has_focus(id)) {
         ui.input(|i| {
@@ -53,7 +31,7 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
     };
     let frame = egui::Frame::NONE
         .stroke(border)
-        .corner_radius(corner(theme.radius.md))
+        .corner_radius(corner(theme.radius.sm))
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("layout-preview")
@@ -78,7 +56,7 @@ pub fn boxed(ui: &mut Ui, layout: &Layout) {
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(id, arrows));
         if crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+            crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
         }
     }
 }
@@ -219,8 +197,8 @@ pub fn limited(ui: &mut Ui, message: &str, names: &[&str]) {
     );
     ui.painter().rect_stroke(
         rect,
-        corner(theme.radius.md),
-        egui::Stroke::new(1.0, c.warning),
+        corner(theme.radius.sm),
+        crate::widgets::line(ui.ctx(), c.warning),
         egui::StrokeKind::Inside,
     );
     let mut at = rect.min + vec2(space::S4, space::S3);

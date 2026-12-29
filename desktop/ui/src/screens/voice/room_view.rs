@@ -190,7 +190,7 @@ fn glide(ctx: &egui::Context, p: &Person, seat: usize, rect: Rect) -> Rect {
     if seen.seat != seat {
         (seen.seat, seen.from, seen.moved) = (seat, seen.at, now);
     }
-    let t = ((now - seen.moved) / f64::from(motion::LARGE)).min(1.0) as f32;
+    let t = ((now - seen.moved) / f64::from(motion::STAGE)).min(1.0) as f32;
     seen.at = if t >= 1.0 || crate::theme::motion::reduced(ctx) {
         rect.min
     } else {

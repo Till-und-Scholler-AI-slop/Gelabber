@@ -143,7 +143,7 @@ async fn settled(ws: &mut Ws) {
     until(ws, |f| f["op"] == "err" && f["e"] == "bad_request").await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joins_and_every_way_out_are_counted(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -180,7 +180,7 @@ async fn joins_and_every_way_out_are_counted(pool: PgPool) {
     assert_eq!(this_week(&mut ada, server).await["leaves"], 4);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_are_counted_when_they_are_filed(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -215,7 +215,7 @@ async fn requests_are_counted_when_they_are_filed(pool: PgPool) {
     assert_eq!(week["joins"], 0, "nobody was let in");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_is_active_once_a_week(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;
@@ -245,7 +245,7 @@ async fn a_member_is_active_once_a_week(pool: PgPool) {
     assert_eq!(active, [&json!(3), &json!(0)]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_and_manage_server_read_it(pool: PgPool) {
     let state = state(pool);
     let mut ada = registered(&state, "ada").await;
@@ -279,7 +279,7 @@ async fn only_the_owner_and_manage_server_read_it(pool: PgPool) {
     assert_eq!(answer["text_channels"], json!([open]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_five_busiest_channels_of_four_weeks(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;
@@ -311,7 +311,7 @@ async fn the_five_busiest_channels_of_four_weeks(pool: PgPool) {
     assert_eq!(stats(&mut ada, server).await["text_channels"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voice_minutes_count_a_person_once_and_not_the_afk_channel(pool: PgPool) {
     let Team {
         mut ada,
@@ -378,7 +378,7 @@ async fn voice_minutes_count_a_person_once_and_not_the_afk_channel(pool: PgPool)
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn twelve_weeks_show_and_old_ones_are_deleted(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = registered(&state, "ada").await;

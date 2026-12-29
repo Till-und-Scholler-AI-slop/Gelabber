@@ -59,9 +59,6 @@ const LIST_INSET: f32 = 24.0;
 /// `.lr-md-list`: what each further digit adds.
 const DIGIT: f32 = 9.0;
 
-/// The room `.role-name__dot` takes after a name: 6px margin, 8px dot.
-const ROLE_DOT: f32 = 6.0 + 8.0;
-
 /// The room of a channel's icon before its name: 1px, 14px wide, 2px.
 const CHANNEL_ICON: f32 = 1.0 + 14.0 + 2.0;
 
@@ -175,9 +172,6 @@ enum Span {
         id: Uuid,
         color: RoleColor,
         me: bool,
-        /// The role's dot after the name (`.role-name__dot`): where the
-        /// theme cannot read the colour as text, and on my own.
-        dot: bool,
     },
     /// Holds the place of a channel's icon, before its name.
     ChannelIcon,
@@ -614,7 +608,7 @@ impl Builder<'_> {
                         href: href.clone(),
                         masked: is_masked(href, text),
                     });
-                    let format = self.style(marks).format(c.accent_text);
+                    let format = self.style(marks).format(c.text);
                     self.push(text, format, Span::Link(index), marks);
                     if let Some(address) = real_address(href, text) {
                         let format = self.style(marks).format(c.muted);
@@ -629,8 +623,7 @@ impl Builder<'_> {
                     let known = m.names.get(id).map(String::as_str);
                     let name = known.unwrap_or(texts::mention_unknown());
                     let user = known.and_then(|_| Uuid::parse_str(id).ok());
-                    let color = if own { c.text } else { c.accent_text };
-                    let format = self.style(marks).weight(600.0).format(color);
+                    let format = self.style(marks).weight(600.0).format(c.text);
                     self.push(
                         &format!("@{name}"),
                         format,
@@ -659,12 +652,8 @@ impl Builder<'_> {
                                 id,
                                 color: r.color,
                                 me: own,
-                                dot: tint.is_none(),
                             };
                             self.push(&format!("@{}", r.name), format, span, marks);
-                            if tint.is_none() {
-                                self.pending_space += ROLE_DOT;
-                            }
                         }
                         // Known, no effect: its current name as text.
                         Some((_, r)) => {
@@ -688,7 +677,7 @@ impl Builder<'_> {
                         self.push(text, format, Span::UnknownChannel, marks);
                         continue;
                     };
-                    let format = self.style(marks).weight(600.0).format(c.accent_text);
+                    let format = self.style(marks).weight(600.0).format(c.text);
                     // A letter too small to see keeps the icon's room on the
                     // name's line.
                     let mut icon = format.clone();
@@ -726,8 +715,7 @@ impl Builder<'_> {
                     };
                     if chip {
                         let own = m.everyone || m.me.is_some_and(|me| m.mentions.contains(&me));
-                        let color = if own { c.text } else { c.accent_text };
-                        let format = self.style(marks).weight(600.0).format(color);
+                        let format = self.style(marks).weight(600.0).format(c.text);
                         let span = Span::Mention {
                             me: own,
                             user: None,
@@ -1329,7 +1317,7 @@ fn token_color(theme: &Theme, kind: TokenKind) -> Color32 {
 /// `.lr-md-h1` to `.lr-md-h3`; in a search hit only bold.
 fn heading(level: u8, body: TextStyle, scale: f32, hit: bool) -> TextStyle {
     match level {
-        1 if !hit => scaled(text::TITLE, scale),
+        1 if !hit => scaled(text::PAGE, scale),
         2 if !hit => scaled(text::TITLE_SM, scale),
         _ => body.weight(600.0),
     }
@@ -1376,17 +1364,6 @@ pub(super) fn extents(galley: &Galley, range: (usize, usize)) -> Vec<(usize, f32
         }
     }
     out
-}
-
-/// [`extents`] of a section, a role's dot included on its last row.
-fn role_extents(block: &Block, section: &SectionInfo) -> Vec<(usize, f32, f32)> {
-    let mut rows = extents(&block.galley, section.chars);
-    if let Span::Role { dot: true, .. } = section.span
-        && let Some(last) = rows.last_mut()
-    {
-        last.2 += ROLE_DOT;
-    }
-    rows
 }
 
 /// Hidden spoilers stay out of what a selection copies and announces,
@@ -1491,7 +1468,7 @@ impl Laid {
                                     Span::Role { color, .. } => {
                                         (theme.role_color(color).unwrap_or(c.muted), 41)
                                     }
-                                    _ => (c.accent, 46),
+                                    _ => (c.text, 26),
                                 };
                                 (
                                     Color32::from_rgba_unmultiplied(
@@ -1527,8 +1504,7 @@ impl Laid {
                             ),
                             _ => continue,
                         };
-                        let rows = role_extents(&t.block, section);
-                        let last = rows.last().map(|e| e.0);
+                        let rows = extents(&t.block.galley, section.chars);
                         let first = rows.first().map(|e| e.0);
                         for (r, lo, hi) in rows {
                             let b = baseline(r);
@@ -1552,22 +1528,7 @@ impl Laid {
                                 let top = b - 14.0 + 0.13 * body.size;
                                 let icon = crate::screens::shell::common::channel_icon(kind);
                                 let at = pos2(left + lo + 1.0, top);
-                                icons::paint(ui.painter(), icon, at, 14.0, c.accent_text);
-                            }
-                            if let Span::Role {
-                                color, dot: true, ..
-                            } = section.span
-                                && Some(r) == last
-                            {
-                                // Its middle 4px above the baseline
-                                // (`vertical-align: 0.05em`).
-                                let center = pos2(left + hi - 4.0, b - 4.0 - 0.05 * body.size);
-                                crate::screens::shell::common::role_name_dot(
-                                    ui.painter(),
-                                    &theme,
-                                    center,
-                                    color,
-                                );
+                                icons::paint(ui.painter(), icon, at, 14.0, c.text);
                             }
                         }
                     }
@@ -1741,16 +1702,7 @@ impl Laid {
                         if hovered {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        let underline = if hovered {
-                            c.accent_text
-                        } else {
-                            Color32::from_rgba_unmultiplied(
-                                c.accent.r(),
-                                c.accent.g(),
-                                c.accent.b(),
-                                115,
-                            )
-                        };
+                        let underline = if hovered { c.text } else { c.border_strong };
                         for (r, lo, hi) in rows {
                             crate::widgets::link::underline(
                                 ui.painter(),
@@ -1789,8 +1741,9 @@ impl Laid {
                                 continue;
                             }
                             let label = t.block.visible_chars(section.chars.0, section.chars.1);
-                            for (n, (r, lo, hi)) in
-                                role_extents(&t.block, section).into_iter().enumerate()
+                            for (n, (r, lo, hi)) in extents(&t.block.galley, section.chars)
+                                .into_iter()
+                                .enumerate()
                             {
                                 let b = baseline(r);
                                 let rect = Rect::from_min_max(
@@ -2515,7 +2468,7 @@ mod tests {
         let body = BODY.line_px();
         assert_eq!(
             parts("# a\n## b\n### c\n-# d", false),
-            [(25.0, 0.0), (20.8, 0.0), (body, 0.0), (16.8, 0.0)]
+            [(27.5, 0.0), (20.8, 0.0), (body, 0.0), (16.8, 0.0)]
         );
         assert_eq!(
             parts("- a\n  - b\n- c", false),
@@ -2745,7 +2698,6 @@ mod tests {
             id: moderation,
             color: RoleColor::Green,
             me: false,
-            dot: false,
         };
         assert_eq!(
             got,
@@ -2778,7 +2730,6 @@ mod tests {
             id: moderation,
             color: RoleColor::Green,
             me: true,
-            dot: true,
         };
         assert_eq!(
             got,

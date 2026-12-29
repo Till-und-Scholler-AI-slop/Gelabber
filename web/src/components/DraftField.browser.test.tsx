@@ -15,13 +15,13 @@ vi.mock("../gifs/queries.ts", () => ({
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef, type ReactNode } from "react";
-import { useSession } from "../auth/store.ts";
 import type { Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 // The app's box model and, from its theme, the frame of an edit's field.
 const app = document.createElement("style");
@@ -39,19 +39,7 @@ let channel = 0;
 beforeEach(() => {
   sent.mutate.mockReset();
   resetEditDrafts();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "eva@example.com",
-      name: "Eva",
-      username: "eva",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Eva");
   // A channel of its own per test: drafts outlive the component.
   channel += 1;
 });

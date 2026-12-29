@@ -12,13 +12,13 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 
 import "../index.css";
 import "./chat.css";
-import { useSession } from "../auth/store.ts";
 import { gifMediaUrl } from "../gifs/api.ts";
 import { bindDraftAccount } from "../messages/drafts.ts";
 import type { Message } from "../messages/types.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { useToasts } from "./toasts.ts";
 import { finger } from "./touch.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const message: Message = {
   id: "m1",
@@ -56,19 +56,7 @@ beforeEach(async () => {
   await page.viewport(390, 700);
   bindDraftAccount(null);
   useToasts.setState({ toasts: [] });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   // Chromium has neither on every system.
   share = vi.fn(async () => {});

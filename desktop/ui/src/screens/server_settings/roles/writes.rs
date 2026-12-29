@@ -6,10 +6,10 @@ use gelabber_client::{ApiError, OpState, Permission, RolePatch, ServerDetail};
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts, servers};
 use uuid::Uuid;
 
-use super::super::PERMISSIONS;
 use super::super::hierarchy::{
     SightLoss, own_manage_off, sight_loss, switch_lock, target_flags, voice_losses,
 };
+use super::permissions::PERMISSIONS;
 use super::{
     Ahead, Choice, Flip, Look, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
     toggle_permission,
@@ -414,6 +414,8 @@ fn settle(
             if let Some(id) = id {
                 r.chosen = Some(Choice::Role(id));
                 r.focus_name = Some(id);
+                r.tab = super::Tab::Look;
+                r.opened = true;
             }
         }
         (Write::Create(_), Err(e)) => {
@@ -1456,10 +1458,7 @@ pub(super) mod tests {
             p.question(),
             Some((
                 title.clone(),
-                Some(
-                    "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder."
-                        .to_owned()
-                )
+                Some("Mitglieder ohne andere Rolle sehen dann keinen Kanal.".to_owned())
             ))
         );
         p.reply(false);
@@ -1519,10 +1518,7 @@ pub(super) mod tests {
             p.question(),
             Some((
                 "„Server verwalten“ an deiner eigenen Rolle abschalten?".to_owned(),
-                Some(
-                    "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
-                        .to_owned()
-                )
+                Some("Du verlierst das Recht, wenn keine andere Rolle es hat.".to_owned())
             ))
         );
         p.reply(false);

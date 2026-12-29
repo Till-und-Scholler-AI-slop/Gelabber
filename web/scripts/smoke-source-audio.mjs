@@ -1,11 +1,12 @@
 // Two isolated Chromium contexts; capture is synthetic, API/gateway/SFU and RTP
 // are real. No Docker, netem, forced TURN, native picker or physical audio claim.
 // Run: GELABBER_SOURCE_AUDIO_URL=http://127.0.0.1:5173 node scripts/smoke-source-audio.mjs
-/* global process, crypto, window, document, navigator, fetch, setInterval, clearInterval, console, URL */
+/* global process, crypto, window, document, navigator, setInterval, clearInterval, console, URL */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium, firefox } from "playwright";
+import { api } from "./e2e/harness.mjs";
 
 const target = new URL(
   process.env.GELABBER_SOURCE_AUDIO_URL ?? "http://127.0.0.1:5173",
@@ -488,27 +489,6 @@ async function observe(probe, check, duration = 1_200) {
     check(await probe());
     await pause(Math.min(100, Math.max(0, deadline - Date.now())));
   } while (Date.now() < deadline);
-}
-
-async function api(actor, path, method = "GET", body) {
-  return actor.page.evaluate(
-    async ({ path, method, body }) => {
-      const session = await fetch("/api/auth/session").then((r) => r.json());
-      const response = await fetch(`/api${path}`, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": session.csrf_token,
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      return {
-        status: response.status,
-        body: response.status === 204 ? null : await response.json(),
-      };
-    },
-    { path, method, body },
-  );
 }
 
 async function participant(name) {

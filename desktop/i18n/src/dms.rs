@@ -5,7 +5,6 @@ use crate::{Locale, get};
 
 crate::strings! {
     sidebar_title = "Direktnachrichten" | "Direct messages";
-    sidebar_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
     /// In place of the composer when the other person deleted their
     /// account (GEL-291).
     composer_peer_deleted = "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben."
@@ -25,16 +24,14 @@ crate::strings! {
         | "Couldn’t load your direct messages.";
     index_pick = "Wähle eine Unterhaltung." | "Pick a conversation.";
     index_empty = "Keine Direktnachrichten" | "No direct messages";
-    index_empty_hint = "Schreiben kannst du Freunden und Mitgliedern deiner Server."
-        | "You can message friends and members of your servers.";
 
     // The official messages from the operators (GEL-191): their entry at
     // the top of the list and their read-only conversation.
     operator_official = "Offiziell" | "Official";
     /// After the instance's name: "{instance} (Operator)".
     operator_suffix = "(Operator)" | "(Operator)";
-    operator_note = "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich."
-        | "Messages from the operators of this instance. Replies are not possible here.";
+    operator_note = "Nachrichten deines Betreibers. Antworten geht hier nicht."
+        | "Messages from your operator. You can’t reply here.";
     operator_reply_mail = "Per E-Mail antworten" | "Reply by email";
     operator_contact = "Betreiber kontaktieren" | "Contact the operators";
     operator_empty = "Noch keine offiziellen Nachrichten." | "No official messages yet.";
@@ -68,8 +65,8 @@ crate::strings! {
     // a group's header and its row menu.
     new_message_people = "Personen" | "People";
     new_message_write = "Nachricht schreiben" | "Write message";
-    new_message_group_hint = "Wähle bis zu neun Freunde. Mit zwei oder mehr entsteht eine Gruppe."
-        | "Pick up to nine friends. Two or more make a group.";
+    new_message_group_hint = "Mit zwei oder mehr entsteht eine Gruppe."
+        | "Two or more make a group.";
     new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
     group_create = "Gruppe erstellen" | "Create group";
     /// The first line of a group's history.

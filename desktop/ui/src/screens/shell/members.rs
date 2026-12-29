@@ -20,7 +20,7 @@ use crate::server_tag::{self as chip, Chip};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
 use crate::theme::layout::ListSizes;
-use crate::widgets::{AvatarFrame, framed, hairline_h, hairline_v};
+use crate::widgets::{AvatarFrame, edge_v, framed, hairline_h};
 
 struct Entry {
     id: Uuid,
@@ -118,7 +118,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     let c = theme.c;
     let painter = ui.painter().clone();
     crate::gradient::paint_sidebar(&painter, rect);
-    hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
+    edge_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
     let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
@@ -414,13 +414,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     }
                     let response = response.on_hover_text(format!("{label} · @{}", e.username));
                     let under = if response.hovered() {
-                        common::fill(ui.painter(), row, theme.radius.md, c.hover);
+                        common::fill(ui.painter(), row, theme.radius.sm, c.hover);
                         c.hover
                     } else {
                         c.panel
                     };
                     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-                        crate::widgets::focus_ring(ui.painter(), row, theme.radius.md, &theme);
+                        crate::widgets::focus_ring(ui.painter(), row, theme.radius.sm, &theme);
                     }
                     let avatar = Rect::from_min_size(
                         pos2(row.left() + 6.0, row.center().y - 16.0),

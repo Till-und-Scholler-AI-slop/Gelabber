@@ -178,7 +178,8 @@ fn arrow(ui: &mut Ui, rect: Rect, id: egui::Id, on: bool, gif: bool, open: bool)
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, label));
     let lit = on && resp.hovered();
     if lit {
-        ui.painter().rect_filled(rect, corner(7.0), c.hover);
+        ui.painter()
+            .rect_filled(rect, corner(theme.radius.sm), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let color = match (on, lit) {

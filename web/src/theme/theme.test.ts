@@ -19,8 +19,6 @@ import {
   applyDefinition,
   asThemePreference,
   loadThemePreference,
-  resolveTheme,
-  saveThemePreference,
   sidebarCss,
   type ThemePreference,
 } from "./theme.ts";
@@ -42,20 +40,11 @@ describe("theme preference", () => {
   });
 
   it.each<ThemePreference>(["light", "dark", "system"])(
-    "persists and restores %s",
+    "restores a stored %s",
     (preference) => {
-      const storage = memoryStorage();
-      saveThemePreference(preference, storage);
-      expect(loadThemePreference(storage)).toBe(preference);
+      expect(loadThemePreference(memoryStorage(preference))).toBe(preference);
     },
   );
-
-  it("resolves system mode and ignores system changes for explicit modes", () => {
-    expect(resolveTheme("system", true)).toBe("dark");
-    expect(resolveTheme("system", false)).toBe("light");
-    expect(resolveTheme("light", true)).toBe("light");
-    expect(resolveTheme("dark", false)).toBe("dark");
-  });
 });
 
 describe("applied theme", () => {

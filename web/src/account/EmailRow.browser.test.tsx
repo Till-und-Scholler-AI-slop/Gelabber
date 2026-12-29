@@ -23,20 +23,14 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 import { ApiError } from "../api/client.ts";
 import { resetSessionForTests } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { SecurityArea } from "../pages/SecurityArea.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "00000000-0000-0000-0000-000000000001",
+const lena = fakeUser("00000000-0000-0000-0000-000000000001", "Lena", {
   email: "lena@example.test",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+});
 const NEW = "neu@example.test";
 
 /** What `POST /auth/email` answers, given the request body. */

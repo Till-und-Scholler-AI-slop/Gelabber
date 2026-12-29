@@ -10,9 +10,9 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// More than one minor version apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VersionGap {
-    /// "Diese App ist zu alt für diesen Server": the app has to update.
+    /// "Diese App ist zu alt": the app has to update.
     AppTooOld,
-    /// "Dieser Server ist zu alt für diese App": the server has to.
+    /// "Dein Betreiber muss Gelabber aktualisieren": the server has to.
     ServerTooOld,
 }
 

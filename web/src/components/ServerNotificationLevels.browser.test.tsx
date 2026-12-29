@@ -25,28 +25,13 @@ vi.mock("../servers/queries.ts", () => ({
 import { WantedSection } from "../pages/settingsSection.ts";
 import { useNotificationTarget } from "./notificationTarget.ts";
 import { ServerNotificationLevels } from "./ServerNotificationLevels.tsx";
-
-const setting = (
-  scope: NotificationSetting["scope"],
-  id: string,
-  change: Partial<NotificationSetting>,
-): NotificationSetting => ({
-  scope,
-  id,
-  level: null,
-  muted: false,
-  muted_until: null,
-  voice: false,
-  live: null,
-  suppress_everyone: false,
-  ...change,
-});
+import { fakeSetting } from "../messages/notificationSettings.testing.ts";
 
 it("lists only servers with a setting, with their level, and opens the dialog", async () => {
   cache.settings = [
-    setting("server", "s3", { level: "none" }),
-    setting("server", "s1", { muted: true }),
-    setting("channel", "c1", { level: "none" }),
+    fakeSetting("server", "s3", { level: "none" }),
+    fakeSetting("server", "s1", { muted: true }),
+    fakeSetting("channel", "c1", { level: "none" }),
   ];
   await render(<ServerNotificationLevels />);
   const rows = page.getByRole("listitem");
@@ -69,7 +54,7 @@ it("lists only servers with a setting, with their level, and opens the dialog", 
 });
 
 it("says so when no server has a setting", async () => {
-  cache.settings = [setting("channel", "c1", { level: "none" })];
+  cache.settings = [fakeSetting("channel", "c1", { level: "none" })];
   await render(<ServerNotificationLevels />);
   await expect
     .element(page.getByText(/Noch kein Server hat eine eigene Einstellung/))

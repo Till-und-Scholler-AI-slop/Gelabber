@@ -5,6 +5,16 @@ name: gelabber
 # Defaults serve this machine only (plain HTTP on 127.0.0.1); for other
 # machines put TLS in front (deploy/README.md). Passwords have no defaults.
 
+# Container logs share the disk with Postgres and MinIO, so they are limited:
+# at most 200 MB per container (deploy/README.md, "Container logs"). The driver
+# is named because others, such as journald, refuse these options.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "10"
+    compress: "true"
+
 services:
   proxy:
     image: caddy:2.11.9-alpine
@@ -21,6 +31,7 @@ services:
       - api
       - media
     restart: unless-stopped
+    logging: *logging
 
   web:
     image: ${GELABBER_WEB_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/web:v0.33.0}
@@ -60,6 +71,7 @@ services:
     expose:
       - "80"
     restart: unless-stopped
+    logging: *logging
 
   api:
     image: ${GELABBER_API_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/api:v0.33.0}
@@ -178,6 +190,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     restart: unless-stopped
+    logging: *logging
 
   media:
     image: ${GELABBER_MEDIA_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/media:v0.33.0}
@@ -213,6 +226,7 @@ services:
         condition: service_started
         required: false
     restart: unless-stopped
+    logging: *logging
 
   coturn:
     image: coturn/coturn:4.19.2
@@ -237,6 +251,7 @@ services:
       - "${TURN_BIND:-0.0.0.0}:${TURN_PORT:-3478}:3478/tcp"
       - "${TURN_RELAY_MIN:-49160}-${TURN_RELAY_MAX:-49200}:${TURN_RELAY_MIN:-49160}-${TURN_RELAY_MAX:-49200}/udp"
     restart: unless-stopped
+    logging: *logging
 
   postgres:
     # A major update needs deploy/postgres-upgrade.sh (deploy/README.md): the
@@ -257,6 +272,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   redis:
     image: redis:8.12.2-alpine
@@ -269,6 +285,7 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    logging: *logging
 
   minio:
     image: ${GELABBER_MINIO_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/minio:RELEASE.2025-10-15T17-29-55Z}
@@ -296,6 +313,7 @@ services:
       timeout: 5s
       retries: 12
     restart: unless-stopped
+    logging: *logging
 
   # Creates the bucket and the API's MinIO user, then exits. Runs on every
   # `up`; re-applies policy and password, never touches objects.
@@ -322,6 +340,7 @@ services:
       minio:
         condition: service_healthy
     restart: "no"
+    logging: *logging
 
 volumes:
   postgres_data:

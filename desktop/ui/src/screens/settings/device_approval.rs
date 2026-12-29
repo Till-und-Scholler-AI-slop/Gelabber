@@ -6,7 +6,7 @@
 //! a passkey.
 
 use chrono::{DateTime, Utc};
-use egui::{Ui, Vec2};
+use egui::Ui;
 use gelabber_client::{ApiError, DeviceSignInLookup, normalize_device_code};
 use gelabber_i18n::{account, common, intl, settings as texts};
 
@@ -153,38 +153,32 @@ fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut Dialog) -> bool {
             }
             dialog_error(ui, &d.errors);
             let mut out = (false, false);
-            ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), 36.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let (label, busy) = match d.step {
-                        Step::Enter => (
-                            texts::security_device_approve_continue(),
-                            texts::security_device_approve_checking(),
-                        ),
-                        Step::Confirm { .. } => (
-                            texts::security_device_approve_submit(),
-                            texts::security_device_approve_submitting(),
-                        ),
-                        Step::Done => {
-                            out.0 = ui.add(Button::new(common::close()).primary()).clicked();
-                            return;
-                        }
-                    };
-                    let waiting =
-                        (cooldown > 0).then(|| gelabber_i18n::app::submit_cooldown(cooldown));
-                    out.1 = ui
-                        .add(
-                            Button::new(waiting.as_deref().unwrap_or(label))
-                                .primary()
-                                .disabled(cooldown > 0)
-                                .pending(pending.then_some(busy)),
-                        )
-                        .clicked();
-                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
-                },
-            );
+            crate::widgets::modal::footer(ui, |ui| {
+                let (label, busy) = match d.step {
+                    Step::Enter => (
+                        texts::security_device_approve_continue(),
+                        texts::security_device_approve_checking(),
+                    ),
+                    Step::Confirm { .. } => (
+                        texts::security_device_approve_submit(),
+                        texts::security_device_approve_submitting(),
+                    ),
+                    Step::Done => {
+                        out.0 = ui.add(Button::new(common::close()).primary()).clicked();
+                        return;
+                    }
+                };
+                let waiting = (cooldown > 0).then(|| gelabber_i18n::app::submit_cooldown(cooldown));
+                out.1 = ui
+                    .add(
+                        Button::new(waiting.as_deref().unwrap_or(label))
+                            .primary()
+                            .disabled(cooldown > 0)
+                            .pending(pending.then_some(busy)),
+                    )
+                    .clicked();
+                out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+            });
             (out.0, out.1 || submitted)
         },
         None,

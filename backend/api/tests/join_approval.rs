@@ -88,7 +88,7 @@ async fn members_link(r: &mut Ranked, body: Value) -> String {
 }
 
 /// `servers` runs with the directory off, so all of this does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_members_link_leads_to_a_request_with_the_directory_off(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -153,7 +153,7 @@ async fn a_members_link_leads_to_a_request_with_the_directory_off(pool: PgPool) 
 }
 
 /// Who may let people in does so by their link, as long as they may.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_admits_directly_while_its_creator_may_let_people_in(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let (sid, bob_id) = (r.sid, id_of(&r.bob));
@@ -219,7 +219,7 @@ async fn a_link_admits_directly_while_its_creator_may_let_people_in(pool: PgPool
 
 /// Bob's link gives a role. Dora gets it, and the link counts as used, when
 /// she is let in, not when she asks.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn acceptance_redeems_the_link(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let (sid, regulars) = (r.sid, r.regulars.clone());
@@ -290,7 +290,7 @@ async fn acceptance_redeems_the_link(pool: PgPool) {
 }
 
 /// What the link gives is asked again on acceptance.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_link_revoked_or_outranked_meanwhile_gives_no_roles(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let (sid, regulars) = (r.sid, r.regulars.clone());
@@ -322,7 +322,7 @@ async fn a_link_revoked_or_outranked_meanwhile_gives_no_roles(pool: PgPool) {
 }
 
 /// A request through a link follows the rules of one from the directory.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bans_blocked_names_pauses_and_declines_hold_for_links(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -385,7 +385,7 @@ async fn bans_blocked_names_pauses_and_declines_hold_for_links(pool: PgPool) {
     assert_error(&res, StatusCode::CONFLICT, "already_member");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_sets_the_approval_and_it_is_logged(pool: PgPool) {
     let mut r = ranked(&pool).await;
     let sid = r.sid;
@@ -426,7 +426,7 @@ async fn only_the_owner_sets_the_approval_and_it_is_logged(pool: PgPool) {
 
 /// With the approval on, an open listing takes requests only. Its own choice
 /// stays stored and counts again afterwards.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_approval_overrides_an_open_listing(pool: PgPool) {
     let state = directory_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;

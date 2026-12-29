@@ -4,7 +4,7 @@
 //! struck through, until the edit is saved, and can be put back; the others
 //! can become a spoiler or stop being one (GEL-112).
 
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{Attachment, FileEdit};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -27,11 +27,11 @@ const WIDTH_MAX: f32 = 260.0;
 /// The button and what is beside it.
 const BUTTON: f32 = 4.0 + 26.0 + 12.0;
 const PICTURE: f32 = HEIGHT - 2.0 * PAD;
-const NAME: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
+const NAME: TextStyle = crate::text::UI;
 /// Stands alone in a covered spoiler's chip.
-const COVERED: TextStyle = TextStyle::new(11.0, 600.0, 1.5);
-const NOTE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const MARK_LABEL: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const COVERED: TextStyle = crate::text::TIME.weight(600.0);
+const NOTE: TextStyle = crate::text::TIME;
+const MARK_LABEL: TextStyle = crate::text::META;
 /// `.is-removed`'s opacity.
 const REMOVED: f32 = 0.55;
 
@@ -104,7 +104,7 @@ impl FileChips {
                 let mut name = style.format(color);
                 if removed {
                     name.color = c.text.gamma_multiply(REMOVED);
-                    name.strikethrough = Stroke::new(1.0, name.color);
+                    name.strikethrough = crate::widgets::line(ui.ctx(), name.color);
                 }
                 let name = egui::text::LayoutJob::single_section(filename.to_owned(), name);
                 let name = Block::new(ui, name, style);
@@ -166,7 +166,8 @@ impl FileChips {
         let theme = Theme::of(ui.ctx());
         for chip in &self.chips {
             let rect = chip.rect.translate(origin.to_vec2());
-            ui.painter().rect_filled(rect, corner(7.0), theme.c.surface);
+            ui.painter()
+                .rect_filled(rect, corner(theme.radius.sm), theme.c.surface);
             if let Some(url) = &chip.picture {
                 let top = rect.center().y - PICTURE / 2.0;
                 let at = Rect::from_min_size(pos2(rect.left() + PAD, top), Vec2::splat(PICTURE));
@@ -273,11 +274,13 @@ fn paint_mark(
 fn paint_picture(ui: &Ui, images: &Images, url: &str, rect: Rect, tint: Color32) {
     let ImageState::Ready(texture) = images.get(ui.ctx(), url) else {
         let c = Theme::of(ui.ctx()).c;
-        ui.painter().rect_filled(rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(rect, corner(Theme::of(ui.ctx()).radius.sm), c.hover);
         return;
     };
     let uv = cover_uv(texture.resolution_vec2(), rect.size());
     ui.painter().add(
-        egui::epaint::RectShape::filled(rect, corner(5.0), tint).with_texture(texture.id(), uv),
+        egui::epaint::RectShape::filled(rect, corner(Theme::of(ui.ctx()).radius.sm), tint)
+            .with_texture(texture.id(), uv),
     );
 }

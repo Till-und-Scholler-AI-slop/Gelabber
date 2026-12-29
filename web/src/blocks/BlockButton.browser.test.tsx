@@ -15,28 +15,16 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { useConfirm } from "../components/confirm.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { clearToasts } from "../components/toasts.ts";
 import { BlockButton } from "./BlockButton.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 beforeEach(() => {
   server.refusal = null;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "me",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("me", "Ada");
 });
 afterEach(() => {
   useConfirm.setState({ pending: null });

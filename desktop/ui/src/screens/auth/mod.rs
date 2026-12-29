@@ -29,7 +29,7 @@ use serde_json::Value;
 use crate::rules::{Failure, FormErrors};
 use crate::task::Pending;
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, mix, space};
+use crate::theme::{Theme, corner, space};
 use crate::widgets::field::{field_id, layout_unit};
 use crate::widgets::{Button, FormError};
 
@@ -39,9 +39,8 @@ pub type Request = Option<Pending<Result<Value, ApiError>>>;
 /// A sign-in in flight.
 pub type SignInRequest = Option<Pending<Result<SignIn, ApiError>>>;
 
-/// `.auth-banner` (margin-bottom 16): a note above the heading;
-/// `invite` gives it the accent bar.
-pub fn banner(ui: &mut Ui, message: &str, invite: bool) {
+/// `.auth-banner` (margin-bottom 16): a note above the heading.
+pub fn banner(ui: &mut Ui, message: &str) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -49,26 +48,21 @@ pub fn banner(ui: &mut Ui, message: &str, invite: bool) {
     let height = 20.0 + layout_unit(block.height());
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     crate::widgets::announce(&response, egui::Role::Status, message);
-    let (fill, bar) = if invite {
-        (mix(c.panel, c.accent, 0.14), c.accent)
-    } else {
-        (c.surface, c.border_strong)
-    };
     let painter = ui.painter();
-    painter.rect_filled(rect, corner(theme.radius.sm), fill);
+    painter.rect_filled(rect, corner(theme.radius.sm), c.surface);
     painter
         .with_clip_rect(Rect::from_min_max(
             rect.min,
             pos2(rect.left() + 3.0, rect.bottom()),
         ))
-        .rect_filled(rect, corner(theme.radius.sm), bar);
+        .rect_filled(rect, corner(theme.radius.sm), c.border_strong);
     block.paint(painter, pos2(rect.left() + 15.0, rect.top() + 10.0));
     ui.add_space(space::S4);
 }
 
 /// The invite redirect banner.
 pub fn invite_banner(ui: &mut Ui) {
-    banner(ui, auth::layout_invite_banner(), true);
+    banner(ui, auth::layout_invite_banner());
 }
 
 /// `<FormError>` and the 20px form gap after it, when there is a message.

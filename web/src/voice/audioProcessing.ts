@@ -186,7 +186,7 @@ export type MicProcessor = {
   dispose: () => void;
 };
 const ASSET_HASH =
-  "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c";
+  "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd";
 /** RNNoise, checked and compiled once per page. After a failed load,
  * captures use the browser filters for a while before it is fetched again. */
 const rnnoise = onceWithRetry(async () =>

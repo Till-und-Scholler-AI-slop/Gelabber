@@ -1,18 +1,9 @@
 // GEL-282: a conversation closed from its row's menu leaves the list at
 // once, without a question, and "Rückgängig" brings it back in its place.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-  Outlet,
-  RouterProvider,
-  useParams,
-} from "@tanstack/react-router";
+import { QueryClient } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 import type { DirectMessage } from "../dms/types.ts";
 
@@ -49,6 +40,8 @@ import { useSession } from "../auth/store.ts";
 import { dmKeys, useDms } from "../dms/queries.ts";
 import { DmSidebar } from "./DmSidebar.tsx";
 import { clearToasts, useToasts } from "./toasts.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { mountDmSidebar } from "./dmSidebar.testing.tsx";
 
 const ME = "00000000-0000-4000-8000-0000000000e1";
 const dm = (name: string, last: string, pinned_at?: string): DirectMessage => ({
@@ -87,31 +80,7 @@ function Sidebar() {
   return <DmSidebar dms={data ?? []} activeChannelId={channelId} />;
 }
 
-async function mount(at: string) {
-  const root = createRootRoute({ component: Outlet });
-  const router = createRouter({
-    routeTree: root.addChildren([
-      createRoute({
-        getParentRoute: () => root,
-        path: "/d",
-        component: Sidebar,
-      }),
-      createRoute({
-        getParentRoute: () => root,
-        path: "/d/$channelId",
-        component: Sidebar,
-      }),
-    ]),
-    history: createMemoryHistory({ initialEntries: [at] }),
-  });
-  await router.load();
-  await render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-  return router;
-}
+const mount = (at: string) => mountDmSidebar(Sidebar, client, at);
 
 async function closeFromMenu(name: string) {
   await page.getByRole("button", { name: `Aktionen für ${name}` }).click();
@@ -119,19 +88,7 @@ async function closeFromMenu(name: string) {
 }
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: ME,
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00Z",
-      locale: "de",
-    },
-  });
+  signIn(ME, "Lena", { created_at: "2026-01-01T00:00:00Z" });
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });

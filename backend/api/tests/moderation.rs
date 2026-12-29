@@ -85,7 +85,7 @@ async fn me_id(client: &mut Client) -> String {
         .to_owned()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn owner_can_delete_someone_elses_message(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -116,7 +116,7 @@ async fn owner_can_delete_someone_elses_message(pool: PgPool) {
     assert_eq!(page.body["messages"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -156,7 +156,7 @@ async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn owner_can_kick_and_member_can_rejoin(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -186,7 +186,7 @@ async fn owner_can_kick_and_member_can_rejoin(pool: PgPool) {
     let _ = code;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_blocks_invite_rejoin(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -249,7 +249,7 @@ async fn ban_blocks_invite_rejoin(pool: PgPool) {
     assert_eq!(rejoined.status, StatusCode::OK, "{}", rejoined.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -307,7 +307,7 @@ async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     assert_ne!(codes[0], own_code);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_held_server_row_cannot_stall_a_ban(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -356,7 +356,7 @@ async fn a_held_server_row_cannot_stall_a_ban(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_and_ban_are_admin_only_and_cannot_target_owner(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -460,7 +460,7 @@ async fn moderate(
 }
 
 /// GEL-317: moderate_members through a role reaches a member without one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moderate_members_member_can_kick(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -487,7 +487,7 @@ async fn moderate_members_member_can_kick(pool: PgPool) {
 }
 
 /// GEL-317: kick and ban reach only members ranked below the caller.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -556,7 +556,7 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
 
 /// v0.10: kick, ban and the ban list moved from manage_server to
 /// moderate_members.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn manage_server_alone_cannot_moderate(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -644,7 +644,7 @@ async fn send_json(ws: &mut Ws, value: Value) {
         .expect("ws send");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn delete_fans_out_on_the_channel_topic(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -690,7 +690,7 @@ async fn delete_fans_out_on_the_channel_topic(pool: PgPool) {
     assert_eq!(event["c"], channel_id);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -772,7 +772,7 @@ async fn prune(client: &mut Client, server_id: &str, days: i32, roles: bool) -> 
 
 /// GEL-126: the preview counts what the prune removes; role holders only on
 /// request, never the owner; a pruned member may come back by invite.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -832,7 +832,7 @@ async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
 
 /// A prune writes one `member.prune` entry per removed member to the audit
 /// log (GEL-140); a prune that removes nobody writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_logs_each_removed_member(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -870,7 +870,7 @@ async fn prune_logs_each_removed_member(pool: PgPool) {
 
 /// GEL-126: a moderator prunes only whom they outrank, never themselves;
 /// activity keeps a member; everyone else is refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -973,7 +973,7 @@ async fn message_exists(pool: &PgPool, id: &str) -> bool {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bans_reason_reaches_the_list_and_the_banned_invite_page(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1026,7 +1026,7 @@ async fn a_bans_reason_reaches_the_list_and_the_banned_invite_page(pool: PgPool)
     assert_eq!(join.body["reason"], "spam", "{}", join.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_takes_only_the_offered_message_windows(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1049,7 +1049,7 @@ async fn a_ban_takes_only_the_offered_message_windows(pool: PgPool) {
     assert_eq!(list.body, json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: PgPool) {
     let mut state = common::state(pool.clone());
     // The cleanup row the deletion queues stays for the test to see.
@@ -1129,7 +1129,7 @@ async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: P
     assert_eq!((attachments, queued), (0, 1));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1269,7 +1269,7 @@ fn assert_timed_out(res: &common::Response, until: &Value, what: &str) {
 /// GEL-113: while the timeout runs the member neither writes, edits,
 /// reacts nor gets a media ticket, but keeps the granted flags; once its
 /// time has passed everything works again without anyone lifting it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_stops_writing_reacting_and_voice_until_it_ends(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1326,7 +1326,7 @@ async fn a_timeout_stops_writing_reacting_and_voice_until_it_ends(pool: PgPool) 
 
 /// GEL-113: a lift ends the timeout at once; lifting none is fine too.
 /// Setting again replaces the end, also with a shorter one.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn lifting_a_timeout_ends_it_early(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1372,7 +1372,7 @@ async fn lifting_a_timeout_ends_it_early(pool: PgPool) {
 
 /// GEL-113: a member seated in voice loses the seat when timed out, and the
 /// gateway refuses a new join with `timed_out` until the lift.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
     let (addr, state) = serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1436,7 +1436,7 @@ async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
 /// GEL-113: nobody times out themselves or the owner, a moderator only
 /// members ranked below them, only members, and only for the offered
 /// lengths.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_reaches_only_members_ranked_below_for_offered_lengths(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1535,7 +1535,7 @@ async fn a_timeout_reaches_only_members_ranked_below_for_offered_lengths(pool: P
 }
 
 /// GEL-113: leaving and rejoining does not end a timeout.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_outlives_leaving_and_rejoining(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1568,7 +1568,7 @@ async fn a_timeout_outlives_leaving_and_rejoining(pool: PgPool) {
 
 /// GEL-113: the owner holds every flag, so a member who gets the server
 /// loses their timeout with the handover, also after handing it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn getting_the_server_ends_a_timeout(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1608,7 +1608,7 @@ async fn getting_the_server_ends_a_timeout(pool: PgPool) {
 }
 
 /// GEL-113: a member's timeout reaches moderators and the member alone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_moderators_and_the_member_see_a_timeout(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1661,7 +1661,7 @@ async fn only_moderators_and_the_member_see_a_timeout(pool: PgPool) {
 
 /// GEL-113, GEL-140: giving, changing and lifting a timeout is logged;
 /// lifting none is not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_timeout_and_its_lift_are_logged(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1725,7 +1725,7 @@ async fn a_timeout_and_its_lift_are_logged(pool: PgPool) {
 /// GEL-113: `server_member_bits`, which the gateway, the access snapshot and
 /// push read, drops the same flags as `Membership::can` while a timeout
 /// runs, for an administrator too, and has them back once it ended.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
     use gelabber_api::servers::permissions::{Permission, Permissions};
     let (mut owner, mut member) = two_users(pool.clone()).await;
@@ -1808,7 +1808,7 @@ fn sorted(ids: &[&str]) -> Value {
 /// accounts outside the server alike, and names the rest as refused: the
 /// caller, the owner, a member not ranked below the caller and an id with
 /// no account. A banned account's join request goes.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1887,7 +1887,7 @@ async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
 
 /// GEL-121: the reason and the message window of a bulk ban apply to every
 /// banned account, and each gets its own `member.ban` entry with the reason.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_ban_gives_each_target_the_reason_and_the_message_deletion(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1939,7 +1939,7 @@ async fn a_bulk_ban_gives_each_target_the_reason_and_the_message_deletion(pool: 
 /// GEL-121: `user_ids` is a list of 1 to 50 distinct account ids;
 /// duplicates count once. The reason and the window are checked as for
 /// one target.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bulk_bans_and_kicks_check_their_ids(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1998,7 +1998,7 @@ async fn bulk_bans_and_kicks_check_their_ids(pool: PgPool) {
 
 /// GEL-121: a bulk ban or kick needs `moderate_members` (403) and a caller
 /// who is a member (404); neither changes anything.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn bulk_bans_and_kicks_need_moderate_members(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -2028,7 +2028,7 @@ async fn bulk_bans_and_kicks_need_moderate_members(pool: PgPool) {
 /// GEL-121: a bulk kick removes the members it may, refuses anyone who is
 /// no member, and logs one `member.kick` entry with the reason per member.
 /// A kicked member may come back by invite.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_kick_removes_members_and_refuses_the_rest(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;

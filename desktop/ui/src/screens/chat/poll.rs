@@ -244,7 +244,7 @@ impl Card {
         let at = card.min;
         ui.painter().rect(
             card,
-            corner(theme.radius.md),
+            corner(theme.radius.sm),
             c.panel,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,

@@ -17,28 +17,15 @@ import {
   type LiveSetting,
   type Shown,
 } from "./liveNotices.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const MINUTE = 60_000;
 
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "srv",
   name: "Runde",
   owner_id: "owner",
@@ -46,78 +33,32 @@ const server: ServerDetail = {
   role: "member",
   permissions: ["join_voice", "send_messages"],
   member_permissions: ["join_voice", "send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
   channels: [
-    {
-      id: "lounge",
+    fakeChannel("lounge", {
       server_id: "srv",
-      category_id: null,
       name: "Lounge",
       kind: "voice",
       created_at: "2026-10-01T00:00:00Z",
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-    {
-      id: "bar",
+    }),
+    fakeChannel("bar", {
       server_id: "srv",
-      category_id: null,
       name: "Bar",
       kind: "voice",
       created_at: "2026-10-01T00:00:00Z",
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-    {
-      id: "chat",
+    }),
+    fakeChannel("chat", {
       server_id: "srv",
-      category_id: null,
       name: "allgemein",
-      kind: "text",
       created_at: "2026-10-01T00:00:00Z",
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
+    }),
   ],
   members: [
-    {
-      user_id: "ada",
-      name: "Ada",
-      username: "ada",
+    fakeMember("ada", "Ada", {
       avatar_url: "/avatars/ada.png",
-      nickname: null,
-      server_avatar_url: null,
       joined_at: "2026-10-01T00:00:00Z",
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    },
+    }),
   ],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const start = (
   u = "ada",

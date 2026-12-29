@@ -448,7 +448,7 @@ fn tile(
     };
     ui.painter().rect(
         rect,
-        corner(theme.radius.md),
+        corner(theme.radius.sm),
         c.panel,
         Stroke::new(1.0, border),
         StrokeKind::Inside,
@@ -471,7 +471,7 @@ fn tile(
     centered(&name, top + 20.0 + 6.0);
     centered(&note, top + 20.0 + 6.0 + name.height());
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.md, &theme);
+        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
     (response.clicked() && attachments::start_download(ui.ctx(), file.id))
         .then(|| MediaAction::download(file))

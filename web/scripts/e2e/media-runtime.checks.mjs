@@ -1,11 +1,10 @@
 /* global URL, queueMicrotask */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import vm from "node:vm";
 import * as teardown from "./teardown.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 
 async function mediaProbe({
   failStop = false,
@@ -88,30 +87,14 @@ async function mediaProbe({
     },
     "node:net": { createServer: () => port },
   };
-  const context = vm.createContext({
+  const source = await loadMocked("./media-runtime.mjs", mocks, {
     URL,
     process: { env: {} },
     fetch: async () => ({ ok: true }),
   });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./media-runtime.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
   let failure;
   try {
-    const runtime = await source.namespace.startFaultMedia({
+    const runtime = await source.startFaultMedia({
       envPath: "/tmp/media.env",
       manifestPath: "/tmp/manifest.json",
       redisPort: 16386,

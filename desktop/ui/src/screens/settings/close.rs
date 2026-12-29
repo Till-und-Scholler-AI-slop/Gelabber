@@ -141,7 +141,7 @@ mod tests {
             if let Some(memory) = memory {
                 restore_memory(&harness.ctx, LENA.parse().expect("id"), memory);
             }
-            wait_for_label(&mut harness, "allgemein");
+            wait_for_label(&mut harness, "Zurück zum Server");
             wait_for_label(&mut harness, "Einstellungen schließen");
             harness.key_press(Key::Escape);
             wait_for_path(&mut harness, &expected);
