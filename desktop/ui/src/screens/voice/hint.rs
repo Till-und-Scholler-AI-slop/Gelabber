@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{live_preview, session, summary};
 use crate::app::AppCtx;
 use crate::screens::shell::common::{self, paint_mid};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip;
 
@@ -154,9 +154,8 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let first = list.first()?;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let badge_style = TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
-    let style = TextStyle::new(12.0, 400.0, 1.5);
-    let badge = Block::single(ui, "LIVE", badge_style, c.on_live);
+    let style = text::META;
+    let badge = Block::single(ui, "LIVE", text::CAPS, c.on_live);
     let more = list.len() - 1;
     let who = summary::name_list(&first.who);
     let sentence = summary::live_sentence(&first.who, first.own);
@@ -173,7 +172,7 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let action_w = |b: &Block| 8.0 + b.width() + 20.0;
     // Without room for "Zum Live" the link alone opens the same page.
     let action = action_of(ui.ctx(), app, server, first, allowed, joined)
-        .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)))
+        .map(|a| (a, Block::single(ui, a.label(), style.weight(600.0), c.text)))
         .filter(|(a, b)| !matches!(a, Action::ToOwn) || bare + action_w(b) + LINK_MIN <= max_width);
     let mut fixed = bare + action.as_ref().map_or(0.0, |(_, b)| action_w(b));
     let picture = first.others.first().filter(|_| {
@@ -213,19 +212,19 @@ fn shows_again(ctx: &egui::Context, app: &AppCtx, entry: &Entry) -> bool {
 fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, mid: f32) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let style = text::META;
     let rect = Rect::from_min_size(pos2(x, mid - 15.0), vec2(pill.width, 30.0));
     let painter = ui.painter().clone();
     painter.rect(
         rect,
-        corner(15.0),
+        corner(rect.height() / 2.0),
         mix(c.bg, c.live, 0.10),
         Stroke::new(1.0, mix(c.border, c.live, 0.45)),
         StrokeKind::Inside,
     );
     let mut cx = rect.left() + 1.0 + 6.0;
     let b = Rect::from_min_size(pos2(cx, mid - 9.0), vec2(pill.badge.width() + 12.0, 18.0));
-    painter.rect_filled(b, corner(9.0), c.live);
+    painter.rect_filled(b, corner(b.height() / 2.0), c.live);
     paint_mid(&painter, &pill.badge, b.left() + 6.0, mid);
     cx = b.right() + 8.0;
     if let Some(picture) = &pill.picture {
@@ -396,7 +395,7 @@ pub fn narrow(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() <= 800.0
 }
 
-const STRIP: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+const STRIP: TextStyle = text::UI.weight(400.0);
 
 /// How tall the strip is for `server`: 0 when nobody is live.
 pub fn strip_height(app: &AppCtx, server: Uuid) -> f32 {
@@ -420,14 +419,13 @@ pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, rect: Rect) {
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, mix(c.bg, c.live, 0.09));
     crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    let badge_style = TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
     let mut y = rect.top() + 6.0;
     for entry in list {
         let mid = y + 14.0;
         let mut x = rect.left() + 20.0;
-        let badge = Block::single(ui, "LIVE", badge_style, c.on_live);
+        let badge = Block::single(ui, "LIVE", text::CAPS, c.on_live);
         let b = Rect::from_min_size(pos2(x, mid - 9.0 - 1.0), vec2(badge.width() + 12.0, 18.0));
-        painter.rect_filled(b, corner(9.0), c.live);
+        painter.rect_filled(b, corner(b.height() / 2.0), c.live);
         paint_mid(&painter, &badge, b.left() + 6.0, b.center().y);
         x = b.right() + 8.0;
         let sentence = summary::live_sentence(&entry.who, entry.own);
@@ -464,7 +462,7 @@ pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, rect: Rect) {
             x += link.width();
         }
         if let Some(action) = action_of(ui.ctx(), app, server, &entry, allowed, joined) {
-            let style = TextStyle::new(12.0, 650.0, 1.5);
+            let style = text::META.weight(600.0);
             let block = Block::single(ui, action.label(), style, c.text);
             let w = block.width() + 20.0;
             let r = Rect::from_min_size(pos2(rect.right() - 20.0 - w, mid - 12.0), vec2(w, 24.0));

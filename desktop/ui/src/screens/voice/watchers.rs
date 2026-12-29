@@ -185,14 +185,14 @@ pub fn list(
             person_row(ui, app, room, *id, false, width);
         }
         if !others.is_empty() {
-            let label = texts::watchers_not_watching().to_uppercase();
-            let caps = line(ui, &label, text::CAPS, c.muted, width - 16.0);
+            let label = texts::watchers_not_watching();
+            let title = line(ui, label, text::GROUP, c.muted, width - 16.0);
             let (r, response) =
-                ui.allocate_exact_size(vec2(width, 10.0 + caps.height() + 2.0), Sense::hover());
+                ui.allocate_exact_size(vec2(width, 10.0 + title.height() + 2.0), Sense::hover());
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Label, true, texts::watchers_not_watching())
             });
-            caps.paint(ui.painter(), r.min + vec2(8.0, 10.0));
+            title.paint(ui.painter(), r.min + vec2(8.0, 10.0));
             for id in &others {
                 person_row(ui, app, room, *id, true, width);
             }

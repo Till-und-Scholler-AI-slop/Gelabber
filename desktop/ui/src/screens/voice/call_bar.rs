@@ -365,6 +365,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         let rect = sound.rect;
         quick::sound_button(ui, sound, rect);
     }
+    // A conversation has no whiteboard.
+    let least = if state.live {
+        BOARD_FROM_LIVE
+    } else {
+        BOARD_FROM
+    };
+    if server != channel && rect.width() >= least {
+        board_button(ui, app, &mut x, cy, (server, channel));
+    }
     if state.live {
         ui.ctx().data_mut(|d| d.insert_temp(live_menu_id(), false));
         // While live: who watches, and a press lists them with "Live
@@ -1449,6 +1458,29 @@ fn control(
     response
 }
 
+/// So wide the bar has room for the whiteboard's button.
+const BOARD_FROM: f32 = 560.0;
+/// The same beside the wide button of the own Live.
+const BOARD_FROM_LIVE: f32 = 640.0;
+
+/// Puts the server's whiteboard on the stage and takes it off again.
+fn board_button(ui: &mut Ui, app: &mut AppCtx, x: &mut f32, cy: f32, call: (Uuid, Uuid)) {
+    let on_page = super::floating::on_call_page(app.nav.route(), call.1);
+    let shown = on_page && super::stage::board_shown(ui.ctx(), call);
+    let tone = if shown { Tone::On } else { Tone::Plain };
+    let name = gelabber_i18n::whiteboard::title();
+    let icon = Icon::Whiteboard;
+    let button = control(ui, x, cy, icon, None, false, tone, name, name, None);
+    if !button.clicked() {
+        return;
+    }
+    if shown {
+        super::stage::show_board(ui.ctx(), call, false);
+    } else {
+        crate::screens::whiteboard::open(ui.ctx(), app, call.0);
+    }
+}
+
 /// The connection's state in words and where the call runs (`CallStatus`):
 /// the bars once connected (else the state's icon) and the word are one
 /// button that opens "Verbindung"; the place under the word is the link
@@ -1470,7 +1502,7 @@ fn status(
     let cy = head.center().y;
     let mut x = head.left();
     let (word, color) = match &state.status {
-        CallStatus::Connected => (texts::call_connected(), c.online_text),
+        CallStatus::Connected => (texts::call_connected(), c.text),
         CallStatus::Reconnecting => (texts::call_reconnecting(), mix(c.warning, c.text, 0.3)),
         CallStatus::Failed(_) => (texts::call_lost(), c.danger),
         _ => (texts::call_connecting(), c.muted),
@@ -1522,7 +1554,7 @@ fn status(
                 painter.rect_filled(bars, corner(theme.radius.sm), c.hover);
             }
             let tone = match level {
-                4 | 3 => c.online,
+                4 | 3 => c.text,
                 2 => c.warning,
                 1 => c.danger,
                 _ => c.muted,
@@ -2250,18 +2282,9 @@ fn people_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, list: 
                     &name,
                     text::UI.weight(600.0),
                     c.text,
-                    width - 32.0 - 60.0,
+                    width - 32.0 - 16.0,
                 );
                 paint_mid(ui.painter(), &n, avatar.right() + 8.0, row.center().y);
-                if p.speaking {
-                    let s = Block::single(ui, texts::people_speaking(), text::META, c.online_text);
-                    paint_mid(
-                        ui.painter(),
-                        &s,
-                        row.right() - 4.0 - s.width(),
-                        row.center().y,
-                    );
-                }
                 if list.len() > 1 {
                     ui.add_space(6.0);
                 }

@@ -50,6 +50,11 @@ impl Schedule {
     pub fn running(&self) -> bool {
         self.sent.is_some()
     }
+
+    /// Opens the menu of times.
+    pub fn open_menu(&mut self) {
+        self.menu = true;
+    }
 }
 
 /// Hands the composer's message over, its draft as `text`.
@@ -108,6 +113,20 @@ pub fn settle(state: &mut ComposerState, client: &Client, channel: Uuid) {
     }
 }
 
+/// "Planen…" of the "+" menu in a narrow composer, which has no arrow: the
+/// menu over `anchor` and the dialog it opens. Returns the time that was
+/// chosen.
+pub fn from_menu(
+    ui: &mut Ui,
+    state: &mut ComposerState,
+    anchor: Rect,
+    off: bool,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    state.schedule.menu &= !off && state.gif.is_none();
+    choose(ui, state, anchor, None, now)
+}
+
 /// The arrow at `rect` right of the send button, and the menu and dialog
 /// it opens; a right click on `send` opens the menu too. `off`: there is
 /// nothing to send. Returns the time that was chosen.
@@ -130,9 +149,22 @@ pub fn controls(
     } else if send.secondary_clicked() || row_menu::menu_key(ui, send) {
         schedule.menu = true;
     }
+    choose(ui, state, rect.union(send.rect), Some(arrow.id), now)
+}
+
+/// The menu over `anchor` and the dialog, as far as they are open; `opener`
+/// takes the focus back when the menu is left.
+fn choose(
+    ui: &mut Ui,
+    state: &mut ComposerState,
+    anchor: Rect,
+    opener: Option<egui::Id>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    let schedule = &mut state.schedule;
     let mut at = None;
     if schedule.menu {
-        match menu(ui, rect.union(send.rect), now) {
+        match menu(ui, anchor, now) {
             Menu::Open => {}
             Menu::Close => schedule.menu = false,
             Menu::At(chosen) => {
@@ -145,7 +177,10 @@ pub fn controls(
             }
         }
         if !schedule.menu && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            arrow.request_focus();
+            match opener {
+                Some(id) => ui.memory_mut(|m| m.request_focus(id)),
+                None => state.focus = true,
+            }
         }
     }
     if let Some(dialog) = &mut schedule.dialog {

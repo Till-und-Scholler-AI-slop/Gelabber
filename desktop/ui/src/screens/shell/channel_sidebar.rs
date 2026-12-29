@@ -1310,7 +1310,7 @@ fn channel_row(
         c.muted
     };
     // `.is-in-voice` comes after `.is-active` in index.css.
-    let icon_color = if in_voice { c.online_text } else { color };
+    let icon_color = if in_voice { c.text } else { color };
     let unread = badge.count > 0 || badge.dot;
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -1731,11 +1731,6 @@ fn person_row(
         }
         right -= 8.0;
     }
-    if speaking {
-        right -= SPEAKING_BARS_WIDTH;
-        speaking_bars(ui, &painter, theme, pos2(right, row.center().y));
-        right -= 8.0;
-    }
     let left = avatar.right() + 8.0;
     let block = line(
         ui,
@@ -1805,42 +1800,6 @@ fn participant_label(
     .flatten()
     .collect::<Vec<_>>()
     .join(", ")
-}
-
-/// `.speaking-bars`: three 3px bars, 2px apart.
-const SPEAKING_BARS_WIDTH: f32 = 13.0;
-
-/// `.speaking-bars` (index.css) from `left_mid`, its left edge at mid
-/// height: three 12px level bars beside a speaking name, so speaking is not
-/// told by the green ring alone. Each scales 35 % → 100 % and back over
-/// 0.9s, 0.3s apart; with less motion they rest at 50, 100 and 70 %.
-fn speaking_bars(ui: &Ui, painter: &egui::Painter, theme: &Theme, left_mid: egui::Pos2) {
-    let reduced = crate::theme::motion::reduced(ui.ctx());
-    let time = ui.input(|i| i.time);
-    for (i, rest) in [0.5_f32, 1.0, 0.7].into_iter().enumerate() {
-        let scale = if reduced {
-            rest
-        } else {
-            // `animation-delay: -0.3s × i`, `alternate`, `ease-in-out`.
-            let k = (time + 0.3 * i as f64) / 0.9;
-            let f = k.fract() as f32;
-            let x = if (k.floor() as i64) % 2 == 0 {
-                f
-            } else {
-                1.0 - f
-            };
-            0.35 + 0.65 * x * x * (3.0 - 2.0 * x)
-        };
-        let h = 12.0 * scale;
-        let bar = Rect::from_center_size(
-            pos2(left_mid.x + 1.5 + 5.0 * i as f32, left_mid.y),
-            Vec2::new(3.0, h),
-        );
-        painter.rect_filled(bar, corner(1.5), theme.c.speaking);
-    }
-    if !reduced {
-        crate::widgets::motion::keep_moving(ui.ctx());
-    }
 }
 
 /// `.shell-icon-button`: transparent, muted, hover fill and text colour.

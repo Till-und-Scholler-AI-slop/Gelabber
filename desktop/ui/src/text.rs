@@ -708,16 +708,8 @@ mod tests {
         "screens/shell/rail.rs",
         "screens/shell/user_panel.rs",
         "screens/voice/call_bar.rs",
-        "screens/voice/chat.rs",
-        "screens/voice/chips.rs",
         "screens/voice/diagnostics.rs",
-        "screens/voice/floating.rs",
-        "screens/voice/hint.rs",
-        "screens/voice/page.rs",
-        "screens/voice/tile.rs",
         "screens/voice/volume.rs",
-        "screens/voice/watchers.rs",
-        "screens/whiteboard/mod.rs",
     ];
 
     /// Sizes and weights come from the scale above, radii from the theme,

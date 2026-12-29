@@ -10,8 +10,8 @@ use super::drawn::{H, harness, offline};
 use super::{JONAS, LENA, MIRA, SERVER, SOFA, joined, state};
 use crate::app::testkit::press_at;
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::voice::stage::{self, Kind, PicId, View};
-use crate::screens::voice::{page, session, video, zoom};
+use crate::screens::voice::stage::{self, Front, Kind, PicId};
+use crate::screens::voice::{fullscreen, page, session, video, zoom};
 
 const LIVE: VideoKey = VideoKey(8);
 const CAMERA: VideoKey = VideoKey(7);
@@ -23,11 +23,6 @@ const MIRAS: PicId = PicId {
 
 /// The room's page: Mira's Live, watched and in front, and Jonas' camera.
 fn watching() -> (H, Call) {
-    watching_on(744.0)
-}
-
-/// The same on a page this high.
-fn watching_on(height: f32) -> (H, Call) {
     let mut now = joined();
     now.participants[1].camera = Some(CAMERA);
     now.participants[2].live = Some(LIVE);
@@ -37,12 +32,12 @@ fn watching_on(height: f32) -> (H, Call) {
     for key in [LIVE, CAMERA] {
         call.show_frame(key, video::tests::solid(64, 36, 128, 128, 128, 1));
     }
-    let mut h = harness(client, call.clone(), move |ui, app| {
+    let mut h = harness(client, call.clone(), |ui, app| {
         let mut s = state();
         s.live.insert(SERVER, [(SOFA, vec![MIRA])].into());
         let room = session::build(&s, &app.call.state(), SERVER, SOFA).expect("room");
-        let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(992.0, height));
-        page::draw(ui, app, &room, rect);
+        let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(992.0, 744.0));
+        page::draw(ui, app, &room, rect, rect.right());
     });
     h.run_steps(4);
     (h, call)
@@ -173,10 +168,10 @@ fn the_focused_live_takes_the_zooms_keys_and_leaves_the_others() {
     assert!(says(&h, "175 %"));
     key(&mut h, Key::Num0);
     assert!(!says(&h, RESET));
-    // K is still Kino's, where the zoom goes on.
+    // F is still the full screen's, where the zoom goes on.
     key(&mut h, Key::Plus);
-    key(&mut h, Key::K);
-    assert!(stage::kino(&h.ctx));
+    key(&mut h, Key::F);
+    assert_eq!(fullscreen::picture(&h.ctx), Some(MIRAS));
     h.run_steps(4);
     assert!(says(&h, "125 %"));
 }
@@ -187,7 +182,7 @@ fn the_zoom_stays_in_the_large_view_and_goes_with_the_picture_in_front() {
     let (mut h, call) = watching();
     let at = live(&h);
     wheel(&mut h, at, 1.0, Modifiers::CTRL);
-    page::open_fullscreen(&h.ctx, MIRAS);
+    fullscreen::open(&h.ctx, MIRAS);
     h.run_steps(3);
     let middle = h.ctx.content_rect().center();
     // The large view has the keyboard without a press.
@@ -196,7 +191,7 @@ fn the_zoom_stays_in_the_large_view_and_goes_with_the_picture_in_front() {
     assert!(says(&h, "175 %"));
     key(&mut h, Key::Escape);
     h.run_steps(2);
-    assert_eq!(page::large_view(&h.ctx), None);
+    assert_eq!(fullscreen::picture(&h.ctx), None);
     assert!(says(&h, "175 %"), "back on the stage");
 
     // Jonas' camera comes to the front, then the Live again.
@@ -204,10 +199,10 @@ fn the_zoom_stays_in_the_large_view_and_goes_with_the_picture_in_front() {
         user: JONAS,
         kind: Kind::Camera,
     };
-    stage::pin(&h.ctx, (SERVER, SOFA), Some(jonas));
+    stage::enlarge(&h.ctx, (SERVER, SOFA), Some(Front::Picture(jonas)));
     h.run_steps(4);
     assert!(!says(&h, RESET));
-    stage::pin(&h.ctx, (SERVER, SOFA), Some(MIRAS));
+    stage::enlarge(&h.ctx, (SERVER, SOFA), Some(Front::Picture(MIRAS)));
     h.run_steps(4);
     assert!(!says(&h, RESET), "it starts whole");
 
@@ -233,9 +228,9 @@ fn only_someone_elses_live_in_front_can_be_zoomed() {
         wheel(h, at, 1.0, Modifiers::CTRL);
         says(h, RESET)
     };
-    // A small tile of the Raster.
+    // One of the pictures while all are alike.
     let at = live(&h);
-    stage::choose_view(&h.ctx, (SERVER, SOFA), View::Raster);
+    stage::set_even(&h.ctx, (SERVER, SOFA), true);
     h.run_steps(4);
     assert!(!strg_wheel(&mut h, at));
     // A camera in front, then the own Live.
@@ -245,31 +240,18 @@ fn only_someone_elses_live_in_front_can_be_zoomed() {
     call.set_state(now);
     call.show_frame(VideoKey(9), video::tests::solid(64, 36, 128, 128, 128, 1));
     for (user, kind) in [(JONAS, Kind::Camera), (LENA, Kind::Live)] {
-        stage::pin(&h.ctx, (SERVER, SOFA), Some(PicId { user, kind }));
+        stage::enlarge(
+            &h.ctx,
+            (SERVER, SOFA),
+            Some(Front::Picture(PicId { user, kind })),
+        );
         h.run_steps(4);
         assert!(!strg_wheel(&mut h, at), "{kind:?} on the stage");
-        page::open_fullscreen(&h.ctx, PicId { user, kind });
+        fullscreen::open(&h.ctx, PicId { user, kind });
         h.run_steps(3);
         let middle = h.ctx.content_rect().center();
         assert!(!strg_wheel(&mut h, middle), "{kind:?} in the large view");
         key(&mut h, Key::Escape);
-        assert_eq!(page::large_view(&h.ctx), None);
+        assert_eq!(fullscreen::picture(&h.ctx), None);
     }
-}
-
-/// Kino's small pictures lie on the Live where the page is as wide as it.
-#[test]
-fn the_wheel_over_kinos_small_picture_leaves_the_live_behind_it() {
-    let _config = TempConfig::new("zoom-kino");
-    let (mut h, _call) = watching_on(558.0);
-    stage::set_kino(&h.ctx, true);
-    h.run_steps(4);
-    // Jonas' camera, under its pin.
-    let small = h.get_by_label("Anheften").rect().center_bottom() + vec2(0.0, 12.0);
-    let front = h.get_by_label("Mira — Live").rect();
-    assert!(front.contains(small));
-    wheel(&mut h, small, 1.0, Modifiers::CTRL);
-    assert!(!says(&h, RESET));
-    wheel(&mut h, front.center(), 1.0, Modifiers::CTRL);
-    assert!(says(&h, RESET));
 }
