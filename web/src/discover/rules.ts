@@ -10,8 +10,6 @@ export const PROMPT_MAX = 200;
 export const QUERY_MAX = 100;
 export const TAG_MIN = 2;
 export const TAG_MAX = 4;
-/** The directory answers this many listings at a time. */
-export const PAGE_SIZE = 30;
 /** Typing in the search waits this long before it asks. */
 export const SEARCH_DEBOUNCE_MS = 250;
 

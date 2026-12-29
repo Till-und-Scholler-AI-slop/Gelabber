@@ -597,7 +597,6 @@ export async function heldMedia(actor) {
         videoRtpEntries = 0;
       const availableKeys = [];
       for (const [peerIndex, pc] of state.heldPeers.entries()) {
-        window.__e2e.samplePhase = "native-getStats";
         let timer;
         let stats;
         try {
@@ -618,7 +617,6 @@ export async function heldMedia(actor) {
         } finally {
           clearTimeout(timer);
         }
-        window.__e2e.samplePhase = "native-stats-resolved";
         for (const [key, r] of stats.entries())
           // mediasoup's probation stream (SSRC 1234) is no publication, and its
           // report appears only with its first packet.

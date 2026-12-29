@@ -41,11 +41,8 @@ impl Default for DisplaySettings {
 /// What a `PUT` changes; a switch it does not name stays as it is.
 #[derive(Deserialize)]
 struct Change {
-    #[serde(default)]
     autoplay_gifs: Option<bool>,
-    #[serde(default)]
     link_previews: Option<bool>,
-    #[serde(default)]
     reactions: Option<bool>,
 }
 

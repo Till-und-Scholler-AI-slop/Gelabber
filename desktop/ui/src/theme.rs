@@ -485,8 +485,6 @@ pub struct Theme {
     pub shadow_1: Shadow,
     /// `--lr-shadow-2`: dialogs, toasts, sticky bars.
     pub shadow_2: Shadow,
-    /// `--lr-shadow-card`; none for the clear style.
-    pub shadow_card: Shadow,
     /// Primary button hover: accent through `filter: brightness(1.07)`.
     pub primary_hover: Color32,
     /// Danger button hover: `brightness(1.1)`.
@@ -675,11 +673,6 @@ impl Theme {
                 shadow(18, 48, veil(0x3c2d14, 46)),
             )
         };
-        let shadow_card = if definition.style == Style::Soft {
-            shadow(6, 22, Color32::from_black_alpha(0x12))
-        } else {
-            Shadow::NONE
-        };
         Self {
             c: colors,
             gradients: definition.gradients_shown(),
@@ -699,7 +692,6 @@ impl Theme {
             },
             shadow_1,
             shadow_2,
-            shadow_card,
             primary_hover: brightness(c.accent, 1.07),
             danger_hover: brightness(colors.danger_bg, 1.1),
             definition,
@@ -1338,7 +1330,6 @@ pub fn contrast_issues(definition: &Definition) -> Vec<&'static str> {
 
 /// `--lr-space-*` (4px grid).
 pub mod space {
-    pub const S0_5: f32 = 2.0;
     pub const S1: f32 = 4.0;
     pub const S1_5: f32 = 6.0;
     pub const S2: f32 = 8.0;
@@ -1361,11 +1352,6 @@ pub mod control {
 
 /// Shell geometry from index.css.
 pub mod layout {
-    pub const RAIL_WIDTH: f32 = 64.0;
-    pub const SIDEBAR_WIDTH: f32 = 224.0;
-    pub const NAVIGATION_WIDTH: f32 = RAIL_WIDTH + SIDEBAR_WIDTH;
-    pub const MEMBERS_WIDTH: f32 = 248.0;
-    pub const HEADER_HEIGHT: f32 = 52.0;
     pub const DOCK_HEIGHT: f32 = 56.0;
 
     /// Row heights and gaps of the server rail, the channel list and the
@@ -1424,7 +1410,6 @@ pub mod motion {
     pub const STANDARD: f32 = 0.180;
     pub const LARGE: f32 = 0.240;
     pub const EXIT: f32 = 0.130;
-    pub const LARGE_EXIT: f32 = 0.170;
     pub const PRESS_SCALE: f32 = 0.97;
 
     /// How long an animation of `seconds` takes: no time under reduced

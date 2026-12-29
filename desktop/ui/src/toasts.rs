@@ -140,10 +140,6 @@ fn set_stack_top(ctx: &egui::Context, top: Option<f32>) {
 /// The composer drawn this frame, for what else keeps clear of it (the
 /// floating view, GEL-147).
 pub fn composer(ctx: &egui::Context) -> Option<Rect> {
-    anchor(ctx)
-}
-
-fn anchor(ctx: &egui::Context) -> Option<Rect> {
     let frame = ctx.cumulative_frame_nr();
     ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::unique("gelabber-toast-anchor")))
         .filter(|(_, f)| *f == frame)
@@ -417,7 +413,7 @@ impl Toasts {
         let width = 380.0_f32.min(screen.width() - 32.0);
         // In the workspace 12px over the composer, 16px in from its right
         // edge; without one, 12px over the bottom.
-        let composer = (!outside_workspace).then(|| anchor(&ctx)).flatten();
+        let composer = (!outside_workspace).then(|| composer(&ctx)).flatten();
         let gap = if outside_workspace { 16.0 } else { 12.0 };
         let floor = floor(&ctx).unwrap_or(screen.bottom());
         let bottom = match composer {

@@ -37,7 +37,6 @@ pub type Remember = Box<dyn Fn(&str)>;
 /// puts the remembered sign-in back).
 pub type Prepare = Box<dyn Fn(&Client)>;
 
-/// `CONNECT_TIMEOUT` of the Tauri app's reachability check.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The whole of the request that asks whether Gelabber answers.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -201,15 +200,7 @@ pub struct Launcher {
 
 impl Launcher {
     /// With `server`, starts Gelabber right away; otherwise asks first.
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        server: Option<String>,
-        remember: Remember,
-    ) -> Self {
-        Self::with_prepare(cc, server, remember, None)
-    }
-
-    /// Like [`Self::new`], with a hook for each new client.
+    /// `prepare` is a hook for each new client.
     pub fn with_prepare(
         cc: &eframe::CreationContext<'_>,
         server: Option<String>,
@@ -1214,20 +1205,6 @@ mod tests {
         assert!(harness.query_by_label_contains("Zurück zu").is_none());
     }
 
-    /// "Jetzt erneut versuchen" once the instance answers: the app.
-    #[test]
-    fn retrying_opens_the_app_once_the_instance_answers() {
-        let _config = TempConfig::new("setup-retry-now");
-        let port = free_port();
-        let mut harness = start_with(format!("http://127.0.0.1:{port}"));
-        wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
-        let _listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
-        click_role(&mut harness, Role::Button, "Jetzt erneut versuchen");
-        wait_for(&mut harness, "the app", |h| {
-            !h.state().in_retry() && !h.state().in_setup()
-        });
-    }
-
     /// The update notice paints over the setup and retry pages too: a
     /// browser that does not open says so there, and nothing is left over
     /// for the app's first page (GEL-270).
@@ -1731,7 +1708,7 @@ mod tests {
             server_origin("http://localhost:5173").as_deref(),
             Ok("http://localhost:5173")
         );
-        // Default ports drop out of the origin, as in the Tauri app.
+        // Default ports drop out of the origin.
         assert_eq!(
             server_origin("HTTPS://Chat.Example.org:443/").as_deref(),
             Ok("https://chat.example.org")

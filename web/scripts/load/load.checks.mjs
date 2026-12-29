@@ -40,12 +40,12 @@ const m = parseMetrics(
     "# HELP gelabber_mediasoup_consumers Consumers",
     "gelabber_mediasoup_consumers 182",
     'gelabber_media_worker_peers{worker="0"} 14',
-    "gelabber_sfu_forwarded_bytes_total 2.5e+06",
+    "gelabber_media_forwarded_bytes_total 2.5e+06",
   ].join("\n"),
 );
 assert.deepEqual(m, {
   mediasoup_consumers: 182,
-  sfu_forwarded_bytes_total: 2500000,
+  media_forwarded_bytes_total: 2500000,
 });
 
 // Accounts with a public password only on this machine, unless allowed.

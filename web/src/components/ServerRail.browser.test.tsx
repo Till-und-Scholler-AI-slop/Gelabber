@@ -431,11 +431,6 @@ describe("a server tile on the rail", () => {
       "[Sprecher] Sofa: Ada, Bo, Cy +2",
       "→ Übersicht",
     ]);
-    // The call in the text colour, where the click leads the quietest
-    // (index.css; the rail's tests run without it).
-    expect(
-      document.querySelector(".server-tile-tip")?.lastElementChild?.className,
-    ).toBe("server-tile-tip-target");
     expect(tile("Wohnzimmer")?.dataset.to).toBe("/s/$serverId");
     // The call line says who is there: no label before it (GEL-508).
     expect(described("Wohnzimmer")).toBe(

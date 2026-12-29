@@ -178,9 +178,7 @@ pub struct Message {
     pub revision: i64,
     /// Immutable INSERT order for cross-device read boundaries.
     pub created_order: i64,
-    #[serde(default)]
     pub attachments: Vec<Attachment>,
-    #[serde(default)]
     pub reactions: Vec<reactions::Reaction>,
     /// A GIF, with or without text, never with attachments.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,7 +211,7 @@ pub struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<replies::Reply>,
     /// Link previews (#254), filled in after sending by an edit event.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<LinkPreview>,
     /// The sender's send attempt (#355), echoed on the create response and
     /// its event only: the sending client swaps its pending row for this
@@ -235,7 +233,7 @@ pub struct Message {
     /// On an edit's answer and event only: the people of a server channel
     /// the edit mentions by name or role for the first time (GEL-217).
     /// They hear of it as of a new message that mentions them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mentioned_now: Vec<Uuid>,
 }
 
@@ -1216,8 +1214,7 @@ async fn update_message(
         spoilers,
         removed: removed.iter().map(|a| a.id).collect(),
     };
-    // Attachments only, also with the text sent along unchanged (the desktop
-    // app does, for servers from before #575).
+    // Attachments only, also with the text sent along unchanged, as the apps do.
     if content == current.content {
         let message = edit_files_only(
             &state,
@@ -2132,7 +2129,7 @@ async fn suppress_previews(
             .fetch_one(&mut *tx)
             .await?;
         let mut message = Message::from(row);
-        message.attachments = current.attachments;
+        message.attachments = attachments::for_message(&mut *tx, message_id).await?;
         persist_event(
             &mut tx,
             access.event_server_id(),

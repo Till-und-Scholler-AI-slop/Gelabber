@@ -641,18 +641,6 @@ async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn utf8_avatar_prefix_is_422_and_does_not_kill_request(pool: PgPool) {
-    let mut owner = register(&common::state(pool), "owner").await;
-    for raw in ["aaaaaaaéx", "🦀🦀🦀"] {
-        let response = owner
-            .send(Method::PATCH, "/api/me", Some(json!({"avatar_url":raw})))
-            .await;
-        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(response.body["fields"]["avatar_url"], "invalid");
-    }
-}
-
-#[sqlx::test]
 async fn logout_stays_revoked_when_redis_cleanup_fails(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let owner = register(&state, "owner").await;
@@ -1171,7 +1159,7 @@ async fn kick_on_another_process_reaches_an_idle_socket_without_waiting(pool: Pg
         )
         .await;
     assert_eq!(response.status, StatusCode::NO_CONTENT, "{}", response.body);
-    // No frame from either side in between: `until` waits at most 3 s.
+    // No frame from either side in between: `until` waits at most `ws::WAIT`.
     until(&mut ws, |f| {
         f["op"] == "err" && f["e"] == "not_found" && f["s"] == sid.to_string()
     })

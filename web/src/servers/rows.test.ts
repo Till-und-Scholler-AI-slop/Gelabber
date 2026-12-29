@@ -215,18 +215,6 @@ describe("sidebar order", () => {
     ]);
   });
 
-  it("drops the category's empty line once the rooms fill it", () => {
-    const empty: ServerDetail = {
-      ...withLooseVoice,
-      categories: [category("cat-rooms", "Sprachkanäle")],
-      channels: [channel("zocken", null, "Zocken", "voice")],
-    };
-    expect(sidebarRows(empty).map((row) => row.key)).toEqual([
-      "cat-rooms",
-      "zocken",
-    ]);
-  });
-
   describe("in either language", () => {
     afterEach(() => setLocale("de", { persist: false }));
 

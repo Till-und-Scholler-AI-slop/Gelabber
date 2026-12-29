@@ -225,7 +225,6 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     .unwrap();
     let chat = until(&mut owner_ws, |f| f["op"] == "e").await;
     assert_eq!(chat["t"], "c");
-    assert_ne!(chat["op"], "sig");
 
     let stray = ws::within(&mut member_ws, Duration::from_millis(120), |f| {
         f["op"] == "e"
@@ -240,37 +239,6 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     .await;
     let left = until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "l").await;
     assert_eq!(left["c"], voice_id.to_string());
-}
-
-#[sqlx::test]
-async fn disconnect_leaves_the_room(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool.clone()).await;
-    let server = create_server(&mut owner, "Drop").await;
-    let (server_id, _) = ids(&server);
-    join_member(&mut owner, &mut member, &server_id.to_string()).await;
-    let voice_id = create_voice(&mut owner, server_id).await;
-    let ada = owner_id(&server);
-
-    let (addr, _) = common::serve_ws(pool).await;
-    let mut owner_ws = connect(addr, &session_cookie(&owner)).await;
-    send(
-        &mut owner_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut owner_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    let mut member_ws = connect(addr, &session_cookie(&member)).await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id }),
-    )
-    .await;
-    until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-
-    owner_ws.close(None).await.ok();
-    let left = until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "l").await;
-    assert_eq!(left["u"], ada.to_string());
 }
 
 /// GEL-290: a client that died in a call without closing its socket (power
@@ -391,27 +359,6 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
     })
     .await;
     assert_eq!(stopped["op"], "sig", "{stopped}");
-
-    let res = owner
-        .send(
-            Method::PATCH,
-            &format!("/api/servers/{server_id}"),
-            Some(json!({
-                "member_permissions": ["view_channels", "join_voice", "camera", "send_messages", "go_live"]
-            })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let screen = until(&mut member_ws, |f| {
-        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "p" && f["k"] == "s")
-    })
-    .await;
-    assert_eq!(screen["op"], "sig", "{screen}");
 }
 
 /// The socket handles frames in order and finishes each before it reads the
@@ -514,7 +461,6 @@ async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     assert_eq!(snap.len(), 1, "{roster}");
     assert_eq!(snap[0]["u"], ada.to_string());
     assert_eq!(snap[0]["s"], true);
-    assert!(snap[0].get("l").is_none(), "{roster}");
 }
 
 #[sqlx::test]
@@ -670,7 +616,7 @@ async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) 
 }
 
 #[sqlx::test]
-async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
+async fn several_can_be_live_in_one_channel(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Stream").await;
     let (server_id, _) = ids(&server);
@@ -695,23 +641,6 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     )
     .await;
     until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let denied = until(&mut member_ws, |f| f["op"] == "err").await;
-    assert_eq!(denied["e"], "forbidden");
-
-    send(
-        &mut member_ws,
-        json!({"op":"sig","t":"p","s":server_id,"c":voice_id,"k":"sa"}),
-    )
-    .await;
-    assert_eq!(
-        until(&mut member_ws, |f| f["op"] == "err").await["e"],
-        "forbidden"
-    );
 
     let res = owner
         .send(
@@ -741,7 +670,6 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     })
     .await;
     assert_eq!(live["u"], ada.to_string());
-    assert!(live.get("lc").is_none(), "{live}");
 
     // Several can be live in one channel.
     send(

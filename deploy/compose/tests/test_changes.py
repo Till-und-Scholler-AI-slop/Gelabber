@@ -26,11 +26,6 @@ def load():
 changes = load()
 
 
-def changed_areas(*paths):
-    """The CI areas ci.yml runs for a pull request changing these paths."""
-    return changes.areas(paths)
-
-
 class Areas(unittest.TestCase):
     def test_each_folder_starts_its_area(self):
         for path, area in (('backend/api/src/main.rs', 'backend'), ('web/src/main.tsx', 'web'),
@@ -41,9 +36,6 @@ class Areas(unittest.TestCase):
 
     def test_a_web_change_leaves_the_backend_alone(self):
         self.assertEqual(changes.areas(['web/src/main.tsx', 'web/package.json']), {'web'})
-
-    def test_a_backend_change_leaves_web_and_desktop_alone(self):
-        self.assertEqual(changes.areas(['backend/api/src/main.rs']), {'backend'})
 
     def test_the_toolchain_concerns_both_rust_workspaces(self):
         self.assertTrue({'backend', 'desktop'} <= changes.areas(['rust-toolchain.toml']))
@@ -606,7 +598,7 @@ class Workflow(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             paths = subprocess.run(command, shell=True, cwd=tmp, env=env, check=True,
                                    capture_output=True, text=True).stdout.splitlines()
-        self.assertEqual(changed_areas(*paths), {'backend', 'web'})
+        self.assertEqual(changes.areas(paths), {'backend', 'web'})
 
 
 if __name__ == '__main__':

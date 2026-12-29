@@ -2,8 +2,8 @@
 """Test-only xdg-desktop-portal ScreenCast backend.
 
 Answers the real xdg-desktop-portal frontend like a desktop whose user picked
-one monitor without a dialog: Start returns a fixed PipeWire node (a GStreamer
-test video in CI). Everything a client sees still goes through the frontend:
+one monitor without a dialog: Start returns a fixed PipeWire node (the
+stream of fake_screen.c). Everything a client sees still goes through the frontend:
 the D-Bus requests, OpenPipeWireRemote and the restricted PipeWire connection.
 
 Usage: fake_screencast_portal.py <node-id> <width> <height>

@@ -125,15 +125,10 @@ export function DmSidebar({
         <DmList dms={dms} activeChannelId={activeChannelId} />
       )}
       <UserPanel contextId={activeChannelId} />
-      {typeof document === "undefined"
-        ? null
-        : createPortal(
-            <NewMessageDialog
-              open={writing}
-              onClose={() => setWriting(false)}
-            />,
-            document.body,
-          )}
+      {createPortal(
+        <NewMessageDialog open={writing} onClose={() => setWriting(false)} />,
+        document.body,
+      )}
     </aside>
   );
 }

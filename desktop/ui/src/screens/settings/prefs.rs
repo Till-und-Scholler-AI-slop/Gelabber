@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
 use crate::app_icon::AppIcon;
+use crate::platform::paths;
 use crate::theme::Saturation;
 use crate::theme::layout::{self, ListSizes};
 
@@ -994,29 +995,21 @@ impl Prefs {
 /// `settings.json` in the app's config directory, next to `desktop.json`
 /// (platform/paths.rs).
 fn file() -> Option<PathBuf> {
-    config_file("settings.json")
-}
-
-/// A file of this device's settings in the app's config directory.
-pub(crate) fn config_file(name: &str) -> Option<PathBuf> {
-    crate::platform::paths::file(name)
-}
-
-fn stored() -> Option<Value> {
-    file()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    paths::file("settings.json")
 }
 
 fn load() -> Prefs {
-    stored().map(|v| Prefs::from_json(&v)).unwrap_or_default()
+    let stored = file().map(|path| paths::read_or_set_aside::<Map<String, Value>>(&path));
+    stored
+        .map(|all| Prefs::from_json(&Value::Object(all)))
+        .unwrap_or_default()
 }
 
 fn save(prefs: &Prefs) {
     let Some(path) = file() else { return };
     let text = serde_json::to_string_pretty(&prefs.to_json()).unwrap_or_default();
     // Off the UI thread and in order: a slider drag saves every frame.
-    crate::platform::paths::write_latest(path, text.into_bytes(), false);
+    paths::write_latest(path, text.into_bytes(), false);
 }
 
 type Shared = Arc<Mutex<Prefs>>;
@@ -1147,6 +1140,20 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A typo by hand: the next change starts a new file, and the old one is
+    /// still there to repair.
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let config = paths::testing::TempConfig::new("prefs-damaged");
+        let damaged = r#"{"uiScale": "standard",}"#;
+        std::fs::write(config.dir.join("settings.json"), damaged).unwrap();
+        update(&Context::default(), |p| p.join_muted = true);
+        while !paths::flush(std::time::Duration::from_secs(1)) {}
+        assert!(load().join_muted);
+        let aside = config.dir.join("settings.json.unreadable");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), damaged);
+    }
 
     /// The eight text sizes say how large they are (GEL-257, GEL-259), and
     /// what older versions stored keeps its size.

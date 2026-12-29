@@ -36,8 +36,9 @@ use crate::error::ApiError;
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
-/// The version of what the worker makes. Raising it (and the index
-/// predicate in a migration) makes the worker redo every picture.
+/// The version of what the worker makes. Raising it, together with the
+/// literal in the claim query of [`run_once`] and the index predicate in a
+/// migration, makes the worker redo every picture.
 pub const MEDIA_VERSION: i16 = 1;
 /// `placeholder` form: 1 = average colour `#rrggbb`.
 pub const PLACEHOLDER_VERSION: i16 = 1;
@@ -641,7 +642,7 @@ mod tests {
         bomb.extend_from_slice(&20000u32.to_be_bytes());
         bomb.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
         assert!(render("image/png", &bomb).is_err());
-        // 8192×8192 fits the edge bound but not with 9000.
+        // 16000×9000 fits the edge bound but has more than 2^26 pixels.
         let mut wide = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         wide.extend_from_slice(&16000u32.to_be_bytes());
         wide.extend_from_slice(&9000u32.to_be_bytes());

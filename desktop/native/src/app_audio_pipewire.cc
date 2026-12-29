@@ -8,7 +8,7 @@
 // lists a playback node with application.name and client.id, and only the
 // client's info has application.process.id and application.process.binary
 // (for native, ALSA plug-in and pipewire-pulse clients alike). Streams of this
-// process and of the processes it started (the webview's helpers) are never
+// process and of the processes it started are never
 // captured: they carry the call itself.
 //
 // Nor is the playback stream of a virtual device: an echo canceller, a

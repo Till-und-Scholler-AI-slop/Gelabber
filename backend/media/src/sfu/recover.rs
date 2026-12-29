@@ -1,9 +1,9 @@
 //! GEL-489: a viewer stepped down by download loss gets its layer back.
 //!
-//! mediasoup (0.33.2) moves a viewer to a smaller simulcast layer when its
+//! mediasoup (0.36.0) moves a viewer to a smaller simulcast layer when its
 //! download loses packets, and its estimate for the viewer's transport then
 //! stays below the next layer for good. Two caps hold it (`BWE/`), read from
-//! the source and measured (GEL-489's scenario):
+//! the source and measured on 0.33.2 (GEL-489's scenario):
 //!
 //! - The loss-based controller stays in its loss-limited state, where its
 //!   estimate grows to at most 1.5 times the acknowledged bitrate
@@ -641,8 +641,7 @@ impl ProbeCounters {
         self.failed
             .fetch_add(plan.failed.len() as u64, Ordering::Relaxed);
         for wait in &plan.waits {
-            let i = Wait::ALL.iter().position(|w| w == wait).unwrap_or(0);
-            self.waits[i].fetch_add(1, Ordering::Relaxed);
+            self.waits[*wait as usize].fetch_add(1, Ordering::Relaxed);
         }
     }
     /// Counts how one probe ended.

@@ -17,7 +17,7 @@ import type {
   ServerDetail,
   ServerEmoji,
 } from "../servers/types.ts";
-import { linkLengthAt, proseSpans } from "./markdown.ts";
+import { codeSpanEnd, linkLengthAt, proseSpans } from "./markdown.ts";
 import { emojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
@@ -220,7 +220,9 @@ function linkSpans(text: string): [number, number][] {
 }
 
 /** Alternating prose and code: even entries are prose, odd ones code with
- * their backticks. An unclosed backtick run is prose. */
+ * their backticks. An unclosed backtick run is prose. Ends as on the server
+ * (`prose` in backend/api/src/previews/urls.rs), which decides who is told:
+ * a block at the next three backticks, a span at a run of its own length. */
 function codeSegments(content: string): string[] {
   const out: string[] = [];
   let prose = "";
@@ -228,17 +230,18 @@ function codeSegments(content: string): string[] {
   for (;;) {
     const start = rest.indexOf("`");
     if (start < 0) break;
-    const fence = /^`+/.exec(rest.slice(start))![0];
-    const end = rest.indexOf(fence, start + fence.length);
+    const run = /^`+/.exec(rest.slice(start))![0].length;
+    const block = run >= 3 ? rest.indexOf("```", start + 3) : -1;
+    const end = block < 0 ? codeSpanEnd(rest, start, run) : block + 3;
     if (end < 0) {
-      prose += rest.slice(0, start + fence.length);
-      rest = rest.slice(start + fence.length);
+      prose += rest.slice(0, start + run);
+      rest = rest.slice(start + run);
       continue;
     }
     out.push(prose + rest.slice(0, start));
-    out.push(rest.slice(start, end + fence.length));
+    out.push(rest.slice(start, end));
     prose = "";
-    rest = rest.slice(end + fence.length);
+    rest = rest.slice(end);
   }
   out.push(prose + rest);
   return out;

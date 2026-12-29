@@ -347,8 +347,6 @@ fn caption(ui: &mut Ui, s: &str, width: f32) {
     ui.add_space(6.0);
 }
 
-/// A warning under a field (`.voice-quick-warning`): the icon, 6px, then
-/// the words in the text colour.
 /// A warning under a field (`.voice-quick-warning`): the mark, then the
 /// words; `role` a label, or a status where it comes while one looks.
 pub(super) fn warning(ui: &mut Ui, words: &str, width: f32, role: egui::Role) {
@@ -637,15 +635,11 @@ fn volume(
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let (row, response) = ui.allocate_exact_size(vec2(width, 16.8), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+    // The slider carries the name.
+    let (row, _) = ui.allocate_exact_size(vec2(width, 16.8), Sense::hover());
     Block::single(ui, label, text::META.weight(600.0), c.muted).paint(ui.painter(), row.min);
-    let pct = Block::single(
-        ui,
-        &texts::percent(&((*value * 100.0).round() as i64).to_string()),
-        text::META,
-        c.text,
-    );
+    let shown = texts::percent(&((*value * 100.0).round() as i64).to_string());
+    let pct = Block::single(ui, &shown, text::META, c.text);
     pct.paint(
         ui.painter(),
         egui::pos2(row.right() - end - pct.width(), row.top()),
@@ -654,7 +648,14 @@ fn volume(
     let mut pos = super::volume::position(*value);
     let r = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
     let changed = controls::place(ui, UiBuilder::new().max_rect(r), |ui| {
-        controls::slider(ui, id.to_owned(), &mut pos, 0.0, 200.0, 1.0, disabled)
+        controls::slider(
+            ui,
+            id.to_owned(),
+            (label, &shown),
+            &mut pos,
+            (0.0, 200.0, 1.0),
+            disabled,
+        )
     });
     ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
     if changed {
@@ -674,8 +675,8 @@ fn slider_row(
     width: f32,
 ) -> bool {
     let c = Theme::of(ui.ctx()).c;
-    let (row, response) = ui.allocate_exact_size(vec2(width, 16.8), Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
+    // The slider carries the name.
+    let (row, _) = ui.allocate_exact_size(vec2(width, 16.8), Sense::hover());
     Block::single(ui, label, text::META.weight(600.0), c.muted).paint(ui.painter(), row.min);
     let pct = Block::single(ui, shown, text::META, c.text);
     pct.paint(
@@ -685,7 +686,14 @@ fn slider_row(
     ui.add_space(6.0);
     let r = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
     let changed = controls::place(ui, UiBuilder::new().max_rect(r), |ui| {
-        controls::slider(ui, id.to_owned(), value, 0.0, 200.0, 1.0, disabled)
+        controls::slider(
+            ui,
+            id.to_owned(),
+            (label, shown),
+            value,
+            (0.0, 200.0, 1.0),
+            disabled,
+        )
     });
     ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
     changed

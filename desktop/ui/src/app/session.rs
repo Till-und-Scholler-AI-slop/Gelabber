@@ -21,7 +21,19 @@ pub(super) fn mail_check(client: &Client) -> Pending<Result<Value, ApiError>> {
 }
 
 /// `SESSION_RETRY_MS` (session.ts).
-pub(super) const RETRY: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+const RETRY: [f64; 4] = [2.0, 5.0, 15.0, 30.0];
+
+/// How long to wait before asking again after `failures` in a row, at
+/// least one.
+pub(crate) fn retry_wait(failures: usize) -> f64 {
+    RETRY[failures.clamp(1, 4) - 1]
+}
+
+/// The server gave no answer to go by (offline, restarting, too many
+/// requests), so the same question may get one later.
+pub(crate) fn unanswered(error: &ApiError) -> bool {
+    error.status().is_none_or(|s| s >= 500 || s == 429)
+}
 
 pub struct Session {
     pub status: SessionStatus,
@@ -100,8 +112,7 @@ impl Session {
             Some(Ok(response)) => self.adopt(&response),
             Some(Err(_)) => {
                 self.failures += 1;
-                let wait = RETRY[self.failures.clamp(1, 4) - 1];
-                self.retry_at = Some(now + wait);
+                self.retry_at = Some(now + retry_wait(self.failures));
             }
             None => {}
         }

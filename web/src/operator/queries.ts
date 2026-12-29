@@ -72,7 +72,7 @@ export const operatorKeys = {
 };
 
 /** The reports badge refreshes this often while the area is open. */
-export const OVERVIEW_REFETCH_MS = 60_000;
+const OVERVIEW_REFETCH_MS = 60_000;
 
 /** Only an operator asks: anyone else would get a 404 for nothing. */
 function useOperatorScope() {

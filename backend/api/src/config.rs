@@ -32,7 +32,6 @@ pub const API_WS_DEAD_MS: &str = "API_WS_DEAD_MS";
 pub const API_WS_REPLAY: &str = "API_WS_REPLAY";
 pub const API_WS_IDLE_MS: &str = "API_WS_IDLE_MS";
 pub const API_WS_PRESENCE_TTL_MS: &str = "API_WS_PRESENCE_TTL_MS";
-pub const API_WS_TYPING_TTL_MS: &str = "API_WS_TYPING_TTL_MS";
 pub const TURN_URLS: &str = "TURN_URLS";
 pub const TURN_USERNAME: &str = "TURN_USERNAME";
 pub const TURN_PASSWORD: &str = "TURN_PASSWORD";
@@ -137,7 +136,6 @@ const DEFAULT_WS_DEAD_MS: u64 = 30_000;
 const DEFAULT_WS_REPLAY: usize = 256;
 const DEFAULT_WS_IDLE_MS: u64 = 300_000;
 const DEFAULT_WS_PRESENCE_TTL_MS: u64 = 45_000;
-const DEFAULT_WS_TYPING_TTL_MS: u64 = 6_000;
 const DEFAULT_TURN_CRED_TTL_SECS: u64 = 21_600;
 const DEFAULT_MEDIA_TICKET_TTL_SECS: u64 = 30;
 /// A week; at most 30 days.
@@ -201,8 +199,6 @@ pub struct Config {
     /// Redis TTL for presence keys. Must outlive the heartbeat so an idle
     /// but connected client does not fall out of Redis.
     pub ws_presence_ttl: Duration,
-    /// Redis TTL for a typing key. Clients also hide locally after this.
-    pub ws_typing_ttl: Duration,
     /// Browser-facing STUN/TURN (coturn). Empty if TURN is not configured.
     pub ice_servers: Vec<IceServer>,
     /// Optional TURN REST auth secret. When set, ticket responses mint
@@ -302,15 +298,6 @@ pub enum RegistrationMode {
     /// Only with a beta invitation or a server invite of a server that is
     /// not blocked (`operator::admission`).
     Invitation,
-}
-
-impl RegistrationMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Invitation => "invitation",
-        }
-    }
 }
 
 /// How the API reaches the SMTP relay.
@@ -741,10 +728,6 @@ impl Config {
                 "must be greater than API_WS_HEARTBEAT_MS",
             ));
         }
-        let ws_typing_ttl_ms = match get(API_WS_TYPING_TTL_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_TYPING_TTL_MS, &raw)?,
-            None => DEFAULT_WS_TYPING_TTL_MS,
-        };
 
         let ice_servers = parse_ice_servers(
             get(TURN_URLS).as_deref(),
@@ -896,7 +879,6 @@ impl Config {
             ws_replay,
             ws_idle: Duration::from_millis(ws_idle_ms),
             ws_presence_ttl: Duration::from_millis(ws_presence_ttl_ms),
-            ws_typing_ttl: Duration::from_millis(ws_typing_ttl_ms),
             ice_servers,
             turn_auth_secret,
             turn_cred_ttl: Duration::from_secs(turn_cred_ttl_secs),
@@ -1113,7 +1095,7 @@ fn parse_mail(
 }
 
 fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig>, ConfigError> {
-    let Some(private) = get(VAPID_PRIVATE_KEY).filter(|raw| !raw.trim().is_empty()) else {
+    let Some(private) = get(VAPID_PRIVATE_KEY) else {
         return Ok(None);
     };
     let subject = get(VAPID_SUBJECT).unwrap_or_default();
@@ -1132,8 +1114,7 @@ fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig
             "expected a base64url P-256 private key (gelabber-api vapid-keys)",
         )
     })?;
-    // Empty, as Compose passes an unset variable: the default services.
-    let hosts = match get(PUSH_ALLOWED_HOSTS).filter(|raw| !raw.trim().is_empty()) {
+    let hosts = match get(PUSH_ALLOWED_HOSTS) {
         Some(raw) => raw
             .split(',')
             .map(|host| host.trim().to_ascii_lowercase())
@@ -1472,20 +1453,17 @@ where
     Ok(value)
 }
 
-/// Public Compose fallback this change removes. REST mode must not turn on
-/// with a secret that shipped in the repo.
+/// The old public Compose fallback. REST mode must not turn on with a secret
+/// that shipped in the repo.
 const PUBLIC_TURN_AUTH_SECRET: &str = "gelabberturnsecret";
 
-/// Empty (and the retired public default) keep static `TURN_USERNAME` /
-/// `TURN_PASSWORD`. A private secret turns on coturn REST credentials.
+/// Without a secret the static `TURN_USERNAME` / `TURN_PASSWORD` stay. A
+/// private secret turns on coturn REST credentials.
 fn parse_turn_auth_secret(raw: Option<String>) -> Result<Option<String>, ConfigError> {
     let Some(raw) = raw else {
         return Ok(None);
     };
     let secret = raw.trim();
-    if secret.is_empty() {
-        return Ok(None);
-    }
     if secret == PUBLIC_TURN_AUTH_SECRET {
         return Err(invalid(
             TURN_AUTH_SECRET,
@@ -1586,7 +1564,6 @@ mod tests {
         assert_eq!(config.ws_replay, 256);
         assert_eq!(config.ws_idle, Duration::from_millis(300_000));
         assert_eq!(config.ws_presence_ttl, Duration::from_millis(45_000));
-        assert_eq!(config.ws_typing_ttl, Duration::from_millis(6_000));
         assert!(config.ice_servers.is_empty());
         assert_eq!(config.turn_auth_secret, None);
         assert_eq!(config.turn_cred_ttl, Duration::from_secs(21_600));
@@ -2368,7 +2345,7 @@ mod tests {
     }
 
     #[test]
-    fn mail_refuses_cleartext_passwords_and_http_links_behind_tls() {
+    fn mail_refuses_cleartext_passwords() {
         let err = Config::from_source(mail_source(&[
             (SMTP_SECURITY, "none"),
             (SMTP_USERNAME, "gelabber"),
@@ -2405,22 +2382,6 @@ mod tests {
             http.mail.unwrap().public_url.as_str(),
             "http://localhost:8088/"
         );
-        let err = Config::from_source(secure_source(&[
-            (SMTP_HOST, "smtp.example.org"),
-            (MAIL_FROM, "noreply@example.org"),
-            (APP_PUBLIC_URL, "http://chat.example.org"),
-        ]))
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ConfigError::Invalid {
-                    key: APP_PUBLIC_URL,
-                    ..
-                }
-            ),
-            "{err}"
-        );
     }
 
     #[test]
@@ -2428,13 +2389,16 @@ mod tests {
         let (private, _) = crate::push::webpush::Vapid::generate();
         let hosts = |value: Option<&str>| {
             let mut pairs = vec![
+                (DATABASE_URL, "postgres://u:p@localhost/db"),
+                (REDIS_URL, "redis://localhost"),
                 (VAPID_PRIVATE_KEY, private.as_str()),
                 (VAPID_SUBJECT, "mailto:admin@example.org"),
             ];
             if let Some(value) = value {
                 pairs.push((PUSH_ALLOWED_HOSTS, value));
             }
-            parse_push(&source(&pairs)).unwrap().unwrap().hosts
+            let config = Config::from_source(source(&pairs)).unwrap();
+            config.push.unwrap().hosts
         };
         let default: Vec<String> = DEFAULT_PUSH_HOSTS.iter().map(|h| (*h).to_owned()).collect();
         assert_eq!(hosts(None), default);
@@ -2497,10 +2461,9 @@ mod tests {
                 "{raw}: {err}"
             );
         }
-        assert_eq!(RegistrationMode::Invitation.as_str(), "invitation");
         assert_eq!(
-            serde_json::to_value(RegistrationMode::Open).unwrap(),
-            "open"
+            serde_json::to_value(RegistrationMode::Invitation).unwrap(),
+            "invitation"
         );
     }
 

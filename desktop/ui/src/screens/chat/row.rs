@@ -1647,9 +1647,7 @@ pub fn paint(
         && let (Some(gif), Some(url)) = (&msg.gif, &cx.gif_url)
     {
         let r = Rect::from_min_size(pos2(x, top + y), *size);
-        if let Some(a) = attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id) {
-            actions.push(RowAction::Media(a));
-        }
+        attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id);
         if let Some(star) = cx.star
             && star.show(ui, r, gif, id.with("gif"))
         {
@@ -2079,7 +2077,6 @@ pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
 
 /// The editor with its field at `rect`, its suggestions above it, and the
 /// message's files and its actions below.
-#[allow(clippy::too_many_arguments)]
 fn paint_editor(
     ui: &mut Ui,
     cx: &RowCx,
@@ -3234,16 +3231,8 @@ mod tests {
             measure: None,
         });
         let failure = failure_line(&p);
+        assert_eq!(failure.text, "Dieses GIF ist nicht mehr verfügbar.");
         assert!(!failure.retry, "the same GIF is refused again");
-        let state = SendState::Failed {
-            error: failure.text,
-            retry: failure.retry,
-        };
-        assert_eq!(state.status(), "Nicht gesendet");
-        assert_eq!(
-            state.failure().as_deref(),
-            Some("Dieses GIF ist nicht mehr verfügbar.")
-        );
     }
 
     /// The upload limit's time counts from when the refusal came back, so
@@ -3305,18 +3294,11 @@ mod tests {
             measure: None,
         });
         let failure = failure_line(&p);
-        assert!(!failure.retry, "the same file is refused again");
-        let state = SendState::Failed {
-            error: failure.text,
-            retry: failure.retry,
-        };
-        assert_eq!(state.status(), "Nicht gesendet");
         assert_eq!(
-            state.failure().as_deref(),
-            Some(
-                "Nachricht speichern fehlgeschlagen. liste.txt: Der Inhalt der Datei passt nicht zu ihrem Typ."
-            )
+            failure.text,
+            "Nachricht speichern fehlgeschlagen. liste.txt: Der Inhalt der Datei passt nicht zu ihrem Typ."
         );
+        assert!(!failure.retry, "the same file is refused again");
         p.stage = SendStage::Upload;
         p.status = failed(gelabber_client::ApiError::network(
             gelabber_client::NetworkFault::Interrupted,

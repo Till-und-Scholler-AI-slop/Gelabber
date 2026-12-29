@@ -86,6 +86,17 @@ describe("the app on the landing page", () => {
     await expect.element(page.getByText("Studio · Night shift")).toBeVisible();
   });
 
+  it("keeps a large Live after you leave from a text channel while live", async () => {
+    await userEvent.click(button("Night shift"));
+    await userEvent.click(button("Studio Live"));
+    await userEvent.click(button("Join Studio"));
+    await userEvent.click(button("Go live"));
+    await userEvent.click(button("tracks"));
+    await userEvent.click(button("Leave"));
+    await userEvent.click(button("Focus"));
+    expect(large()).toBe("kai");
+  });
+
   it("comes back to the channel you left a server at", async () => {
     await userEvent.click(button("games"));
     await userEvent.click(button("Night shift"));

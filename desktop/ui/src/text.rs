@@ -29,8 +29,6 @@ pub struct TextStyle {
     /// `letter-spacing` in em.
     pub tracking: f32,
     pub italic: bool,
-    /// `font-family: system-ui` instead of the app's `--lr-font`.
-    pub system_ui: bool,
 }
 
 /// `--lr-type-caps` (use with `.to_uppercase()`; carries its .06em).
@@ -58,14 +56,7 @@ impl TextStyle {
             line_height,
             tracking: 0.0,
             italic: false,
-            system_ui: false,
         }
-    }
-
-    /// In `system-ui` (the desktop setup page) instead of `--lr-font`.
-    pub const fn system_ui(mut self) -> Self {
-        self.system_ui = true;
-        self
     }
 
     pub const fn size(mut self, size: f32) -> Self {
@@ -108,9 +99,7 @@ impl TextStyle {
     /// (CSS font matching picks 700 over 400 there).
     pub fn font_id(&self) -> FontId {
         let bold = self.weight >= 600.0;
-        let family = if self.system_ui {
-            fonts::system_ui_family(bold)
-        } else if self.italic {
+        let family = if self.italic {
             fonts::italic_family()
         } else if bold {
             fonts::bold_family()
@@ -144,11 +133,7 @@ impl TextStyle {
     /// Distance from the top of a line box to the baseline, as Blink
     /// computes it: rounded ascent and descent, the half-leading floored.
     pub fn baseline(&self) -> f32 {
-        let m = if self.system_ui {
-            fonts::system_ui_metrics()
-        } else {
-            fonts::ui_metrics()
-        };
+        let m = fonts::ui_metrics();
         let ascent = (m.ascent * self.size).round();
         let descent = (m.descent * self.size).round();
         let half_leading = ((self.line_px() - ascent - descent) / 2.0).floor();
@@ -187,15 +172,6 @@ impl Rich {
         self
     }
 
-    /// A run with an underline (`text-decoration: underline`).
-    pub fn push_underlined(mut self, text: &str, style: TextStyle, color: Color32) -> Self {
-        let mut format = style.format(color);
-        format.line_height = Some(self.base.line_px());
-        format.underline = Stroke::new(underline_thickness(style.size), color);
-        self.job.append(text, 0.0, format);
-        self
-    }
-
     /// A run on a background of its own.
     pub fn push_filled(
         mut self,
@@ -216,10 +192,6 @@ impl Rich {
         self
     }
 
-    pub fn base(&self) -> TextStyle {
-        self.base
-    }
-
     pub fn into_job(self) -> LayoutJob {
         self.job
     }
@@ -228,12 +200,6 @@ impl Rich {
         let base = self.base;
         Block::new(ui, self.job, base)
     }
-}
-
-/// Inter's underline thickness (post table: 2048 upm → ~0.07em), at least
-/// one pixel, as Chromium draws it.
-fn underline_thickness(size: f32) -> f32 {
-    (size / 14.0).round().max(1.0)
 }
 
 /// Laid-out text with its CSS line box style.

@@ -633,6 +633,10 @@ pub fn radio_card(
     let d = Block::wrapped(ui, desc, text::META, c.muted, text_w);
     let h = 1.0 + 12.0 + l.height() + 2.0 + d.height() + 12.0 + 1.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h.max(44.0)), Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(desc));
     let id = scoped(ui.ctx(), Id::unique(("gelabber-radio-card", id)));
     let hover = eased(ui.ctx(), id, response.hovered(), c.panel, c.hover);
     let (fill, border) = if checked {
@@ -685,8 +689,6 @@ pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
 
 // ---------------------------------------------------------------- select
 
-/// `ui/Select.tsx`: a 37px field with the value and a chevron; a click
-/// opens the options under it.
 /// Whether the [`select`] named `id` has its list open.
 pub fn select_open(ctx: &egui::Context, id: &str) -> bool {
     let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
@@ -711,6 +713,8 @@ pub fn close_select(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(open_id, false));
 }
 
+/// `ui/Select.tsx`: a 37px field with the value and a chevron; a click
+/// opens the options under it.
 pub fn select(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug + Clone,
@@ -858,19 +862,28 @@ fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
 
 /// `.lr-range`: a 4px track filled with accent up to the value and a
 /// 14px thumb with its halo; 20px tall. Arrow keys step it.
+///
+/// Screen readers get `label` as its name and `shown`, the value as it is
+/// written beside it (`aria-valuetext`).
 pub fn slider(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
     value: &mut f64,
-    min: f64,
-    max: f64,
-    step: f64,
+    (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, None, value, (min, max, step), disabled)
+    range(
+        ui,
+        id,
+        (label, Some(shown)),
+        value,
+        (min, max, step),
+        disabled,
+    )
 }
 
-/// [`slider`] with an accessible name (`aria-label`).
+/// [`slider`] whose value is read as its number.
 pub fn slider_named(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -879,13 +892,13 @@ pub fn slider_named(
     (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, Some(label), value, (min, max, step), disabled)
+    range(ui, id, (label, None), value, (min, max, step), disabled)
 }
 
 fn range(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
-    label: Option<&str>,
+    (label, shown): (&str, Option<&str>),
     value: &mut f64,
     (min, max, step): (f64, f64, f64),
     disabled: bool,
@@ -936,10 +949,12 @@ fn range(
         *value += steps * step;
     }
     *value = value.clamp(min, max);
-    if let Some(label) = label {
-        let shown = *value;
-        response.widget_info(|| egui::WidgetInfo::slider(!disabled, shown, label));
-    }
+    let number = *value;
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::slider(!disabled, number, label);
+        info.current_text_value = shown.map(str::to_owned);
+        info
+    });
     let t = ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32;
     let alpha = if disabled { 0.45 } else { 1.0 };
     let painter = ui.painter();
@@ -1375,13 +1390,6 @@ pub fn pick_file(ctx: &egui::Context, title: &str, filter: &[&str]) -> Picked {
     slot
 }
 
-/// Saves `bytes` where the user chooses (the web's download); without a
-/// dialog into the Downloads folder. A toast says where it went
-/// (platform/files.rs).
-pub fn save_file(ctx: &egui::Context, title: &str, name: &str, bytes: Vec<u8>) {
-    crate::platform::files::save(ctx, title, name, bytes);
-}
-
 /// A picked or dropped image on its way to the crop dialog.
 pub enum ImageFile {
     /// Read already (the file chooser's slot).
@@ -1550,7 +1558,7 @@ enum Step {
 pub enum ImageEvent {
     /// "Anwenden": the upload starts now; its body follows.
     Applied,
-    /// The body to upload, as today.
+    /// The body to upload.
     Ready(Vec<u8>, &'static str),
     /// The message for the form: unreadable, too large, or not rendered.
     Failed(String),
@@ -1686,7 +1694,7 @@ pub fn encode_image(picture: image::RgbaImage) -> Result<(Vec<u8>, &'static str)
 }
 
 /// The image filters of the pickers (`accept=image/png,…`).
-pub const IMAGE_FILTER: [&str; 6] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.PNG"];
+pub const IMAGE_FILTER: [&str; 5] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif"];
 
 // ------------------------------------------------------------ action row
 

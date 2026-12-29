@@ -39,11 +39,10 @@ import { FormError } from "./FormError.tsx";
 import { ImageCropDialog } from "./ImageCropDialog.tsx";
 import { tileInitials } from "./initials.ts";
 import { LayoutSummary } from "./LayoutPreview.tsx";
-import { GhostButton } from "./Modal.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { notifyError } from "./toasts.ts";
-import { Button } from "./ui/Button.tsx";
+import { Button, GhostButton } from "./ui/Button.tsx";
 import { RadioCard } from "./ui/RadioCard.tsx";
 
 /**

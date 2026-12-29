@@ -4,14 +4,12 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    sidebar_label = "Direktnachrichten" | "Direct messages";
     sidebar_title = "Direktnachrichten" | "Direct messages";
     sidebar_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
     /// In place of the composer when the other person deleted their
     /// account (GEL-291).
     composer_peer_deleted = "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben."
         | "This account was deleted. You can read the conversation but not write here any more.";
-    list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
     group_alone = "Nur du" | "Only you";
     new_message_placeholder = "Name suchen" | "Search for a name";
@@ -80,19 +78,15 @@ crate::strings! {
     group_details = "Gruppe: Name und Mitglieder" | "Group: name and members";
     group_name = "Gruppenname (optional)" | "Group name (optional)";
     group_name_placeholder = "Ohne Namen zeigt die Gruppe ihre Mitglieder." | "Without a name the group shows its members.";
-    group_not_created = "Gruppe nicht erstellt." | "Group not created.";
     group_rename = "Gruppe umbenennen" | "Rename group";
-    group_not_renamed = "Gruppe nicht umbenannt." | "Group not renamed.";
     group_members = "Mitglieder" | "Members";
     group_add = "Freunde hinzufügen" | "Add friends";
     group_add_none = "Keine Freunde, die noch nicht in der Gruppe sind." | "No friends who aren't in the group yet.";
     group_add_confirm = "Hinzufügen" | "Add";
-    group_not_added = "Niemand hinzugefügt." | "Nobody added.";
     group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
     group_leave = "Gruppe verlassen" | "Leave group";
     group_leave_note = "Du bekommst keine Nachrichten mehr aus der Gruppe. Deine Nachrichten bleiben dort."
         | "You won't get messages from the group any more. Your messages stay there.";
-    group_left = "Gruppe verlassen." | "Group left.";
     group_not_left = "Gruppe nicht verlassen." | "Group not left.";
 
     // The peer's profile beside a DM (GEL-324): the header's toggle, its

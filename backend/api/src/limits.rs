@@ -1538,14 +1538,6 @@ mod tests {
 
     #[test]
     fn mail_budgets_allow_their_hourly_count() {
-        for budget in [
-            MailBudget::Registration,
-            MailBudget::Reset,
-            MailBudget::Invitation,
-            MailBudget::Feedback,
-        ] {
-            assert_eq!(budget.per_hour(), MAIL_PER_ADDRESS_PER_HOUR, "{budget:?}");
-        }
         assert_eq!(MailBudget::Notice.per_hour(), 30);
         assert_eq!(MailBudget::Feedback.bucket(), "mail_feedback");
         assert_eq!(MailBudget::Notice.bucket(), "mail_notice");

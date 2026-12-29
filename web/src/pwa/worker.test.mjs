@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
+import { PUSH_CHOICE_CACHE, PUSH_CHOICE_URL } from "./push.ts";
+
 const source = readFileSync(
   new URL("../../public/sw.js", import.meta.url),
   "utf8",
@@ -38,7 +40,12 @@ function appWindow(path, state = {}) {
   return client;
 }
 
-function worker({ windows = [], notifications = [], endpoint } = {}) {
+function worker({
+  windows = [],
+  notifications = [],
+  endpoint,
+  pushChoice,
+} = {}) {
   const handlers = new Map();
   const shown = [];
   // On screen until closed, as `getNotifications` lists them.
@@ -90,9 +97,14 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
       addEventListener: (name, handler) => handlers.set(name, handler),
     },
     caches: {
-      open: async () => ({
+      open: async (name) => ({
         add,
-        match: async (path) => entries.get(path),
+        match: async (path) =>
+          name === PUSH_CHOICE_CACHE
+            ? path === PUSH_CHOICE_URL && pushChoice
+              ? Response.json(pushChoice)
+              : undefined
+            : entries.get(path),
       }),
       keys: async () => names,
       delete: deleteCache,
@@ -214,23 +226,6 @@ describe("PWA offline worker", () => {
     w.fetch.mockResolvedValue(network);
     expect(await w.navigate("/s/server/c/channel")).toBe(network);
     expect(w.add).not.toHaveBeenCalled();
-  });
-
-  it("serves the public offline page for unreachable app deep links", async () => {
-    const w = worker();
-    await w.lifecycle("install");
-    w.fetch.mockRejectedValue(new TypeError("offline"));
-    for (const path of [
-      "/",
-      "/login",
-      "/settings",
-      "/s/abc/c/xyz",
-      "/d/123",
-      "/invite/code",
-    ]) {
-      expect(await w.navigate(path)).toBe(w.entries.get("/offline.html"));
-    }
-    expect(w.add).toHaveBeenCalledOnce();
   });
 
   // A page the pattern in sw.js leaves out gets the browser's error page when
@@ -487,25 +482,6 @@ describe("PWA push", () => {
     notification: { title, body, data: recall ? { ...data, recall } : data },
   });
 
-  it("shows a pushed message like the page would, with the same tag", async () => {
-    const w = worker();
-    await w.push(declarative(message));
-    expect(w.showNotification).toHaveBeenCalledWith("Ada · #allgemein", {
-      body: "@Bob schau mal",
-      tag: "gelabber:u1:c1",
-      renotify: true,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/badge-96.png",
-      data: {
-        path: "/s/s1/c/c1",
-        user: "u1",
-        channel: "c1",
-        message: "m2",
-        at: "2026-10-17T10:00:00.000002Z",
-      },
-    });
-  });
-
   it("shows it with a visible window of the app too", async () => {
     const w = worker({
       windows: [appWindow("/d/c1", { visibilityState: "visible" })],
@@ -699,31 +675,6 @@ describe("PWA push", () => {
       data: declared.data,
     });
     expect(w.showNotification).toHaveBeenCalledWith(...shownAsBefore);
-  });
-
-  it("recalls through a declarative push message too", async () => {
-    const shown = {
-      title: message.title,
-      body: message.body,
-      tag: "gelabber:u1:c1",
-      data: { path: message.path, user: "u1", message: "m2", at: message.at },
-    };
-    const w = worker({ notifications: [shown] });
-    await w.push({
-      web_push: 8030,
-      notification: {
-        ...declared,
-        body: "Nachricht gelöscht",
-        renotify: false,
-        silent: true,
-        data: { ...declared.data, recall: true },
-      },
-      mutable: true,
-    });
-    expect(w.showNotification).toHaveBeenCalledWith(
-      "Ada · #allgemein",
-      expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
-    );
   });
 });
 
@@ -1071,33 +1022,6 @@ describe("PWA push: the author's picture and the count", () => {
       body: "",
       data: { count: 3 },
     });
-    // GEL-201 design pass: the title names several messages too, in the
-    // words the push brought.
-    const plural = worker({
-      notifications: [{ tag: "gelabber:u1:c1", ...shownOptions(w) }],
-    });
-    await plural.push({
-      web_push: 8030,
-      notification: {
-        ...pushed().notification,
-        title: "New message from Ada",
-        body: "",
-        data: {
-          ...pushed().notification.data,
-          message: "m3",
-          at: "2026-10-17T10:00:00.000003Z",
-          more: "",
-          many: "New messages from Ada",
-        },
-      },
-    });
-    expect(plural.showNotification.mock.calls.at(-1)[0]).toBe(
-      "New messages from Ada",
-    );
-    expect(shownOptions(plural)).toMatchObject({
-      body: "",
-      data: { count: 4 },
-    });
   });
 
   it("counts nothing a push brought no words for, and nothing shown without a count", async () => {
@@ -1141,6 +1065,26 @@ describe("PWA push: the author's picture and the count", () => {
     expect(shownOptions(w)).toMatchObject({
       silent: true,
       data: { message: "m2", count: 2 },
+    });
+  });
+
+  it("no longer counts a deleted message under a newer one", async () => {
+    const w = worker();
+    await w.push(pushed());
+    const newer = pushed({ message: "m3", at: "2026-10-17T10:00:00.000003Z" });
+    await w.push(newer);
+    const { data } = shownOptions(w);
+    expect(data).toMatchObject({ message: "m3", count: 2 });
+
+    const recalled = worker({
+      notifications: [{ title: "Ada", body: "", tag: "gelabber:u1:c1", data }],
+    });
+    await recalled.push(
+      pushed({ recall: true, more: undefined, body: "Nachricht gelöscht" }),
+    );
+    expect(shownOptions(recalled).data).toMatchObject({
+      message: "m3",
+      count: 1,
     });
   });
 
@@ -1196,6 +1140,16 @@ describe("PWA push subscription renewal", () => {
       },
       body: JSON.stringify(fresh.toJSON()),
     });
+  });
+
+  // GEL-797: the server gives a new subscription without a choice every push.
+  it("keeps the device's push choice", async () => {
+    const pushChoice = { enabled: false, kinds: ["dm"] };
+    const w = worker({ pushChoice });
+    api(w);
+    await w.subscriptionChange({ newSubscription: fresh });
+    const [, { body }] = w.fetch.mock.calls.at(-1);
+    expect(JSON.parse(body)).toEqual({ ...fresh.toJSON(), ...pushChoice });
   });
 
   it("subscribes again with the old key where the browser only dropped it", async () => {

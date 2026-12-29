@@ -6,7 +6,6 @@ import { useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
 import {
-  getNotificationPrivacy,
   hidesContent,
   messageNotificationText,
   putNotificationPrivacy,
@@ -29,19 +28,6 @@ vi.mock("../api/client.ts", async (original) => ({
 // with the switch; GEL-235: so do its Live notices.
 describe("the account's notification settings", () => {
   afterEach(() => vi.mocked(api).mockReset());
-
-  it("reads where reactions are announced and the Live notices", async () => {
-    vi.mocked(api).mockResolvedValueOnce({
-      hide_content: true,
-      reactions: "all",
-      live_notices: false,
-    });
-    expect(await getNotificationPrivacy()).toEqual({
-      hide_content: true,
-      reactions: "all",
-      live_notices: false,
-    });
-  });
 
   it("sends the choice with the switch", async () => {
     vi.mocked(api).mockResolvedValueOnce({
@@ -195,13 +181,6 @@ describe("hidesContent", () => {
     const busy = new ApiError("internal", 500, "busy");
     expect(
       hidesContent({ data: undefined, error: busy, isInvalidated: true }),
-    ).toBe(true);
-  });
-
-  it("hides when the server answers 404 for the switch", () => {
-    const missing = new ApiError("not_found", 404, "not found");
-    expect(
-      hidesContent({ data: undefined, error: missing, isInvalidated: true }),
     ).toBe(true);
   });
 });

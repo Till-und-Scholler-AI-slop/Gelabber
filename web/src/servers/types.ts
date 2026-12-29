@@ -113,10 +113,10 @@ export type Server = {
   /** The accent colour the server suggests (GEL-232), `#rrggbb`, `null` for
    * none. */
   accent: string | null;
-  /** The server has a whiteboard (GEL-284): every one does. */
-  whiteboard: boolean;
-  /** The server has webhooks (GEL-337): every one does. */
-  webhooks: boolean;
+  /** Always true and read by nobody, like `webhooks`; the server sends them
+   * for v0.33 web clients (remove in v0.35). */
+  whiteboard?: boolean;
+  webhooks?: boolean;
 };
 
 /** A folder of servers on the account's rail. */
@@ -172,12 +172,12 @@ export type Channel = {
   /** The roles a limited channel is for; empty when it is not limited. */
   role_ids: string[];
   /** The single members a limited channel is opened to (GEL-99), by user
-   * id; empty when it is not limited. Absent from a server before v0.19. */
+   * id; empty when it is not limited. */
   member_ids?: string[];
   /** Who writes in a text channel, who speaks in a voice channel (GEL-92):
    * only the owner, administrators and holders of one of `send_role_ids`.
    * A list whose last role was deleted leaves the owner and administrators.
-   * Absent from a server before v0.19: everyone who sees the channel. */
+   * Absent: everyone who sees the channel. */
   send_limited?: boolean;
   /** The roles of a `send_limited` channel; empty when it is not. */
   send_role_ids?: string[];
@@ -356,8 +356,9 @@ export type ServerDetail = Server & {
   /** The channels whose content warning the caller has not confirmed yet
    * (GEL-264). */
   channel_notices: string[];
-  /** The server has forum channels (GEL-272): every one does. */
-  forums: boolean;
+  /** Always true and read by nobody; the server sends it for v0.33 web
+   * clients (remove in v0.35). */
+  forums?: boolean;
 };
 
 export type Rules = {

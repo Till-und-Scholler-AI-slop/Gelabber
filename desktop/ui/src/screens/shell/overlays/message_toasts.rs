@@ -12,15 +12,14 @@ use std::time::Instant;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
-    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal,
-    RequestEvent, State,
+    ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal, RequestEvent, State,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::notify::rules::{self, InServer, conversation_setting};
+use crate::platform::notify::rules::{self, InServer, conversation_setting, preview_text};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
@@ -341,6 +340,7 @@ impl MessageToasts {
             t.label = input.label;
             t.author = input.author;
             t.avatar = input.avatar;
+            t.person = input.person;
             t.mentioned = input.mentioned;
             t.preview = input.preview;
             t.source = input.source;
@@ -429,28 +429,6 @@ impl MessageToasts {
             source: input.source,
             countdown,
         }
-    }
-}
-
-/// `messagePreview`: whitespace collapsed, at most 140 characters.
-pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
-    let trimmed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !trimmed.is_empty() {
-        let chars: Vec<char> = trimmed.chars().collect();
-        return if chars.len() > 140 {
-            chars[..137].iter().collect::<String>() + "…" // i18n-ok
-        } else {
-            trimmed
-        };
-    }
-    if gif {
-        "GIF".into()
-    } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
-        voice.name()
-    } else if !files.is_empty() {
-        chat::notify_file().into()
-    } else {
-        chat::notify_new_message().into()
     }
 }
 
@@ -631,7 +609,6 @@ fn join_request_toast(
     server: Uuid,
     new: &gelabber_client::JoinRequestNotice,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let at = app.client.http().server_now();
     app.client.with_state(|s| {
         let name = s.server(server)?.name.clone();
@@ -654,7 +631,6 @@ fn join_request_toast(
 /// The decline of the account's own request to join (GEL-150) as a popup
 /// under the server's name, with when it may ask again.
 fn decline_toast(decline: gelabber_client::JoinDecline) -> Incoming {
-    use crate::platform::notify::rules;
     let retry = rules::decline_retry(&decline);
     Incoming {
         channel: decline.server,
@@ -684,7 +660,6 @@ fn reaction_toast(
     device: crate::platform::notify::rules::LiveDevice,
     quiet: bool,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let (toast, _) = rules::reaction_decision(notice.channel, device, quiet, false);
     if !toast {
         return None;
@@ -719,7 +694,6 @@ fn reminder_toast(
     device: crate::platform::notify::rules::LiveDevice,
     quiet: bool,
 ) -> Option<Incoming> {
-    use crate::platform::notify::rules;
     let (toast, _) = rules::reminder_decision(device, quiet);
     if !toast {
         return None;
@@ -753,7 +727,6 @@ fn event_toast(
 ) -> Incoming {
     use gelabber_client::EventNews;
 
-    use crate::platform::notify::rules;
     let (title, body) = rules::event_text(false, notice, now);
     Incoming {
         channel: notice.channel,
@@ -815,7 +788,6 @@ fn server_place(s: &State, server: Uuid, channel: Uuid) -> (String, bool) {
 /// dir eine Freundschaftsanfrage geschickt" under "Freundschaftsanfrage".
 /// A request stacks on its DM, a friend request on the person.
 fn request_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
-    use crate::platform::notify::rules;
     app.client.with_state(|s| {
         // A new account counts anew.
         if s.request_arrived.last().is_none_or(|a| a.seq < *seen) {
@@ -1032,7 +1004,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message, personal: Personal) -
         let roles = crate::platform::notify::rules::my_roles(s, server, me);
         let mentioned = personal == Personal::Named
             || rules::mentions_me(message, me, suppress_everyone, roles);
-        let addressed = mentioned || personal != Personal::No || rules::followed_post(s, channel);
+        let addressed = mentioned || personal != Personal::No || s.follows(channel);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,
@@ -1601,6 +1573,8 @@ fn actions(
 
 #[cfg(test)]
 mod tests {
+    use gelabber_client::Attachment;
+
     use super::*;
 
     fn incoming(channel: Uuid) -> Incoming {
@@ -1637,6 +1611,23 @@ mod tests {
         assert_eq!(t.items.len(), 4);
     }
 
+    /// The card shows the last writer: the initials' colour is theirs too.
+    #[test]
+    fn a_stacked_card_takes_the_last_writers_colour() {
+        let mut t = MessageToasts::default();
+        for person in [Uuid::from_u128(7), Uuid::from_u128(8)] {
+            t.push(
+                Incoming {
+                    person: Some(person),
+                    ..incoming(Uuid::from_u128(1))
+                },
+                0.0,
+            );
+        }
+        assert_eq!(t.items.len(), 1);
+        assert_eq!(t.items[0].person, Some(Uuid::from_u128(8)));
+    }
+
     /// GEL-217: a toast that mentions me stays twice as long, and the
     /// latest message of a burst sets the time.
     #[test]
@@ -1658,7 +1649,6 @@ mod tests {
                 .map(|toast| toast.channel)
                 .collect()
         };
-        assert_eq!(MENTION_HOLD, 2.0 * HOLD);
         assert_eq!(alive(&t, HOLD), vec![mention]);
         assert_eq!(alive(&t, MENTION_HOLD - 0.01), vec![mention]);
         assert!(alive(&t, MENTION_HOLD).is_empty());
@@ -2018,6 +2008,11 @@ mod tests {
             ..Attachment::default()
         };
         assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
+        let spoiler = Attachment {
+            spoiler: true,
+            ..Attachment::default()
+        };
+        assert_eq!(preview_text("", &[spoiler], false), "Spoiler");
         let long = "x".repeat(200);
         assert_eq!(preview_text(&long, &[], false).chars().count(), 138);
         let id = Uuid::from_u128(7);
@@ -2176,6 +2171,7 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use gelabber_call::{Call, CallState, CallStatus};
+        use gelabber_client::gateway::Refusal;
         use gelabber_client::{Client, GatewayStatus};
         use uuid::Uuid;
 
@@ -2207,7 +2203,7 @@ mod tests {
         fn harness_with(
             call: Call,
             size: egui::Vec2,
-            refused: Option<&'static str>,
+            refused: Option<Refusal>,
         ) -> Harness<'static, Probe> {
             let client = call.client().clone();
             let images = Images::new(client.clone());
@@ -2254,11 +2250,11 @@ mod tests {
                         };
                         show(ui, &mut app, &mut toasts);
                         // After the page, as the app draws it.
-                        if let Some(reason) = refused {
+                        if let Some(refusal) = refused {
                             crate::screens::shell::connection::show(
                                 ui,
                                 GatewayStatus::Reconnecting,
-                                Some(reason),
+                                Some(refusal),
                             );
                         }
                     }))
@@ -2300,7 +2296,7 @@ mod tests {
 
         /// The toast's card and the connection pill, once both have settled.
         fn card_and_pill(size: egui::Vec2) -> (egui::Rect, egui::Rect) {
-            let mut h = harness_with(offline(), size, Some("HTTP 503"));
+            let mut h = harness_with(offline(), size, Some(Refusal::Http(503)));
             // A second: the pill has faded in, the toast (6 s) still shows.
             h.run_steps(60);
             let pill = h

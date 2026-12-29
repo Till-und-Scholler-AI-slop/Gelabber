@@ -114,12 +114,17 @@ async fn audit_rows(pool: &PgPool) -> Vec<AuditRow> {
     .unwrap()
 }
 
-/// Every operator route on `id`, with a body where it takes one. The image
-/// route comes last.
+/// Every operator route on `id`, with a body where it takes one. The list
+/// comes first.
 fn routes(id: Uuid) -> Vec<(Method, String, Option<Value>)> {
     vec![
         (Method::GET, "/api/operator/feedback".to_owned(), None),
         (Method::GET, format!("/api/operator/feedback/{id}"), None),
+        (
+            Method::GET,
+            format!("/api/operator/feedback/{id}/diagnostics"),
+            None,
+        ),
         (
             Method::POST,
             format!("/api/operator/feedback/{id}/messages"),

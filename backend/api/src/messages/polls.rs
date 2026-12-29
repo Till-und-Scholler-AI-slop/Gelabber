@@ -343,7 +343,7 @@ async fn vote(
             crate::servers::membership::touch(&mut tx, member.server.id, user).await?;
         }
     }
-    let message = current(&mut tx, id, user, initial, &access).await?;
+    let message = current(&mut tx, id, user, &access).await?;
     let announce = written.contains(&false);
     settle(
         state,
@@ -428,7 +428,7 @@ async fn end(
     }
     let reader = access.reader(user.id);
     let closed = close(&mut tx, access.event_server_id(), id, Some(reader)).await?;
-    let message = current(&mut tx, id, user.id, initial, &access).await?;
+    let message = current(&mut tx, id, user.id, &access).await?;
     tx.commit().await?;
     if closed {
         info!(message_id = %id, by = %user.id, "poll ended early");

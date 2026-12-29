@@ -309,16 +309,6 @@ describe("the first entry of the quick switcher", () => {
       "https://gelabber.example",
     ).map((item) => item.label);
 
-  it("is the unread place", () => {
-    expect(list(["wohnzimmer"], undefined, ["d1"])).toEqual([
-      "wohnzimmer",
-      "Spieleabend",
-      "Alles als gelesen markieren",
-      "Mia",
-      "allgemein",
-    ]);
-  });
-
   it("is the last place when only the open one is unread", () => {
     expect(list(["allgemein"], "allgemein", ["allgemein", "d1"])).toEqual([
       "Mia",

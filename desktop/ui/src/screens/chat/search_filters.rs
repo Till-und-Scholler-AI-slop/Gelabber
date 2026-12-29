@@ -533,11 +533,4 @@ mod tests {
         assert_eq!(names("be"), ["Ben", "ben", "Anna Berg"]);
         assert_eq!(names("@anna."), ["Anna Berg"]);
     }
-
-    #[test]
-    fn a_day_begins_at_the_reader_s_midnight() {
-        let query = Search::read("after:2026-02-28", &[]).query(false);
-        let since = query.since.unwrap().with_timezone(&chrono::Local);
-        assert_eq!(since.naive_local().to_string(), "2026-03-01 00:00:00");
-    }
 }

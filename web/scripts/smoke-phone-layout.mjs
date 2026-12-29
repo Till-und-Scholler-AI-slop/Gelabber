@@ -634,8 +634,10 @@ const VOICE_STATES = {
   },
 };
 
-/** Where the unblock row and the rows it shares its container with are. */
-const call = (page, container) =>
+const CALL_BAR = ".voice-session-dock";
+
+/** Where the unblock row and the rows it shares the call bar with are. */
+const call = (page) =>
   page.evaluate((selector) => {
     const box = (element) => {
       const rect = element?.getBoundingClientRect();
@@ -663,19 +665,19 @@ const call = (page, container) =>
         .filter((top) => top !== undefined),
       height: innerHeight,
     };
-  }, container);
+  }, CALL_BAR);
 
 async function blockedSound() {
   const sizes = [
     // The call bar sits at the bottom at every width.
-    [844, 390, ".voice-session-dock"],
-    [915, 412, ".voice-session-dock"],
-    [740, 360, ".voice-session-dock"],
-    [667, 375, ".voice-session-dock"],
+    [844, 390],
+    [915, 412],
+    [740, 360],
+    [667, 375],
     // Upright: the row keeps its place below the controls.
-    [390, 664, ".voice-session-dock"],
+    [390, 664],
   ];
-  for (const [width, height, container] of sizes) {
+  for (const [width, height] of sizes) {
     const device = await phone({ width, height });
     const { page } = device;
     await page.addScriptTag({ type: "module", url: callState });
@@ -685,7 +687,7 @@ async function blockedSound() {
         ...state,
         playbackBlocked: true,
       });
-      await page.locator(`${container} .voice-session-playback`).waitFor();
+      await page.locator(`${CALL_BAR} .voice-session-playback`).waitFor();
       await frames(page);
       // The call bar rises from the bottom edge when it opens; measure where
       // it comes to rest, not a frame of the way up.
@@ -696,9 +698,9 @@ async function blockedSound() {
               (animation) => animation.finished,
             ),
           ),
-        container,
+        CALL_BAR,
       );
-      const seen = await call(page, container);
+      const seen = await call(page);
       const where = `${width}x${height}, ${name}`;
       assert.ok(
         seen.reachable,

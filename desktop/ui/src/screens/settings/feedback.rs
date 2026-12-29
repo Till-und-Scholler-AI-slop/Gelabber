@@ -334,7 +334,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             entry(ui, app, s, id, width);
         }
-        let more = !s.entries.is_empty() && (s.entries.len() as u64) < s.total;
+        let more = (s.entries.len() as u64) < s.total;
         if more {
             ui.add_space(space::S4);
             let pending = s.request.as_ref().is_some_and(|(first, _)| !*first);

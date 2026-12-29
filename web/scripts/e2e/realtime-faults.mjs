@@ -245,16 +245,11 @@ export async function realtimeFaultScenarios(h, f, runtime) {
           runtime.redis.restore();
         }
         await visible(f.member, "E2E durable Redis outage commit");
-        const after = await until(
+        await until(
           () => snapshot(f.member),
           (s) => counter(s, "resyncs") > counter(before, "resyncs"),
           "pubsub-reconnect-resync-deadline",
           15_000,
-        );
-        check(
-          counter(after, "resyncs") > counter(before, "resyncs"),
-          "pubsub-reconnect-missed-resync",
-          { controlConfirmed: true, resyncs: counter(after, "resyncs") },
         );
         await seed(f.owner, c.id, "E2E after outbox recovery");
         await visible(f.member, "E2E after outbox recovery");

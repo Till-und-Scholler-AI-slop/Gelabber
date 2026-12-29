@@ -239,13 +239,11 @@ namespace gelabber
 						return nullptr;
 	#if defined(WEBRTC_WIN)
 					return gelabber::CreateMfEncoder(gelabber::SystemCodec::kH264, choice == H264Encoder::kSoftware);
-	#elif defined(WEBRTC_LINUX)
+	#else
 					if (choice == H264Encoder::kSoftware)
 						return std::make_unique<webrtc::SimulcastEncoderAdapter>(env, fallback.get(), nullptr, format);
 					return std::make_unique<webrtc::SimulcastEncoderAdapter>(
 					  env, primary.get(), fallback.get(), format);
-	#else
-					return nullptr;
 	#endif
 				}
 				auto encoder = software.Create(env, format);
@@ -255,10 +253,8 @@ namespace gelabber
 				{
 	#if defined(WEBRTC_WIN)
 					auto system = gelabber::CreateMfEncoder(gelabber::SystemCodec::kAv1, false);
-	#elif defined(WEBRTC_LINUX)
-					auto system = gelabber::CreateGstEncoder(gelabber::SystemCodec::kAv1, av1Element);
 	#else
-					std::unique_ptr<webrtc::VideoEncoder> system;
+					auto system = gelabber::CreateGstEncoder(gelabber::SystemCodec::kAv1, av1Element);
 	#endif
 					if (system)
 						return std::make_unique<gelabber::HardwareFirstEncoder>(std::move(system), std::move(encoder));
@@ -342,10 +338,8 @@ namespace gelabber
 					auto dav1d = software.Create(env, format);
 	#if defined(WEBRTC_WIN)
 					auto system = gelabber::CreateMfDecoder(gelabber::SystemCodec::kAv1);
-	#elif defined(WEBRTC_LINUX)
-					auto system = gelabber::CreateGstDecoder(gelabber::SystemCodec::kAv1, av1Element, true, everyPicture);
 	#else
-					std::unique_ptr<webrtc::VideoDecoder> system;
+					auto system = gelabber::CreateGstDecoder(gelabber::SystemCodec::kAv1, av1Element, true, everyPicture);
 	#endif
 					if (!dav1d || !system)
 						return dav1d;
@@ -357,15 +351,13 @@ namespace gelabber
 					return nullptr;
 	#if defined(WEBRTC_WIN)
 				return gelabber::CreateMfDecoder(gelabber::SystemCodec::kH264);
-	#elif defined(WEBRTC_LINUX)
+	#else
 				if (fallback.empty())
 					return gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, false, everyPicture);
 				return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
 				  env,
 				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, fallback, false, everyPicture),
 				  gelabber::CreateGstDecoder(gelabber::SystemCodec::kH264, element, true, everyPicture));
-	#else
-				return nullptr;
 	#endif
 			}
 

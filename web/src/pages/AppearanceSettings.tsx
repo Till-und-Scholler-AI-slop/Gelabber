@@ -87,7 +87,6 @@ const MESSAGE_SCALE_LABELS = {
   "125": SCALE_LABELS.large,
 } as const satisfies Record<MessageScale, string>;
 
-// Under Hell and Dunkel, the theme's name, which stays as it is.
 const MODES = ["light", "dark", "system"] as const;
 
 /** A small picture of the theme on its card: page, panel, text and accent. */

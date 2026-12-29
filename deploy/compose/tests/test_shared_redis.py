@@ -1,5 +1,4 @@
-"""No test or script empties Redis (GEL-517, formerly prose in the backend's
-REALTIME_DELIVERY.md and VOICE_LEASES.md): test runs, the E2E scenarios and
+"""No test or script empties Redis (GEL-517): test runs, the E2E scenarios and
 a developer's stack share one Redis, so each removes only the keys it made."""
 from pathlib import Path
 import re

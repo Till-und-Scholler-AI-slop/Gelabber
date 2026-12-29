@@ -1055,8 +1055,7 @@ fn people_rows(ui: &Ui, people: &[Person], width: f32) -> Vec<Vec<(Person, f32)>
     let mut rows: Vec<Vec<(Person, f32)>> = vec![Vec::new()];
     let mut x = 0.0;
     for p in people {
-        let hover = false;
-        let w = tile::chip_width(ui, p, hover);
+        let w = tile::chip_width(ui, p);
         let row = rows.last_mut().expect("a row");
         if !row.is_empty() && x + w > width {
             rows.push(Vec::new());

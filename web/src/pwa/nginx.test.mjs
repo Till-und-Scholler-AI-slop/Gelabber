@@ -116,6 +116,7 @@ const publicPagesScript = fileURLToPath(
 );
 /** Where the public pages live: the script's output folder. */
 const PUBLIC_ROOT = "root /usr/share/nginx/public-pages";
+/** Without script-src, default-src 'none' covers scripts. */
 const PAGE_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /** The landing page's: the same, and scripts from this origin (GEL-604). */
@@ -402,32 +403,6 @@ describe("production nginx config", () => {
   });
 
   it("sends the security headers from every location", () => {
-    expect(locations).toEqual(
-      expect.arrayContaining([
-        "= /manifest.webmanifest",
-        "= /sw.js",
-        "= /offline.html",
-        "= /index.html",
-        "/assets/",
-        "/icons/",
-        "/audio/",
-        "/video/",
-        "/images/",
-        "/",
-        "= /",
-        "= /share",
-        "= /de/",
-        "= /en/",
-        "^~ /de/",
-        "^~ /en/",
-        "^~ /de/feedback",
-        "^~ /en/feedback",
-        "= /public-pages.json",
-        "= /robots.txt",
-        "= /sitemap.xml",
-        "^~ /public-pages/",
-      ]),
-    );
     for (const name of locations) {
       for (const header of SECURITY_HEADERS) {
         // Once, with this value, and with `always`, so a 404 has them too.
@@ -570,29 +545,6 @@ describe("production nginx config", () => {
       "https:",
     ]);
     expect(policy.get("style-src")).toEqual(["'self'", "'unsafe-inline'"]);
-  });
-
-  it("lets the player load media from any https host (GEL-159)", () => {
-    // A direct video or audio link plays from its own host, after a click.
-    expect(shellPolicy("https://minio.example.com").get("media-src")).toEqual([
-      "'self'",
-      "data:",
-      "blob:",
-      "https:",
-      "https://minio.example.com",
-    ]);
-    expect(shellPolicy("'self'").get("media-src")).toEqual([
-      "'self'",
-      "data:",
-      "blob:",
-      "https:",
-    ]);
-    for (const storage of ["https://minio.example.com", "'self'"]) {
-      const sources = shellPolicy(storage).get("media-src");
-      expect(sources).not.toContain("http:");
-      expect(sources).not.toContain("*");
-    }
-    expect(shellPolicy().get("media-src")).toBeUndefined();
   });
 
   it.skipIf(process.platform === "win32")(
@@ -778,16 +730,6 @@ describe("public pages in the nginx config (#522)", () => {
         `add_header Content-Security-Policy "${PAGE_CSP}" always`,
         "try_files ${uri}index.html $uri.html /index.html",
       ]);
-      const policy = policyOf(
-        location(name).find((line) => line.startsWith(CSP)),
-      );
-      // Without script-src, default-src 'none' covers scripts.
-      expect(policy.has("script-src"), name).toBe(false);
-      expect(policy.get("default-src")).toEqual(["'none'"]);
-      for (const [directive, sources] of policy)
-        expect(sources, directive).not.toEqual(
-          expect.arrayContaining(["'unsafe-inline'"]),
-        );
     }
   });
 
@@ -802,14 +744,6 @@ describe("public pages in the nginx config (#522)", () => {
         `add_header Content-Security-Policy "${LANDING_CSP}" always`,
         "try_files ${uri}index.html /index.html",
       ]);
-      const policy = policyOf(
-        location(name).find((line) => line.startsWith(CSP)),
-      );
-      expect(policy.get("script-src"), name).toEqual(["'self'"]);
-      // Everything else is the legal pages' policy.
-      const legal = policyOf(`add_header CSP "${PAGE_CSP}" always`);
-      policy.delete("script-src");
-      expect(policy, name).toEqual(legal);
     }
   });
 

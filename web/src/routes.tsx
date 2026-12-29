@@ -167,18 +167,16 @@ export const validateAuthSearch = (
  * Guard for signed-in pages: waits for the (single) session bootstrap.
  * Anonymous visitors go to the login and come back here afterwards.
  */
-function requireUser() {
-  return async ({ location }: { location: { href: string } }) => {
-    await ensureSession();
-    if (useSession.getState().status === "unknown") return;
-    if (useSession.getState().status !== "authenticated") {
-      throw redirect({
-        to: "/login",
-        search: location.href === "/" ? {} : { redirect: location.href },
-        replace: true,
-      });
-    }
-  };
+async function requireUser({ location }: { location: { href: string } }) {
+  await ensureSession();
+  if (useSession.getState().status === "unknown") return;
+  if (useSession.getState().status !== "authenticated") {
+    throw redirect({
+      to: "/login",
+      search: location.href === "/" ? {} : { redirect: location.href },
+      replace: true,
+    });
+  }
 }
 
 /** Guard for login/register: a signed-in user goes straight in. */
@@ -324,7 +322,7 @@ const inviteRoute = createRoute({
 const templateRoute = createRoute({
   getParentRoute: () => authLayout,
   path: "/template/$code",
-  beforeLoad: requireUser(),
+  beforeLoad: requireUser,
   component: TemplatePage,
 });
 
@@ -363,7 +361,7 @@ const passkeySignInRoute = createRoute({
 const workspaceLayout = createRoute({
   getParentRoute: () => rootRoute,
   id: "workspace",
-  beforeLoad: requireUser(),
+  beforeLoad: requireUser,
   component: WorkspaceLayout,
   // The workspace <main> has no padding of its own.
   notFoundComponent: () => (

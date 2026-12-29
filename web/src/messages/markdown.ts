@@ -759,8 +759,10 @@ function runLength(src: string, i: number, ch: string): number {
   return n;
 }
 
-/** The end of a code span opened by `run` backticks at `i`, or -1. */
-function codeSpanEnd(src: string, i: number, run: number): number {
+/** The end of a code span opened by `run` backticks at `i`, or -1: only a
+ * run of the same length closes it, as on the server (`code_span_end` in
+ * backend/api/src/previews/urls.rs). */
+export function codeSpanEnd(src: string, i: number, run: number): number {
   let j = i + run;
   while (j < src.length) {
     const next = src.indexOf("`", j);

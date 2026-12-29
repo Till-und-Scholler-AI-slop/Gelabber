@@ -115,7 +115,8 @@ export function notificationOfferShown(): boolean {
   );
 }
 
-function close(userId: string): void {
+/** Takes the card down, whatever it shows. */
+export function closeNotificationOffer(userId: string): void {
   if (useNotificationOffer.getState().userId === userId)
     useNotificationOffer.setState({ userId: null, phase: "offer" });
 }
@@ -140,24 +141,19 @@ export function deferNotificationOffer(userId: string): void {
   const before = stored(userId);
   answered.add(userId);
   store(userId, before?.startsWith(LATER) ? DONE : `${LATER}${Date.now()}`);
-  close(userId);
+  closeNotificationOffer(userId);
 }
 
 /** The switch was set by hand: nothing left to offer. */
 export function endNotificationOffer(userId: string): void {
   markNotificationsAsked(userId);
-  close(userId);
+  closeNotificationOffer(userId);
 }
 
 /** Another tab answered: the card goes here too. */
 export function dropNotificationOffer(userId: string): void {
   answered.add(userId);
-  close(userId);
-}
-
-/** Takes down what the card says after the answer ("on" or "blocked"). */
-export function closeNotificationOffer(userId: string): void {
-  close(userId);
+  closeNotificationOffer(userId);
 }
 
 /**
@@ -182,13 +178,14 @@ export async function acceptNotificationOffer(
       useNotificationOffer.setState({ phase: "on" });
       setTimeout(() => {
         const now = useNotificationOffer.getState();
-        if (now.userId === userId && now.phase === "on") close(userId);
+        if (now.userId === userId && now.phase === "on")
+          closeNotificationOffer(userId);
       }, OFFER_CONFIRM_MS);
     }
   } else if (permission === "denied") {
     if (useNotificationOffer.getState().userId === userId)
       useNotificationOffer.setState({ phase: "blocked" });
-  } else close(userId);
+  } else closeNotificationOffer(userId);
   return permission;
 }
 

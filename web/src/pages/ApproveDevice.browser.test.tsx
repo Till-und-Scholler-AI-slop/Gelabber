@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -156,6 +156,39 @@ it("goes back to the code when it expired before the approval", async () => {
   const field = dialog().getByLabelText("Code", { exact: true });
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
   await expect.element(field).toHaveValue("ABCD-2345");
+});
+
+it("leaves the camera off when a typed code comes back", async () => {
+  vi.stubGlobal(
+    "BarcodeDetector",
+    class {
+      detect = async () => [];
+    },
+  );
+  const camera = vi
+    .spyOn(navigator.mediaDevices, "getUserMedia")
+    .mockImplementation(async () => new MediaStream());
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    camera.mockRestore();
+  });
+  api.lookup.mockResolvedValue(FIREFOX);
+  api.approve.mockRejectedValueOnce(refused({ device_code: "wrong" }));
+  await security();
+  await userEvent.click(page.getByRole("button", { name: "Gerät anmelden" }));
+  await userEvent.click(
+    dialog().getByRole("button", { name: "Mit der Kamera scannen" }),
+  );
+  expect(camera).toHaveBeenCalledOnce();
+  const field = dialog().getByLabelText("Code", { exact: true });
+  await userEvent.fill(field, "ABCD-2345");
+  await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
+  await userEvent.click(dialog().getByRole("button", { name: "Anmelden" }));
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect
+    .element(dialog().getByRole("button", { name: "Mit der Kamera scannen" }))
+    .toBeVisible();
+  expect(camera).toHaveBeenCalledOnce();
 });
 
 // The QR code leads to /approve-device#CODE, which opens Sicherheit so.

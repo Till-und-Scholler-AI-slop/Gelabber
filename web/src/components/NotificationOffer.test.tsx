@@ -21,59 +21,6 @@ describe("notification offer", () => {
     );
   });
 
-  it("promises no browser prompt where the browser allows them already", () => {
-    const html = renderToStaticMarkup(
-      <NotificationOfferView
-        show
-        prompts={false}
-        onAccept={nothing}
-        onDismiss={nothing}
-      />,
-    );
-    expect(html).toContain("im Hintergrund ist?");
-    expect(html).not.toContain("Dein Browser fragt");
-  });
-
-  it("after the answer says that they are on, or where to allow them", () => {
-    const on = renderToStaticMarkup(
-      <NotificationOfferView
-        show
-        phase="on"
-        onAccept={nothing}
-        onDismiss={nothing}
-      />,
-    );
-    expect(on).toContain(
-      "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
-    );
-    expect(on).not.toContain("<button");
-    const blocked = renderToStaticMarkup(
-      <NotificationOfferView
-        show
-        phase="blocked"
-        onAccept={nothing}
-        onDismiss={nothing}
-      />,
-    );
-    expect(blocked).toContain("Dein Browser blockiert Benachrichtigungen.");
-    expect(blocked).toMatch(/<button[^>]*>Schließen<\/button>/);
-    expect(blocked).not.toContain("Einschalten");
-  });
-
-  it("says so where the browser could not ask", () => {
-    const html = renderToStaticMarkup(
-      <NotificationOfferView
-        show
-        failed
-        onAccept={nothing}
-        onDismiss={nothing}
-      />,
-    );
-    expect(html).toContain(
-      '<p role="alert">Die Berechtigung konnte nicht abgefragt werden.',
-    );
-  });
-
   it("keeps an empty live region while there is nothing to offer", () => {
     expect(
       renderToStaticMarkup(

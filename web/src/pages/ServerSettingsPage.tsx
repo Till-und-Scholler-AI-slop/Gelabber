@@ -302,16 +302,13 @@ function useCurrentSection(
     for (const type of own)
       element.addEventListener(type, release, { passive: true });
     // Invites and bans load later and move the sections below them.
-    const resized =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(relayout);
-    resized?.observe(element);
-    if (element.lastElementChild) resized?.observe(element.lastElementChild);
+    const resized = new ResizeObserver(relayout);
+    resized.observe(element);
+    if (element.lastElementChild) resized.observe(element.lastElementChild);
     return () => {
       element.removeEventListener("scroll", update);
       for (const type of own) element.removeEventListener(type, release);
-      resized?.disconnect();
+      resized.disconnect();
     };
   }, [key, scroller, nav]);
 
@@ -546,7 +543,7 @@ function GeneralSection({ server }: { server: ServerDetail }) {
   const tc = useT(common);
   const saved: Profile = {
     name: server.name,
-    description: server.description ?? "",
+    description: server.description,
   };
   // What was typed; a field left alone follows the server's.
   const [draft, setDraft] = useState<Partial<Profile>>({});
@@ -623,7 +620,7 @@ function GeneralSection({ server }: { server: ServerDetail }) {
         />
       </form>
       <WelcomeText server={server} />
-      <ServerAccent server={server} saved={server.accent} />
+      <ServerAccent server={server} />
       <AdultServer server={server} />
       <NotifyDefault server={server} />
       <AfkSettings server={server} />
@@ -634,13 +631,8 @@ function GeneralSection({ server }: { server: ServerDetail }) {
 
 /** The accent colour members see in the server (GEL-232). Without one the
  * field starts at that of the viewer's theme. */
-function ServerAccent({
-  server,
-  saved,
-}: {
-  server: ServerDetail;
-  saved: string | null;
-}) {
+function ServerAccent({ server }: { server: ServerDetail }) {
+  const saved = server.accent;
   const t = useT(serverSettings);
   const tc = useT(common);
   const [draft, setDraft] = useState<string | null>(null);

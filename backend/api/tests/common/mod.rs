@@ -161,7 +161,6 @@ pub fn ws_state_with(pool: PgPool, settings: &[(&str, String)]) -> AppState {
             "API_WS_REPLAY" => Some("8".to_owned()),
             "API_WS_IDLE_MS" => Some("30000".to_owned()),
             "API_WS_PRESENCE_TTL_MS" => Some("2000".to_owned()),
-            "API_WS_TYPING_TTL_MS" => Some("400".to_owned()),
             _ => None,
         }
     })
@@ -211,7 +210,6 @@ pub fn ws_state_idle(pool: PgPool, idle_ms: u64) -> AppState {
         "API_WS_REPLAY" => Some("8".to_owned()),
         "API_WS_IDLE_MS" => Some(idle_ms.to_string()),
         "API_WS_PRESENCE_TTL_MS" => Some("2000".to_owned()),
-        "API_WS_TYPING_TTL_MS" => Some("400".to_owned()),
         _ => None,
     })
     .expect("idle ws test config");
@@ -290,7 +288,7 @@ impl Client {
         befriend(&self.db, self.user_id(), other).await;
     }
 
-    /// Same as [`Self::new`] but with a live Redis (ticket mint / gateway).
+    /// Same as [`Self::new`] but with the short gateway timings of [`ws_state`].
     pub fn with_redis(pool: PgPool) -> Self {
         Self::with_state(ws_state(pool))
     }

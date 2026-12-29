@@ -273,7 +273,7 @@ function FloatingBox({
           fullscreen={false}
           sourceWatch={{
             watching: true,
-            toggle: () => toggleSourceWatch(live.owner, "s"),
+            toggle: () => toggleSourceWatch(live.owner),
             owner: live.owner,
             ownerName: name,
           }}
@@ -286,12 +286,6 @@ function FloatingBox({
   );
 }
 
-/**
- * A new corner or size glides there from where the view was, keeping the
- * corner it is fixed to; with less motion it is there at once. Returns the
- * way to say where it was: its place before the menu's choice, or where a
- * drag let go.
- */
 /**
  * A settings page's "unsaved changes" bar (`.settings-save-bar.is-dirty`):
  * a view in a bottom corner ends above it wherever it stands, stuck to the
@@ -334,6 +328,12 @@ function useSaveBarRoom(area: { current: HTMLElement | null }): void {
   });
 }
 
+/**
+ * A new corner or size glides there from where the view was, keeping the
+ * corner it is fixed to; with less motion it is there at once. Returns the
+ * way to say where it was: its place before the menu's choice, or where a
+ * drag let go.
+ */
 function useGlide(
   view: { current: HTMLElement | null },
   corner: FloatCorner,

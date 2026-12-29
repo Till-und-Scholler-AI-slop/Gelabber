@@ -4,7 +4,7 @@
 import { useMemo, type KeyboardEvent, type ReactNode } from "react";
 
 import { attachmentDownloadUrl } from "../messages/api.ts";
-import { isPendingId } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import type { Attachment, Voice } from "../messages/types.ts";
 import {
   clock,

@@ -42,12 +42,6 @@ describe("scrolled to the end", () => {
 describe("section in view", () => {
   const page = { scrollTop: 0, clientHeight: 700, scrollHeight: 2000 };
 
-  it("follows the headings without a jump", () => {
-    expect(
-      sectionInView({ ...page, headings: at(15, 400, 900), jump: null }),
-    ).toEqual({ current: "s0", jump: null });
-  });
-
   it("keeps a jump to a short last-but-one section at the end", () => {
     // Scrolled to the end, the headings alone would mark s2.
     const jump = { id: "s1", scrollTop: 1300 };

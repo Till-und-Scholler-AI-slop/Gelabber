@@ -664,15 +664,6 @@ fn a_post_opens_as_a_chat_and_leads_back_to_its_forum() {
     wait_for_label(&mut harness, MICROPHONE);
 }
 
-/// A link to a post alone: no list has told the app that it is one.
-#[test]
-fn a_posts_address_opens_it() {
-    let _config = TempConfig::new("post-link");
-    let (_board, _api, mut harness) = three().open(&page_of(1));
-    wait_for_label(&mut harness, "Weiß jemand Rat?");
-    harness.get_by_label(BACK);
-}
-
 #[test]
 fn a_closed_post_takes_no_replies_until_a_moderator_opens_it() {
     let _config = TempConfig::new("post-closed");

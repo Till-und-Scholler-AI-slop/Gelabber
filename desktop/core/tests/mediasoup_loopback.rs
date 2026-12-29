@@ -2,7 +2,7 @@
 //! ICE-lite, DTLS, SRTP, encoders and decoders, with the router codecs and
 //! transport options of backend/media/src/sfu/rpc.rs.
 //!
-//! Proves the spike: libmediasoupclient's parameters are accepted by the same
+//! libmediasoupclient's parameters are accepted by the same
 //! mediasoup version the Gelabber media gateway runs, and media flows both ways.
 //!
 //! Opus, VP8 and AV1 always run, AV1 as one stream (mediasoup forwards it
@@ -878,9 +878,8 @@ async fn until_sizes(what: &str, native: &gelabber_media_core::Producer, wanted:
 /// applications, without this process. A binary that plays nothing is no
 /// error: the capture starts, mixes silence on the system clock and waits
 /// for the binary to play (no loopback client yet). "Every application"
-/// either captures or says why with Windows' reason, not with the stub's
-/// "not available" of 0.6.0-alpha.1. Both captures end cleanly when dropped,
-/// and the engine goes on. Nothing else in CI calls these on Windows.
+/// either captures or says why with Windows' reason. Both captures end
+/// cleanly when dropped, and the engine goes on. Nothing else in CI calls these on Windows.
 #[test]
 fn windows_application_sound_starts_and_ends() {
     if !cfg!(windows) {
@@ -920,7 +919,6 @@ fn windows_application_sound_starts_and_ends() {
         Err(error) => {
             eprintln!("every application: {error}");
             let error = error.to_string();
-            assert!(!error.contains("not available on Windows"), "{error}");
             assert!(error.contains("application sound"), "{error}");
         }
     }

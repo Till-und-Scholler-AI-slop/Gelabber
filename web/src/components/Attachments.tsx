@@ -21,11 +21,8 @@ import {
 import { CodeText } from "../messages/CodeText.tsx";
 import { codeTokens } from "../messages/codeTokens.ts";
 import { useAutoplay } from "../messages/displaySettings.ts";
-import {
-  isPendingId,
-  useAttachmentText,
-  useEditAltText,
-} from "../messages/queries.ts";
+import { useAttachmentText, useEditAltText } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import { takeStamp } from "../auth/scope.ts";
 import {
   formatSize,
@@ -787,7 +784,6 @@ function AltTextEditor({
   const edit = useEditAltText(target.channelId);
   return (
     <AltTextDialog
-      open
       name={attachment.filename}
       preview={
         attachment.thumbnail

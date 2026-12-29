@@ -309,11 +309,11 @@ async fn handle(
     }
     *last_id = id;
     let result = match frame {
-        ClientFrame::Join { tk, v, .. } => {
+        ClientFrame::Join { tk, .. } => {
             if joined.is_some() {
                 Err("bad_request".into())
             } else {
-                join(state, &tk, v, out, joined).await
+                join(state, &tk, out, joined).await
             }
         }
         ClientFrame::Leave { .. } => {
@@ -362,7 +362,6 @@ impl From<SfuError> for Refusal {
 async fn join(
     state: &AppState,
     code: &str,
-    version: u8,
     out: &mpsc::Sender<ServerFrame>,
     joined: &mut Option<(PeerId, Uuid)>,
 ) -> Result<Value, Refusal> {
@@ -374,10 +373,7 @@ async fn join(
         .ok_or("unauthorized")?;
     let channel = claim.claim.c;
     let user = claim.claim.u;
-    let peer = state
-        .sfu
-        .join_authorized_version(claim, version, out.clone())
-        .await?;
+    let peer = state.sfu.join_authorized(claim, out.clone()).await?;
     *joined = Some((peer, channel));
     let data = state.sfu.join_data(peer, channel).await?;
     debug!(%user,%channel,"mediasoup ticket accepted");
@@ -446,7 +442,11 @@ mod tests {
     }
     #[test]
     fn oversized_frames_are_bounded_before_decode() {
-        assert!(parse_frame(&"€".repeat(MAX_FRAME)).is_err());
+        // Valid but for its length: blanks may follow the frame.
+        let join = r#"{"op":"j","tk":"abcdefghjkmn"}"#;
+        let fits = join.to_owned() + &" ".repeat(MAX_FRAME - join.len());
+        assert!(parse_frame(&fits).is_ok());
+        assert!(parse_frame(&(fits + " ")).is_err());
     }
     #[test]
     fn legacy_join_is_decodable_but_terminal() {

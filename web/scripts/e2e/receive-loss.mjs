@@ -51,7 +51,7 @@ const RAMP_UP_MS = 45_000;
 export const STALL_MS = 1_500;
 // Each poll's budget of its own, so that the last poll of a window is not
 // cut off at the window's edge (pollWindow).
-export const PROBE_MS = 5_000;
+const PROBE_MS = 5_000;
 const POLL_MS = 200;
 // The publisher's screen: large enough for three VP8 layers (320, 640 and
 // 1280 pixels wide); libwebrtc sends two below 960x540.
@@ -265,16 +265,16 @@ export const lossyWatch = (phase) =>
 
 /** Polls every POLL_MS until `accept` takes a sample or `windowMs` ends, and
  * returns `{ accepted, last }`, `accepted` null when the window ended first.
- * Unlike until(), each poll gets a budget of its own (`probeMs`), not the
+ * Unlike until(), each poll gets a budget of its own (`PROBE_MS`), not the
  * rest of the window: a poll that starts just before the window ends still
  * finishes, so the row ends with its caller's verdict, not as a broken native
  * interface. No poll starts after the window. */
-export async function pollWindow(windowMs, probe, accept, probeMs = PROBE_MS) {
+export async function pollWindow(windowMs, probe, accept) {
   const end = Date.now() + windowMs;
   let last = null;
   while (Date.now() < end) {
     const next = Date.now() + POLL_MS;
-    last = await deadlineProbe(probe, Date.now() + probeMs);
+    last = await deadlineProbe(probe, Date.now() + PROBE_MS);
     if (accept(last)) return { accepted: last, last };
     const wakeAt = Math.min(next, end);
     while (Date.now() < wakeAt) await pause(wakeAt - Date.now());

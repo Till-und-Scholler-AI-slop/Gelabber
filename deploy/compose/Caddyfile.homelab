@@ -94,12 +94,6 @@
 		}
 	}
 
-	# Prometheus scrapes media:8081/metrics on the compose network; media itself
-	# no longer serves /media/metrics. Keep this rule for older media images.
-	handle /media/metrics {
-		respond 404
-	}
-
 	@media path /media /media/*
 	handle @media {
 		reverse_proxy {$GELABBER_MEDIA_UPSTREAM:127.0.0.1:18081} {

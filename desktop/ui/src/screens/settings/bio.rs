@@ -6,6 +6,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 use gelabber_i18n::settings as texts;
 use uuid::Uuid;
 
+use super::card::BIO_MAX;
 use super::controls;
 use crate::icons::Icon;
 use crate::images::Images;
@@ -17,15 +18,14 @@ use crate::theme::{Theme, control};
 use crate::widgets::IconButton;
 use crate::widgets::field::layout_unit;
 
+/// The field's key in the window.
+const ID: &str = "bio";
+
 /// What a frame of the field does not keep.
 pub struct BioField<'a> {
-    /// The field's key in the window.
-    pub id: &'static str,
     /// Whose emoji the picker offers first.
     pub user: Uuid,
     pub placeholder: Option<&'a str>,
-    /// How many characters the server takes.
-    pub max: usize,
     pub error: Option<&'a str>,
 }
 
@@ -59,14 +59,14 @@ impl BioField<'_> {
         controls::paint(ui, ui.cursor().min, texts::card_bio(), text::UI, c.text);
         ui.add_space(layout_unit(text::UI.line_px()) + 6.0);
         let len = text.replace("\r\n", "\n").trim().chars().count();
-        let field = crate::widgets::field::field_id(self.id);
+        let field = crate::widgets::field::field_id(ID);
         let mut changed = controls::textarea_with(
             ui,
-            self.id,
+            ID,
             texts::card_bio(),
             text,
             100.0,
-            self.error.is_some() || len > self.max,
+            self.error.is_some() || len > BIO_MAX,
             controls::TextareaExtras {
                 placeholder: self.placeholder,
                 ..Default::default()
@@ -87,9 +87,9 @@ impl BioField<'_> {
         controls::paint(
             ui,
             pos2(row.left(), row.center().y - text::META.line_px() / 2.0),
-            &texts::card_bio_count(len, self.max),
+            &texts::card_bio_count(len, BIO_MAX),
             text::META,
-            if len > self.max { c.danger } else { c.muted },
+            if len > BIO_MAX { c.danger } else { c.muted },
         );
         let label = gelabber_i18n::chat::composer_insert_emoji();
         let button = IconButton::new(Icon::Smile, label)
@@ -107,7 +107,7 @@ impl BioField<'_> {
         if let Some(picker) = &mut state.emoji {
             let own = OwnEmoji { list: &[], images };
             let ctx = ui.ctx().clone();
-            match emoji::show(&ctx, self.id, label, self.user, own, &[], picker) {
+            match emoji::show(&ctx, ID, label, self.user, own, &[], picker) {
                 Some(PickerEvent::Picked { emoji, keep_open }) => {
                     emoji_usage::record(&ctx, self.user, &emoji, emoji_usage::Use::Insert);
                     insert_at_caret(&ctx, field, text, &emoji);

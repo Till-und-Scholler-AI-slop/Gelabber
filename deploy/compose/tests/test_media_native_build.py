@@ -1,6 +1,7 @@
 """Native bootstrap integrity and image-smoke failure contracts; the affinity check uses Linux in Docker on macOS."""
 import copy
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -30,9 +32,11 @@ smoke = load_script("check-media-image")
 class NativeBootstrap(unittest.TestCase):
     def test_canonical_debian_lock_selects_existing_compiler_and_python_payloads(self):
         # The versions come from the lock; a lock update must not need a test edit.
+        lock = (ROOT / "backend/build/mediasoup-debian-build-tools.lock.tsv").read_text()
+        rows = [line.split("\t") for line in lock.splitlines() if line and not line.startswith("#")]
         selected = {}
-        for architecture, triplet in (("x86_64", "x86-64-linux-gnu"), ("aarch64", "aarch64-linux-gnu")):
-            packages = dict(value.split("=", 1) for value in build.debian_packages(architecture))
+        for architecture, triplet in (("amd64", "x86-64-linux-gnu"), ("arm64", "aarch64-linux-gnu")):
+            packages = {row[1]: row[2] for row in rows if row[0] == architecture}
             self.assertTrue(all(packages.values()), packages)
             self.assertEqual(packages["gcc-14-" + triplet], packages["gcc-14"])
             self.assertEqual(packages["g++-14-" + triplet], packages["g++-14"])
@@ -40,14 +44,12 @@ class NativeBootstrap(unittest.TestCase):
                                                          "libpython3.13-minimal", "libpython3.13-stdlib")}
             self.assertEqual(len(python), 1, "one Python, not a mix of point releases")
             selected[architecture] = {name.replace(triplet, "TRIPLET"): version for name, version in packages.items()}
-        self.assertEqual(selected["x86_64"], selected["aarch64"])
+        self.assertEqual(selected["amd64"], selected["arm64"])
         # What the mediasoup worker's build needs, whatever the versions.
-        self.assertEqual(set(selected["x86_64"]), {
+        self.assertEqual(set(selected["amd64"]), {
             "build-essential", "gcc", "g++", "gcc-14", "g++-14", "gcc-14-TRIPLET", "g++-14-TRIPLET",
             "python3", "python3-minimal", "python3-venv", "libpython3-stdlib", "python3.13",
             "python3.13-minimal", "python3.13-venv", "libpython3.13-minimal", "libpython3.13-stdlib"})
-        with self.assertRaisesRegex(ValueError, "unsupported"):
-            build.debian_packages("armv7l")
 
     @patch.object(build.platform, "machine", lambda: "aarch64")
     def test_checksum_mismatch_cannot_create_or_run_an_environment(self):
@@ -268,11 +270,12 @@ class NextestPin(unittest.TestCase):
 
 class FakeRuntime:
     """Stateful Docker/HTTP stand-in to test cleanup and fail-closed gates."""
-    def __init__(self, media_ready=True, exit_code=0, term_stalls=False):
+    def __init__(self, media_ready=True, exit_code=0, term_stalls=False, early=()):
         self.revision = "a" * 40
         self.media_ready = media_ready
         self.exit_code = exit_code
         self.term_stalls = term_stalls
+        self.early = list(early)  # what the first polls run into
         self.containers = {}
         self.network = None
         self.calls = []
@@ -324,6 +327,8 @@ class FakeRuntime:
         self.clock += seconds
 
     def open(self, address, timeout):
+        if self.early:
+            raise self.early.pop(0)
         response = io.BytesIO(json.dumps({"status": "ready", "checks": {
             "redis": {"status": "ok"}, **({"media": {"status": "ok"}} if self.media_ready else {})}}).encode())
         response.status = 200
@@ -373,6 +378,14 @@ class ImageSmoke(unittest.TestCase):
         self.assertIsNone(runtime.network)
         media_run = next(call for call in runtime.calls if call[0] == "run" and call[-1] == "media-image")
         self.assertEqual(media_run[media_run.index("--publish") + 1], "127.0.0.1::8081")
+
+    def test_a_connection_closed_before_media_listens_is_tried_again(self):
+        """Docker's published port accepts it and closes it."""
+        early = (http.client.RemoteDisconnected("closed"), ConnectionResetError("reset"),
+                 http.client.IncompleteRead(b""), urllib.error.URLError("refused"))
+        report = FakeRuntime(early=early).run()
+        self.assertNotIn("error", report)
+        self.assertEqual(report["status"], "PASS")
 
     def test_redis_only_readiness_fails_and_cleans_running_media(self):
         runtime = FakeRuntime(media_ready=False)

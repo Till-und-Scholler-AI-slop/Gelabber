@@ -332,7 +332,7 @@ async fn cards_are_visible_to_server_members_and_dm_peers_only(pool: PgPool) {
     assert!(row.get("bio").is_none(), "the bio loads with the card only");
 
     // Cara has no server with Ada; a DM with Bob does not reveal Ada.
-    cara.befriend(&bob_id.to_string()).await;
+    cara.befriend(&bob_id).await;
     let res = cara
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": bob_id })))
         .await;

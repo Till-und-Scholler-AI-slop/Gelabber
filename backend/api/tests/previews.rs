@@ -18,11 +18,12 @@ use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use gelabber_api::AppState;
 use gelabber_api::config::MinioConfig;
-use gelabber_api::previews::LinkPreviews;
 use gelabber_api::previews::net::Policy;
+use gelabber_api::previews::{self, LinkPreviews};
 use gelabber_api::storage::ObjectStore;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use common::Client;
 
@@ -1357,6 +1358,57 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     assert_eq!(carded["previews"][0]["url"], url, "{carded}");
 }
 
+/// GEL-884: when a message's stored cards cannot be read, its preview job
+/// leaves them alone instead of replacing them.
+#[sqlx::test]
+async fn cards_stay_when_reading_them_fails(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let mut state = common::state(pool.clone());
+    state.previews = Some(previews.clone());
+    let (mut client, channel) = signed_in_with(state.clone()).await;
+    let link = format!("{}/page", site.origin);
+    let sent = post(&mut client, &channel, &link).await;
+    settled(&previews).await;
+    let cards = async || -> Vec<Uuid> {
+        sqlx::query_scalar("SELECT preview_id FROM message_previews")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let before = cards().await;
+    assert_eq!(before.len(), 1);
+
+    // Old enough to be fetched again, and without the address that the query
+    // for the stored cards reads.
+    sqlx::raw_sql(
+        "ALTER TABLE link_previews ALTER COLUMN url DROP NOT NULL; \
+         UPDATE link_previews SET url = NULL, fetched_at = fetched_at - interval '2 days'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (author, server): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT m.author_id, c.server_id FROM messages m JOIN channels c ON c.id = m.channel_id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    previews::enqueue(
+        &state,
+        author,
+        previews::Job {
+            message_id: sent["id"].as_str().unwrap().parse().unwrap(),
+            channel_id: channel.parse().unwrap(),
+            server_id: server,
+            urls: vec![link.parse().unwrap()],
+            own_host: None,
+        },
+    );
+    settled(&previews).await;
+    assert_eq!(cards().await, before);
+}
+
 #[test]
 fn previews_are_on_by_default_and_off_by_switch() {
     let config = |off: Option<&str>| {
@@ -1386,6 +1438,5 @@ fn previews_are_on_by_default_and_off_by_switch() {
             "intranet.example.org"
         ]
     );
-    assert!(!on.deny_hosts.iter().any(|host| host.starts_with("//")));
     assert!(config(Some("false")).previews.is_none());
 }

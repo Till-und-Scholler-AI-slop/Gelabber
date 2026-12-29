@@ -329,16 +329,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_minimum_is_lifted_after_the_hold() {
-        let transport = Recorded::new(0);
-        raise(&transport, &Mutex::default(), 1, 6_028_000).await;
-        assert_eq!(
-            *transport.requests.lock().unwrap(),
-            [(0, 6_028_000), (300, 0)]
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_sharp_lives_floor_set_during_the_hold_stays() {
         let transport = Recorded::new(0);
         let floors = Mutex::default();

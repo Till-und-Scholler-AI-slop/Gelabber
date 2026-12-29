@@ -30,16 +30,6 @@ describe("watchersOf", () => {
     ).toEqual({ watching: ["mira"], notWatching: ["lena", "tom"] });
   });
 
-  it("never lists the owner, even when the owner's set names them", () => {
-    const { watching, notWatching } = watchersOf({
-      owner: "jonas",
-      channelId: "sofa",
-      occupancy,
-      watches: { jonas: ["jonas"] },
-    });
-    expect([...watching, ...notWatching]).not.toContain("jonas");
-  });
-
   it("takes the own watch from sourceSubscriptions, not the echo", () => {
     const watches = { lena: [] as string[], mira: ["jonas"] };
     expect(

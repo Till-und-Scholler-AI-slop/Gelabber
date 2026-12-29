@@ -648,7 +648,7 @@ fn a_session_the_server_ends_says_so_on_the_login_page() {
     ended.store(true, Ordering::SeqCst);
     let app = harness.state_mut().app().expect("app");
     // Any request now answers 401.
-    app.client.load_mail_status();
+    app.client.load_gif_status();
     wait_for_label(&mut harness, "Sitzung abgelaufen. Melde dich erneut an.");
     let app = harness.state_mut().app().expect("app");
     assert_eq!(app.nav().route(), &Route::Login);

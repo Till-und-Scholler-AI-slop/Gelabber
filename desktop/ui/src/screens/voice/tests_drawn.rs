@@ -713,7 +713,7 @@ fn a_video_opens_in_a_window_of_its_own() {
     h.get_by_label("Eigenes Fenster").click();
     h.run_steps(6);
     assert!(!window::is_open(&h.ctx, key));
-    h.get_by_label(window::failed_text());
+    h.get_by_label(gelabber_i18n::voice::window_failed());
 }
 
 #[test]
@@ -883,6 +883,43 @@ fn choosing_a_microphone_without_one_opens_its_settings() {
     assert!(
         h.query_by_label("Mikrofon nicht gefunden oder belegt.")
             .is_none()
+    );
+}
+
+/// GEL-837: a screen reader hears what the sliders of a call's quick
+/// settings are and what they are set to.
+#[test]
+fn the_quick_settings_name_their_sliders() {
+    use egui::accesskit::Role;
+    use gelabber_i18n::voice_settings as texts;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    prefs::update(&h.ctx, |p| {
+        p.input_gain = 1.5;
+        p.output_volume = 2.5;
+        p.source_audio_volume = 1.0;
+    });
+    h.run_steps(4);
+    let value = |h: &H, name: &str| {
+        h.get_by_role_and_label(Role::Slider, name)
+            .accesskit_node()
+            .value()
+    };
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(value(&h, texts::input_gain()), Some(texts::percent("150")));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(6);
+    h.get_by_label("Ausgabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(
+        value(&h, texts::output_calls()),
+        Some(texts::percent("250"))
+    );
+    assert_eq!(
+        value(&h, texts::output_live_sound()),
+        Some(texts::percent("100"))
     );
 }
 
@@ -1089,7 +1126,6 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
 
 /// The label of the node with the focus.
 pub(super) fn focused(h: &H) -> Option<String> {
-    use egui_kittest::kittest::NodeT;
     h.query_all(egui_kittest::kittest::By::new().predicate(|n| n.is_focused()))
         .next()
         .map(|n| n.accesskit_node().label().unwrap_or_default())
@@ -2479,7 +2515,6 @@ fn a_narrow_stage_header_has_one_view_menu() {
     use crate::screens::voice::session::Room;
     use crate::screens::voice::{page, stage};
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
 
     let draw = |width: f32| {
         let (jonas, camera) = jonas_camera();

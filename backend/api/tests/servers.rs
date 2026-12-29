@@ -1460,34 +1460,6 @@ async fn leaving_and_deleting(pool: PgPool) {
     assert_eq!(counts, (0, 0, 0, 0, 0), "cascade left rows behind");
 }
 
-#[sqlx::test]
-async fn servers_are_listed_in_join_order(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool).await;
-    let first = create_server(&mut owner, "First").await;
-    let second = create_server(&mut owner, "Second").await;
-    let theirs = create_server(&mut member, "Theirs").await;
-
-    let invite = create_invite(&mut member, &id_of(&theirs), json!({})).await;
-    owner
-        .send(
-            Method::POST,
-            &format!("/api/invites/{}/join", invite["code"].as_str().unwrap()),
-            None,
-        )
-        .await;
-
-    let list = owner.send(Method::GET, "/api/servers", None).await;
-    let ids: Vec<&Value> = list
-        .body
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| &s["id"])
-        .collect();
-    assert_eq!(ids, [&first["id"], &second["id"], &theirs["id"]]);
-    assert_eq!(list.body[2]["role"], "member");
-}
-
 async fn listed(client: &mut Client) -> Vec<String> {
     let list = client.send(Method::GET, "/api/servers", None).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);

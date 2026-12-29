@@ -1,6 +1,6 @@
 //! GEL-460: a watcher's consumer waits for its layer while a Live starts.
 //!
-//! mediasoup (0.33.2) gives a simulcast or SVC consumer under bandwidth
+//! mediasoup (0.36.0) gives a simulcast or SVC consumer under bandwidth
 //! estimation its layer in a bitrate round of the viewer's transport
 //! (`Consumer.cpp`, `SimulcastProducerStreamManager.cpp`,
 //! `ProducerStreamManager.cpp`, `BWE/BitrateAllocator.cpp`). A round offers a

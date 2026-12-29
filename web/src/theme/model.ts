@@ -323,12 +323,6 @@ const ON_DANGER = "#ffffff";
 // Server tiles without artwork: muted hues that sit quietly next to the
 // accent. Dark themes use deep tints, light themes pale ones.
 const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
-/**
- * Every colour the interface derives from a theme's eight editable ones.
- * The accent stays a fill (buttons, switches, markers); text and icons in
- * the accent colour use `accentText`, which is darkened or lightened until
- * it reads on every surface.
- */
 /** The twelve role colours (index.css `--lr-role-*`), the same in every
  * theme at full saturation. A role without a colour ("none") has no entry. */
 export const ROLE_HEX: Readonly<Record<PaletteColor, string>> = {
@@ -513,7 +507,13 @@ function readableFill(fill: string, ratio: number): string {
   }
   return away;
 }
-/** `given` is what `fadeTheme` made of the theme at the same `saturation`. */
+/**
+ * Every colour the interface derives from a theme's eight editable ones.
+ * The accent stays a fill (buttons, switches, markers); text and icons in
+ * the accent colour use `accentText`, which is darkened or lightened until
+ * it reads on every surface. `given` is what `fadeTheme` made of the theme at
+ * the same `saturation`.
+ */
 export function derivedColors(
   given: ThemeDefinition,
   saturation: Saturation = "100",
@@ -901,42 +901,8 @@ export function themeVariables(
       ? `linear-gradient(${gradient.angle}deg, ${from}, ${gradient.to}) border-box`
       : "initial";
   };
-  const neutral =
-    theme.mode === "dark"
-      ? [
-          c.text,
-          c.text,
-          c.text,
-          c.text,
-          c.muted,
-          c.muted,
-          c.muted,
-          c.border,
-          c.surface,
-          c.panel,
-          c.background,
-        ]
-      : [
-          c.background,
-          c.panel,
-          c.surface,
-          c.border,
-          c.muted,
-          c.muted,
-          c.muted,
-          c.text,
-          c.text,
-          c.text,
-          c.text,
-        ];
   const [xs, sm, md, lg, xl] = RADII[theme.style].map((r) => `${r}px`);
   return {
-    ...Object.fromEntries(
-      [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((shade, i) => [
-        `--color-neutral-${shade}`,
-        neutral[i],
-      ]),
-    ),
     ...Object.fromEntries(
       d.tiles.map((tile, i) => [`--lr-tile-${i + 1}`, tile]),
     ),

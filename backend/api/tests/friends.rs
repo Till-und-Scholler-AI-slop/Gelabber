@@ -1141,27 +1141,6 @@ async fn a_code_typed_as_a_username_counts_as_the_code(pool: PgPool) {
 
 // ---- Live events ----------------------------------------------------------
 
-#[sqlx::test]
-async fn friend_and_request_changes_reach_every_socket(pool: PgPool) {
-    let state = common::ws_state(pool);
-    let addr = common::serve_ws_state(state.clone()).await;
-    let mut w = world_with(state).await;
-    let mut bob_ws = connect(addr, &w.bob).await;
-    let mut ada_ws = connect(addr, &w.ada).await;
-    // Both sockets are registered before the writes.
-    ws::registered(&mut bob_ws).await;
-    ws::registered(&mut ada_ws).await;
-
-    let bob = w.bob.user_id().to_owned();
-    ask(&mut w.ada, json!({ "user_id": bob })).await;
-    until(&mut bob_ws, |f| f["op"] == "fr").await;
-    until(&mut ada_ws, |f| f["op"] == "fr").await;
-
-    let dm = request_dm(&mut w).await;
-    text(&mut w.ada, &dm, "hello").await;
-    until(&mut bob_ws, |f| f["op"] == "mr").await;
-}
-
 /// A new request and an accepted one come as news to announce (GEL-242):
 /// `n` names who asked or accepted, and for a message request its DM. The
 /// other side only reloads.

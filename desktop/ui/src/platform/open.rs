@@ -624,20 +624,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_folder_that_does_not_open_is_named() {
-        let ctx = copying();
-        let opened = testing::Recording::failing();
-        open_folder(&ctx, std::path::Path::new("/home/lena/Gelabber & Co"));
-        assert_eq!(opened.opened(), ["/home/lena/Gelabber & Co"]);
-        assert_eq!(
-            crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Der Ordner ließ sich nicht öffnen: /home/lena/Gelabber & Co".to_owned()
-            )]
-        );
-    }
-
     /// A refused scheme is not the system's failure: nothing is copied and
     /// no toast shows; an opened link is quiet too.
     #[test]

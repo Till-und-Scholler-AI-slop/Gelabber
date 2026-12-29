@@ -16,7 +16,7 @@ import { malformed, whole, wholeRows } from "../api/wire.ts";
 
 export const EVENT_TITLE_MAX = 100;
 export const EVENT_DESCRIPTION_MAX = 1000;
-/** How long an event without an end lasts, as `OPEN_END` in
+/** How long an event without an end lasts, as `over!` in
  * backend/api/src/servers/events.rs. */
 export const OPEN_END_MS = 2 * 60 * 60_000;
 

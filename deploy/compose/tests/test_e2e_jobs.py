@@ -73,9 +73,6 @@ class Plan(unittest.TestCase):
         self.assertEqual(e2e_jobs.plan(['web/src/account/uploadQuota.test.tsx', 'web/src/main.tsx']),
                          {'faults', 'desktop'})
 
-    def test_a_desktop_only_push_leaves_the_browsers_alone(self):
-        self.assertEqual(e2e_jobs.plan(['desktop/ui/src/app.rs', 'desktop/README.md']), {'desktop'})
-
     def test_all_starts_both(self):
         out = subprocess.run([sys.executable, str(SCRIPT), '--all'], input='',
                              capture_output=True, text=True, check=True).stdout

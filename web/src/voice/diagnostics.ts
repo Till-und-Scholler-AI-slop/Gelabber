@@ -78,7 +78,6 @@ export type StatsEntry = {
   id: string;
   type: string;
   timestamp?: number;
-  ssrc?: number;
   kind?: string;
   mimeType?: string;
   codecId?: string;
@@ -109,7 +108,6 @@ export type StatsEntry = {
   selected?: boolean;
   nominated?: boolean;
   state?: string;
-  iceState?: string;
   localCandidateId?: string;
   remoteCandidateId?: string;
   selectedCandidatePairId?: string;
@@ -119,7 +117,6 @@ export type StatsEntry = {
   trackIdentifier?: string;
   trackId?: string;
   mediaSourceId?: string;
-  mid?: string;
   localId?: string;
   fractionLost?: number;
 };
@@ -333,7 +330,6 @@ let logoutInstalled = false;
 
 const NUMERIC_FIELDS = [
   "timestamp",
-  "ssrc",
   "bytesSent",
   "bytesReceived",
   "packetsSent",
@@ -360,13 +356,11 @@ const NUMERIC_FIELDS = [
 ] as const;
 
 const STRING_FIELDS = [
-  "type",
   "kind",
   "mimeType",
   "codecId",
   "qualityLimitationReason",
   "state",
-  "iceState",
   "localCandidateId",
   "remoteCandidateId",
   "selectedCandidatePairId",
@@ -374,9 +368,7 @@ const STRING_FIELDS = [
   "trackIdentifier",
   "trackId",
   "mediaSourceId",
-  "mid",
   "localId",
-  "id",
 ] as const;
 
 const ICE_TOKENS = new Set([
@@ -469,7 +461,6 @@ function sanitizeEntry(
     if (num !== undefined) entry[field] = num;
   }
   for (const field of STRING_FIELDS) {
-    if (field === "id" || field === "type") continue;
     const isId = field.endsWith("Id") || field === "trackIdentifier";
     const token = shortToken(
       source[field],
@@ -485,7 +476,6 @@ function sanitizeEntry(
   if (typeof source.selected === "boolean") entry.selected = source.selected;
   if (typeof source.nominated === "boolean") entry.nominated = source.nominated;
   if (entry.state && !ICE_TOKENS.has(entry.state)) delete entry.state;
-  if (entry.iceState && !ICE_TOKENS.has(entry.iceState)) delete entry.iceState;
   if (entry.kind !== "audio" && entry.kind !== "video") delete entry.kind;
   return entry;
 }
@@ -1266,13 +1256,6 @@ export function detachDiagnostics(role: ConnectionRole): void {
   syncPolling();
 }
 
-export function diagnosticsPolling(): { voice: boolean; watch: boolean } {
-  return {
-    voice: polls.has("voice"),
-    watch: polls.has("watch"),
-  };
-}
-
 export function resetDiagnostics(): void {
   for (const role of ["voice", "watch"] as const) detachDiagnostics(role);
   baselines.clear();
@@ -1292,10 +1275,6 @@ export function installDiagnosticsLogoutReset(): void {
   logoutInstalled = true;
   void import("../auth/session.ts")
     .then(({ useSession }) => {
-      if (typeof useSession?.subscribe !== "function") {
-        logoutInstalled = false;
-        return;
-      }
       useSession.subscribe((state, previous) => {
         if (previous.user && !state.user) resetDiagnostics();
       });
@@ -1604,18 +1583,8 @@ export function callQualitySummary(quality: CallQuality): string {
     .join(" · ");
 }
 
-/** One plain sentence above the raw figures: "Verbindung gut. Direkt
- * verbunden, kaum Verlust." */
-export function callQualityVerdict(quality: CallQuality): string {
-  const head = translate(diagnostics, "quality.verdict", {
-    label: quality.label,
-  });
-  const detail = callQualityDetail(quality);
-  return detail ? `${head} ${detail}` : head;
-}
-
-/** What the verdict says after its first sentence: "Direkt verbunden,
- * kaum Verlust." Null when there is nothing to add. */
+/** What the figures say in words: "Direkt verbunden, kaum Verlust." Null when
+ * there is nothing to add. */
 export function callQualityDetail(quality: CallQuality): string | null {
   const details = [
     quality.path === "direct"

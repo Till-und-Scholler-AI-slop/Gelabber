@@ -295,7 +295,6 @@ export const serverSettings = defineCatalog(
       "Wer einen Link öffnet, fragt den Beitritt erst an. Nur Links von dir und von Mitgliedern, die Mitglieder moderieren dürfen, lassen direkt beitreten.",
     "approval.admitsDirectly": "Direkter Beitritt",
 
-    // Vorlagen: the server's structure as a link (GEL-142).
     "section.bots": "Bots",
     "bots.hint":
       "Ein Bot ist ein Konto für ein Programm. Es liest und schreibt auf diesem Server, soweit seine Rollen es erlauben.",

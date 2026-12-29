@@ -1,7 +1,7 @@
 use super::AccountChoice;
 use crate::Client;
 use crate::api::HistoryQuery;
-use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
+use crate::gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 use crate::models::{
     EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
     VOICE_STATUS, WHITEBOARD,
@@ -43,11 +43,10 @@ impl Client {
                 client.on_gateway(event);
             }
         });
-        let config = *self.inner.gateway_config.lock();
         *slot = Some(Gateway::start(
             self.runtime().handle(),
             self.http().clone(),
-            config,
+            GatewayConfig::default(),
             handler,
         ));
         // A focus claim made before the socket existed.
@@ -208,7 +207,7 @@ impl Client {
                 self.reopen_whiteboards();
                 self.schedule_recovery(false);
             }
-            GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::Refused(refusal) => self.write(|s| s.gateway_refused = refusal),
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }

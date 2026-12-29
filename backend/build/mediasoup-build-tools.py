@@ -10,21 +10,6 @@ import urllib.request
 import venv
 
 LOCK = Path(__file__).with_name("mediasoup-build-tools.lock.json")
-DEBIAN_LOCK = Path(__file__).with_name("mediasoup-debian-build-tools.lock.tsv")
-
-
-def debian_packages(architecture):
-    target = {"x86_64": "amd64", "aarch64": "arm64"}.get(architecture)
-    if target is None:
-        raise ValueError("unsupported native-build architecture: " + architecture)
-    records = [line.split("\t") for line in DEBIAN_LOCK.read_text().splitlines()
-               if line and not line.startswith("#")]
-    if any(len(row) != 6 for row in records):
-        raise ValueError("invalid native Debian archive lock")
-    selected = [row for row in records if row[0] == target]
-    if not selected or len({row[1] for row in selected}) != len(selected):
-        raise ValueError("empty or duplicate native Debian archive lock")
-    return [f"{row[1]}={row[2]}" for row in selected]
 
 
 def native_launcher_source(python):
@@ -102,15 +87,8 @@ def bootstrap(destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--destination", type=Path)
-    parser.add_argument("--debian-packages", action="store_true")
-    args = parser.parse_args()
-    if args.debian_packages:
-        print(" ".join(debian_packages(platform.machine())))
-    elif args.destination:
-        bootstrap(args.destination)
-    else:
-        parser.error("choose --destination or --debian-packages")
+    parser.add_argument("--destination", type=Path, required=True)
+    bootstrap(parser.parse_args().destination)
 
 
 if __name__ == "__main__":

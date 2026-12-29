@@ -199,8 +199,9 @@ pub fn lay_card<'a>(
     let mut h = name.height();
     if person.nickname.is_some() {
         let b = Block::wrapped(ui, &person.name, SMALL, c.text, inner_w);
-        lines.push((b, h + 2.0));
-        h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
+        let top = h + 2.0;
+        h = top + b.height();
+        lines.push((b, top));
     }
     let nonempty = |v: &Option<String>| {
         v.as_deref()
@@ -216,8 +217,9 @@ pub fn lay_card<'a>(
     });
     if let Some(p) = nonempty(&person.pronouns) {
         let b = Block::wrapped(ui, &p, SMALL, c.muted, inner_w);
-        lines.push((b, h + 2.0));
-        h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
+        let top = h + 2.0;
+        h = top + b.height();
+        lines.push((b, top));
     }
     let mut deactivated = None;
     let state = if person.deactivated {
@@ -639,10 +641,6 @@ fn is_control(c: char) -> bool {
         || (0x2066..=0x2069).contains(&n)
 }
 
-fn is_empty_patch(p: &ProfilePatch) -> bool {
-    p == &ProfilePatch::default()
-}
-
 /// The two images of the page; both save at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Image {
@@ -865,7 +863,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     }
     s.loaded = Some(saved_form);
     let patch = form.patch(&user);
-    let dirty = !is_empty_patch(&patch);
+    let dirty = patch != ProfilePatch::default();
     s.dirty = dirty;
 
     // The previews trail typing so a half-typed link is not fetched; an
@@ -1296,10 +1294,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         save_clicked |= status.submitted;
         ui.add_space(20.0);
         let changed = BioField {
-            id: "bio",
             user: user.id,
             placeholder: None,
-            max: BIO_MAX,
             error: s.errors.field("bio"),
         }
         .show(ui, app.images, &mut s.bio, &mut form.bio);
@@ -2184,7 +2180,6 @@ mod tests {
     /// caret was, and the caret goes on behind it.
     #[test]
     fn the_emoji_button_inserts_at_the_caret() {
-        use egui::accesskit::Role;
         let _config = TempConfig::new("profile-bio-emoji");
         let (api, _) = profile_api(serde_json::json!({ "bio": "Hallo Welt" }));
         let mut harness = launcher(&api, "/settings/profile");
@@ -2226,7 +2221,6 @@ mod tests {
     /// person's own, an operator's once their profile says so.
     #[test]
     fn the_page_lists_every_badge_and_previews_the_own_ones() {
-        use egui::accesskit::Role;
         for operator in [true, false] {
             let _config = TempConfig::new("profile-badges");
             let (route, _) = profile_route(serde_json::json!({
@@ -2490,8 +2484,6 @@ mod tests {
     /// "Standard" and "Keine" clear both.
     #[test]
     fn the_name_style_saves_and_clears() {
-        use crate::app::testkit::click_role;
-        use egui::accesskit::Role;
         let _config = TempConfig::new("profile-name-style");
         let (api, patches) = profile_api(serde_json::json!({}));
         let mut harness = launcher(&api, "/settings/profile");
@@ -2532,7 +2524,6 @@ mod tests {
     /// save bar; an effect of a newer server shows as none and is not sent.
     #[test]
     fn the_look_of_the_card_saves_and_keeps_an_unknown_effect() {
-        use egui::accesskit::Role;
         let _config = TempConfig::new("profile-card-look");
         let (api, patches) = profile_api(serde_json::json!({ "profile_effect": "fireworks" }));
         let mut harness = launcher(&api, "/settings/profile");
@@ -2834,7 +2825,6 @@ mod tests {
     /// the end picked under "Löschen nach", an hour from now.
     #[test]
     fn the_status_saves_with_the_end_picked() {
-        use egui::accesskit::Role;
         let _config = TempConfig::new("profile-status-end");
         let (api, patches) = profile_api(serde_json::json!({"status_until": null}));
         let mut harness = launcher(&api, "/settings/profile");

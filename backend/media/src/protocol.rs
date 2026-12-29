@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// v3 belongs to the retired layer prototype; v4 is the mediasoup contract.
 /// API, media and web ship together: a join of any other version gets
 /// `update_required` before its ticket is consumed.
 pub const MEDIA_PROTOCOL_VERSION: u8 = 4;
@@ -379,17 +378,5 @@ mod tests {
             serde_json::to_value(detailed).unwrap(),
             serde_json::json!({"op":"err","id":3,"e":"unavailable","detail":"room_full"})
         );
-    }
-    #[test]
-    fn the_old_go_live_and_watch_only_join_are_gone() {
-        let epoch = Uuid::new_v4();
-        for k in ["l", "la"] {
-            let raw = serde_json::json!({"op":"produce","id":3,"k":k,"rtp":{},"epoch":epoch});
-            assert!(serde_json::from_value::<ClientFrame>(raw).is_err(), "{k}");
-        }
-        let watch = serde_json::json!({"op":"w","id":4,"u":epoch,"k":"l","on":true});
-        assert!(serde_json::from_value::<ClientFrame>(watch).is_err());
-        let join = serde_json::json!({"op":"j","id":1,"tk":"abcdefghjkmn","w":epoch,"v":4});
-        assert!(serde_json::from_value::<ClientFrame>(join).is_err());
     }
 }

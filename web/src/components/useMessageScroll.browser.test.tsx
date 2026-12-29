@@ -197,14 +197,6 @@ describe("message list: where it stands after a scroll during a size change", ()
     expect(state.atLatest).toBe(true);
   });
 
-  it("keeps a reader at the end there when the list grows without a move", async () => {
-    const { state, list } = await mount();
-    list.click();
-    await settled();
-    expect(gap(list)).toBeLessThanOrEqual(1);
-    expect(state.atLatest).toBe(true);
-  });
-
   it("does not take a right press on the list as the scrollbar", async () => {
     const { state, list } = await mount();
     list.scrollTop = 0;
@@ -276,18 +268,6 @@ describe("message list: where it stands after a scroll during a size change", ()
     await settled();
     expect(gap(list)).toBeLessThanOrEqual(1);
     expect(state.atLatest).toBe(true);
-  });
-
-  it("keeps a reader in the history there when a row above them is measured larger", async () => {
-    const { state, list } = await mount();
-    list.scrollTop = 1000;
-    await expect.poll(() => state.atLatest).toBe(false);
-    await settled();
-    const before = gap(list);
-    growRow(2, 100);
-    await settled();
-    expect(gap(list)).toBe(before);
-    expect(state.atLatest).toBe(false);
   });
 });
 

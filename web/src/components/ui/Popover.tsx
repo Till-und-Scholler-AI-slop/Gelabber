@@ -66,9 +66,9 @@ type SurfaceProps = PopoverProps & {
 /**
  * A small panel attached to the control that opened it. Esc, a press
  * outside and tabbing away close it; focus starts inside and returns to the
- * opener. Under 640px or on a touch screen it is a bottom sheet, unless
- * `sheet` is false, which also closes when it is dragged down by its handle
- * or title. Closed, it stays a moment for its exit, inert and showing what
+ * opener. Under 640px or on a touch screen it is a bottom sheet, which also
+ * closes when it is dragged down by its handle or title, unless `sheet` is
+ * false. Closed, it stays a moment for its exit, inert and showing what
  * it showed.
  */
 export function Popover(props: PopoverProps) {

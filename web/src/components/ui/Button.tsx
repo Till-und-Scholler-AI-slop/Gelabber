@@ -88,16 +88,6 @@ export function Button({
 }
 
 /** Secondary action in dialogs ("Abbrechen", "Fertig"). */
-export function GhostButton({
-  tone = "neutral",
-  ...props
-}: Omit<ButtonProps, "variant"> & {
-  tone?: "neutral" | "danger";
-}) {
-  return (
-    <Button
-      variant={tone === "danger" ? "danger-outline" : "ghost"}
-      {...props}
-    />
-  );
+export function GhostButton(props: Omit<ButtonProps, "variant">) {
+  return <Button variant="ghost" {...props} />;
 }

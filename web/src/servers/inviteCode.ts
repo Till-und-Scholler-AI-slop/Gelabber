@@ -6,7 +6,7 @@
 import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import { formatRelative } from "../i18n/format.ts";
+import { daysBetween, formatRelative } from "../i18n/format.ts";
 
 /** Same shape as the API's codes: 12 characters, nothing confusable. */
 const CODE = /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/;
@@ -117,10 +117,10 @@ export function inviteExpiry(
   if (left <= 0) return translate(servers, "expiry.expired");
   const [unit, size] =
     UNITS.find(([, ms]) => left >= ms) ?? UNITS[UNITS.length - 1];
+  const count =
+    unit === "day" ? daysBetween(now, now + left) : Math.round(left / size);
   return translate(servers, "expiry.in", {
-    when: formatRelative(Math.max(1, Math.round(left / size)), unit, {
-      numeric: "auto",
-    }),
+    when: formatRelative(Math.max(1, count), unit, { numeric: "auto" }),
   });
 }
 

@@ -42,8 +42,6 @@ use crate::widgets::{
     tooltip::Side,
 };
 
-/// `QUERY_MAX` of web/src/discover/rules.ts.
-pub const QUERY_MAX: usize = DiscoverSearch::QUERY_MAX;
 /// `SEARCH_DEBOUNCE_MS`: typing waits this long before the search moves.
 const DEBOUNCE: f64 = 0.25;
 /// `STALE_MS`: the status and the listings are read again after a minute.
@@ -494,10 +492,10 @@ pub fn action(listing: &Listing) -> Action {
     }
 }
 
-/// `validateQuery`: one line of at most [`QUERY_MAX`] characters.
+/// `validateQuery`: one line of at most [`DiscoverSearch::QUERY_MAX`] characters.
 fn query_ok(raw: &str) -> bool {
     let value = raw.trim();
-    value.chars().count() <= QUERY_MAX && !value.chars().any(char::is_control)
+    value.chars().count() <= DiscoverSearch::QUERY_MAX && !value.chars().any(char::is_control)
 }
 
 /// Rewrites one server's row, on the page and on the card.
@@ -980,7 +978,7 @@ fn search_field(ui: &mut Ui, s: &mut State, width: f32) {
         .desired_width(inner.width())
         .min_size(inner.size())
         .align(egui::Align2::LEFT_TOP)
-        .char_limit(QUERY_MAX)
+        .char_limit(DiscoverSearch::QUERY_MAX)
         .layouter(&mut layouter)
         .hint_text(egui::text::LayoutJob::single_section(
             texts::page_search().to_owned(),

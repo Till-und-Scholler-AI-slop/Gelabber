@@ -894,15 +894,13 @@ async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
     assert_eq!(echoed, None, "server must not reply to a client heartbeat");
 
     // Still alive after another server-initiated heartbeat cycle.
-    let beat = until(&mut ws, |f| f["op"] == "h").await;
-    assert_eq!(beat["op"], "h");
+    until(&mut ws, |f| f["op"] == "h").await;
 
     // Stop talking: the server closes the silent socket.
     let closed = tokio::time::timeout(ws::WAIT, async {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Close(_))) | None => return,
-                Some(Ok(Message::Text(text))) if text.contains(r#""op":"h""#) => continue,
                 Some(Ok(_)) => continue,
                 Some(Err(_)) => return,
             }
@@ -1097,18 +1095,16 @@ async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
     .await;
 
     // Server-side per-client idle: no activity frames, heartbeat still flows.
-    let auto_idle = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "i"
     })
     .await;
-    assert_eq!(auto_idle["st"], "i");
 
     member_ws.close(None).await.ok();
-    let offline = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "x"
     })
     .await;
-    assert_eq!(offline["op"], "p");
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "chat").await;
     assert_eq!(n, 1, "presence must not increment the chat seq");
@@ -1298,8 +1294,7 @@ async fn two_clients_keep_user_online_until_the_last_goes_idle(pool: PgPool) {
     assert_eq!(flipped, None, "one idle client must not mark the user idle");
 
     send(&mut b, json!({ "op": "p", "st": "i" })).await;
-    let idle = until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
-    assert_eq!(idle["st"], "i");
+    until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
 }
 
 #[sqlx::test]
@@ -1358,30 +1353,16 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     );
     assert_eq!(seen["c"], channel_id.to_string());
     assert!(seen.get("n").is_none(), "{seen}");
-    // Typing is Pub/Sub only: clients expire it, detach stops it from the
-    // socket's own set. Nothing reads a Redis key for it.
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    let keys: Vec<String> = redis::cmd("KEYS")
-        .arg(format!("gb:y:{channel_id}:*"))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    assert!(keys.is_empty(), "{keys:?}");
 
     send(
         &mut member_ws,
         json!({ "op": "y", "s": server_id, "c": channel_id, "on": false }),
     )
     .await;
-    let stop = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "y" && f["on"] == false && f["u"] == member.user_id()
     })
     .await;
-    assert_eq!(stop["on"], false);
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hi").await;
     assert_eq!(n, 1, "typing must not increment the chat seq");
@@ -1526,9 +1507,8 @@ async fn disconnect_stops_typing_immediately(pool: PgPool) {
     let (server_id, channel_id) = ids(&server);
     join_member(&mut owner, &mut member, &server_id.to_string()).await;
 
-    // Typing would run out after a minute: a stop within the wait comes
-    // from the detach.
-    let state = common::ws_state_with(pool, &[("API_WS_TYPING_TTL_MS", "60000".into())]);
+    // The server never ends typing on its own: a stop comes from the detach.
+    let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state).await;
     let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
     let mut member_ws = connect(addr, &session_cookie(&member), None).await;
@@ -1976,7 +1956,11 @@ async fn edit_and_delete_rewrite_the_messages_earlier_log_entries(pool: PgPool) 
     );
     let epoch = log[0].ep;
     assert!(log.iter().all(|event| event.ep == epoch));
-    let (current, plan) = state.gateway.catch_up(topic, Some(0)).await.unwrap();
+    let (current, _, plan) = state
+        .events
+        .catch_up_epoch(topic, Some(0), None)
+        .await
+        .unwrap();
     assert_eq!(current, 4);
     match plan {
         CatchUp::Replay(events) => {
@@ -2216,12 +2200,7 @@ async fn pubsub_outage_preserves_open_socket_and_requests_rest_resync(pool: PgPo
     let (s, c) = ids(&server);
     let (proxy, paused) = pubsub_proxy().await;
     let mut state = common::ws_state(pool);
-    let gateway = gelabber_api::gateway::Gateway::new(
-        proxy,
-        8,
-        Duration::from_secs(2),
-        Duration::from_millis(400),
-    );
+    let gateway = gelabber_api::gateway::Gateway::new(proxy, 8, Duration::from_secs(2));
     state.gateway = gateway.clone();
     state.connections = gateway.connections.clone();
     state.events = gateway.events.clone();

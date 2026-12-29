@@ -1,5 +1,5 @@
 //! The tray icon with "Gelabber öffnen" and "Beenden" and a dot for unread
-//! messages (the Tauri app's shell.rs): a StatusNotifierItem on Linux
+//! messages: a StatusNotifierItem on Linux
 //! (`sni.rs`), the notification area on Windows (`win.rs`). In a call its
 //! menu mutes, deafens and leaves, and the icon and tooltip say how the call
 //! stands (GEL-245). Without a tray the app runs as before and closing ends

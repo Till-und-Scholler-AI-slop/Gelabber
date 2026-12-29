@@ -817,7 +817,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | `adult`, `adult_notice` | bool (v0.32, GEL-264, §4.3a): the server is marked "18+", and the caller still has to confirm its notice. |
 | `rail_folder` | `null` or `{id: uuid, name: string\|null, color: string\|null}` (v0.31, GEL-192): the folder the caller keeps the server in on their own rail. `name` has up to 32 characters, without one the clients list the servers' names; `color` is a name of the role palette. `GET /api/servers` answers in the rail's order, a folder's servers next to each other |
 | `stats_since` | ts (v0.32, GEL-288): since when the server's statistics count (§4.4b). |
-| `webhooks` | `true` (v0.32, GEL-337): the server has webhooks (§4.12). |
+| `webhooks` | `true` (v0.32, GEL-337): the server has webhooks (§4.12). A v0.33 web client refuses a server without it (remove in v0.35). |
 
 `Category` (`servers/channel.rs`): `{id, server_id, name, starter_key?: string, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `starter_key` (v0.30, GEL-115) marks the categories and channels a new server starts with, until they are renamed: `text_channels`, `voice_channels` on a category, `general`, `living_room` on a channel. `name` is what the server stores, in the language of whoever created it; a client shows its own reader's word for a key it knows and `name` for any other. A rename clears the key: `name` in a `PATCH` clears it when it differs from the stored name, and `starter_key: ""` clears it in any case. A client that shows the translated name sends `name` only when the user changed it, together with `starter_key: ""`. Servers created before v0.30 have no keys. The first channels have the `created_at` of their server (to the microsecond, the second one 1 µs later; a few milliseconds later on v0.29), so a channel made more than a second after the server is one somebody added. Push notifications name these channels in the recipient's language; the audit log and the data export keep the stored name.
@@ -1097,7 +1097,7 @@ Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hear
 | `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report`, for every kind. It changes nothing on the server, message or account. Its audit row names the server of a server report and the person of a person report. v0.20: the reporter gets a report notice and a mail (§4.5) |
 | `GET /api/operator/usage` | — | `200` counts of accounts, servers, messages, storage and live use |
 
-The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator` and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
+The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator`, `PATCH /api/operator/preferences`, the image and the diagnostics of a feedback entry, and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
 
 ### 4.7 Directory "Entdecken" (v0.10, `backend/api/src/directory/`)
 
@@ -1192,7 +1192,7 @@ An event is deleted with its marks 30 days after it was over. Every change sends
 
 ### 4.10 The whiteboard (v0.32, GEL-284, `servers/whiteboard.rs`)
 
-One board per server. `ServerView` says `whiteboard: true`. `Element`: `{id, author_id, z, revision, kind, data}`; the kinds and what `data` holds are in ui-whiteboard §1.
+One board per server. `ServerView` says `whiteboard: true`: a v0.33 web client refuses a server without it (remove in v0.35). `Element`: `{id, author_id, z, revision, kind, data}`; the kinds and what `data` holds are in ui-whiteboard §1.
 
 | Route | Body | Success | Errors |
 |---|---|---|---|
@@ -1555,7 +1555,7 @@ A media channel (GEL-276) is a forum of kind `media`: the same routes, frames, t
 
 Every client gets forums and posts. From v0.33 the server does not read `X-Gelabber-Knows`, and a request with it is answered like one without. The clients send `X-Gelabber-Knows: forums` until v0.34: a v0.32 server answers `404` for a forum or post without it and leaves them out of every list.
 
-A server detail has `forums: true`: a v0.32 client offers to create a forum only where it is there (remove in v0.34).
+A server detail has `forums: true`: a v0.33 web client refuses one without it (remove in v0.35).
 
 `ForumTag`: `{id, name, emoji: string | null}`; `Channel.tags` has them oldest first and is missing without any, `Channel.require_tag` is missing unless a new post needs one. `PATCH /api/channels/{id}` takes `require_tag`.
 

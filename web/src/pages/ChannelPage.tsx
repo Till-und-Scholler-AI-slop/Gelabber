@@ -1,5 +1,4 @@
 // `/s/$serverId/c/$channelId`: header, virtualised messages, members.
-// Voice uses the own-protocol room, not LiveKit.
 
 import { useParams } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";

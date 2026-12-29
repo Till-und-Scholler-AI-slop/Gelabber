@@ -5,17 +5,12 @@ import {
   detectLocale,
   LOCALE_STORAGE_KEY,
   setLocale,
-  storedLocale,
 } from "./locale.ts";
 
 function fakeStorage(throws = false) {
   const values = new Map<string, string>();
   return {
     values,
-    getItem: (key: string) => {
-      if (throws) throw new Error("blocked");
-      return values.get(key) ?? null;
-    },
     setItem: (key: string, value: string) => {
       if (throws) throw new Error("blocked");
       values.set(key, value);
@@ -52,7 +47,6 @@ describe("setLocale", () => {
     expect(currentLocale()).toBe("en");
     expect(html.lang).toBe("en");
     expect(storage.values.get(LOCALE_STORAGE_KEY)).toBe("en");
-    expect(storedLocale()).toBe("en");
   });
 
   it("leaves the storage alone without persist", () => {
@@ -71,6 +65,5 @@ describe("setLocale", () => {
     expect(() => setLocale("en")).not.toThrow();
     expect(currentLocale()).toBe("en");
     expect(html.lang).toBe("en");
-    expect(storedLocale()).toBeNull();
   });
 });

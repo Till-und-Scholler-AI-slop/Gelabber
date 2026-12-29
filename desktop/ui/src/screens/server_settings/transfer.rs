@@ -16,7 +16,7 @@ use crate::screens::settings::{op_pending, settled};
 use crate::screens::shell::overlays::picker::{self, PickerState, Row, RowIcon};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::field::{field_id, layout_unit, note_color};
+use crate::widgets::field::{field_id, layout_unit};
 use crate::widgets::{Avatar, Button, FormError, Modal};
 
 /// The members' list in the dialog, with the name to type under it.
@@ -199,7 +199,7 @@ impl Dialog {
         }
         if let Some(error) = self.errors.field("user_id") {
             ui.add_space(space::S1_5);
-            let block = Block::wrapped(ui, error, text::META, note_color(&theme, true), width);
+            let block = Block::wrapped(ui, error, text::META, theme.c.danger, width);
             let at = Rect::from_min_size(
                 ui.cursor().min,
                 Vec2::new(width, layout_unit(block.height())),

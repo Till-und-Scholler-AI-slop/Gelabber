@@ -124,6 +124,8 @@ pub(super) struct Safety {
     form: Option<Form>,
     errors: FormErrors,
     save: Load<ServerSafety>,
+    /// The draft `save` is sending.
+    sent: Option<Form>,
     status: Status,
 }
 
@@ -168,10 +170,14 @@ pub(super) fn poll_loads(
         s.safety = Some(result);
     }
     if let Some(result) = poll(&mut s.save) {
+        let sent = s.sent.take();
         match result {
             Ok(safety) => {
                 s.safety = Some(Ok(safety));
-                s.form = None;
+                // What was typed since stays, unsaved.
+                if s.form == sent {
+                    s.form = None;
+                }
                 s.status.success(ui, common::saved());
             }
             Err(e) => s.errors.from_failure(&Failure::from_api(&e), &FIELDS),
@@ -297,6 +303,7 @@ fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
         match body(&form) {
             Ok(body) => {
                 s.status.clear();
+                s.sent = Some(form.clone());
                 let http = app.client.http().clone();
                 s.save = Some(Pending::spawn(app.client, async move {
                     http.put_server_safety(server, &body).await

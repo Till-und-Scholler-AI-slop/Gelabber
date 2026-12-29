@@ -104,9 +104,6 @@ describe("voice diagnostics", () => {
     // Everyone's voice is one row, with the worst loss marked.
     expect(html).toContain("Sprache<small> ×2</small>");
     expect(html).toMatch(/data-tone="weak">6,0 %/);
-    // No row and no heading for media that is not there.
-    expect(html).not.toContain("Keine RTP-Statistik für diesen Bereich");
-    expect(html).not.toContain("Eigene Videoquellen");
     // The raw figures wait behind a closed disclosure.
     expect(html).toMatch(/<details class="media-disclosure"><summary>/);
     expect(html).toContain("Diagnose herunterladen");

@@ -105,6 +105,9 @@ async function show() {
     </QueryClientProvider>,
   );
   await expect.poll(() => boxes(".member-profile-button").length).toBe(3);
+  await expect
+    .poll(() => LABELS.filter((label) => !document.querySelector(label)))
+    .toEqual([]);
 }
 
 /** The boxes of what matches, from top to bottom. */
@@ -118,14 +121,15 @@ const spacing = (selector: string) =>
     all[i + 1] ? [[height, all[i + 1].top - bottom]] : [],
   );
 const heights = (selector: string) => boxes(selector).map((box) => box.height);
+const LABELS = [
+  ".channel-row-name",
+  ".sidebar-category-name",
+  ".sidebar-participant-name",
+  ".member-description strong",
+  ".member-group-heading",
+];
 const fonts = () =>
-  [
-    ".channel-row-name",
-    ".sidebar-category-name",
-    ".sidebar-participant-name",
-    ".member-description strong",
-    ".member-group-heading",
-  ].map(
+  LABELS.map(
     (selector) => getComputedStyle(document.querySelector(selector)!).fontSize,
   );
 

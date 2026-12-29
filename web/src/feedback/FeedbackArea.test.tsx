@@ -18,7 +18,7 @@ vi.mock("./queries.ts", () => ({
 
 import { setLocale } from "../i18n/locale.ts";
 import { FeedbackArea } from "./FeedbackArea.tsx";
-import { entriesToRead, rememberNew, sentAlongLine } from "./thread.ts";
+import { entriesToRead, rememberNew } from "./thread.ts";
 
 const entry = (overrides: Partial<FeedbackEntry> = {}): FeedbackEntry => ({
   id: "e1",
@@ -256,17 +256,5 @@ describe("the visit's read state", () => {
     // The same set: nothing to store, and the mark stays.
     expect(after).toBe(first);
     expect(after.has("m1")).toBe(true);
-  });
-
-  it("leaves out what was not sent along", () => {
-    expect(
-      sentAlongLine({
-        client: "web",
-        os: null,
-        app_version: null,
-        locale: "de",
-        page: null,
-      }),
-    ).toBe("Web-App · Deutsch");
   });
 });

@@ -12,13 +12,13 @@ import {
   requestNotificationPermission,
   useNotificationPermission,
 } from "../pwa/permission.ts";
-import type { PushResult } from "../pwa/push.ts";
+import type { PushState } from "../pwa/usePushResult.ts";
 import { Button } from "./ui/Button.tsx";
 
 /** What arrives while Gelabber is closed, once that is known. */
 function pushNote(
   state: NotificationPermissionState,
-  push: PushResult | null,
+  push: PushState | null,
   mobile: boolean,
 ):
   | "permission.pushOn"
@@ -32,7 +32,7 @@ function pushNote(
     return "permission.pushNotSetUp";
   if (!mobile) return null;
   if (state === "default") return "permission.pushAfterAllow";
-  return state === "granted" && push !== null
+  return state === "granted" && push !== null && push !== "failed"
     ? "permission.whileRunning"
     : null;
 }
@@ -44,7 +44,7 @@ export function NotificationPermissionStatus({
   push,
 }: {
   id?: string;
-  push: PushResult | null;
+  push: PushState | null;
 }) {
   const t = useT(notifications);
   const tc = useT(chat);

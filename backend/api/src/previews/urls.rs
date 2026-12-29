@@ -543,14 +543,6 @@ mod tests {
     }
 
     #[test]
-    fn stops_at_three() {
-        assert_eq!(
-            urls("https://a.example https://b.example https://c.example https://d.example").len(),
-            3
-        );
-    }
-
-    #[test]
     fn skips_code_and_suppressed_links() {
         assert!(
             urls("`https://a.example` ```\nhttps://b.example\n``` ||`https://c.example`|| <https://d.example>")

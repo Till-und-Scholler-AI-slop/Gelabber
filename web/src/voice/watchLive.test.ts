@@ -74,10 +74,7 @@ describe("joinToWatch", () => {
     // The microphone stays as it is: no join, no notice.
     expect(voice.joinVoice).not.toHaveBeenCalled();
     expect(toasts()).toEqual([]);
-    expect(voice.toggleSourceWatch).toHaveBeenCalledExactlyOnceWith(
-      "mira",
-      "s",
-    );
+    expect(voice.toggleSourceWatch).toHaveBeenCalledExactlyOnceWith("mira");
     expect(watchLabel(currentCall(voice.state), "srv", "sofa")).toBe(
       "Zuschauen",
     );

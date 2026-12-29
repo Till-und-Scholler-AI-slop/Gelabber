@@ -115,7 +115,7 @@ function RingPicker({ server, channelId }: RingDialogProps) {
       if (!member || seated.has(row.user_id)) return [];
       if (
         ![member.name, member.username].some((name) =>
-          name?.toLocaleLowerCase().includes(wanted),
+          name.toLocaleLowerCase().includes(wanted),
         )
       )
         return [];

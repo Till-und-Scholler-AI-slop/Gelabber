@@ -857,6 +857,90 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
     assert!(delta.get("previews").is_none(), "{delta}");
 }
 
+/// GEL-807: a reaction and a preview removal that waited while the author
+/// took a file off send the message out without it.
+#[sqlx::test]
+async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id: Uuid = server["id"].as_str().unwrap().parse().unwrap();
+    let channel_id = text_channel_id(&server);
+    let channel: Uuid = channel_id.parse().unwrap();
+    let files = ["a.txt", "b.txt"];
+    let sent = post_files(&mut owner, &channel_id, "https://example.org/", &files).await;
+    let message: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query(
+        "WITH p AS (INSERT INTO link_previews (url_hash, url, status, title) \
+         VALUES (sha256('https://example.org/'), 'https://example.org/', 'ok', 'Beispiel') RETURNING id) \
+         INSERT INTO message_previews (message_id, preview_id, position) SELECT $1, id, 0 FROM p",
+    )
+    .bind(message)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut blocker = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut blocker, channel).await.unwrap();
+    let path = format!("/api/messages/{message}/reactions/%F0%9F%98%80");
+    let reaction = tokio::spawn(async move { member.send(Method::PUT, &path, None).await });
+    let path = format!("/api/messages/{message}/previews");
+    let previews = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
+    common::advisory_waiters(&pool, 2, || {
+        reaction.is_finished() || previews.is_finished()
+    })
+    .await;
+    // The author's removal from another device, made under the lock both
+    // wait for.
+    sqlx::query("DELETE FROM attachments WHERE id = $1")
+        .bind(file_id(&sent, "a.txt").parse::<Uuid>().unwrap())
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    blocker.commit().await.unwrap();
+    let reaction = reaction.await.unwrap();
+    assert_eq!(reaction.status, StatusCode::OK, "{}", reaction.body);
+    assert_eq!(file_names(&reaction.body), ["b.txt"]);
+    let previews = previews.await.unwrap();
+    assert_eq!(previews.status, StatusCode::NO_CONTENT, "{}", previews.body);
+
+    let state = common::state(pool.clone());
+    drain_outbox(&state, &pool, channel).await;
+    let edits: Vec<_> = state
+        .gateway
+        .load_log(Topic::of(server_id, Some(channel)))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| event.t == EventKind::E && event.i == Some(message))
+        .map(|event| event.d.expect("delta"))
+        .collect();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+    for edit in &edits {
+        assert_eq!(file_names(edit), ["b.txt"], "{edit}");
+    }
+}
+
+/// Delivers what waits for `channel`.
+async fn drain_outbox(state: &gelabber_api::AppState, pool: &PgPool, channel: Uuid) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            delivery::deliver_pending(state, 32).await.unwrap();
+            let queued: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id = $1")
+                    .bind(channel)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if queued == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("outbox delivered");
+}
+
 #[sqlx::test]
 async fn foreign_channel_is_not_found(pool: PgPool) {
     let (mut owner, mut stranger) = two_users(pool).await;
@@ -1130,7 +1214,6 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     });
     let by_owner = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
     // Both have passed `message_for` once they wait on the lock.
-    // Both deletes wait on the channel lock.
     common::advisory_waiters(&pool, 2, || {
         by_author.is_finished() || by_owner.is_finished()
     })

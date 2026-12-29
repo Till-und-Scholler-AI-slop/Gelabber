@@ -1,4 +1,4 @@
-// "Uploads" in Settings → Konto: how much of today's upload quota is used
+// "Uploads" in Settings → Sicherheit: how much of today's upload quota is used
 // and when it resets (GEL-227), so the limit is no surprise. Deleting files
 // gives nothing back, which the section says as well.
 
