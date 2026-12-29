@@ -12,6 +12,11 @@ import { api } from "../api/client.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { activeServiceWorker } from "./register.ts";
 
+/** Where the worker finds this device's push choice: it cannot read the
+ * settings (`renewSubscription` in public/sw.js, GEL-797). */
+export const PUSH_CHOICE_CACHE = "gelabber-push-choice";
+export const PUSH_CHOICE_URL = "/push-choice";
+
 type PushRegistration = Pick<ServiceWorkerRegistration, "pushManager">;
 
 /** `off`: notifications are not allowed; `unavailable`: no service worker
@@ -32,6 +37,19 @@ function sameKey(current: ArrayBuffer | null | undefined, key: Uint8Array) {
   return bytes.length === key.length && bytes.every((b, i) => b === key[i]);
 }
 
+/** Leaves the choice for the worker. Without it a renewed subscription takes
+ * every push until the next start. */
+async function keepChoice(): Promise<void> {
+  const { pushEnabled, pushKinds } = useMediaSettings.getState();
+  const choice = Response.json({ enabled: pushEnabled, kinds: pushKinds });
+  try {
+    const cache = await caches.open(PUSH_CHOICE_CACHE);
+    await cache.put(PUSH_CHOICE_URL, choice);
+  } catch {
+    // No room, or storage is blocked.
+  }
+}
+
 /**
  * Subscribe this browser and tell the server, for the signed-in session.
  * Again on every start: a subscription follows the session that sent it, so
@@ -47,6 +65,7 @@ export async function syncPush(
     return "off";
   const worker = registration ?? (await activeServiceWorker());
   if (!worker?.pushManager) return "unavailable";
+  await keepChoice();
   const { key } = await api<{ key: string | null }>("/push/key");
   if (!key) return "no_key";
   const serverKey = decodeKey(key);

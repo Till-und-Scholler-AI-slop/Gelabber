@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
+import { PUSH_CHOICE_CACHE, PUSH_CHOICE_URL } from "./push.ts";
+
 const source = readFileSync(
   new URL("../../public/sw.js", import.meta.url),
   "utf8",
@@ -38,7 +40,12 @@ function appWindow(path, state = {}) {
   return client;
 }
 
-function worker({ windows = [], notifications = [], endpoint } = {}) {
+function worker({
+  windows = [],
+  notifications = [],
+  endpoint,
+  pushChoice,
+} = {}) {
   const handlers = new Map();
   const shown = [];
   // On screen until closed, as `getNotifications` lists them.
@@ -90,9 +97,14 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
       addEventListener: (name, handler) => handlers.set(name, handler),
     },
     caches: {
-      open: async () => ({
+      open: async (name) => ({
         add,
-        match: async (path) => entries.get(path),
+        match: async (path) =>
+          name === PUSH_CHOICE_CACHE
+            ? path === PUSH_CHOICE_URL && pushChoice
+              ? Response.json(pushChoice)
+              : undefined
+            : entries.get(path),
       }),
       keys: async () => names,
       delete: deleteCache,
@@ -1128,6 +1140,16 @@ describe("PWA push subscription renewal", () => {
       },
       body: JSON.stringify(fresh.toJSON()),
     });
+  });
+
+  // GEL-797: the server gives a new subscription without a choice every push.
+  it("keeps the device's push choice", async () => {
+    const pushChoice = { enabled: false, kinds: ["dm"] };
+    const w = worker({ pushChoice });
+    api(w);
+    await w.subscriptionChange({ newSubscription: fresh });
+    const [, { body }] = w.fetch.mock.calls.at(-1);
+    expect(JSON.parse(body)).toEqual({ ...fresh.toJSON(), ...pushChoice });
   });
 
   it("subscribes again with the old key where the browser only dropped it", async () => {
