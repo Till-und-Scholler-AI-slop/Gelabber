@@ -755,32 +755,21 @@ for (const [name, create, extraMid] of [
       return r;
     },
   ],
-  ...["packetsReceived", "bytesReceived", "framesDecoded"].map((key) => [
-    `missing native ${key}`,
-    () => {
-      const r = unmappedReceiver(),
-        stats = r.getStats;
-      r.getStats = async () => {
-        const report = await stats();
-        delete [...report.values()][0][key];
-        return report;
-      };
-      return r;
-    },
-  ]),
-  ...["kind", "ssrc"].map((key) => [
-    `missing native ${key}`,
-    () => {
-      const r = unmappedReceiver(),
-        stats = r.getStats;
-      r.getStats = async () => {
-        const report = await stats();
-        delete [...report.values()][0][key];
-        return report;
-      };
-      return r;
-    },
-  ]),
+  ...["packetsReceived", "bytesReceived", "framesDecoded", "kind", "ssrc"].map(
+    (key) => [
+      `missing native ${key}`,
+      () => {
+        const r = unmappedReceiver(),
+          stats = r.getStats;
+        r.getStats = async () => {
+          const report = await stats();
+          delete [...report.values()][0][key];
+          return report;
+        };
+        return r;
+      },
+    ],
+  ),
   ...["packetsReceived", "bytesReceived"].flatMap((key) =>
     [NaN, -1].map((value) => [
       `invalid native ${key} ${value}`,

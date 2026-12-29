@@ -19,7 +19,7 @@ import {
 import { encodeCursor, flattenPages } from "../messages/pages.ts";
 import { readKey } from "../messages/readState.ts";
 import type { Message, MessagePage } from "../messages/types.ts";
-import { Gateway, type SocketLike } from "./client.ts";
+import { Gateway } from "./client.ts";
 import {
   applyProfileChanged,
   applyProfileFrame,
@@ -54,46 +54,12 @@ import {
   leftMember,
   removalNotice,
 } from "./useRealtime.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import { fakeMember } from "../servers/fixtures.testing.ts";
+import { fakeGateway } from "./socket.testing.ts";
 
-class Socket implements SocketLike {
-  sent: string[] = [];
-  listeners = new Map<string, Set<(event: { data?: string }) => void>>();
-  send(data: string) {
-    this.sent.push(data);
-  }
-  close() {
-    this.emit("close");
-  }
-  addEventListener(type: string, handler: (event: { data?: string }) => void) {
-    const listeners = this.listeners.get(type) ?? new Set();
-    listeners.add(handler);
-    this.listeners.set(type, listeners);
-  }
-  removeEventListener(
-    type: string,
-    handler: (event: { data?: string }) => void,
-  ) {
-    this.listeners.get(type)?.delete(handler);
-  }
-  emit(type: string, data?: string) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ data });
-  }
-  frame(data: unknown) {
-    this.emit("message", JSON.stringify(data));
-  }
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  return Response.json(body, { status });
 }
 function rows(count: number, start = 1): Message[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -112,16 +78,7 @@ function rows(count: number, start = 1): Message[] {
     attachments: [],
   }));
 }
-const ada = {
-  id: "user-a",
-  email: "a@example.com",
-  locale: "de",
-  name: "A",
-  username: "a",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-09-28T09:00:00Z",
-};
+const ada = fakeUser("user-a", "A", { created_at: "2026-09-28T09:00:00Z" });
 const clients: QueryClient[] = [];
 const gateways: Gateway[] = [];
 const cleanups: (() => void)[] = [];
@@ -133,14 +90,7 @@ function client() {
   return result;
 }
 function gateway() {
-  const sockets: Socket[] = [];
-  const result = new Gateway({
-    open: () => {
-      const socket = new Socket();
-      sockets.push(socket);
-      return socket;
-    },
-  });
+  const { gateway: result, sockets } = fakeGateway();
   gateways.push(result);
   result.start();
   sockets[0]!.emit("open");
@@ -209,8 +159,8 @@ describe("gap recovery on the existing gateway protocol", () => {
     let history = rows(100);
     let changed = false;
     let hold = false;
-    const newestResponse = deferred<Response>();
-    const newestStarted = deferred<MessagePage>();
+    const newestResponse = Promise.withResolvers<Response>();
+    const newestStarted = Promise.withResolvers<MessagePage>();
     install((url) => {
       if (url.pathname === "/api/servers")
         return json(
@@ -252,22 +202,13 @@ describe("gap recovery on the existing gateway protocol", () => {
       observer.destroy();
     });
     await observer.fetchNextPage();
-    const serverKey = [
-      "user",
+    const serverKey = serverKeys.list(stamp.userId, stamp.generation);
+    const detailKey = serverKeys.detail(
       stamp.userId,
       stamp.generation,
-      "servers",
-      "list",
-    ];
-    const detailKey = [
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "servers",
-      "detail",
       "server",
-    ];
-    const dmKey = ["user", stamp.userId, stamp.generation, "dms", "list"];
+    );
+    const dmKey = dmKeys.list(stamp.userId, stamp.generation);
     await Promise.all([
       queryClient.fetchQuery({
         queryKey: serverKey,
@@ -367,7 +308,7 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("replaces a pending initial GET from before the gap and discards its late body", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const staleResponse = deferred<Response>();
+    const staleResponse = Promise.withResolvers<Response>();
     let reads = 0;
     let oldSignal: AbortSignal | undefined;
     install((_url, init) => {
@@ -531,8 +472,8 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("a newer gap during held recovery requires a second snapshot before acknowledgement", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const response = deferred<Response>(),
-      started = deferred<void>();
+    const response = Promise.withResolvers<Response>(),
+      started = Promise.withResolvers<void>();
     let reads = 0;
     install(() => {
       reads++;
@@ -566,8 +507,8 @@ describe("gap recovery on the existing gateway protocol", () => {
   it("does not acknowledge a held recovery after the same account starts a new session", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const response = deferred<Response>(),
-      started = deferred<void>();
+    const response = Promise.withResolvers<Response>(),
+      started = Promise.withResolvers<void>();
     let reads = 0;
     install(() => {
       if (++reads === 2) {
@@ -616,16 +557,29 @@ describe("gap recovery on the existing gateway protocol", () => {
     const off = attachRealtimeRecovery(queryClient, stamp, ws, {
       readySpreadMs: 0,
     });
+    // A second client whose bridge stays: once its round has read, one that
+    // outlived the cleanup, first in the queue, would have read as well.
+    const live = client();
+    await observe(live);
+    const offLive = attachRealtimeRecovery(live, stamp, ws, {
+      readySpreadMs: 0,
+    });
+    expect(reads).toBe(2);
     socket.frame({ op: "gap", s: "server", c: "channel" });
     off();
-    await Promise.resolve();
-    expect(reads).toBe(1);
+    await vi.waitFor(() =>
+      expect(live.getQueryState(options(live).queryKey)?.dataUpdateCount).toBe(
+        2,
+      ),
+    );
+    expect(reads).toBe(3);
+    offLive();
     cleanups.push(
       attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
     );
     socket.frame({ op: "gap", s: "server", c: "channel" });
     await logout();
-    expect(reads).toBe(1);
+    expect(reads).toBe(3);
   });
 });
 
@@ -686,7 +640,7 @@ describe("reading a history with older pages again after a reconnect (GEL-888)",
   it("asks for all loaded pages at once, each one time", async () => {
     const { observer, server, reconnect } = await scrolledBack(400);
     // No page is answered before every one of them is asked for.
-    const all = deferred<undefined>();
+    const all = Promise.withResolvers<undefined>();
     server.answer = async (page) => {
       if (server.reads === 5) all.resolve(undefined);
       await all.promise;
@@ -814,13 +768,7 @@ describe("private DM discovery and topicless resync", () => {
       c: "first-dm",
     });
     expect(
-      queryClient.getQueryData([
-        "user",
-        stamp.userId,
-        stamp.generation,
-        "dms",
-        "list",
-      ]),
+      queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
     ).toEqual([{ id: "first-dm" }]);
   });
   it("coalesces duplicate discovery and cannot subscribe unconfirmed foreign IDs", async () => {
@@ -879,7 +827,7 @@ describe("private DM discovery and topicless resync", () => {
   it("preserves first-message deltas arriving while the discovered REST history is held", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const held = deferred<Response>();
+    const held = Promise.withResolvers<Response>();
     const calls = install((url) => {
       if (url.pathname === "/api/dms") return json([{ id: "first-dm" }]);
       if (url.pathname === "/api/servers") return json([]);
@@ -959,7 +907,7 @@ describe("private DM discovery and topicless resync", () => {
   it("a held discovery after same-account session replacement cannot subscribe or fetch history", async () => {
     const queryClient = client();
     const { gateway: ws, socket } = gateway();
-    const held = deferred<Response>();
+    const held = Promise.withResolvers<Response>();
     const calls = install((url) =>
       url.pathname === "/api/dms" ? held.promise : json([]),
     );
@@ -991,10 +939,10 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }, { id: "dm-b" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+      { id: "dm-b" },
+    ]);
     ws.setTopics([
       { s: "dm-a", c: "dm-a" },
       { s: "dm-b", c: "dm-b" },
@@ -1041,10 +989,9 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+    ]);
     await queryClient.fetchInfiniteQuery(
       messageQueryOptions(queryClient, stamp.userId, stamp.generation, "dm-a"),
     );
@@ -1072,10 +1019,10 @@ describe("private DM discovery and topicless resync", () => {
     });
     await login(ada.email, "password123");
     const stamp = takeStamp()!;
-    queryClient.setQueryData(
-      ["user", stamp.userId, stamp.generation, "dms", "list"],
-      [{ id: "dm-a" }, { id: "dm-x" }],
-    );
+    queryClient.setQueryData(dmKeys.list(stamp.userId, stamp.generation), [
+      { id: "dm-a" },
+      { id: "dm-x" },
+    ]);
     ws.setTopics([
       { s: "dm-a", c: "dm-a" },
       { s: "dm-x", c: "dm-x" },
@@ -1098,7 +1045,7 @@ describe("private DM discovery and topicless resync", () => {
 it("a second private DM announcement during a held list gets another authoritative discovery read", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
-  const firstList = deferred<Response>();
+  const firstList = Promise.withResolvers<Response>();
   let reads = 0;
   install((url) => {
     if (url.pathname === "/api/dms")
@@ -1125,13 +1072,7 @@ it("a second private DM announcement during a held list gets another authoritati
     }),
   );
   expect(
-    queryClient.getQueryData([
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "dms",
-      "list",
-    ]),
+    queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
   ).toEqual([{ id: "first" }, { id: "second" }]);
 });
 
@@ -1284,14 +1225,7 @@ it("an off-screen history is only invalidated and reads its canonical snapshot w
 
 it("says on the window when the history rereads it started have landed", async () => {
   const queryClient = client();
-  const sockets: Socket[] = [];
-  const ws = new Gateway({
-    open: () => {
-      const socket = new Socket();
-      sockets.push(socket);
-      return socket;
-    },
-  });
+  const { gateway: ws, sockets } = fakeGateway();
   gateways.push(ws);
   let reads = 0;
   install(() => json({ messages: rows(1, ++reads), has_more: false }));
@@ -1466,7 +1400,7 @@ it("DM and topicless resync received before bridge attachment remain recoverable
 it("navigation replacing a bridge while discovery is held retains its pending DM intent", async () => {
   const queryClient = client();
   const { gateway: ws, socket } = gateway();
-  const oldResponse = deferred<Response>();
+  const oldResponse = Promise.withResolvers<Response>();
   let reads = 0;
   install((url) =>
     url.pathname === "/api/dms"
@@ -1492,13 +1426,7 @@ it("navigation replacing a bridge while discovery is held retains its pending DM
   oldResponse.resolve(json([]));
   await new Promise((r) => setTimeout(r, 20));
   expect(
-    queryClient.getQueryData([
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "dms",
-      "list",
-    ]),
+    queryClient.getQueryData(dmKeys.list(stamp.userId, stamp.generation)),
   ).toEqual([{ id: "first-dm" }]);
   expect(socket.sent.map((s) => JSON.parse(s))).toContainEqual({
     op: "s",
@@ -1735,25 +1663,26 @@ describe("a member's account deleted, and ownership moved (#519)", () => {
   });
 });
 
+const memberRow = (user_id: string, extra: Record<string, unknown> = {}) => ({
+  user_id,
+  name: `Name ${user_id}`,
+  username: user_id,
+  avatar_url: null,
+  joined_at: "2026-11-17T10:00:00Z",
+  deactivated: false,
+  bot: false,
+  status_text: null,
+  accent_color: null,
+  avatar_decoration: null,
+  role_ids: [],
+  role: "member",
+  ...extra,
+});
+
 describe("member joined (#621)", () => {
-  const row = (user_id: string, extra: Record<string, unknown> = {}) => ({
-    user_id,
-    name: `Name ${user_id}`,
-    username: user_id,
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: [],
-    role: "member",
-    ...extra,
-  });
   const joined = (
     user_id: string,
-    member: unknown = row(user_id),
+    member: unknown = memberRow(user_id),
     overrides: Partial<ChatEvent> = {},
   ): ChatEvent => ({
     op: "e",
@@ -1780,25 +1709,25 @@ describe("member joined (#621)", () => {
       avatar_decoration: null,
     });
     // A member row that is not the event's entity, or half of one.
-    expect(joinedMember(joined("user-b", row("user-c")))).toBeNull();
+    expect(joinedMember(joined("user-b", memberRow("user-c")))).toBeNull();
     expect(joinedMember(joined("user-b", { user_id: "user-b" }))).toBeNull();
     expect(joinedMember(joined("user-b", null))).toBeNull();
     // Other server events, and channel events.
     expect(
-      joinedMember(joined("user-b", row("user-b"), { t: "d" })),
+      joinedMember(joined("user-b", memberRow("user-b"), { t: "d" })),
     ).toBeNull();
     expect(
-      joinedMember(joined("user-b", row("user-b"), { c: "channel" })),
+      joinedMember(joined("user-b", memberRow("user-b"), { c: "channel" })),
     ).toBeNull();
     expect(
-      joinedMember(joined("user-b", row("user-b"), { d: { k: "a" } })),
+      joinedMember(joined("user-b", memberRow("user-b"), { d: { k: "a" } })),
     ).toBeNull();
     // An owner role or an unknown decoration is not taken from the wire.
     expect(
       joinedMember(
         joined(
           "user-b",
-          row("user-b", { role: "owner", avatar_decoration: "sparkles" }),
+          memberRow("user-b", { role: "owner", avatar_decoration: "sparkles" }),
         ),
       ),
     ).toMatchObject({ role: "member", avatar_decoration: null });
@@ -1809,7 +1738,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a")],
+      members: [memberRow("user-a")],
     });
 
     expect(
@@ -1825,7 +1754,7 @@ describe("member joined (#621)", () => {
       queryClient,
       "user-a",
       1,
-      joined("user-b", row("user-b", { name: "Renamed" })),
+      joined("user-b", memberRow("user-b", { name: "Renamed" })),
     );
     expect(listed(queryClient)).toEqual([
       "user-a:Name user-a",
@@ -1838,7 +1767,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a")],
+      members: [memberRow("user-a")],
     });
     queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s1"), []);
     queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s2"), []);
@@ -1862,7 +1791,7 @@ describe("member joined (#621)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-b")],
+      members: [memberRow("user-b")],
     });
     applyGatewayEvent(queryClient, "user-a", 1, joined("user-a"));
     expect(listed(queryClient)).toEqual(["user-b:Name user-b"]);
@@ -1870,20 +1799,6 @@ describe("member joined (#621)", () => {
 });
 
 describe("member left on their own (GEL-22)", () => {
-  const row = (user_id: string) => ({
-    user_id,
-    name: `Name ${user_id}`,
-    username: user_id,
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: [],
-    role: "member",
-  });
   const left = (
     user_id: string,
     overrides: Partial<ChatEvent> = {},
@@ -1902,7 +1817,7 @@ describe("member left on their own (GEL-22)", () => {
     queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
       id: "s1",
       channels: [],
-      members: [row("user-a"), row("user-b"), row("user-c")],
+      members: [memberRow("user-a"), memberRow("user-b"), memberRow("user-c")],
     });
     return queryClient;
   };
@@ -2059,22 +1974,15 @@ describe("live profile changes (GEL-278)", () => {
     d: { k: "m", profile: raw },
     ...overrides,
   });
-  const member = (user_id: string, name: string) => ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    joined_at: "2026-11-17T10:00:00Z",
-    deactivated: false,
-    bot: false,
-    status_text: null,
-    accent_color: null,
-    avatar_decoration: null,
-    role_ids: ["r1"],
-    role: "owner",
-    nickname: null,
-    server_avatar_url: null,
-  });
+  const member = (user_id: string, name: string) =>
+    fakeMember(user_id, name, {
+      joined_at: "2026-11-17T10:00:00Z",
+      status_text: null,
+      accent_color: null,
+      avatar_decoration: null,
+      role_ids: ["r1"],
+      role: "owner",
+    });
   const message = (id: string, author: string, name: string): Message => ({
     ...rows(1)[0]!,
     id,

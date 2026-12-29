@@ -27,87 +27,41 @@ import type {
   ServerDetail,
   ServerRole,
 } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServer,
+  fakeServerDetail,
+} from "./fixtures.testing.ts";
 
 const created_at = "2026-11-01T00:00:00Z";
-const me = {
-  id: "jonas",
-  name: "Jonas",
-  username: "jonas",
-  username_chosen: true,
+const me = fakeUser("jonas", "Jonas", {
   email: "jonas@test.invalid",
-  locale: "de",
-  avatar_url: null,
   created_at,
-};
+});
 
 const role = (
   id: string,
   name: string,
   position: number,
   permissions: ServerRole["permissions"] = [],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions,
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, role_ids: string[] = []): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
-const spiele: Channel = {
-  id: "spiele",
-  server_id: "s1",
-  category_id: null,
-  name: "spiele",
-  kind: "text",
+): ServerRole => fakeRole(id, name, { permissions, position, created_at });
+const member = (user_id: string, role_ids: string[] = []): Member =>
+  fakeMember(user_id, user_id, {
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
+const spiele = fakeChannel("spiele", {
   created_at,
   limited: true,
   role_ids: ["r-mod"],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-};
+});
 const moderation = role("r-mod", "Moderation", 0, ["moderate_members"]);
 const regulars = role("r-reg", "Stammgäste", 1);
-const listItem: Server = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const listItem = fakeServer({
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -115,24 +69,13 @@ const listItem: Server = {
   role: "member",
   permissions: ["moderate_members", "send_messages"],
   member_permissions: ["send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-};
-const detail: ServerDetail = {
+});
+const detail = fakeServerDetail({
   ...listItem,
-  categories: [],
   channels: [spiele],
   members: [member("lena"), member("jonas", ["r-mod"]), member("mira")],
   roles: [moderation, regulars],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const json = (body: unknown, status = 200) =>
   new Response(body === null ? null : JSON.stringify(body), {
@@ -144,14 +87,6 @@ const failure = () => json({ error: "forbidden" }, 403);
 let client: QueryClient;
 let respond: (url: URL, init: RequestInit) => Response | Promise<Response>;
 const requests: { method: string; path: string; body: unknown }[] = [];
-
-function held() {
-  let resolve!: (r: Response) => void;
-  const promise = new Promise<Response>((r) => {
-    resolve = r;
-  });
-  return { resolve, promise };
-}
 
 function keys() {
   const stamp = takeStamp()!;
@@ -198,7 +133,7 @@ afterEach(() => {
 
 describe("useCreateRole", () => {
   it("shows a pending role at once and swaps in the created one", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const observer = new MutationObserver(
       client,
@@ -295,7 +230,7 @@ describe("choosing roles (GEL-163)", () => {
     new MutationObserver(client, chooseRoleOptions(client, "jonas", "s1"));
 
   it("takes and drops one's own role at once, nobody else's", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const done = choose().mutate({ roleId: "r-reg", chosen: true });
     await vi.waitFor(() => expect(mine()).toEqual(["r-mod", "r-reg"]));
@@ -342,7 +277,7 @@ describe("choosing roles (GEL-163)", () => {
 
 describe("useUpdateRole", () => {
   it("applies the change and recomputes the caller's own flags", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const observer = new MutationObserver(
       client,
@@ -389,8 +324,8 @@ describe("useUpdateRole", () => {
   });
 
   it("does not let a failed click undo a later one; the burst ends with a refetch", async () => {
-    const first = held();
-    const second = held();
+    const first = Promise.withResolvers<Response>();
+    const second = Promise.withResolvers<Response>();
     const replies = [first, second];
     respond = (url) =>
       url.pathname === "/api/servers/s1"
@@ -437,7 +372,7 @@ describe("access changes during a burst", () => {
   });
 
   it("wait for the caller's own role writes, so a refetch cannot land between two clicks", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = (url) =>
       url.pathname === "/api/servers/s1" ? json(detail) : reply.promise;
     const observer = new MutationObserver(
@@ -463,7 +398,7 @@ describe("access changes during a burst", () => {
 
 describe("useDeleteRole", () => {
   it("drops the role from members and channels; the channel stays limited", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const observer = new MutationObserver(
       client,
@@ -502,7 +437,7 @@ describe("useDeleteRole", () => {
 
 describe("useSetMemberRoles", () => {
   it("replaces the member's roles in position order and keeps the answer", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const observer = new MutationObserver(
       client,
@@ -562,7 +497,7 @@ describe("useReorderRoles (GEL-317)", () => {
   beforeEach(() => clearToasts());
 
   it("renumbers the roles at once, sends the whole order and keeps the answer", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     client.setQueryData(keys().detail, {
       ...detail,
@@ -779,7 +714,7 @@ describe("a channel's category, from its dialog (GEL-174)", () => {
 describe("an access change during a move in the channel list", () => {
   // The read could answer with the order from between two moves.
   it("waits until the last move is saved", async () => {
-    const reply = held();
+    const reply = Promise.withResolvers<Response>();
     respond = () => reply.promise;
     const move = { kind: "channel", id: "spiele" } as const;
     const done = new MutationObserver(

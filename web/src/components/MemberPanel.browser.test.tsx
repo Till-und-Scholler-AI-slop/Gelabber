@@ -34,47 +34,25 @@ import {
 } from "../ws/live.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
+import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
 
 const SERVER = "s1";
 const at = "2026-12-01T00:00:00Z";
 
-const member = (user_id: string, role_ids: string[] = []): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: at,
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids,
-  status_text: null,
-  accent_color: null,
-  avatar_decoration: null,
-});
+const member = (user_id: string, role_ids: string[] = []): Member =>
+  fakeMember(user_id, user_id, {
+    role_ids,
+    status_text: null,
+    accent_color: null,
+    avatar_decoration: null,
+  });
 
 const role = (
   id: string,
   position: number,
   hoist: boolean,
   color: ServerRole["color"] = "blue",
-): ServerRole => ({
-  id,
-  server_id: SERVER,
-  name: id,
-  color,
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: at,
-});
+): ServerRole => fakeRole(id, id, { color, position, hoist });
 
 function server(members: Member[], roles: ServerRole[]): ServerDetail {
   return {

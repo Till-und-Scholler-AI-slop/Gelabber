@@ -15,7 +15,6 @@ import {
   allocateVideoBitrates,
   audioBitrate,
   sourceAudioBitrate,
-  cameraConstraints,
   micConstraints,
   resetMediaSettingsForTests,
   sharesSourceAudio,
@@ -23,7 +22,6 @@ import {
   useMediaSettings,
   videoSendBudget,
   videoConstraintLadder,
-  displayConstraints,
   asStreamProfile,
   videoConstraintsFor,
   isOverconstrainedError,
@@ -42,6 +40,16 @@ import {
   type MediaSettings,
 } from "./settings.ts";
 afterEach(resetMediaSettingsForTests);
+
+/** What a capture asks for first, with the chosen profile and camera. */
+function firstStep(kind: "camera" | "screen") {
+  const chosen = useMediaSettings.getState();
+  return videoConstraintLadder(
+    kind,
+    kind === "camera" ? chosen.cameraProfile : chosen.screenProfile,
+    chosen.videoInputId,
+  )[0];
+}
 
 describe("capture and explicit bandwidth preferences", () => {
   it("defaults to enhanced speech with no application bitrate cap", () => {
@@ -100,7 +108,7 @@ describe("capture and explicit bandwidth preferences", () => {
         useMediaSettings
           .getState()
           .patch({ cameraProfile: explicitStreamProfile(height, fps) });
-        expect(cameraConstraints()).toMatchObject({
+        expect(firstStep("camera")).toMatchObject({
           height: { ideal: height, max: height },
           frameRate: { ideal: fps, max: fps },
         });
@@ -333,12 +341,12 @@ describe("capture and explicit bandwidth preferences", () => {
   });
 
   it("preserves camera/display fallbacks, device hints and invalid saved profile recovery", async () => {
-    expect(cameraConstraints()).toEqual({
+    expect(firstStep("camera")).toEqual({
       width: { ideal: 1280, max: 1920 },
       height: { ideal: 720, max: 1080 },
       frameRate: { ideal: 30, max: 30 },
     });
-    expect(displayConstraints()).toEqual({
+    expect(firstStep("screen")).toEqual({
       width: { max: 1920 },
       height: { max: 1080 },
       frameRate: { ideal: 15, max: 30 },
@@ -614,50 +622,31 @@ describe("every setting on its own", () => {
   it("resets audio and video, and keeps devices, the camera background, push-to-talk, the shortcuts, the stage and notifications", () => {
     useMediaSettings.getState().patch(CHOSEN);
     resetAudioVideoSettings();
-    const {
-      audioInputId,
-      audioOutputId,
-      videoInputId,
-      cameraBackground,
-      hideOwnPicture,
-      onlyWithPicture,
-      pictureStats,
-      voiceInput,
-      shortcuts,
-      pttReleaseDelay,
-      joinMuted,
-      joinDeafened,
-      messageToasts,
-      voiceChatPreview,
-      desktopNotify,
-      messageSound,
-      openConversationSound,
-      unreadDot,
-      pushEnabled,
-      pushKinds,
-    } = CHOSEN;
+    const kept = [
+      "audioInputId",
+      "audioOutputId",
+      "videoInputId",
+      "cameraBackground",
+      "hideOwnPicture",
+      "onlyWithPicture",
+      "pictureStats",
+      "voiceInput",
+      "shortcuts",
+      "pttReleaseDelay",
+      "joinMuted",
+      "joinDeafened",
+      "messageToasts",
+      "voiceChatPreview",
+      "desktopNotify",
+      "messageSound",
+      "openConversationSound",
+      "unreadDot",
+      "pushEnabled",
+      "pushKinds",
+    ] as const;
     expect(settingsOf(useMediaSettings.getState())).toEqual({
       ...DEFAULT_MEDIA_SETTINGS,
-      audioInputId,
-      audioOutputId,
-      videoInputId,
-      cameraBackground,
-      hideOwnPicture,
-      onlyWithPicture,
-      pictureStats,
-      voiceInput,
-      shortcuts,
-      pttReleaseDelay,
-      joinMuted,
-      joinDeafened,
-      messageToasts,
-      voiceChatPreview,
-      desktopNotify,
-      messageSound,
-      openConversationSound,
-      unreadDot,
-      pushEnabled,
-      pushKinds,
+      ...Object.fromEntries(kept.map((key) => [key, CHOSEN[key]])),
     });
   });
 

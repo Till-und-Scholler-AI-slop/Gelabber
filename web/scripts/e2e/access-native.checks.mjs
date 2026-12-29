@@ -355,6 +355,7 @@ for (const [boundary, source] of Object.entries(stopChecks)) {
 
 import * as nativeInterface from "./native-evaluate.mjs";
 import * as teardown from "./teardown.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 async function independentSessionControl(
   t,
   {
@@ -424,23 +425,7 @@ async function independentSessionControl(
     "./media.mjs": { progress: async () => {} },
   };
   // The scenario sets its deadlines on the mocked clock too.
-  const context = vm.createContext({ Date });
-  const source = new vm.SourceTextModule(
-    await readFile(new URL("./access.mjs", import.meta.url), "utf8"),
-    { context },
-  );
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
+  const source = await loadMocked("./access.mjs", mocks, { Date });
   const h = {
     setIsolation: () => {},
     browser: {
@@ -472,7 +457,7 @@ async function independentSessionControl(
       }
     },
   };
-  await source.namespace.accessScenarios(h, {
+  await source.accessScenarios(h, {
     owner,
     textPath: "/s/control/c/chat",
     voicePath: "/s/control/c/voice",

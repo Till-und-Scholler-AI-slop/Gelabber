@@ -1,21 +1,19 @@
 // The header's search across a server or all DMs (GEL-137): the real message
 // pane, whose server answers each of the three searches with other hits.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
   useBlockedIds: () => new Set(["blocked"]),
 }));
 
-import { useSession } from "../auth/store.ts";
-import { MessagePane } from "../components/MessagePane.tsx";
 import type { WideSearch } from "./MessageSearch.tsx";
 import { requestSearch } from "./searchRequest.ts";
 import { rememberSearchesWide } from "./searchScope.ts";
 import type { Message } from "./types.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { renderMessagePane } from "../components/messagePane.testing.tsx";
 
 const hit = (
   id: string,
@@ -112,27 +110,12 @@ beforeEach(() => {
   searches = [];
   asked = [];
   rememberSearchesWide(true);
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) =>
       Promise.resolve(
-        new Response(
-          JSON.stringify(answer(new URL(String(input), location.href))),
-          { headers: { "Content-Type": "application/json" } },
-        ),
+        Response.json(answer(new URL(String(input), location.href))),
       ),
     ),
   );
@@ -156,40 +139,23 @@ function renderPane(
   hidden?: WideSearch["hidden"],
 ) {
   open.mockClear();
-  return render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          title={<h1>eins</h1>}
-          channelId="c1"
-          channelName="eins"
-          path="/servers/s1/c1"
-          canSend
-          canReact
-          peer={
-            scope?.in === "dms"
-              ? { id: "u2", name: "Bea", avatar_url: null }
-              : undefined
-          }
-          wideSearch={
-            scope
-              ? {
-                  scope,
-                  place: (message) => `#${message.channel_id}`,
-                  open,
-                  members: PEOPLE,
-                  hidden,
-                }
-              : undefined
-          }
-        />
-      </div>
-    </QueryClientProvider>,
-  );
+  return renderMessagePane({
+    channelName: "eins",
+    path: "/servers/s1/c1",
+    peer:
+      scope?.in === "dms"
+        ? { id: "u2", name: "Bea", avatar_url: null }
+        : undefined,
+    wideSearch: scope
+      ? {
+          scope,
+          place: (message) => `#${message.channel_id}`,
+          open,
+          members: PEOPLE,
+          hidden,
+        }
+      : undefined,
+  });
 }
 
 const hitOf = (message: Message) =>

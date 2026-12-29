@@ -15,80 +15,26 @@ import { serverKeys, useRawServer } from "./queries.ts";
 import { RulesBanner, RulesLink } from "./Rules.tsx";
 import { useRulesState } from "./rulesState.ts";
 import type { ServerDetail } from "./types.ts";
+import { fakeMember, fakeRole, fakeServerDetail } from "./fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
 // Mira joined Jonas's server, which has rules and roles to choose.
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",
-  created_at,
   role: "member",
   role_choice: true,
   needs_rules: true,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
   permissions: ["send_messages"],
   member_permissions: ["send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [
-    {
-      user_id: "mira",
-      name: "Mira",
-      username: "mira",
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: created_at,
-      deactivated: false,
-      bot: false,
-      role: "member",
-      role_ids: [],
-    },
-  ],
+  members: [fakeMember("mira", "Mira")],
   roles: [
-    {
-      id: "r-games",
-      server_id: "s1",
-      name: "Spiele",
-      color: "blue",
-      color2: null,
-      icon: null,
-      permissions: [],
-      position: 0,
-      hoist: false,
-      mentionable: false,
-      description: null,
-      self_assignable: true,
-      created_at,
-    },
+    fakeRole("r-games", "Spiele", { position: 0, self_assignable: true }),
   ],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
   rules: { text: "**Seid nett** zueinander", required: true, version: 1 },
-};
+});
 
 /** What the server holds; accepting answers for its version. */
 let served: ServerDetail;
@@ -96,28 +42,13 @@ let accepted: number[];
 let client: QueryClient;
 
 const answer = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  Response.json(body, { status });
 
 beforeEach(() => {
   served = SERVER;
   accepted = [];
   useRulesState.setState({ opened: null, closed: new Set() });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "mira",
-      email: "mira@example.test",
-      name: "Mira",
-      username: "mira",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
+  signIn("mira", "Mira", { email: "mira@example.test", created_at });
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });

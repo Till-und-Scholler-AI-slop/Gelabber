@@ -70,6 +70,7 @@ vi.mock("../discover/queries.ts", () => ({
 
 import { RequestJoinDialog } from "../components/DirectoryDialogs.tsx";
 import { DiscoverPage, DiscoverRow, DiscoverSidebar } from "./DiscoverPage.tsx";
+import { htmlText } from "../html.testing.ts";
 
 const LANGUAGES = [
   { code: "de", name: "Deutsch", listings: 3 },
@@ -113,11 +114,6 @@ beforeEach(() => {
 });
 afterEach(() => setLocale("de", { persist: false }));
 
-const text = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 const row = (overrides: Partial<Listing> = {}) =>
   renderToStaticMarkup(
     <DiscoverRow
@@ -158,7 +154,7 @@ describe("Entdecken", () => {
 
   it("says when nothing was found", () => {
     fixture.listings = { data: pages([]) };
-    expect(text(renderToStaticMarkup(<DiscoverPage />))).toContain(
+    expect(htmlText(renderToStaticMarkup(<DiscoverPage />))).toContain(
       "Keine Server gefunden.",
     );
   });
@@ -182,11 +178,11 @@ describe("Entdecken", () => {
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html.match(/class="discover-row"/g)).toHaveLength(2);
-    expect(text(html)).toContain("Deutsch · Kunst · 48 Mitglieder");
-    expect(text(html)).toContain("English · Lernen · 1 Mitglied");
-    expect(text(html)).toContain("Mehr laden");
+    expect(htmlText(html)).toContain("Deutsch · Kunst · 48 Mitglieder");
+    expect(htmlText(html)).toContain("English · Lernen · 1 Mitglied");
+    expect(htmlText(html)).toContain("Mehr laden");
     fixture.listings.hasNextPage = false;
-    expect(text(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
+    expect(htmlText(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
       "Mehr laden",
     );
   });
@@ -198,7 +194,7 @@ describe("Entdecken", () => {
       hasNextPage: true,
       isPlaceholderData: true,
     };
-    const html = text(renderToStaticMarkup(<DiscoverPage q="rust" />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage q="rust" />));
     expect(html).toContain("Filmclub");
     expect(html).not.toContain("Mehr laden");
   });
@@ -271,7 +267,7 @@ describe("Entdecken", () => {
       "discover-skeleton",
     );
     fixture.listings = { isError: true };
-    const failed = text(renderToStaticMarkup(<DiscoverPage />));
+    const failed = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(failed).toContain("Das Verzeichnis konnte nicht geladen werden.");
     expect(failed).toContain("Erneut versuchen");
   });
@@ -282,7 +278,7 @@ describe("Entdecken", () => {
       hasNextPage: true,
       isError: true,
     };
-    const html = text(renderToStaticMarkup(<DiscoverPage />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Filmclub");
     expect(html).toContain("Das Verzeichnis konnte nicht geladen werden.");
   });
@@ -306,7 +302,7 @@ describe("Entdecken", () => {
   it("speaks English", () => {
     setLocale("en", { persist: false });
     fixture.listings = { data: pages([listing({ join_mode: "request" })]) };
-    const html = text(renderToStaticMarkup(<DiscoverPage />));
+    const html = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Discover");
     expect(html).toContain("Deutsch · Art · 48 members");
     expect(html).toContain("Request to join");
@@ -381,11 +377,11 @@ describe("the request dialog", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(text(html)).toContain("Beitritt anfragen");
-    expect(text(html)).toContain("Anfrage an Modellbau-Keller");
-    expect(text(html)).toContain("Nachricht (optional)");
+    expect(htmlText(html)).toContain("Beitritt anfragen");
+    expect(htmlText(html)).toContain("Anfrage an Modellbau-Keller");
+    expect(htmlText(html)).toContain("Nachricht (optional)");
     expect(html).toContain('maxLength="300"');
-    expect(text(html)).toContain("Anfrage senden");
+    expect(htmlText(html)).toContain("Anfrage senden");
   });
 
   it("is closed without a server", () => {

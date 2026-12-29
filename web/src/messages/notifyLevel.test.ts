@@ -11,11 +11,8 @@ import {
   unreadLabel,
   wantsNotification,
 } from "./notifyLevel.ts";
-import {
-  conversationSetting,
-  type InServer,
-  type NotificationSetting,
-} from "./notificationSettings.ts";
+import { conversationSetting, type InServer } from "./notificationSettings.ts";
+import { fakeSetting } from "./notificationSettings.testing.ts";
 
 const NOW = Date.parse("2026-10-17T12:00:00Z");
 const later = "2026-10-17T13:00:00Z";
@@ -170,21 +167,6 @@ describe("servers where a mention waits", () => {
 });
 
 describe("a conversation without an unread row", () => {
-  const setting = (
-    scope: NotificationSetting["scope"],
-    id: string,
-    change: Partial<NotificationSetting>,
-  ): NotificationSetting => ({
-    scope,
-    id,
-    level: null,
-    muted: false,
-    muted_until: null,
-    voice: false,
-    live: null,
-    suppress_everyone: false,
-    ...change,
-  });
   const s1 = {
     id: "s1",
     defaultLevel: "all" as const,
@@ -192,7 +174,7 @@ describe("a conversation without an unread row", () => {
   };
 
   it("follows its server's own setting", () => {
-    const settings = [setting("server", "s1", { muted: true })];
+    const settings = [fakeSetting("server", "s1", { muted: true })];
     const muted = conversationSetting(settings, "c1", s1, 0);
     expect(wantsNotification(muted, { dm: false, mentioned: false }, 0)).toBe(
       false,
@@ -212,7 +194,7 @@ describe("a conversation without an unread row", () => {
     });
     expect(conversationSetting(undefined, "c1", s1, 0)).toBeUndefined();
     // Whether @everyone and @here count is the server's (GEL-207).
-    const ignoring = [setting("server", "s1", { suppress_everyone: true })];
+    const ignoring = [fakeSetting("server", "s1", { suppress_everyone: true })];
     expect(conversationSetting(ignoring, "c1", s1, 0)?.suppress_everyone).toBe(
       true,
     );
@@ -233,16 +215,16 @@ describe("a conversation without an unread row", () => {
       wantsNotification(conversationSetting([], "c1", quiet, 0), plain, 0),
     ).toBe(false);
     // The member's own choice for the server wins over the default.
-    const own = [setting("server", "s1", { level: "all" })];
+    const own = [fakeSetting("server", "s1", { level: "all" })];
     expect(conversationSetting(own, "c1", quiet, 0)?.level).toBe("all");
   });
 
   it("takes its own setting before its server's", () => {
     const settings = [
-      setting("server", "s1", { level: "none" }),
-      setting("channel", "c1", { level: "all" }),
-      setting("channel", "c2", { muted: true }),
-      setting("channel", "dm", { level: "mentions" }),
+      fakeSetting("server", "s1", { level: "none" }),
+      fakeSetting("channel", "c1", { level: "all" }),
+      fakeSetting("channel", "c2", { muted: true }),
+      fakeSetting("channel", "dm", { level: "mentions" }),
     ];
     const plain = { dm: false, mentioned: false };
     expect(conversationSetting(settings, "c1", s1, 0)?.level).toBe("all");
@@ -265,10 +247,10 @@ describe("a conversation without an unread row", () => {
   it("takes its category's level and mute between its own and the server's (GEL-171)", () => {
     const inCategory = { ...s1, categoryId: "k1" };
     const settings = [
-      setting("server", "s1", { level: "none" }),
-      setting("category", "k1", { level: "mentions", muted: true }),
-      setting("channel", "c2", { level: "all" }),
-      setting("channel", "c3", { muted: true }),
+      fakeSetting("server", "s1", { level: "none" }),
+      fakeSetting("category", "k1", { level: "mentions", muted: true }),
+      fakeSetting("channel", "c2", { level: "all" }),
+      fakeSetting("channel", "c3", { muted: true }),
     ];
     const at = (id: string, place: InServer = inCategory) =>
       conversationSetting(settings, id, place, 0);
@@ -287,16 +269,16 @@ describe("a conversation without an unread row", () => {
     const later = new Date(NOW + 3_600_000).toISOString();
     const gone = new Date(NOW - 60_000).toISOString();
     const both = [
-      setting("server", "s1", { muted: true, muted_until: soon }),
-      setting("channel", "c1", { muted: true, muted_until: later }),
+      fakeSetting("server", "s1", { muted: true, muted_until: soon }),
+      fakeSetting("channel", "c1", { muted: true, muted_until: later }),
     ];
     expect(conversationSetting(both, "c1", s1, NOW)).toMatchObject({
       muted: true,
       muted_until: later,
     });
     const expired = [
-      setting("server", "s1", { muted: true, muted_until: soon }),
-      setting("channel", "c1", { muted: true, muted_until: gone }),
+      fakeSetting("server", "s1", { muted: true, muted_until: soon }),
+      fakeSetting("channel", "c1", { muted: true, muted_until: gone }),
     ];
     expect(conversationSetting(expired, "c1", s1, NOW)).toMatchObject({
       muted: true,

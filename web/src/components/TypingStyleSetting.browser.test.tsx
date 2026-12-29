@@ -6,6 +6,7 @@ import { render } from "vitest-browser-react";
 import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import { TypingStyleSetting } from "./TypingStyleSetting.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const server = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api/client.ts", async (original) => ({
@@ -14,19 +15,7 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 afterEach(() => {
   server.api.mockReset();

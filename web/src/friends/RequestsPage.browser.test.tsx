@@ -27,6 +27,7 @@ vi.mock("../dms/api.ts", async (importOriginal) => ({
 }));
 
 import { RequestBar, RequestsPage } from "./RequestsPage.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const ada = { id: "ada", name: "Ada", avatar_url: null };
 const sent = new Date();
@@ -98,19 +99,7 @@ async function renderAt(address: string) {
 const row = () => page.getByRole("listitem");
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena");
   useToasts.setState({ toasts: [] });
   vi.mocked(listRequests).mockResolvedValue([request()]);
   vi.mocked(acceptRequest).mockReset();

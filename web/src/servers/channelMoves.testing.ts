@@ -2,6 +2,7 @@
 // then each category as "Name: channel channel"; a voice channel has a "*".
 
 import type { ServerDetail } from "./types.ts";
+import { fakeChannel, fakeServerDetail } from "./fixtures.testing.ts";
 
 const created_at = "2026-12-22T00:00:00Z";
 
@@ -11,54 +12,24 @@ export function serverOf(line: string): ServerDetail {
     names
       .split(" ")
       .filter(Boolean)
-      .map((name) => ({
-        id: name.replace("*", ""),
-        server_id: "s1",
-        category_id,
-        name: name.replace("*", ""),
-        kind: name.endsWith("*") ? ("voice" as const) : ("text" as const),
-        created_at,
-        limited: false,
-        role_ids: [],
-        user_limit: null,
-        audio_quality: "standard" as const,
-        topic: null,
-        content_warning: null,
-      }));
+      .map((name) =>
+        fakeChannel(name.replace("*", ""), {
+          category_id,
+          kind: name.endsWith("*") ? ("voice" as const) : ("text" as const),
+          created_at,
+        }),
+      );
   const parts = groups.map((group) => {
     const [, name = "", names = ""] = /^(.*?):(?: (.*))?$/.exec(group) ?? [];
     return { name, names };
   });
-  return {
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
+  return fakeServerDetail({
     id: "s1",
     name: "Spieleabend",
     owner_id: "u1",
     created_at,
     role: "owner",
     permissions: ["manage_channels"],
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
     categories: parts.map(({ name }) => ({
       id: name,
       server_id: "s1",
@@ -73,15 +44,7 @@ export function serverOf(line: string): ServerDetail {
       ...channels(loose, null),
       ...parts.flatMap(({ name, names }) => channels(names, name)),
     ],
-    members: [],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
-  };
+  });
 }
 
 /** The line `serverOf` reads, with loose text channels before voice ones. */

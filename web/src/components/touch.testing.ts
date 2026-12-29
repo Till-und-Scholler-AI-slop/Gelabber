@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+
 /** Touch events on an element, as a browser sends them for one finger:
  * `path` holds its way from where it lands, in screen pixels. */
 export function finger(target: Element) {
@@ -27,4 +29,18 @@ export function finger(target: Element) {
     /** The browser takes over, to scroll. */
     cancel: () => send("pointercancel", ...last),
   };
+}
+
+/** A touch screen as the main pointer, until the spy is restored. */
+export function coarsePointer() {
+  const real = window.matchMedia.bind(window);
+  return vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+    query === "(pointer: coarse)"
+      ? ({
+          matches: true,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList)
+      : real(query),
+  );
 }

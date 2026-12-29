@@ -6,12 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import type {
-  Channel,
-  Member,
-  ServerDetail,
-  ServerRole,
-} from "../servers/types.ts";
+import type { Channel, Member, ServerRole } from "../servers/types.ts";
 import "../index.css";
 
 const fixture = vi.hoisted(() => ({
@@ -35,68 +30,27 @@ vi.mock("../servers/queries.ts", async (importOriginal) => ({
 }));
 
 import { ChannelDialog } from "./ServerDialogs.tsx";
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const person = (user_id: string, role_ids: string[] = []): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
+const person = (user_id: string, role_ids: string[] = []): Member =>
+  fakeMember(user_id, user_id, {
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
-  created_at,
   role: "owner",
   permissions: ["manage_channels", "manage_server"],
   member_permissions: ["view_channels"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
   members: [
     person("lena"),
     person("jonas", ["r-mod"]),
@@ -104,28 +58,9 @@ const SERVER: ServerDetail = {
     person("ada"),
   ],
   roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
-const channel = (role_ids: string[]): Channel => ({
-  id: "spiele",
-  server_id: "s1",
-  category_id: null,
-  name: "spiele",
-  kind: "text",
-  created_at,
-  limited: true,
-  role_ids,
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-  member_ids: [],
 });
+const channel = (role_ids: string[]): Channel =>
+  fakeChannel("spiele", { limited: true, role_ids, member_ids: [] });
 
 beforeEach(() => {
   fixture.updates.length = 0;

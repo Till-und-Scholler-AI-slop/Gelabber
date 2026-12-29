@@ -24,7 +24,6 @@ vi.mock("../messages/search.ts", async (importOriginal) => ({
   messageContext: () => new Promise(() => {}),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { toneMicrophone } from "../messages/testTone.ts";
 import { loadDraft } from "../messages/drafts.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
@@ -34,6 +33,7 @@ import { useVoice } from "../voice/voiceStore.ts";
 import { Composer } from "./Composer.tsx";
 import { useToasts } from "./toasts.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 type Touches = { x: number; y: number }[];
 const touch = (type: string, touchPoints: Touches) =>
@@ -61,19 +61,7 @@ beforeEach(async () => {
   channel += 1;
   microphones.length = 0;
   sent.mutate.mockReset();
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   getUserMedia = vi.fn(opens);
   vi.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(
     getUserMedia as typeof navigator.mediaDevices.getUserMedia,

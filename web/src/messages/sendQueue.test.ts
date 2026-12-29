@@ -19,17 +19,13 @@ import {
 import { sendMessageAttempt, watchOutbox } from "./queries.ts";
 import type { Message } from "./types.ts";
 import { setVoice } from "./voiceMessage.ts";
+import { fakeUser } from "../auth/user.testing.ts";
+import { stubLocalStorage } from "../storage.testing.ts";
 
-const ada = {
-  id: "a",
-  name: "Ada",
-  username: "ada",
-  username_chosen: true,
+const ada = fakeUser("a", "Ada", {
   email: "a@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 const bob = { ...ada, id: "b", name: "Bob", email: "b@example.test" };
 const author = { id: ada.id, name: ada.name, avatar_url: null };
 const bobAuthor = { id: bob.id, name: bob.name, avatar_url: null };
@@ -47,11 +43,7 @@ const saved = (id: string, content: string, nonce: string): Message => ({
   created_at: "2026-09-28T00:00:00Z",
   edited_at: null,
 });
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (status: number, body: unknown) => Response.json(body, { status });
 
 /** A presign's answer. */
 const link = (id: string) =>
@@ -91,28 +83,7 @@ beforeEach(() => {
   up = true;
   answer = (post) =>
     json(201, saved(`server-${post.content}`, post.content, post.nonce));
-  stored = {};
-  vi.stubGlobal(
-    "localStorage",
-    new Proxy(
-      {
-        getItem: (key: string) => stored[key] ?? null,
-        setItem: (key: string, value: string) => {
-          stored[key] = value;
-        },
-        removeItem: (key: string) => {
-          delete stored[key];
-        },
-      },
-      {
-        ownKeys: () => Object.keys(stored),
-        getOwnPropertyDescriptor: () => ({
-          enumerable: true,
-          configurable: true,
-        }),
-      },
-    ),
-  );
+  stored = stubLocalStorage();
   vi.stubGlobal(
     "fetch",
     vi.fn((url: RequestInfo | URL, init: RequestInit = {}) => {

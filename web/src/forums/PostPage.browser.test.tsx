@@ -10,6 +10,7 @@ import {
   followed,
   ME,
   World,
+  message,
 } from "./forumWorld.testing.tsx";
 
 let world: World;
@@ -90,18 +91,10 @@ describe("before the content warning of its forum is confirmed (GEL-264)", () =>
               status: 200,
               body: {
                 messages: [
-                  {
-                    id: "m1",
-                    channel_id: "allgemein",
+                  message({
                     author: post!.author,
                     content: "Schau mal",
                     created_at: post!.created_at,
-                    edited_at: null,
-                    attachments: [],
-                    reactions: [],
-                    mentions: [],
-                    mention_everyone: false,
-                    revision: 1,
                     forward: {
                       created_at: post!.created_at,
                       origin: {
@@ -113,7 +106,7 @@ describe("before the content warning of its forum is confirmed (GEL-264)", () =>
                         message_id: "frage-1",
                       },
                     },
-                  },
+                  }),
                 ],
                 has_more: false,
               },

@@ -19,50 +19,17 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { ServerDetail } from "../servers/types.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Modellbau-Keller",
   owner_id: "u1",
   created_at: "2026-09-13T00:00:00Z",
   role: "owner",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const ANSWERS: Record<string, unknown> = {
   "/api/servers/s1/audit": { entries: [], next: null },
@@ -128,9 +95,7 @@ async function open(hold: readonly string[] = []) {
       const path = new URL(String(input), location.href).pathname;
       if (hold.includes(path))
         await new Promise<void>((resolve) => held.set(path, resolve));
-      return new Response(JSON.stringify(ANSWERS[path] ?? []), {
-        headers: { "Content-Type": "application/json" },
-      });
+      return Response.json(ANSWERS[path] ?? []);
     }),
   );
   const client = new QueryClient({

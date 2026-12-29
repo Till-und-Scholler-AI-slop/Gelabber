@@ -13,6 +13,7 @@ import { profileKeys } from "../profile/queries.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 import { UserProfilePanel } from "./UserProfilePanel.tsx";
 import { withCard } from "./profileStyle.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
 // Server rendering reads a store's initial state, so the signed-in user
 // comes from here.
@@ -141,16 +142,7 @@ describe("DM peer profile dialog", () => {
     const shown = actions(render());
     expect(shown.indexOf("Melden")).toBe(shown.indexOf("Blockieren") + 1);
 
-    session.user = {
-      id: PEER,
-      email: "bob@example.com",
-      name: "Bob",
-      username: "bob",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    };
+    session.user = fakeUser(PEER, "Bob");
     const mine = actions(render());
     expect(mine).not.toContain("Melden");
     expect(mine).not.toContain("Blockieren");

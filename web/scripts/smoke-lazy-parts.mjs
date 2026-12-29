@@ -17,6 +17,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { builtApp } from "./built-app.mjs";
+import {
+  SERVER,
+  channel,
+  commonAnswer,
+  id,
+  member,
+  person,
+  serverDetail,
+  serverRow,
+} from "./smoke-api.mjs";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 // Every lazy part of the app, by the module its chunk is named after: each
@@ -33,143 +43,28 @@ for (const file of await readdir(join(web, "src"), { recursive: true })) {
 assert.ok(parts.length > 0, "found no lazyPart() in src");
 const partChunk = new RegExp(`/(${parts.join("|")})-[^/]*\\.js$`);
 const ORIGIN = "https://lazy.test";
-const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const ME = id(6),
   JONAS = id(7),
-  SERVER = id(101),
   TEXT = id(201),
   VOICE = id(202);
-const AT = "2026-01-01T00:00:00Z";
 const permissions = [
   "send_messages",
   "send_files",
   "join_voice",
   "manage_server",
 ];
-const server = {
-  id: SERVER,
+const server = serverRow({
   name: "Wohnzimmer",
   owner_id: ME,
-  icon_url: null,
-  created_at: AT,
   role: "owner",
   permissions,
-  member_permissions: permissions,
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-};
-const channel = (cid, name, kind) => ({
-  id: cid,
-  server_id: SERVER,
-  category_id: null,
-  name,
-  kind,
-  created_at: AT,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
 });
-const person = (uid, name) => ({ id: uid, name, avatar_url: null });
-/** A member as `GET /api/servers/{id}` lists them. */
-const member = (userId, name, role) => ({
-  user_id: userId,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  joined_at: AT,
-  deactivated: false,
-  bot: false,
-  status_text: null,
-  accent_color: null,
-  avatar_decoration: null,
-  role_ids: [],
-  role,
-});
-const detail = {
-  ...server,
-  categories: [],
-  channels: [
-    channel(TEXT, "allgemein", "text"),
-    channel(VOICE, "Sofa", "voice"),
-  ],
-  members: [member(ME, "Lena", "owner"), member(JONAS, "Jonas", "member")],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+const detail = serverDetail(
+  server,
+  [channel(TEXT, "allgemein", "text"), channel(VOICE, "Sofa", "voice")],
+  [member(ME, "Lena", { role: "owner" }), member(JONAS, "Jonas")],
+);
 function answer(path) {
-  if (path === "/api/auth/session")
-    return {
-      user: {
-        ...person(ME, "Lena"),
-        email: "lena@example.test",
-        username: "lena",
-        username_chosen: true,
-        created_at: AT,
-        bio: null,
-        pronouns: null,
-        status_text: null,
-        accent_color: null,
-        banner_color: null,
-        banner_url: null,
-        avatar_decoration: null,
-        locale: "de",
-      },
-      csrf_token: "a".repeat(64),
-      operator: false,
-    };
-  if (path === "/api/servers") return [server];
-  if (path === `/api/servers/${SERVER}`) return detail;
-  if (
-    path === "/api/dms" ||
-    path === "/api/dms/requests" ||
-    path === "/api/messages/unread" ||
-    path === "/api/notification-settings" ||
-    path === "/api/category-notification-settings" ||
-    path === "/api/users/me/blocks"
-  )
-    return [];
-  // The DM button counts the requests that wait (GEL-242).
-  if (path === "/api/friends")
-    return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/notification-privacy")
-    return { hide_content: false, reactions: "dms", live_notices: true };
-  if (path === "/api/me/themes/v2")
-    return {
-      version: 2,
-      revision: 1,
-      active: "dark",
-      system: { light: "light", dark: "dark" },
-      useServerAccents: true,
-      customThemes: [],
-    };
   if (path.endsWith("/messages")) return { messages: [], has_more: false };
   if (
     path.endsWith("/invites") ||
@@ -177,7 +72,7 @@ function answer(path) {
     path.endsWith("/members/joins")
   )
     return [];
-  return {};
+  return commonAnswer(path, { user: person(ME, "Lena"), server, detail }) ?? {};
 }
 const { out, files, remove } = await builtApp("lazy");
 let browser;

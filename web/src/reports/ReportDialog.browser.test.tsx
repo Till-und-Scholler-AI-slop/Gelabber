@@ -12,11 +12,11 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
   api: sent.api,
 }));
 
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { ReportDialog } from "./ReportDialog.tsx";
 import type { ReportTarget } from "./types.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 beforeEach(() => {
   sent.blocked = [];
@@ -32,19 +32,7 @@ beforeEach(() => {
       return { id: "r1", created_at: "2026-12-16T12:00:00Z" };
     return undefined;
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("ada", "Ada");
 });
 
 async function report(target: ReportTarget) {

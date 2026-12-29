@@ -43,6 +43,8 @@ import { closeBookmarkDialogs } from "./dialogStore.ts";
 import "../components/ui/ui.css";
 import "../index.css";
 import "../components/chat.css";
+import { signIn } from "../auth/session.testing.ts";
+import { fakeRead } from "../messages/readState.testing.ts";
 
 const HOUR = 3_600_000;
 const bea = { id: "u2", name: "Bea", avatar_url: null };
@@ -79,20 +81,12 @@ const row = (id: string, more: Partial<Bookmark> = {}): Bookmark => ({
   saved: inChannel(messages.find((known) => known.id === id) ?? messages[0]!),
   ...more,
 });
-/** Read to its end: any other answer moves what a test is clicking. */
-const read: ReadState = {
-  channel_id: "c1",
-  server_id: "s1",
+const read = fakeRead({
   read_message_id: "m2",
   read_at: "2026-11-27T08:02:00Z",
   read_order: 2,
-  membership_at: "2026-11-01T00:00:00Z",
   latest_order: 2,
-  unread_count: 0,
-  mention_count: 0,
-  suppress_everyone: false,
-  content_hidden: false,
-};
+});
 
 /** What the server says of unread messages. */
 let unread: ReadState[];
@@ -164,26 +158,11 @@ beforeEach(() => {
       );
       return body === null
         ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify(body), {
-            status,
-            headers: { "Content-Type": "application/json" },
-          });
+        : Response.json(body, { status });
     }),
   );
   // Not `login`: it would sign the test pages beside this one out.
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 afterEach(() => {
