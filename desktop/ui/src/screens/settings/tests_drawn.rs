@@ -453,6 +453,62 @@ fn the_live_quality_says_when_it_waits_for_the_next_live() {
     });
 }
 
+/// GEL-837: a screen reader hears what each noise filter card and each
+/// slider of Settings › Audio is, and what it is set to.
+#[test]
+fn the_audio_settings_name_their_filters_and_sliders() {
+    use egui::accesskit::{Role, Toggled};
+    use gelabber_i18n::settings as texts;
+    with_config("audio-names", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        super::prefs::update(&h.ctx, |p| {
+            p.processing_mode = "strong".into();
+            p.gate_auto = false;
+            p.gate_threshold_db = -40.0;
+            p.input_gain = 1.5;
+            p.output_volume = 2.5;
+            p.source_audio_volume = 1.0;
+            p.call_sound_volume = 0.4;
+        });
+        h.run_steps(4);
+        for (mode, label, hint) in super::media::PROCESSING_MODES {
+            // "Stark" is also a choice for lowering the Live's sound.
+            let card = h
+                .query_all_by_role_and_label(Role::RadioButton, label())
+                .find(|n| n.accesskit_node().description().as_deref() == Some(hint()))
+                .unwrap_or_else(|| panic!("the card of {mode}"));
+            let on = Toggled::from(mode == "strong");
+            assert_eq!(card.accesskit_node().toggled(), Some(on), "{mode}");
+        }
+        let value = |h: &H, name: &str| {
+            h.get_by_role_and_label(Role::Slider, name)
+                .accesskit_node()
+                .value()
+        };
+        // As written beside it: 250 % sits at 150 of the track's 200.
+        for (name, shown) in [
+            (texts::media_input_gain(), texts::percent(150)),
+            (texts::media_output_calls(), texts::percent(250)),
+            (texts::media_output_live_sound(), texts::percent(100)),
+            (texts::media_output_call_sound_volume(), texts::percent(40)),
+        ] {
+            assert_eq!(value(&h, name), Some(shown), "{name}");
+        }
+        let threshold = value(&h, texts::media_gate_threshold()).expect("the threshold");
+        assert!(threshold.contains("40"), "{threshold}");
+
+        super::prefs::update(&h.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_release_delay = 300.0;
+        });
+        h.run_steps(4);
+        assert_eq!(
+            value(&h, texts::media_ptt_release_delay()).as_deref(),
+            Some("300 ms")
+        );
+    });
+}
+
 /// GEL-233: under the filter cards Settings › Audio says when the chosen
 /// filter does not run in the call: no filter at all on a microphone that
 /// does not run at 48 kHz, and how to fix it; Standard in Strong's place
@@ -1117,15 +1173,23 @@ fn lowering_the_lives_is_switched_on_under_the_output() {
             h.get_by_role_and_label(role, label).click();
             h.run_steps(4);
         };
+        // The noise filter "Stark" is a card with a description.
+        let strong = |h: &mut H| {
+            h.query_all_by_role_and_label(Role::RadioButton, "Stark")
+                .find(|n| n.accesskit_node().description().is_none())
+                .expect("the strength")
+                .click();
+            h.run_steps(4);
+        };
         assert_eq!(follows(&h), (None, false));
-        press(&mut h, Role::RadioButton, "Stark");
+        strong(&mut h);
         press(
             &mut h,
             Role::Switch,
             "Live-Ton absenken, wenn jemand spricht",
         );
         assert_eq!(follows(&h), (Some(DuckingStrength::Medium), false));
-        press(&mut h, Role::RadioButton, "Stark");
+        strong(&mut h);
         press(&mut h, Role::Switch, "Auch wenn du selbst sprichst");
         assert_eq!(follows(&h), (Some(DuckingStrength::Strong), true));
     });

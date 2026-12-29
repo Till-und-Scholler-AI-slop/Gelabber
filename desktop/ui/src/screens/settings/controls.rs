@@ -633,6 +633,10 @@ pub fn radio_card(
     let d = Block::wrapped(ui, desc, text::META, c.muted, text_w);
     let h = 1.0 + 12.0 + l.height() + 2.0 + d.height() + 12.0 + 1.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, h.max(44.0)), Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, label));
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_description(desc));
     let id = scoped(ui.ctx(), Id::unique(("gelabber-radio-card", id)));
     let hover = eased(ui.ctx(), id, response.hovered(), c.panel, c.hover);
     let (fill, border) = if checked {
@@ -858,19 +862,28 @@ fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
 
 /// `.lr-range`: a 4px track filled with accent up to the value and a
 /// 14px thumb with its halo; 20px tall. Arrow keys step it.
+///
+/// Screen readers get `label` as its name and `shown`, the value as it is
+/// written beside it (`aria-valuetext`).
 pub fn slider(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
     value: &mut f64,
-    min: f64,
-    max: f64,
-    step: f64,
+    (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, None, value, (min, max, step), disabled)
+    range(
+        ui,
+        id,
+        (label, Some(shown)),
+        value,
+        (min, max, step),
+        disabled,
+    )
 }
 
-/// [`slider`] with an accessible name (`aria-label`).
+/// [`slider`] whose value is read as its number.
 pub fn slider_named(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -879,13 +892,13 @@ pub fn slider_named(
     (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, Some(label), value, (min, max, step), disabled)
+    range(ui, id, (label, None), value, (min, max, step), disabled)
 }
 
 fn range(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
-    label: Option<&str>,
+    (label, shown): (&str, Option<&str>),
     value: &mut f64,
     (min, max, step): (f64, f64, f64),
     disabled: bool,
@@ -936,10 +949,12 @@ fn range(
         *value += steps * step;
     }
     *value = value.clamp(min, max);
-    if let Some(label) = label {
-        let shown = *value;
-        response.widget_info(|| egui::WidgetInfo::slider(!disabled, shown, label));
-    }
+    let number = *value;
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::slider(!disabled, number, label);
+        info.current_text_value = shown.map(str::to_owned);
+        info
+    });
     let t = ((*value - min) / (max - min)).clamp(0.0, 1.0) as f32;
     let alpha = if disabled { 0.45 } else { 1.0 };
     let painter = ui.painter();

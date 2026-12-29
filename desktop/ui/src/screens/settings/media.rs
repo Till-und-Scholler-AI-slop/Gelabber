@@ -241,6 +241,7 @@ fn status(ui: &mut Ui, id: &str, words: &str) {
 fn slider(
     ui: &mut Ui,
     id: &str,
+    label: &str,
     value: &mut f64,
     min: f64,
     max: f64,
@@ -260,7 +261,7 @@ fn slider(
     let range = Rect::from_min_size(top, vec2(range_w, 20.0));
     let mut changed = false;
     controls::place(ui, UiBuilder::new().max_rect(range), |ui| {
-        changed = controls::slider(ui, id, value, min, max, step, disabled);
+        changed = controls::slider(ui, id, (label, suffix), value, (min, max, step), disabled);
     });
     out.paint(
         ui.painter(),
@@ -545,6 +546,7 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
             slider(
                 ui,
                 "gate-threshold",
+                texts::media_gate_threshold(),
                 &mut p.gate_threshold_db,
                 gelabber_call::logic::GATE_THRESHOLD_MIN,
                 gelabber_call::logic::GATE_THRESHOLD_MAX,
@@ -633,6 +635,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if slider(
                 ui,
                 "input-gain",
+                texts::media_input_gain(),
                 &mut v,
                 0.0,
                 200.0,
@@ -699,6 +702,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 slider(
                     ui,
                     "ptt-release-delay",
+                    texts::media_ptt_release_delay(),
                     &mut p.ptt_release_delay,
                     0.0,
                     1000.0,
@@ -763,6 +767,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if slider(
                 ui,
                 "output-volume",
+                texts::media_output_calls(),
                 &mut pos,
                 0.0,
                 200.0,
@@ -780,6 +785,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if slider(
                 ui,
                 "source-audio-volume",
+                texts::media_output_live_sound(),
                 &mut pos,
                 0.0,
                 200.0,
@@ -862,6 +868,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             slider(
                 ui,
                 "call-sound-volume",
+                texts::media_output_call_sound_volume(),
                 &mut p.call_sound_volume,
                 0.0,
                 1.0,

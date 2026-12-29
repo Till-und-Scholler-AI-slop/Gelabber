@@ -886,6 +886,43 @@ fn choosing_a_microphone_without_one_opens_its_settings() {
     );
 }
 
+/// GEL-837: a screen reader hears what the sliders of a call's quick
+/// settings are and what they are set to.
+#[test]
+fn the_quick_settings_name_their_sliders() {
+    use egui::accesskit::Role;
+    use gelabber_i18n::voice_settings as texts;
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call, bar);
+    prefs::update(&h.ctx, |p| {
+        p.input_gain = 1.5;
+        p.output_volume = 2.5;
+        p.source_audio_volume = 1.0;
+    });
+    h.run_steps(4);
+    let value = |h: &H, name: &str| {
+        h.get_by_role_and_label(Role::Slider, name)
+            .accesskit_node()
+            .value()
+    };
+    h.get_by_label("Eingabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(value(&h, texts::input_gain()), Some(texts::percent("150")));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(6);
+    h.get_by_label("Ausgabeeinstellungen").click();
+    h.run_steps(6);
+    assert_eq!(
+        value(&h, texts::output_calls()),
+        Some(texts::percent("250"))
+    );
+    assert_eq!(
+        value(&h, texts::output_live_sound()),
+        Some(texts::percent("100"))
+    );
+}
+
 /// GEL-515 (F23): the system default names its device first.
 #[test]
 fn the_system_default_names_its_device_first() {
