@@ -915,21 +915,23 @@ async fn context(
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
     // caller's join (GEL-329): an older target is not found.
+    // The subqueries bound the index of the channel; joined to `target`, the
+    // comparison is only a filter and can walk every channel's messages.
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
         "WITH target AS (SELECT m.created_at,m.id FROM messages m WHERE m.channel_id=$1 AND m.id=$2
             AND (NOT m.sender_only OR m.author_id=$3) AND ",
         written_from!("4"),
         "),
         selected AS (
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)<(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)<((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
              AND ",
         written_from!("4"),
         "
            ORDER BY m.created_at DESC,m.id DESC LIMIT 30)
           UNION ALL
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)>=(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)>=((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
            ORDER BY m.created_at,m.id LIMIT 31)
         ) SELECT ",
         message_columns!("3"),
