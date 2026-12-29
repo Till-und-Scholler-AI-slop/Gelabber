@@ -1103,6 +1103,9 @@ pub struct PanelState {
     keep_after_save: Option<&'static str>,
     /// The draft or card to open once "discard?" was answered yes.
     after_discard: Option<Box<Pending2>>,
+    /// The theme the open question "delete?" names: another device can
+    /// change the selection under it.
+    deleting: Option<String>,
     sending: Option<SendDialog>,
     /// The workbench's height last frame, for its sticky stop.
     bench_h: f32,
@@ -1317,10 +1320,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, viewport: Rect) {
             Pending2::Use(id) => use_theme(ui, app, s, &doc, &id),
         }
     }
-    if let Some(true) = controls::answer(&ctx, "theme-delete")
-        && change(&ctx, app, Op::Delete(chosen.id.clone()))
+    if let Some(yes) = controls::answer(&ctx, "theme-delete")
+        && let Some(id) = s.deleting.take().filter(|_| yes)
+        && change(&ctx, app, Op::Delete(id.clone()))
     {
-        if own.as_ref() == Some(&chosen.id) {
+        if own.as_ref() == Some(&id) {
             set_own_theme(&ctx, None);
         }
         preview::end(&ctx);
@@ -2003,6 +2007,7 @@ fn workbench(
                 )
                 .clicked()
             {
+                s.deleting = Some(chosen.id.clone());
                 controls::ask(
                     &ctx,
                     Confirm::danger(
@@ -3082,6 +3087,64 @@ mod tests {
         wait_for(&mut harness, "the sidebars' colours", |h| {
             draft(h).is_some_and(|t| t.version == 2 && t.colors.sidebar_text.is_some())
         });
+    }
+
+    /// GEL-840: "delete?" deletes the theme it names, also when another
+    /// device chose another one before the answer.
+    #[test]
+    fn the_theme_named_in_the_question_is_deleted() {
+        use crate::app::testkit::{FakeApi, Reply, launcher, wait_for_label, wait_until};
+        use egui::accesskit::Role;
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = crate::platform::paths::testing::TempConfig::new("themes-delete-named");
+        let custom = |name: &str| gelabber_client::Theme {
+            name: name.into(),
+            ..copy_theme(&preset("nord"))
+        };
+        let (named, other) = (custom("Abend"), custom("Morgen"));
+        let saved = Arc::new(Mutex::new(ThemeDocument {
+            revision: 1,
+            active: named.id.clone(),
+            custom_themes: vec![named, other.clone()],
+            ..ThemeDocument::default()
+        }));
+        let store = saved.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, body| {
+            let mut doc = store.lock();
+            match (method, path) {
+                ("PUT", "/me/themes/v2") => {
+                    *doc = serde_json::from_str(body).expect("a document");
+                    doc.revision += 1;
+                }
+                ("GET", "/me/themes/v2") => {}
+                _ => return crate::app::testkit::workspace(method, path),
+            }
+            Some(Reply::json(serde_json::to_value(&*doc).unwrap()))
+        });
+        let mut harness = launcher(&api, "/settings/themes");
+        harness.set_size(vec2(1280.0, 1600.0));
+        click_role(&mut harness, Role::Button, "Löschen");
+        wait_for_label(&mut harness, "Theme „Abend“ löschen?");
+
+        {
+            let mut doc = saved.lock();
+            doc.active = other.id.clone();
+            doc.revision = 2;
+        }
+        api.gateway.push(serde_json::json!({"op": "th", "n": 2}));
+        wait_until(&mut harness, "the other device's choice", |h| {
+            let app = h.state_mut().app().expect("the app");
+            app.client()
+                .with_state(|s| s.themes.as_ref().is_some_and(|t| t.active == other.id))
+        });
+        harness.run_steps(2);
+        click_last(&mut harness, Role::Button, "Löschen");
+        wait_until(&mut harness, "the deletion", |_| {
+            saved.lock().custom_themes.len() == 1
+        });
+        let doc = saved.lock();
+        assert_eq!(doc.custom_themes[0].name, "Morgen");
+        assert_eq!(doc.active, other.id);
     }
 
     #[test]
