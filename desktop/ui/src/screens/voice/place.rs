@@ -269,7 +269,11 @@ pub fn invite(ui: &mut Ui, app: &AppCtx, at: At, guest: &Guest) -> bool {
     };
     body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !asked, &said));
     let ui = &mut child(ui, at.shown);
-    let pulse = if asked { look::waiting_opacity(ui) } else { 0.0 };
+    let pulse = if asked {
+        look::waiting_opacity(ui)
+    } else {
+        0.0
+    };
     waiting(ui, app, at.circle, guest, body.hovered(), pulse);
     let width = at.place.width();
     let name = text::line(ui, &guest.name, text::META.weight(600.0), c.muted, width);

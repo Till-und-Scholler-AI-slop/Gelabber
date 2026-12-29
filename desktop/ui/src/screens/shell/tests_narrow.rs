@@ -116,7 +116,7 @@ fn a_narrow_window_gives_the_page_the_side_columns_room() {
 
     // The member list shows over the page, which keeps its width.
     h.get_by_label(chat::header_members_show()).click();
-    h.run_steps(4);
+    wait_until_idle(&mut h);
     assert!(shown(&h, &owner));
     assert!(close(
         rect(&h, chat::header_members_hide()).right(),
@@ -125,7 +125,7 @@ fn a_narrow_window_gives_the_page_the_side_columns_room() {
 
     // The channel list takes its place.
     h.get_by_label(shell::channel_list_toggle()).click();
-    h.run_steps(4);
+    wait_until_idle(&mut h);
     assert!(shown(&h, "musik"));
     assert!(!shown(&h, &owner));
 

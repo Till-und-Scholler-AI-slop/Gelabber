@@ -275,6 +275,11 @@ pub fn close_drawer(ctx: &Context) {
     set_drawer(ctx, None);
 }
 
+/// Whether a narrow window has a side column open for now.
+pub fn drawer_open(ctx: &Context) -> bool {
+    drawer(ctx).is_some()
+}
+
 /// Closes a drawer whose column the window now has room for, so a window
 /// narrowed again starts without it.
 pub fn settle_drawer(ctx: &Context) {

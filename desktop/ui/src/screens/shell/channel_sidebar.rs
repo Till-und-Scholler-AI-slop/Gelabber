@@ -2717,7 +2717,7 @@ mod tests {
                 let row = h.get_by_role_and_label(Role::Button, "Plaudern");
                 row.rect().top()
             };
-            let mut turn = |h: &mut Harness, steps: usize| {
+            let turn = |h: &mut Harness, steps: usize| {
                 h.get_by_role_and_label(Role::Button, "Textkanäle").click();
                 h.run_steps(steps);
                 below(h)
