@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
-use crate::gateway::GatewayStatus;
+use crate::gateway::{GatewayStatus, Refusal};
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
@@ -584,10 +584,9 @@ pub struct State {
     /// its data loaded: a call a start would join again stays left.
     pub voice_moved: bool,
     pub gateway: GatewayStatus,
-    /// Why the gateway's upgrade is turned down (`HTTP 403`, `TLS: …`,
-    /// `too_many_connections`) while it retries only slowly; `None` once
-    /// it opens.
-    pub gateway_refused: Option<String>,
+    /// Why the gateway's upgrade is turned down while it retries only
+    /// slowly; `None` once it opens.
+    pub gateway_refused: Option<Refusal>,
     pub view: View,
     pub ops: HashMap<String, OpState>,
     /// Roles the user just picked (`true`) or handed back, by role, until

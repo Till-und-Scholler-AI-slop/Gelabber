@@ -208,7 +208,7 @@ impl Client {
                 self.reopen_whiteboards();
                 self.schedule_recovery(false);
             }
-            GatewayEvent::Refused(reason) => self.write(|s| s.gateway_refused = reason),
+            GatewayEvent::Refused(refusal) => self.write(|s| s.gateway_refused = refusal),
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }

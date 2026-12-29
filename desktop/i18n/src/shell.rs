@@ -30,8 +30,6 @@ crate::strings! {
     logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
     logout_confirm = "Abmelden" | "Sign out";
 
-    connection_offline = "Keine Verbindung – dein Gerät ist offline"
-        | "No connection – your device is offline";
     connection_reconnecting = "Keine Verbindung – wird wiederhergestellt…"
         | "No connection – reconnecting…";
     connection_restored = "Verbindung wiederhergestellt" | "Connection restored";
@@ -463,10 +461,10 @@ pub fn removed_banned_from(server: &str) -> String {
 
 /// The desktop app's own: the server turned the upgrade down, with why
 /// ("HTTP 403").
-pub fn connection_refused_with(reason: &str) -> String {
+pub fn connection_refused_with(status: u16) -> String {
     match get() {
-        Locale::De => format!("Keine Verbindung – vom Server abgelehnt ({reason})"),
-        Locale::En => format!("No connection – refused by the server ({reason})"),
+        Locale::De => format!("Keine Verbindung – vom Server abgelehnt (HTTP {status})"),
+        Locale::En => format!("No connection – refused by the server (HTTP {status})"),
     }
 }
 

@@ -4,7 +4,7 @@
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::GatewayStatus;
-use gelabber_client::gateway::TOO_MANY_CONNECTIONS_REASON;
+use gelabber_client::gateway::Refusal;
 use gelabber_i18n::shell;
 
 use crate::icons::{self, Icon};
@@ -18,30 +18,22 @@ pub const RESTORED: f64 = 3.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    Offline,
     Reconnecting,
     /// The server or TLS turned the upgrade down, or the server closed the
     /// socket for the account's socket limit (`State::gateway_refused`):
     /// retrying is slow, so it shows at once with why.
-    Refused(String),
+    Refused(Refusal),
     Restored,
 }
 
 impl Notice {
     pub fn text(&self) -> String {
         match self {
-            Self::Offline => shell::connection_offline().into(),
             Self::Reconnecting => shell::connection_reconnecting().into(),
-            Self::Refused(reason) if reason.starts_with("TLS") => {
-                shell::connection_certificate().into()
-            }
-            Self::Refused(reason) if reason.starts_with("HTTP ") => {
-                shell::connection_refused_with(reason)
-            }
-            Self::Refused(reason) if reason == TOO_MANY_CONNECTIONS_REASON => {
-                shell::connection_too_many().into()
-            }
-            Self::Refused(_) => shell::connection_refused().into(),
+            Self::Refused(Refusal::Tls) => shell::connection_certificate().into(),
+            Self::Refused(Refusal::Http(status)) => shell::connection_refused_with(*status),
+            Self::Refused(Refusal::TooManyConnections) => shell::connection_too_many().into(),
+            Self::Refused(Refusal::Other) => shell::connection_refused().into(),
             Self::Restored => shell::connection_restored().into(),
         }
     }
@@ -71,10 +63,7 @@ impl Notices {
     }
 
     fn troubled(&self) -> bool {
-        matches!(
-            self.notice,
-            Some(Notice::Offline | Notice::Reconnecting | Notice::Refused(_))
-        )
+        matches!(self.notice, Some(Notice::Reconnecting | Notice::Refused(_)))
     }
 
     /// `update({status, online})` plus the timers that ran out by `now`;
@@ -82,8 +71,7 @@ impl Notices {
     pub fn update(
         &mut self,
         status: GatewayStatus,
-        online: bool,
-        refused: Option<&str>,
+        refused: Option<Refusal>,
         now: f64,
     ) -> Option<Notice> {
         if self.delay_until.is_some_and(|at| now >= at) {
@@ -101,16 +89,12 @@ impl Notices {
                 self.restored_until = None;
                 self.show(None, now);
             }
-            _ if !online => {
+            GatewayStatus::Connecting | GatewayStatus::Reconnecting
+                if let Some(refusal) = refused =>
+            {
                 self.delay_until = None;
                 self.restored_until = None;
-                self.show(Some(Notice::Offline), now);
-            }
-            GatewayStatus::Connecting | GatewayStatus::Reconnecting if refused.is_some() => {
-                self.delay_until = None;
-                self.restored_until = None;
-                let reason = refused.unwrap_or_default().to_owned();
-                self.show(Some(Notice::Refused(reason)), now);
+                self.show(Some(Notice::Refused(refusal)), now);
             }
             GatewayStatus::Open => {
                 self.delay_until = None;
@@ -157,13 +141,13 @@ pub fn notices(ctx: &egui::Context) -> Notices {
 }
 
 /// Updates the notice from the gateway and paints the pill over the page.
-pub fn show(ui: &mut Ui, status: GatewayStatus, refused: Option<&str>) {
+pub fn show(ui: &mut Ui, status: GatewayStatus, refused: Option<Refusal>) {
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
     let mut notices = notices(&ctx);
     // The desktop has no navigator.onLine; a lost network shows as a
     // socket that does not come back.
-    let notice = notices.update(status, true, refused, now);
+    let notice = notices.update(status, refused, now);
     if let Some(at) = notices.next_timer() {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
     }
@@ -291,39 +275,20 @@ mod tests {
     }
 
     #[test]
-    fn offline_shows_at_once() {
-        let mut n = Notices::default();
-        assert_eq!(
-            n.update(GatewayStatus::Reconnecting, false, None, 0.0),
-            Some(Notice::Offline)
-        );
-        assert_eq!(
-            n.update(GatewayStatus::Open, true, None, 1.0),
-            Some(Notice::Restored)
-        );
-        assert_eq!(n.update(GatewayStatus::Open, true, None, 4.1), None);
-    }
-
-    #[test]
     fn a_refused_upgrade_shows_at_once_with_why() {
         let mut n = Notices::default();
-        let refused = n.update(GatewayStatus::Reconnecting, true, Some("HTTP 403"), 0.0);
-        assert_eq!(refused, Some(Notice::Refused("HTTP 403".into())));
+        let refused = n.update(GatewayStatus::Reconnecting, Some(Refusal::Http(403)), 0.0);
+        assert_eq!(refused, Some(Notice::Refused(Refusal::Http(403))));
         assert_eq!(
             refused.unwrap().text(),
             "Keine Verbindung – vom Server abgelehnt (HTTP 403)"
         );
         // It stays past the reconnect delay while the slow retry runs.
         assert!(matches!(
-            n.update(GatewayStatus::Connecting, true, Some("HTTP 403"), 10.0),
+            n.update(GatewayStatus::Connecting, Some(Refusal::Http(403)), 10.0),
             Some(Notice::Refused(_))
         ));
-        let tls = n.update(
-            GatewayStatus::Reconnecting,
-            true,
-            Some("TLS: bad cert"),
-            11.0,
-        );
+        let tls = n.update(GatewayStatus::Reconnecting, Some(Refusal::Tls), 11.0);
         assert_eq!(
             tls.unwrap().text(),
             "Keine Verbindung – das Zertifikat des Servers wird nicht akzeptiert"
@@ -331,8 +296,7 @@ mod tests {
         // Over the account's socket limit (GEL-541): what to do about it.
         let limited = n.update(
             GatewayStatus::Reconnecting,
-            true,
-            Some(TOO_MANY_CONNECTIONS_REASON),
+            Some(Refusal::TooManyConnections),
             11.5,
         );
         assert_eq!(
@@ -341,7 +305,7 @@ mod tests {
         );
         // Accepted again: restored, like any other comeback.
         assert_eq!(
-            n.update(GatewayStatus::Open, true, None, 12.0),
+            n.update(GatewayStatus::Open, None, 12.0),
             Some(Notice::Restored)
         );
     }
