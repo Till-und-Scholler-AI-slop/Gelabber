@@ -90,12 +90,15 @@ jobs:
       # --no-renames lists a move's source too; quotePath=false leaves non-ASCII paths unquoted.
       # A push runs the areas its commits touch, as a pull request does (GEL-360);
       # the caches of the others stay valid. Without a starting point, or on main: all.
+      # Backend, web and deploy do not run again where the merged pull request's
+      # run passed this tree (tested_tree.py passed, GEL-771).
       # Dependabot's pull requests to main are never merged (.github/dependabot.yml):
       # none of their areas runs, and ci-ok passes (GEL-578).
       - name: Areas
         id: areas
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEVER_MERGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.base_ref == 'main' }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
           REUSED_RUN: ${{ steps.reuse.outputs.run }}
@@ -120,7 +123,10 @@ jobs:
           elif [ "$EVENT" = push ] && [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
               && git fetch --quiet --depth=1 origin "$BEFORE" && git cat-file -e "$BEFORE^{commit}"; then
             echo "Areas changed since $BEFORE." | tee -a "$GITHUB_STEP_SUMMARY"
-            git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
+            changed="$(git -c core.quotePath=false diff --no-renames --name-only "$BEFORE" HEAD)"
+            passed="$(python3 .github/workflows/scripts/tested_tree.py passed <<< "$changed")"
+            echo "Passed by the pull request's run, not run again: ${passed:-none}." | tee -a "$GITHUB_STEP_SUMMARY"
+            python3 .github/workflows/scripts/changes.py --passed "$passed" <<< "$changed" >> "$GITHUB_OUTPUT"
           else
             python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
           fi
