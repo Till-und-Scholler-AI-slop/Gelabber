@@ -132,9 +132,9 @@ pub const FEEDBACK_FORM_PER_HOUR: i64 = 20;
 pub const FEEDBACK_FORM_PER_DAY: i64 = 100;
 
 /// Frames one WebSocket may send per minute, and how many at once (GEL-55).
-/// Every frame costs a session and access check in the gateway pool. The
-/// burst covers a reconnect, which subscribes to every text channel of the
-/// open server and every DM at once.
+/// Every frame but a heartbeat or a cursor costs a session and access check
+/// in the gateway pool. The burst covers a reconnect, which subscribes to
+/// every text channel of the open server and every DM at once.
 pub const WS_FRAMES: FrameRate = FrameRate {
     per_min: 1200,
     burst: 300,
