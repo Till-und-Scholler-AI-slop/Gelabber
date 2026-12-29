@@ -21,6 +21,8 @@
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
+use std::sync::Arc;
+
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{
@@ -129,10 +131,22 @@ impl Owner {
     }
 }
 
+/// What stands over the entries, `width` wide: the topic, in the menu of a
+/// conversation's name. Returns whether the menu closes.
+#[derive(Clone)]
+pub struct Above(pub Arc<dyn Fn(&mut Ui, f32) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for Above {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Above")
+    }
+}
+
 /// The open menu.
 #[derive(Clone, Debug)]
 pub struct Open {
     pub owner: Owner,
+    pub above: Option<Above>,
     /// The row (or its "…") it hangs under.
     pub anchor: Rect,
     /// What takes focus back when it closes.
@@ -146,9 +160,21 @@ pub struct Open {
 
 /// Opens `owner`'s menu under `anchor`; `opener` gets the focus back.
 pub fn open(ctx: &egui::Context, owner: Owner, anchor: Rect, opener: Option<Id>) {
+    open_below(ctx, None, owner, anchor, opener);
+}
+
+/// [`open`], with the entries below `above`.
+pub fn open_below(
+    ctx: &egui::Context,
+    above: Option<Above>,
+    owner: Owner,
+    anchor: Rect,
+    opener: Option<Id>,
+) {
     state::with(ctx, |s| {
         s.row_menu = Some(Open {
             owner,
+            above,
             anchor,
             opener,
             sub: None,
@@ -166,6 +192,15 @@ pub fn is_open_for(ctx: &egui::Context, id: Uuid) -> bool {
         s.row_menu
             .as_ref()
             .is_some_and(|m| !matches!(m.owner, Owner::RailDm(..)) && m.owner.key() == id)
+    })
+}
+
+/// Whether the menu `opener` opened is open.
+pub fn is_open_from(ctx: &egui::Context, opener: Id) -> bool {
+    state::with(ctx, |s| {
+        s.row_menu
+            .as_ref()
+            .is_some_and(|m| m.opener == Some(opener))
     })
 }
 
@@ -1222,10 +1257,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         pick = Some(Pick::CloseSub);
     }
 
-    let width = menu_width(ui, &entries);
+    let mut width = menu_width(ui, &entries);
+    if open.above.is_some() {
+        width = width.max(ABOVE.min(ctx.content_rect().width() - 40.0));
+    }
     let menu_label = open.owner.label();
     let mut trigger_rects = vec![Rect::NOTHING; entries.len()];
     let mut menu_rect = None;
+    let mut left = false;
     let shown = Popover::new(("row-menu", open.owner.key()), open.anchor)
         .also_inside(open.sub.and(open.sub_rect))
         .show(&ctx, |ui| {
@@ -1235,6 +1274,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             let named = ui.interact(panel, Id::unique("row-menu-name"), Sense::hover());
             crate::widgets::announce(&named, egui::Role::Menu, &menu_label);
             ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(Above(draw)) = &open.above {
+                left |= draw(ui, width);
+                leaf_row(ui, item_id(0, entries.len()), &Leaf::Separator, width);
+            }
             let mut picked = None;
             for (i, entry) in entries.iter().enumerate() {
                 match entry {
@@ -1293,6 +1336,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         close(&ctx, &open, false);
         return;
     };
+    if left {
+        close(&ctx, &open, false);
+        return;
+    }
     pick = pick.or(picked);
 
     // The submenu beside the menu.
@@ -1754,6 +1801,9 @@ fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
         .fold(0.0, f32::max);
     (widest + 10.0).ceil().max(180.0 - 18.0)
 }
+
+/// The least width of a menu with something over its entries.
+const ABOVE: f32 = 280.0;
 
 /// `.role-dot`.
 const SWATCH: f32 = 10.0;

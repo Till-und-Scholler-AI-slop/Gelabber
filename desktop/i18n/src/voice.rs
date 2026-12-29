@@ -95,6 +95,8 @@ crate::strings! {
         | "End";
     live_to_own = "Zum Live"
         | "Go to your Live";
+    hint_close = "Ausblenden"
+        | "Hide";
     live_share_sound = "Ton mitsenden"
         | "Share sound";
     live_keep_sharp = "Text scharf halten"
@@ -884,22 +886,6 @@ pub fn hint_in(what: &str, channel: &str) -> String {
     match get() {
         Locale::De => format!("{what} in {channel}"),
         Locale::En => format!("{what} in {channel}"),
-    }
-}
-
-/// "{sentence}.".
-pub fn hint_sentence(sentence: &str) -> String {
-    match get() {
-        Locale::De => format!("{sentence}."),
-        Locale::En => format!("{sentence}."),
-    }
-}
-
-/// "{sentence} in <link>{channel}</link>.".
-pub fn hint_sentence_in(sentence: &str, channel: &str) -> String {
-    match get() {
-        Locale::De => format!("{sentence} in <link>{channel}</link>."),
-        Locale::En => format!("{sentence} in <link>{channel}</link>."),
     }
 }
 

@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, focused_label, launcher, wait_for,
-    wait_for_label, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, click_role, focused_label, launcher,
+    wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
@@ -21,8 +21,8 @@ type Harness = egui_kittest::Harness<'static, Launcher>;
 
 const MIA: &str = "00000000-0000-4000-8000-00000000007d";
 const TROLL: &str = "00000000-0000-4000-8000-00000000007e";
-const TITLE: &str = "Angepinnte Nachrichten";
-const TITLE_NEW: &str = "Angepinnte Nachrichten, neu angepinnt";
+const TITLE: &str = "Nachschlagen";
+const TITLE_NEW: &str = "Nachschlagen, neu angepinnt";
 
 fn id(n: u8) -> String {
     format!("00000000-0000-4000-8000-0000000001{n:02}")
@@ -135,6 +135,12 @@ impl Server {
 }
 
 /// Opens the menu on Mia's rules.
+/// The pins among what the conversation shares.
+fn open_pins(harness: &mut Harness) {
+    click(harness, TITLE);
+    click_role(harness, Role::Tab, "Angepinnt");
+}
+
 fn open_menu(harness: &mut Harness) {
     harness
         .get_by_label("Lest die Regeln zuerst")
@@ -207,8 +213,7 @@ fn a_new_pin_shows_a_dot_until_the_list_is_opened() {
     });
     assert_eq!(focused_label(&harness).as_deref(), Some(TITLE));
 
-    let button = harness.get_by_role_and_label(Role::Button, TITLE);
-    button.click();
+    open_pins(&mut harness);
     wait_for_label(&mut harness, "Springen");
     click(&mut harness, "Springen");
     wait_for(&mut harness, "the history", |h| {
@@ -224,7 +229,7 @@ fn a_new_pin_shows_a_dot_until_the_list_is_opened() {
 fn a_blocked_persons_pin_is_folded() {
     let _config = TempConfig::new("pins-blocked");
     let (_server, _api, mut harness) = Server::new(&[3], "pin_messages").open();
-    click(&mut harness, TITLE);
+    open_pins(&mut harness);
     wait_for_label(&mut harness, "Zurück zum Chat");
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label("Etwas Gemeines").is_none());
@@ -238,7 +243,7 @@ fn a_blocked_persons_pin_is_folded() {
 fn a_pinned_spoiler_file_stays_covered() {
     let _config = TempConfig::new("pins-spoiler");
     let (_server, api, mut harness) = Server::new(&[5], "add_reactions").open();
-    click(&mut harness, TITLE);
+    open_pins(&mut harness);
     wait_for_label(&mut harness, "Springen");
     wait_until_idle(&mut harness);
     harness.get_by_label("Spoiler");
@@ -263,7 +268,7 @@ fn who_may_not_pin_only_reads_the_list() {
     wait_for(&mut harness, "the menu to close", |h| {
         h.query_by_label("Text kopieren").is_none()
     });
-    click(&mut harness, TITLE);
+    open_pins(&mut harness);
     wait_for_label(&mut harness, "Springen");
     assert!(harness.query_by_label("Abpinnen").is_none());
 }

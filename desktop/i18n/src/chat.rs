@@ -47,8 +47,6 @@ crate::strings! {
     delete_skip_hint = "Halte Umschalt gedrückt, um diese Frage zu überspringen."
         | "Hold Shift to skip this question.";
     // Pinned messages (GEL-116).
-    pins_title = "Angepinnte Nachrichten" | "Pinned messages";
-    pins_title_new = "Angepinnte Nachrichten, neu angepinnt" | "Pinned messages, newly pinned";
     pins_question_title = "Nachricht anpinnen?" | "Pin message?";
     pins_question = "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“."
         | "Everyone in this conversation then finds it under “Pinned messages”.";
@@ -63,7 +61,8 @@ crate::strings! {
     error_pins_full = "Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab."
         | "This channel already has 50 pinned messages. Unpin one first.";
     // What a conversation shares (GEL-148).
-    details_title = "Details" | "Details";
+    details_title = "Nachschlagen" | "Look up";
+    details_title_new = "Nachschlagen, neu angepinnt" | "Look up, newly pinned";
     details_media = "Medien" | "Media";
     details_files = "Dateien" | "Files";
     details_links = "Links" | "Links";
@@ -493,8 +492,6 @@ crate::strings! {
 
     // The conversation header (web notifications `bell.*`, members
     // `toggle.*`, shell `keys.ctrl`).
-    header_bell_title = "Benachrichtigungen" | "Notifications";
-    header_bell_title_muted = "Stummgeschaltet" | "Muted";
     header_members_show = "Mitgliederliste einblenden" | "Show member list";
     header_members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     /// The search field's shortcut, as the keys are labelled.
@@ -1411,17 +1408,6 @@ pub fn time_full(date: &str, time: &str) -> String {
     match get() {
         Locale::De => format!("{date} um {time}"),
         Locale::En => format!("{date} at {time}"),
-    }
-}
-
-/// The conversation bell's accessible name; `name` is "#channel" or the
-/// person.
-pub fn header_bell_label(name: &str, muted: bool) -> String {
-    match (get(), muted) {
-        (Locale::De, false) => format!("Benachrichtigungen für {name}"),
-        (Locale::De, true) => format!("Benachrichtigungen für {name} (stumm)"),
-        (Locale::En, false) => format!("Notifications for {name}"),
-        (Locale::En, true) => format!("Notifications for {name} (muted)"),
     }
 }
 

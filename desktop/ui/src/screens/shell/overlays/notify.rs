@@ -1,7 +1,6 @@
 //! The notifications of a server, category (GEL-171), channel or person: the
 //! level, how long they are muted, and under "Mehr" what only a server has.
-//! It opens as a menu at the conversation's bell, else as a dialog. Every
-//! choice is saved at once. The row menus (row_menu.rs) offer the same
+//! Every choice is saved at once. The row menus (row_menu.rs) offer the same
 //! choices and share what is here.
 
 use chrono::{DateTime, Datelike, Local, Utc};
@@ -21,7 +20,7 @@ use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::{
-    Button, ButtonSize, Modal, Popover, eased, focus_ring, keyboard_focus, snap, unfold,
+    Button, ButtonSize, Modal, eased, focus_ring, keyboard_focus, snap, unfold,
 };
 
 /// `NotificationTarget`.
@@ -117,8 +116,6 @@ impl Target {
 
 pub struct NotifyDialog {
     pub(super) target: Target,
-    /// The bell it hangs from as a menu; a dialog without one.
-    pub(super) bell: Option<Rect>,
     /// "Mehr" is unfolded.
     more: bool,
     /// When a save was sent whose answer is outstanding, and whether its
@@ -141,10 +138,9 @@ pub struct NotifyDialog {
 const MARK_OP: &str = "notify_read";
 
 impl NotifyDialog {
-    pub fn new(target: Target, bell: Option<Rect>) -> Self {
+    pub fn new(target: Target) -> Self {
         Self {
             target,
-            bell,
             more: false,
             saving: None,
             before: Setting::default(),
@@ -685,7 +681,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     }
     let saving = d.saving.is_some();
     let mut choice = Choice::default();
-    let mut content = |ui: &mut Ui| {
+    let content = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         if !target.dm {
             legend(ui, texts::dialog_level_legend());
@@ -738,28 +734,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
             choice.mark = ui.add(mark.disabled(d.marking)).clicked();
         }
     };
-    let keep = match d.bell {
-        Some(bell) => Popover::new(Id::unique("gelabber-bell-menu"), bell)
-            .also_inside(Some(bell))
-            .align_end()
-            .min_width(MENU)
-            .max_width(MENU)
-            .padding(0.0)
-            .show(&ctx, |ui| {
-                let margin = egui::Margin::same(space::S4 as i8);
-                egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
-                    ui.set_width(MENU - 2.0 * space::S4 - 2.0);
-                    content(ui);
-                });
-            })
-            .is_some(),
-        None => {
-            let title = texts::dialog_title_for(&target.name);
-            let modal = Modal::new("notification-settings", &title);
-            controls::select_takes_escape(&ctx, MUTE);
-            !modal.show(&ctx, content, None).close_requested
-        }
-    };
+    let title = texts::dialog_title_for(&target.name);
+    let modal = Modal::new("notification-settings", &title);
+    controls::select_takes_escape(&ctx, MUTE);
+    let keep = !modal.show(&ctx, content, None).close_requested;
     if choice.mark {
         app.client.mark_target_read(MARK_OP, read_target(&target));
         d.marking = true;
@@ -782,9 +760,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     }
     keep && !choice.to_settings
 }
-
-/// How wide the bell's menu is.
-const MENU: f32 = 288.0;
 
 /// The field "Stummschalten".
 const MUTE: &str = "notify-mute";
@@ -1172,8 +1147,7 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
-        click(&mut harness, "Benachrichtigungen für #allgemein");
+        open_channel(&mut harness);
         mute(&mut harness, "15 Minuten");
         wait_for_text(
             &mut harness,
@@ -1226,7 +1200,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Nachschlagen");
         let home = HOME.parse().expect("id");
         open_notifications(&harness.ctx, Target::server(home, "Wohnzimmer"));
         wait_for_label(&mut harness, "Nur @Erwähnungen (Standard)");
@@ -1298,7 +1272,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Nachschlagen");
         open_notifications(
             &harness.ctx,
             Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
@@ -1382,10 +1356,22 @@ mod tests {
         });
     }
 
+    /// Opens #allgemein's dialog.
+    fn open_channel(harness: &mut egui_kittest::Harness<'static, crate::setup::Launcher>) {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        wait_for_label(harness, "Nachschlagen");
+        let [server, channel] = [HOME, ALLGEMEIN].map(|id| id.parse().expect("id"));
+        open_notifications(
+            &harness.ctx,
+            Target::channel(channel, server, "#allgemein".into()),
+        );
+        harness.step();
+    }
+
     /// Opens Wohnzimmer's dialog with "Mehr" unfolded.
     fn open_server(harness: &mut egui_kittest::Harness<'static, crate::setup::Launcher>) {
         use crate::screens::shell::overlays::{notify::Target, open_notifications};
-        wait_for_label(harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(harness, "Nachschlagen");
         open_notifications(
             &harness.ctx,
             Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
@@ -1515,8 +1501,7 @@ mod tests {
             Some(reply)
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
-        click(&mut harness, "Benachrichtigungen für #allgemein");
+        open_channel(&mut harness);
         wait_for_label(&mut harness, "Nur @Erwähnungen (Standard)");
     }
 
@@ -1542,14 +1527,9 @@ mod tests {
         let _config = TempConfig::new("notify-mark-read-idle");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
-        click(&mut harness, "Benachrichtigungen für #allgemein");
+        open_channel(&mut harness);
         wait_for_label(&mut harness, OPEN);
         assert!(harness.query_by_label("Als gelesen markieren").is_none());
-        click(&mut harness, "Benachrichtigungen für #allgemein");
-        crate::app::testkit::wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label(OPEN).is_none()
-        });
     }
 
     /// The dialog waits for the answer: a failure keeps it open and says
@@ -1577,8 +1557,7 @@ mod tests {
         });
         // Reading #allgemein marks it read too, and fails the same way.
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
-        click(&mut harness, "Benachrichtigungen für #allgemein");
+        open_channel(&mut harness);
         wait_for_label(&mut harness, "Als gelesen markieren");
         click(&mut harness, "Als gelesen markieren");
         wait_for_text(&mut harness, "Nicht gespeichert. Versuch es noch einmal.");

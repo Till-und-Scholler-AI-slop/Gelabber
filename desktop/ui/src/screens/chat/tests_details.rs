@@ -131,7 +131,7 @@ fn open(route: &str) -> (FakeApi, Harness) {
 /// #allgemein with its details open.
 fn open_details() -> (FakeApi, Harness) {
     let (api, mut harness) = open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    click_role(&mut harness, Role::Button, "Details");
+    click_role(&mut harness, Role::Button, "Nachschlagen");
     wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
     wait_until_idle(&mut harness);
     (api, harness)
@@ -176,7 +176,7 @@ fn the_tabs_lead_to_each_list() {
 
     harness.key_press(Key::Escape);
     wait_to_close(&mut harness);
-    assert_eq!(focused_label(&harness).as_deref(), Some("Details"));
+    assert_eq!(focused_label(&harness).as_deref(), Some("Nachschlagen"));
 }
 
 fn highlighted(harness: &egui_kittest::Harness<'_, Launcher>) -> Option<String> {
@@ -199,7 +199,7 @@ fn an_entry_leads_to_its_message() {
         highlighted(h) == Some(id(2))
     });
 
-    click_role(&mut harness, Role::Button, "Details");
+    click_role(&mut harness, Role::Button, "Nachschlagen");
     wait_for_label(&mut harness, "Meer.png vergrößern");
     click(&mut harness, "Meer.png vergrößern");
     wait_for(&mut harness, "the viewer", |h| {
@@ -246,23 +246,25 @@ fn a_blocked_persons_entries_are_folded() {
     });
 
     let (_api, mut harness) = open(&format!("/d/{DM}"));
-    click_role(&mut harness, Role::Button, "Details");
+    click_role(&mut harness, Role::Button, "Nachschlagen");
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label_contains("Gemein.png").is_some()
     });
 }
 
-/// In a DM the name opens the details and the avatar the profile.
+/// In a DM the name opens its menu and the avatar the profile.
 #[test]
-fn a_dms_name_opens_its_details() {
+fn a_dms_name_opens_its_menu() {
     let _config = TempConfig::new("details-dm");
     let profile = format!("GET /users/{MIA}");
     let avatar = &format!("Offline {PEER}");
     let (api, mut harness) = open(&format!("/d/{DM}"));
     click_role(&mut harness, Role::Button, PEER);
-    wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
-    click_role(&mut harness, Role::Button, PEER);
-    wait_to_close(&mut harness);
+    wait_for_label(&mut harness, "Unterhaltung schließen");
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "the menu to close", |h| {
+        h.query_by_label("Unterhaltung schließen").is_none()
+    });
     assert!(!api.saw(&profile));
     click(&mut harness, avatar);
     wait_for(&mut harness, "the profile", |_| api.saw(&profile));
@@ -278,7 +280,7 @@ fn a_narrow_header_keeps_the_details_in_reach() {
     // (GEL-259).
     harness.set_size(egui::vec2(420.0, 600.0));
     wait_until_idle(&mut harness);
-    let parts = [PEER, "Suchen", "Angepinnte Nachrichten", "Details"].map(|label| {
+    let parts = [PEER, "Suchen", "Nachschlagen"].map(|label| {
         let mut parts = harness.query_all_by_label(label).map(|part| part.rect());
         parts
             .rfind(|part| part.top() < 48.0 && part.left() > 64.0)
@@ -287,7 +289,7 @@ fn a_narrow_header_keeps_the_details_in_reach() {
     for pair in parts.windows(2) {
         assert!(pair[0].right() <= pair[1].left(), "{pair:?}");
     }
-    click_role(&mut harness, Role::Button, "Details");
+    click_role(&mut harness, Role::Button, "Nachschlagen");
     wait_for_label(&mut harness, "Zurück zum Chat");
 }
 

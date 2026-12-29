@@ -10,8 +10,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher, query,
-    wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher,
+    press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle,
+    workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};
@@ -29,7 +30,6 @@ const MICROPHONE: &str = "Mein Mikrofon knackt";
 const CARDS: &str = "Wie viele Karten?";
 const RULES: &str = "So fragst du richtig";
 const BACK: &str = "Zurück zu hilfe";
-const MENU: &str = "Aktionen für den Beitrag";
 const CLOSED: &str = "Dieser Beitrag ist geschlossen.";
 
 pub(crate) fn tag_id(n: u8) -> String {
@@ -446,8 +446,13 @@ fn changed(api: &FakeApi, post: u8, gone: bool) {
     api.gateway.push(frame);
 }
 
+/// The menu under the open post's title.
 fn open_menu(harness: &mut Harness) -> Vec<String> {
-    click(harness, MENU);
+    let chat = super::chat_state(&harness.ctx);
+    let (post, _) = chat.lock().shown.expect("a page");
+    let name = harness.ctx.read_response(super::header::name_id(post));
+    let at = name.expect("the title").rect.center();
+    press_at(harness, at);
     wait_for_label(harness, "Link kopieren");
     let entries = harness.query_all_by_role(Role::MenuItem);
     entries.filter_map(|n| n.accesskit_node().label()).collect()
@@ -767,17 +772,22 @@ fn a_posts_title_and_tags_are_changed_in_their_dialogs() {
 }
 
 #[test]
-fn a_post_is_followed_and_left_from_its_header() {
+fn a_post_is_followed_and_left_from_its_menu() {
     let _config = TempConfig::new("post-follow");
     let (board, _api, mut harness) = three().open(&page_of(1));
-    wait_for_label(&mut harness, "Folge ich");
-    click(&mut harness, "Folge ich");
-    wait_for_label(&mut harness, "Folgen");
+    wait_for_label(&mut harness, "Weiß jemand Rat?");
+    open_menu(&mut harness);
+    click(&mut harness, "Nicht mehr folgen");
     let line = format!("/posts/{}/follow", post_id(1));
-    assert!(wrote(&board, &format!("DELETE {line}")).is_some());
+    wait_for(&mut harness, "the post left", |_| {
+        wrote(&board, &format!("DELETE {line}")).is_some()
+    });
+    wait_until_idle(&mut harness);
+    open_menu(&mut harness);
     click(&mut harness, "Folgen");
-    wait_for_label(&mut harness, "Folge ich");
-    assert!(wrote(&board, &format!("PUT {line}")).is_some());
+    wait_for(&mut harness, "the post followed", |_| {
+        wrote(&board, &format!("PUT {line}")).is_some()
+    });
 }
 
 #[test]

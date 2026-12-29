@@ -17,7 +17,7 @@ use super::pane;
 use super::pins::{self, PinsAction, PinsInput, PinsState};
 use super::row::RowAction;
 use super::topic::{self, Topic};
-use super::{header, search, time};
+use super::{search, time};
 use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle, UI, line as one_line};
@@ -35,22 +35,6 @@ const NAME: TextStyle = TextStyle::new(12.0, 700.0, 1.5);
 const WHEN: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
 const ADDRESS: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 const TITLE: TextStyle = TextStyle::new(14.0, 600.0, 1.5);
-
-/// What is open over the history.
-pub enum Panel {
-    Pins(PinsState),
-    Details(DetailsState),
-}
-
-impl Panel {
-    /// The header's button that opens and closes it.
-    pub fn button(&self, channel: Uuid) -> egui::Id {
-        match self {
-            Self::Pins(_) => header::pins_id(channel),
-            Self::Details(_) => header::details_id(channel),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tab {
@@ -85,6 +69,20 @@ pub struct DetailsState {
     /// Runs of blocked messages opened with "Anzeigen", by their first.
     unfolded: HashSet<Uuid>,
     pins: PinsState,
+}
+
+impl DetailsState {
+    /// As the header's button opens them: at the pins while one is new.
+    pub fn opened(unseen_pins: bool) -> Self {
+        Self {
+            tab: if unseen_pins {
+                Tab::Pins
+            } else {
+                Tab::default()
+            },
+            ..Self::default()
+        }
+    }
 }
 
 pub enum DetailsAction {

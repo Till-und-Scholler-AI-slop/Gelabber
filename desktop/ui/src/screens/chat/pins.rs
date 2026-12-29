@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Sense, Ui, vec2};
 use gelabber_client::{Attachment, Client, Message, OpState};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
@@ -13,15 +13,11 @@ use super::delete_question::{excerpt, label, message_box};
 use super::file_chips::{FileChips, Purpose};
 use super::mentions::Channels;
 use super::pane::{self, PaneState};
-use super::{search, time};
+use super::time;
 use crate::images::Images;
-use crate::text::{BODY, Block, Rich, TextStyle};
+use crate::text::{BODY, META, Rich, UI};
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal, announce};
-
-const SUMMARY: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
-const LINE: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
-const HEAD: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
 
 /// The open list.
 #[derive(Default)]
@@ -53,33 +49,7 @@ pub struct PinsInput<'a> {
     pub spoilers_shown: bool,
 }
 
-pub fn show(
-    ui: &mut Ui,
-    rect: Rect,
-    state: &mut PinsState,
-    input: &PinsInput,
-) -> Option<PinsAction> {
-    let c = Theme::of(ui.ctx()).c;
-    crate::gradient::paint_page(ui.painter(), rect);
-    // `.lr-search-summary`: padding 10 20 0.
-    let title = Block::single(ui, texts::pins_title(), SUMMARY, c.muted);
-    title.paint(
-        ui.painter(),
-        pos2(rect.left() + 20.0, rect.top() + 10.0 + 4.0),
-    );
-    let back = search::back_label(ui);
-    let left = rect.right() - 20.0 - back.width() - 16.0;
-    let id = egui::Id::unique(("gelabber-pins-back", input.channel));
-    let back = search::back_button(ui, &back, pos2(left, rect.top() + 10.0 + 13.0), id);
-    let body = Rect::from_min_max(
-        pos2(rect.left() + 12.0, back.rect.bottom() + 10.0),
-        pos2(rect.right() - 12.0, rect.bottom()),
-    );
-    let action = list(ui, body, state, input);
-    back.clicked().then_some(PinsAction::Close).or(action)
-}
-
-/// The pins in `body`, without the title.
+/// The pins in `body`.
 pub(super) fn list(
     ui: &mut Ui,
     body: Rect,
@@ -175,7 +145,7 @@ pub(super) fn line(ui: &mut Ui, text: &str) {
     let c = Theme::of(ui.ctx()).c;
     egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| label(ui, text, LINE, c.muted));
+        .show(ui, |ui| label(ui, text, BODY, c.muted));
 }
 
 /// `.lr-pin`: who and when, the excerpt, the files, then the buttons.
@@ -186,11 +156,11 @@ fn row(ui: &mut Ui, message: &Message, input: &PinsInput) -> Option<PinsAction> 
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            let who = Rich::new(HEAD).push(message.author.shown_name(), HEAD.weight(700.0), c.text);
+            let who = Rich::new(UI).push(message.author.shown_name(), UI.weight(600.0), c.text);
             let who = crate::bot_label::push(ui, who, message.author.kind())
                 .push(
                     &format!("  {}", time::format_when(message.created_at, input.now)),
-                    TextStyle::new(11.0, 400.0, 1.5),
+                    META,
                     c.muted,
                 )
                 .wrap(ui.available_width())
@@ -199,7 +169,7 @@ fn row(ui: &mut Ui, message: &Message, input: &PinsInput) -> Option<PinsAction> 
             announce(&response, egui::Role::Label, &who.visible_text());
             let text = excerpt(message, input.names, input.channels);
             if !text.is_empty() {
-                label(ui, &text, HEAD, c.text);
+                label(ui, &text, UI.weight(400.0), c.text);
             }
             // A voice message is named by its excerpt already.
             let files: Vec<&Attachment> = message

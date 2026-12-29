@@ -76,7 +76,7 @@ mod pages;
 use actions::{
     go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
 };
-use details::{DetailsAction, Panel};
+use details::{DetailsAction, DetailsState};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
@@ -399,13 +399,6 @@ pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
 /// What the chat asks the rest of the app to open: dialogs it does not own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatRequest {
-    /// The header's bell, drawn in `bell`.
-    Notifications {
-        channel: Uuid,
-        server: Option<Uuid>,
-        name: String,
-        bell: Rect,
-    },
     /// The DM header's person or someone who reacted there
     /// (`UserProfileDialog`).
     Profile { user: Uuid },
@@ -542,7 +535,6 @@ struct Conversation {
     peer: Option<DmPeer>,
     /// A group of friends (GEL-311), for the header.
     group: Option<GroupHead>,
-    muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
     /// to roles only who can read it, and the roles this account mentions
     /// with effect (GEL-107). Names in messages still resolve against every
@@ -816,8 +808,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .get(&channel)
         .and_then(|p| p.panel.as_ref())
         .filter(|_| !search_state.active(ui.input(|i| i.time)));
-    let pins_open = matches!(panel, Some(Panel::Pins(_)));
-    let details_open = matches!(panel, Some(Panel::Details(_)));
+    let details_open = panel.is_some();
     details::settle(client, channel, details_open);
     // A DM's profile column (GEL-324): not for a deleted account, nor in a
     // window that folds the conversation list.
@@ -854,7 +845,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 name: &conv.title,
                 forum: forum.name(),
                 closed: post.closed,
-                following: (!conv.preview).then_some(post.following),
             },
             (forum, _) => header::Title::Channel {
                 name: &conv.title,
@@ -874,13 +864,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         } else {
             profile.then_some(header::Toggle::Profile)
         },
-        conv.muted,
         conv.list_of_posts().is_none().then_some(header::Sent {
-            pins: header::PinsButton {
-                on: pins_open,
-                unseen: pins_unseen,
-            },
             details: details_open,
+            unseen_pins: pins_unseen,
             call: callable,
         }),
         &mut search_state.text,
@@ -904,46 +890,19 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     search_state.read(&people);
     let in_field = ui.memory(|m| m.has_focus(field));
     search_state.ask(head.search_wide, in_field);
-    if head.pins_clicked {
-        search_state.text.clear();
-        let pane = chat.panes.entry(channel).or_default();
-        pane.panel = (!pins_open).then(|| Panel::Pins(Default::default()));
-    }
     if head.details_clicked {
         search_state.text.clear();
         let pane = chat.panes.entry(channel).or_default();
-        pane.panel = (!details_open).then(|| Panel::Details(Default::default()));
+        pane.panel = (!details_open).then(|| DetailsState::opened(pins_unseen));
     }
     if head.call_clicked {
         session::call(ui.ctx(), app, channel);
     }
-    if let Some(bell) = head.bell_clicked {
-        // A post's notifications are its forum's, a voice channel's those
-        // of its chat.
-        let (channel, name) = match &conv.forum {
-            Some(forum) => (forum.id, forum.name().to_owned()),
-            None if conv.server.is_some() => (channel, conv.placeholder()),
-            None => (channel, conv.title.clone()),
-        };
-        chat.requests.push(ChatRequest::Notifications {
-            channel,
-            server: conv.server,
-            name,
-            bell,
-        });
-    }
-    if let (Some(server), Some(post)) = (conv.server, &conv.post) {
-        if head.back_clicked {
-            app.nav
-                .navigate(&format!("/s/{server}/c/{}", post.forum_id));
-        }
-        if head.follow_clicked {
-            client.follow_post(post.id, !post.following);
-        }
-        if let Some((anchor, true)) = head.menu {
-            let owner = row_menu::Owner::Post(post.id);
-            row_menu::open(ui.ctx(), owner, anchor, Some(header::menu_id(channel)));
-        }
+    if let (Some(server), Some(post)) = (conv.server, &conv.post)
+        && head.back_clicked
+    {
+        app.nav
+            .navigate(&format!("/s/{server}/c/{}", post.forum_id));
     }
     if head.peer_clicked && conv.group.is_some() {
         let name = client.with_state(|s| s.group(channel).and_then(|g| g.name.clone()));
@@ -992,42 +951,35 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             .map(|(_, n, copied, _)| (n, copied)),
     });
 
-    // Who is live on the server: a pill in the header, on a narrow window
-    // a strip under it (ChannelPage.tsx `LiveHint`).
-    let mut top = page.top() + header::HEIGHT;
-    let mut topic_right = head.search_left - 10.0;
-    // The stage's header has the pill of a voice channel.
-    if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
-        let narrow = crate::screens::voice::hint::narrow(ui.ctx());
-        if !narrow {
-            let pill = crate::screens::voice::hint::pill_right(
-                ui,
-                app,
-                server,
-                head.search_left - 10.0,
-                head.mid,
-                head.title_right + 10.0,
-            );
-            topic_right = pill.map_or(topic_right, |left| left - 10.0);
-        } else {
-            let h = crate::screens::voice::hint::strip_height(app, server);
-            let strip = Rect::from_min_size(pos2(page.left(), top), vec2(page.width(), h));
-            crate::screens::voice::hint::strip(ui, app, server, strip);
-            if h > 0.0 {
-                // A new message's toast starts under it (GEL-513).
-                crate::screens::shell::top_notices::report(ui.ctx(), "gelabber-live-hint", strip);
-            }
-            top += h;
-        }
+    // Beside the name what the conversation is about, as far as there is
+    // room.
+    let room = (head.title_right + 10.0, head.search_left - 10.0);
+    let mut name_pressed = matches!(head.name, Some((_, true)));
+    if let Some(topic) = &topic {
+        name_pressed |= topic::line(ui, topic, room, head.mid);
     }
-    // A narrow window has the topic in the details alone.
-    let mut topic_action = None;
-    if let Some(topic) = &topic
-        && !crate::screens::voice::hint::narrow(ui.ctx())
+    if let Some((name, _)) = head.name
+        && name_pressed
+        && let Some(owner) = menu_owner(client, &conv)
     {
-        let open = &mut chat.panes.entry(channel).or_default().topic_open;
-        let room = (head.title_right + 10.0, topic_right);
-        topic_action = topic::line(ui, topic, room, head.mid, open);
+        let above = topic.as_ref().map(|topic| topic::above(topic, app.images));
+        let opener = Some(header::name_id(channel));
+        row_menu::open_below(ui.ctx(), above, owner, name, opener);
+    }
+    let topic_action = topic::take_asked(ui.ctx(), channel);
+
+    // Who is live on the server: a line under the header. The stage's
+    // header has it in a voice channel.
+    let mut top = page.top() + header::HEIGHT;
+    if let Some(server) = conv.server.filter(|_| conv.voice_chat.is_none()) {
+        let under = Rect::from_min_max(pos2(page.left(), top), page.max);
+        let h = crate::screens::voice::hint::strip(ui, app, server, under);
+        if h > 0.0 {
+            // A new message's toast starts under it (GEL-513).
+            let strip = Rect::from_min_size(under.min, vec2(page.width(), h));
+            crate::screens::shell::top_notices::report(ui.ctx(), "gelabber-live-hint", strip);
+        }
+        top += h;
     }
     if conv.server.is_none() && conv.voice_chat.is_none() {
         let under = Rect::from_min_max(pos2(page.left(), top), page.max);
@@ -1036,7 +988,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if let Start::Post { tags, .. } = &conv.start
         && page.width() >= header::POST_ROOMY
     {
-        let room = (head.title_right + 10.0, topic_right);
         forum::chips::line(
             ui,
             tags,
@@ -1236,8 +1187,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         };
         let pane = chat.panes.entry(channel).or_default();
         let action = match &mut pane.panel {
-            Some(Panel::Pins(state)) => pins::show(&mut child, list_rect, state, &input),
-            Some(Panel::Details(state)) => {
+            Some(state) => {
                 match details::show(
                     &mut child,
                     list_rect,
@@ -1821,10 +1771,25 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     head.close_clicked || leave
 }
 
-/// Back from the pin list or the details, the keyboard on its button.
+/// Whose menu the conversation's name opens.
+fn menu_owner(client: &Client, conv: &Conversation) -> Option<row_menu::Owner> {
+    let channel = conv.channel;
+    if conv.post.is_some() {
+        return Some(row_menu::Owner::Post(channel));
+    }
+    let Some(server) = conv.server else {
+        return Some(row_menu::Owner::Dm(channel, conv.title.clone()));
+    };
+    client.with_state(|s| {
+        let of_it = s.channel(channel).cloned()?;
+        Some(row_menu::Owner::Channel(server, of_it))
+    })
+}
+
+/// Back from the details, the keyboard on their button.
 fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
-    if let Some(panel) = pane.panel.take() {
-        ui.memory_mut(|m| m.request_focus(panel.button(channel)));
+    if pane.panel.take().is_some() {
+        ui.memory_mut(|m| m.request_focus(header::details_id(channel)));
     }
 }
 

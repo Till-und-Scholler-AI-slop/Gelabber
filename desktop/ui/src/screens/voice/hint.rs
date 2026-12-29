@@ -1,9 +1,11 @@
 //! `LiveHint` (voice/LiveHint.tsx, chat.css `.lr-live-pill`, `.lr-live-hint`):
 //! who is live where on a server and the way to come along, as a pill in a
-//! channel header, or on a narrow window as a strip over the messages. A
+//! voice channel's header, and under a text channel's header as a line. A
 //! Live is watched in its voice channel, so the action, "Zuschauen", joins
 //! it and watches (or, in another call, opens it); "Zum Live" opens the
 //! channel of the own one.
+
+use std::collections::{HashMap, HashSet};
 
 use egui::{Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::voice as texts;
@@ -11,10 +13,11 @@ use uuid::Uuid;
 
 use super::{live_preview, session, summary};
 use crate::app::AppCtx;
+use crate::icons::{self, Icon};
 use crate::screens::shell::common::{self, paint_mid};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::tooltip;
+use crate::widgets::{Button, IconButton, motion, tooltip};
 
 /// One voice channel with people live in it.
 struct Entry {
@@ -374,105 +377,164 @@ pub fn pill(
     Some(paint_pill(ui, app, server, pill, x, mid))
 }
 
-/// The pill ending at `right` (`margin-left: auto`, a text channel's
-/// header), no further left than `min_left`; returns its left edge.
-pub fn pill_right(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    server: Uuid,
-    right: f32,
-    mid: f32,
-    min_left: f32,
-) -> Option<f32> {
-    let pill = measure(ui, app, server, right - min_left)?;
-    let x = right - pill.width;
-    paint_pill(ui, app, server, pill, x, mid);
-    Some(x)
+/// How tall the strip is.
+const STRIP: f32 = 40.0;
+/// Its picture, 16:9; without one the dot of a Live.
+const THUMB: egui::Vec2 = vec2(46.0, 26.0);
+
+/// What the strip shows, kept to draw it while it leaves.
+#[derive(Clone)]
+struct Shown {
+    channel: Uuid,
+    others: Vec<Uuid>,
+    /// Everyone live there; the viewer is nil.
+    people: HashSet<Uuid>,
+    text: String,
+    action: Option<Action>,
 }
 
-/// The window is narrow: the strip shows instead of the pill (chat.css,
-/// `max-width: 800px`).
-pub fn narrow(ctx: &egui::Context) -> bool {
-    ctx.content_rect().width() <= 800.0
+/// The Lives closed with the strip's ✕: per server and voice channel, who
+/// was live. Someone else who goes live there brings it back.
+type Closed = HashMap<(Uuid, Uuid), HashSet<Uuid>>;
+
+fn closed_id() -> Id {
+    Id::unique("gelabber-live-strip-closed")
 }
 
-const STRIP: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
+/// The first Live on `server` that was not closed.
+fn to_show(ctx: &egui::Context, app: &AppCtx, server: Uuid) -> Option<Shown> {
+    let (list, allowed, joined) = entries(app, server);
+    let mut closed: Closed = ctx.data(|d| d.get_temp(closed_id())).unwrap_or_default();
+    let people = |e: &Entry| -> HashSet<Uuid> {
+        let me = e.own.then(Uuid::nil);
+        e.others.iter().copied().chain(me).collect()
+    };
+    // A Live that ended and starts again is a new one.
+    let before = closed.clone();
+    closed.retain(|(of, channel), gone| {
+        let entry = list.iter().find(|e| e.channel == *channel);
+        if *of == server {
+            gone.retain(|user| entry.is_some_and(|e| people(e).contains(user)));
+        }
+        !gone.is_empty()
+    });
+    if closed != before {
+        ctx.data_mut(|d| d.insert_temp(closed_id(), closed.clone()));
+    }
+    list.iter().find_map(|entry| {
+        let action = action_of(ctx, app, server, entry, allowed, joined);
+        let people = people(entry);
+        // The way back to a hidden picture is never closed.
+        let is_closed = !matches!(action, Some(Action::Show))
+            && closed
+                .get(&(server, entry.channel))
+                .is_some_and(|gone| people.is_subset(gone));
+        (!is_closed).then(|| {
+            let sentence = summary::live_sentence(&entry.who, entry.own);
+            Shown {
+                channel: entry.channel,
+                others: entry.others.clone(),
+                people,
+                text: match &entry.name {
+                    Some(name) => texts::hint_in(&sentence, name),
+                    None => sentence,
+                },
+                action,
+            }
+        })
+    })
+}
 
-/// How tall the strip is for `server`: 0 when nobody is live.
-pub fn strip_height(app: &AppCtx, server: Uuid) -> f32 {
-    let n = entries(app, server).0.len();
-    if n == 0 {
+/// The line at the top of `page` that says who is live on `server`, with
+/// the way to come along: it slides in and pushes what is under it down.
+/// Returns its height.
+pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, page: Rect) -> f32 {
+    let ctx = ui.ctx().clone();
+    let shown = to_show(&ctx, app, server);
+    let id = Id::unique(("live-strip", server));
+    let height = motion::list_shift(&ctx, id, if shown.is_some() { STRIP } else { 0.0 });
+    let open = shown.is_some();
+    let Some(shown) = shown.or_else(|| ctx.data(|d| d.get_temp::<Shown>(id))) else {
+        return height;
+    };
+    if height <= 0.0 {
+        ctx.data_mut(|d| d.remove::<Shown>(id));
         return 0.0;
     }
-    // Padding 6, rows of 28 two apart, the border.
-    12.0 + n as f32 * 28.0 + (n - 1) as f32 * 2.0 + 1.0
+    ctx.data_mut(|d| d.insert_temp(id, shown.clone()));
+    let rect = Rect::from_min_size(page.min, vec2(page.width(), height));
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    if !open {
+        ui.disable();
+    }
+    // It comes from under the header, as a whole.
+    let row = Rect::from_min_size(
+        pos2(rect.left(), rect.bottom() - STRIP),
+        vec2(rect.width(), STRIP),
+    );
+    paint_strip(&mut ui, app, server, row, &shown);
+    height
 }
 
-/// `LiveHint` as a strip over the message pane (`.lr-live-hint`): per voice
-/// channel, "Mia ist live in Sofa." and the way to come along.
-pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, rect: Rect) {
-    let (list, allowed, joined) = entries(app, server);
-    if list.is_empty() {
-        return;
-    }
+fn paint_strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, row: Rect, shown: &Shown) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let painter = ui.painter().clone();
-    painter.rect_filled(rect, 0.0, mix(c.bg, c.live, 0.09));
-    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    let badge_style = TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
-    let mut y = rect.top() + 6.0;
-    for entry in list {
-        let mid = y + 14.0;
-        let mut x = rect.left() + 20.0;
-        let badge = Block::single(ui, "LIVE", badge_style, c.on_live);
-        let b = Rect::from_min_size(pos2(x, mid - 9.0 - 1.0), vec2(badge.width() + 12.0, 18.0));
-        painter.rect_filled(b, corner(9.0), c.live);
-        paint_mid(&painter, &badge, b.left() + 6.0, b.center().y);
-        x = b.right() + 8.0;
-        let sentence = summary::live_sentence(&entry.who, entry.own);
-        // The template is split before the names go in, so a name cannot
-        // add a link.
-        let template = match &entry.name {
-            Some(_) => texts::hint_sentence_in("{sentence}", "{channel}"),
-            None => texts::hint_sentence("{sentence}"),
-        };
-        for piece in gelabber_i18n::pieces(&template) {
-            let Some(name) = entry.name.as_ref().filter(|_| piece.tag.is_some()) else {
-                let text = piece.text.replace("{sentence}", &sentence);
-                let block = Block::single(ui, &text, STRIP, c.text);
-                paint_mid(&painter, &block, x, mid);
-                x += block.width();
-                continue;
-            };
-            let name = piece.text.replace("{channel}", name);
-            let link = Block::single(ui, &name, STRIP.weight(600.0), c.text);
-            let r = Rect::from_min_size(pos2(x, mid - 10.0), vec2(link.width(), 20.0));
-            let response = common::click(ui, r, Id::unique(("live-strip-link", entry.channel)));
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &name));
-            paint_mid(&painter, &link, x, mid);
-            // `text-underline-offset: 2px`.
-            painter.hline(
-                x..=x + link.width(),
-                mid + STRIP.baseline() - STRIP.line_px() / 2.0 + 2.0,
-                Stroke::new(1.0, c.text),
-            );
-            if response.clicked() {
-                app.nav
-                    .navigate(&format!("/s/{server}/c/{}", entry.channel));
-            }
-            x += link.width();
+    let channel = shown.channel;
+    let mid = row.center().y;
+    crate::widgets::rule_h(ui.painter(), c.border, row.x_range(), row.bottom() - 1.0);
+    let mut left = row.left() + 20.0;
+    let picture = shown
+        .others
+        .first()
+        .and_then(|user| live_preview::texture(ui.ctx(), app.client, (server, channel, *user)));
+    if let Some(picture) = &picture {
+        let at = Rect::from_min_size(pos2(left, mid - THUMB.y / 2.0), THUMB);
+        live_preview::cover(ui.painter(), at, theme.radius.xs, picture);
+        let id = Id::unique(("live-strip-picture", server));
+        if tooltip::hovered(&ui.interact(at, id, egui::Sense::hover())) {
+            live_preview::card(ui.ctx(), at, picture);
         }
-        if let Some(action) = action_of(ui.ctx(), app, server, &entry, allowed, joined) {
-            let style = TextStyle::new(12.0, 650.0, 1.5);
-            let block = Block::single(ui, action.label(), style, c.text);
-            let w = block.width() + 20.0;
-            let r = Rect::from_min_size(pos2(rect.right() - 20.0 - w, mid - 12.0), vec2(w, 24.0));
-            let id = Id::unique(("live-strip-action", entry.channel));
-            if pill_button(ui, id, action.label(), &block, r, mid) {
-                act(ui.ctx(), app, server, entry.channel, &entry.others, action);
-            }
+        left = at.right() + 10.0;
+    } else {
+        ui.painter()
+            .circle_filled(pos2(left + 4.0, mid), 4.0, c.live);
+        left += 8.0 + 10.0;
+    }
+
+    let mut right = row.right() - 12.0;
+    let at = Rect::from_min_size(pos2(right - 28.0, mid - 14.0), vec2(28.0, 28.0));
+    let hide = IconButton::new(Icon::Close, texts::hint_close())
+        .size(28.0)
+        .icon_size(icons::SM);
+    if ui.put(at, hide).clicked() {
+        ui.ctx().data_mut(|d| {
+            let closed: &mut Closed = d.get_temp_mut_or_default(closed_id());
+            closed.insert((server, channel), shown.people.clone());
+        });
+    }
+    right = at.left() - 8.0;
+    if let Some(action) = shown.action {
+        let button = Button::new(action.label()).small();
+        let width = button.natural_width(ui);
+        let at = Rect::from_min_size(pos2(right - width, mid - 14.0), vec2(width, 28.0));
+        if ui.put(at, button).clicked() {
+            act(ui.ctx(), app, server, channel, &shown.others, action);
         }
-        y += 28.0 + 2.0;
+        right = at.left() - 12.0;
+    }
+
+    let block = common::line(ui, &shown.text, text::UI, c.text, (right - left).max(0.0));
+    let at = Rect::from_min_size(pos2(left, mid - 14.0), vec2(block.width(), 28.0));
+    let response = common::click(ui, at, Id::unique(("live-strip-link", server)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &shown.text));
+    paint_mid(ui.painter(), &block, left, mid);
+    if response.hovered() {
+        let top = mid - text::UI.line_px() / 2.0;
+        crate::widgets::link::underline(ui.painter(), text::UI, top, at.left(), at.right(), c.text);
+    }
+    common::focus_visible(ui, &response, at, theme.radius.xs);
+    if response.clicked() {
+        app.nav.navigate(&format!("/s/{server}/c/{channel}"));
     }
 }

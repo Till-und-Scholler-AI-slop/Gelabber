@@ -282,8 +282,6 @@ pub struct PaneState {
     pub reaction_menu: Option<(Uuid, String, Rect)>,
     /// The card of a role whose chip was clicked (GEL-107), under the chip.
     pub role_card: Option<(Uuid, Rect)>,
-    /// The whole topic is open under its line in the header (GEL-186).
-    pub topic_open: bool,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
     /// What had the focus as a key opened the menu: the menu takes the
@@ -293,8 +291,8 @@ pub struct PaneState {
     pub confirm_delete: Option<Uuid>,
     /// "Nachricht anpinnen?" is asked for this message (GEL-116).
     pub confirm_pin: Option<Uuid>,
-    /// The pin list or the details, open over the history.
-    pub panel: Option<super::details::Panel>,
+    /// The details, open over the history.
+    pub panel: Option<super::details::DetailsState>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,

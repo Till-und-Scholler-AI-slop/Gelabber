@@ -158,7 +158,7 @@ fn a_conversation_that_is_not_callable_has_no_call_button() {
     let (api, _) = api(false, 204);
     let (mut h, _) = start(&api, &format!("/d/{DM}"));
     wait_until(&mut h, "the header", |h| {
-        has(h, Role::Button, "Angepinnte Nachrichten")
+        has(h, Role::Button, "Nachschlagen")
     });
     assert!(!has(&h, Role::Button, "Anrufen"));
 }
