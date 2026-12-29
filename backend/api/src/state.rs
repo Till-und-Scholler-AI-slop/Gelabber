@@ -426,12 +426,7 @@ impl AppState {
             .transpose()
             .map_err(StateError::Oidc)?
             .map(Arc::new);
-        let gateway = Gateway::new(
-            redis.clone(),
-            config.ws_replay,
-            config.ws_presence_ttl,
-            config.ws_typing_ttl,
-        );
+        let gateway = Gateway::new(redis.clone(), config.ws_replay, config.ws_presence_ttl);
 
         Ok(Self {
             gateway_db: db.clone(),

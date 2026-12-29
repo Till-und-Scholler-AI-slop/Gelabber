@@ -22,7 +22,6 @@ fn gateway() -> Gateway {
         redis::Client::open(redis_url()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     )
 }
 

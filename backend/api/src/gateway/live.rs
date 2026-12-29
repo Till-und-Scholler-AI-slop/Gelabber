@@ -1468,7 +1468,6 @@ mod tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             8,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         );
         g.wait_ready(Duration::from_secs(2)).await.unwrap();
         let (server, gone) = (Uuid::new_v4(), Uuid::new_v4());

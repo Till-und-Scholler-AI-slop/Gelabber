@@ -32,7 +32,6 @@ pub const API_WS_DEAD_MS: &str = "API_WS_DEAD_MS";
 pub const API_WS_REPLAY: &str = "API_WS_REPLAY";
 pub const API_WS_IDLE_MS: &str = "API_WS_IDLE_MS";
 pub const API_WS_PRESENCE_TTL_MS: &str = "API_WS_PRESENCE_TTL_MS";
-pub const API_WS_TYPING_TTL_MS: &str = "API_WS_TYPING_TTL_MS";
 pub const TURN_URLS: &str = "TURN_URLS";
 pub const TURN_USERNAME: &str = "TURN_USERNAME";
 pub const TURN_PASSWORD: &str = "TURN_PASSWORD";
@@ -137,7 +136,6 @@ const DEFAULT_WS_DEAD_MS: u64 = 30_000;
 const DEFAULT_WS_REPLAY: usize = 256;
 const DEFAULT_WS_IDLE_MS: u64 = 300_000;
 const DEFAULT_WS_PRESENCE_TTL_MS: u64 = 45_000;
-const DEFAULT_WS_TYPING_TTL_MS: u64 = 6_000;
 const DEFAULT_TURN_CRED_TTL_SECS: u64 = 21_600;
 const DEFAULT_MEDIA_TICKET_TTL_SECS: u64 = 30;
 /// A week; at most 30 days.
@@ -201,8 +199,6 @@ pub struct Config {
     /// Redis TTL for presence keys. Must outlive the heartbeat so an idle
     /// but connected client does not fall out of Redis.
     pub ws_presence_ttl: Duration,
-    /// Redis TTL for a typing key. Clients also hide locally after this.
-    pub ws_typing_ttl: Duration,
     /// Browser-facing STUN/TURN (coturn). Empty if TURN is not configured.
     pub ice_servers: Vec<IceServer>,
     /// Optional TURN REST auth secret. When set, ticket responses mint
@@ -741,10 +737,6 @@ impl Config {
                 "must be greater than API_WS_HEARTBEAT_MS",
             ));
         }
-        let ws_typing_ttl_ms = match get(API_WS_TYPING_TTL_MS) {
-            Some(raw) => parse_positive::<u64>(API_WS_TYPING_TTL_MS, &raw)?,
-            None => DEFAULT_WS_TYPING_TTL_MS,
-        };
 
         let ice_servers = parse_ice_servers(
             get(TURN_URLS).as_deref(),
@@ -896,7 +888,6 @@ impl Config {
             ws_replay,
             ws_idle: Duration::from_millis(ws_idle_ms),
             ws_presence_ttl: Duration::from_millis(ws_presence_ttl_ms),
-            ws_typing_ttl: Duration::from_millis(ws_typing_ttl_ms),
             ice_servers,
             turn_auth_secret,
             turn_cred_ttl: Duration::from_secs(turn_cred_ttl_secs),
@@ -1586,7 +1577,6 @@ mod tests {
         assert_eq!(config.ws_replay, 256);
         assert_eq!(config.ws_idle, Duration::from_millis(300_000));
         assert_eq!(config.ws_presence_ttl, Duration::from_millis(45_000));
-        assert_eq!(config.ws_typing_ttl, Duration::from_millis(6_000));
         assert!(config.ice_servers.is_empty());
         assert_eq!(config.turn_auth_secret, None);
         assert_eq!(config.turn_cred_ttl, Duration::from_secs(21_600));

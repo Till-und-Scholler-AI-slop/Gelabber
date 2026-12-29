@@ -1813,7 +1813,6 @@ mod tests {
             redis::Client::open(std::env::var("REDIS_URL").unwrap()).unwrap(),
             8,
             Duration::from_secs(10),
-            Duration::from_secs(2),
         )
     }
     async fn socket(g: &Gateway, u: Uuid) -> (ConnId, mpsc::Receiver<ServerFrame>) {

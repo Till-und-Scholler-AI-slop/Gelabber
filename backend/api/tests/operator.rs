@@ -2946,7 +2946,6 @@ async fn usage_counts_the_instance(pool: PgPool) {
         redis::Client::open(common::redis_url()).unwrap(),
         8,
         Duration::from_secs(10),
-        Duration::from_secs(2),
     );
     let (tx, _foreign_rx) = tokio::sync::mpsc::channel::<ServerFrame>(64);
     let (foreign_socket, _) = foreign.attach_session(stranger.0, "c".repeat(64), tx).await;
