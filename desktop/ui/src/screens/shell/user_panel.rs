@@ -487,6 +487,10 @@ fn menu(facts: &Facts) -> Vec<Entry> {
             item.entry()
         });
     }
+    if facts.feedback == Some(true) {
+        let reply = shell::user_panel_feedback_reply();
+        waits.push(entry(reply, Icon::Chat, Act::Feedback).entry());
+    }
     let presence = Item::new(
         shell::presence_mode_label(),
         None,
@@ -540,13 +544,8 @@ fn menu(facts: &Facts) -> Vec<Entry> {
         let pages = entry(shell::user_panel_help_pages(), Icon::External, Act::Help);
         help.push(pages.outside().entry());
     }
-    if let Some(reply) = facts.feedback {
-        let reply = reply.then(|| shell::user_panel_feedback_reply().to_owned());
-        help.push(
-            entry(shell::user_panel_feedback(), Icon::Chat, Act::Feedback)
-                .hint(reply)
-                .entry(),
-        );
+    if facts.feedback.is_some() {
+        help.push(entry(shell::user_panel_feedback(), Icon::Chat, Act::Feedback).entry());
     }
     let mut end = vec![
         row_menu::sub(shell::accounts_switch(), Icon::Users, accounts),

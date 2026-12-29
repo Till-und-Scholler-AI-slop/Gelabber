@@ -374,7 +374,8 @@ crate::strings! {
     user_panel_kept = "Gespeichert und geplant" | "Saved and scheduled";
     /// Where a status is written, while there is none.
     user_panel_write_status = "Status schreiben" | "Write a status";
-    user_panel_feedback_reply = "Neue Antwort" | "New reply";
+    /// Over the rest of the menu while one is unread.
+    user_panel_feedback_reply = "Neue Antwort auf dein Feedback" | "New reply to your feedback";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
