@@ -476,6 +476,7 @@ export const operator = defineCatalog(
     "toasts.noticePublished": "Der Hinweis ist veröffentlicht.",
     "toasts.noticeRemoved": "Der Hinweis ist entfernt.",
     "toasts.noticeRemoveFailed": "Hinweis nicht entfernt.",
+    "toasts.operatorGone": "Dein Konto gehört nicht mehr zu den Betreibern.",
   },
   {
     title: "Operations",
@@ -943,5 +944,6 @@ export const operator = defineCatalog(
     "toasts.noticePublished": "The notice is published.",
     "toasts.noticeRemoved": "The notice is removed.",
     "toasts.noticeRemoveFailed": "Notice not removed.",
+    "toasts.operatorGone": "Your account is no longer an operator.",
   },
 );
