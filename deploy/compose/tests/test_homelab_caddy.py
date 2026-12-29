@@ -103,10 +103,8 @@ def assert_effective_minio_presign_config(
     test.assertIsNotNone(
         route, f"no active Caddy route matching host {MINIO_HOST!r}"
     )
-    assert route is not None
     proxy = _minio_proxy(route)
     test.assertIsNotNone(proxy, "MinIO site has no reverse_proxy handler")
-    assert proxy is not None
 
     dials = [u.get("dial") for u in proxy.get("upstreams", [])]
     test.assertIn(

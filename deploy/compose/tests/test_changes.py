@@ -26,11 +26,6 @@ def load():
 changes = load()
 
 
-def changed_areas(*paths):
-    """The CI areas ci.yml runs for a pull request changing these paths."""
-    return changes.areas(paths)
-
-
 class Areas(unittest.TestCase):
     def test_each_folder_starts_its_area(self):
         for path, area in (('backend/api/src/main.rs', 'backend'), ('web/src/main.tsx', 'web'),
@@ -605,7 +600,7 @@ class Workflow(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             paths = subprocess.run(command, shell=True, cwd=tmp, env=env, check=True,
                                    capture_output=True, text=True).stdout.splitlines()
-        self.assertEqual(changed_areas(*paths), {'backend', 'web'})
+        self.assertEqual(changes.areas(paths), {'backend', 'web'})
 
 
 if __name__ == '__main__':

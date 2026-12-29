@@ -152,17 +152,16 @@ BASE = {
 }
 
 
-def message(*updates, group='g', title='chore(deps): bump'):
+def message(*updates):
     """A Dependabot commit message for (name, from, to) updates; from None
     leaves out its `Updates` line."""
-    lines = [title, '']
+    lines = ['chore(deps): bump', '']
     lines += [f'Updates `{n}` from {a} to {b}' for n, a, b in updates if a is not None]
     lines += ['', '---', 'updated-dependencies:']
     for n, _, b in updates:
         lines += [f'- dependency-name: {n}', f'  dependency-version: {b}',
-                  '  dependency-type: direct:production', '  update-type: version-update:semver-patch']
-        if group:
-            lines.append(f'  dependency-group: {group}')
+                  '  dependency-type: direct:production', '  update-type: version-update:semver-patch',
+                  '  dependency-group: g']
     lines += ['...', '', 'Signed-off-by: dependabot[bot] <support@github.com>', '']
     return '\n'.join(lines)
 
@@ -378,10 +377,10 @@ CASES = {
 }
 
 
-def git(repo, *args, env=None, stdin=None):
+def git(repo, *args, stdin=None):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
                            '-c', 'commit.gpgsign=false', *args],
-                          check=True, capture_output=True, text=True, env=env, input=stdin).stdout.strip()
+                          check=True, capture_output=True, text=True, input=stdin).stdout.strip()
 
 
 class History:

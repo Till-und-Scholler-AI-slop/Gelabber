@@ -111,7 +111,7 @@ def main():
             cache = None
             continue  # the tool could not start: not this change's fault
         if code != 0:
-            failures.append(f'## {name} failed: {" ".join(args)} (in {cwd.relative_to(root) or "."})\n'
+            failures.append(f'## {name} failed: {" ".join(args)} (in {cwd.relative_to(root)})\n'
                             + '\n'.join(out.splitlines()[-TAIL:]))
     if not failures:
         if cache:
