@@ -420,7 +420,7 @@ jobs:
           done
 
       # Each database test copies the migrated schema instead of replaying
-      # every migration, most of its time before. Where this fails, the tests
+      # every migration. Where this fails, the tests
       # apply the migrations themselves and report the broken one.
       - name: Migrated template database
         run: |
