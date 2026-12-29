@@ -56,6 +56,7 @@ import {
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
@@ -412,7 +413,9 @@ export function MessagePane({
             undo,
           );
       })
-      .catch(() => {});
+      .catch((error: unknown) =>
+        notifyError(error, translate(shell, "rowMenu.notMarkedRead")),
+      );
   };
   const pinsToggle = useRef<HTMLButtonElement>(null);
   const detailsOpener = useRef<HTMLElement | null>(null);

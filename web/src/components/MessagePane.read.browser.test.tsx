@@ -87,6 +87,7 @@ const spieleabend: Server = {
 };
 
 let unread: ReadState;
+let refused: string | null;
 const requests: { method: string; path: string; body: unknown }[] = [];
 
 beforeEach(() => {
@@ -106,6 +107,7 @@ beforeEach(() => {
   // In the background: the pane marks nothing read by itself.
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   requests.length = 0;
+  refused = null;
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
@@ -121,6 +123,7 @@ beforeEach(() => {
       };
       return Promise.resolve(
         new Response(JSON.stringify(answers[path] ?? []), {
+          status: path === refused ? 500 : 200,
           headers: { "Content-Type": "application/json" },
         }),
       );
@@ -187,6 +190,22 @@ it("marks the server read on Shift+Esc, and Rückgängig puts the position back"
   await expect
     .poll(() => sent("/api/messages/read-restore"))
     .toEqual([{ positions: [{ channel_id: "c1", read_order: 1 }] }]);
+});
+
+it("says so when Shift+Esc could not mark the server read", async () => {
+  unread = read(1);
+  refused = "/api/servers/s1/read";
+  await renderPane();
+  await userEvent.click(page.getByRole("heading", { level: 1 }));
+  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+  await expect
+    .poll(notices)
+    .toEqual([
+      [
+        "Nicht als gelesen markiert. Da ist etwas schiefgelaufen. Bitte noch einmal versuchen.",
+        undefined,
+      ],
+    ]);
 });
 
 it("puts „Neu“ above the message marked unread", async () => {
