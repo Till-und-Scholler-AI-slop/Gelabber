@@ -642,7 +642,6 @@ fn show_latest(
     }
 }
 
-/// Whether the close button of a voice channel's chat was pressed.
 /// How the authors' names are drawn, by user id (GEL-82): in a server
 /// channel with the member's roles (GEL-321), in a DM or a group each
 /// person's own style.

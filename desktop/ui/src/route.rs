@@ -263,18 +263,6 @@ impl Route {
             _ => None,
         }
     }
-
-    /// Pages that are only for signed-out visitors (`requireAnonymous`).
-    pub fn is_anonymous(&self) -> bool {
-        matches!(
-            self,
-            Self::Login
-                | Self::Register
-                | Self::ForgotPassword
-                | Self::ResetPassword
-                | Self::VerifyEmail
-        )
-    }
 }
 
 #[cfg(test)]
@@ -409,7 +397,6 @@ mod tests {
         assert_eq!(Route::parse("/sign-in/name"), Route::SignInName);
         assert_eq!(Route::parse("/sign-in/name#token=abc"), Route::SignInName);
         assert_eq!(Route::SignInName.path(), "/sign-in/name");
-        assert!(!Route::SignInName.is_anonymous());
         assert_eq!(
             Route::parse("/sign-in/code?redirect=/s#ticket=abc"),
             Route::SignInCode
@@ -456,7 +443,6 @@ mod tests {
         for path in ["/friend", "/friend/a/b"] {
             assert_eq!(Route::parse(path), Route::NotFound(path.into()), "{path}");
         }
-        assert!(!Route::Friend("x".into()).is_anonymous());
     }
 
     /// The operator area's paths.
@@ -478,7 +464,6 @@ mod tests {
             Route::parse("/operator/servers/x"),
             Route::NotFound("/operator/servers/x".into())
         );
-        assert!(!Route::Operator(None).is_anonymous());
     }
 
     /// The area's addresses until GEL-257, which operator mails already

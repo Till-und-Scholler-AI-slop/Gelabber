@@ -1064,7 +1064,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         heights.push((pre_height(item, start_h) + h).round());
     }
     let content_h: f32 = heights.iter().sum();
-    let top_row = if error.is_some() && loaded {
+    let top_row = if error.is_some() {
         OLDER_FAILED
     } else if !items.is_empty() || has_more || loading_older {
         LOADING_ROW
@@ -1252,7 +1252,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // are left, at once.
     let top_in_view = first_visible.is_some_and(|first| first <= 4)
         && (!pane.stick || max_offset <= 0.0)
-        || items.is_empty() && loaded;
+        || items.is_empty();
     if top_in_view
         && has_more
         && !loading_older
@@ -1330,8 +1330,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             pos2(rect.center().x - block.width() / 2.0, y0 + 8.0),
         );
     }
-    if let Some(error) = error.filter(|_| loaded) {
-        let _ = error;
+    if error.is_some() {
         let r = Rect::from_min_size(pos2(rect.left(), y0), vec2(width, OLDER_FAILED));
         paint_state(&mut child, r, texts::list_older_failed(), &mut actions);
     }
@@ -1536,10 +1535,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     pane.hover_bar = new_bar;
     list_keys::end(ui.ctx(), &mut pane.keys, &keys, drawn, rect);
-    if let Some((id, at)) = pane.highlight
+    if let Some((_, at)) = pane.highlight
         && now_t - at < 2.7
     {
-        let _ = id;
         ui.ctx().request_repaint();
     }
 
@@ -1577,8 +1575,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
 
     // The unread bar over the top of the list.
-    if pane.unread_count.is_some() && pane.opened_at_unread {
-        let count = pane.unread_count.unwrap_or(0);
+    if let Some(count) = pane.unread_count
+        && pane.opened_at_unread
+    {
         let first = new_index.map(|i| refs[i]);
         if let Some(action) = paint_unread_bar(ui, rect, count, first, input.now, pane) {
             actions.push(action);

@@ -21,8 +21,6 @@ pub enum AvatarSize {
     Md,
     /// 64px, 20px.
     Lg,
-    /// 112px, 32px (profile hero, voice room tiles).
-    Hero,
     /// Any other size; initials at 3/8 of it.
     Px(u16),
 }
@@ -33,7 +31,6 @@ impl AvatarSize {
             Self::Sm => 32.0,
             Self::Md => 36.0,
             Self::Lg => 64.0,
-            Self::Hero => 112.0,
             Self::Px(px) => f32::from(px),
         }
     }
@@ -43,7 +40,6 @@ impl AvatarSize {
             Self::Sm => 12.0,
             Self::Md => 14.0,
             Self::Lg => 20.0,
-            Self::Hero => 32.0,
             Self::Px(px) => (f32::from(px) * 0.375).round(),
         }
     }
@@ -61,17 +57,6 @@ pub enum Presence {
 }
 
 impl Presence {
-    /// The wire letter (`o`, `i`, `x`).
-    pub fn from_wire(s: &str) -> Self {
-        match s {
-            "o" => Self::Online,
-            "i" => Self::Away,
-            "d" => Self::Dnd,
-            "v" => Self::Invisible,
-            _ => Self::Offline,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::Online => gelabber_i18n::common::online(),

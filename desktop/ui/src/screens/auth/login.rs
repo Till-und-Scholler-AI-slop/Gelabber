@@ -1,7 +1,7 @@
 //! `/login` (pages/LoginPage.tsx).
 
 use egui::{Sense, Ui, Vec2};
-use gelabber_client::{ApiError, OidcPurpose, OidcStart, Restore};
+use gelabber_client::{OidcPurpose, OidcStart, Restore};
 use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -418,13 +418,6 @@ fn recovery(ui: &mut Ui, app: &mut AppCtx, email: &str) {
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
         }
     }
-}
-
-/// For tests and tools: the error a failed login leaves on the form.
-pub fn errors_after(error: &ApiError) -> FormErrors {
-    let mut errors = FormErrors::default();
-    fail(&mut errors, error, &ORDER);
-    errors
 }
 
 /// The sign-in page's notice for `reason=`: why the session ended (GEL-83),

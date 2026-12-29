@@ -694,14 +694,6 @@ fn remaining(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) 
     chars_left(&plan(ctx, state, input))
 }
 
-/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
-/// into the composer, which is not focused. Only while nothing has the
-/// keyboard and no dialog, overlay or menu is open, and only when every key
-/// types text (`typesText`) and reaches the composer untouched: a key that
-/// the shell, Kino or a row used first stays theirs. While the window
-/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
-/// stays out, and nothing is typed while it is held: the composer taking
-/// the keyboard would close the microphone mid-sentence.
 /// The composer's text field in `channel`.
 pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-composer", channel))
@@ -739,6 +731,14 @@ pub(super) fn covered(ctx: &egui::Context) -> bool {
         || crate::widgets::popover::any_open(ctx)
 }
 
+/// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
+/// into the composer, which is not focused. Only while nothing has the
+/// keyboard and no dialog, overlay or menu is open, and only when every key
+/// types text (`typesText`) and reaches the composer untouched: a key that
+/// the shell, Kino or a row used first stays theirs. While the window
+/// follows push-to-talk (as the web's `pushToTalk` takes its key), that key
+/// stays out, and nothing is typed while it is held: the composer taking
+/// the keyboard would close the microphone mid-sentence.
 fn takes_typing(ctx: &egui::Context) -> bool {
     if !crate::screens::voice::zoom::keyboard_free(ctx) || covered(ctx) {
         return false;

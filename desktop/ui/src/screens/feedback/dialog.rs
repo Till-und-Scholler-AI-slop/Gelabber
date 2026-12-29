@@ -159,10 +159,6 @@ impl Dialog {
         }
         self.open = true;
     }
-
-    pub(super) fn is_open(&self) -> bool {
-        self.open
-    }
 }
 
 /// `sniff` of the API: PNG, JPEG or WebP by their first bytes.

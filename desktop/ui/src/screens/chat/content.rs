@@ -1471,7 +1471,7 @@ impl Laid {
                     let baseline =
                         |r: usize| ((top + r as f32 * line + body.baseline()) * ppp).round() / ppp;
                     // Chips under the glyphs.
-                    for (s, section) in t.sections.iter().enumerate() {
+                    for section in &t.sections {
                         let (fill, stroke, radius, up, down, pad) = match section.span {
                             Span::Code => {
                                 (c.panel, Stroke::new(1.0, c.border), 5.0, 14.0, 5.0, 5.0)
@@ -1527,7 +1527,6 @@ impl Laid {
                             ),
                             _ => continue,
                         };
-                        let _ = s;
                         let rows = role_extents(&t.block, section);
                         let last = rows.last().map(|e| e.0);
                         let first = rows.first().map(|e| e.0);

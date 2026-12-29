@@ -2,7 +2,7 @@
 //! elevated card over the backdrop, title, close button, scrolling body
 //! and an optional footer.
 
-use egui::{Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
+use egui::{Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 
 use super::IconButton;
 use crate::icons::Icon;
@@ -284,11 +284,6 @@ impl<'a> Modal<'a> {
 /// chat's or the settings page's under it.
 pub fn any_open(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.top_modal_layer().is_some())
-}
-
-/// The top-left of a centred box of `size` inside `screen`.
-pub fn centered(screen: Rect, size: Vec2) -> Pos2 {
-    screen.center() - size / 2.0
 }
 
 #[cfg(test)]

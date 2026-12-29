@@ -1647,9 +1647,7 @@ pub fn paint(
         && let (Some(gif), Some(url)) = (&msg.gif, &cx.gif_url)
     {
         let r = Rect::from_min_size(pos2(x, top + y), *size);
-        if let Some(a) = attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id) {
-            actions.push(RowAction::Media(a));
-        }
+        attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id);
         if let Some(star) = cx.star
             && star.show(ui, r, gif, id.with("gif"))
         {
@@ -2079,7 +2077,6 @@ pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
 
 /// The editor with its field at `rect`, its suggestions above it, and the
 /// message's files and its actions below.
-#[allow(clippy::too_many_arguments)]
 fn paint_editor(
     ui: &mut Ui,
     cx: &RowCx,
