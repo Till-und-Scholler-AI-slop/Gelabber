@@ -223,14 +223,15 @@ export function conversationPath(
 /**
  * A notification tap comes back through the service worker as a message.
  * Only an address `conversationPath` or `joinRequestsPath` could have
- * produced, or a ring's, is navigated to.
+ * produced, a ring's, or the page of the own requests is navigated to.
  */
 export function isConversationPath(value: unknown): value is string {
   return (
-    typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+|#ring)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
-      value,
-    )
+    value === OWN_REQUESTS_PATH ||
+    (typeof value === "string" &&
+      /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+|#ring)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?|s\/[^/?#]+\/settings#server-settings-beitrittsanfragen)$/.test(
+        value,
+      ))
   );
 }
 
