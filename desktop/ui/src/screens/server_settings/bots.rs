@@ -220,7 +220,7 @@ pub(super) fn section(
             .external();
         if ui.add(docs).clicked() {
             let url = format!("{REPOSITORY}/blob/main/docs/native/bot-api.md");
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            crate::platform::open_link(ui.ctx(), &url);
         }
     });
     if let Some((m, t)) = s.status.current(ui) {
@@ -620,6 +620,23 @@ mod tests {
         harness.get_by_label(label).scroll_to_me();
         harness.run_steps(4);
         click(harness, label);
+    }
+
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-bots-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "0 von 10");
+        click_far(&mut harness, super::texts::bots_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/bot-api.md",
+                super::REPOSITORY
+            )]
+        );
     }
 
     /// The new bot's token shows until "Fertig", and never again.

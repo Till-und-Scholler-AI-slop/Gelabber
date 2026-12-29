@@ -270,7 +270,7 @@ impl Webhooks {
                 .external();
             if ui.add(docs).clicked() {
                 let url = format!("{REPOSITORY}/blob/main/docs/native/webhook-api.md");
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                crate::platform::open_link(ui.ctx(), &url);
             }
         });
         if full {
@@ -722,6 +722,23 @@ mod tests {
         harness.get_by_label(label).scroll_to_me();
         harness.run_steps(4);
         click(harness, label);
+    }
+
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-webhooks-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
+        click_far(&mut harness, super::texts::webhooks_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/webhook-api.md",
+                super::REPOSITORY
+            )]
+        );
     }
 
     /// The whole address shows until "Fertig", then only its end.
