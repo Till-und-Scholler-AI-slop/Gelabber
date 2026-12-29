@@ -23,21 +23,31 @@ export type MemberGroup<T> = {
   members: Listed<T>[];
 };
 
-type Groupable = Pick<Member, "user_id" | "name" | "role_ids" | "bot">;
+type Groupable = Pick<Member, "user_id" | "role_ids" | "bot">;
+
+/** Members by the name the list shows (`nameOf`, GEL-91). */
+export function membersByName<T>(
+  members: readonly T[],
+  nameOf: (member: T) => string,
+): T[] {
+  return members
+    .map((member) => ({ member, name: nameOf(member) }))
+    .sort((a, b) => compareNames(a.name, b.name))
+    .map(({ member }) => member);
+}
 
 /**
  * The member list's groups (GEL-321): first the roles shown apart, by
  * rank, each with the online and idle members whose highest such role it
  * is; then Online, Abwesend, Bots (GEL-292: they have no presence and are
  * listed under no role) and Offline with everyone else. Do not disturb
- * (#590) counts as online. Members are by the name the list shows
- * (`nameOf`, GEL-91) within a group; empty groups are left out.
+ * (#590) counts as online. A group keeps the order of `members`, which
+ * `membersByName` sorts; empty groups are left out.
  */
 export function groupMembers<T extends Groupable>(
   members: readonly T[],
   statusOf: (userId: string) => PresenceStatus,
   server: Pick<ServerDetail, "roles">,
-  nameOf: (member: T) => string = (member) => member.name,
 ): MemberGroup<T>[] {
   const byRole = new Map<string, Listed<T>[]>();
   const byPresence: Record<PresenceGroup, Listed<T>[]> = {
@@ -78,10 +88,6 @@ export function groupMembers<T extends Groupable>(
     },
     presenceRows("x"),
   ];
-  for (const group of groups)
-    group.members.sort((a, b) =>
-      compareNames(nameOf(a.member), nameOf(b.member)),
-    );
   return groups.filter((group) => group.members.length > 0);
 }
 
