@@ -7,11 +7,14 @@ included, or a pull request that changes the key can never pass. The entry
 can be gone before a core job reads it (cache-cleanup.yml deletes those of
 pull requests), so the core jobs then fetch the stored package (GEL-649).
 """
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 import yaml
@@ -103,6 +106,27 @@ def hashed_environment(job, index, env_vars):
                 for variable in set(re.findall(r'\$(\w+)', line)) - {'env'}:
                     found.update(other for other in lines if re.match(rf'\${variable}\s*=', other))
     return found
+
+
+class BuildProfiles(unittest.TestCase):
+    """rust-cache's key leaves out the root manifest of a workspace, where
+    Cargo reads the profiles. After a change to them the old cache would match
+    in full, none of its dependencies would fit, and no push would save a new
+    one (GEL-906). So the steps that cache backend/ name its profiles in a
+    variable that rust-cache hashes."""
+
+    def test_the_backend_caches_name_their_build_profiles(self):
+        profiles = tomllib.loads((ROOT / 'backend/Cargo.toml').read_text())['profile']
+        expected = hashlib.sha256(json.dumps(profiles, sort_keys=True).encode()).hexdigest()[:12]
+        steps = [(f'{name}: {job_id}', step) for name in workflow_data.names()
+                 for job_id, job in workflow_data.load(name)['jobs'].items() for step in job.get('steps', [])
+                 if step.get('uses', '').startswith('Swatinem/rust-cache@')
+                 and re.search(r'^\s*backend\b', step['with'].get('workspaces', ''), re.M)]
+        self.assertTrue(steps, 'no job caches backend/')
+        for where, step in steps:
+            with self.subTest(job=where):
+                self.assertEqual((step.get('env') or {}).get('RUST_CACHE_PROFILES'), expected,
+                                 f"the profiles in backend/Cargo.toml changed: set RUST_CACHE_PROFILES to '{expected}'")
 
 
 class SharedRustCache(unittest.TestCase):
