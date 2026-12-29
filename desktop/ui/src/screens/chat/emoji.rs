@@ -1185,6 +1185,8 @@ fn paint_glyph(
 
 /// The popover's content: nine cells wide.
 const PANEL: Vec2 = vec2(9.0 * (CELL + GAP) - GAP, 336.0);
+/// The row it opens as for a reaction: [`QUICK`]'s number, and "Mehr".
+const SHORT_WIDTH: f32 = (QUICK.len() + 1) as f32 * (CELL + GAP) - GAP;
 /// Its padding and its border on both sides.
 const PANEL_EDGE: f32 = 2.0 * 9.0;
 
@@ -1210,9 +1212,10 @@ pub fn show(
     let tone_open = state.tone_open;
     let mut picked = None;
     let room = ctx.content_rect().height() - 2.0 * 8.0 - PANEL_EDGE;
+    let width = PANEL_EDGE + if state.short { SHORT_WIDTH } else { PANEL.x };
     let mut popover = Popover::new(("emoji", id), anchor)
-        .min_width(PANEL.x + PANEL_EDGE)
-        .max_width(PANEL.x + PANEL_EDGE);
+        .min_width(width)
+        .max_width(width);
     if state.at_end {
         popover = popover.align_end();
     }
@@ -1269,8 +1272,8 @@ fn short_row(
     marked: &[String],
     state: &mut PickerState,
 ) -> Option<(String, bool)> {
-    let quick = quick(ui.ctx(), me, columns(PANEL.x) - 1);
-    let (row, _) = ui.allocate_exact_size(vec2(PANEL.x, CELL), Sense::hover());
+    let quick = quick(ui.ctx(), me, QUICK.len());
+    let (row, _) = ui.allocate_exact_size(vec2(SHORT_WIDTH, CELL), Sense::hover());
     let id = ui.scope_id().with("short");
     let place = |n: usize| {
         let left = row.left() + n as f32 * (CELL + GAP);
@@ -1294,7 +1297,7 @@ fn short_row(
             picked = Some((glyph.emoji, clicked_with_shift(ui)));
         }
     }
-    let r = place(columns(PANEL.x) - 1);
+    let r = place(QUICK.len());
     let more = ui.interact(r, id.with("more"), Sense::click());
     let name = texts::picker_more();
     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
