@@ -300,15 +300,6 @@ pub enum RegistrationMode {
     Invitation,
 }
 
-impl RegistrationMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Invitation => "invitation",
-        }
-    }
-}
-
 /// How the API reaches the SMTP relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SmtpSecurity {
@@ -1104,7 +1095,7 @@ fn parse_mail(
 }
 
 fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig>, ConfigError> {
-    let Some(private) = get(VAPID_PRIVATE_KEY).filter(|raw| !raw.trim().is_empty()) else {
+    let Some(private) = get(VAPID_PRIVATE_KEY) else {
         return Ok(None);
     };
     let subject = get(VAPID_SUBJECT).unwrap_or_default();
@@ -1123,8 +1114,7 @@ fn parse_push(get: &impl Fn(&str) -> Option<String>) -> Result<Option<PushConfig
             "expected a base64url P-256 private key (gelabber-api vapid-keys)",
         )
     })?;
-    // Empty, as Compose passes an unset variable: the default services.
-    let hosts = match get(PUSH_ALLOWED_HOSTS).filter(|raw| !raw.trim().is_empty()) {
+    let hosts = match get(PUSH_ALLOWED_HOSTS) {
         Some(raw) => raw
             .split(',')
             .map(|host| host.trim().to_ascii_lowercase())
@@ -1463,20 +1453,17 @@ where
     Ok(value)
 }
 
-/// Public Compose fallback this change removes. REST mode must not turn on
-/// with a secret that shipped in the repo.
+/// The old public Compose fallback. REST mode must not turn on with a secret
+/// that shipped in the repo.
 const PUBLIC_TURN_AUTH_SECRET: &str = "gelabberturnsecret";
 
-/// Empty (and the retired public default) keep static `TURN_USERNAME` /
-/// `TURN_PASSWORD`. A private secret turns on coturn REST credentials.
+/// Without a secret the static `TURN_USERNAME` / `TURN_PASSWORD` stay. A
+/// private secret turns on coturn REST credentials.
 fn parse_turn_auth_secret(raw: Option<String>) -> Result<Option<String>, ConfigError> {
     let Some(raw) = raw else {
         return Ok(None);
     };
     let secret = raw.trim();
-    if secret.is_empty() {
-        return Ok(None);
-    }
     if secret == PUBLIC_TURN_AUTH_SECRET {
         return Err(invalid(
             TURN_AUTH_SECRET,
@@ -2402,13 +2389,16 @@ mod tests {
         let (private, _) = crate::push::webpush::Vapid::generate();
         let hosts = |value: Option<&str>| {
             let mut pairs = vec![
+                (DATABASE_URL, "postgres://u:p@localhost/db"),
+                (REDIS_URL, "redis://localhost"),
                 (VAPID_PRIVATE_KEY, private.as_str()),
                 (VAPID_SUBJECT, "mailto:admin@example.org"),
             ];
             if let Some(value) = value {
                 pairs.push((PUSH_ALLOWED_HOSTS, value));
             }
-            parse_push(&source(&pairs)).unwrap().unwrap().hosts
+            let config = Config::from_source(source(&pairs)).unwrap();
+            config.push.unwrap().hosts
         };
         let default: Vec<String> = DEFAULT_PUSH_HOSTS.iter().map(|h| (*h).to_owned()).collect();
         assert_eq!(hosts(None), default);
@@ -2471,10 +2461,9 @@ mod tests {
                 "{raw}: {err}"
             );
         }
-        assert_eq!(RegistrationMode::Invitation.as_str(), "invitation");
         assert_eq!(
-            serde_json::to_value(RegistrationMode::Open).unwrap(),
-            "open"
+            serde_json::to_value(RegistrationMode::Invitation).unwrap(),
+            "invitation"
         );
     }
 

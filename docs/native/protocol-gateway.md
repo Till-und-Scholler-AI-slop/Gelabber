@@ -884,7 +884,7 @@ Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 - Store `byServer[s][u] = st`; `x` deletes the key. Snapshot replaces the server's map (dropping `x`). Unknown user ⇒ `x`.
 - Member list groups (`live.ts:157-177`): order `o` "Online" (with `d`), `i` "Abwesend", `x` "Offline"; each sorted by `name.localeCompare(b, "de")`; empty groups hidden.
 - Wire form: `sendPresence("o", true)` sends `{"op":"p","st":"o","a":true}` (`client.ts`). Frames while the socket is closed are dropped; input they would have reported goes out as `a` with the next frame.
-- On every open the clients first send `p` with their present `st` and `a` (GEL-198), before subscribing and before joining the call again. A new socket becomes `o` on the server with its first subscribe (`announce_server`), so a client that is idle says so.
+- On every open the clients first send `p` with their present `st` and `a` (GEL-198), before subscribing and before joining the call again. A new socket becomes `o` on the server with its first subscribe (`announce_servers`), so a client that is idle says so.
 
 ### 6.2 Typing
 

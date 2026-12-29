@@ -349,7 +349,7 @@ impl Gateway {
         let now = chrono::Utc::now().timestamp_millis();
         let until = now + ttl_ms(ttl);
         let px = ttl_ms(ttl);
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let key = key.clone();
             let member = member.clone();
             async move {
@@ -388,7 +388,7 @@ impl Gateway {
         let member = id.redis_id().to_string();
         let until = chrono::Utc::now().timestamp_millis() + ttl_ms(ttl);
         let px = ttl_ms(ttl);
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let key = key.clone();
             let member = member.clone();
             async move {
@@ -414,7 +414,7 @@ impl Gateway {
     pub async fn notifiers(&self, user_id: Uuid) -> Result<Notifiers, ApiError> {
         let key = notifier_key(user_id);
         let claims: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = key.clone();
                 async move { redis::cmd("HVALS").arg(&key).query_async(&mut conn).await }
             })
@@ -451,7 +451,7 @@ impl Gateway {
         }
         let now = chrono::Utc::now().timestamp_millis();
         let counts: Vec<i64> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for user in users {
                     pipe.cmd("ZCOUNT")
@@ -499,7 +499,7 @@ impl Gateway {
         }
         let now = chrono::Utc::now().timestamp_millis();
         let scores: Vec<Option<f64>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for (user, member) in &candidates {
                     pipe.cmd("ZSCORE").arg(focus_key(*user)).arg(member);
@@ -530,7 +530,7 @@ impl Gateway {
             return Ok(HashSet::new());
         }
         let claims: Vec<Vec<String>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for user in users {
                     pipe.cmd("HVALS").arg(notifier_key(*user));
@@ -593,7 +593,7 @@ impl Gateway {
             mode
         };
         let (old, agg): (String, String) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(SET_MODE_LUA)
                     .key(mode_key(user_id))
                     .key(user_key(user_id))
@@ -622,7 +622,7 @@ impl Gateway {
         old: PresenceMode,
     ) -> Result<(), ApiError> {
         let (_, agg): (String, String) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(SET_MODE_LUA)
                     .key(mode_key(user_id))
                     .key(user_key(user_id))
@@ -647,7 +647,7 @@ impl Gateway {
     /// as the marker goes with the copy when Redis restarts.
     pub async fn claim_mode_check(&self, user_id: Uuid) -> Result<ModeCheck, ApiError> {
         let state: String = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(CLAIM_MODE_CHECK_LUA)
                     .key(mode_check_key(user_id))
                     .arg(MODE_CHECK_PENDING_MS)
@@ -665,7 +665,7 @@ impl Gateway {
 
     /// The copy matches the record: later sockets skip the check.
     pub async fn finish_mode_check(&self, user_id: Uuid) -> Result<(), ApiError> {
-        self.with_conn(|mut conn| async move {
+        self.with_redis(|mut conn| async move {
             redis::cmd("SET")
                 .arg(mode_check_key(user_id))
                 .arg("done")
@@ -680,7 +680,7 @@ impl Gateway {
     }
 
     pub async fn drop_mode_check(&self, user_id: Uuid) -> Result<(), ApiError> {
-        self.with_conn(|mut conn| async move {
+        self.with_redis(|mut conn| async move {
             redis::cmd("DEL")
                 .arg(mode_check_key(user_id))
                 .query_async::<i64>(&mut conn)
@@ -694,7 +694,7 @@ impl Gateway {
     /// The manual mode the presence scripts see now; automatic without Redis.
     pub async fn presence_mode(&self, user_id: Uuid) -> Result<PresenceMode, ApiError> {
         let raw: Option<String> = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::cmd("GET")
                     .arg(mode_key(user_id))
                     .query_async(&mut conn)
@@ -715,7 +715,7 @@ impl Gateway {
         let nk = conn_index_key(user_id);
         let px = ttl_ms(self.presence_ttl());
         let st: String = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let ck = ck.clone();
                 let uk = uk.clone();
                 let nk = nk.clone();
@@ -737,12 +737,6 @@ impl Gateway {
         let targets = self.presence_targets(user_id, &servers).await?;
         self.expire_server_sets(user_id, &targets).await?;
         Ok(())
-    }
-
-    /// [`Self::announce_servers`] for one server: a subscribe (a DM's
-    /// presence set is keyed by the DM and only filled here).
-    pub async fn announce_server(&self, id: ConnId, server_id: Uuid) -> Result<(), ApiError> {
-        self.announce_servers(id, &[server_id]).await
     }
 
     /// Mark this connection online and add the user to each server's
@@ -775,7 +769,7 @@ impl Gateway {
             let uid = user_id.to_string();
             let usk = user_servers_key(user_id);
             let sids: Vec<String> = server_ids.iter().map(Uuid::to_string).collect();
-            self.with_conn(|mut conn| {
+            self.with_redis(|mut conn| {
                 let mut pipe = redis::pipe();
                 for server_id in server_ids {
                     let sk = server_set_key(*server_id);
@@ -813,7 +807,7 @@ impl Gateway {
     pub async fn announce_member(&self, user_id: Uuid, server_id: Uuid) -> Result<(), ApiError> {
         let px = ttl_ms(self.presence_ttl());
         let (status, mode, added): (String, String, i64) = self
-            .with_conn(|mut conn| async move {
+            .with_redis(|mut conn| async move {
                 redis::Script::new(ANNOUNCE_MEMBER_LUA)
                     .key(user_key(user_id))
                     .key(server_set_key(server_id))
@@ -847,7 +841,7 @@ impl Gateway {
             return Ok(Default::default());
         }
         let mut statuses: Vec<Option<String>> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let mut cmd = redis::cmd("MGET");
                 for user_id in users {
                     cmd.arg(user_key(*user_id));
@@ -922,7 +916,7 @@ impl Gateway {
         shown: bool,
     ) -> Result<Vec<(PresenceEntry, PresenceMode)>, ApiError> {
         let users: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = server_set_key(server_id);
                 async move { redis::cmd("SMEMBERS").arg(key).query_async(&mut conn).await }
             })
@@ -942,7 +936,7 @@ impl Gateway {
         let mut values: Vec<Option<String>> = if ids.is_empty() {
             Vec::new()
         } else {
-            self.with_conn(|mut conn| {
+            self.with_redis(|mut conn| {
                 let mut cmd = redis::cmd("MGET");
                 for user_id in &ids {
                     cmd.arg(user_key(*user_id));
@@ -975,7 +969,7 @@ impl Gateway {
         }
         if !malformed.is_empty() {
             let _ = self
-                .with_conn(|mut conn| {
+                .with_redis(|mut conn| {
                     let key = server_set_key(server_id);
                     let malformed = malformed.clone();
                     async move {
@@ -997,7 +991,7 @@ impl Gateway {
         // it atomically instead of trusting this read.
         if !stale.is_empty() {
             let pruned = self
-                .with_conn(|mut conn| {
+                .with_redis(|mut conn| {
                     let stale: Vec<Uuid> = stale.iter().map(|(user_id, _)| *user_id).collect();
                     async move {
                         let prune = redis::Script::new(PRUNE_STALE_LUA);
@@ -1047,10 +1041,7 @@ impl Gateway {
         typing: &HashSet<(Uuid, Uuid)>,
     ) {
         for (server_id, channel_id) in typing {
-            if let Err(err) = self
-                .publish_typing_stop(*server_id, *channel_id, user_id)
-                .await
-            {
+            if let Err(err) = self.stop_typing(*server_id, *channel_id, user_id).await {
                 tracing::debug!(error = err.code(), "typing stop on detach failed");
             }
         }
@@ -1125,16 +1116,6 @@ impl Gateway {
         Ok(())
     }
 
-    pub async fn stop_typing(
-        &self,
-        server_id: Uuid,
-        channel_id: Uuid,
-        user_id: Uuid,
-    ) -> Result<(), ApiError> {
-        self.publish_typing_stop(server_id, channel_id, user_id)
-            .await
-    }
-
     /// Kick/ban/leave or server delete: drop these users from one server's
     /// presence set and tell remaining members they went offline there.
     /// Other servers stay. One pipeline for all users; a retry repeats only
@@ -1156,7 +1137,7 @@ impl Gateway {
                     .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             pipe.cmd("SREM")
                 .arg(server_set_key(server_id))
@@ -1177,7 +1158,7 @@ impl Gateway {
         .map_err(super::hub::redis_err)
     }
 
-    async fn publish_typing_stop(
+    pub async fn stop_typing(
         &self,
         server_id: Uuid,
         channel_id: Uuid,
@@ -1226,7 +1207,7 @@ impl Gateway {
 
     async fn load_user_servers(&self, user_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
         let raw: Vec<String> = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let key = user_servers_key(user_id);
                 async move { redis::cmd("SMEMBERS").arg(key).query_async(&mut conn).await }
             })
@@ -1249,7 +1230,7 @@ impl Gateway {
         let nk = conn_index_key(user_id);
         let px = ttl_ms(self.presence_ttl());
         let result: (String, String, String) = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let ck = ck.clone();
                 let uk = uk.clone();
                 let nk = nk.clone();
@@ -1278,7 +1259,7 @@ impl Gateway {
         let nk = conn_index_key(user_id);
         let px = ttl_ms(self.presence_ttl());
         let result: (String, String, String) = self
-            .with_conn(|mut conn| {
+            .with_redis(|mut conn| {
                 let ck = ck.clone();
                 let uk = uk.clone();
                 let nk = nk.clone();
@@ -1329,7 +1310,7 @@ impl Gateway {
                     .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             for (channel, raw) in &frames {
                 pipe.cmd("PUBLISH").arg(channel).arg(raw).ignore();
@@ -1358,7 +1339,7 @@ impl Gateway {
             .to_json()
             .map_err(|err| ApiError::Internal(format!("serialize live frame: {err}")))?;
         let channel = topic.redis_channel();
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let channel = channel.clone();
             let raw = raw.clone();
             async move {
@@ -1380,7 +1361,7 @@ impl Gateway {
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
         let px = ttl_ms(self.presence_ttl());
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             pipe.cmd("PEXPIRE")
                 .arg(user_servers_key(user_id))
@@ -1404,7 +1385,7 @@ impl Gateway {
         servers: &HashSet<Uuid>,
     ) -> Result<(), ApiError> {
         let uid = user_id.to_string();
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let mut pipe = redis::pipe();
             for server_id in servers {
                 pipe.cmd("SREM")

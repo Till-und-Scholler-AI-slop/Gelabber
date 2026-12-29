@@ -92,7 +92,8 @@ pub enum Action {
     /// A post deleted with its replies (GEL-272): the user is its author,
     /// the target its title.
     PostDelete,
-    /// Likewise; the changes name the `category` when it is another one.
+    /// Put in another place of the list (GEL-174); the changes name the
+    /// `category` when it is another one.
     ChannelMove,
     /// An invite made; the changes name the `roles` it gives (GEL-127).
     InviteCreate,

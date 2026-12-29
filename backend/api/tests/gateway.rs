@@ -1956,7 +1956,11 @@ async fn edit_and_delete_rewrite_the_messages_earlier_log_entries(pool: PgPool) 
     );
     let epoch = log[0].ep;
     assert!(log.iter().all(|event| event.ep == epoch));
-    let (current, plan) = state.gateway.catch_up(topic, Some(0)).await.unwrap();
+    let (current, _, plan) = state
+        .events
+        .catch_up_epoch(topic, Some(0), None)
+        .await
+        .unwrap();
     assert_eq!(current, 4);
     match plan {
         CatchUp::Replay(events) => {

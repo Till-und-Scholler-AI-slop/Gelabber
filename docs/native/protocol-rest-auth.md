@@ -1097,7 +1097,7 @@ Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hear
 | `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report`, for every kind. It changes nothing on the server, message or account. Its audit row names the server of a server report and the person of a person report. v0.20: the reporter gets a report notice and a mail (§4.5) |
 | `GET /api/operator/usage` | — | `200` counts of accounts, servers, messages, storage and live use |
 
-The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator` and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
+The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator`, `PATCH /api/operator/preferences`, the image and the diagnostics of a feedback entry, and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
 
 ### 4.7 Directory "Entdecken" (v0.10, `backend/api/src/directory/`)
 

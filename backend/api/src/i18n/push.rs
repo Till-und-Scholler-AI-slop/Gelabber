@@ -246,9 +246,9 @@ pub fn message_deleted(locale: Locale) -> &'static str {
     }
 }
 
-/// What a push that withdraws a notification says (GEL-239). A worker
-/// shows it only where it is of the release before, in place of the
-/// message that was read.
+/// What a push that withdraws a notification says (GEL-239). The worker
+/// closes the notification instead; only a browser that shows the declarative
+/// push itself (the worker is gone or failed) shows this.
 pub fn read_elsewhere(locale: Locale) -> &'static str {
     match locale {
         Locale::De => "Auf einem anderen Gerät gelesen",

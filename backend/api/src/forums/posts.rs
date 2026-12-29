@@ -1,7 +1,7 @@
 //! The posts of a forum: listing them, opening one, its title, tags and
 //! state, and who follows it. Replies are messages of the post's channel
 //! ([`crate::messages`]), which calls back here ([`insert`], [`replied`],
-//! [`announce`]).
+//! [`announce_mentions`]).
 
 use std::collections::{BTreeMap, HashSet};
 

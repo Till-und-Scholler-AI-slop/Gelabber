@@ -1,7 +1,8 @@
 //! Custom server roles (v0.10, #516). "Alle Mitglieder" is the base role,
 //! `servers.member_permissions`, and no row here; the owner is fixed and holds
-//! everything. Every route needs `manage_server` in the role's server, and a
-//! server or role the caller is not part of is a `404`.
+//! everything. Every route except the caller's own (`/members/me/…`) needs
+//! `manage_server` in the role's server, and a server or
+//! role the caller is not part of is a `404`.
 //!
 //! The roles form a hierarchy (GEL-317, [`membership::Rank`]): the lower a
 //! role's `position`, the higher it ranks. A caller other than the owner

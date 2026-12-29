@@ -475,7 +475,7 @@ async fn callback(
             email: claims.email.as_deref().unwrap_or_default(),
             email_verified: claims.email_verified,
             name_hint: claims.name.as_deref(),
-            purpose: flow.purpose(),
+            purpose: flow.purpose,
             link_user_id: flow.link_user_id,
             binding_hash: None,
             desktop_challenge: flow.desktop_challenge.as_deref(),
@@ -499,7 +499,7 @@ async fn callback(
     if transport_allowed(&state, &headers).is_err() {
         return Ok(fail("insecure_transport"));
     }
-    let outcome = match flow.purpose() {
+    let outcome = match flow.purpose {
         Purpose::Link => web_link(&state, provider, &flow, &claims, &headers).await,
         Purpose::SignIn => web_sign_in(&state, provider, &flow, &claims, &headers).await,
     };
@@ -518,13 +518,7 @@ async fn callback(
                     } => extra.push(("until", deletion.to_rfc3339())),
                     _ => {}
                 }
-                Ok(web_failure(
-                    &state,
-                    flow.purpose(),
-                    code,
-                    Some(&flow),
-                    &extra,
-                ))
+                Ok(web_failure(&state, flow.purpose, code, Some(&flow), &extra))
             }
             None => Err(err),
         },
@@ -689,7 +683,7 @@ async fn pending(
 ) -> Result<Json<PendingResponse>, ApiError> {
     let (stored, provider) = signup_result(&state, &body.token).await?;
     Ok(Json(PendingResponse {
-        provider,
+        provider: provider.into(),
         email: stored.email,
         name: stored.name_hint,
     }))
@@ -697,16 +691,19 @@ async fn pending(
 
 /// The live name-step result behind `token` and its provider, while that
 /// provider is still configured; `410 token_invalid` otherwise.
-async fn signup_result(state: &AppState, token: &str) -> Result<(Stored, ProviderInfo), ApiError> {
+async fn signup_result<'a>(
+    state: &'a AppState,
+    token: &str,
+) -> Result<(Stored, &'a OidcProvider), ApiError> {
     let oidc = state.oidc.as_ref().ok_or(ApiError::TokenInvalid)?;
     let stored = flow::peek_result(&state.db, token)
         .await?
-        .filter(|stored| stored.signup && stored.purpose() == Purpose::SignIn)
+        .filter(|stored| stored.signup && stored.purpose == Purpose::SignIn)
         .ok_or(ApiError::TokenInvalid)?;
     let provider = oidc
         .provider(&stored.provider)
         .ok_or(ApiError::TokenInvalid)?;
-    Ok((stored, provider.into()))
+    Ok((stored, provider))
 }
 
 #[derive(Deserialize)]
@@ -827,7 +824,7 @@ async fn complete(
 
     let user = session::reload(&state.db, user_id).await?;
     if matches!(resolved, SignIn::Joined(_)) {
-        notify_connected(&state, &user, provider_config(&state, provider.id)?);
+        notify_connected(&state, &user, provider);
     }
     let (cookies, next) = after_first_factor(&state, &headers, user, stored.restore).await?;
     info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc complete");
@@ -918,7 +915,7 @@ async fn desktop_exchange(
         name: stored.name_hint,
     };
 
-    if stored.purpose() == Purpose::Link {
+    if stored.purpose == Purpose::Link {
         let current = current_session(&state, &headers).await?;
         let Some(current) = current.filter(|current| Some(current.user.id) == stored.link_user_id)
         else {
@@ -1146,14 +1143,6 @@ fn identity_of<'a>(provider: &'a OidcProvider, claims: &'a Claims) -> Identity<'
     }
 }
 
-fn provider_config<'a>(state: &'a AppState, id: &str) -> Result<&'a OidcProvider, ApiError> {
-    state
-        .oidc
-        .as_ref()
-        .and_then(|oidc| oidc.provider(id))
-        .ok_or(ApiError::TokenInvalid)
-}
-
 fn outcome_of(resolved: SignIn) -> &'static str {
     match resolved {
         SignIn::Known(_) => "signed_in",
@@ -1207,7 +1196,7 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
         Some((port, desktop_state)) => {
             see_other(&loopback(port, desktop_state, ("error", code)), [])
         }
-        None => web_failure(state, flow.purpose(), code, Some(flow), &[]),
+        None => web_failure(state, flow.purpose, code, Some(flow), &[]),
     }
 }
 

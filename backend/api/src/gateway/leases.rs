@@ -617,13 +617,7 @@ impl VoiceRoster {
             .voice_lease_ms
             .load(std::sync::atomic::Ordering::Relaxed)
     }
-    async fn write_seat(
-        &self,
-        _id: ConnId,
-        u: Uuid,
-        c: Uuid,
-        seat: &VoiceSeat,
-    ) -> Result<(), ApiError> {
+    async fn write_seat(&self, u: Uuid, c: Uuid, seat: &VoiceSeat) -> Result<(), ApiError> {
         self.take_seat(u, c, seat, None, false).await
     }
     /// [`ApiError::ChannelFull`], and no seat, when `limit` other people are
@@ -1124,7 +1118,7 @@ impl VoiceRoster {
             }
             seat.clone()
         };
-        self.write_seat(id, u, c, &seat).await?;
+        self.write_seat(u, c, &seat).await?;
         self.aggregate_signal(
             u,
             s,
@@ -1185,7 +1179,7 @@ impl VoiceRoster {
         } else if seat.live_since.is_none() {
             seat.live_since = Some(live_start());
         }
-        self.write_seat(id, u, c, &seat).await?;
+        self.write_seat(u, c, &seat).await?;
         if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
             socket.rooms.insert(c, seat.clone());
         }
@@ -1197,7 +1191,7 @@ impl VoiceRoster {
                 if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
                     socket.rooms.insert(c, previous.clone());
                 }
-                let _ = self.write_seat(id, u, c, &previous).await;
+                let _ = self.write_seat(u, c, &previous).await;
                 return Err(err);
             }
         } else {
@@ -1250,7 +1244,7 @@ impl VoiceRoster {
         } else {
             seat.watches.remove(&owner);
         }
-        self.write_seat(id, u, c, &seat).await?;
+        self.write_seat(u, c, &seat).await?;
         if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
             socket.rooms.insert(c, seat);
         }
@@ -1284,7 +1278,7 @@ impl VoiceRoster {
             return Ok(true);
         }
         seat.limit = limit;
-        self.write_seat(id, u, c, &seat).await?;
+        self.write_seat(u, c, &seat).await?;
         if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
             socket.rooms.insert(c, seat);
         }
@@ -1382,7 +1376,7 @@ impl VoiceRoster {
         let mut seats = Vec::new();
         let mut mics = HashSet::new();
         let mut flags = HashSet::new();
-        for (id, socket) in self.connections.inner.sockets.write().await.iter_mut() {
+        for socket in self.connections.inner.sockets.write().await.values_mut() {
             if socket.user_id != u {
                 continue;
             }
@@ -1400,11 +1394,11 @@ impl VoiceRoster {
                 if moderated.muted && seat.pubs.remove(&TrackKind::A) {
                     mics.insert(*c);
                 }
-                seats.push((*id, *c, seat.clone()));
+                seats.push((*c, seat.clone()));
             }
         }
-        for (id, c, seat) in seats {
-            if let Err(err) = self.write_seat(id, u, c, &seat).await {
+        for (c, seat) in seats {
+            if let Err(err) = self.write_seat(u, c, &seat).await {
                 tracing::warn!(error = err.code(), "moderated voice seat not written");
             }
         }
@@ -1660,10 +1654,7 @@ impl VoiceRoster {
             return Ok(());
         };
         for (c, seat) in rooms {
-            self.write_seat(id, u, c, &seat).await?;
-            if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
-                socket.rooms.insert(c, seat);
-            }
+            self.write_seat(u, c, &seat).await?;
         }
         Ok(())
     }

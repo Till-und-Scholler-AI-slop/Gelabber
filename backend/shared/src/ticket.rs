@@ -1,5 +1,5 @@
 //! Short join tickets. Same alphabet as server invites so they stay
-//! readable and unguessable (30^12). Not a LiveKit/JWT token.
+//! readable and unguessable (31^12). Not a LiveKit/JWT token.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

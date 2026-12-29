@@ -5774,7 +5774,7 @@ pub struct ServerEvent {
 
 impl ServerEvent {
     /// When it is over: at its end, or two hours after the start without
-    /// one (`OPEN_END` in backend/api/src/servers/events.rs).
+    /// one (`over!` in backend/api/src/servers/events.rs).
     pub fn over_at(&self) -> Timestamp {
         self.ends_at
             .unwrap_or(self.starts_at + chrono::Duration::hours(2))

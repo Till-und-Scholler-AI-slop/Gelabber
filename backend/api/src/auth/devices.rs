@@ -97,8 +97,8 @@ impl std::fmt::Debug for SignOutBody {
 /// sockets and media tickets. An unknown or expired id, or one of another
 /// account, is `404`.
 ///
-/// The body is optional, as for a logout: without one, signing out another
-/// device asks for the password.
+/// The body is optional, as for a logout; signing out another device without
+/// one is refused for the missing password.
 pub(super) async fn revoke(
     State(state): State<AppState>,
     current: CurrentSession,

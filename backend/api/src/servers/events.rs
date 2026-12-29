@@ -4,8 +4,8 @@
 //! An event is known to whoever sees its voice channel; to everyone else it
 //! is a `404`. Planning one needs `manage_channels`; whoever planned it and
 //! the holders of that flag change and cancel it. It is over at its end, or
-//! [`OPEN_END`] after the start without one, and from then on it is a `404`
-//! as well; [`KEPT_DAYS`] later the worker deletes it.
+//! two hours after the start without one (`over!`), and from then on it is a
+//! `404` as well; [`KEPT_DAYS`] later the worker deletes it.
 //!
 //! Clients read the list again on the server event `{"k": "ev"}`, which
 //! names no event: it reaches members who do not see the channel, too.
@@ -49,8 +49,6 @@ pub const TITLE_MAX: usize = 100;
 pub const DESCRIPTION_MAX: usize = 1000;
 /// Events of one server that are not over.
 pub const MAX: i64 = 100;
-/// How long an event without an end lasts, as `over!` has it.
-pub const OPEN_END: TimeDelta = TimeDelta::hours(2);
 /// How far ahead the list goes. Who may change a later event finds it there
 /// all the same.
 const LISTED_DAYS: i32 = 30;
