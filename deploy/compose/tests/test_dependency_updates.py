@@ -584,7 +584,8 @@ class Renew(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, bin_dir = Path(tmp) / 'repo', Path(tmp) / 'bin'
             for path, text in {'deploy/compose/compose.yaml': compose, '.github/workflows/ci.yml': self.CI,
-                               '.github/workflows/e2e-extended.yml': '          node-version: 26.13.0\n',
+                               '.github/workflows/mutation-web.yml': '          node-version: 26.13.0\n',
+                               '.github/workflows/publish.yml': 'name: Publish\n',
                                'web/Dockerfile': dockerfile}.items():
                 (repo / path).parent.mkdir(parents=True, exist_ok=True)
                 (repo / path).write_text(text)
@@ -595,7 +596,8 @@ class Renew(unittest.TestCase):
             state.write_text(json.dumps({'caddy': caddy}))
             env = dict(os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}', FAKE_GH=str(state))
             result = subprocess.run(['sh', str(SKILL / 'renew.sh'), part], cwd=repo, env=env, capture_output=True, text=True)
-            return result.returncode, (repo / '.github/workflows/ci.yml').read_text(), result.stderr
+            self.workflows = {path.name: path.read_text() for path in (repo / '.github/workflows').iterdir()}
+            return result.returncode, self.workflows['ci.yml'], result.stderr
 
     def test_caddy_takes_version_and_digest(self):
         code, ci, _ = self.renew('caddy', caddy=f'sha256:{H[2]}')
@@ -624,6 +626,8 @@ class Renew(unittest.TestCase):
         code, ci, _ = self.renew('node')
         self.assertEqual(code, 0)
         self.assertIn('node-version: 26.13.1\n', ci)
+        self.assertEqual(self.workflows['mutation-web.yml'], '          node-version: 26.13.1\n')
+        self.assertEqual(self.workflows['publish.yml'], 'name: Publish\n')
         code, ci, err = self.renew('node', dockerfile='FROM node:latest\n')
         self.assertNotEqual(code, 0)
         self.assertIn('no Node version', err)
