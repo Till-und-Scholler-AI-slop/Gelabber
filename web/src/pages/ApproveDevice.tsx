@@ -132,6 +132,9 @@ export function ApproveDeviceDialog({
     mutationFn: (code: DeviceCode) => lookupDevice(code),
     onSuccess: (device, code) => {
       clear();
+      // A typed code leaves the camera on, which would start again by itself
+      // if the approval comes back to this step.
+      setScanning(false);
       setStep({ kind: "confirm", code, device });
     },
     onError: fromError,
