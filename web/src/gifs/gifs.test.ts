@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "../api/client.ts";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { previewText } from "../messages/notify.ts";
 import {
@@ -8,7 +9,14 @@ import {
 } from "../messages/pending.ts";
 import { sendMessageAttempt } from "../messages/queries.ts";
 import { asGif, type Gif } from "../messages/types.ts";
-import { favouriteOf, gifBox, gifLabel, gifMediaUrl, gifPage } from "./api.ts";
+import {
+  favouriteFailure,
+  favouriteOf,
+  gifBox,
+  gifLabel,
+  gifMediaUrl,
+  gifPage,
+} from "./api.ts";
 import { fakeUser } from "../auth/user.testing.ts";
 
 const gif: Gif = {
@@ -60,6 +68,19 @@ afterEach(() => {
 });
 
 describe("gif helpers", () => {
+  it("names a server fault that kept a star from changing", () => {
+    expect(
+      favouriteFailure(
+        new ApiError("internal", 500, "", {}, null, {
+          error: "internal",
+          request_id: "0123456789abcdef",
+        }),
+      ),
+    ).toBe(
+      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+    );
+  });
+
   it("loads media only through the relay", () => {
     const relayed = gifMediaUrl(gif.url);
     expect(relayed.startsWith("/api/gifs/media?url=")).toBe(true);

@@ -6,9 +6,8 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { ApiError } from "../api/client.ts";
 import { useUserId } from "../auth/scope.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { inviteUrl, listOwnInvites } from "../servers/api.ts";
@@ -237,10 +236,7 @@ export function InviteLinkPanel({ server }: { server: InviteServer }) {
     return (
       <LoadError
         message={t("invite.createFailed", {
-          reason:
-            create.error instanceof ApiError
-              ? apiErrorMessage(create.error)
-              : errorMessage("internal"),
+          reason: errorText(create.error),
         })}
         pending={create.isPending}
         onRetry={() => session.current?.request(terms, false)}

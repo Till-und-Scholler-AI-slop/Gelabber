@@ -5,6 +5,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const register = vi.hoisted(() => vi.fn());
+const login = vi.hoisted(() => vi.fn());
 const instance = vi.hoisted(() => ({ minAge: null as number | null }));
 vi.mock("@tanstack/react-router", () => ({
   useSearch: () => ({}),
@@ -23,10 +24,11 @@ vi.mock("../auth/registration.ts", async (original) => ({
 vi.mock("../auth/session.ts", async (original) => ({
   ...(await original<typeof import("../auth/session.ts")>()),
   register,
+  login,
 }));
 
 import { ApiError } from "../api/client.ts";
-import { RegisterPage } from "./RegisterPage.tsx";
+import { MailSent, RegisterPage } from "./RegisterPage.tsx";
 
 const name = () => page.getByLabelText("Name", { exact: true });
 const username = () => page.getByLabelText("Benutzername");
@@ -136,4 +138,31 @@ describe("what a new account agrees to (GEL-251)", () => {
       .poll(() => register.mock.calls[0]?.[5])
       .toEqual({ accept_terms: false, age_confirmed: false });
   });
+});
+
+it("says why a confirmed address could not sign in yet", async () => {
+  login.mockRejectedValue(
+    new ApiError("internal", 500, "", {}, null, {
+      error: "internal",
+      request_id: "0123456789abcdef",
+    }),
+  );
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MailSent
+        email="lena@example.org"
+        password="geheimgeheim"
+        redirect={undefined}
+        onOtherAddress={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  await page.getByRole("button", { name: "Ich habe bestätigt" }).click();
+  await expect
+    .element(
+      page.getByText(
+        "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+      ),
+    )
+    .toBeVisible();
 });
