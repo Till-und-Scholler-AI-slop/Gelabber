@@ -147,15 +147,19 @@ function useMentionTrigger(
   // Found by the name the viewer sees for them too (GEL-313, GEL-91);
   // `@name` is what goes in.
   const shown = useShownPerson();
+  const typed = caret === null ? null : mentionAt(draft, caret);
+  // Only while a name is typed: every message row has this hook.
+  const wanted = typed !== null;
   const people = useMemo(
     () =>
-      mentionable.map((m) => {
-        const name = shown(m).name;
-        return name === m.name ? m : { ...m, nickname: name };
-      }),
-    [mentionable, shown],
+      wanted
+        ? mentionable.map((m) => {
+            const name = shown(m).name;
+            return name === m.name ? m : { ...m, nickname: name };
+          })
+        : [],
+    [wanted, mentionable, shown],
   );
-  const typed = caret === null ? null : mentionAt(draft, caret);
   if (!typed) return null;
   const query = typed.query.toLowerCase();
   const asksTime =
