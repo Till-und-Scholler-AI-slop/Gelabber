@@ -667,6 +667,7 @@ mod tests {
         "screens/chat/forum/grid.rs",
         "screens/chat/forum/mod.rs",
         "screens/chat/header.rs",
+        "screens/chat/mod.rs",
         "screens/chat/overlays.rs",
         "screens/chat/pane.rs",
         "screens/chat/pins.rs",
@@ -677,6 +678,7 @@ mod tests {
         "screens/chat/suggest.rs",
         "screens/chat/text_file.rs",
         "screens/chat/topic.rs",
+        "screens/discover/mod.rs",
         "screens/feedback/dialog.rs",
         "screens/server_settings/members.rs",
         "screens/server_settings/mod.rs",
@@ -688,18 +690,23 @@ mod tests {
         "screens/settings/card.rs",
         "screens/settings/card_style.rs",
         "screens/settings/controls.rs",
+        "screens/settings/mod.rs",
         "screens/settings/themes.rs",
         "screens/shell/channel_sidebar.rs",
+        "screens/shell/dialogs.rs",
         "screens/shell/events.rs",
         "screens/shell/first_steps.rs",
         "screens/shell/members.rs",
         "screens/shell/overlays/inbox.rs",
+        "screens/shell/overlays/message_toasts.rs",
         "screens/shell/overlays/notify.rs",
         "screens/shell/overlays/profile.rs",
+        "screens/shell/overlays/shortcut_sheet.rs",
         "screens/shell/overview.rs",
         "screens/shell/rail.rs",
         "screens/shell/user_panel.rs",
         "screens/voice/call_bar.rs",
+        "screens/voice/chat.rs",
         "screens/voice/chips.rs",
         "screens/voice/diagnostics.rs",
         "screens/voice/floating.rs",
@@ -708,6 +715,7 @@ mod tests {
         "screens/voice/tile.rs",
         "screens/voice/volume.rs",
         "screens/voice/watchers.rs",
+        "screens/whiteboard/mod.rs",
     ];
 
     /// Sizes and weights come from the scale above, radii from the theme,
@@ -736,8 +744,13 @@ mod tests {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("a source file");
-            let code = source.split("#[cfg(test)]").next().unwrap_or_default();
-            for (i, line) in code.lines().enumerate() {
+            // Up to the module of the tests at its end.
+            let lines: Vec<&str> = source.lines().collect();
+            let tests = lines
+                .windows(2)
+                .position(|two| two[0] == "#[cfg(test)]" && two[1].ends_with('{'));
+            let code = &lines[..tests.unwrap_or(lines.len())];
+            for (i, line) in code.iter().enumerate() {
                 // A bar's round ends are half its height, not a radius.
                 let fixed = line.split("corner(").nth(1).is_some_and(|rest| {
                     let number: String = rest
@@ -746,7 +759,9 @@ mod tests {
                         .collect();
                     number.parse::<f32>().is_ok_and(|radius| radius > 2.0)
                 });
-                let capitals = line.contains("CAPS") && !code.contains("\"LIVE\"");
+                let near = &code[i.saturating_sub(4)..code.len().min(i + 5)];
+                let live = near.iter().any(|l| l.contains("\"LIVE\""));
+                let capitals = line.contains("CAPS") && !live;
                 if line.contains("TextStyle::new(") || fixed || capitals {
                     wrong.push(format!("{name}:{}: {}", i + 1, line.trim()));
                 }
