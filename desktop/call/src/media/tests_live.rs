@@ -13,7 +13,7 @@ use crate::synth::Cue;
 /// The requests the media server got, without the transport's own.
 type Asked = Arc<Mutex<Vec<String>>>;
 
-fn router_capabilities() -> Value {
+pub(super) fn router_capabilities() -> Value {
     json!({
         "codecs": [
             { "kind": "audio", "mimeType": "audio/opus", "preferredPayloadType": 100,
@@ -36,6 +36,25 @@ fn router_capabilities() -> Value {
     })
 }
 
+/// The media server's answer to `op`.
+pub(super) fn answer(op: &str) -> Value {
+    if op != "transport" {
+        return json!({});
+    }
+    let fingerprint = ["AB"; 32].join(":");
+    json!({
+        "id": "send",
+        "iceParameters": { "usernameFragment": "ufrag", "password": "a-password-of-22-or-more",
+                           "iceLite": true },
+        "iceCandidates": [{ "foundation": "1", "priority": 1, "ip": "127.0.0.1",
+                            "address": "127.0.0.1", "protocol": "udp", "port": 9,
+                            "type": "host" }],
+        "dtlsParameters": { "role": "auto", "fingerprints": [
+            { "algorithm": "sha-256", "value": fingerprint },
+        ]},
+    })
+}
+
 async fn media_server() -> (String, Asked) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -55,24 +74,12 @@ async fn media_server() -> (String, Asked) {
             };
             let request: Value = serde_json::from_str(&text).expect("JSON");
             let op = request["op"].as_str().expect("op").to_owned();
-            let fingerprint = ["AB"; 32].join(":");
             let data = match op.as_str() {
-                "transport" => json!({
-                    "id": "send",
-                    "iceParameters": { "usernameFragment": "ufrag", "password": "a-password-of-22-or-more",
-                                       "iceLite": true },
-                    "iceCandidates": [{ "foundation": "1", "priority": 1, "ip": "127.0.0.1",
-                                        "address": "127.0.0.1", "protocol": "udp", "port": 9,
-                                        "type": "host" }],
-                    "dtlsParameters": { "role": "auto", "fingerprints": [
-                        { "algorithm": "sha-256", "value": fingerprint },
-                    ]},
-                }),
                 "produce" => {
                     producers += 1;
                     json!({ "producerId": format!("producer-{producers}") })
                 }
-                _ => json!({}),
+                other => answer(other),
             };
             if !matches!(op.as_str(), "transport" | "connect") {
                 log.lock().push(op);

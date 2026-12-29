@@ -1625,25 +1625,16 @@ impl Session {
             s.watch_supported = true;
             s.live_seat = logic::seat_for_live(may_go_live);
         });
-        let watching: Vec<Uuid> = self.st.lock().watching.iter().copied().collect();
-        for user in watching {
-            let _ = sock
-                .request("w", json!({ "u": user, "k": "s", "on": true }))
-                .await;
-        }
-        // Best effort: without an answer the Lives play as their owners set
-        // them.
-        let view_modes: Vec<(Uuid, bool)> = self
-            .st
-            .lock()
-            .view_modes
-            .iter()
-            .map(|(u, s)| (*u, *s))
-            .collect();
-        for (user, sharp) in view_modes {
-            let _ = sock
-                .request("viewMode", json!({ "u": user, "sharp": sharp }))
-                .await;
+        // Queued under the lock, as `set_watch` and `view_mode` do: a change
+        // made meanwhile goes out after these (GEL-819).
+        {
+            let st = self.st.lock();
+            for user in &st.watching {
+                seat.queue_watch(*user, true);
+            }
+            for (user, sharp) in &st.view_modes {
+                seat.queue("viewMode", json!({ "u": user, "sharp": sharp }));
+            }
         }
         tokio::spawn(self.clone().ticker(generation));
         self.publish_all(&seat).await;
@@ -5452,6 +5443,8 @@ async fn first_picture(source: &core::Source) -> Option<u32> {
 mod tests_live;
 #[cfg(test)]
 mod tests_rejoin;
+#[cfg(test)]
+mod tests_seat;
 
 #[cfg(test)]
 mod tests {
