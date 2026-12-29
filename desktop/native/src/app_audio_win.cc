@@ -461,7 +461,9 @@ namespace gelabber
 					underruns += loopback->input.underruns;
 					overruns += loopback->input.overruns;
 				}
-				return R"({"state":"live","streams":)" + std::to_string(loopbacks.size()) + R"(,"frames":)" +
+				const bool open = !app.empty() || !loopbacks.empty();
+				return R"({"state":")" + std::string(open ? "live" : "interrupted") + R"(","streams":)" +
+				       std::to_string(loopbacks.size()) + R"(,"frames":)" +
 				       std::to_string(delivered) + R"(,"underruns":)" + std::to_string(underruns) +
 				       R"(,"overruns":)" + std::to_string(overruns) + "}";
 			}
@@ -477,8 +479,9 @@ namespace gelabber
 					capturer.join();
 			}
 
-			// The capture thread: opens the clients, reads them, and in
-			// include mode looks for processes of the binary every second.
+			// The capture thread: opens the clients, reads them, and every
+			// second looks for processes of the binary (include mode) or opens
+			// a client that Windows took away again (exclude mode).
 			void Capture(std::promise<std::string>& ready)
 			{
 				bool started = false;
@@ -494,12 +497,7 @@ namespace gelabber
 				try
 				{
 					if (app.empty())
-					{
-						auto loopback =
-						  OpenLoopback(GetCurrentProcessId(), PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE);
-						std::lock_guard lock(mutex);
-						loopbacks.push_back(std::move(loopback));
-					}
+						OpenEverything();
 					else
 					{
 						// Processes of the binary that cannot be captured are
@@ -540,6 +538,15 @@ namespace gelabber
 					loopbacks.clear();
 				}
 				winrt::uninit_apartment();
+			}
+
+			// Exclude mode: the one client. Throws with Windows' reason.
+			void OpenEverything()
+			{
+				auto loopback =
+				  OpenLoopback(GetCurrentProcessId(), PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE);
+				std::lock_guard lock(mutex);
+				loopbacks.push_back(std::move(loopback));
 			}
 
 			// Include mode: a client for each process tree of the binary that
@@ -598,6 +605,8 @@ namespace gelabber
 			void Read()
 			{
 				auto lastScan = std::chrono::steady_clock::now();
+				// Why the client could not be opened again, logged once.
+				std::string refusal;
 				std::vector<float> samples;
 				while (running)
 				{
@@ -638,21 +647,33 @@ namespace gelabber
 						}
 					}
 					const auto now = std::chrono::steady_clock::now();
-					if (!app.empty() && now - lastScan >= std::chrono::seconds(1))
+					// Only this thread changes the list, so it reads it unlocked.
+					const bool lost = app.empty() && loopbacks.empty();
+					if ((!app.empty() || lost) && now - lastScan >= std::chrono::seconds(1))
 					{
 						lastScan = now;
+						std::string failure;
 						try
 						{
-							Rescan();
+							if (lost)
+							{
+								OpenEverything();
+								RTC_LOG(LS_INFO) << "application sound: the loopback client is back";
+							}
+							else
+								Rescan();
 						}
 						catch (const winrt::hresult_error& error)
 						{
-							RTC_LOG(LS_WARNING) << "application sound: " << Describe(error);
+							failure = Describe(error);
 						}
 						catch (const std::exception& error)
 						{
-							RTC_LOG(LS_WARNING) << "application sound: " << error.what();
+							failure = error.what();
 						}
+						if (!failure.empty() && failure != refusal)
+							RTC_LOG(LS_WARNING) << "application sound: " << failure;
+						refusal = std::move(failure);
 					}
 				}
 			}

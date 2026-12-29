@@ -13,7 +13,7 @@ use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{LiveSeat, Sound};
+use crate::{LiveSeat, LiveSound, Sound};
 
 pub const H264: &str = "video/h264";
 pub const AV1: &str = "video/av1";
@@ -1811,6 +1811,27 @@ pub fn silent_app(app: &str, streams: Option<u64>, quiet: &mut u32) -> Option<Op
     Some((*quiet >= SILENT_POLLS).then(|| app.to_owned()))
 }
 
+/// What the Live's sound is after a poll of its capture: whether that is
+/// `live`, and [`silent_app`]'s word. `None`: as it was. Without a capture
+/// (off, unavailable) a poll says nothing.
+pub fn polled_sound(
+    now: &LiveSound,
+    live: bool,
+    silent: Option<Option<String>>,
+) -> Option<LiveSound> {
+    match now {
+        LiveSound::Sharing | LiveSound::Silent(_) | LiveSound::Ended => {}
+        LiveSound::Off | LiveSound::Unavailable(_) => return None,
+    }
+    if !live {
+        return Some(LiveSound::Ended);
+    }
+    match silent {
+        Some(silent) => Some(silent.map_or(LiveSound::Sharing, LiveSound::Silent)),
+        None => (*now == LiveSound::Ended).then_some(LiveSound::Sharing),
+    }
+}
+
 /// Mute and deafen after "mute `want`" (unmuting also undeafens); `None`
 /// when that changes nothing, so no cue plays and nothing is sent. Without
 /// `speak` (GEL-84) the microphone stays closed: unmuting changes nothing.
@@ -3116,6 +3137,24 @@ mod tests {
         // Mute and deafen close both, whatever the key.
         assert_eq!(mic_switches(true, false, true), open(false, true));
         assert_eq!(mic_switches(true, true, false), open(false, true));
+    }
+
+    /// GEL-827: Windows' audio service restarts during a Live with the sound
+    /// of every application; its capture is opened again.
+    #[test]
+    fn an_interrupted_live_sound_is_said_and_comes_back() {
+        let mut quiet = 0;
+        let mut poll = |now: &LiveSound, live| {
+            let silent = silent_app("", Some(u64::from(live)), &mut quiet);
+            polled_sound(now, live, silent)
+        };
+        assert_eq!(poll(&LiveSound::Sharing, true), None);
+        assert_eq!(poll(&LiveSound::Sharing, false), Some(LiveSound::Ended));
+        assert_eq!(poll(&LiveSound::Ended, false), Some(LiveSound::Ended));
+        assert_eq!(poll(&LiveSound::Ended, true), Some(LiveSound::Sharing));
+        // Switched off meanwhile: a late poll does not switch it on.
+        assert_eq!(poll(&LiveSound::Off, true), None);
+        assert_eq!(poll(&LiveSound::Unavailable(None), true), None);
     }
 
     #[test]
