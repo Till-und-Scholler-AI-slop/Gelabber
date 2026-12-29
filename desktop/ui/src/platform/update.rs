@@ -1297,6 +1297,10 @@ impl Updater {
             return;
         };
         self.checking = None;
+        // An accepted update goes on as accepted; the next check comes after.
+        if self.requested || !self.at_rest() {
+            return;
+        }
         match result {
             Ok(found) => {
                 self.last = Some(SystemTime::now());
@@ -2215,6 +2219,38 @@ mod tests {
             end = updater.tick(client, Instant::now());
         }
         end
+    }
+
+    /// A check still out when the update was accepted finds a newer one: the
+    /// notice keeps showing the accepted one, which is the one installed.
+    #[test]
+    fn a_check_during_an_accepted_update_changes_nothing() {
+        let _pending = PENDING_TESTS.lock();
+        let found = |version: &str| Found {
+            version: version.into(),
+            whats_new: None,
+            package: Some(("http://127.0.0.1:9/setup.exe".into(), SIG_A.into())),
+        };
+        let mut updater = Updater::new(Install::Setup {
+            dir: temp_dir("check-during-update"),
+        });
+        updater.set_found(Some(found("0.9.1")));
+        let download: Slot<Result<PathBuf, Problem>> = Arc::default();
+        updater.downloading = Some(download.clone());
+        updater.phase = Phase::Downloading {
+            downloaded: 0,
+            total: None,
+        };
+        updater.checking = Some(Arc::new(Mutex::new(Some(Ok(Some(found("0.9.2")))))));
+        let wake: Wake = Arc::new(|| {});
+        assert!(!updater.advance(&wake));
+        let notice = updater.notice().expect("the notice");
+        assert_eq!(notice.version, "0.9.1");
+        assert!(matches!(notice.phase, Phase::Downloading { .. }));
+        *download.lock() = Some(Ok(PathBuf::from("setup.exe")));
+        assert!(updater.advance(&wake));
+        assert_eq!(updater.notice().expect("the notice").version, "0.9.1");
+        assert!(PENDING.lock().take().is_some());
     }
 
     #[test]
