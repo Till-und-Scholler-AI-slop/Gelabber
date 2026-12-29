@@ -232,6 +232,8 @@ pub fn card<R>(
     draw: impl FnOnce(&mut Ui, Rect) -> R,
 ) -> Option<R> {
     let id = Id::unique(("gelabber-notice", key));
+    // On whole pixels, so that its edges and those below it are sharp.
+    let height = height.ceil();
     let (top, room) = (top(ctx), room(ctx));
     let y = with(ctx, |column| {
         let entry = column.entry(id, rank, height);
@@ -249,7 +251,10 @@ pub fn card<R>(
     let at = at + vec2(0.0, RISE * (1.0 - share));
     with(ctx, |column| column.drawn.push((id, at)));
     let rect = Rect::from_min_size(at, size);
-    let out = area(id, at).show(ctx, |ui| {
+    // The connection has nothing to press: the page under it keeps its
+    // clicks.
+    let layer = area(id, at).interactable(rank != Rank::Status);
+    let out = layer.show(ctx, |ui| {
         ui.expand_to_include_rect(rect);
         ui.multiply_opacity(share);
         motion::pictured(ui, id, at, |ui| draw(ui, rect))

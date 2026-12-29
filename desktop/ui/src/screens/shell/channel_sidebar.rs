@@ -364,7 +364,10 @@ pub fn show(
         app.nav.navigate(&format!("/s/{server}"));
     }
 
-    show_new(ui.ctx(), app, &detail);
+    // A list that closes takes no focus.
+    if !crate::screens::layout::collapsed(ui.ctx()) {
+        show_new(ui.ctx(), app, &detail);
+    }
     // The list: rows from 2px under the link, padding 0 8 12.
     let personal = Personal::of(ui.ctx(), app, &detail);
     let (mut rows, pins) = build_rows(ui.ctx(), app, &detail, &personal, channel);

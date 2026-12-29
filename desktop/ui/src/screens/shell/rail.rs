@@ -1319,7 +1319,7 @@ fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server
         let layer = egui::LayerId::new(egui::Order::Foreground, journey);
         let over = egui::UiBuilder::new().layer_id(layer).max_rect(at);
         let over = Ui::new(ui.ctx().clone(), journey, over);
-        let style = TextStyle::new(15.0, 600.0, 1.0);
+        let style = text::glyph(15.0);
         let letters = tile_initials(&server.name);
         let letters = (letters.as_str(), style);
         server_face(&over, app, theme, at, theme.radius.lg, server, letters, 1.0);

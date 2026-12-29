@@ -761,19 +761,30 @@ mod tests {
     /// Wohnzimmer with a fifth chat, #kino; Jonas's DM; the mentions in
     /// two pages; Mia is blocked.
     fn api() -> FakeApi {
+        api_with(0)
+    }
+
+    /// With `more` unread channels beyond the usual five.
+    fn api_with(more: usize) -> FakeApi {
+        let extra = |n: usize| format!("00000000-0000-4000-8000-0000000009{n:02}");
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/dms") => Some(Reply::json(json!([jonas_dm()]))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([
                 {"id": MIA, "name": "Mia", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
             ]))),
-            ("GET", "/messages/unread") => Some(Reply::json(json!([
-                read_row(JONAS_DM, None, 2, 0),
-                read_row(ALLGEMEIN, Some(HOME), 3, 1),
-                read_row(SPIELE, Some(HOME), 4, 0),
-                read_row(MUSIK, Some(HOME), 5, 0),
-                read_row(VOICE, Some(HOME), 1, 0),
-                read_row(KINO, Some(HOME), 6, 0),
-            ]))),
+            ("GET", "/messages/unread") => {
+                let mut rows = json!([
+                    read_row(JONAS_DM, None, 2, 0),
+                    read_row(ALLGEMEIN, Some(HOME), 3, 1),
+                    read_row(SPIELE, Some(HOME), 4, 0),
+                    read_row(MUSIK, Some(HOME), 5, 0),
+                    read_row(VOICE, Some(HOME), 1, 0),
+                    read_row(KINO, Some(HOME), 6, 0),
+                ]);
+                let list = rows.as_array_mut()?;
+                list.extend((0..more).map(|n| read_row(&extra(n), Some(HOME), 1, 0)));
+                Some(Reply::json(rows))
+            }
             ("GET", "/notification-settings") => Some(Reply::json(json!([]))),
             ("GET", "/me/mentions") => {
                 let q = query();
@@ -797,6 +808,13 @@ mod tests {
                     "name": "kino", "kind": "text", "created_at": "2026-01-01T00:00:00Z",
                     "limited": false, "role_ids": []
                 }));
+                for n in 0..more {
+                    reply.body["channels"].as_array_mut()?.push(json!({
+                        "id": extra(n), "server_id": HOME, "category_id": null,
+                        "name": format!("extra-{n}"), "kind": "text",
+                        "created_at": "2026-01-01T00:00:00Z", "limited": false, "role_ids": []
+                    }));
+                }
                 Some(reply)
             }
             _ => workspace(method, path),
@@ -936,7 +954,7 @@ mod tests {
     #[test]
     fn more_channels_open_the_unread_of_their_server() {
         let _config = TempConfig::new("inbox-more-channels");
-        let api = api();
+        let api = api_with(2);
         let mut h = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut h, "1 weiterer Kanal");
         click(&mut h, "1 weiterer Kanal");

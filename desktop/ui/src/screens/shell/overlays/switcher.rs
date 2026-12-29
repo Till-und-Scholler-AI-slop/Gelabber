@@ -962,7 +962,7 @@ mod tests {
         // An overview is no visit.
         open(&mut h, &format!("/s/{HOME}"));
         open(&mut h, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        click_role(&mut h, Role::Button, shell::switcher_open());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, Key::K);
         wait_for_label(&mut h, shell::switcher_title());
         h.key_press(Key::Enter);
         wait_for_path(&mut h, &first);

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::state;
 use crate::app::testkit::{
-    FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
+    ALLGEMEIN, FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, wait_for_path,
     wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::open_testing::Recording;
@@ -224,8 +224,8 @@ fn game_night() -> Reply {
 
 /// Someone at Wohnzimmer who opens an invite link.
 fn invited(api: &FakeApi) -> Harness {
-    let mut h = launcher(api, &format!("/s/{HOME}"));
-    wait_for_label(&mut h, "allgemein");
+    let mut h = launcher(api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut h, "musik");
     let app = h.state_mut().app().expect("the app");
     app.navigate(&format!("/invite/{CODE}"));
     h.run_steps(2);
@@ -265,7 +265,11 @@ fn an_invite_is_joined_without_leaving_the_page() {
         wait_for_label(&mut h, line);
     }
     let path = h.state_mut().app().expect("the app").nav().route().path();
-    assert_eq!(path, format!("/s/{HOME}"), "the page under it stays");
+    assert_eq!(
+        path,
+        format!("/s/{HOME}/c/{ALLGEMEIN}"),
+        "the page under it stays"
+    );
     assert!(!joined.load(std::sync::atomic::Ordering::SeqCst));
     wait_until_idle(&mut h);
     click_role(&mut h, Role::Button, "Beitreten");

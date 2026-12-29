@@ -1799,7 +1799,7 @@ mod tests {
         let _config = TempConfig::new("dialog-discard");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         const NAME: &str = "Name";
         let question = "Änderungen verwerfen?";
         // Empty: Esc closes it.

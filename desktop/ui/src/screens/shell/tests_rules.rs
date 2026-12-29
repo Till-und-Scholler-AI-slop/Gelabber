@@ -206,7 +206,12 @@ fn whoever_closes_the_rules_can_accept_them_later() {
 
     let sentence = h.get_by_label(NOTICE).rect();
     assert!(sentence.bottom() < greeting(&h), "it pushes the page down");
-    click_role(&mut h, Role::Button, "Regeln");
+    // The row's button; the room to join has one too.
+    crate::app::testkit::click_node(&mut h, "Regeln", |h| {
+        h.query_all_by_role_and_label(Role::Button, "Regeln")
+            .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+            .map(crate::app::testkit::id_of)
+    });
     wait_for_label(&mut h, TITLE);
     click(&mut h, ACCEPT);
     gone(&mut h, NOTICE);

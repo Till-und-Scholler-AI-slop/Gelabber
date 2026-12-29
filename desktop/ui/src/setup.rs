@@ -1427,7 +1427,7 @@ mod tests {
         let asked = api.seen.lock().len();
         click_role(&mut harness, Role::Button, &back);
         wait_for(&mut harness, "the app", |h| !h.state().in_setup());
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         assert!(
             api.seen.lock()[asked..]
                 .iter()
@@ -1621,7 +1621,7 @@ mod tests {
         let _config = TempConfig::new("setup-link-other");
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
-        wait_for_label(&mut harness, "Einstellungen");
+        wait_for_label(&mut harness, "Lena");
         let ctx = harness.ctx.clone();
         let port = free_port();
         let link = format!("gelabber://127.0.0.1:{port}/settings/appearance");
