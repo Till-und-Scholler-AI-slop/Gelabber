@@ -5,8 +5,7 @@
 //
 // "" (every application) is one loopback client that leaves out this
 // process's tree (PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE): the
-// call's playout and the webview's processes, which this process started,
-// stay out. An application is chosen by its binary ("firefox.exe"): one
+// call's playout and whatever this process started stay out. An application is chosen by its binary ("firefox.exe"): one
 // client per process tree of that binary that has an audio session
 // (PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE), looked for again
 // every second, so processes that start playing later are picked up. The
@@ -958,7 +957,7 @@ namespace gelabber
 
 	std::unique_ptr<AppAudioCapture> AppAudioCapture::Start(const std::string& app, Sink sink)
 	{
-		// Ids are lowercased binaries; what a page stored may not be.
+		// Ids are lowercased binaries; a stored one may not be.
 		std::wstring wide(app.size(), L'\0');
 		const int size = MultiByteToWideChar(
 		  CP_UTF8, 0, app.data(), static_cast<int>(app.size()), wide.data(), static_cast<int>(wide.size()));

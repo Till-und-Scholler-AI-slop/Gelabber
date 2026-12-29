@@ -28,6 +28,8 @@ namespace gelabber
 		constexpr int kRate      = 48000;
 		constexpr size_t kBlock  = kRate / 100;
 		constexpr double kPi     = 3.14159265358979323846;
+		// The echo canceller learns first; the last half is measured.
+		constexpr int kSeconds   = 20;
 
 		// Noise in syllables, dull like a voice: `seed` is who speaks.
 		std::vector<float> Speech(size_t samples, uint32_t seed)
@@ -163,7 +165,7 @@ namespace gelabber
 			system.running(true);
 
 		// As the speakers' clock counts, a second more than is heard.
-		const size_t samples = static_cast<size_t>(scene.seconds + 1) * kRate;
+		const size_t samples = static_cast<size_t>(kSeconds + 1) * kRate;
 		std::vector<float> voices(samples, 0.0f);
 		std::vector<float> speakers(samples, 0.0f);
 		if (scene.voices)
@@ -190,7 +192,7 @@ namespace gelabber
 		std::array<int16_t, kBlock> microphone{};
 		Level heard, sent;
 		size_t played      = 0;
-		const int blocks   = scene.seconds * 100;
+		const int blocks   = kSeconds * 100;
 		for (int block = 0; block < blocks; ++block)
 		{
 			// The microphone's time, and the speakers' sample at it.

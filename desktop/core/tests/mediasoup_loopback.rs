@@ -2,7 +2,7 @@
 //! ICE-lite, DTLS, SRTP, encoders and decoders, with the router codecs and
 //! transport options of backend/media/src/sfu/rpc.rs.
 //!
-//! Proves the spike: libmediasoupclient's parameters are accepted by the same
+//! libmediasoupclient's parameters are accepted by the same
 //! mediasoup version the Gelabber media gateway runs, and media flows both ways.
 //!
 //! Opus, VP8 and AV1 always run, AV1 as one stream (mediasoup forwards it
