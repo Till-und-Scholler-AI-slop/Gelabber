@@ -14,7 +14,7 @@ use super::prefs::{self, Prefs};
 use super::section::{self, Section};
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::screens::voice::{camera_preview, sound_app};
+use crate::screens::voice::{camera_preview, quick, sound_app};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Switch, eased};
@@ -88,28 +88,6 @@ pub const PROCESSING_MODES: [(&str, Text, Text); 4] = [
         texts::media_mode_original_hint,
     ),
 ];
-
-fn dialog_id() -> Id {
-    Id::unique("gelabber-media-form-in-dialog")
-}
-
-/// The forms inside the Audio & Video dialog: fields on the page colour,
-/// buttons and chips without the settings page's accent text.
-/// The dialog draws over the page's own form: its controls get ids of
-/// their own.
-pub fn set_in_dialog(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(dialog_id(), on));
-    controls::set_id_scope(ctx, on.then_some("media-dialog"));
-}
-
-fn in_dialog(ui: &Ui) -> bool {
-    ui.ctx().data(|d| d.get_temp(dialog_id())).unwrap_or(false)
-}
-
-/// Device choices: the system default, then what the call lists.
-fn devices(list: &[gelabber_call::Device]) -> Vec<(String, String)> {
-    crate::screens::voice::quick::device_options(list)
-}
 
 /// `SourceAudioApp` lists on mount and on focus, and the device lists
 /// follow the system: the call lists both again when `form` opens and when
@@ -382,12 +360,7 @@ pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> b
     let b = Button::new(label)
         .width(button_width(ui, label))
         .disabled(disabled);
-    // Outside the settings page a `size="sm"` button keeps its 32px.
-    let b = if in_dialog(ui) {
-        b.height(32.0)
-    } else {
-        b.text_color(theme.c.accent_text)
-    };
+    let b = b.text_color(theme.c.accent_text);
     let b = if ghost { b.ghost() } else { b };
     ui.add(b).clicked()
 }
@@ -616,7 +589,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if controls::select(
                 ui,
                 "audio-input",
-                &devices(&listed.inputs),
+                &quick::device_options(&listed.inputs),
                 &mut p.audio_input_id,
             ) {
                 app.call.set_input(chosen(&p.audio_input_id));
@@ -651,7 +624,6 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // (GEL-84): the choice is not offered there, and stays for the
         // other servers.
         let rights = app.call.with_state(|s| s.rights);
-        // The push-to-talk key moved to Tastenkürzel (GEL-256).
         let mut to_shortcuts = false;
         setting_row(ui, texts::media_ptt_send(), false, |ui| {
             if !rights.voice_activity {
@@ -662,9 +634,8 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     "voice-input",
                     &modes,
                     usize::from(ptt),
-                    // The settings page makes its chips 36px; elsewhere they stay 32.
-                    if in_dialog(ui) { 32.0 } else { 36.0 },
-                    (!in_dialog(ui)).then_some(c.accent_text),
+                    36.0,
+                    Some(c.accent_text),
                 ) {
                     p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
                 }
@@ -750,7 +721,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if controls::select(
                 ui,
                 "audio-output",
-                &devices(&listed.outputs),
+                &quick::device_options(&listed.outputs),
                 &mut p.audio_output_id,
             ) {
                 app.call.set_output(chosen(&p.audio_output_id));
@@ -1455,7 +1426,8 @@ fn profile_fields(
             format!("{h}p{f}")
         };
         let next = if fps != "auto" && res == "auto" && auto {
-            // A frame rate chosen on automatic keeps the 720p default.
+            // A frame rate chosen on automatic keeps the height shown
+            // (camera 720p, screen 1080p).
             format!("{height}p{fps}")
         } else {
             next
@@ -1503,7 +1475,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if controls::select(
                 ui,
                 "video-input",
-                &devices(&listed.cameras),
+                &quick::device_options(&listed.cameras),
                 &mut p.video_input_id,
             ) {
                 app.call.set_camera_device(chosen(&p.video_input_id));
@@ -1700,7 +1672,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     let mut t = typed.clone();
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(128.0, 37.0));
                     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-                    let field = ("video-upload-limit", controls::id_scope(ui.ctx()));
+                    let field = "video-upload-limit";
                     let out = crate::widgets::TextField::new(field, &mut t)
                         .name(texts::media_upload_custom_limit_label())
                         .invalid(error.is_some())

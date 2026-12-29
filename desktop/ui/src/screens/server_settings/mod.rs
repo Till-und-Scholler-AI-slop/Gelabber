@@ -211,7 +211,7 @@ fn section_of(anchor: &'static str) -> &'static str {
 
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
-/// `serverSettingsSections`; later packages add their line here).
+/// `serverSettingsSections`).
 /// `manage_server` edits the server, its rules (GEL-160) and its spam
 /// limits (Sicherheit, GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
@@ -219,7 +219,7 @@ fn section_of(anchor: &'static str) -> &'static str {
 /// Verzeichnis, after Einladungen, once the instance answered whether it
 /// runs a directory: switched off, the section only says so (GEL-219).
 /// `directory` is that answer. Either right shows the audit log (GEL-140).
-/// The owner holds every right, as the web's `can`. Flag moderators
+/// The rights are the ones the server lists, for the owner too. Flag moderators
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
 /// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
 /// own emoji (GEL-349). The owner alone saves the server as a template link
@@ -570,10 +570,6 @@ fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
             .clone()
     })
 }
-
-/// The server settings navigation in the sidebar column. The web shows the
-/// server's channel sidebar there, which the shell draws; nothing here.
-pub fn sidebar(_ui: &mut Ui, _app: &mut AppCtx, _server: Uuid) {}
 
 /// The server settings page: header and body, drawn into `ui.max_rect()`.
 pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
@@ -938,7 +934,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         // section's sentence.
         let hint = (!owner).then(texts::danger_member_hint);
         section(&mut col, "gefahrenzone", texts::section_danger(), hint, st);
-        danger(&mut col, app, st, &detail);
+        danger(&mut col, st, &detail);
         let used = col.min_rect();
         st.content_height = used.bottom() + 48.0 - content_top;
         ui.advance_cursor_after_rect(Rect::from_min_max(
@@ -1706,7 +1702,6 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         Some(Ok(list)) if list.is_empty() => hint(ui, texts::invites_empty()),
         Some(Ok(list)) => {
-            let list = list.clone();
             let now = ui.input(|i| i.time);
             list_top(ui);
             // Actions right: Kopieren, Widerrufen.
@@ -1716,7 +1711,7 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             let actions_w = revoke_w + 8.0 + copy_w;
             // The text stops short of the buttons.
             let text_w = (ui.available_width() - 32.0 - 12.0 - 12.0 - actions_w).max(0.0);
-            for inv in &list {
+            for inv in list {
                 let given = link_role_chips(inv, detail);
                 let chips = roles::chip_lines(ui, &given, text_w);
                 let chips_h = match chips.len() {
@@ -1877,9 +1872,8 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
         }
         Some(Ok(list)) if list.is_empty() => hint(ui, texts::bans_empty()),
         Some(Ok(list)) => {
-            let list = list.clone();
             list_top(ui);
-            for b in &list {
+            for b in list {
                 let rect = row_frame(ui);
                 let av =
                     Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
@@ -1948,7 +1942,7 @@ fn ban_line(ban: &gelabber_client::Ban) -> String {
 /// Gefahrenzone (web `DangerSection`): for the owner one list of two rows,
 /// "Server übergeben" then "Server löschen"; for everyone else the
 /// "Server verlassen" button under the section's sentence.
-fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+fn danger(ui: &mut Ui, s: &mut State, detail: &ServerDetail) {
     let name = &detail.server.name;
     if detail.server.role == Role::Owner {
         let theme = Theme::of(ui.ctx());
@@ -2303,7 +2297,8 @@ mod tests {
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000042";
 
-    /// Wohnzimmer with Jonas as a member; bans and invites as `banned` says.
+    /// Wohnzimmer with Jonas as a member, on the ban list instead once
+    /// `banned`; `invites` counts how often the (empty) invites are read.
     fn with_jonas(
         banned: std::sync::Arc<std::sync::atomic::AtomicBool>,
         invites: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2964,7 +2959,7 @@ mod tests {
         for name in ["Inhaber", "Moderation", "Stammgäste", "Alle Mitglieder"] {
             harness.get_by_role_and_label(A11y::Button, name);
         }
-        // Moderation's panel: its name, the delete, the ten switches.
+        // Moderation's panel: its name, the delete, the switches.
         harness.get_by_role_and_label(A11y::Button, "Rolle löschen");
         harness.get_by_label("Name");
         harness
@@ -3702,7 +3697,7 @@ mod tests {
             .expect("the search")
             .type_text("a");
         harness.run_steps(2);
-        // Jonas, Kai and Mia hold an "a"; nobody holds an "x".
+        // Jonas, Kai and Mia hold an "a".
         click_role(&mut harness, A11y::CheckBox, "Jonas");
         click_role(&mut harness, A11y::CheckBox, "Mia");
         click_role(&mut harness, A11y::Button, "2 hinzufügen");
@@ -4528,8 +4523,8 @@ mod tests {
             sections(&member(&[]), Some(true)),
             ["emojis", "mitglieder", "gefahrenzone"]
         );
-        // The owner holds every right, as the web's `can`, even before the
-        // list says so.
+        // The owner without a listed right: nothing that needs
+        // `manage_server`, but what `moderates` and owning show.
         assert_eq!(
             sections(&server("owner", &[]), Some(true)),
             [

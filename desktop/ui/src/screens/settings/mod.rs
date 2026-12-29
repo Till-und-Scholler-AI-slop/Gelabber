@@ -384,16 +384,16 @@ pub(crate) fn op_pending(app: &AppCtx, key: &str) -> bool {
         .with_state(|s| matches!(s.op(key), Some(OpState::Pending)))
 }
 
-/// What the settings change for the whole window: the account's theme
-/// (or a gallery preview), text size and reduced motion. Cheap; the shell
-/// calls it every frame so every page follows, with the `server` that is
-/// open for its accent colour (GEL-232).
 /// Drops what the window knows about the previous account's themes (a
 /// new app after "Instanz wechseln").
 pub fn forget_account(ctx: &egui::Context) {
     themes::forget(ctx);
 }
 
+/// What the settings change for the whole window: the account's theme
+/// (or a gallery preview), text size and reduced motion. Cheap; the shell
+/// calls it every frame so every page follows, with the `server` that is
+/// open for its accent colour (GEL-232).
 pub fn apply_preferences(
     ctx: &egui::Context,
     client: &gelabber_client::Client,

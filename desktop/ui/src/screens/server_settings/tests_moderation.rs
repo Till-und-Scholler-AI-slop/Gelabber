@@ -46,8 +46,7 @@ fn member(id: &str, name: &str, role: &str, roles: Value) -> Value {
 }
 
 /// Wohnzimmer with Jonas (Moderation), Kai and
-/// Mia. The bulk routes refuse Kai; the ban list holds Tom once `banned`
-/// has someone; two links are active.
+/// Mia. The bulk routes refuse Kai; the ban list holds Tom; two links are active.
 fn api(lena_is: Lena, sent: Sent) -> FakeApi {
     FakeApi::start(true, move |method, path, body| {
         let base = format!("/servers/{HOME}");
