@@ -238,21 +238,16 @@ function withoutWatcher(
   return next;
 }
 
-/** `live` without `userId` in `channelId`, or only without its `kind`. */
+/** `live` without `userId` in `channelId`. */
 function withoutLive(
   live: LiveMap,
   channelId: string,
   userId: string,
-  kind?: LiveKind,
 ): LiveMap {
   const people = live[channelId];
-  const kinds = people?.[userId];
-  if (!kinds || (kind && !kinds[kind])) return live;
-  const rest: LiveKinds = { ...kinds };
-  if (kind) delete rest[kind];
+  if (!people?.[userId]) return live;
   const nextPeople = { ...people };
-  if (!kind || !rest.s) delete nextPeople[userId];
-  else nextPeople[userId] = rest;
+  delete nextPeople[userId];
   const next = { ...live };
   if (Object.keys(nextPeople).length === 0) delete next[channelId];
   else next[channelId] = nextPeople;
@@ -316,17 +311,16 @@ export function applyLiveStart(
   });
 }
 
-/** `userId` stops being live in `channelId`: with `kind`, or at all. */
+/** `userId` stops being live in `channelId`. */
 export function applyLiveEnd(
   serverId: string,
   channelId: string,
   userId: string,
-  kind?: LiveKind,
 ): void {
   useVoiceRoster.setState((state) => {
     const current = state.live[serverId];
     if (!current) return state;
-    const next = withoutLive(current, channelId, userId, kind);
+    const next = withoutLive(current, channelId, userId);
     if (next === current) return state;
     return { ...state, live: { ...state.live, [serverId]: next } };
   });
@@ -500,7 +494,7 @@ export function applyVoiceSig(event: SigEvent): void {
         patchInChannel(event.s, channelId, userId, { camera: true });
       return;
     case "u":
-      if (event.k === "s") applyLiveEnd(event.s, channelId, userId, event.k);
+      if (event.k === "s") applyLiveEnd(event.s, channelId, userId);
       if (event.k === "v")
         patchInChannel(event.s, channelId, userId, { camera: false });
       return;

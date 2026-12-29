@@ -10,7 +10,6 @@ import type {
 } from "../ws/protocol.ts";
 import {
   MediaError,
-  type IceServer,
   type MediaClientFrame,
   type MediaServerFrame,
   type MediaSocket,
@@ -36,7 +35,6 @@ import {
   setLiveViewMode,
   useVoice,
   voiceSessionForTests,
-  type RtpSender,
 } from "./session.ts";
 import {
   closeLiveHint,
@@ -118,7 +116,7 @@ class FakeConnection implements MediaConnection {
   publicationInputs: MediaPublication[] = [];
   private codecSignatures = new Map<TrackKind, string>();
   private receivedRows = new Map<string, ReceivedSource>();
-  iceServers: IceServer[];
+  iceServers: RTCIceServer[];
   states = { send: "new", recv: "new" };
   restartCalls: string[] = [];
   getStats = async (): Promise<import("./diagnostics.ts").StatsEntry[]> => [];
@@ -170,7 +168,6 @@ class FakeConnection implements MediaConnection {
     const sender: MutableSender = {
       sourceKind: input.kind,
       producerId: result.producerId,
-      epoch: input.epoch,
       track: input.track,
       rtpSender: undefined,
       replaceTrack: async (track) => {
@@ -228,7 +225,6 @@ class FakeConnection implements MediaConnection {
       track,
       stream,
       consumer: { close: vi.fn(), pause: vi.fn(), resume: vi.fn() },
-      layers: { spatial: null, temporal: null },
     } as unknown as ReceivedSource;
     this.receivedRows.set(consumerId, source);
     this.options.onConsumer(source);
@@ -272,10 +268,7 @@ class FakeConnection implements MediaConnection {
         producerId: sender.producerId,
       });
   }
-  screenModes: boolean[] = [];
-  async setScreenMode(sharp: boolean): Promise<void> {
-    this.screenModes.push(sharp);
-  }
+  async setScreenMode(): Promise<void> {}
   transportState(direction: "send" | "recv"): string {
     return this.states[direction];
   }
@@ -379,7 +372,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 /** Apply this sender's next parameters, then pause before the caller continues. */
-function holdNextSetParameters(sender: RtpSender): {
+function holdNextSetParameters(sender: MediaSender): {
   entered: Promise<void>;
   release: () => void;
 } {
@@ -425,13 +418,10 @@ const ECONOMY_CEILING = videoBitrateCeiling(854, 480, 15);
 
 function install(opts?: {
   media?: boolean;
-  display?: boolean;
-  userId?: string;
   ticketFail?: boolean;
   ticketError?: (index: number) => Error | undefined;
   gateTicket?: (index: number) => Promise<void> | void;
-  iceServersFor?: (index: number) => IceServer[];
-  holdMedia?: Promise<void>;
+  iceServersFor?: (index: number) => RTCIceServer[];
   holdDisplay?: Promise<void>;
   /** Per getDisplayMedia call index (0-based). An open picker. */
   gateDisplay?: (callIndex: number) => Promise<void> | void;
@@ -484,7 +474,6 @@ function install(opts?: {
   /** Per media socket (0-based): the SFU answers its join with this error
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
-  mediaVersion?: number;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -508,7 +497,7 @@ function install(opts?: {
   let gatewayReconnects = 0;
 
   configureVoice({
-    userId: () => opts?.userId ?? "u-self",
+    userId: () => "u-self",
     gateway: {
       send: (frame) => {
         sent.push(frame);
@@ -559,12 +548,10 @@ function install(opts?: {
       const mediaError = opts?.mediaError?.(callIndex, constraints);
       if (mediaError) {
         if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-        else if (opts?.holdMedia) await opts.holdMedia;
         throw mediaError;
       }
       if (opts?.media === false || opts?.failMedia?.(callIndex, constraints)) {
         if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-        else if (opts?.holdMedia) await opts.holdMedia;
         throw new Error("denied");
       }
       const stream = opts?.mediaStreamFor
@@ -574,7 +561,6 @@ function install(opts?: {
           : fakeStream(`mic-${callIndex}`);
       streams[callIndex] = stream;
       if (opts?.gateMedia) await opts.gateMedia(callIndex, constraints);
-      else if (opts?.holdMedia) await opts.holdMedia;
       return stream;
     },
     getDisplayMedia: async (constraints) => {
@@ -585,7 +571,6 @@ function install(opts?: {
       else if (opts?.holdDisplay) await opts.holdDisplay;
       const displayError = opts?.displayError?.(callIndex, constraints);
       if (displayError) throw displayError;
-      if (opts?.display === false) throw new Error("denied");
       return (
         opts?.displayStreamFor?.(callIndex, constraints) ??
         fakeVideoStream("local-scr", true)
@@ -651,8 +636,8 @@ function install(opts?: {
                 frame.op === "j"
                   ? {
                       c: "voice",
-                      u: opts?.userId ?? "u-self",
-                      v: opts?.mediaVersion ?? 4,
+                      u: "u-self",
+                      v: 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
                     }
@@ -709,7 +694,7 @@ function install(opts?: {
     peers,
     errors,
     streams,
-    emitSig: (event: SigEvent & { lc?: string }) => onSig?.(event),
+    emitSig: (event: SigEvent) => onSig?.(event),
     emitErr: (err: ErrFrame) => onErr?.(err),
     emitReady: () => onReady?.(),
     emitAccount: (frame: AccountFrame) => onAccount?.(frame),
@@ -1176,9 +1161,9 @@ describe("voice session", () => {
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     expect(useVoice.getState().sourceWatchSupported).toBe(false);
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("u-self", "s");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("u-self");
     expect(
       sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
     ).toEqual([
@@ -1190,9 +1175,9 @@ describe("voice session", () => {
   it("a toggle before the join's ack waits for the ack's announcement", () => {
     const { sent, emitSig } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    toggleSourceWatch("ada", "s");
-    toggleSourceWatch("bob", "s");
-    toggleSourceWatch("bob", "s");
+    toggleSourceWatch("ada");
+    toggleSourceWatch("bob");
+    toggleSourceWatch("bob");
     const watches = () =>
       sent.filter((frame) => frame.op === "sig" && frame.t === "w");
     expect(watches()).toEqual([]);
@@ -1214,7 +1199,7 @@ describe("voice session", () => {
     );
     f.emitSig({ ...base, t: "j", u: "ada" });
     f.emitSig({ ...base, t: "p", u: "ada", k: "s" });
-    toggleSourceWatch("ada", "s");
+    toggleSourceWatch("ada");
     const picture = f.peers[0]!.receive("ada", "s", fakeVideoStream("live-1"));
     expect(useVoice.getState().remote.ada?.s).toBe(picture.stream);
     f.sent.length = 0;
@@ -1340,7 +1325,7 @@ describe("voice session", () => {
       "consumer-ada-s-2",
     );
     expect(useVoice.getState().remote.ada?.s).toBeUndefined();
-    toggleSourceWatch("ada", "s");
+    toggleSourceWatch("ada");
     expect(useVoice.getState().sourceSubscriptions.ada?.s).toBe(true);
     expect(useVoice.getState().remote.ada?.s).toBe(next.stream);
   });
@@ -1541,9 +1526,9 @@ describe("voice session", () => {
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
       f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
       if (keepMedia) await until(() => expect(f.peers[0]?.audio).toBeTruthy());
-      toggleSourceWatch("ada", "s");
-      toggleSourceWatch("bob", "s");
-      toggleSourceWatch("bob", "s");
+      toggleSourceWatch("ada");
+      toggleSourceWatch("bob");
+      toggleSourceWatch("bob");
       f.sent.length = 0;
       f.emitReady();
       // reannounceActive (media kept) and the plain rejoin both re-send.
@@ -5037,7 +5022,7 @@ describe("authoritative mediasoup session lifecycle", () => {
       env.mediaSent.filter((f) => f.op === "produce").at(-1),
     ).toMatchObject({
       expectedOldProducerId: sender.producerId,
-      epoch: sender.epoch,
+      epoch: env.peers[0]!.publicationInputs.find((x) => x.kind === "a")!.epoch,
     });
   });
   it("recovers send and receive ICE independently and cancels both deadlines on connection", async () => {
@@ -5366,7 +5351,7 @@ describe("authoritative mediasoup session lifecycle", () => {
       elements.filter((el) => el.attributes["data-source-audio"]),
     ).toHaveLength(0);
     expect(useVoice.getState().remote["u-bob"]?.s).toBeUndefined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const el = elements.find(
       (candidate) => candidate.attributes["data-source-audio"] === "s",
     )!;
@@ -5386,10 +5371,10 @@ describe("authoritative mediasoup session lifecycle", () => {
     toggleDeafen();
     expect(el.volume).toBe(0.3);
     expect(el.muted).toBe(true);
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     expect(el.srcObject).toBeNull();
     expect(el.pause).toHaveBeenCalled();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     expect(
       elements.filter((candidate) => candidate.srcObject === audio.stream),
     ).toHaveLength(1);
@@ -5404,7 +5389,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     const watched = (owner: string) => {
       const audio = seat.receive(owner, "sa", fakeStream(`${owner}-live`));
       seat.receive(owner, "s", fakeVideoStream(`${owner}-picture`));
-      toggleSourceWatch(owner, "s");
+      toggleSourceWatch(owner);
       return of(audio);
     };
     const bob = watched("u-bob");
@@ -5663,7 +5648,7 @@ describe("authoritative mediasoup session lifecycle", () => {
   it("retries blocked source playback on the user gesture and ignores late failure after Consumer close", async () => {
     const elements = playback();
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const source = env.peers[0]!.receive("u-bob", "sa", fakeStream("source"));
     const el = elements.find(
       (candidate) => candidate.srcObject === source.stream,
@@ -5701,7 +5686,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     };
     vi.stubGlobal("document", page);
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     const source = env.peers[0]!.receive("u-bob", "sa", fakeStream("source"));
     const el = elements.find(
       (candidate) => candidate.srcObject === source.stream,
@@ -5862,7 +5847,7 @@ describe("display-source audio", () => {
       sourceAudioMuted: true,
     });
     const env = await joined();
-    toggleSourceWatch("u-bob", "s");
+    toggleSourceWatch("u-bob");
     toggleShare();
     await until(() =>
       expect(
@@ -7879,7 +7864,7 @@ describe("the Lives of a call (GEL-222)", () => {
       const f = await inLounge();
       await f.join();
       f.starts("ada");
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
       expect(watched()).toEqual([]);
       // Ada's connection drops and comes back: the same Live.
@@ -7890,7 +7875,7 @@ describe("the Lives of a call (GEL-222)", () => {
       f.ends("ada");
       f.starts("ada");
       expect(watched()).toEqual(["ada"]);
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       f.leaves("ada");
       await vi.advanceTimersByTimeAsync(10_000);
       f.starts("ada");
@@ -7904,8 +7889,8 @@ describe("the Lives of a call (GEL-222)", () => {
       for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
       expect(watched()).toEqual(["a", "b", "c", "d"]);
       // Chosen by hand: beside the four.
-      toggleSourceWatch("e", "s");
-      toggleSourceWatch("a", "s");
+      toggleSourceWatch("e");
+      toggleSourceWatch("a");
       f.starts("f");
       expect(watched()).toEqual(["b", "c", "d", "e", "f"]);
       f.starts("g");
@@ -7921,8 +7906,8 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       for (const owner of ["ada", "bob", "cem"]) f.starts(owner);
       f.lives({ ada: 1_000, bob: 2_000, cem: 3_000 });
-      toggleSourceWatch("ada", "s");
-      toggleSourceWatch("bob", "s");
+      toggleSourceWatch("ada");
+      toggleSourceWatch("bob");
       leaveVoice();
       // Bob ended and started another one meanwhile.
       f.lives({ ada: 1_000, bob: 2_500, cem: 3_000 });
@@ -7939,7 +7924,7 @@ describe("the Lives of a call (GEL-222)", () => {
       const f = await inLounge();
       await f.join();
       f.starts("ada");
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       leaveVoice();
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
       expect(watched()).toEqual([]);
@@ -7953,7 +7938,7 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       f.starts("ada");
       f.lives({ ada: 1_000 });
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       await f.join("other");
       expect(watched()).toEqual([]);
       await f.join();
@@ -7967,7 +7952,7 @@ describe("the Lives of a call (GEL-222)", () => {
         await f.join();
         f.starts("ada", true);
         f.lives({ ada: 1_000 });
-        if (!watched().includes("ada")) toggleSourceWatch("ada", "s");
+        if (!watched().includes("ada")) toggleSourceWatch("ada");
       };
       const back = () => {
         joinVoice({
@@ -8010,7 +7995,7 @@ describe("the Lives of a call (GEL-222)", () => {
       await f.join();
       f.starts("ada");
       f.lives({ ada: 1_000 });
-      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("ada");
       releaseUserScope(null);
       f.lives({ ada: 1_000 });
       joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });

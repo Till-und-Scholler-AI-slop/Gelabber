@@ -11,7 +11,7 @@ import {
   useAudioProcessing,
   type MicProcessor,
 } from "./audioProcessing.ts";
-import type { MediaConnection } from "./mediasoupConnection.ts";
+import type { MediaConnection, MediaSender } from "./mediasoupConnection.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
 import { useMediaSettings } from "./settings.ts";
 import { callMayCapture } from "./voicePolicy.ts";
@@ -25,7 +25,6 @@ import {
   hasLiveTrack,
   hintTrack,
   logVoice,
-  type RtpSender,
   sendPub,
   setPub,
   stopTracks,
@@ -66,14 +65,6 @@ function micCurrent(
     voice.micEpoch === request &&
     useVoice.getState().status === "joined"
   );
-}
-
-async function replaceSenderTrack(
-  sender: RtpSender | undefined,
-  track: MediaStreamTrack | null,
-): Promise<void> {
-  if (!sender?.replaceTrack) return;
-  await sender.replaceTrack(track);
 }
 
 export async function commitMicSend(
@@ -147,7 +138,7 @@ function failedMicProcessor(owner: MicProcessor): void {
   }
   void enqueueAudioCommit(async () => {
     if (voice.seat.generation === generation && sender?.track === failedTrack)
-      await replaceSenderTrack(sender, null).catch(() => undefined);
+      await sender?.replaceTrack(null).catch(() => undefined);
   }).then(() => {
     if (
       voice.seat.generation === generation &&
@@ -523,7 +514,7 @@ export async function refreshMic(): Promise<void> {
   disableAudio(send);
   await enqueueAudioCommit(async () => {
     if (!micCurrent(pc, session, request)) {
-      insert?.dispose();
+      insert.dispose();
       stopTracks(raw);
       voice.pendingMicRaw.delete(raw);
       if (voice.seat.generation !== session) resumeOvertakenMic(join);
@@ -539,7 +530,7 @@ export async function refreshMic(): Promise<void> {
     try {
       outcome = await commitMicSend(pc, send, session, raw);
     } catch (error) {
-      insert?.dispose();
+      insert.dispose();
       stopTracks(raw);
       voice.pendingMicRaw.delete(raw);
       if (voice.seat.generation !== session) {
@@ -624,7 +615,7 @@ async function applyInputGain(): Promise<void> {
       raw = voice.rawMicStream,
       session = voice.seat.generation,
       request = voice.micEpoch;
-    const actual = voice.activeMicGain?.info?.actual ?? "browser";
+    const actual = voice.activeMicGain?.info.actual ?? "browser";
     let insert: MicProcessor | undefined;
     try {
       insert = await createProcessor(
@@ -660,7 +651,7 @@ async function applyInputGain(): Promise<void> {
     }
     if (!micCurrent(pc, session, request) || !insert.usable()) {
       if (voice.seat.connection === pc && voice.seat.generation === session)
-        await replaceSenderTrack(sender, previous).catch(() => undefined);
+        await sender?.replaceTrack(previous).catch(() => undefined);
       insert.dispose();
       if (micCurrent(pc, session, request))
         voice.deps?.onError?.(new Error(translate(texts, "mic.gainLost")));
@@ -680,7 +671,7 @@ export function queueInputGain(): void {
   void applyInputGain();
 }
 
-export function audioSender(): RtpSender | undefined {
+export function audioSender(): MediaSender | undefined {
   return voice.seat.connection?.sender("a");
 }
 

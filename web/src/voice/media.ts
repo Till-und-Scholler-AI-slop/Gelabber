@@ -12,12 +12,11 @@ import type {
 } from "mediasoup-client/types";
 
 export const MEDIA_VERSION = 4 as const;
-export type IceServer = RTCIceServer;
 export type MediaTicket = {
   ticket: string;
   expires_in?: number;
   media_path: string;
-  ice_servers: IceServer[];
+  ice_servers: RTCIceServer[];
 };
 export type MediaRequests = {
   j: { tk: string; v: typeof MEDIA_VERSION };
@@ -305,9 +304,6 @@ export function requestMediaTicket(channelId: string): Promise<MediaTicket> {
   return api<MediaTicket>(`/channels/${channelId}/media-ticket`, {
     method: "POST",
   });
-}
-export function isOurTicket(ticket: string): boolean {
-  return /^[abcdefghjkmnpqrstuvwxyz23456789]{12}$/.test(ticket);
 }
 export function openMediaSocket(url: string): MediaSocket {
   const socket = new WebSocket(url);

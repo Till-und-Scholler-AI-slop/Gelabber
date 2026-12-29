@@ -232,7 +232,6 @@ class PublicDevice {
 }
 type Rpc = { method: MediaMethod; data: unknown; deadlineEpochMs?: number };
 function fixture(
-  role: "voice" | "watch" = "voice",
   sdkTimeoutMs?: number,
   extra: Partial<MediaConnectionOptions> = {},
 ) {
@@ -254,7 +253,7 @@ function fixture(
       if (overridden) return overridden;
       if (method === "transport")
         return {
-          id: `${role}-${++transportNumber}`,
+          id: `voice-${++transportNumber}`,
           iceParameters: { usernameFragment: "u", password: "p" },
           iceCandidates: [],
           dtlsParameters: { fingerprints: [] },
@@ -278,7 +277,6 @@ function fixture(
     onConsumerClosed = vi.fn(),
     onTransportState = vi.fn();
   const connection = new MediasoupConnection({
-    role,
     sdkTimeoutMs,
     generation: GENERATION,
     iceServers: [],
@@ -404,7 +402,11 @@ describe("bounded live publication recovery through the public SDK", () => {
         ),
       ).rejects.toMatchObject({ code: "forbidden" });
       expect(f.connection.sender("v")).toBeUndefined();
-      expect(f.connection.sender("sa")!.epoch).toBe(EPOCH);
+      expect(
+        f
+          .calls("produce")
+          .findLast((data) => (data as { k: string }).k === "sa"),
+      ).toMatchObject({ epoch: EPOCH });
       expect(
         f.device.transports
           .flatMap((t) => t.producers)
@@ -1054,7 +1056,6 @@ describe("public mediasoup connection lifecycle", () => {
       { k: "a", epoch: EPOCH },
       { k: "a", epoch: EPOCH, expectedOldProducerId: originalId },
     ]);
-    expect(changed.epoch).toBe(EPOCH);
     f.connection.handleEvent({
       op: "producerClosed",
       producerId: originalId,
@@ -1195,7 +1196,10 @@ describe("public mediasoup connection lifecycle", () => {
       publication("s", live, { epoch: NEXT_EPOCH }),
     );
     expect(retry.track).toBe(live.native());
-    expect(retry.epoch).toBe(NEXT_EPOCH);
+    expect(f.calls("produce").at(-1)).toMatchObject({
+      k: "s",
+      epoch: NEXT_EPOCH,
+    });
     expect(f.device.transports).toHaveLength(3);
     expect(fresh.produce).toHaveBeenCalledTimes(5);
     for (const capture of [
@@ -1298,7 +1302,7 @@ describe("public mediasoup connection lifecycle", () => {
 
   it("bounds a hung SDK producer during native send rebuilding", async () => {
     vi.useFakeTimers();
-    const f = fixture("voice", 20);
+    const f = fixture(20);
     await f.start();
     const mic = new Capture("mic", "audio");
     await f.connection.publish(publication("a", mic));
@@ -1626,28 +1630,24 @@ describe("public mediasoup connection lifecycle", () => {
     expect(capture.stop).not.toHaveBeenCalled();
   });
 
-  it("keeps separate connections' RPC ownership and refuses watch publication", async () => {
+  it("keeps separate connections' RPC ownership", async () => {
     const voice = fixture(),
-      watch = fixture("watch");
+      other = fixture();
     await voice.start();
-    await watch.start();
+    await other.start();
     const capture = new Capture("mic", "audio"),
       sender = await voice.connection.publish(publication("a", capture));
     await voice.connection.closeSource("a");
     expect(voice.calls("closeProducer")).toEqual([
       { producerId: sender.producerId },
     ]);
-    expect(watch.calls("closeProducer")).toEqual([]);
-    await expect(
-      watch.connection.publish(publication("a", capture)),
-    ).rejects.toThrow("watch_read_only");
-    expect(watch.calls("transport")).toEqual([{ direction: "recv" }]);
-    expect(watch.calls("produce")).toEqual([]);
+    expect(other.calls("closeProducer")).toEqual([]);
+    expect(other.calls("produce")).toEqual([]);
   });
 
   it("bounds a never-resolving SDK consume and retires a consumer delivered after timeout", async () => {
     vi.useFakeTimers();
-    const f = fixture("voice", 20);
+    const f = fixture(20);
     await f.start();
     const pending = deferred<NativeConsumer>();
     f.device.transports[0].consumeGate = pending;
@@ -1688,7 +1688,7 @@ describe("public mediasoup connection lifecycle", () => {
 
   it("bounds never-resolving SDK production and closes a late producer without stopping capture", async () => {
     vi.useFakeTimers();
-    const f = fixture("voice", 20);
+    const f = fixture(20);
     await f.start();
     await f.connection.publish(publication("a", new Capture("mic", "audio")));
     const capture = new Capture("screen", "video"),
@@ -1721,7 +1721,7 @@ describe("public mediasoup connection lifecycle", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let elapsed = 0;
     vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-    const f = fixture("voice", 20);
+    const f = fixture(20);
     await f.start();
     const consumer = new NativeConsumer("consumer-1");
     f.device.transports[0].consume.mockImplementationOnce(async () => {
@@ -1741,7 +1741,7 @@ describe("public mediasoup connection lifecycle", () => {
 
   it("keeps a stats timeout unavailable without closing a working connection", async () => {
     vi.useFakeTimers();
-    const f = fixture("voice", 20);
+    const f = fixture(20);
     await f.start();
     f.device.transports[0].getStats.mockImplementationOnce(
       () => new Promise(() => {}),
@@ -1938,7 +1938,7 @@ describe("the browser SDK's chunk", () => {
     ({ Device: { factory: async () => device } }) as unknown as Sdk;
   /** A connection on the browser SDK, not on an injected device. */
   const browser = (extra: Partial<MediaConnectionOptions> = {}) => {
-    const f = fixture("voice", extra.sdkTimeoutMs, {
+    const f = fixture(extra.sdkTimeoutMs, {
       deviceFactory: undefined,
       ...extra,
     });
@@ -2038,7 +2038,7 @@ describe("video codec negotiation", () => {
     video: string[],
   ) {
     const onRepublished = vi.fn();
-    const f = fixture("voice", undefined, {
+    const f = fixture(undefined, {
       hardwareVideo: async () =>
         typeof hardware === "boolean"
           ? { av1: false, h264: hardware, vp9Svc: false }
@@ -2242,7 +2242,7 @@ describe("video codec negotiation", () => {
       codecs: [...withH264.codecs!, av1Rtx],
     };
     const announced = async (decoding: boolean) => {
-      const f = fixture("voice", undefined, {
+      const f = fixture(undefined, {
         decodesAv1: async () => decoding,
       });
       f.device.recvRtpCapabilities = receivable;

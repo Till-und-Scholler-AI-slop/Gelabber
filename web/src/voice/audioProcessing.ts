@@ -4,7 +4,6 @@ import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
 import { fetchVerified, onceWithRetry } from "./pinnedAssets.ts";
 import {
   clearStrongFailure,
-  forgetStrongFallback,
   loadStrongFilter,
   strongFellBack,
   strongInfo,
@@ -19,8 +18,6 @@ import {
   type AudioProcessingMode,
   type MediaSettings,
 } from "./settings.ts";
-
-export { forgetStrongFallback };
 
 /** The input sensitivity gate (GEL-27) in public/audio/rnnoise-worklet.js:
  * off, automatic, or below a threshold in dB. */
@@ -179,7 +176,6 @@ export function retryNoiseFilter(): boolean {
 export type MicProcessor = {
   stream: MediaStream;
   info: ProcessingInfo;
-  enhanced: boolean;
   /** This capture deliberately bypasses the failed processing/gain graph. */
   nativeFallback: boolean;
   /** Persistent faults remain visible even before the session installs callbacks. */
@@ -276,11 +272,10 @@ export async function createProcessor(
     };
     raw
       .getAudioTracks()
-      .forEach((track) => track.addEventListener?.("ended", ended));
+      .forEach((track) => track.addEventListener("ended", ended));
     return {
       stream: raw,
       info,
-      enhanced: false,
       nativeFallback: false,
       usable: () =>
         !disposed &&
@@ -291,7 +286,7 @@ export async function createProcessor(
         disposed = true;
         raw
           .getAudioTracks()
-          .forEach((track) => track.removeEventListener?.("ended", ended));
+          .forEach((track) => track.removeEventListener("ended", ended));
       },
     };
   }
@@ -442,7 +437,7 @@ export async function createProcessor(
     cancelResume?.();
     raw
       .getAudioTracks()
-      .forEach((track) => track.removeEventListener?.("ended", fault));
+      .forEach((track) => track.removeEventListener("ended", fault));
     ctx.onstatechange = null;
     if (typeof window !== "undefined") {
       window.removeEventListener("focus", resume);
@@ -549,8 +544,6 @@ export async function createProcessor(
       node.onprocessorerror = fault;
       source.connect(node);
       node.connect(gain);
-      info.sampleRate = ctx.sampleRate;
-      info.channels = 1;
     } else if (gated && ctx.audioWorklet) {
       await ctx.audioWorklet.addModule(
         `/audio/rnnoise-worklet.js?v=${ASSET_HASH}`,
@@ -580,7 +573,7 @@ export async function createProcessor(
     if (node) info.gate = gateConfig(settings, actual).mode;
     raw
       .getAudioTracks()
-      .forEach((track) => track.addEventListener?.("ended", fault));
+      .forEach((track) => track.addEventListener("ended", fault));
     ctx.onstatechange = () => {
       if (disposed || faulted) return;
       info.contextState = String(ctx.state);
@@ -604,7 +597,6 @@ export async function createProcessor(
     return {
       stream: destination.stream,
       info,
-      enhanced: isLocalFilter(actual),
       nativeFallback: false,
       usable: () =>
         !disposed &&
