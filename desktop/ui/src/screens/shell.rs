@@ -217,9 +217,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         }
         _ => None,
     };
-    let chat_room = matches!(route, Route::Channel(..))
-        && fold.is_some()
-        && layout::sidebars(ui.ctx()).chat_open;
+    let chat_room = fold.is_some() && layout::sidebars(ui.ctx()).chat_open;
     layout::set_members_chat_room(ui.ctx(), chat_room);
     // A DM's profile takes the member list's place (GEL-324).
     let profile = match route {
@@ -349,17 +347,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // Folded, the sidebars draw nothing; the shortcuts work without them.
     let open = !folded;
     match route.clone() {
-        _ if blocked_server.is_some() => {
-            if let Some(server) = &blocked_server {
-                if open {
-                    in_sidebar(ui, |ui| {
-                        channel_sidebar::brand_named(ui, sidebar, &server.name)
-                    });
-                }
-                panel(ui, app);
-                let page = layout::page_rect(content, cols, false);
-                blocked::show(&mut page_ui(ui, page, cols), app, page, server);
+        _ if let Some(server) = &blocked_server => {
+            if open {
+                in_sidebar(ui, |ui| {
+                    channel_sidebar::brand_named(ui, sidebar, &server.name)
+                });
             }
+            panel(ui, app);
+            let page = layout::page_rect(content, cols, false);
+            blocked::show(&mut page_ui(ui, page, cols), app, page, server);
         }
         Route::Server(s) | Route::Channel(s, _) | Route::Whiteboard(s)
             if let Some(notice) = notice =>
@@ -435,8 +431,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             if open {
                 in_sidebar(ui, |ui| {
                     channel_sidebar::show(ui, app, sidebar, s, None, false);
-                    let mut side = ui.new_child(UiBuilder::new().max_rect(sidebar));
-                    server_settings::sidebar(&mut side, app, s);
                 });
             }
             panel(ui, app);

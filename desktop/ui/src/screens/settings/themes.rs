@@ -751,11 +751,7 @@ pub fn change(ctx: &egui::Context, app: &AppCtx, op: Op) -> bool {
             true
         }
         Err(e) => {
-            s.error = Some(if e.is_empty() {
-                texts::error_save_failed().into()
-            } else {
-                e
-            });
+            s.error = Some(e);
             false
         }
     }
@@ -893,7 +889,7 @@ fn paint_preview(ui: &Ui, rect: Rect, def: &Definition, small: bool, clip: Rect)
     crate::widgets::rule_v(&painter, c.border, side.right() - 1.0, side.y_range());
     let f = |px: f32, small_px: f32| if small { small_px } else { px };
     let style = |size: f32, weight: f32| TextStyle::new(size, weight, 1.5);
-    let clip = painter.with_clip_rect(side.shrink2(vec2(0.0, 0.0)).intersect(painter.clip_rect()));
+    let clip = painter.with_clip_rect(side.intersect(painter.clip_rect()));
     let pad_x = f(10.0, 6.0);
     let mut y = side.top() + f(16.0, 10.0);
     let x = side.left() + pad_x;
@@ -1268,7 +1264,7 @@ fn theme_file(t: &gelabber_client::Theme) -> (String, Vec<u8>) {
 
 fn export_theme(ctx: &egui::Context, t: &gelabber_client::Theme) {
     let (name, bytes) = theme_file(t);
-    controls::save_file(ctx, texts::action_export_title(), &name, bytes);
+    crate::platform::files::save(ctx, texts::action_export_title(), &name, bytes);
 }
 
 /// Settings area "Themes".
@@ -2265,10 +2261,7 @@ fn editor(ui: &mut Ui, app: &mut AppCtx, s: &mut PanelState, blocked: bool) {
     };
     controls::paint(ui, ui.cursor().min, texts::editor_name(), label, c.text);
     ui.add_space(18.0 + 6.0);
-    let mut name = draft.name.clone();
-    if editor_field(ui, "theme-name", &mut name, false, 60).changed() {
-        draft.name = name;
-    }
+    editor_field(ui, "theme-name", &mut draft.name, false, 60);
     ui.add_space(16.0);
     let half = (width - 10.0) / 2.0;
     let top = ui.cursor().min;

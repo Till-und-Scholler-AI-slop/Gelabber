@@ -492,11 +492,11 @@ fn request_row(
     } else {
         beside
     };
-    // A request that came in since the section opened is clamped to it.
     let via = request.invite.as_ref().map(|invite| match &invite.by {
         Some(by) => texts::join_requests_via_invite_from(&by.name),
         None => texts::join_requests_via_invite().to_owned(),
     });
+    // A request that came in since the section opened is clamped to it.
     let when = format_from_now(request.created_at.min(now), now);
     let muted = text::UI.weight(400.0);
     let name = Block::single(ui, &request.name, text::UI, c.text);

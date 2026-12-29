@@ -967,7 +967,7 @@ pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         let at = diag::now_iso();
         let payload = export(app, &p, &at);
         let bytes = serde_json::to_vec_pretty(&payload).unwrap_or_default();
-        crate::screens::settings::controls::save_file(
+        crate::platform::files::save(
             ui.ctx(),
             texts::ui_save_title(),
             &diag::export_name(&at),

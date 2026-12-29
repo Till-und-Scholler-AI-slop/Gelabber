@@ -246,10 +246,8 @@ fn form(ui: &mut Ui, app: &AppCtx, edit: &mut Edit, me: &User, profile: &ServerP
 
     let mut bio = shown(&edit.typed.bio, &profile.bio);
     let changed = BioField {
-        id: "bio",
         user: me.id,
         placeholder: me.bio.as_deref(),
-        max: BIO_MAX,
         error: edit.errors.field("bio"),
     }
     .show(ui, app.images, &mut edit.bio, &mut bio);

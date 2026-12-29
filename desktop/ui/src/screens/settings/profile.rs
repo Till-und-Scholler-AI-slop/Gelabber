@@ -1,7 +1,6 @@
 //! The picture rules of "Profil" (web auth/rules.ts): which avatar is an
 //! upload, which link is valid. The page itself is card.rs, as the web's
-//! pages/ProfileForm.tsx. "Sicherheit" moved to security.rs, as the web's
-//! to SecurityArea.tsx.
+//! pages/ProfileForm.tsx.
 
 /// `isUploadedAvatar`: an image the API stores itself. An animated
 /// upload's address has the same shape (GEL-330).

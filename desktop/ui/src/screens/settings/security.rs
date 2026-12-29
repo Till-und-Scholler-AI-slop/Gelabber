@@ -1867,10 +1867,6 @@ mod drawn {
         format!("Angemeldet am {day} · Zuletzt aktiv: {active}")
     }
 
-    fn methods() -> Value {
-        crate::app::testkit::password_only()
-    }
-
     fn no_export() -> Value {
         json!({"export": null, "mail": false, "max_bytes": 10_737_418_240_u64})
     }
@@ -1893,7 +1889,7 @@ mod drawn {
     fn page(method: &str, path: &str) -> Option<Reply> {
         match (method, path) {
             ("GET", "/auth/sessions") => Some(Reply::json(sessions(false))),
-            ("GET", "/auth/methods") => Some(Reply::json(methods())),
+            ("GET", "/auth/methods") => Some(Reply::json(crate::app::testkit::password_only())),
             ("GET", "/me/export") => Some(Reply::json(no_export())),
             ("GET", "/me/upload-quota") => Some(Reply::json(quota())),
             _ => None,

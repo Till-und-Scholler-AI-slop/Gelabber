@@ -179,7 +179,7 @@ mod tests {
             let home = format!("/servers/{HOME}");
             let link = |code: &str, direct: bool| {
                 json!({"code": code, "server_id": HOME, "created_by": HOME, "creator_name": "Kai",
-                    "creator_avatar_url": null, "role_ids": [], "admits_directly": false, "created_at": "2026-12-01T10:00:00Z",
+                    "creator_avatar_url": null, "role_ids": [], "created_at": "2026-12-01T10:00:00Z",
                     "expires_at": null, "max_uses": null, "uses": 0, "admits_directly": direct})
             };
             if (method, path) == ("PATCH", home.as_str()) {

@@ -68,7 +68,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         false,
     );
     // The desktop app's notifications come from its window, not a tab.
-    // The permission note under its switch (NotificationPermission.tsx).
     // The system shows the desktop app's notifications: there is no
     // browser permission to ask for. Without a notification service the
     // switch reads off and cannot be turned on, as the web's does where the
@@ -179,7 +178,6 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if p != before {
         prefs::update(&ctx, |x| *x = p);
     }
-    // Closing into the tray (CloseToTray.tsx) is in "App".
 
     if s.saving
         && let Some(result) = settled(app, "privacy")

@@ -689,8 +689,6 @@ pub fn radio_mark_of(ui: &mut Ui, min: Pos2, checked: bool, disabled: bool) {
 
 // ---------------------------------------------------------------- select
 
-/// `ui/Select.tsx`: a 37px field with the value and a chevron; a click
-/// opens the options under it.
 /// Whether the [`select`] named `id` has its list open.
 pub fn select_open(ctx: &egui::Context, id: &str) -> bool {
     let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
@@ -715,6 +713,8 @@ pub fn close_select(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(open_id, false));
 }
 
+/// `ui/Select.tsx`: a 37px field with the value and a chevron; a click
+/// opens the options under it.
 pub fn select(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug + Clone,
@@ -1390,13 +1390,6 @@ pub fn pick_file(ctx: &egui::Context, title: &str, filter: &[&str]) -> Picked {
     slot
 }
 
-/// Saves `bytes` where the user chooses (the web's download); without a
-/// dialog into the Downloads folder. A toast says where it went
-/// (platform/files.rs).
-pub fn save_file(ctx: &egui::Context, title: &str, name: &str, bytes: Vec<u8>) {
-    crate::platform::files::save(ctx, title, name, bytes);
-}
-
 /// A picked or dropped image on its way to the crop dialog.
 pub enum ImageFile {
     /// Read already (the file chooser's slot).
@@ -1565,7 +1558,7 @@ enum Step {
 pub enum ImageEvent {
     /// "Anwenden": the upload starts now; its body follows.
     Applied,
-    /// The body to upload, as today.
+    /// The body to upload.
     Ready(Vec<u8>, &'static str),
     /// The message for the form: unreadable, too large, or not rendered.
     Failed(String),

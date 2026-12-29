@@ -120,7 +120,7 @@ impl MessageText {
         let error = code
             .map(|code| field_message(look.field, code))
             .or_else(|| refused.filter(|_| !edited).map(str::to_owned));
-        let count = texts::server_text_count(wire.chars().count(), look.max as usize);
+        let count = texts::directory_description_count(wire.chars().count(), look.max as usize);
         let note = error.as_deref().unwrap_or(look.hint);
         ui.ctx().accesskit_node_builder(look.id, |node| {
             node.set_label(look.label);
