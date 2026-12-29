@@ -111,14 +111,15 @@
 }
 /* No specificity, so narrower forms (.settings-form) keep
    their own width inside the measure. */
-:where(.settings-area:not(.settings-area--profil, .settings-area--themes)) > * {
+:where(.settings-area:not(.settings-area--profile, .settings-area--themes))
+  > * {
   max-width: var(--settings-measure);
 }
 .settings-area-heading {
   margin-bottom: 24px;
 }
 /* Below the profile editor, as wide as its form. */
-.settings-area--profil > .friend-code {
+.settings-area--profile > .friend-code {
   max-width: 560px;
   margin-top: 40px;
 }

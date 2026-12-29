@@ -14,6 +14,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/store.ts";
+import "../index.css";
 import { useDisplaySettings } from "../messages/displaySettings.ts";
 import { useLastSettingsArea } from "./lastSettingsArea.ts";
 import { SettingsAreaPart } from "./settingsAreaPart.ts";
@@ -220,4 +221,27 @@ describe("a settings section by its address", () => {
       .poll(() => useLastSettingsArea.getState().byUser)
       .toEqual({ u1: "security" });
   });
+});
+
+// GEL-810: its layout goes by the area's class name.
+it("the profile's form keeps its width beside the preview on a wide window", async () => {
+  await page.viewport(1200, 900);
+  useSession.setState((state) => ({
+    user: { ...state.user!, username: "ada", avatar_url: null },
+  }));
+  await open("/settings/profile");
+  const form = page.getByRole("form", { name: "Profil bearbeiten" });
+  await expect.element(form).toBeVisible();
+  const preview = page.getByRole("group", {
+    name: "Vorschau deiner Profilkarte",
+  });
+  const at = (element: Element) => element.getBoundingClientRect();
+  expect(at(preview.element()).left).toBeGreaterThan(at(form.element()).right);
+  expect(at(form.element()).width).toBe(560);
+  // The friend code below them, as wide as the form.
+  const code = at(document.querySelector(".friend-code")!);
+  expect(code.width).toBe(560);
+  expect(
+    code.top - at(document.querySelector(".profile-card-editor")!).bottom,
+  ).toBe(40);
 });
