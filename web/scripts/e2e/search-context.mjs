@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright";
+import { channelState, joinSecondChannel, signIn } from "./chat-fixture.mjs";
 import { api, until, safeTarget } from "./harness.mjs";
 import { settle } from "./expected-failures.mjs";
 
@@ -142,28 +143,9 @@ async function actor(label, credentials) {
         );
         throw error;
       });
-  if (!credentials) {
-    await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
-    await page
-      .getByLabel("Benutzername")
-      .fill(`chat.${randomBytes(6).toString("hex")}`);
-  }
-  await page.getByLabel("E-Mail-Adresse").fill(who.email);
-  await page.getByLabel("Passwort", { exact: true }).fill(password);
-  await page
-    .getByRole("button", {
-      name: credentials ? "Anmelden" : "Registrieren",
-      exact: true,
-    })
-    .click();
-  await page.waitForURL((url) => !/(login|register)$/.test(url.pathname));
-  who.id = (await api(who, "/auth/session")).body.user.id;
+  await signIn(who, label, credentials);
   return who;
 }
-const channelState = async (who, id) =>
-  (await api(who, "/messages/unread")).body.find(
-    (row) => row.channel_id === id,
-  );
 const send = async (who, id, content) => {
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await api(who, `/channels/${id}/messages`, "POST", { content });
@@ -193,18 +175,7 @@ try {
   const { id: channel, name: channelName } = created.body.channels.find(
     (c) => c.kind === "text",
   );
-  const second = (
-    await api(owner, `/servers/${server}/channels`, "POST", {
-      name: "draft-room",
-      kind: "text",
-    })
-  ).body.id;
-  const invite = (await api(owner, `/servers/${server}/invites`, "POST", {}))
-    .body.code;
-  assert.equal(
-    (await api(member, `/invites/${invite}/join`, "POST")).status,
-    200,
-  );
+  const second = await joinSecondChannel(owner, member, server);
   const path = `/s/${server}/c/${channel}`,
     other = `/s/${server}/c/${second}`;
   await member.page.goto(`${base}${other}`);

@@ -1,12 +1,12 @@
-/* global URL, setTimeout, clearTimeout, window */
+/* global setTimeout, clearTimeout, window */
 // Complete actual scenario source; only native/UI/observation infrastructure is synthetic.
 import vm from "node:vm";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { check, CheckFailure } from "./harness.mjs";
 import * as native from "./native-evaluate.mjs";
 import * as teardown from "./teardown.mjs";
 import { activePeers } from "./media.mjs";
+import { loadMocked } from "./mocked-module.mjs";
 // The call's two audio paths: the owner's and the member's microphone.
 function data({
   sender = true,
@@ -247,24 +247,7 @@ export async function sessionAudioControl({
       waitForPath: async () => [],
     },
   };
-  const context = vm.createContext({}),
-    url = new URL("./media-extra.mjs", import.meta.url);
-  const source = new vm.SourceTextModule(await readFile(url, "utf8"), {
-    context,
-    identifier: url.href,
-  });
-  await source.link(async (name) => {
-    const exports = mocks[name] ?? (await import(name));
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [key, value] of Object.entries(exports))
-          this.setExport(key, value);
-      },
-      { context },
-    );
-  });
-  await source.evaluate();
+  const source = await loadMocked("./media-extra.mjs", mocks);
   const h = {
     run: async (id, _predecessors, task) => {
       if (id === "session-audio-mute-deafen-volume-playback-retry") {
@@ -276,7 +259,7 @@ export async function sessionAudioControl({
       }
     },
   };
-  await source.namespace.mediaExtraScenarios(h, f, {
+  await source.mediaExtraScenarios(h, f, {
     begin: async () => {},
     reset: async () => {},
     options: {},
