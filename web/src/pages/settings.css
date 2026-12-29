@@ -764,6 +764,16 @@
 .server-settings-list {
   border-top: 1px solid var(--lr-border);
 }
+/* A big server's members (VirtualRows): behind the list, an element as high
+   as all rows. WebKit lays the page out while rows are exchanged, and a page
+   too short for a moment would lose its scroll position. */
+.server-settings-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.server-settings-rows > * {
+  grid-area: 1 / 1;
+}
 .server-settings-row {
   display: flex;
   flex-wrap: wrap;

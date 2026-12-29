@@ -120,6 +120,7 @@ import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useSuggestions } from "./useSuggestions.tsx";
 import {
+  byId,
   fromWire,
   namesIn,
   mentionsMe,
@@ -502,7 +503,7 @@ function MessageRowContent({
     canReport &&
     !message.author.deleted &&
     !message.author.webhook &&
-    !members.some((member) => member.id === message.author.id);
+    !byId(members).has(message.author.id.toLowerCase());
   const reply = asReply(message.reply);
   const forward = asForward(message.forward);
   const editAlt =

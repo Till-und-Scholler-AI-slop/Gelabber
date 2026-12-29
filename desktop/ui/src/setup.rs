@@ -603,6 +603,8 @@ fn check_gelabber(origin: &str) -> Result<String, Failure> {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
             .redirect(policy)
+            // Reads any address typed in, without a limit on the answer.
+            .no_gzip()
             .build()
             .map_err(|e| failed(e.to_string()))?;
         let response = http

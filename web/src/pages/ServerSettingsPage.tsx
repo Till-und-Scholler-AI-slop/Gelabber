@@ -11,6 +11,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -34,7 +35,6 @@ import { reports } from "../i18n/catalogs/reports.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatDate } from "../i18n/format.ts";
 import { Avatar } from "../components/Avatar.tsx";
-import { BotLabel } from "../components/BotLabel.tsx";
 import { PictureActions } from "../components/PictureActions.tsx";
 import { PresenceAvatar } from "../components/PresenceAvatar.tsx";
 import { ActionRow } from "../components/ActionRow.tsx";
@@ -48,10 +48,8 @@ import { confirmAction } from "../components/confirm.ts";
 import { LoadError } from "../components/LoadError.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
-import { MemberActionsMenu } from "../components/MemberActions.tsx";
-import { MemberRolePicker, RoleChips } from "../components/MemberRoles.tsx";
+import { RoleChips } from "../components/MemberRoles.tsx";
 import { SearchIcon } from "../components/Icons.tsx";
-import { formatFull } from "../components/messageTime.ts";
 import { levelName } from "../components/notificationActions.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
@@ -61,7 +59,6 @@ import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
-import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
@@ -124,7 +121,6 @@ import type {
   AccountAgeDays,
   Invite,
   Member,
-  MemberJoin,
   ServerDetail,
   ServerNotifyLevel,
   ServerSafetyInput,
@@ -132,12 +128,12 @@ import type {
 } from "../servers/types.ts";
 import { ColorField } from "../theme/ColorField.tsx";
 import { useShownTheme } from "../theme/theme.ts";
-import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { descriptionMessage } from "./descriptionMessage.ts";
 import { FormActions } from "./FormActions.tsx";
 import { ServerDescriptionField } from "./ServerDescriptionField.tsx";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
+import { MemberRow, MemberRows } from "./ServerMemberRows.tsx";
 import { JoinApprovalForm } from "./JoinApproval.tsx";
 import { JoinRequestQueue } from "./JoinRequests.tsx";
 import { ListingSettingsPanel } from "./ServerDirectory.tsx";
@@ -161,7 +157,6 @@ import {
 } from "./serverSettingsSections.ts";
 import { UnsavedFormsContext, useUnsavedForms } from "./unsavedForms.ts";
 import "./settings.css";
-import { memberPicture } from "../people/displayName.ts";
 
 export function ServerSettingsPage() {
   const { serverId } = useParams({ from: "/workspace/s/$serverId/settings" });
@@ -1345,12 +1340,6 @@ const SORT_LABEL = {
   name: "members.sortName",
 } as const satisfies Record<MemberSort, string>;
 
-const VIA_LABEL = {
-  directory: "members.viaDirectory",
-  request: "members.viaRequest",
-  created: "members.viaCreated",
-} as const;
-
 /** The role select's value: "all", "none" or a role id. */
 const roleFilter = (value: string): RoleFilter =>
   value === "all" || value === "none" ? value : { roleId: value };
@@ -1363,7 +1352,6 @@ function MembersSection({
   onManageRoles: () => void;
 }) {
   const t = useT(serverSettings);
-  const byServer = usePresenceStore((s) => s.byServer);
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   const me = useSession((s) => s.user?.id);
@@ -1405,12 +1393,15 @@ function MembersSection({
   const chosen = server.members.filter(
     (member) => selected.has(member.user_id) && selectable(member),
   );
-  const toggle = (userId: string) =>
-    setSelected((current) => {
-      const next = new Set(current);
-      if (!next.delete(userId)) next.add(userId);
-      return next;
-    });
+  const toggle = useCallback(
+    (userId: string) =>
+      setSelected((current) => {
+        const next = new Set(current);
+        if (!next.delete(userId)) next.add(userId);
+        return next;
+      }),
+    [setSelected],
+  );
   const selects = server.members.some(selectable);
   return (
     <Section
@@ -1485,136 +1476,35 @@ function MembersSection({
       {shown.length === 0 ? (
         <p className="settings-hint">{t("members.noMatch")}</p>
       ) : (
-        <ul className="server-settings-list">
-          {shown.map((member) => (
-            <li key={member.user_id} className="server-settings-row">
-              {selects ? (
-                <span className="server-settings-row__check">
-                  {selectable(member) ? (
-                    <input
-                      type="checkbox"
-                      className="ui-check"
-                      aria-label={t("members.select", { name: member.name })}
-                      checked={chosen.includes(member)}
-                      disabled={
-                        !chosen.includes(member) &&
-                        chosen.length >= SELECTION_MAX
-                      }
-                      onChange={() => toggle(member.user_id)}
-                    />
-                  ) : null}
-                </span>
-              ) : null}
-              {member.bot ? (
-                <Avatar
-                  id={member.user_id}
-                  name={member.name}
-                  url={memberPicture(member)}
-                />
-              ) : (
-                <PresenceAvatar
-                  id={member.user_id}
-                  name={member.name}
-                  url={memberPicture(member)}
-                  status={presenceOf(byServer, server.id, member.user_id)}
-                />
-              )}
-              <div className="server-settings-row__main">
-                <span className="server-settings-row__name">
-                  {member.name}
-                  <BotLabel of={member} />
-                </span>
-                <JoinedLine
-                  member={member}
-                  // Without the list (no right, loading, failed): no source.
-                  join={
-                    joins && !member.bot
-                      ? (joinOf.get(member.user_id) ?? null)
-                      : undefined
-                  }
-                />
-              </div>
-              {flagged.has(member.user_id) ? (
-                <Badge tone="warning">{t("members.flagged")}</Badge>
-              ) : null}
-              {member.role === "owner" ? (
-                <Badge tone="accent">{t("members.owner")}</Badge>
-              ) : (
-                <>
-                  <RoleChips server={server} roleIds={member.role_ids} />
-                  {manage ? (
-                    <MemberRolePicker
-                      server={server}
-                      member={member}
-                      onManage={onManageRoles}
-                    />
-                  ) : null}
-                </>
-              )}
-              <MemberActionsMenu
-                server={server}
-                member={member}
-                fallback={
-                  // Keeps the column of the "…", so the badge and chips
-                  // line up.
-                  moderate ? (
-                    <span
-                      className="server-settings-row__menu-slot"
-                      aria-hidden
-                    />
-                  ) : null
-                }
-              />
-            </li>
-          ))}
-        </ul>
+        <MemberRows total={server.members.length} members={shown}>
+          {(member) => (
+            <MemberRow
+              server={server}
+              member={member}
+              // Without the list (no right, loading, failed): no source.
+              join={
+                joins && !member.bot
+                  ? (joinOf.get(member.user_id) ?? null)
+                  : undefined
+              }
+              flagged={flagged.has(member.user_id)}
+              selection={
+                !selects
+                  ? "none"
+                  : !selectable(member)
+                    ? "locked"
+                    : chosen.length >= SELECTION_MAX
+                      ? "full"
+                      : "open"
+              }
+              selected={chosen.includes(member)}
+              onToggle={toggle}
+              onManageRoles={onManageRoles}
+            />
+          )}
+        </MemberRows>
       )}
     </Section>
-  );
-}
-
-/**
- * "Beigetreten am 03.05.2026", the exact time on hover and keyboard focus;
- * for moderators also how: `join` is the member's entry, `null` for one
- * who joined before sources were kept, `undefined` without the list.
- */
-function JoinedLine({
-  member,
-  join,
-}: {
-  member: Member;
-  join: MemberJoin | null | undefined;
-}) {
-  const t = useT(serverSettings);
-  const tip = useTooltip({ label: formatFull(member.joined_at) });
-  const source =
-    join === undefined
-      ? null
-      : join === null
-        ? t("members.viaUnknown")
-        : join.via === "invite"
-          ? join.invited_by
-            ? t("members.viaInviteBy", {
-                code: join.invite_code,
-                name: join.invited_by.name,
-              })
-            : t("members.viaInvite", { code: join.invite_code })
-          : t(VIA_LABEL[join.via]);
-  return (
-    <span className="settings-hint">
-      <time
-        dateTime={member.joined_at}
-        tabIndex={0}
-        className="server-settings-joined"
-        {...tip.trigger}
-      >
-        {t("members.joined", {
-          date: formatDate(member.joined_at, { dateStyle: "medium" }),
-        })}
-      </time>
-      {tip.tooltip}
-      {source ? <> · {source}</> : null}
-    </span>
   );
 }
 

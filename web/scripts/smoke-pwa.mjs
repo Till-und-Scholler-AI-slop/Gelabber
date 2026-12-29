@@ -3,13 +3,14 @@
 // events, the gateway, the access proxy, the page going to the background and
 // the notification tap are synthetic (OS installation and system
 // notifications remain device checks).
-/* global process, URL, window, navigator, caches, document, console, Event,
+/* global Buffer, process, URL, window, navigator, caches, document, console, Event,
    fetch, localStorage, getComputedStyle, self, NotificationEvent, setTimeout,
    ServiceWorkerRegistration, indexedDB, DataTransfer, File */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
   mkdtemp,
+  readdir,
   readFile,
   rename,
   rm,
@@ -21,7 +22,10 @@ import { createServer, request as forward } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { chromium, devices } from "playwright";
+
+import { compressible } from "./compress-assets.mjs";
 
 const origin = new URL(process.env.GELABBER_PWA_URL ?? "http://127.0.0.1:4173");
 assert(
@@ -276,6 +280,96 @@ function secured(response, what) {
   );
 }
 
+/** A request without what fetch adds: the bytes as nginx sends them. */
+const raw = (path, headers) =>
+  new Promise((resolve, reject) => {
+    forward(url(path), { headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () =>
+        resolve({
+          status: response.statusCode,
+          headers: response.headers,
+          body: Buffer.concat(chunks),
+        }),
+      );
+    })
+      .on("error", reject)
+      .end();
+  });
+
+// Every hashed text file as brotli, gzip and uncompressed (GEL-845). A wrong
+// encoding, or one a cache cannot tell from the others, is a blank app.
+async function encodings() {
+  const files = await compressible(dist);
+  // A kind of file the build did not make before needs a decision: compress
+  // it (scripts/compress-assets.mjs) or name it here.
+  const covered = new Set(files.map(({ name }) => name));
+  for (const name of await readdir(join(dist, "assets"))) {
+    if (covered.has(name) || /\.(?:gz|woff2)$/.test(name)) continue;
+    const { size } = await stat(join(dist, "assets", name));
+    assert(size < 1024, `${name} has no compressed copies`);
+  }
+  assert(files.length > 0, `no hashed text files in ${dist}`);
+  const plain = (body) => body;
+  const cases = [
+    ["gzip, deflate, br, zstd", "br", brotliDecompressSync],
+    ["gzip, deflate", "gzip", gunzipSync],
+    ["br;q=0, gzip", "gzip", gunzipSync],
+    ["identity", undefined, plain],
+    [undefined, undefined, plain],
+  ];
+  for (const { name, raw: file } of files) {
+    const path = `/assets/${name}`;
+    const etags = new Map();
+    for (const [accepted, encoding, decode] of cases) {
+      const what = `${path} for ${accepted}`;
+      const headers = accepted ? { "accept-encoding": accepted } : {};
+      const answer = await raw(path, headers);
+      assert.equal(answer.status, 200, what);
+      assert.equal(answer.headers["content-encoding"], encoding, what);
+      assert.equal(answer.headers.vary, "Accept-Encoding", what);
+      assert.match(
+        answer.headers["content-type"],
+        name.endsWith(".js") ? /javascript/ : /text\/css/,
+        what,
+      );
+      assert.equal(
+        answer.headers["cache-control"],
+        "public, max-age=31536000, immutable",
+        what,
+      );
+      assert(decode(answer.body).equals(file), `${what}: not the file`);
+      if (encoding) assert(answer.body.length < file.length, what);
+      etags.set(encoding, answer.headers.etag);
+      const again = await raw(path, {
+        ...headers,
+        "if-none-match": answer.headers.etag,
+      });
+      assert.equal(again.status, 304, what);
+    }
+    assert.equal(new Set(etags.values()).size, 3, `${path}: one ETag each`);
+    // A part is a part of what the whole answer was.
+    for (const accepted of ["br", "identity"]) {
+      const headers = { "accept-encoding": accepted };
+      const whole = await raw(path, headers);
+      const part = await raw(path, { ...headers, range: "bytes=100-199" });
+      assert.equal(part.status, 206, path);
+      assert(part.body.equals(whole.body.subarray(100, 200)), path);
+      assert.equal(
+        part.headers["content-encoding"],
+        whole.headers["content-encoding"],
+        path,
+      );
+    }
+    assert.equal((await raw(`/br${path}`, {})).status, 404, path);
+  }
+  console.log(
+    `PASS: ${files.length} hashed files as brotli, gzip and uncompressed, each the file itself with its own ETag`,
+  );
+}
+
 async function serving() {
   const html = await (await get("/")).text();
   // The built shell's inline script must be the one the policy pins, or the
@@ -340,14 +434,6 @@ async function serving() {
     assert.equal(
       response.headers.get("cache-control"),
       "public, max-age=31536000, immutable",
-      asset,
-    );
-    // Below gzip_min_length (nginx.conf) nginx sends the file as it is.
-    // (the build's runtime chunk is smaller); a gzipped one has no length.
-    const length = response.headers.get("content-length");
-    assert.equal(
-      response.headers.get("content-encoding"),
-      length !== null && Number(length) < 1024 ? null : "gzip",
       asset,
     );
     assert.match(
@@ -419,7 +505,7 @@ async function serving() {
     "the built shell must ask for the manifest with cookies",
   );
   console.log(
-    "PASS: app shell never stored (no-store) and sent with its Content-Security-Policy and fetch directives, security headers everywhere, hashed assets immutable and gzip, missing files 404, small favicon",
+    "PASS: app shell never stored (no-store) and sent with its Content-Security-Policy and fetch directives, security headers everywhere, hashed assets immutable, missing files 404, small favicon",
   );
 }
 
@@ -1615,6 +1701,7 @@ async function secondDeployment() {
 
 try {
   await serving();
+  await encodings();
   await androidInstallAndOffline();
   await manifestBehindAccessProxy();
   await installPanelPlacement();

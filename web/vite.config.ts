@@ -2,12 +2,22 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 
+import { preloadStylesheet } from "./src/appStylesheet.ts";
 import { fillThemeColours } from "./src/theme/themeHtml.ts";
 
 function themeDefaultsHtml(): Plugin {
   return {
     name: "gelabber-theme-defaults",
     transformIndexHtml: { order: "pre", handler: fillThemeColours },
+  };
+}
+
+/** The splash paints before the app's stylesheet (src/appStylesheet.ts). */
+function splashFirstHtml(): Plugin {
+  return {
+    name: "gelabber-splash-first",
+    apply: "build",
+    transformIndexHtml: { order: "post", handler: preloadStylesheet },
   };
 }
 
@@ -55,6 +65,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       themeDefaultsHtml(),
+      splashFirstHtml(),
       react(),
       tailwindcss(),
       devPublicPages(env.GELABBER_DEV_PUBLIC_PAGES),

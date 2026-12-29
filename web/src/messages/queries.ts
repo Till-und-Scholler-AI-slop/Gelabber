@@ -432,6 +432,51 @@ export function useMessages(channelId: string | undefined, enabled: boolean) {
   });
 }
 
+/** `next`, or `previous` when it holds the same objects in the same order. */
+function keepList<T>(previous: T[] | undefined, next: T[]): T[] {
+  return previous?.length === next.length &&
+    next.every((item, index) => item === previous[index])
+    ? previous
+    : next;
+}
+
+/** `replaceEqualDeep` for the history, but it finds a message's previous
+ * object by id. By index, one new message shifts the full newest page and
+ * every row on screen renders again. */
+export function shareHistory(previous: Cache | undefined, next: Cache): Cache {
+  if (!previous) return next;
+  const known = new Map(
+    previous.pages.flatMap((page) =>
+      page.messages.map((message) => [message.id, message] as const),
+    ),
+  );
+  const pages = next.pages.map((page, at) => {
+    const old = previous.pages[at];
+    const messages = keepList(
+      old?.messages,
+      page.messages.map((message, index) => {
+        // Two pages can hold the same message: its own place comes first.
+        const here = old?.messages[index];
+        return replaceEqualDeep(
+          here?.id === message.id ? here : known.get(message.id),
+          message,
+        );
+      }),
+    );
+    const shared = { ...page, messages };
+    return messages === old?.messages ? replaceEqualDeep(old, shared) : shared;
+  });
+  const data = {
+    ...next,
+    pages: keepList(previous.pages, pages),
+    pageParams: replaceEqualDeep(previous.pageParams, next.pageParams),
+  };
+  return data.pages === previous.pages &&
+    data.pageParams === previous.pageParams
+    ? previous
+    : data;
+}
+
 /** Shared by the hook and recovery tests using the real infinite-query engine. */
 export function messageQueryOptions(
   client: QueryClient,
@@ -481,7 +526,7 @@ export function messageQueryOptions(
               pages: applyMessageChanges(data.pages, read.changes.values()),
             }
           : data;
-      return replaceEqualDeep(previous, merged);
+      return shareHistory(previous as Cache | undefined, merged);
     },
     staleTime: STALE_MS,
     retry: false,

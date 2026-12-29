@@ -130,7 +130,9 @@ pub(crate) const UNREAD: &str = concat!(
     JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
     LEFT JOIN post_follows pf ON pf.post_id=c.id AND pf.user_id=$1
-    WHERE channel_visible_to(c.id, $1)
+    -- By the asked id, so that only the posts asked for are checked: a plan
+    -- may read every post of the account's servers before this join.
+    WHERE channel_visible_to(asked.id, $1)
     UNION ALL
     SELECT c.id, c.id, c.server_id, c.category_id, cm.joined_at, NULL, NULL, false
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
@@ -164,19 +166,24 @@ pub(crate) const UNREAD: &str = concat!(
     -- Without a read position since joining, everything since joining is
     -- unread: that range is walked by time, so a quiet channel costs one
     -- index probe instead of its whole history (issue #277). With one, by
-    -- order from it. The ORDER BY keeps the planner on those indexes.
+    -- order from it.
+    -- Three spellings keep the planner on those indexes, whatever it takes
+    -- the channel's size for: it plans `LIMIT (SELECT n)` for a part of the
+    -- rows, so reading them all to sort them looks dear; `ANY(ARRAY[…])`
+    -- with the channel first in the ORDER BY rules out the time index of
+    -- the whole instance, which a quiet channel would walk in vain.
     CASE WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
-      (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
+      (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=ANY(ARRAY[v.channel_id]) AND m.author_id<>$1
         AND NOT m.sender_only AND ",
     counts_for!(),
     " AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_at DESC LIMIT 100) bounded)
+        ORDER BY m.channel_id, m.created_at DESC LIMIT (SELECT 100)) bounded)
     ELSE
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1
         AND NOT m.sender_only AND ",
     counts_for!(),
     " AND m.created_at>=v.joined_at AND m.created_order>r.created_order
-        ORDER BY m.created_order DESC LIMIT 100) bounded)
+        ORDER BY m.created_order DESC LIMIT (SELECT 100)) bounded)
     END AS unread_count,
     -- In a followed post every message of a person counts as an answer to the
     -- user would,
@@ -187,14 +194,14 @@ pub(crate) const UNREAD: &str = concat!(
       (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.channel_id=v.channel_id AND m.author_id<>$1 AND m.system IS NULL
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_order DESC LIMIT 100) bounded)
+        ORDER BY m.created_order DESC LIMIT (SELECT 100)) bounded)
     WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
       (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone, m.content, m.mention_roles, m.reply_to FROM messages m
-        WHERE m.channel_id=v.channel_id AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
+        WHERE m.channel_id=ANY(ARRAY[v.channel_id]) AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
-        ORDER BY m.created_at DESC LIMIT 1000) recent
+        ORDER BY m.channel_id, m.created_at DESC LIMIT (SELECT 1000)) recent
         WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
           OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     ELSE
@@ -203,7 +210,7 @@ pub(crate) const UNREAD: &str = concat!(
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND m.created_order>r.created_order
-        ORDER BY m.created_order DESC LIMIT 1000) recent
+        ORDER BY m.created_order DESC LIMIT (SELECT 1000)) recent
         WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
           OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     END AS mention_count,
@@ -908,21 +915,23 @@ async fn context(
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     // Without `read_history` the target and what is around it start at the
     // caller's join (GEL-329): an older target is not found.
+    // The subqueries bound the index of the channel; joined to `target`, the
+    // comparison is only a filter and can walk every channel's messages.
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
         "WITH target AS (SELECT m.created_at,m.id FROM messages m WHERE m.channel_id=$1 AND m.id=$2
             AND (NOT m.sender_only OR m.author_id=$3) AND ",
         written_from!("4"),
         "),
         selected AS (
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)<(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)<((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
              AND ",
         written_from!("4"),
         "
            ORDER BY m.created_at DESC,m.id DESC LIMIT 30)
           UNION ALL
-          (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
-             AND (m.created_at,m.id)>=(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+          (SELECT m.id FROM messages m WHERE m.channel_id=$1
+             AND (m.created_at,m.id)>=((SELECT created_at FROM target),(SELECT id FROM target)) AND (NOT m.sender_only OR m.author_id=$3)
            ORDER BY m.created_at,m.id LIMIT 31)
         ) SELECT ",
         message_columns!("3"),
@@ -949,4 +958,95 @@ async fn context(
         before,
         after,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::{AssertSqlSafe, PgPool};
+
+    use super::*;
+
+    /// The counts stop at 100, so what the snapshot reads must not grow with
+    /// what was written: not with a busy channel, not with other channels'
+    /// messages for a quiet one, and not with a forum's posts when one is
+    /// followed. In pages, whichever plan a pooled connection holds: 170 and
+    /// 730 when written, and from 2,800 to 26,000 for each way it went wrong.
+    #[sqlx::test]
+    async fn an_unread_snapshot_reads_no_more_than_it_counts(db: PgPool) {
+        let reader = Uuid::from_u128(2);
+        sqlx::raw_sql(
+            "INSERT INTO users (id, email, name, username)
+               SELECT lpad(to_hex(n), 32, '0')::uuid, n || '@test.example', 'U' || n, 'user' || n
+               FROM generate_series(1, 20) n;
+             INSERT INTO servers (id, name, owner_id)
+               SELECT id, 'S', id FROM users WHERE username = 'user1';
+             INSERT INTO server_members (server_id, user_id, joined_at)
+               SELECT s.id, u.id, now() - interval '1 day' FROM servers s, users u;
+             INSERT INTO channels (server_id, name, kind)
+               SELECT id, unnest(ARRAY['busy', 'quiet']), 'text' FROM servers;
+             INSERT INTO channels (server_id, name, kind) SELECT id, 'forum', 'forum' FROM servers;
+             INSERT INTO channels (server_id, name, kind, parent_id)
+               SELECT server_id, 'post ' || n, 'post', id FROM channels, generate_series(1, 300) n
+               WHERE kind = 'forum';
+             INSERT INTO posts (channel_id, forum_id, author_id, created_at, last_activity_at)
+               SELECT c.id, c.parent_id, s.owner_id, now(), now()
+               FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.kind = 'post';
+             INSERT INTO post_follows (post_id, server_id, user_id, following)
+               SELECT id, server_id, '00000000-0000-0000-0000-000000000002', true
+               FROM channels WHERE name = 'post 7';
+             INSERT INTO messages (channel_id, author_id, content, created_at)
+               SELECT c.id, lpad(to_hex(1 + n % 20), 32, '0')::uuid, repeat('word ', 40),
+                 now() - CASE c.name WHEN 'busy' THEN interval '1 hour' ELSE interval '2 days' END
+                   + n * interval '1 millisecond'
+               FROM channels c, generate_series(1, CASE c.name WHEN 'busy' THEN 20000 ELSE 200 END) n
+               WHERE c.kind = 'text';
+             INSERT INTO servers (name, owner_id)
+               SELECT 'other', id FROM users, generate_series(1, 20);
+             INSERT INTO channels (server_id, name, kind)
+               SELECT id, 'text', 'text' FROM servers WHERE name = 'other';
+             ANALYZE;",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let mut conn = db.acquire().await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "PREPARE snapshot (uuid, uuid, uuid[], bigint, int) AS {UNREAD}"
+        )))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        for mode in ["force_custom_plan", "force_generic_plan"] {
+            sqlx::raw_sql(AssertSqlSafe(format!("SET plan_cache_mode = {mode}")))
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+            let call = format!("snapshot ('{reader}', NULL, NULL, {FOLLOWED_MAX}, {QUIET_DAYS})");
+            let counts: Vec<ReadState> = sqlx::query_as(AssertSqlSafe(format!("EXECUTE {call}")))
+                .persistent(false)
+                .fetch_all(&mut *conn)
+                .await
+                .unwrap();
+            let mut counts: Vec<i64> = counts.iter().map(|row| row.unread_count).collect();
+            counts.sort_unstable();
+            assert_eq!(counts, [0, 0, 0, 100], "only the busy channel has news");
+            let plan: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "EXPLAIN (ANALYZE, BUFFERS) EXECUTE {call}"
+            )))
+            .persistent(false)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+            // The first line about buffers is the whole statement's.
+            let pages: u64 = plan
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("Buffers: shared "))
+                .expect("the pages of the statement")
+                .split(' ')
+                .filter_map(|part| part.strip_prefix("hit=").or(part.strip_prefix("read=")))
+                .map(|pages| pages.parse::<u64>().unwrap())
+                .sum();
+            assert!(pages < 1500, "{mode}: {pages} pages\n{}", plan.join("\n"));
+        }
+    }
 }

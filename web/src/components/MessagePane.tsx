@@ -827,7 +827,10 @@ export function MessagePane({
   return (
     <MentionContext.Provider value={mentions}>
       <QuoteFoldContext.Provider value={quoteFolds}>
-        <div className="lr-message-pane flex min-h-0 flex-1 flex-col">
+        <div
+          className="lr-message-pane flex min-h-0 flex-1 flex-col"
+          data-details={showing === "details" || undefined}
+        >
           <header className="lr-channel-header">
             <ToggleDetails.Provider value={toggleDetails}>
               {title}
@@ -890,7 +893,7 @@ export function MessagePane({
                     <Bookmarking.Provider value={bookmarking}>
                       <div
                         ref={panesRef}
-                        className="relative flex min-h-0 flex-1 flex-col"
+                        className="lr-pane-body relative flex min-h-0 flex-1 flex-col"
                       >
                         {unreadCount !== null && openedAtUnread && !overlay ? (
                           <section
