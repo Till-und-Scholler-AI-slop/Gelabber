@@ -183,6 +183,9 @@ jobs:
       # Clippy's dependencies (GEL-585). Pushes save, pull requests only read.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           save-if: ${{ github.event_name == 'push' }}
           workspaces: backend -> target
@@ -310,6 +313,9 @@ jobs:
       # zizmor's cache-poisoning: the image above is only loaded for the build, never published.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           cache-on-failure: true
           # Pushes save, pull requests only read: per-PR copies (~900 MB)
