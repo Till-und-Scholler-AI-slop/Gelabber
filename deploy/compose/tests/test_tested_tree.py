@@ -98,6 +98,11 @@ class StandsForTest(unittest.TestCase):
         self.assertFalse(tested_tree.stands_for(tested_tree.record({**ALL, 'desktop': 'false'}, SHA, TREE), TREE))
         self.assertFalse(tested_tree.stands_for({'tree': TREE, 'areas': list(tested_tree.AREAS)}, TREE))
 
+    def test_a_run_of_some_crates_tests_is_no_reuse(self):
+        self.assertFalse(tested_tree.stands_for(tested_tree.record(ALL, SHA, TREE, crates={'gelabber-api'}), TREE))
+        old = {key: value for key, value in tested_tree.record(ALL, SHA, TREE).items() if key != 'crates'}
+        self.assertTrue(tested_tree.stands_for(old, TREE))
+
     def test_a_run_that_skipped_the_core_tests_is_no_reuse(self):
         # A pull request that changed no input of the media core's tests skips them (GEL-559).
         tested = tested_tree.record({**ALL, 'desktop-core': 'false'}, SHA, TREE, candidate=True)
@@ -126,9 +131,9 @@ class PassedTest(unittest.TestCase):
     API = {'gelabber-api'}
 
     def passed(self, paths=('backend/api/src/lib.rs', 'web/src/main.tsx'), keys=KEYS, crates=API, tree=TREE,
-               base='v0.14', areas=ALL):
+               base='v0.14', target='v0.14', areas=ALL):
         """`passed` for a push of TREE to v0.14, against a fake GitHub."""
-        tested = tested_tree.record(areas, SHA, tree, crates=crates)
+        tested = tested_tree.record(areas, SHA, tree, crates=crates, target=target)
 
         def gh(*args):
             if args[:2] == ('run', 'download'):
@@ -167,9 +172,14 @@ class PassedTest(unittest.TestCase):
         self.assertEqual(self.passed(paths=shared), {'web', 'deploy'})
         self.assertEqual(self.passed(paths=shared, crates=None), {'backend', 'web', 'deploy'})
 
+    def test_a_retargeted_pull_request_did_not_test_this_branchs_upgrade(self):
+        # Retargeting starts no new run; upgrade-from.sh reads the base branch.
+        self.assertEqual(self.passed(target='feature/gel-1-x'), {'web', 'deploy'})
+
     def test_a_record_without_crates_does_not_stand_for_the_backend(self):
-        old = {key: value for key, value in tested_tree.record(ALL, SHA, TREE).items() if key != 'crates'}
-        self.assertEqual(tested_tree.reusable(old, TREE, self.API, self.KEYS), {'web', 'deploy'})
+        tested = tested_tree.record(ALL, SHA, TREE, target='v0.14')
+        old = {key: value for key, value in tested.items() if key != 'crates'}
+        self.assertEqual(tested_tree.reusable(old, TREE, 'v0.14', self.API, self.KEYS), {'web', 'deploy'})
 
 
 class RepeatedTest(unittest.TestCase):
@@ -186,18 +196,19 @@ class RepeatedTest(unittest.TestCase):
             return json.dumps({'workflow_runs': [run(7, head_repository={'full_name': repo})]})
 
         with mock.patch.object(tested_tree, 'gh', gh), mock.patch('sys.stderr', io.StringIO()):
-            return tested_tree.repeated(REPO, 'fix/gel-1-x', TREE, HEAD)
+            return tested_tree.repeated(REPO, 'fix/gel-1-x', TREE, 'v0.14', HEAD)
 
     def test_the_same_tree_on_the_same_base(self):
-        tested = tested_tree.record(ALL, SHA, TREE, base=HEAD)
+        tested = tested_tree.record(ALL, SHA, TREE, target='v0.14', base=HEAD)
         self.assertEqual(self.repeated(tested), (7, tested))
 
     def test_anything_else_runs_again(self):
-        same = {'areas': ALL, 'sha': SHA, 'tree': TREE, 'base': HEAD}
+        same = {'areas': ALL, 'sha': SHA, 'tree': TREE, 'target': 'v0.14', 'base': HEAD}
         for name, tested, repo in (
                 ('tree', tested_tree.record(**{**same, 'tree': 'f' * 40}), REPO),
                 # The diff, and so the areas and crates, can differ.
                 ('base', tested_tree.record(**{**same, 'base': 'f' * 40}), REPO),
+                ('target', tested_tree.record(**{**same, 'target': 'v0.13'}), REPO),
                 ('no base recorded', tested_tree.record(**{**same, 'base': None}), REPO),
                 ('candidate', tested_tree.record(**same, candidate=True), REPO),
                 ('fork', tested_tree.record(**same), 'someone/Gelabber'),
