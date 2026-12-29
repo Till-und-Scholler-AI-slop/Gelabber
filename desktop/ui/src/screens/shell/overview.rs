@@ -190,11 +190,6 @@ pub fn mentions_me(m: &Message, me: Option<Uuid>) -> bool {
     m.mention_everyone || me.is_some_and(|me| m.mentions.contains(&me))
 }
 
-/// A picture the overview draws as one (`isImage`).
-fn is_picture(att: &Attachment) -> bool {
-    attachments::is_image(&att.content_type)
-}
-
 // ------------------------------------------------------------------ page
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
@@ -1595,7 +1590,7 @@ fn missed(
     };
     let spoilers_shown = spoilers_shown(ui, detail);
     for (i, card) in cards.iter().enumerate() {
-        let messages = fetched.get(i).cloned().flatten();
+        let messages = fetched.get(i).and_then(|m| m.as_deref());
         y = missed_card(
             ui,
             app,
@@ -1603,7 +1598,7 @@ fn missed(
             detail.server.id,
             (left, y, width),
             card,
-            messages.as_deref(),
+            messages,
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
             (&names, &roles, &channels, own, me, spoilers_shown),
@@ -1773,7 +1768,6 @@ fn missed_card(
                 theme,
                 (inner_left, y, inner_right - inner_left),
                 m,
-                dim,
                 people,
             );
             y = bottom;
@@ -2112,7 +2106,6 @@ fn message_row(
     theme: &Theme,
     at: (f32, f32, f32),
     m: &Message,
-    dim: bool,
     people: People<'_>,
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
@@ -2153,7 +2146,6 @@ fn message_row(
         ),
     );
     y += name.height();
-    let color = if dim { c.muted } else { c.text };
     if !m.content.trim().is_empty() {
         y += 3.0;
         let mentions = content::Mentions {
@@ -2172,7 +2164,7 @@ fn message_row(
             own: Some(own),
             spoilers_shown,
         };
-        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
+        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, c.text);
         laid.paint(
             ui,
             pos2(col_left, y),
@@ -2575,7 +2567,7 @@ fn shared_column(
         let id = Id::unique(("overview-shared", f.attachment.id));
         let response = common::click(ui, item, id);
         let hot = response.hovered();
-        if is_picture(&f.attachment) {
+        if attachments::is_image(&f.attachment.content_type) {
             crate::widgets::announce(
                 &response,
                 egui::Role::Button,

@@ -411,7 +411,6 @@ fn avatar_button(ui: &mut Ui, app: &AppCtx, rect: Rect, id: Id, server: Uuid, p:
 }
 
 /// The "…" button (`IconButton xs`): 28×28, radius 5.
-#[allow(clippy::too_many_arguments)]
 fn more_button(
     ui: &mut Ui,
     rect: Rect,
@@ -459,10 +458,9 @@ fn marks(
     color: Color32,
     mark: Color32,
     speaker: bool,
-) -> f32 {
+) {
     let theme = Theme::of(ui.ctx());
     let mut x = x;
-    let start = x;
     if !p.me {
         let lv = volume::level(ui.ctx(), p.id);
         if let Some(w) = volume::chip(ui, painter, x, center_y, lv) {
@@ -482,9 +480,8 @@ fn marks(
             Some(theme.c.online),
             mark,
         );
-        x += 30.0 + 4.0;
     } else if p.mic_off() || p.headset_off() {
-        x = look::state_icons(
+        look::state_icons(
             painter,
             &theme,
             pos2(x, center_y - 7.0),
@@ -492,9 +489,8 @@ fn marks(
             p,
             None,
             mark,
-        ) + 4.0;
+        );
     }
-    (x - start - 4.0).max(0.0)
 }
 
 /// Whether `p` has marks on a picture or chip (`:has(...)`).
@@ -648,15 +644,15 @@ fn chip_text(ui: &Ui, p: &Person) -> (Block, Option<Block>) {
 }
 
 /// The width of a chip in the row of people without a camera.
-pub fn chip_width(ui: &Ui, p: &Person, open: bool) -> f32 {
+pub fn chip_width(ui: &Ui, p: &Person) -> f32 {
     let (name, status) = chip_text(ui, p);
     let text_w = name.width().max(status.map_or(0.0, |s| s.width()));
     let marks_w = marks_width(ui, p);
     let base = 1.0 + 5.0 + 32.0 + 10.0 + text_w + 10.0 + marks_w + 14.0 + 1.0;
     if p.member && !p.me {
-        // "…" pulls back 8px past the end; shut, its 1px border still
+        // "…" pulls back 8px past the end; its 1px border still
         // keeps 2px of it, after a gap the -10px margin takes back.
-        base + if open { 10.0 + 28.0 - 8.0 } else { 2.0 - 8.0 }
+        base + 2.0 - 8.0
     } else {
         base
     }
@@ -1204,8 +1200,8 @@ pub fn person_tile(
     }
 }
 
-/// What the own Live's tile says about its sound (`sourceProps` of the
-/// desktop app); nothing while none is asked for.
+/// What the own Live's tile says about its sound (the web's
+/// `sourceProps`); nothing while none is asked for.
 pub fn live_sound_notice(sound: &gelabber_call::LiveSound) -> Option<String> {
     use gelabber_call::LiveSound;
     match sound {
@@ -1558,7 +1554,7 @@ pub fn picture(
     // The floating view's bar says whose Live it is.
     if !kino_focus && !float {
         match watchers.filter(|_| live) {
-            Some(count) => live_caption(ui, &painter, rect, pic, person, strip, Some(count)),
+            Some(count) => live_caption(ui, &painter, rect, pic, person, strip, count),
             None => name_pill(ui, &painter, rect, pic, person, strip, live),
         }
     }
@@ -1567,7 +1563,7 @@ pub fn picture(
             ui,
             &painter,
             rect,
-            window::failed_text(),
+            texts::window_failed(),
             vec2(10.0, 10.0),
             Color32::from_rgba_unmultiplied(22, 25, 27, 242),
         );
@@ -2146,7 +2142,7 @@ fn live_caption(
     pic: &Picture,
     person: Option<&Person>,
     strip: bool,
-    count: Option<usize>,
+    count: usize,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -2176,7 +2172,7 @@ fn live_caption(
     );
     let number = Block::single(
         ui,
-        &gelabber_i18n::intl::count(count.unwrap_or(0) as u64),
+        &gelabber_i18n::intl::count(count as u64),
         style,
         Color32::WHITE,
     );
@@ -2185,11 +2181,7 @@ fn live_caption(
     } else {
         (14.0, 8.0, 18.0)
     };
-    // Without a count (the floating view): the badge and the name.
-    let count_w = match count {
-        Some(_) => gap + 1.0 + count_pad + eye + 5.0 + number.width(),
-        None => 0.0,
-    };
+    let count_w = gap + 1.0 + count_pad + eye + 5.0 + number.width();
     let badge_w = badge.width() + 10.0;
     let max_w = rect.width() - 2.0 * inset;
     let name_max = (max_w - 2.0 * pad_x - badge_w - count_w - gap).max(1.0);
@@ -2215,7 +2207,6 @@ fn live_caption(
     badge.paint(painter, badge_rect.min + vec2(5.0, 1.0));
     x = badge_rect.right() + gap;
     common::paint_mid(painter, &label, x, cy);
-    let Some(count) = count else { return };
     x += label.width() + gap;
     // The count: a divider, the eye and the number; a press lists them.
     let button = Rect::from_min_size(pos2(x, cy - count_h / 2.0), vec2(count_w - gap, count_h));

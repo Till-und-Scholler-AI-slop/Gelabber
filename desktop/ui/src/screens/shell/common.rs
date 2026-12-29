@@ -4,7 +4,7 @@
 
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_client::ChannelKind;
-use gelabber_i18n::{chat, shell};
+use gelabber_i18n::chat;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
@@ -152,15 +152,6 @@ impl Roved {
     pub fn has_focus_within(&self, row: usize) -> bool {
         self.within == Some(row)
     }
-}
-
-/// The hints the web reads once per list (sr-only).
-pub fn list_hint_text() -> &'static str {
-    shell::channels_key_hint()
-}
-
-pub fn row_hint_text() -> &'static str {
-    shell::channels_key_hint_actions()
 }
 
 /// A whole list is one Tab stop: ↑/↓ move between its rows, ←/→/Pos1/Ende

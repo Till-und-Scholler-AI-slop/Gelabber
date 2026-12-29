@@ -15,8 +15,6 @@ crate::strings! {
     channel_list_hide = "Kanalliste ausblenden" | "Hide channel list";
     edge_channels_label = "Breite der Kanalliste" | "Channel list width";
     edge_members_label = "Breite der Mitgliederliste" | "Member list width";
-    edge_hint = "Ziehen zum Ändern der Breite, Doppelklick für die Standardbreite"
-        | "Drag to change the width, double-click for the default width";
 
     logout_title = "Von Gelabber abmelden?" | "Sign out of Gelabber?";
     logout_ends_call = "Du verlässt dabei den Sprachkanal."
@@ -59,15 +57,11 @@ crate::strings! {
     presence_mode_idle = "Abwesend" | "Away";
     presence_mode_dnd = "Nicht stören" | "Do not disturb";
     presence_mode_invisible = "Unsichtbar" | "Invisible";
-    presence_mode_for = "Wie lange?" | "For how long?";
     presence_mode_hint_dnd = "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter."
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
         | "Others see you offline. In a voice channel, everyone who can see it sees you.";
     presence_mode_not_saved = "Anwesenheit nicht geändert." | "Presence not changed.";
-    user_panel_menu_label = "Benutzermenü" | "User menu";
-    /// The avatar's popover: the status card and the account's entries.
-    user_panel_account_label = "Benutzerkonto" | "User account";
     user_panel_edit_profile = "Profil bearbeiten" | "Edit profile";
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Statustext" | "Status text";

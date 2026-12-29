@@ -1997,7 +1997,6 @@ mod tests {
         );
     }
 
-    /// The same entries as the web's rowMenuEntries.test.ts.
     #[test]
     fn a_timed_mute_wakes_the_menu_by_the_minute() {
         use chrono::TimeZone;
@@ -2121,6 +2120,7 @@ mod tests {
         );
     }
 
+    /// The same entries as the web's rowMenuEntries.test.ts.
     #[test]
     fn entries_match_the_web() {
         let now = chrono::Utc::now();
