@@ -4,7 +4,7 @@ use crate::common;
 use axum::http::{Method, StatusCode};
 use common::ws::{self, Ws, connect, send, until};
 use common::{Client, SESSION, Wait};
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use gelabber_api::auth::{device::Device, session};
 use gelabber_api::{AppState, EventKind, publish_channel};
 use gelabber_shared::ticket::{
@@ -13,6 +13,7 @@ use gelabber_shared::ticket::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
 use uuid::Uuid;
 
 async fn register(state: &AppState, name: &str) -> Client {
@@ -1113,7 +1114,7 @@ async fn go_live_with_one_pool_connection_keeps_bootstrap_responsive(pool: PgPoo
     assert_eq!(bootstrap.status, StatusCode::OK, "{}", bootstrap.body);
 }
 
-/// A socket process whose own periodic checks are far apart: a 15 s
+/// A socket process whose own periodic checks are far apart: a 40 s
 /// heartbeat and no voice seat, so only the 10 s backstop would check it.
 async fn serve_slow_checks(pool: PgPool) -> (std::net::SocketAddr, AppState) {
     let redis = common::redis_url();
@@ -1122,7 +1123,7 @@ async fn serve_slow_checks(pool: PgPool) -> (std::net::SocketAddr, AppState) {
         "API_LINK_PREVIEWS" => Some("false".to_owned()),
         "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
         "REDIS_URL" => Some(redis.clone()),
-        "API_WS_HEARTBEAT_MS" => Some("15000".to_owned()),
+        "API_WS_HEARTBEAT_MS" => Some("40000".to_owned()),
         "API_WS_DEAD_MS" => Some("60000".to_owned()),
         _ => None,
     })
@@ -1186,6 +1187,83 @@ async fn logout_on_another_process_closes_an_idle_socket_without_waiting(pool: P
         StatusCode::OK
     );
     closed_without_events(&mut ws).await;
+}
+
+/// A WebSocket Ping and its Pong: the socket is up, and its check passed.
+async fn ping(ws: &mut Ws) {
+    ws.send(Message::Ping(Default::default())).await.unwrap();
+    tokio::time::timeout(ws::WAIT, async {
+        while !ws.next().await.expect("ws open").unwrap().is_pong() {}
+    })
+    .await
+    .expect("pong");
+}
+
+/// An idle client's heartbeat asks the database nothing: with its session
+/// row locked, a frame that is checked ends the socket after a second.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn a_heartbeat_does_not_wait_for_the_session_row(pool: PgPool) {
+    let (addr, state) = serve_slow_checks(pool.clone()).await;
+    // In no server: a delivered event, such as its own presence, would be
+    // checked too.
+    let client = register(&state, "idle").await;
+    let mut ws = connect(addr, &client).await;
+    ping(&mut ws).await;
+
+    let mut lock = pool.begin().await.unwrap();
+    let locked = sqlx::query("SELECT 1 FROM sessions WHERE user_id = $1::uuid FOR UPDATE")
+        .bind(client.user_id())
+        .fetch_all(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(locked.len(), 1);
+    send(&mut ws, json!({"op":"h"})).await;
+    let ended = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(Ok(message)) = ws.next().await {
+            if message.is_close() {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_err(), "the heartbeat waited for the session row");
+    lock.rollback().await.unwrap();
+    ping(&mut ws).await;
+}
+
+/// The guard behind the test above: heartbeats must not put off the 10 s
+/// backstop, or a session whose revocation notice was lost would live for as
+/// long as its client sends them. Deleting the row by SQL sends no notice.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn heartbeats_do_not_keep_a_session_whose_revocation_notice_was_lost(pool: PgPool) {
+    let (addr, state) = serve_slow_checks(pool.clone()).await;
+    let owner = register(&state, "owner").await;
+    let (mut sink, mut stream) = connect(addr, &owner).await.split();
+    let deleted = sqlx::query("DELETE FROM sessions WHERE user_id = $1::uuid")
+        .bind(owner.user_id())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
+
+    let mut beat = tokio::time::interval(Duration::from_secs(1));
+    // Well before the server's own beat at 40 s, which checks too.
+    let code = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            tokio::select! {
+                // The socket may be closing already; then the next read ends.
+                _ = beat.tick() => drop(sink.send(Message::text(r#"{"op":"h"}"#)).await),
+                message = stream.next() => match message {
+                    Some(Ok(Message::Close(frame))) => return frame.map(|f| u16::from(f.code)),
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) | None => return None,
+                },
+            }
+        }
+    })
+    .await
+    .expect("the backstop ends the socket although heartbeats keep coming");
+    assert_eq!(code, Some(4401));
 }
 
 /// Disabled as if the operator's session cleanup never ran (#694): the rows

@@ -31,12 +31,13 @@ use crate::typing_style;
 pub(super) const MAX_CLIENT_BYTES: usize = 16 * 1024;
 
 /// How long a socket without a voice seat goes without a session and access
-/// check while it sends and receives nothing. Revocations reach it at once
-/// through [`super::hub::Recheck`]; this bounds a lost notice (Redis down
-/// included). A socket with a seat still checks every second: each check
-/// gates a 5 s lease renewal, and renewing on a lost notice would keep a
-/// revoked user in the roster for up to this backstop instead of one tick.
-/// Seat holders are the few sockets in a call, so that poll stays cheap.
+/// check while it sends at most heartbeats and receives nothing. Revocations
+/// reach it at once through [`super::hub::Recheck`]; this bounds a lost
+/// notice (Redis down included). A socket with a seat still checks every
+/// second: each check gates a 5 s lease renewal, and renewing on a lost
+/// notice would keep a revoked user in the roster for up to this backstop
+/// instead of one tick. Seat holders are the few sockets in a call, so that
+/// poll stays cheap.
 const SECURITY_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A socket with a voice seat from which nothing arrived for this long, its
@@ -337,6 +338,14 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     if let Err(err) = state.gateway.move_cursor(conn, s, at).await {
                         debug!(error = err.code(), "whiteboard cursor not relayed");
                     }
+                    continue;
+                }
+                // A heartbeat reads and changes nothing the session or access
+                // guards. It must leave `checked` alone: moving it would put
+                // off the backstop for as long as the client sends them.
+                if let Inbound::Text(Some(ClientFrame::Heartbeat)) = incoming {
+                    last_client = Instant::now();
+                    let _ = state.gateway.touch_presence(conn).await;
                     continue;
                 }
                 let mut active = false;
@@ -758,9 +767,10 @@ async fn renew(
 /// `false` ends the socket. A socket with a seat checks on every tick, since
 /// a renewal follows only a passed check; one without a seat only when
 /// `forced` (a [`super::hub::Recheck`] notice) or after `SECURITY_BACKSTOP`
-/// without any check. Every frame in and every delivered batch runs the same
-/// check anyway. The transaction is read-only and ends before the renewal,
-/// which does Redis I/O and waits on the process-wide `voice_ops` mutex.
+/// without any check. Every delivered batch and every frame in but heartbeats
+/// and whiteboard cursors runs the same check anyway. The transaction is
+/// read-only and ends before the renewal, which does Redis I/O and waits on
+/// the process-wide `voice_ops` mutex.
 async fn security_tick(
     state: &AppState,
     session: &CurrentSession,
@@ -832,9 +842,9 @@ async fn handle_text(
 
     match frame {
         ClientFrame::Heartbeat => {
-            // Liveness only — `last_client` was already updated in `run`.
-            // Echoing would ping-pong with the browser client, which replies
-            // to every server `h`.
+            // `run` handles it before the session check. Echoing would
+            // ping-pong with the browser client, which replies to every
+            // server `h`.
             Ok(FrameEffect::Liveness)
         }
         ClientFrame::Subscribe { s, c, n, ep } => {
