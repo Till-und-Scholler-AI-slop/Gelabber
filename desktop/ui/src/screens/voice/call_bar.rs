@@ -697,7 +697,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             // The 2px panel ring (room.css wins over the green one), the
             // glow over it.
             painter.circle_filled(r.center(), 14.0, under);
-            let ring = look::speaking(ui, (Some(p.id), &p.account), p.speaking);
+            let ring = look::speaking(ui, (Some(p.id), &p.account), Some(p.id), p.speaking);
             look::speaking_ring(ui, &painter, r, false, ring);
             common::avatar(
                 ui,

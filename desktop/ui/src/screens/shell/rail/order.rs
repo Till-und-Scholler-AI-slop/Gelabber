@@ -2,19 +2,21 @@
 //! web's `components/railOrder.ts`): by dragging a tile, with
 //! Strg/⌘+Umschalt+↑/↓ on a focused one, and from its menu.
 
-use egui::{Context, Id, Pos2, Rect, Response, Ui, Vec2, pos2};
+use std::ops::Range;
+
+use egui::{Context, Id, Pos2, Rect, Response, Ui, Vec2};
 use gelabber_client::rank::Direction;
 use gelabber_client::{Client, RailFolder, RailLayout, RailPlace};
 use gelabber_i18n::shell;
 use uuid::Uuid;
 
+use super::Grid;
 use super::folders::{self, Row};
-use super::{Grid, TILE};
 use crate::screens::shell::arranging;
 use crate::theme::{Theme, corner};
 
 /// The rail's name for [`arranging`].
-const LIST: &str = "rail";
+pub(super) const LIST: &str = "rail";
 
 /// A tile the mouse carries.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +27,48 @@ pub(super) struct Drag {
     pub grab: Vec2,
     /// Where it would go, over the list only.
     drop: Option<Drop>,
+    /// The row the others make room before; `None` in its own place.
+    gap: Option<usize>,
+}
+
+/// Where the rows stand, and which of them are carried.
+pub(super) struct Places {
+    heights: Vec<f32>,
+    /// From the top of the first row.
+    pub tops: Vec<f32>,
+    /// The carried row, with a folder those of its servers.
+    pub block: Range<usize>,
+}
+
+impl Places {
+    /// The places of `rows`, which make room for the `carried` one.
+    pub fn of(rows: &[Row], grid: Grid, carried: Option<Drag>) -> Self {
+        let heights = vec![grid.height(); rows.len()];
+        let at = carried.and_then(|drag| rows.iter().position(|row| row.id() == drag.id));
+        let block = at.map_or(0..0, |at| {
+            let inside = rows[at + 1..]
+                .iter()
+                .take_while(|row| {
+                    matches!(row, Row::Server { folder, .. } if *folder == Some(rows[at].id()))
+                })
+                .count();
+            at..at + 1 + inside
+        });
+        let gap = carried.and_then(|drag| drag.gap).unwrap_or(block.start);
+        Self {
+            tops: arranging::tops(&heights, block.clone(), gap.min(rows.len())),
+            heights,
+            block,
+        }
+    }
+
+    /// How far down `y` is in rows, seen as if none was carried; `None` in
+    /// the room for the carried one.
+    fn row_at(&self, y: f32) -> Option<f32> {
+        let (row, within) = arranging::row_at(&self.heights, &self.tops, self.block.clone(), y)?;
+        let height = self.heights.get(row).copied().unwrap_or(1.0);
+        Some(row as f32 + within / height)
+    }
 }
 
 /// Where a carried tile goes: into the gap over the row `row`, or onto the
@@ -47,15 +91,26 @@ fn drag_id() -> Id {
     Id::unique("rail-drag")
 }
 
-/// The tile the mouse carries since the last frame. Esc puts it back, and
-/// does nothing else then.
+/// The tile let go in this frame, and where: the others have closed up by
+/// the time its row is asked.
+fn dropped_id() -> Id {
+    Id::unique("rail-dropped")
+}
+
+/// The tile the mouse carries since the last frame.
 pub(super) fn carried(ui: &Ui) -> Option<Drag> {
+    ui.data_mut(|d| d.remove::<(Uuid, Drop)>(dropped_id()));
     let drag: Drag = ui.data(|d| d.get_temp(drag_id()))?;
-    if arranging::carry_over(ui) {
-        ui.data_mut(|d| d.remove::<Drag>(drag_id()));
-        return None;
-    }
-    Some(drag)
+    let Some(end) = arranging::carry_over(ui) else {
+        return Some(drag);
+    };
+    ui.data_mut(|d| {
+        d.remove::<Drag>(drag_id());
+        if let (arranging::End::LetGo, Some(drop)) = (end, drag.drop) {
+            d.insert_temp(dropped_id(), (drag.id, drop));
+        }
+    });
+    None
 }
 
 /// Where the tile `id` goes when it is let go `y` rows under the top of the
@@ -150,94 +205,93 @@ fn new_folder(name: Option<String>) -> RailFolder {
 }
 
 /// Lets the mouse carry the tile `id` over the list, whose visible part is
-/// `list` and whose content starts at `top`. The answer is where it was let
-/// go.
+/// `list` and whose first row starts at `first`. The answer is where it was
+/// let go.
 pub(super) fn drag(
     ui: &Ui,
     response: &Response,
     id: Uuid,
     rows: &[Row],
-    grid: Grid,
+    places: &Places,
     list: Rect,
-    top: f32,
+    first: f32,
 ) -> Option<Drop> {
     let pointer = ui.ctx().pointer_latest_pos();
-    let first = top + grid.top(0);
+    let last = ui
+        .data(|d| d.get_temp::<Drag>(drag_id()))
+        .filter(|drag| drag.id == id);
     let drop = |at: Pos2| {
-        list.contains(at)
-            .then(|| drop_at(rows, id, (at.y - first) / grid.height()))
+        if !list.contains(at) {
+            return None;
+        }
+        match places.row_at(at.y - first) {
+            Some(y) => Some(drop_at(rows, id, y)),
+            // In the room it has: it still goes there.
+            None => last.and_then(|drag| drag.drop),
+        }
     };
     if response.dragged_by(egui::PointerButton::Primary)
         && let Some(at) = pointer
     {
-        let grab = ui
-            .data(|d| d.get_temp::<Drag>(drag_id()))
-            .filter(|drag| drag.id == id)
+        let grab = last
             .map(|drag| drag.grab)
             .or_else(|| {
                 let origin = ui.input(|i| i.pointer.press_origin())?;
                 Some(response.rect.min - origin)
             })
             .unwrap_or_default();
+        let drop = drop(at);
+        let gap = match drop {
+            Some(Drop::Gap { row, .. }) => Some(row),
+            // Over a tile that takes it in, the room stays where it was:
+            // the tile would slip away under the pointer.
+            Some(_) => last.and_then(|drag| drag.gap),
+            None => None,
+        };
         let drag = Drag {
             id,
             grab,
-            drop: drop(at),
+            drop,
+            gap,
         };
         ui.data_mut(|d| d.insert_temp(drag_id(), drag));
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         return None;
     }
-    // After Esc the button is still down.
-    let let_go = response.drag_stopped_by(egui::PointerButton::Primary);
-    pointer.filter(|_| let_go).and_then(drop)
+    let let_go: Option<(Uuid, Drop)> = ui.data(|d| d.get_temp(dropped_id()));
+    let_go.filter(|(of, _)| *of == id).map(|(_, drop)| drop)
 }
 
-/// Where the carried tile would go, as a line in the gap or a ring around
-/// the tile that takes it in, and the list's scroll while it is held at the
-/// list's edge.
-pub(super) fn mark(
-    ui: &Ui,
-    theme: &Theme,
-    layout: &RailLayout,
-    grid: Grid,
-    list: Rect,
-    area: Rect,
-) {
+/// Which open folder the carried tile would go into, between its servers.
+pub(super) fn room_in(ui: &Ui) -> Option<Uuid> {
+    match ui.data(|d| d.get_temp::<Drag>(drag_id()))?.drop? {
+        Drop::Gap { place, .. } => place.folder,
+        _ => None,
+    }
+}
+
+/// A ring around the tile that would take the carried one in, and the
+/// list's scroll while it is held at the list's edge. `tiles` are those of
+/// the rows.
+pub(super) fn mark(ui: &Ui, theme: &Theme, layout: &RailLayout, tiles: &[Rect], list: Rect) {
     let Some(Drag { id, drop, .. }) = ui.data(|d| d.get_temp(drag_id())) else {
         return;
     };
     let Some(drop) = drop else { return };
-    if dropped(layout, id, drop, new_folder(None)) != *layout {
-        let accent = theme.c.accent;
-        match drop {
-            Drop::Gap { row, place } => {
-                let y = area.top() + grid.top(row);
-                // Wider than the tile, whose carried copy lies over it; in a
-                // folder within its panel.
-                let width = TILE + if place.folder.is_some() { 0.0 } else { 16.0 };
-                ui.painter().rect_filled(
-                    Rect::from_center_size(
-                        pos2(area.left() + 10.0 + TILE / 2.0, y),
-                        Vec2::new(width, 3.0),
-                    ),
-                    corner(2.0),
-                    accent,
-                );
-            }
-            Drop::IntoFolder { row, .. } | Drop::OntoServer { row, .. } => {
-                let radius = match drop {
-                    Drop::IntoFolder { .. } => theme.radius.lg,
-                    _ => theme.radius.lg * 2.2,
-                };
-                ui.painter().rect_stroke(
-                    grid.tile(area, row).expand(2.0),
-                    corner(radius + 2.0),
-                    egui::Stroke::new(3.0, accent),
-                    egui::StrokeKind::Outside,
-                );
-            }
-        }
+    let (row, radius) = match drop {
+        Drop::IntoFolder { row, .. } => (Some(row), theme.radius.lg),
+        Drop::OntoServer { row, .. } => (Some(row), theme.radius.lg * 2.2),
+        Drop::Gap { .. } => (None, 0.0),
+    };
+    if let Some(tile) = row.and_then(|row| tiles.get(row))
+        && dropped(layout, id, drop, new_folder(None)) != *layout
+    {
+        ui.painter().rect_stroke(
+            tile.expand(2.0),
+            corner(radius + 2.0),
+            egui::Stroke::new(3.0, theme.c.text),
+            egui::StrokeKind::Outside,
+        );
     }
     arranging::scroll_at_edge(ui, list);
 }

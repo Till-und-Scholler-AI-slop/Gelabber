@@ -81,6 +81,7 @@ mod tests {
         wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::shell::overlays;
 
     /// [`workspace`] whose server carries `pause` as `joins_pause`, in the
     /// list entry and the detail.
@@ -110,11 +111,11 @@ mod tests {
         }
     }
 
-    /// GEL-157: the server menu pauses every way in for the length chosen,
+    /// GEL-157: the question pauses every way in for the length chosen,
     /// with new direct messages if asked; the banner says until when, and
     /// "Fortsetzen" resumes them.
     #[test]
-    fn joins_are_paused_from_the_menu_and_resumed_from_the_banner() {
+    fn joins_are_paused_and_resumed_from_the_banner() {
         let _config = TempConfig::new("joins-pause");
         let pause = Arc::new(Mutex::new(Value::Null));
         let sent = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
@@ -137,9 +138,8 @@ mod tests {
         wait_for_label(&mut h, "allgemein");
         wait_until_idle(&mut h);
         assert!(h.query_by_label_contains("pausiert").is_none());
-        click_role(&mut h, A11y::DisclosureTriangle, "Wohnzimmer");
-        wait_for_label(&mut h, "Beitritte pausieren…");
-        click(&mut h, "Beitritte pausieren…");
+        let server = HOME.parse().expect("id");
+        overlays::ask(&h.ctx, overlays::Question::pause_joins(server));
         wait_for_label(&mut h, "Beitritte pausieren");
         click_role(&mut h, A11y::RadioButton, "6 Stunden");
         click_role(

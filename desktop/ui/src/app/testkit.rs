@@ -1312,13 +1312,15 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
 /// Chooses from the open menu: every label but the last opens its submenu
 /// or unfolds.
 pub fn choose(harness: &mut Harness<'_, Launcher>, path: &[&str]) {
-    use egui::accesskit::Role::{MenuItem, MenuItemRadio};
+    use egui::accesskit::Role::{MenuItem, MenuItemCheckBox, MenuItemRadio};
     for label in path {
         click_node(harness, label, |h| {
-            [MenuItem, MenuItemRadio].into_iter().find_map(|role| {
-                h.query_by_role_and_label(role, label)
-                    .map(|n| n.accesskit_node().locate().0)
-            })
+            [MenuItem, MenuItemCheckBox, MenuItemRadio]
+                .into_iter()
+                .find_map(|role| {
+                    h.query_by_role_and_label(role, label)
+                        .map(|n| n.accesskit_node().locate().0)
+                })
         });
         harness.run_steps(3);
     }

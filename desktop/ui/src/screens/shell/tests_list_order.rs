@@ -218,22 +218,28 @@ pub(super) fn pick(h: &mut Harness<'_>, entry: &str) {
     h.run_steps(3);
 }
 
-/// A line marks where the channel goes; it is written, stays once the
-/// server is read again, and opens nothing.
+/// The other rows make room where the channel goes; it is written, stays once
+/// the server is read again, and opens nothing.
 #[test]
 fn a_dragged_channel_goes_into_another_category() {
     let _config = TempConfig::new("list-drag");
     let (api, kept) = listed_server(workspace);
     let mut h = open(&api);
-    let gap = row(&h, "kino").expect("a row").top();
+    let top = |h: &Harness<'_>, name: &str| row(h, name).expect("a row").top();
+    let (from, gap) = (top(&h, "Lounge"), top(&h, "kino"));
     let at = carry(&mut h, "musik", gap + 4.0);
-    let image = h.render().expect("render");
-    let accent = crate::theme::Theme::dark().c.accent.to_array();
-    let line = (gap as u32 - 4..gap as u32 + 3).any(|y| {
-        let left = row(&h, "kino").expect("a row").left() as u32;
-        image.get_pixel(left + 12, y).0[..3] == accent[..3]
-    });
-    assert!(line, "the line over the row");
+    // The rows between close up behind it: a room opens over "kino".
+    let moving = top(&h, "Lounge");
+    assert!(moving < from, "on its way: {moving} {from}");
+    h.run_steps(15);
+    let height = row(&h, "kino").expect("a row").height();
+    let moved = from - top(&h, "Lounge");
+    assert!(moved >= height && from - moving < moved, "{moving} {moved}");
+    assert_eq!(top(&h, "kino"), gap, "the row after the room stays");
+    // In the middle of the room.
+    let at = egui::pos2(at.x, gap - height / 2.0);
+    h.hover_at(at);
+    h.step();
     hold(&mut h, at, false);
     let after = "regeln [Texte] allgemein [Lounge] musik kino [Leitung] planung";
     wait_for(&mut h, "the new order", |h| shown(h) == after);
@@ -307,14 +313,15 @@ fn a_folded_category_opens_under_a_held_channel() {
     wait_for(&mut h, "the folded category", |h| shown(h) == folded);
     let heading = row(&h, "Lounge").expect("a row").center().y;
     let at = carry(&mut h, "allgemein", heading);
-    wait_for(&mut h, "the open category", |h| shown(h) == START);
+    wait_for(&mut h, "the open category", |h| row(h, "kino").is_some());
     h.key_press(Key::Escape);
     h.step();
     hold(&mut h, at, false);
     wait_for(&mut h, "it to fold again", |h| shown(h) == folded);
     let heading = row(&h, "Lounge").expect("a row").center().y;
     carry(&mut h, "allgemein", heading);
-    wait_for(&mut h, "the open category", |h| shown(h) == START);
+    wait_for(&mut h, "the open category", |h| row(h, "kino").is_some());
+    wait_until_idle(&mut h);
     let kino = row(&h, "kino").expect("a row");
     let below = egui::pos2(kino.center().x, kino.bottom() - 4.0);
     h.hover_at(below);
@@ -356,7 +363,7 @@ fn the_keys_move_the_focused_channel() {
         ),
     ] {
         press(&mut h, Row::MoveChannel, key);
-        h.run_steps(3);
+        wait_until_idle(&mut h);
         assert_eq!(shown(&h), after);
         assert!(says(&h, said), "{said}");
         assert_eq!(focused_label(&h).as_deref(), Some("musik"));
@@ -381,7 +388,7 @@ fn the_keys_move_the_focused_category() {
         ),
     ] {
         press(&mut h, Row::MoveChannel, key);
-        h.run_steps(3);
+        wait_until_idle(&mut h);
         assert_eq!(shown(&h), after);
         assert_eq!(focused_label(&h).as_deref(), Some("Texte"));
     }
@@ -396,6 +403,7 @@ fn the_menus_move_their_row() {
     let (api, _) = listed_server(workspace);
     let mut h = open(&api);
     open_menu(&mut h, "planung");
+    pick(&mut h, "Kanal verwalten");
     let down = h.get_by_role_and_label(Role::MenuItem, "Nach unten");
     assert!(down.accesskit_node().is_disabled());
     pick(&mut h, "Nach oben");
@@ -407,6 +415,7 @@ fn the_menus_move_their_row() {
     let path = h.state_mut().app().expect("app").nav().route().path();
     assert_eq!(path, format!("/s/{HOME}/c/{ALLGEMEIN}"));
     open_menu(&mut h, "Lounge");
+    pick(&mut h, "Kategorie verwalten");
     pick(&mut h, "Nach oben");
     let after = "regeln [Lounge] kino planung [Texte] allgemein musik [Leitung]";
     wait_for(&mut h, "the category's move", |h| shown(h) == after);
@@ -438,5 +447,5 @@ fn offers_no_moves(api: &FakeApi, menu_item: &str) {
 fn a_member_without_the_right_moves_nothing() {
     let _config = TempConfig::new("list-member");
     let (api, _) = listed_server(member_workspace);
-    offers_no_moves(&api, "Benachrichtigen bei");
+    offers_no_moves(&api, "Benachrichtigungen");
 }

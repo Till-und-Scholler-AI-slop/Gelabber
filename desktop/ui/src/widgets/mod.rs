@@ -206,6 +206,12 @@ pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: F
 /// under the pointer as [`eased`] says, a bit stronger while it is pressed.
 /// `chosen` stands without the pointer.
 pub fn row_fill(response: &egui::Response, chosen: bool) -> Color32 {
+    row_fill_held(response, chosen, false)
+}
+
+/// [`row_fill`] of a row that is also lit while it is `held`: the pointer is
+/// on one of its buttons, or its menu is open.
+pub fn row_fill_held(response: &egui::Response, chosen: bool, held: bool) -> Color32 {
     let ctx = &response.ctx;
     let c = Theme::of(ctx).c;
     if chosen {
@@ -216,7 +222,7 @@ pub fn row_fill(response: &egui::Response, chosen: bool) -> Color32 {
     } else {
         c.hover
     };
-    let on = response.hovered() || response.is_pointer_button_down_on();
+    let on = held || response.hovered() || response.is_pointer_button_down_on();
     eased(
         ctx,
         response.id.with("row-fill"),

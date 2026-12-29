@@ -253,7 +253,6 @@ crate::strings! {
     someone = "Jemand" | "Someone";
     overview = "Übersicht" | "Overview";
 
-    server_menu_muted = "Stummgeschaltet" | "Muted";
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     /// What can be made on a server, and its entries.
@@ -326,11 +325,6 @@ crate::strings! {
     rail_own_label = "Du bist hier im Sprachkanal" | "You are in a voice channel here";
     /// The last line of a server tile's tooltip: where a click leads.
     rail_opens_overview = "Öffnet die Übersicht" | "Opens the overview";
-    rail_opens_last = "Öffnet den zuletzt geöffneten Kanal"
-        | "Opens the channel you last had open";
-    /// The same in the tooltip, short: it shows on every hover (GEL-508).
-    rail_to_overview = "→ Übersicht" | "→ Overview";
-    rail_to_last = "→ Zuletzt geöffneter Kanal" | "→ Last channel you opened";
     /// The edge bands' buttons (GEL-173): a mention or a Live on a server
     /// out of view.
     rail_mentions_above_over99 = "Mehr als 99 Erwähnungen weiter oben"
@@ -668,7 +662,10 @@ pub fn rail_call(channel: &str, people: &str) -> String {
 
 /// [`rail_call`] while someone is live there.
 pub fn rail_call_live(channel: &str, people: &str) -> String {
-    format!("Live · {channel}: {people}")
+    match get() {
+        Locale::De => format!("Live in {channel}: {people}"),
+        Locale::En => format!("Live in {channel}: {people}"),
+    }
 }
 
 /// A call line with a Live: who is live where ([`crate::voice::hint_in`]),
@@ -772,19 +769,6 @@ pub fn rail_opens_voice(channel: &str) -> String {
     match get() {
         Locale::De => format!("Öffnet den Sprachkanal {channel}"),
         Locale::En => format!("Opens the voice channel {channel}"),
-    }
-}
-
-/// `rail_opens_channel` in the tooltip, short (GEL-508).
-pub fn rail_to_channel(channel: &str) -> String {
-    format!("→ {channel}")
-}
-
-/// `rail_opens_voice` in the tooltip, short (GEL-508).
-pub fn rail_to_voice(channel: &str) -> String {
-    match get() {
-        Locale::De => format!("→ Sprachkanal {channel}"),
-        Locale::En => format!("→ Voice channel {channel}"),
     }
 }
 
@@ -907,22 +891,6 @@ pub fn preview_as(role: &str) -> String {
     match get() {
         Locale::De => format!("Vorschau als {role}"),
         Locale::En => format!("Preview as {role}"),
-    }
-}
-
-/// A server tile's requests to join that wait for an answer (GEL-146).
-pub fn rail_join_requests(count: u64) -> String {
-    match get() {
-        Locale::De => plural(
-            count,
-            format!("{count} offene Beitrittsanfrage"),
-            format!("{count} offene Beitrittsanfragen"),
-        ),
-        Locale::En => plural(
-            count,
-            format!("{count} open join request"),
-            format!("{count} open join requests"),
-        ),
     }
 }
 

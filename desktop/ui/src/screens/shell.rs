@@ -189,6 +189,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     effects(ui, app);
     layout::settle_drawer(ui.ctx());
     voice::video::sweep(ui.ctx(), app.call);
+    voice::look::hear(ui.ctx(), app.call.levels());
     let route = app.nav.route().clone();
     // A modal that is not the shell's (a voice or chat dialog, a settings
     // confirm) holds the shortcuts too, as useShellShortcuts does.

@@ -761,7 +761,7 @@ pub fn picture(
         zoom::hold(ui.ctx(), pic.id, zoomed);
     }
     // The ring of the voice lies over the picture, under the labels.
-    let edge = look::speaking(ui, ("picture", pic.id), pic.speaking);
+    let edge = look::speaking(ui, ("picture", pic.id), Some(pic.id.user), pic.speaking);
     look::picture_speaking_edge(ui, &painter, rect, radius, edge);
     zoom::focus_ring(ui, &body, radius);
     if live && pic.own && !float {

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, TimeZone, Utc};
-use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, vec2};
 use gelabber_client::{ModeDuration, ProfilePatch, User};
 use gelabber_i18n::shell;
 use parking_lot::Mutex;
@@ -19,8 +19,6 @@ use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::Theme;
-use crate::widgets::TextField;
-use crate::widgets::field::layout_unit;
 
 /// `STATUS_TEXT_MAX` (auth/rules.ts).
 pub(crate) const TEXT_MAX: usize = 80;

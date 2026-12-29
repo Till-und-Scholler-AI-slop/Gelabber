@@ -575,7 +575,7 @@ pub(crate) fn own_settings(s: &gelabber_client::State, server: Uuid) -> Vec<OwnS
             let target = match item {
                 Listed::Category(c) => Target::category(c.id, server, c.name().to_owned()),
                 Listed::Channel(c) => Target::of_channel(server, c),
-                Listed::Section | Listed::Empty => return None,
+                Listed::Section | Listed::Empty(_) => return None,
             };
             own_setting(s, target)
         })
