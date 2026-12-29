@@ -61,6 +61,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** A visible page on fake timers, and a gateway that keeps its callbacks. */
+function recoveryPage() {
+  vi.useFakeTimers();
+  const window = new EventTarget() as EventTarget & {
+    setInterval: typeof setInterval;
+    clearInterval: typeof clearInterval;
+  };
+  window.setInterval = setInterval;
+  window.clearInterval = clearInterval;
+  const document = new EventTarget() as EventTarget & {
+    visibilityState: string;
+  };
+  document.visibilityState = "visible";
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("document", document);
+  const callbacks: Record<string, (...args: never[]) => void> = {};
+  const register = (type: string) => (cb: () => void) => {
+    callbacks[type] = cb;
+    return () => {
+      delete callbacks[type];
+    };
+  };
+  const gateway = {
+    onEvent: register("event"),
+    onReady: register("ready"),
+    onGap: register("gap"),
+    onResync: register("resync"),
+    onDm: register("dm"),
+    onAccount: register("account"),
+  } as unknown as Gateway;
+  return { window, document, callbacks, gateway };
+}
+
 describe("read eligibility and recovery", () => {
   it("does not mark background, history, search or incomplete snapshots", () => {
     expect(mayMarkRead(true, true, true, true)).toBe(true);
@@ -377,34 +410,7 @@ describe("read eligibility and recovery", () => {
   });
 
   it("coalesces events, reconnects and gaps; detaches on logout and hidden polling", async () => {
-    vi.useFakeTimers();
-    const window = new EventTarget() as EventTarget & {
-      setInterval: typeof setInterval;
-      clearInterval: typeof clearInterval;
-    };
-    window.setInterval = setInterval;
-    window.clearInterval = clearInterval;
-    const document = new EventTarget() as EventTarget & {
-      visibilityState: string;
-    };
-    document.visibilityState = "visible";
-    vi.stubGlobal("window", window);
-    vi.stubGlobal("document", document);
-    const callbacks: Record<string, (...args: never[]) => void> = {};
-    const register = (type: string) => (cb: () => void) => {
-      callbacks[type] = cb;
-      return () => {
-        delete callbacks[type];
-      };
-    };
-    const gateway = {
-      onEvent: register("event"),
-      onReady: register("ready"),
-      onGap: register("gap"),
-      onResync: register("resync"),
-      onDm: register("dm"),
-      onAccount: register("account"),
-    } as unknown as Gateway;
+    const { document, callbacks, gateway } = recoveryPage();
     const cancel = vi.spyOn(client, "invalidateQueries");
     const cleanup = attachReadRecovery(client, takeStamp()!, gateway);
     callbacks.event({ c: "channel" } as never);
@@ -430,34 +436,7 @@ describe("read eligibility and recovery", () => {
   });
 
   it("asks for no second snapshot when the first one already covers the events or focus", async () => {
-    vi.useFakeTimers();
-    const window = new EventTarget() as EventTarget & {
-      setInterval: typeof setInterval;
-      clearInterval: typeof clearInterval;
-    };
-    window.setInterval = setInterval;
-    window.clearInterval = clearInterval;
-    const document = new EventTarget() as EventTarget & {
-      visibilityState: string;
-    };
-    document.visibilityState = "visible";
-    vi.stubGlobal("window", window);
-    vi.stubGlobal("document", document);
-    const callbacks: Record<string, (...args: never[]) => void> = {};
-    const register = (type: string) => (cb: () => void) => {
-      callbacks[type] = cb;
-      return () => {
-        delete callbacks[type];
-      };
-    };
-    const gateway = {
-      onEvent: register("event"),
-      onReady: register("ready"),
-      onGap: register("gap"),
-      onResync: register("resync"),
-      onDm: register("dm"),
-      onAccount: register("account"),
-    } as unknown as Gateway;
+    const { window, document, callbacks, gateway } = recoveryPage();
     // Enough browser for the snapshot request itself to succeed.
     Object.assign(window, {
       localStorage: {
