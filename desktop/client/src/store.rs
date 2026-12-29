@@ -553,7 +553,6 @@ pub struct State {
     /// The newest revision of them the gateway told of (GEL-220), or may
     /// have told of while the socket was down.
     pub(crate) themes_announced: i64,
-    pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
     /// The account's favourite GIFs; `None` until read, and from a server
     /// that keeps none.
@@ -1245,18 +1244,14 @@ impl State {
 
     /// Clears all account data (sign-out, other account).
     pub fn reset_account(&mut self) {
-        let mail = self.mail;
         let public_pages = self.public_pages.take();
         let epoch = self.epoch + 1;
         *self = State {
-            mail,
             public_pages,
             epoch,
             ..State::default()
         };
     }
-
-    // ----------------------------------------------------------- badges
 
     pub fn channel_mut(&mut self, channel: Uuid) -> &mut ChannelMessages {
         self.channels.entry(channel).or_default()
@@ -1707,8 +1702,6 @@ impl State {
         self.report_notices.insert(0, notice);
         true
     }
-
-    // ----------------------------------------------------------- presence
 
     /// The gateway topics the web subscribes (`useGateway.ts`): the open
     /// server and channel, every channel of the open (or last) server (a

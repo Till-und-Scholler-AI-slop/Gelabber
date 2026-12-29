@@ -1,5 +1,5 @@
 //! The role hierarchy (GEL-317; web servers/roles.ts, the API's
-//! `servers/rank.rs`): who ranks above whom, what a member may grant, and
+//! `servers/membership.rs`): who ranks above whom, what a member may grant, and
 //! which moves of the role order they may make. Pure functions over a
 //! server's detail, so the editor can ask them of a state it has not sent
 //! yet.
@@ -80,8 +80,8 @@ fn highest<'a>(
         .min_by_key(|r| (r.position, r.id))
 }
 
-/// The role whose colour the member's name takes (GEL-321, web
-/// `topRole`): their highest custom role that has a colour (GEL-323).
+/// The role whose colour the member's name takes (GEL-321): their highest
+/// custom role that has a colour (GEL-323).
 pub fn color_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
     highest(member, server, |r| r.color.hex().is_some())
 }
@@ -190,10 +190,6 @@ pub fn moved(
     }
     order.swap(at, other);
     Some(order)
-}
-
-pub fn can_move(actor: Uuid, role: Uuid, direction: Direction, server: &ServerDetail) -> bool {
-    moved(actor, role, direction, server).is_some()
 }
 
 #[cfg(test)]
@@ -434,19 +430,22 @@ mod tests {
             Some(vec![moderation, admin, regular])
         );
         assert!(
-            !can_move(id(OWNER), admin, Direction::Up, &s),
+            moved(id(OWNER), admin, Direction::Up, &s).is_none(),
             "already on top"
         );
         assert!(
-            !can_move(id(OWNER), regular, Direction::Down, &s),
+            moved(id(OWNER), regular, Direction::Down, &s).is_none(),
             "already last"
         );
         // Moderation cannot lift Stammgäste over itself, nor move itself.
-        assert!(!can_move(id(MOD), regular, Direction::Up, &s));
-        assert!(!can_move(id(MOD), moderation, Direction::Down, &s));
-        assert!(!can_move(id(MOD), moderation, Direction::Up, &s));
-        assert!(!can_move(id(PLAIN), regular, Direction::Up, &s));
-        assert!(!can_move(id(OWNER), id(99), Direction::Up, &s), "unknown");
+        assert!(moved(id(MOD), regular, Direction::Up, &s).is_none());
+        assert!(moved(id(MOD), moderation, Direction::Down, &s).is_none());
+        assert!(moved(id(MOD), moderation, Direction::Up, &s).is_none());
+        assert!(moved(id(PLAIN), regular, Direction::Up, &s).is_none());
+        assert!(
+            moved(id(OWNER), id(99), Direction::Up, &s).is_none(),
+            "unknown"
+        );
     }
 
     #[test]
@@ -462,6 +461,6 @@ mod tests {
             moved(id(MOD), id(13), Direction::Up, &s),
             Some(vec![id(ADMIN_ROLE), id(MOD_ROLE), id(13), id(REGULAR_ROLE)])
         );
-        assert!(can_move(id(MOD), id(REGULAR_ROLE), Direction::Down, &s));
+        assert!(moved(id(MOD), id(REGULAR_ROLE), Direction::Down, &s).is_some());
     }
 }

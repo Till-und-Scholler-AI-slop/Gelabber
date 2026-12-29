@@ -87,10 +87,6 @@ pub struct DeviceSignInLookup {
     pub created_at: Timestamp,
     /// The approval needs the account's authenticator or recovery code.
     pub two_factor: bool,
-    /// The account could confirm with a passkey instead; this app cannot
-    /// ask for one.
-    #[serde(default)]
-    pub passkey: bool,
 }
 
 impl Http {

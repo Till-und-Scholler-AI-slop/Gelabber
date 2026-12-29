@@ -365,7 +365,7 @@ mod tests {
         let mut s = listed();
         s.dm_list_reads_sent = 1;
         let closed = s.take_dm(id(100)).unwrap();
-        assert!(closed.is_dm_with(id(MARA)));
+        assert!(closed.as_dm().is_some_and(|dm| dm.peer.id == id(MARA)));
         assert_eq!(order(&s), [id(101)]);
         s.show_dms(1, listed().dms);
         assert_eq!(order(&s), [id(101)]);

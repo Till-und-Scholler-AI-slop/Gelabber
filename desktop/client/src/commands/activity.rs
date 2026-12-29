@@ -277,7 +277,7 @@ impl Client {
     // ---------------------------------------------------------- live input
 
     /// Composer text changed (`useTypingInput`): announces typing once and
-    /// keeps it fresh every 3 s; empty text stops it. No state lock.
+    /// keeps it fresh every 3 s; empty text stops it.
     pub fn typing_input(&self, channel: Uuid, text: &str) {
         if text.is_empty() {
             self.stop_typing();
@@ -463,8 +463,6 @@ impl Client {
         // The window leaves the front five minutes after its last input.
         self.update_front(focused);
     }
-
-    // --------------------------------------------------------------- voice
 }
 
 /// The read positions a mark read moved away from (GEL-225): each answered

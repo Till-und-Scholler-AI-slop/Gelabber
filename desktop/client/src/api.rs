@@ -231,11 +231,6 @@ impl Http {
         })
     }
 
-    /// `GET /api/auth/mail`: whether the instance sends account mail.
-    pub async fn mail_status(&self) -> Result<MailStatus> {
-        self.get("/auth/mail").await
-    }
-
     /// `restore`: as [`Http::login`]; `account_deactivated` leaves the
     /// link unused.
     pub async fn verify_email(
@@ -251,18 +246,6 @@ impl Http {
         )
         .await
         .map(|(signed_in, _)| signed_in)
-    }
-
-    /// Always `202 {}` (also for unknown addresses); 404 without mail.
-    pub async fn request_password_reset(&self, email: &str) -> Result<()> {
-        let _: serde_json::Value = self
-            .send(
-                Method::POST,
-                "/auth/password-reset",
-                &json!({"email": email}),
-            )
-            .await?;
-        Ok(())
     }
 
     /// Sets the new password and signs in; with how many provider sign-ins
@@ -2235,36 +2218,6 @@ impl Http {
         .await
     }
 
-    /// Presign, then PUT the bytes; the returned id goes into the message's
-    /// `attachment_ids`, which binds it.
-    pub async fn upload_attachment(
-        &self,
-        channel: Uuid,
-        filename: &str,
-        content_type: &str,
-        data: Vec<u8>,
-    ) -> Result<Attachment> {
-        let presigned = self
-            .presign_attachment(
-                channel,
-                &PresignRequest {
-                    filename: filename.to_owned(),
-                    content_type: content_type.to_owned(),
-                    size: data.len() as i64,
-                    voice: None,
-                },
-            )
-            .await?;
-        self.put_upload(
-            &presigned.upload_url,
-            &presigned.headers,
-            data.into(),
-            |_| {},
-        )
-        .await?;
-        Ok(presigned.attachment)
-    }
-
     /// The inline URL of an attachment (`?download=1` forces a download).
     pub fn attachment_url(&self, id: Uuid, download: bool) -> String {
         if download {
@@ -2761,11 +2714,6 @@ impl Http {
             &json!({ "through": through }),
         )
         .await
-    }
-
-    /// The URL of an entry's image, for [`Http::bytes`].
-    pub fn feedback_image_url(&self, id: Uuid) -> String {
-        self.url(&format!("/api/feedback/{id}/image"))
     }
 }
 
@@ -4274,10 +4222,6 @@ mod tests {
             assert_eq!(reply.from, FeedbackAuthor::You);
             http.read_feedback(id, Uuid::from_u128(6)).await.unwrap();
         });
-        assert_eq!(
-            http.feedback_image_url(id),
-            format!("{base}/api/feedback/{id}/image")
-        );
         let i = "00000000-0000-0000-0000-000000000001";
         let expected = [
             ("GET /api/feedback/status".to_owned(), String::new()),

@@ -491,6 +491,4 @@ impl State {
             .and_then(|l| l.get(&channel))
             .is_some_and(|users| users.contains(&user))
     }
-
-    // ------------------------------------------------------------- topics
 }
