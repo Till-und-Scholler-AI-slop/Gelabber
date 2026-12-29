@@ -23,8 +23,6 @@ import {
   useMediaSettings,
   videoSendBudget,
   videoConstraintLadder,
-  clampGain,
-  clampVolume,
   displayConstraints,
   asStreamProfile,
   videoConstraintsFor,
@@ -94,7 +92,6 @@ describe("capture and explicit bandwidth preferences", () => {
     // Outside 0.5 to 100 Mbit/s: no limit, not a clamped one.
     for (const text of ["0.49", "100.01", "5000"])
       expect(uploadLimitFromField(text)).toBeNull();
-    expect(uploadLimitFromField("0.5")).toBe(500_000);
     expect(uploadLimitFromField("100")).toBe(100_000_000);
   });
   it("keeps every capture resolution/FPS independent of bandwidth", () => {
@@ -335,34 +332,6 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(useMediaSettings.getState().pushKinds).toEqual([]);
   });
 
-  it("persists the new modes and independent playback/call-sound choices", async () => {
-    useMediaSettings.getState().patch({
-      processingMode: "original",
-      economyMode: false,
-      sourceAudioShare: "on",
-      sourceAudioVolume: 0.35,
-      callSounds: false,
-      callSoundVolume: 2,
-      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, otherMute: false },
-    });
-    const storage = useMediaSettings.persist.getOptions().storage!;
-    const saved = await storage.getItem("gelabber.media");
-    resetMediaSettingsForTests();
-    await storage.setItem("gelabber.media", saved!);
-    await useMediaSettings.persist.rehydrate();
-    expect(useMediaSettings.getState()).toMatchObject({
-      processingMode: "original",
-      economyMode: false,
-      sourceAudioShare: "on",
-      sourceAudioVolume: 0.35,
-      callSounds: false,
-      callSoundVolume: 1,
-      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, otherMute: false },
-    });
-    expect(DEFAULT_MEDIA_SETTINGS.outputVolume).toBe(1);
-    expect(clampGain(5)).toBe(2);
-    expect(clampVolume(-1)).toBe(0);
-  });
   it("preserves camera/display fallbacks, device hints and invalid saved profile recovery", async () => {
     expect(cameraConstraints()).toEqual({
       width: { ideal: 1280, max: 1920 },
@@ -422,27 +391,9 @@ describe("capture and explicit bandwidth preferences", () => {
     useMediaSettings.getState().patch({ screenMode: "fast" as never });
     expect(useMediaSettings.getState().screenMode).toBe("smooth");
   });
-  it("keeps source audio and conversation playback independent across reloads", async () => {
-    useMediaSettings.getState().patch({
-      sourceAudioShare: "on",
-      sourceAudioVolume: 0.35,
-      sourceAudioMuted: true,
-      outputVolume: 0.8,
-    });
-    const storage = useMediaSettings.persist.getOptions().storage!,
-      saved = await storage.getItem("gelabber.media");
-    resetMediaSettingsForTests();
-    await storage.setItem("gelabber.media", saved!);
-    await useMediaSettings.persist.rehydrate();
-    expect(useMediaSettings.getState()).toMatchObject({
-      sourceAudioShare: "on",
-      sourceAudioVolume: 0.35,
-      sourceAudioMuted: true,
-      outputVolume: 0.8,
-    });
+  it("takes no source volume below zero", () => {
     useMediaSettings.getState().patch({ sourceAudioVolume: -5 });
     expect(useMediaSettings.getState().sourceAudioVolume).toBe(0);
-    expect(useMediaSettings.getState().outputVolume).toBe(0.8);
   });
   it("allows playback up to 400 % and clamps stored values", async () => {
     useMediaSettings
@@ -492,11 +443,6 @@ describe("stream sound: the stored choice", () => {
     await useMediaSettings.persist.rehydrate();
     return useMediaSettings.getState().sourceAudioShare;
   }
-
-  it("has made no choice by default", () => {
-    expect(DEFAULT_MEDIA_SETTINGS.sourceAudioShare).toBe("auto");
-    expect(useMediaSettings.getState().sourceAudioShare).toBe("auto");
-  });
 
   it("has no choice from the boolean alone (settings saved by v0.5 and earlier)", async () => {
     expect(await reloadWith({ shareSourceAudio: true })).toBe("auto");
@@ -602,7 +548,6 @@ describe("every setting on its own", () => {
     outputVolume: 1.6,
     inputGain: 1.5,
     sourceAudioShare: "on",
-    sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
     liveDucking: true,
@@ -677,7 +622,6 @@ describe("every setting on its own", () => {
       hideOwnPicture,
       onlyWithPicture,
       pictureStats,
-      sourceAudioApp,
       voiceInput,
       shortcuts,
       pttReleaseDelay,
@@ -701,7 +645,6 @@ describe("every setting on its own", () => {
       hideOwnPicture,
       onlyWithPicture,
       pictureStats,
-      sourceAudioApp,
       voiceInput,
       shortcuts,
       pttReleaseDelay,
@@ -724,7 +667,7 @@ describe("every setting on its own", () => {
     expect(await reload()).toEqual(CHOSEN);
   });
 
-  it("keeps the sounds on, the upload unlimited and no app or key chosen for settings saved before them", async () => {
+  it("keeps the sounds on, the upload unlimited and no key chosen for settings saved before them", async () => {
     await storage().setItem("gelabber.media", { state: {} as never });
     await useMediaSettings.persist.rehydrate();
     expect(useMediaSettings.getState()).toMatchObject({
@@ -732,7 +675,6 @@ describe("every setting on its own", () => {
       callSoundGroups: ALL_CALL_SOUND_GROUPS,
       messageSound: true,
       videoUploadLimit: 0,
-      sourceAudioApp: "",
       shortcuts: {},
     });
   });

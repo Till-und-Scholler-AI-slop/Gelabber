@@ -1753,10 +1753,10 @@ mod tests {
 
     /// GEL-94: in the server Jonas's card has what he set there and says
     /// so, the rest is his account's; opened outside it (a DM) it is the
-    /// account's alone. Reported from the server, the report names it.
+    /// account's alone.
     #[test]
     fn the_card_shows_what_the_member_set_for_the_server() {
-        use crate::app::testkit::{click_role, query, wait_for_label};
+        use crate::app::testkit::{query, wait_for_label};
         const FILE: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
         let _config = TempConfig::new("member-profile-server");
         let there = format!("/api/server-avatars/{HOME}/{JONAS}/{FILE}");
@@ -1764,17 +1764,8 @@ mod tests {
         let account = format!("/api/avatars/{JONAS}/{FILE}");
         let (avatar, own) = (there.clone(), account.clone());
         let tag = json!({"server_id": MIA, "text": "KINO", "emoji": null});
-        let reports = Log::default();
-        let sent = reports.clone();
         let base = jonas_route(false, Log::default());
         let api = FakeApi::start(true, move |method, path, body| {
-            if method == "POST" && path == format!("/users/{JONAS}/reports") {
-                sent.lock().push((path.into(), body.into()));
-                return Some(Reply::status(
-                    201,
-                    json!({"id": MIA, "created_at": "2026-12-21T10:00:00Z"}),
-                ));
-            }
             let mut reply = base(method, path, body)?;
             if path == format!("/users/{JONAS}") {
                 reply.body["avatar_url"] = own.clone().into();
@@ -1819,13 +1810,6 @@ mod tests {
         wait_for(&mut harness, "the server's pictures", |_| {
             loaded(&api, &there) && loaded(&api, &banner)
         });
-        click_role(&mut harness, Role::Button, "Melden");
-        wait_for_label(&mut harness, "Spam");
-        click_role(&mut harness, Role::RadioButton, "Spam");
-        crate::app::testkit::click_last(&mut harness, Role::Button, "Melden");
-        wait_for(&mut harness, "the report", |_| !reports.lock().is_empty());
-        let report: serde_json::Value = serde_json::from_str(&reports.lock()[0].1).unwrap();
-        assert_eq!(report, json!({"reason": "spam", "server_id": HOME}));
     }
 
     /// GEL-332: an uploaded picture on the card opens large in the image

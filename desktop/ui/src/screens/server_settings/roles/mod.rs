@@ -479,7 +479,7 @@ fn toggle_permission(current: &[Permission], flag: Permission) -> Vec<Permission
         .collect()
 }
 
-/// One checkbox of a member's picker (`toggleMemberRole`).
+/// One checkbox of a member's picker (the web's `toggleId`).
 fn toggle_role(ids: &[Uuid], id: Uuid) -> Vec<Uuid> {
     if ids.contains(&id) {
         ids.iter().copied().filter(|r| *r != id).collect()
@@ -630,10 +630,6 @@ impl Roles {
         self.picker_query.clear();
     }
 
-    fn track(&mut self, _app: &AppCtx, _server: Uuid, write: Write) {
-        self.writes.push(write);
-    }
-
     /// Gives `role` to `add` and takes it from `remove` in one write,
     /// shown at once.
     fn change_holders(
@@ -653,7 +649,7 @@ impl Roles {
                 remove: remove.clone(),
             }),
         );
-        self.track(app, server, Write::Holders(role, seq));
+        self.writes.push(Write::Holders(role, seq));
         app.client.set_role_members(server, role, add, remove, seq);
     }
 
@@ -702,7 +698,7 @@ pub(super) fn editor(
     let list_w = if stacked { width } else { 232.0 };
     let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
     let shown = r.shown(detail);
-    let roles = shown.roles.clone();
+    let roles = &shown.roles;
     // Who sits in the server's voice channels, by the roster.
     let in_voice: HashSet<Uuid> = app.client.with_state(|s| {
         s.voice
@@ -716,7 +712,7 @@ pub(super) fn editor(
             Choice::Role(id) => roles.iter().any(|x| x.id == *id),
             _ => true,
         })
-        .unwrap_or_else(|| default_choice(&roles));
+        .unwrap_or_else(|| default_choice(roles));
 
     let side = Rect::from_min_size(top, vec2(list_w, f32::INFINITY));
     let side_used = controls::place(
@@ -725,7 +721,7 @@ pub(super) fn editor(
             .max_rect(side)
             .layout(egui::Layout::top_down(egui::Align::Min)),
         |ui| {
-            side_list(ui, app, r, (actor, &shown), &roles, chosen);
+            side_list(ui, app, r, (actor, &shown), roles, chosen);
             ui.min_rect()
         },
     );

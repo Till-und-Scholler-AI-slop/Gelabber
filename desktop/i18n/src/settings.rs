@@ -743,8 +743,6 @@ pub fn media_trouble_codec_not_possible(codec: &str) -> String {
     }
 }
 
-/// `uploadQuota.used`: today's uploads, the daily limit and the local clock
-/// time it resets at.
 /// "Früheres Bild {n} verwenden", an earlier picture's accessible name.
 pub fn profile_recent_use(n: usize) -> String {
     match get() {
@@ -761,6 +759,8 @@ pub fn profile_recent_remove(n: usize) -> String {
     }
 }
 
+/// `uploadQuota.used`: today's uploads, the daily limit and the local clock
+/// time it resets at.
 pub fn upload_quota_used(used: &str, limit: &str, time: &str) -> String {
     match get() {
         Locale::De => {

@@ -270,7 +270,7 @@ impl Webhooks {
                 .external();
             if ui.add(docs).clicked() {
                 let url = format!("{REPOSITORY}/blob/main/docs/native/webhook-api.md");
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                crate::platform::open_link(ui.ctx(), &url);
             }
         });
         if full {
@@ -724,6 +724,23 @@ mod tests {
         click(harness, label);
     }
 
+    #[test]
+    fn the_documentation_opens_in_the_browser() {
+        let _config = TempConfig::new("server-webhooks-docs");
+        let opened = crate::platform::open_testing::Recording::start();
+        let api = api(&Sent::default(), Vec::new());
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
+        click_far(&mut harness, super::texts::webhooks_docs());
+        assert_eq!(
+            opened.opened(),
+            [format!(
+                "{}/blob/main/docs/native/webhook-api.md",
+                super::REPOSITORY
+            )]
+        );
+    }
+
     /// The whole address shows until "Fertig", then only its end.
     #[test]
     fn a_new_webhooks_address_shows_once() {
@@ -867,6 +884,36 @@ mod tests {
         click_last(&mut harness, Role::Button, "Löschen");
         wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
         assert!(sent_to(&sent, &format!("DELETE {one}")).is_some());
+    }
+
+    /// GEL-844: the server may be full although this channel has none; the
+    /// dialog says so.
+    #[test]
+    fn a_full_server_says_why_it_takes_no_webhook() {
+        let _config = TempConfig::new("server-webhooks-refused");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", _) if path == format!("/servers/{HOME}/webhooks") => {
+                Some(Reply::json(json!([])))
+            }
+            ("POST", _) if path == format!("/channels/{ALLGEMEIN}/webhooks") => {
+                Some(Reply::error(409, "webhooks_full"))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &settings());
+        wait_for_label(&mut harness, "Dieser Server hat noch keine Webhooks.");
+        click_far(&mut harness, "Webhook erstellen");
+        wait_for(&mut harness, "the name's field", |h| {
+            h.query_all_by_label("Name")
+                .any(|n| n.accesskit_node().is_focused())
+        });
+        harness.event(egui::Event::Text("CI".into()));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        wait_for_text(
+            &mut harness,
+            "Ein Kanal hat höchstens 10 Webhooks, ein Server 50. Lösche zuerst einen.",
+        );
     }
 
     /// "Kanal bearbeiten" lists its own channel's, and a new one posts there.

@@ -971,7 +971,7 @@ mod tests {
     /// messages for a quiet one, and not with a forum's posts when one is
     /// followed. In pages, whichever plan a pooled connection holds: 170 and
     /// 730 when written, and from 2,800 to 26,000 for each way it went wrong.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn an_unread_snapshot_reads_no_more_than_it_counts(db: PgPool) {
         let reader = Uuid::from_u128(2);
         sqlx::raw_sql(

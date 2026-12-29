@@ -143,7 +143,7 @@ pub(super) fn side_list(
     if let Some(next) = order {
         r.order = Some(Ahead::new(next.clone()));
         let seq = r.next();
-        r.track(app, server, Write::Order(seq));
+        r.writes.push(Write::Order(seq));
         app.client.reorder_roles(server, next, seq);
     }
     if let Some(choice) = pick {
@@ -167,7 +167,7 @@ pub(super) fn side_list(
         r.reset_line();
         let name = next_name(&detail.roles, texts::roles_new());
         let color = next_color(&detail.roles);
-        r.track(app, server, Write::Create(name.clone()));
+        r.writes.push(Write::Create(name.clone()));
         app.client.create_role(
             server,
             NewRole {

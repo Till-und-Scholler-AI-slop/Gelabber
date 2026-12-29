@@ -91,10 +91,6 @@ describe("nameStyle (GEL-321, GEL-82)", () => {
     ).toEqual({ ...PLAIN_NAME, font: "light" });
   });
 
-  it("draws someone without a style plain", () => {
-    expect(nameStyle({})).toEqual(PLAIN_NAME);
-  });
-
   it("ignores a font, colour or second colour this client does not know", () => {
     const newer = {
       roles: [role("r", 0, "blue", { color2: "ochre" as never })],

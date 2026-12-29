@@ -158,7 +158,7 @@ async fn fill(pool: &PgPool, sid: Uuid, author: &str, count: i64) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_has_the_board_open_hears_every_change(pool: PgPool) {
     let Team {
         mut ada,
@@ -237,7 +237,7 @@ async fn client_patch(client: &mut Client, sid: Uuid, id: Uuid, shape: Value) ->
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_change_their_own_and_managers_remove_anything(pool: PgPool) {
     let Team {
         mut ada,
@@ -291,7 +291,7 @@ async fn members_change_their_own_and_managers_remove_anything(pool: PgPool) {
     assert_eq!(cleared, 1, "{log}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_full_board_takes_nothing_new_and_loses_nothing(pool: PgPool) {
     let Team {
         ada, mut bob, sid, ..
@@ -329,7 +329,7 @@ async fn a_full_board_takes_nothing_new_and_loses_nothing(pool: PgPool) {
     assert_eq!(pages, MAX_ELEMENTS / PAGE + 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_element_keeps_to_the_board_and_its_limits(pool: PgPool) {
     let Team { mut bob, sid, .. } = team(&pool).await;
     let longest = [vec![-100_000; 1000], vec![100_000; 1000]].concat();
@@ -375,7 +375,7 @@ async fn an_element_keeps_to_the_board_and_its_limits(pool: PgPool) {
 }
 
 /// Removals are forgotten after an hour; who was away longer reads anew.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn old_removals_raise_the_floor(pool: PgPool) {
     let Team { mut bob, sid, .. } = team(&pool).await;
     let (first, _) = drawn(&mut bob, sid, rect(1)).await;
@@ -396,7 +396,7 @@ async fn old_removals_raise_the_floor(pool: PgPool) {
     assert_eq!(ids(&page, "removed"), [second]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cursors_reach_only_those_at_the_board(pool: PgPool) {
     let Team {
         mut ada,
@@ -445,7 +445,7 @@ async fn cursors_reach_only_those_at_the_board(pool: PgPool) {
     until(&mut bob_ws, |f| *f == gone).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_sees_an_invisible_or_blocking_person_point(pool: PgPool) {
     let Team {
         mut ada,
@@ -476,7 +476,7 @@ async fn nobody_sees_an_invisible_or_blocking_person_point(pool: PgPool) {
     assert_eq!(own["u"], bob.user_id(), "{before:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_loses_the_server_loses_the_board(pool: PgPool) {
     let Team {
         mut ada,
@@ -505,7 +505,7 @@ async fn whoever_loses_the_server_loses_the_board(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_account_takes_its_elements_along(pool: PgPool) {
     let Team {
         mut ada,

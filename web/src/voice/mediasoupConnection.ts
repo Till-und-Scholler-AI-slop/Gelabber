@@ -14,7 +14,6 @@ import {
   createStream,
   isVideoCodecs,
   type ConsumerAnnouncement,
-  type IceServer,
   type MediaEvent,
   type MediaRequest,
   type VideoCodecs,
@@ -52,7 +51,6 @@ export type RtpSenderParameters = {
 export type MediaSender = {
   readonly sourceKind: TrackKind;
   readonly producerId: string;
-  readonly epoch: string;
   readonly track: MediaStreamTrack | null;
   readonly rtpSender: RTCRtpSender | undefined;
   replaceTrack(track: MediaStreamTrack | null): Promise<void>;
@@ -75,12 +73,10 @@ export type ReceivedSource = ConsumerAnnouncement & {
   track: MediaStreamTrack;
   stream: MediaStream;
   rtpReceiver?: RTCRtpReceiver;
-  layers: { spatial: number | null; temporal: number | null };
 };
 export type MediaConnectionOptions = {
-  role: "voice" | "watch";
   generation: string;
-  iceServers: IceServer[];
+  iceServers: RTCIceServer[];
   request: MediaRequest;
   codecOptions(kind: TrackKind): ProducerCodecOptions;
   onConsumer(source: ReceivedSource): void;
@@ -424,7 +420,7 @@ export class MediasoupConnection implements MediaConnection {
                 ? {
                     height: Math.min(
                       65535,
-                      publication.track.getSettings?.().height ?? 0,
+                      publication.track.getSettings().height ?? 0,
                     ),
                   }
                 : {}),
@@ -456,7 +452,6 @@ export class MediasoupConnection implements MediaConnection {
 
   private async sendTransport(): Promise<Transport> {
     this.live();
-    if (this.options.role === "watch") throw new MediaError("watch_read_only");
     if (this.send) return this.send;
     this.sendCreating ??= this.makeTransport("send")
       .then((transport) => {
@@ -469,7 +464,7 @@ export class MediasoupConnection implements MediaConnection {
       });
     return this.sendCreating;
   }
-  private serialize<T>(_kind: TrackKind, job: () => Promise<T>): Promise<T> {
+  private serialize<T>(job: () => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(new MediaError("connection_closed"));
     if (this.sendPending >= 64)
       return Promise.reject(new MediaError("request_overflow"));
@@ -484,7 +479,7 @@ export class MediasoupConnection implements MediaConnection {
     return run;
   }
   publish(input: MediaPublication): Promise<MediaSender> {
-    return this.serialize(input.kind, async () => {
+    return this.serialize(async () => {
       const previousDeadline = this.sendDeadlineEpochMs;
       this.sendDeadlineEpochMs = input.deadlineEpochMs;
       try {
@@ -718,9 +713,6 @@ export class MediasoupConnection implements MediaConnection {
       get producerId() {
         return held.producer.id;
       },
-      get epoch() {
-        return held.input.epoch;
-      },
       get track() {
         return held.producer.track;
       },
@@ -787,7 +779,7 @@ export class MediasoupConnection implements MediaConnection {
     const vp9Svc =
       hardware.vp9Svc &&
       !this.vp9SvcRefused &&
-      device.handlerName?.startsWith("Chrome") === true;
+      device.handlerName.startsWith("Chrome") === true;
     const { videoEncoder, preferredCodec } = useMediaSettings.getState();
     const gated = {
       ...(videoEncoder === "software" ? SOFTWARE_VIDEO : hardware),
@@ -809,11 +801,9 @@ export class MediasoupConnection implements MediaConnection {
     if (this.videoCodecs && next.revision <= this.videoCodecs.revision) return;
     this.videoCodecs = { video: [...next.video], revision: next.revision };
     if (this.publications.size > 0)
-      void this.serialize("v", () => this.recodeVideo()).catch(
-        (error: unknown) => {
-          if (!this.closed) this.options.onError(error);
-        },
-      );
+      void this.serialize(() => this.recodeVideo()).catch((error: unknown) => {
+        if (!this.closed) this.options.onError(error);
+      });
   }
   /** Sends each video source again whose best codec changed, with its
    * sound after it. Viewers get it as a new source of the same capture. */
@@ -851,7 +841,7 @@ export class MediasoupConnection implements MediaConnection {
   private needsCompaction(uses: number, active: number): boolean {
     const dead = uses - active;
     return (
-      Boolean(this.device?.handlerName?.startsWith("Firefox")) &&
+      Boolean(this.device?.handlerName.startsWith("Firefox")) &&
       dead >= 16 &&
       dead > 2 * active
     );
@@ -930,12 +920,12 @@ export class MediasoupConnection implements MediaConnection {
     }
   }
   setSourcePaused(kind: TrackKind, paused: boolean): Promise<void> {
-    return this.serialize(kind, () => this.pauseNow(kind, paused));
+    return this.serialize(() => this.pauseNow(kind, paused));
   }
   setScreenMode(sharp: boolean): Promise<void> {
     // Set at once, so a screen published right after picks it up.
     this.screenSharp = sharp;
-    return this.serialize("s", () => this.sendScreenMode());
+    return this.serialize(() => this.sendScreenMode());
   }
   private async sendScreenMode(): Promise<void> {
     this.live();
@@ -956,7 +946,7 @@ export class MediasoupConnection implements MediaConnection {
     if (this.publications.get("s") === held) held.sharp = sharp;
   }
   replaceTrack(kind: TrackKind, track: MediaStreamTrack): Promise<boolean> {
-    return this.serialize(kind, async () => {
+    return this.serialize(async () => {
       const held = this.publications.get(kind);
       if (!held) return false;
       await this.replaceNow(held, { ...held.input, track });
@@ -964,7 +954,7 @@ export class MediasoupConnection implements MediaConnection {
     });
   }
   closeSource(kind: TrackKind, expectedProducerId?: string): Promise<void> {
-    return this.serialize(kind, async () => {
+    return this.serialize(async () => {
       const held = this.publications.get(kind);
       if (
         !held ||
@@ -1063,9 +1053,8 @@ export class MediasoupConnection implements MediaConnection {
     }
     if ("consumerId" in event && this.removed.has(consumerKey(event))) return;
     if (!this.recv) {
-      if (this.queueEvent(event)) {
-        /* queued or coalesced */
-      } else this.fail(new MediaError("event_overflow"), "recv");
+      if (!this.queueEvent(event))
+        this.fail(new MediaError("event_overflow"), "recv");
       return;
     }
     if (event.op === "consumer") {
@@ -1089,9 +1078,8 @@ export class MediasoupConnection implements MediaConnection {
     }
     const held = this.received.get(event.consumerId);
     if (!held) {
-      if (this.queueEvent(event)) {
-        /* queued or coalesced */
-      } else this.fail(new MediaError("event_overflow"), "recv");
+      if (!this.queueEvent(event))
+        this.fail(new MediaError("event_overflow"), "recv");
       return;
     }
     if (held.generation !== event.generation) return;
@@ -1101,10 +1089,6 @@ export class MediasoupConnection implements MediaConnection {
       else held.consumer.resume();
     }
     if (event.op === "layers") {
-      held.layers = {
-        spatial: event.spatialLayer,
-        temporal: event.temporalLayer,
-      };
       emitMediaHook("gelabber:media-layers", {
         ...event,
         producerId: held.producerId,
@@ -1181,7 +1165,6 @@ export class MediasoupConnection implements MediaConnection {
         track: consumer.track,
         stream: createStream([consumer.track]) as MediaStream,
         rtpReceiver: consumer.rtpReceiver,
-        layers: { spatial: null, temporal: null },
       };
       this.received.set(event.consumerId, source);
       if (event.paused) consumer.pause();
@@ -1250,45 +1233,22 @@ export class MediasoupConnection implements MediaConnection {
   }
   async getStats(): Promise<StatsEntry[]> {
     this.live();
-    const scopes: Array<{
-      transport: Transport;
-      direction: "send" | "recv";
-      report: () => Promise<RTCStatsReport>;
-    }> = [];
     // A transport's report holds every producer's and consumer's rows; their
     // own reports are subsets with the same ids.
-    if (this.send) {
-      const transport = this.send;
-      scopes.push({
-        transport,
-        direction: "send",
-        report: () => transport.getStats(),
-      });
-    }
-    if (this.recv) {
-      const transport = this.recv;
-      scopes.push({
-        transport,
-        direction: "recv",
-        report: () => transport.getStats(),
-      });
-    }
-    const reports: Array<{ id: string; rows: StatsEntry[] }> = [];
-    // Diagnostic collection must not consume the SDK budget needed for control.
-    for (let offset = 0; offset < scopes.length; offset += 16) {
-      reports.push(
-        ...(await Promise.all(
-          scopes
-            .slice(offset, offset + 16)
-            .map(async ({ transport, direction, report }) => ({
-              id: transport.id,
-              rows: statsEntriesFromReport(
-                await this.sdk(report, direction, false),
-              ),
-            })),
-        )),
-      );
-    }
+    const report = async (
+      transport: Transport,
+      direction: "send" | "recv",
+    ) => ({
+      id: transport.id,
+      // Diagnostic collection must not consume the SDK budget needed for control.
+      rows: statsEntriesFromReport(
+        await this.sdk(() => transport.getStats(), direction, false),
+      ),
+    });
+    const reports = await Promise.all([
+      ...(this.send ? [report(this.send, "send")] : []),
+      ...(this.recv ? [report(this.recv, "recv")] : []),
+    ]);
     this.live();
     const qualified = new Map<string, StatsEntry>();
     for (const { id, rows } of reports)

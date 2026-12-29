@@ -1018,8 +1018,8 @@ mod tests {
         }
     }
 
-    /// The owner lists the server: the switch, then Speichern sends all
-    /// four fields; the preview shows the row others see.
+    /// The owner lists the server: the switch, then Speichern sends the
+    /// whole form; the preview shows the row others see.
     #[test]
     fn the_owner_lists_the_server() {
         let _config = TempConfig::new("directory-owner");

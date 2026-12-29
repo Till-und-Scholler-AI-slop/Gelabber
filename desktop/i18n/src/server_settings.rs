@@ -9,7 +9,6 @@ crate::strings! {
     title = "Servereinstellungen" | "Server settings";
     load_failed = "Die Servereinstellungen konnten nicht geladen werden."
         | "The server settings couldn’t be loaded.";
-    nav_label = "Abschnitte" | "Sections";
 
     // The section anchors; the ids stay German.
     section_general = "Allgemein" | "General";
@@ -538,7 +537,6 @@ crate::strings! {
 
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
-    // Vorlagen (GEL-142).
     // Statistik (GEL-288).
     section_stats = "Statistik" | "Statistics";
     stats_hint = "Zahlen je Woche, Montag bis Sonntag (UTC). Gelabber zählt nur, wie viele es sind, und zeigt keine Namen."
@@ -564,6 +562,7 @@ crate::strings! {
     stats_few_messages = "weniger als 3 Nachrichten" | "fewer than 3 messages";
     stats_few_minutes = "weniger als 3 Minuten" | "fewer than 3 minutes";
 
+    // Vorlagen (GEL-142).
     section_template = "Vorlagen" | "Templates";
     template_hint = "Speichere Kanäle und Rollen dieses Servers als Link. Wer ihn öffnet, kann daraus einen eigenen Server erstellen."
         | "Save this server’s channels and roles as a link. Whoever opens it can create a server of their own from it.";
@@ -1439,12 +1438,6 @@ pub fn audit_changed(label: &str) -> String {
         Locale::De => format!("{label} geändert"),
         Locale::En => format!("{label} changed"),
     }
-}
-
-/// The length of the welcome text (GEL-156) or the rules (GEL-160),
-/// unformatted, as on the profile.
-pub fn server_text_count(length: usize, max: usize) -> String {
-    directory_description_count(length, max)
 }
 
 /// `directory.descriptionCount`: "31 / 300 Zeichen"; counts stay

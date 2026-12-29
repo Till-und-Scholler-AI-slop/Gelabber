@@ -152,17 +152,16 @@ BASE = {
 }
 
 
-def message(*updates, group='g', title='chore(deps): bump'):
+def message(*updates):
     """A Dependabot commit message for (name, from, to) updates; from None
     leaves out its `Updates` line."""
-    lines = [title, '']
+    lines = ['chore(deps): bump', '']
     lines += [f'Updates `{n}` from {a} to {b}' for n, a, b in updates if a is not None]
     lines += ['', '---', 'updated-dependencies:']
     for n, _, b in updates:
         lines += [f'- dependency-name: {n}', f'  dependency-version: {b}',
-                  '  dependency-type: direct:production', '  update-type: version-update:semver-patch']
-        if group:
-            lines.append(f'  dependency-group: {group}')
+                  '  dependency-type: direct:production', '  update-type: version-update:semver-patch',
+                  '  dependency-group: g']
     lines += ['...', '', 'Signed-off-by: dependabot[bot] <support@github.com>', '']
     return '\n'.join(lines)
 
@@ -378,10 +377,10 @@ CASES = {
 }
 
 
-def git(repo, *args, env=None, stdin=None):
+def git(repo, *args, stdin=None):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
                            '-c', 'commit.gpgsign=false', *args],
-                          check=True, capture_output=True, text=True, env=env, input=stdin).stdout.strip()
+                          check=True, capture_output=True, text=True, input=stdin).stdout.strip()
 
 
 class History:
@@ -584,7 +583,8 @@ class Renew(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo, bin_dir = Path(tmp) / 'repo', Path(tmp) / 'bin'
             for path, text in {'deploy/compose/compose.yaml': compose, '.github/workflows/ci.yml': self.CI,
-                               '.github/workflows/e2e-extended.yml': '          node-version: 26.13.0\n',
+                               '.github/workflows/mutation-web.yml': '          node-version: 26.13.0\n',
+                               '.github/workflows/publish.yml': 'name: Publish\n',
                                'web/Dockerfile': dockerfile}.items():
                 (repo / path).parent.mkdir(parents=True, exist_ok=True)
                 (repo / path).write_text(text)
@@ -595,7 +595,8 @@ class Renew(unittest.TestCase):
             state.write_text(json.dumps({'caddy': caddy}))
             env = dict(os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}', FAKE_GH=str(state))
             result = subprocess.run(['sh', str(SKILL / 'renew.sh'), part], cwd=repo, env=env, capture_output=True, text=True)
-            return result.returncode, (repo / '.github/workflows/ci.yml').read_text(), result.stderr
+            self.workflows = {path.name: path.read_text() for path in (repo / '.github/workflows').iterdir()}
+            return result.returncode, self.workflows['ci.yml'], result.stderr
 
     def test_caddy_takes_version_and_digest(self):
         code, ci, _ = self.renew('caddy', caddy=f'sha256:{H[2]}')
@@ -624,6 +625,8 @@ class Renew(unittest.TestCase):
         code, ci, _ = self.renew('node')
         self.assertEqual(code, 0)
         self.assertIn('node-version: 26.13.1\n', ci)
+        self.assertEqual(self.workflows['mutation-web.yml'], '          node-version: 26.13.1\n')
+        self.assertEqual(self.workflows['publish.yml'], 'name: Publish\n')
         code, ci, err = self.renew('node', dockerfile='FROM node:latest\n')
         self.assertNotEqual(code, 0)
         self.assertIn('no Node version', err)

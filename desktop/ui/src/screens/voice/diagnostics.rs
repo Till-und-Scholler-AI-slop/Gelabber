@@ -133,7 +133,7 @@ pub fn processing_message(state: &CallState, mode: &str, chosen: &str) -> String
         return texts::processing_inactive().into();
     }
     if state.mic != MicStatus::Live {
-        return logic::mic_listen_only().into();
+        return gelabber_i18n::call::mic_listen_only().into();
     }
     processing_text(mode, state.noise_filter, state.mic_input.as_deref(), chosen)
 }
@@ -967,7 +967,7 @@ pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         let at = diag::now_iso();
         let payload = export(app, &p, &at);
         let bytes = serde_json::to_vec_pretty(&payload).unwrap_or_default();
-        crate::screens::settings::controls::save_file(
+        crate::platform::files::save(
             ui.ctx(),
             texts::ui_save_title(),
             &diag::export_name(&at),

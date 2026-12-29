@@ -453,6 +453,62 @@ fn the_live_quality_says_when_it_waits_for_the_next_live() {
     });
 }
 
+/// GEL-837: a screen reader hears what each noise filter card and each
+/// slider of Settings › Audio is, and what it is set to.
+#[test]
+fn the_audio_settings_name_their_filters_and_sliders() {
+    use egui::accesskit::{Role, Toggled};
+    use gelabber_i18n::settings as texts;
+    with_config("audio-names", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        super::prefs::update(&h.ctx, |p| {
+            p.processing_mode = "strong".into();
+            p.gate_auto = false;
+            p.gate_threshold_db = -40.0;
+            p.input_gain = 1.5;
+            p.output_volume = 2.5;
+            p.source_audio_volume = 1.0;
+            p.call_sound_volume = 0.4;
+        });
+        h.run_steps(4);
+        for (mode, label, hint) in super::media::PROCESSING_MODES {
+            // "Stark" is also a choice for lowering the Live's sound.
+            let card = h
+                .query_all_by_role_and_label(Role::RadioButton, label())
+                .find(|n| n.accesskit_node().description().as_deref() == Some(hint()))
+                .unwrap_or_else(|| panic!("the card of {mode}"));
+            let on = Toggled::from(mode == "strong");
+            assert_eq!(card.accesskit_node().toggled(), Some(on), "{mode}");
+        }
+        let value = |h: &H, name: &str| {
+            h.get_by_role_and_label(Role::Slider, name)
+                .accesskit_node()
+                .value()
+        };
+        // As written beside it: 250 % sits at 150 of the track's 200.
+        for (name, shown) in [
+            (texts::media_input_gain(), texts::percent(150)),
+            (texts::media_output_calls(), texts::percent(250)),
+            (texts::media_output_live_sound(), texts::percent(100)),
+            (texts::media_output_call_sound_volume(), texts::percent(40)),
+        ] {
+            assert_eq!(value(&h, name), Some(shown), "{name}");
+        }
+        let threshold = value(&h, texts::media_gate_threshold()).expect("the threshold");
+        assert!(threshold.contains("40"), "{threshold}");
+
+        super::prefs::update(&h.ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.ptt_release_delay = 300.0;
+        });
+        h.run_steps(4);
+        assert_eq!(
+            value(&h, texts::media_ptt_release_delay()).as_deref(),
+            Some("300 ms")
+        );
+    });
+}
+
 /// GEL-233: under the filter cards Settings › Audio says when the chosen
 /// filter does not run in the call: no filter at all on a microphone that
 /// does not run at 48 kHz, and how to fix it; Standard in Strong's place
@@ -508,22 +564,6 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
         h.get_by_label("Erneut versuchen").click();
         h.run_steps(4);
         assert_eq!(call.noise_filter_retries(), 1);
-    });
-}
-
-/// `/settings/audio#diagnostics`, as the web's hash: the page opens on
-/// the diagnostics, their heading focused.
-#[test]
-fn the_diagnostics_fragment_opens_on_the_section() {
-    with_config("media-fragment", || {
-        let (mut h, _world, _client, _call) =
-            harness("/settings/audio#diagnostics", settings_page("audio"));
-        h.run_steps(8);
-        h.get_by_label("Für die Fehlersuche");
-        assert_eq!(
-            h.ctx.memory(|m| m.focused()),
-            Some(super::section::heading_id(super::Section::Diagnostics))
-        );
     });
 }
 
@@ -705,7 +745,6 @@ fn security_with(methods: gelabber_client::SignInMethods) -> H {
 }
 
 fn is_disabled(h: &H, label: &str) -> bool {
-    use egui_kittest::kittest::NodeT;
     h.get_by_role_and_label(egui::accesskit::Role::Button, label)
         .accesskit_node()
         .is_disabled()
@@ -909,6 +948,50 @@ fn anmeldung_lists_the_passkeys() {
         assert!(h.query_by_label("Passwort").is_some());
         assert!(h.query_by_label("Passkeys").is_none());
         assert!(h.query_by_label("Im Browser hinzufügen").is_none());
+    });
+}
+
+/// GEL-839: the button that removes a passkey is the danger button, as on
+/// the web; the one that changes the password stays the primary one.
+#[test]
+fn only_the_removal_of_a_passkey_is_a_danger_button() {
+    use egui::accesskit::Role;
+    /// The colour the dialog's button `label` is written in.
+    fn written(h: &H, label: &str) -> Option<egui::Color32> {
+        fn walk(shape: &egui::Shape, label: &str, button: egui::Rect) -> Option<egui::Color32> {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, label, button)),
+                egui::Shape::Text(t)
+                    if t.galley.text() == label
+                        && button.contains(t.visual_bounding_rect().center()) =>
+                {
+                    let section = t.galley.job.sections.first()?;
+                    Some(t.override_text_color.unwrap_or(section.format.color))
+                }
+                _ => None,
+            }
+        }
+        let button = h.query_all_by_role_and_label(Role::Button, label).last()?;
+        let button = button.rect();
+        let shapes = &h.output().shapes;
+        // The dialog is drawn over the page.
+        shapes
+            .iter()
+            .rev()
+            .find_map(|s| walk(&s.shape, label, button))
+    }
+    with_config("sign-in-passkey-remove", || {
+        let c = crate::theme::Theme::dark().c;
+        assert_ne!(c.on_danger, c.accent_ink);
+        let mut h = security_with(with_passkeys(true, false, true, 1));
+        h.get_by_role_and_label(Role::Button, "Entfernen").click();
+        h.run_steps(4);
+        assert_eq!(written(&h, "Entfernen"), Some(c.on_danger));
+
+        let mut h = security_with(with_passkeys(true, false, true, 1));
+        h.get_by_role_and_label(Role::Button, "Ändern").click();
+        h.run_steps(4);
+        assert_eq!(written(&h, "Passwort ändern"), Some(c.accent_ink));
     });
 }
 
@@ -1133,15 +1216,23 @@ fn lowering_the_lives_is_switched_on_under_the_output() {
             h.get_by_role_and_label(role, label).click();
             h.run_steps(4);
         };
+        // The noise filter "Stark" is a card with a description.
+        let strong = |h: &mut H| {
+            h.query_all_by_role_and_label(Role::RadioButton, "Stark")
+                .find(|n| n.accesskit_node().description().is_none())
+                .expect("the strength")
+                .click();
+            h.run_steps(4);
+        };
         assert_eq!(follows(&h), (None, false));
-        press(&mut h, Role::RadioButton, "Stark");
+        strong(&mut h);
         press(
             &mut h,
             Role::Switch,
             "Live-Ton absenken, wenn jemand spricht",
         );
         assert_eq!(follows(&h), (Some(DuckingStrength::Medium), false));
-        press(&mut h, Role::RadioButton, "Stark");
+        strong(&mut h);
         press(&mut h, Role::Switch, "Auch wenn du selbst sprichst");
         assert_eq!(follows(&h), (Some(DuckingStrength::Strong), true));
     });

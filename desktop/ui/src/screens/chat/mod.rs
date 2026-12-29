@@ -642,7 +642,6 @@ fn show_latest(
     }
 }
 
-/// Whether the close button of a voice channel's chat was pressed.
 /// How the authors' names are drawn, by user id (GEL-82): in a server
 /// channel with the member's roles (GEL-321), in a DM or a group each
 /// person's own style.
@@ -1562,6 +1561,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     let requests = crate::screens::discover::requests_version(ui.ctx());
     chat.invites.follow_requests(requests);
+    chat.invites.retry_failed(ui.ctx());
     // An invite card's join: the server opens, as from the invite page.
     for joined in chat.invites.take_joined() {
         match joined {

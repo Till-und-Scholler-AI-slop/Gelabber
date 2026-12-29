@@ -321,6 +321,17 @@ impl Client {
         }
     }
 
+    /// Op key `privacy-load`: reads those settings again where the workspace
+    /// loaded without them.
+    pub fn load_notification_privacy(&self) {
+        let http = self.http().clone();
+        self.run(
+            "privacy-load",
+            async move { http.notification_privacy().await },
+            |s, p| s.notification_privacy = Some(p),
+        );
+    }
+
     /// Op key `privacy`: both account settings of what notifications say
     /// (`PUT /api/notification-privacy`); the answer is what the server
     /// keeps.

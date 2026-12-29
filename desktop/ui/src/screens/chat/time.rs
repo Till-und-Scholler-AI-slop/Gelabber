@@ -26,6 +26,12 @@ pub fn fields<Tz: TimeZone>(at: DateTime<Tz>) -> intl::DateTime {
     }
 }
 
+/// The calendar day before `now`, which a clock change makes 23 or 25 hours
+/// long.
+fn is_yesterday(at: DateTime<Local>, now: DateTime<Local>) -> bool {
+    Some(at.date_naive()) == now.date_naive().pred_opt()
+}
+
 /// A new local calendar day starts between `previous` and `at`.
 pub fn day_break(previous: Option<DateTime<Utc>>, at: DateTime<Utc>) -> bool {
     previous.is_none_or(|p| day_key(local(p)) != day_key(local(at)))
@@ -65,8 +71,7 @@ pub fn day_label(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     if day_key(at) == day_key(now) {
         return texts::day_today().into();
     }
-    let yesterday = now - chrono::Duration::days(1);
-    if day_key(at) == day_key(yesterday) {
+    if is_yesterday(at, now) {
         return texts::day_yesterday().into();
     }
     long_date(at, at.year() != now.year())
@@ -98,7 +103,7 @@ pub fn format_list_time(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     if day_key(at) == day_key(now) {
         return format_clock_local(at);
     }
-    if day_key(at) == day_key(now - chrono::Duration::days(1)) {
+    if is_yesterday(at, now) {
         return texts::day_yesterday().into();
     }
     let (day, month, year) = (at.day(), at.month(), at.year() % 100);
@@ -352,6 +357,49 @@ mod tests {
         let _english = gelabber_i18n::on_this_thread(Locale::En);
         assert_eq!(time(at(2025, 12, 31, 23, 59)), "Yesterday");
         assert_eq!(time(at(2025, 11, 12, 8, 0)), "12/11/25");
+    }
+
+    /// Runs itself again in a process with Berlin's clock, whatever the
+    /// machine's is. Windows takes no time zone from the environment.
+    #[cfg(unix)]
+    #[test]
+    fn yesterday_is_a_calendar_day_when_the_clock_changes() {
+        const CHILD: &str = "GELABBER_TEST_CLOCK_CHANGE";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "yesterday_is_a_calendar_day_when_the_clock_changes";
+            let module = module_path!().split_once("::").unwrap().1;
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::{name}"), "--nocapture"])
+                .env(CHILD, "1")
+                .env("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+                .output()
+                .expect("the test binary runs again");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                stdout.contains("test result: ok. 1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        let at = |m, d, h, min| {
+            Local
+                .with_ymd_and_hms(2026, m, d, h, min, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        // Sunday, 29 March had 23 hours, Sunday, 25 October 25.
+        assert_eq!((at(3, 30, 0, 30) - at(3, 29, 0, 30)).num_hours(), 23);
+        assert_eq!((at(10, 26, 0, 30) - at(10, 25, 0, 30)).num_hours(), 25);
+        for (now, yesterday, before) in [
+            (at(3, 30, 0, 30), at(3, 29, 12, 0), at(3, 28, 23, 45)),
+            (at(10, 25, 23, 30), at(10, 24, 12, 0), at(10, 23, 23, 45)),
+        ] {
+            assert_eq!(day_label(yesterday, now), "Gestern");
+            assert_eq!(format_list_time(yesterday, now), "Gestern");
+            assert_ne!(day_label(before, now), "Gestern");
+            assert_ne!(format_list_time(before, now), "Gestern");
+        }
     }
 
     #[test]

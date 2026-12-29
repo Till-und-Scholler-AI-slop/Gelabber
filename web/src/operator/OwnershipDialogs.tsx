@@ -7,10 +7,10 @@ import { useRef, useState, type FormEvent } from "react";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { notify } from "../components/toasts.ts";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Select } from "../components/ui/Select.tsx";
@@ -65,6 +65,9 @@ export function MemberPicker({
   const q = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);
   const query = useTransferCandidates(serverId, q);
   const members = query.data?.members ?? [];
+  // The list still answers an earlier search: a pick from it could be gone
+  // from the next one, while the form went on holding it.
+  const outdated = q !== input.trim() || query.isPlaceholderData;
   const searchable = input !== "" || members.length >= PAGE_SIZE;
   const problem =
     error ?? (query.isError ? t("ownership.membersFailed") : undefined);
@@ -94,7 +97,7 @@ export function MemberPicker({
         value={value ?? ""}
         invalid={Boolean(problem)}
         aria-describedby={fieldDescription(id, { error: problem, hint })}
-        disabled={members.length === 0}
+        disabled={members.length === 0 || outdated}
         onChange={(event) => onChange(event.target.value || null)}
       >
         <option value="">{t("ownership.pickMember")}</option>

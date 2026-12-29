@@ -154,6 +154,9 @@ describe("the relation", () => {
   });
 
   it("says since when friends are friends, with no friendship action", async () => {
+    // Not their anniversary, which has a line of its own.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 2, 15, 9));
     friends = {
       ...NOBODY,
       friends: [{ user: bea, since: "2025-03-14T12:00:00Z" }],

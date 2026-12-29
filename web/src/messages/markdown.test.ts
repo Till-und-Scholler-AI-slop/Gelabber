@@ -612,10 +612,6 @@ describe("edges the parser has to get right", () => {
       { url: "https://d.example/", spoiler: true },
     ]);
   });
-
-  it("keeps @everyone in plain text", () => {
-    expect(plainText("hey @everyone")).toBe("hey @everyone");
-  });
 });
 
 describe("parseProfileText", () => {

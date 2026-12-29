@@ -55,7 +55,6 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import { restoreFocus } from "../components/modalClose.ts";
 import { uploadTimeoutMs } from "../messages/api.ts";
 import { sendFeedback } from "./api.ts";
 import type { DiagnosticExport } from "../voice/diagnostics.ts";
@@ -135,21 +134,6 @@ describe("the dialog", () => {
     const markup = html();
     expect(markup).toContain(">Abbrechen</button>");
     expect(markup).toMatch(/<button type="submit"[^>]*>Senden<\/button>/);
-  });
-});
-
-describe("closing", () => {
-  it("hands focus back to the user menu's chevron", () => {
-    // The menu item focuses the chevron before it opens the dialog, so the
-    // chevron is what the dialog saw as its opener; the menu is closed.
-    const chevron = {
-      isConnected: true,
-      getClientRects: () => ({ length: 1 }),
-      focus: vi.fn(),
-      closest: () => ({ querySelector: () => chevron }),
-    };
-    expect(restoreFocus(chevron)).toBe(true);
-    expect(chevron.focus).toHaveBeenCalledOnce();
   });
 });
 

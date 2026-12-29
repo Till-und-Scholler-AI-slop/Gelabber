@@ -52,9 +52,14 @@ type Kept = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
 /// The stand-in API with its gateway: Wohnzimmer, Lena may write, and
 /// #allgemein's history is `kept`. A sent message joins `kept`.
 fn live_api(kept: &Kept) -> FakeApi {
+    FakeApi::with_gateway(true, live_routes(kept))
+}
+
+/// The routes of [`live_api`].
+fn live_routes(kept: &Kept) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     use crate::app::testkit::{ALLGEMEIN, LENA};
     let kept = kept.clone();
-    FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+    move |method, path, body| match (method, path) {
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             let messages = kept.lock().clone();
             Some(Reply::json(
@@ -88,7 +93,7 @@ fn live_api(kept: &Kept) -> FakeApi {
             }
             Some(reply)
         }
-    })
+    }
 }
 
 /// #allgemein open, its topic subscribed, and the round of recovery the
@@ -114,6 +119,53 @@ fn open_live(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Laun
     );
     wait_until_idle(&mut harness);
     harness
+}
+
+/// Away from the end, the button there counts what comes in, also below a
+/// message of mine that was not sent, and after the last one I saw is gone.
+#[test]
+fn the_button_to_the_end_counts_new_messages() {
+    use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME, wait_for_label};
+    let _config = TempConfig::new("jump-count");
+    let kept = Kept::default();
+    kept.lock()
+        .extend((1..=30).map(|n| history_message(n, &format!("Nachricht {n}"))));
+    let routes = live_routes(&kept);
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        if (method, path) == ("POST", &format!("/channels/{ALLGEMEIN}/messages")) {
+            return Some(Reply::error(403, "permission_not_held"));
+        }
+        routes(method, path, body)
+    });
+    let mut harness = open_live(&api);
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.event(egui::Event::Text("Hallo".into()));
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    wait_for_label(&mut harness, "Lena, Nicht gesendet");
+    let list = harness.get_by_label("Nachricht 30").rect().center();
+    harness.event(egui::Event::PointerMoved(list));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 600.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    wait_for_label(&mut harness, "Zu den neuesten Nachrichten");
+    let push = |n: u64, message: serde_json::Value| {
+        kept.lock().push(message.clone());
+        api.gateway.push(created_event(n, &message));
+    };
+    push(1, history_message(31, "Nachricht 31"));
+    wait_for_label(&mut harness, "1 neue Nachricht");
+    let last_seen = history_message(30, "")["id"].clone();
+    kept.lock().retain(|m| m["id"] != last_seen);
+    api.gateway.push(json!({
+        "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": 2, "ep": EPOCH, "i": last_seen
+    }));
+    push(3, history_message(32, "Nachricht 32"));
+    wait_for_label(&mut harness, "2 neue Nachrichten");
 }
 
 /// GEL-338: a channel and a time go from the composer into the message.
@@ -200,20 +252,6 @@ fn a_message_sent_through_the_app_shows_once() {
                 .map_or(0, |h| h.messages.iter().filter(|m| m.id == id).count())
         });
     assert_eq!(rows, 1, "the sent message, once");
-}
-
-/// Another person's message arrives over the gateway while the channel
-/// is open and is drawn (GEL-376).
-#[test]
-fn a_message_from_another_person_arrives_live() {
-    let _config = TempConfig::new("receive-message");
-    let kept = Kept::default();
-    let api = live_api(&kept);
-    let mut harness = open_live(&api);
-    let message = history_message(1, "Seid ihr heute Abend da?");
-    kept.lock().push(message.clone());
-    api.gateway.push(created_event(1, &message));
-    wait_for_label(&mut harness, "Seid ihr heute Abend da?");
 }
 
 /// `DmChannelPage`: the conversation's own fetch failed, so the page

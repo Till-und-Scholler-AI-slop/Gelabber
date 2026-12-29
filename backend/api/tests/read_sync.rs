@@ -80,7 +80,7 @@ fn count(rows: &[Value], channel: &str) -> i64 {
         .map_or(-1, |r| r["unread_count"].as_i64().unwrap())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_is_read_in_one_request_and_nothing_else(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -127,7 +127,7 @@ async fn a_server_is_read_in_one_request_and_nothing_else(pool: PgPool) {
 
 /// GEL-171: a category is read in one request: the channels in it that the
 /// member sees, told to the account's other sockets in one `rd` frame.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_is_read_in_one_request_and_nothing_else(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -192,7 +192,7 @@ async fn a_category_is_read_in_one_request_and_nothing_else(pool: PgPool) {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn read_all_and_dms_only(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -243,7 +243,7 @@ async fn read_all_and_dms_only(pool: PgPool) {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bulk_read_never_moves_a_cursor_back(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -274,7 +274,7 @@ async fn a_bulk_read_never_moves_a_cursor_back(pool: PgPool) {
     assert_eq!(row["read_message_id"], newest["id"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_without_a_message_id_is_read_to_its_newest(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -305,7 +305,7 @@ async fn a_channel_without_a_message_id_is_read_to_its_newest(pool: PgPool) {
 /// Everything read holds no server row, so a channel deleted while its
 /// upsert runs fails the foreign key. The request tries again and succeeds
 /// without the deleted channel instead of answering 500.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn read_all_survives_a_channel_deleted_meanwhile(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -346,7 +346,7 @@ async fn read_all_survives_a_channel_deleted_meanwhile(pool: PgPool) {
 /// History from before joining stays out of the counts and the bulk reads,
 /// whether there is no read position yet or one on an old message (#277:
 /// both are now found through the time index, not by walking the history).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn history_before_joining_stays_read(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut c = user(&pool, "c@test.example", "Cem").await;
@@ -416,7 +416,7 @@ fn row<'a>(rows: &'a [Value], channel: &str) -> &'a Value {
 
 /// "Als ungelesen markieren" (GEL-225): the position goes back to just
 /// before the message, which and everything after count again, mentions too.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn marking_unread_moves_the_position_back(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;
@@ -501,7 +501,7 @@ async fn marking_unread_moves_the_position_back(pool: PgPool) {
 
 /// "Rückgängig" after marking read (GEL-225) puts the positions back as
 /// they were, backwards.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_restore_puts_positions_back(pool: PgPool) {
     let mut a = user(&pool, "a@test.example", "Ada").await;
     let mut b = user(&pool, "b@test.example", "Bob").await;

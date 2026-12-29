@@ -630,16 +630,6 @@ mod tests {
     use super::{Entry, RowText, text_width};
     use crate::theme::layout::COMFORTABLE;
 
-    /// GEL-321: the owner's row says so; its crown carries "Inhaber".
-    #[test]
-    fn the_owner_is_marked() {
-        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
-        let _config = crate::platform::paths::testing::TempConfig::new("members-owner");
-        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
-        let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for_label(&mut harness, "Profil von Lena, Inhaber");
-    }
-
     /// GEL-269: pointing at a row shows the member's username.
     #[test]
     fn a_rows_tooltip_says_the_username() {

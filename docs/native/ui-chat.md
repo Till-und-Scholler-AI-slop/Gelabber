@@ -50,9 +50,6 @@ Source: `theme/defaults.json`, `theme/presets.ts:5-21,227` (presets pass through
 
 Radii (style `clear`, `theme/model.ts:290-294,327,374-381`): `--lr-radius-xs 3px`, `--lr-radius-sm`/`--lr-radius-small 5px`, `--lr-radius`/`--lr-radius-md 7px`, `--lr-radius-lg 10px`, `--lr-radius-xl 14px`, `--lr-radius-full 999px` (`index.css:127`). Tailwind bare `rounded` = 4px (no `--radius` override).
 
-Tailwind neutral scale (used only by EmojiPicker/GifPicker utilities; `theme/model.ts:299-334`):
-dark: 50-300 = text `#eef0ee`, 400-600 = `#a4abb1`, 700 = `#2c3032`, 800 = `#272b2d`, 900 = `#1d2021`, 950 = `#17191a`.
-light: 50 `#f8f5f0`, 100 `#f4f0e9`, 200 `#ece7df`, 300 `#dcd6cc`, 400-600 `#5c646b`, 700-950 `#252829`.
 The `dark:` variant is active when `<html class="dark">` (`theme/theme.ts:96`, `index.css:3`).
 
 ### 1.2 Avatar / tile tints (`--lr-tile-1..8`)

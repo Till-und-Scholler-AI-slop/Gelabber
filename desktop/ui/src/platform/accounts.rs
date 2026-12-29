@@ -110,24 +110,38 @@ pub fn parked_key(origin: &str, id: Uuid) -> String {
 
 /// The signed-in accounts of `origin`.
 pub fn load(origin: &str) -> Accounts {
-    match super::paths::read_json(FILE).get(origin) {
-        Some(list) => serde_json::from_value(list.clone()).unwrap_or_default(),
-        None => Accounts::default(),
-    }
+    readable(super::paths::read_json(FILE).get(origin)).0
+}
+
+/// The accounts of a stored list that this build can read, and whether that
+/// is all of it.
+fn readable(list: Option<&Value>) -> (Accounts, bool) {
+    let Some(list) = list else {
+        return (Accounts::default(), true);
+    };
+    let entries = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    let accounts: Vec<Account> = entries
+        .iter()
+        .filter_map(|entry| Account::deserialize(entry).ok())
+        .collect();
+    let all = list.is_array() && accounts.len() == entries.len();
+    (Accounts(accounts), all)
 }
 
 /// Changes the accounts of `origin` and keeps them; returns them as they
-/// are now.
+/// are now. A file with something in it that this build cannot read is set
+/// aside before the change replaces it.
 pub fn update(origin: &str, change: impl FnOnce(&mut Accounts) -> bool) -> Accounts {
-    let mut all = match super::paths::read_json(FILE) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
-    let mut accounts: Accounts = all
-        .get(origin)
-        .and_then(|list| serde_json::from_value(list.clone()).ok())
+    let path = super::paths::file(FILE);
+    let mut all: Map<String, Value> = path
+        .as_deref()
+        .map(super::paths::read_or_set_aside)
         .unwrap_or_default();
+    let (mut accounts, read_all) = readable(all.get(origin));
     if change(&mut accounts) {
+        if !read_all && let Some(path) = &path {
+            super::paths::set_aside(path);
+        }
         if accounts.is_empty() {
             all.remove(origin);
         } else {
@@ -202,6 +216,21 @@ mod tests {
         assert_eq!(unpark(ORIGIN, account(1).id).as_deref(), Some("cookie-a"));
         assert_eq!(unpark(ORIGIN, account(1).id), None, "taken once");
         assert_eq!(load("https://other.example").len(), 1);
+    }
+
+    /// One entry this build cannot read (a newer version's) hides only
+    /// itself, and the file as it was is still there after a change.
+    #[test]
+    fn an_unreadable_account_hides_only_itself_and_is_kept() {
+        let config = TempConfig::new("accounts-unreadable");
+        let path = config.dir.join(FILE);
+        let text = serde_json::json!({ORIGIN: [{"id": 7}, account(1)]}).to_string();
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(load(ORIGIN), Accounts(vec![account(1)]));
+        update(ORIGIN, |a| a.signed_in(account(2)));
+        assert_eq!(load(ORIGIN), Accounts(vec![account(1), account(2)]));
+        let aside = config.dir.join(format!("{FILE}.unreadable"));
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), text);
     }
 
     /// Signing in as an account already there replaces its entry.

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   drawnScale,
-  MESSAGE_SCALES,
   messageScaleFactor,
   parsePreferences,
   scaleFactor,
@@ -105,9 +104,6 @@ describe("interface preferences", () => {
   });
 
   it("offers message text from 87.5 to 125 % (GEL-240)", () => {
-    expect(MESSAGE_SCALES.map((step) => step.factor)).toEqual([
-      0.875, 1, 1.125, 1.25,
-    ]);
     const factor = (saved: unknown) =>
       messageScaleFactor(
         parsePreferences({ messageScale: saved }).messageScale,

@@ -253,8 +253,6 @@ class PreviousRelease(unittest.TestCase):
 
     def test_ci_checks_the_migrations_against_the_lines_own_release(self):
         """GEL-444: servers already run v0.14.0; its migration 4 is released."""
-        fresh = self.fresh
-
         changes = {
             'edited': lambda repo: (repo / MIGRATIONS / '0004_step.sql').write_text('-- edited\n'),
             'deleted': lambda repo: (repo / MIGRATIONS / '0004_step.sql').unlink(),
@@ -262,7 +260,7 @@ class PreviousRelease(unittest.TestCase):
         }
         for name, change in changes.items():
             with self.subTest(name):
-                repo = fresh(f'own-{name.replace(" ", "-")}', 'v0.14')
+                repo = self.fresh(f'own-{name.replace(" ", "-")}', 'v0.14')
                 change(repo)
                 git(repo, 'add', '-A')
                 git(repo, 'commit', '-qm', name)
@@ -270,14 +268,14 @@ class PreviousRelease(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0, done.stdout)
                 self.assertIn('since v0.14.0' if name != 'inserted below it' else "v0.14.0's 4", done.stderr)
         with self.subTest('a new migration above it'):
-            repo = fresh('own-above', 'v0.14')
+            repo = self.fresh('own-above', 'v0.14')
             (repo / MIGRATIONS / '0005_new.sql').write_text('-- new\n')
             git(repo, 'add', '-A')
             git(repo, 'commit', '-qm', 'new')
             done = self.upgrade_from(repo, 'v0.14')
             self.assertEqual(done.returncode, 0, done.stderr)
         with self.subTest('a line without a release of its own'):
-            done = self.upgrade_from(fresh('own-none', 'v0.15'), 'v0.15')
+            done = self.upgrade_from(self.fresh('own-none', 'v0.15'), 'v0.15')
             self.assertEqual(done.returncode, 0, done.stderr)
 
 if __name__ == '__main__':

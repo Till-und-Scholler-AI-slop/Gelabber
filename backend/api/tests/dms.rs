@@ -48,7 +48,7 @@ async fn open_dm(client: &mut Client, user_id: &str) -> (StatusCode, Value) {
     (res.status, res.body)
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_routes_require_a_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -68,7 +68,7 @@ async fn dm_routes_require_a_session(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn open_is_idempotent_and_order_independent(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool).await;
 
@@ -90,7 +90,7 @@ async fn open_is_idempotent_and_order_independent(pool: PgPool) {
     assert_eq!(from_bob["peer"]["name"], "Ada");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn exactly_two_participants_and_self_rejected(pool: PgPool) {
     let (mut ada, bob) = two_users(pool.clone()).await;
 
@@ -130,7 +130,7 @@ async fn exactly_two_participants_and_self_rejected(pool: PgPool) {
     assert_eq!(count, 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn list_and_get_are_scoped_to_participants(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let mut cara = third_user(pool).await;
@@ -161,7 +161,7 @@ async fn list_and_get_are_scoped_to_participants(pool: PgPool) {
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn messages_use_the_same_paths(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let mut cara = third_user(pool).await;
@@ -229,7 +229,7 @@ async fn messages_use_the_same_paths(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_is_not_a_server_channel_kind(pool: PgPool) {
     let (mut ada, bob) = two_users(pool).await;
     let server = ada
@@ -309,7 +309,7 @@ async fn listed(client: &mut Client, channel: &str) -> Value {
 /// GEL-279: a row says the newest message in one line, without its marks
 /// and with spoilers hidden, and the peer's status text. A deleted message
 /// hands over to the one before.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_shows_the_last_message_and_the_status_text(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
@@ -399,7 +399,7 @@ async fn the_list_shows_the_last_message_and_the_status_text(pool: PgPool) {
 }
 
 /// GEL-279: the list orders by the newest message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_newest_message_puts_its_dm_first(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let mut cara = third_user(pool).await;
@@ -427,7 +427,7 @@ async fn the_newest_message_puts_its_dm_first(pool: PgPool) {
 
 /// GEL-279: what a message without text is goes as its kind, for each
 /// client to name.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_last_message_says_what_it_is(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
@@ -503,7 +503,7 @@ async fn the_last_message_says_what_it_is(pool: PgPool) {
 /// Under a block (#619) the one blocked sees their messages kept for
 /// themselves and their own text of an edit (GEL-21); the blocker sees
 /// neither. The blocker keeps the preview but not the status text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_last_message_is_the_one_the_reader_reads(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
@@ -599,7 +599,7 @@ async fn unread_in(client: &mut Client, channel: &str) -> i64 {
 /// GEL-282: pinned DMs lead the list, the most recently pinned first, and
 /// a new message does not move them past each other. The peer's list does
 /// not change.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pinned_dms_lead_the_list_most_recently_pinned_first(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let mut cara = third_user(pool.clone()).await;
@@ -659,7 +659,7 @@ async fn pinned_dms_lead_the_list_most_recently_pinned_first(pool: PgPool) {
 /// GEL-282: closing takes the DM out of the closer's list, read, with its
 /// history; the peer sees nothing. A message from either side brings it
 /// back, and so does opening it again. The pin stays through it all.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_closed_dm_comes_back_with_a_message_or_when_opened(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
@@ -718,7 +718,7 @@ async fn a_closed_dm_comes_back_with_a_message_or_when_opened(pool: PgPool) {
 
 /// GEL-282: what the peer writes under the closer's block reaches only the
 /// peer (#619), so it brings nothing back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_the_closer_does_not_read_leaves_the_dm_closed(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool).await;
     let (_, dm) = open_dm(&mut ada, bob.user_id()).await;
@@ -743,7 +743,7 @@ async fn a_message_the_closer_does_not_read_leaves_the_dm_closed(pool: PgPool) {
 
 /// GEL-282: each change reaches the account's sockets as `dm`, so the
 /// other devices read the list again; the peer hears nothing of it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pin_close_and_reopen_tell_the_own_sockets(pool: PgPool) {
     let (mut ada, mut bob) = two_users(pool.clone()).await;
     let (addr, _) = common::serve_ws(pool).await;
@@ -813,7 +813,7 @@ async fn take_message_requests(client: &mut Client, on: bool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool) {
     let (mut ada, mut bob, mut cara, _) = club(pool.clone()).await;
     take_message_requests(&mut ada, false).await;
@@ -850,7 +850,33 @@ async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool
     assert_eq!(dm["request"]["incoming"], false, "{dm}");
 }
 
-#[sqlx::test]
+/// Ada takes no message requests and opens a DM with Cara without writing:
+/// that does not let Cara start one (GEL-804).
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_empty_request_is_not_turned_around_while_requests_are_off(pool: PgPool) {
+    let (mut ada, _bob, mut cara, _) = club(pool).await;
+    take_message_requests(&mut ada, false).await;
+    let (status, dm) = open_dm(&mut ada, cara.user_id()).await;
+    assert_eq!(status, StatusCode::CREATED, "{dm}");
+
+    let (status, refused) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["error"], "dm_not_allowed");
+    let profile = format!("/api/users/{}", ada.user_id());
+    let res = cara.send(Method::GET, &profile, None).await;
+    assert_eq!(res.body["can_message"], false, "{}", res.body);
+
+    // Ada's own request is still hers to write.
+    let channel = dm["id"].as_str().unwrap().to_owned();
+    say(&mut ada, &channel, "Hallo Cara").await;
+
+    // It is Cara's to answer now, whatever Ada's setting.
+    let (status, dm) = open_dm(&mut cara, ada.user_id()).await;
+    assert_eq!(status, StatusCode::OK, "{dm}");
+    assert_eq!(dm["request"]["incoming"], true, "{dm}");
+}
+
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_stays_writable_when_requests_go_off(pool: PgPool) {
     let (mut ada, _bob, mut cara, _) = club(pool).await;
     let (status, dm) = open_dm(&mut cara, ada.user_id()).await;
@@ -866,7 +892,7 @@ async fn a_request_stays_writable_when_requests_go_off(pool: PgPool) {
     assert_eq!(again["request"]["remaining"], 1, "{again}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_paused_server_still_says_dms_paused_while_requests_are_off(pool: PgPool) {
     let (mut ada, _bob, mut cara, server) = club(pool).await;
     take_message_requests(&mut ada, false).await;

@@ -1,5 +1,5 @@
-//! Windows: the bound keys through a low-level keyboard and/or mouse hook
-//! (after the Tauri app's ptt/hook.rs), all of them on one thread.
+//! Windows: the bound keys through a low-level keyboard and/or mouse hook,
+//! all of them on one thread.
 //!
 //! The hooks run on a thread of their own, whose message loop Windows calls
 //! them from. They must answer fast (`LowLevelHooksTimeout`, after which

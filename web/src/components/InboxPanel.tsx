@@ -164,33 +164,42 @@ function Mentions() {
     ),
   ]);
   const more = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
-  // The next page once the end of the list comes into view.
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    fetchNextPage,
+  } = query;
+  const readsOn = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+  // The next page once the end of the list comes into view; after a failed
+  // one only the button reads on.
   useEffect(() => {
     const end = more.current;
-    if (!end || !hasNextPage || isFetchingNextPage) return;
+    if (!end || !readsOn) return;
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
     });
     observer.observe(end);
     return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, mentions.length]);
+  }, [readsOn, fetchNextPage, mentions.length]);
 
   if (query.isPending)
     return <p className="inbox-note">{tCommon("loading")}</p>;
-  if (query.isError && mentions.length === 0)
-    return (
-      <div className="inbox-note" role="alert">
-        <p>{t("inbox.mentionsFailed")}</p>
-        <button
-          type="button"
-          className="inbox-retry"
-          onClick={() => void query.refetch()}
-        >
-          {tCommon("tryAgain")}
-        </button>
-      </div>
-    );
+  const failed = (
+    <div className="inbox-note" role="alert">
+      <p>{t("inbox.mentionsFailed")}</p>
+      <button
+        type="button"
+        className="inbox-retry"
+        onClick={() =>
+          void (isFetchNextPageError ? fetchNextPage() : query.refetch())
+        }
+      >
+        {tCommon("tryAgain")}
+      </button>
+    </div>
+  );
+  if (query.isError && mentions.length === 0) return failed;
   return (
     <>
       {mentions.length === 0 && !hasNextPage ? (
@@ -208,7 +217,9 @@ function Mentions() {
           ))}
         </ul>
       )}
-      {hasNextPage ? (
+      {isFetchNextPageError ? (
+        failed
+      ) : hasNextPage ? (
         <div ref={more} className="inbox-note" aria-hidden="true">
           {tCommon("loading")}
         </div>

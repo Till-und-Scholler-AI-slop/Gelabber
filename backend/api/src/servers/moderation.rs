@@ -1,5 +1,5 @@
-//! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
-//! `manage_server`). Kick and ban reach only members ranked below the caller
+//! Kick, ban, unban (issue #15). They need `moderate_members`. Kick
+//! and ban reach only members ranked below the caller
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
 //! survives membership, so an invite cannot bring the user back, and it
 //! reaches an account that is no member. Pruning (GEL-126) kicks every

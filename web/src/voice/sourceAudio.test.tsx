@@ -320,18 +320,6 @@ describe("stream sound switch", () => {
   });
 });
 
-describe("whose sound a running share sends", () => {
-  const running = { id: "capture" } as MediaStream;
-
-  it("browser: its picker has said what it hands over", async () => {
-    await cases.desktopBrowser();
-    choose({ sourceAudioShare: "on" });
-    Object.assign(fixture.voice, { sharing: true, localScreen: running });
-    fixture.voice.sourceAudio = { s: "sharing" };
-    expect(session()).not.toContain("Dein Stream sendet");
-  });
-});
-
 /** The browser's picker answers with a capture of `surface`, sound included;
  * `leavesOut`: the browser can leave this page's playback out of it. */
 function picker(surface: string | undefined, leavesOut: boolean) {

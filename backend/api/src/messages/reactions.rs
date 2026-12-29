@@ -213,7 +213,7 @@ async fn mutate(
     } else {
         false
     };
-    let current = current(&mut tx, id, user, initial, &access).await?;
+    let current = current(&mut tx, id, user, &access).await?;
     let emoji = key_for(&mut tx, id, &access, asked, add).await?;
     if add {
         // The channel lock serializes the limit check with every reaction write.
@@ -454,7 +454,7 @@ async fn moderate(
         ));
     };
     member.require(Permission::ManageMessages)?;
-    let current = current(&mut tx, id, moderator, initial, &access).await?;
+    let current = current(&mut tx, id, moderator, &access).await?;
     let emoji = key_for(&mut tx, id, &access, asked, false).await?;
     let removed: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM message_reactions WHERE message_id=$1 AND emoji=$2 \
@@ -482,13 +482,13 @@ async fn moderate(
     settle(state, tx, &access, current, moderator, changed, changed).await
 }
 
-/// Message `id` as `caller` reads it in the locked transaction, its
-/// attachments taken from `initial`.
+/// Message `id` as `caller` reads it in the locked transaction. All of it is
+/// read there: an edit may have landed since the caller's first look, and
+/// the event sent from this must not undo it (GEL-807).
 pub(super) async fn current(
     tx: &mut PgConnection,
     id: Uuid,
     caller: Uuid,
-    initial: Message,
     access: &MessagingChannel,
 ) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(super::MESSAGE_BY_ID_SQL)
@@ -498,7 +498,7 @@ pub(super) async fn current(
         .await?
         .ok_or(ApiError::NotFound)?;
     let mut current = Message::from(row);
-    current.attachments = initial.attachments;
+    current.attach(crate::attachments::for_message(&mut *tx, id).await?);
     let reader = Some(access.reader(caller));
     super::replies::for_messages(&mut *tx, std::slice::from_mut(&mut current), reader).await?;
     Ok(current)

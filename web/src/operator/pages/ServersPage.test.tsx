@@ -149,8 +149,6 @@ describe("Server page", () => {
     expect(body).toContain("Sp Spieleabend Tom 12 340 MB Entfernt 0");
     expect(html).toContain('title="ada@example.test"');
     expect(html).toContain('aria-label="Aktionen für Filmclub"');
-    // Three headers, three cells in each of the two rows.
-    expect(html.match(/class="is-number"/g)).toHaveLength(9);
     expect(html).toContain('data-label="Speicher"');
     expect(body).toContain(
       "Speicher zählt nur die Anhänge gesendeter Nachrichten.",

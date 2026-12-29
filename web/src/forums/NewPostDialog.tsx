@@ -24,11 +24,11 @@ import {
   useMessageText,
   useWhenTextReady,
 } from "../components/MessageTextField.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
+import { Modal } from "../components/Modal.tsx";
 import { PictureEditor } from "../components/PictureEditor.tsx";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { useMassMentionReach } from "../components/useMassMentionReach.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -372,13 +372,9 @@ function NewPostForm({
       {cropping ? (
         <PictureEditor
           file={cropping}
-          onApply={(edited) => {
-            const refused = files.replace(cropping, edited);
-            // The picture that opened this is gone.
-            if (refused === null)
-              requestAnimationFrame(() => text.input.current?.focus());
-            return refused;
-          }}
+          onApply={(edited) => files.replace(cropping, edited)}
+          // The picture that opened this is gone.
+          onApplied={() => text.input.current?.focus()}
           onClose={() => setCropping(null)}
         />
       ) : null}

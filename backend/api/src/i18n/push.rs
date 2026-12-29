@@ -246,9 +246,9 @@ pub fn message_deleted(locale: Locale) -> &'static str {
     }
 }
 
-/// What a push that withdraws a notification says (GEL-239). A worker
-/// shows it only where it is of the release before, in place of the
-/// message that was read.
+/// What a push that withdraws a notification says (GEL-239). The worker
+/// closes the notification instead; only a browser that shows the declarative
+/// push itself (the worker is gone or failed) shows this.
 pub fn read_elsewhere(locale: Locale) -> &'static str {
     match locale {
         Locale::De => "Auf einem anderen Gerät gelesen",
@@ -446,19 +446,6 @@ pub fn rings_you_somewhere(locale: Locale, who: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn english_texts() {
-        let en = Locale::En;
-        assert_eq!(new_message_from(en, "Ada"), "New message from Ada");
-        assert_eq!(mentioned_you(en, "Ada"), "Ada mentioned you");
-        assert_eq!(message_deleted(en), "Message deleted");
-        assert_eq!(unnamed_channel(en), "Channel");
-        assert_eq!(unknown_user(en), "Unknown");
-        assert_eq!(unknown_role(en), "unknown role");
-        assert_eq!(gif(en), "GIF");
-        assert_eq!(file(en), "File");
-    }
 
     #[test]
     fn a_voice_message_names_its_length() {

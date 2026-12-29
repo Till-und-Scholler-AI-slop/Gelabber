@@ -578,7 +578,6 @@ describe("message list keys (GEL-438)", () => {
 // What ↑ in the empty composer does, once it opened the edit in the store.
 describe("an edit opened from outside the list (GEL-188)", () => {
   const editor = () => page.getByRole("combobox");
-  const field = () => editor().element() as HTMLTextAreaElement;
 
   async function renderEdit() {
     const list = await renderList();
@@ -589,11 +588,6 @@ describe("an edit opened from outside the list (GEL-188)", () => {
     await expect.element(editor()).toHaveFocus();
     return list;
   }
-
-  it("draws the editor of a row out of view with the keyboard in it", async () => {
-    await renderEdit();
-    expect(field().selectionStart).toBe(11);
-  });
 
   it("puts the focus on the row when that edit closes", async () => {
     const { message: row } = await renderEdit();

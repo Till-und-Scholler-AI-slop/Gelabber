@@ -172,7 +172,7 @@ pub fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
     move |f| f["op"] == "sig" && f["t"] == t && f["u"] == user
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     let Team {
         mut ada,
@@ -206,7 +206,7 @@ async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: PgPool) {
     let Team {
         mut ada,
@@ -350,7 +350,7 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voice_moderation_needs_moderate_members_and_a_lower_rank(pool: PgPool) {
     let Team {
         mut ada,
@@ -424,7 +424,7 @@ async fn voice_moderation_needs_moderate_members_and_a_lower_rank(pool: PgPool) 
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
     let Team {
         mut ada,
@@ -514,7 +514,7 @@ async fn try_join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value 
 
 /// GEL-158: the user limit holds for members, not for whoever moderates nor
 /// for whom they move in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
     let Team {
         mut ada,

@@ -3,7 +3,7 @@ import {
   attachmentUrl,
   thumbnailUrl,
 } from "../messages/api.ts";
-import { isPendingId } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import { isVideoType } from "../messages/rules.ts";
 import type { Attachment } from "../messages/types.ts";
 import type { LightboxImage } from "./ImageLightbox.tsx";

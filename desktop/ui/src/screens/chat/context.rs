@@ -397,7 +397,6 @@ pub fn show(
         state.load(client, channel);
     }
     if let Some(Ok(excerpt)) = &state.result {
-        let messages = excerpt.messages.clone();
         let (older, newer) = (excerpt.older, excerpt.newer);
         // A reply's context has the pills over its bottom (GEL-213).
         let room = if state.query.is_none() {
@@ -410,7 +409,7 @@ pub fn show(
             body,
             room,
             input,
-            &messages,
+            &excerpt.messages,
             state.target,
             &mut state.scroll,
             revealed,

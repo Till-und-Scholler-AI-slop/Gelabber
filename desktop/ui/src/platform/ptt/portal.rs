@@ -1,5 +1,5 @@
 //! Linux: the keys through the GlobalShortcuts portal of xdg-desktop-portal
-//! (KDE, GNOME 48+, Hyprland), as the Tauri app's ptt/portal.rs did it,
+//! (KDE, GNOME 48+, Hyprland),
 //! through zbus. Every shortcut (`push-to-talk`, `mute`, …) in one portal
 //! session on a connection of its own, so a desktop asks at most once per
 //! change; the portal ends the session with the connection.

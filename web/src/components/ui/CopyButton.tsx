@@ -29,13 +29,12 @@ export function CopyLabel({
 }: {
   copied: boolean;
   children: ReactNode;
-  /** 0 for none. */
   iconSize?: number;
 }) {
   const t = useT(common);
   return (
     <>
-      {iconSize > 0 ? <CopyMark copied={copied} size={iconSize} /> : null}
+      <CopyMark copied={copied} size={iconSize} />
       <span className="ui-copy-label" data-copied={copied}>
         <span aria-hidden={copied || undefined}>{children}</span>
         <span aria-hidden={!copied || undefined}>{t("copied")}</span>

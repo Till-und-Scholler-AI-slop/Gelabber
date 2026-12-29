@@ -694,13 +694,14 @@ fn duration_id(duration: ModeDuration) -> Id {
     Id::unique(("user-presence-duration", duration))
 }
 
-/// The modes' rows in order, the durations under the one that asks.
-fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id> {
+/// The modes' rows in order, the durations (those a mute offers, GEL-199)
+/// under the one that asks.
+fn mode_ids(asking: Option<PresenceMode>) -> Vec<Id> {
     let mut ids = Vec::new();
     for mode in PresenceMode::ALL {
         ids.push(mode_id(mode));
         if asking == Some(mode) {
-            ids.extend(durations.iter().copied().map(duration_id));
+            ids.extend(ModeDuration::ALL.into_iter().map(duration_id));
         }
     }
     ids
@@ -768,19 +769,14 @@ fn mode_heading_height() -> f32 {
 }
 
 /// The height of [`mode_menu`].
-fn modes_height(
-    ui: &Ui,
-    width: f32,
-    asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
-) -> f32 {
+fn modes_height(ui: &Ui, width: f32, asking: Option<PresenceMode>) -> f32 {
     mode_heading_height()
         + PresenceMode::ALL
             .into_iter()
             .map(|mode| {
                 let open = asking == Some(mode);
                 let durations = if open {
-                    durations.len() as f32 * (ITEM_H + MENU_GAP)
+                    ModeDuration::ALL.len() as f32 * (ITEM_H + MENU_GAP)
                 } else {
                     0.0
                 };
@@ -806,7 +802,6 @@ fn mode_menu(
     width: f32,
     current: PresenceMode,
     asking: Option<PresenceMode>,
-    durations: &[ModeDuration],
 ) -> Option<ModeChoice> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -862,7 +857,7 @@ fn mode_menu(
         if !open {
             continue;
         }
-        for &duration in durations {
+        for duration in ModeDuration::ALL {
             let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
             let response = common::click(ui, item, duration_id(duration));
             let label = super::overlays::notify::duration_name(duration);
@@ -977,7 +972,6 @@ fn account_keys(ui: &Ui, ids: &[Id], field: Id) {
     }
 }
 
-/// What a chosen entry does.
 /// The instance's help pages in the interface language, if its
 /// `/public-pages.json` names any: a web container that could not write
 /// them publishes none.
@@ -986,6 +980,7 @@ fn help_path<'a>(app: &'a AppCtx<'_>) -> Option<&'a str> {
     help.path(gelabber_i18n::get())
 }
 
+/// What a chosen entry does.
 fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
     match item {
         // As the notice's button, which comes back to show how far it is.
@@ -1177,9 +1172,7 @@ fn account_popover(
         entries.update.as_ref(),
         &entries.others,
     );
-    // How long a mode can last: the lengths a mute offers (GEL-199).
-    let durations: &[ModeDuration] = &ModeDuration::ALL;
-    let mut ids = mode_ids(draft.asking, durations);
+    let mut ids = mode_ids(draft.asking);
     ids.extend(
         items
             .iter()
@@ -1206,7 +1199,7 @@ fn account_popover(
             };
             let card_h = 4.0 + 44.8 + 12.0 + StatusEditor::height() + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
-            let modes_h = modes_height(ui, width, draft.asking, durations);
+            let modes_h = modes_height(ui, width, draft.asking);
             let height = card_h + 4.0 + modes_h + menu_height(&items);
             let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
             let left = card.left() + 4.0;
@@ -1281,15 +1274,7 @@ fn account_popover(
                 status_ui.add(InlineStatus::new(Some(msg), tone));
             }
             let menu_top = card.top() + card_h + 4.0;
-            let chosen = mode_menu(
-                ui,
-                card.left(),
-                menu_top,
-                width,
-                mode.mode,
-                draft.asking,
-                durations,
-            );
+            let chosen = mode_menu(ui, card.left(), menu_top, width, mode.mode, draft.asking);
             let picked = account_menu(
                 ui,
                 app.images,

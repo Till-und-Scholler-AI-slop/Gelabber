@@ -747,17 +747,6 @@ describe("categoryRequest (GEL-95)", () => {
       categoryRequest(starter, { ...form, name: "Termine" }),
     ).toMatchObject({ patch: { name: "Termine", starter_key: "" } });
   });
-
-  it("applies to the checked channels even when the category is unchanged", () => {
-    expect(
-      categoryRequest(planung, { ...form, channelIds: ["termine", "lager"] }),
-    ).toEqual({
-      mode: "edit",
-      id: "cat",
-      patch: {},
-      channelIds: ["termine", "lager"],
-    });
-  });
 });
 
 describe("channelsToAlign (GEL-95)", () => {

@@ -31,8 +31,6 @@ use crate::servers::rules;
 use crate::servers::voice_moderation;
 use crate::state::AppState;
 
-pub use gelabber_shared::ice::parse_ice_servers;
-
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/channels/{id}/media-ticket", post(issue_ticket))
 }
@@ -234,10 +232,10 @@ async fn mint(
     ))
 }
 
-// 03b must enforce this envelope at ticket consume, peer attach and throughout
-// peer lifetime, fail closed on missing keys/Redis errors, and reject legacy
-// tickets. A missing epoch creates a fresh nonce, so a Redis reset cannot revive
-// a ticket from an earlier Redis lifetime. These generations alone enforce
+// The media SFU (`gelabber_media::ticket`) enforces this envelope at ticket
+// consume, peer attach and throughout peer lifetime, and fails closed on
+// missing keys/Redis errors. A missing epoch creates a fresh nonce, so a
+// Redis reset cannot revive a ticket from an earlier Redis lifetime. These generations alone enforce
 // kick/ban/leave, so a fresh membership can rejoin immediately.
 const MINT_LUA: &str = r#"
 if redis.call('EXISTS', KEYS[1]) == 1 then return nil end
@@ -311,7 +309,7 @@ pub async fn revoke_session(redis: &redis::Client, hash: &str) -> Result<(), Api
 /// A DB-backed session lease bounds missed logout notifications to 3 seconds.
 /// Refresh holds the same session row lock as ticket mint, so logout cannot race
 /// a successful check followed by a lease resurrection. Redis/DB errors are
-/// retried until the lease has run out; 03b must fail closed when it disappears.
+/// retried until the lease has run out; the SFU fails closed when it disappears.
 const REFRESH_SESSION_LUA: &str = r#"
 if redis.call('GET', KEYS[3]) ~= ARGV[3] then return 'lost' end
 if redis.call('EXISTS', KEYS[2]) == 0 then return 'idle' end
@@ -575,7 +573,7 @@ mod tests {
         .expect("the worker renews the lease");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn one_slow_refresh_keeps_the_lease_and_a_lasting_fault_ends_it(pool: sqlx::PgPool) {
         let (state, session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();
@@ -628,7 +626,7 @@ mod tests {
         held.commit().await.unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn ticket_and_lease_end_with_the_session_not_its_expiry_at_mint(pool: sqlx::PgPool) {
         let (state, mut session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();

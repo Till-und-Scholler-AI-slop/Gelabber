@@ -153,7 +153,7 @@ async fn wait_for_worker(pool: &PgPool, id: &str) {
     panic!("media worker did not handle {id}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let photo = phone_photo();
@@ -227,7 +227,7 @@ async fn phone_photo_loses_its_location_and_gets_thumbnails(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn thumbnail_link_serves_the_original_until_it_exists(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     // A size but no pixel data, so not decodable: the worker keeps it
@@ -258,7 +258,7 @@ async fn thumbnail_link_serves_the_original_until_it_exists(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(&mut owner, &channel, "p.jpg", "image/jpeg", &phone_photo()).await;
@@ -284,14 +284,13 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
         .send(Method::DELETE, &format!("/api/messages/{message_id}"), None)
         .await;
     assert!(deleted.status.is_success(), "{}", deleted.body);
-    let mut queued: Vec<String> = sqlx::query_scalar(
+    let queued: Vec<String> = sqlx::query_scalar(
         "SELECT object_key FROM storage_cleanup WHERE object_key LIKE $1 ORDER BY object_key",
     )
     .bind(format!("att/{id}%"))
     .fetch_all(&pool)
     .await
     .unwrap();
-    queued.sort();
     assert_eq!(
         queued,
         [
@@ -302,7 +301,7 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn existing_pictures_are_backfilled(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -342,7 +341,7 @@ async fn existing_pictures_are_backfilled(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn clients_hear_when_the_thumbnails_are_there(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -380,7 +379,7 @@ async fn clients_hear_when_the_thumbnails_are_there(pool: PgPool) {
     assert_eq!(edited, None, "thumbnails are no edit");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_failed_strip_put_keeps_the_upload(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let photo = phone_photo();
@@ -420,7 +419,7 @@ async fn a_failed_strip_put_keeps_the_upload(pool: PgPool) {
     assert_eq!(sent["attachments"][0]["id"], id.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_that_keeps_killing_the_worker_is_given_up(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let id = upload(
@@ -454,7 +453,7 @@ async fn a_picture_that_keeps_killing_the_worker_is_given_up(pool: PgPool) {
     assert!(attachment.get("thumbnail").is_none(), "{attachment}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     // 64x48 pixels written by libavif, with Exif (camera and position) and
@@ -481,7 +480,7 @@ async fn an_avif_is_a_plain_file_without_its_metadata(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn heic_from_android_is_a_plain_file(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool.clone()).await;
     let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic....";

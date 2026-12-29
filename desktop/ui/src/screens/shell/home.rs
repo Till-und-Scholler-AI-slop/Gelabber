@@ -11,7 +11,8 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, ButtonSize};
 
-/// `startPlace`: where "/" goes; `None` while the lists still load.
+/// `startPlace`: sends "/" on. True when it did or still waits for the
+/// lists, false when the welcome is to be drawn.
 pub fn redirect(ui: &Ui, app: &mut AppCtx) -> bool {
     let (servers_loaded, servers, dms_loaded, dms, user) = app.client.with_state(|s| {
         (

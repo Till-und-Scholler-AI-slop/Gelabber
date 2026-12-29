@@ -86,6 +86,18 @@ jobs:
           fi
           echo "candidate=$candidate" | tee -a "$GITHUB_OUTPUT"
 
+      # An earlier green run of this pull request with the same tree on the same
+      # base: then no area runs again (GEL-772). A re-run by hand runs them all.
+      - name: Earlier run of this tree
+        id: repeat
+        if: >-
+          github.event_name == 'pull_request' && github.run_attempt == 1 &&
+          steps.candidate.outputs.candidate != 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/workflows/scripts/tested_tree.py repeated | tee -a "$GITHUB_OUTPUT"
+
       # A pull request checks out its merge commit; the first parent is the base.
       # --no-renames lists a move's source too; quotePath=false leaves non-ASCII paths unquoted.
       # A push runs the areas its commits touch, as a pull request does (GEL-360);
@@ -101,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NEVER_MERGED: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.base_ref == 'main' }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
-          REUSED_RUN: ${{ steps.reuse.outputs.run }}
+          REUSED_RUN: ${{ steps.reuse.outputs.run || steps.repeat.outputs.run }}
           BEFORE: ${{ steps.reuse.outputs.since || github.event.before }}
         run: |
           set -euo pipefail
@@ -112,11 +124,11 @@ jobs:
             # Its diff only decides whether MinIO builds from source.
             echo "Release candidate: every area runs, so that main can reuse this run." | tee -a "$GITHUB_STEP_SUMMARY"
             git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = pull_request ]; then
-            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
           elif [ -n "$REUSED_RUN" ]; then
             echo "Run $REUSED_RUN passed this tree: no area runs again." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = pull_request ]; then
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --pull-request >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "A push to main that reuses no run checks every area." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py --all < /dev/null >> "$GITHUB_OUTPUT"
@@ -146,7 +158,7 @@ jobs:
           fi
 
       - name: Record the tested tree
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !steps.repeat.outputs.run
         env:
           AREAS: ${{ toJSON(steps.areas.outputs) }}
           CANDIDATE: ${{ steps.candidate.outputs.candidate }}
@@ -183,6 +195,9 @@ jobs:
       # Clippy's dependencies (GEL-585). Pushes save, pull requests only read.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           save-if: ${{ github.event_name == 'push' }}
           workspaces: backend -> target
@@ -310,6 +325,9 @@ jobs:
       # zizmor's cache-poisoning: the image above is only loaded for the build, never published.
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3 # zizmor: ignore[cache-poisoning]
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           cache-on-failure: true
           # Pushes save, pull requests only read: per-PR copies (~900 MB)
@@ -424,6 +442,14 @@ jobs:
             fi
             sleep 1
           done
+
+      # Each database test copies the migrated schema instead of replaying
+      # every migration. Where this fails, the tests
+      # apply the migrations themselves and report the broken one.
+      - name: Migrated template database
+        run: |
+          backend/build/migrated-template.sh gelabber-rust-postgres ||
+            echo "::warning::The template database has no schema, so every test applies the migrations itself."
 
       - name: Test workspace
         env:
@@ -744,7 +770,8 @@ jobs:
           if-no-files-found: ignore
 
   # The app images a pull request touches, built without pushing;
-  # publish-images.yml pushes them from main.
+  # publish-images.yml pushes them from main. Not api and web when only their
+  # sources changed (SOURCES in changes.py, GEL-773).
   images:
     name: Image ${{ matrix.name }}
     needs: changes
@@ -941,7 +968,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/workflows/scripts/flaky_tests.py issues junit
 
-  # The one required check: red if any job that ran failed or was cancelled.
   # Branch name, issue link, base and the release freeze on main (GEL-517); forks keep their names.
   pr-rules:
     name: Branch rules
@@ -963,6 +989,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/workflows/scripts/pr_rules.py
 
+  # The one required check: red if any job that ran failed or was cancelled.
   ci-ok:
     name: ci-ok
     if: always()

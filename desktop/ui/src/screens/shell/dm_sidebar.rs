@@ -297,7 +297,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 .collect();
             let preferred = dms.iter().position(|dm| active == Some(dm.id()));
             let roved = common::rove(ui, Id::unique("dm-list"), &nav, preferred);
-            common::list_hint(ui, area, Id::unique("dm-list"), common::list_hint_text());
+            common::list_hint(ui, area, Id::unique("dm-list"), shell::channels_key_hint());
             let drafts = crate::screens::chat::with_drafts(ui.ctx());
             for (i, conversation) in dms.iter().enumerate() {
                 let id = conversation.id();
@@ -701,7 +701,9 @@ fn friend_nav(ui: &mut Ui, app: &mut AppCtx, rect: Rect) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
+    use crate::app::testkit::{
+        FakeApi, Reply, launcher, wait_for, wait_for_label, wait_until_idle, workspace,
+    };
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::Queryable;
     use serde_json::json;
@@ -880,6 +882,9 @@ mod tests {
                 .iter()
                 .all(|id| api.gateway.subscribed(id, Some(id)))
         });
+        // The list is read again once the socket is open, and the stand-in's
+        // answer knows nothing of the message pushed below.
+        wait_until_idle(&mut h);
         wait_for_label(&mut h, "Du: Bis morgen");
         let row = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, name: &str| {
             h.get_by_label(name).rect()

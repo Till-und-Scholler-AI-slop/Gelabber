@@ -475,7 +475,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         Rect::from_min_size(pos2(home.left(), rect.top() + 52.0), home.size()),
     );
 
-    // Servers: 8px padding, 60px rows; the footer follows the list.
+    // Servers: 8px padding; the footer follows the list.
     let own: Option<Uuid> = app
         .client
         .with_state(|s| s.servers.iter().map(|x| x.id).collect::<Vec<_>>())
@@ -637,7 +637,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     } else {
         common::Roved::default()
     };
-    common::list_hint(ui, list, Id::unique("rail-list"), common::list_hint_text());
+    common::list_hint(
+        ui,
+        list,
+        Id::unique("rail-list"),
+        shell::channels_key_hint(),
+    );
     // A click on a "Neue Erwähnung" pill: the row to scroll to.
     let reveal_id = Id::unique("rail-reveal");
     let reveal: Option<usize> = ui.ctx().data_mut(|d| d.remove_temp(reveal_id));

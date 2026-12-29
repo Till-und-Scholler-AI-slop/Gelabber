@@ -1303,6 +1303,15 @@ describe("composer long text (GEL-185)", () => {
     expect(await input.files[0]!.text()).toBe("a".repeat(2001));
   });
 
+  it("counts no blank ends, which are not sent", async () => {
+    const { screen, field } = await renderComposer();
+    await userEvent.fill(field, `${"a".repeat(2000)}\n `);
+    await expect.element(screen.getByText("0 Zeichen übrig")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Senden" }))
+      .toBeEnabled();
+  });
+
   it("keeps the draft when the text file does not fit", async () => {
     const { screen, field } = await renderComposer();
     await userEvent.click(field);

@@ -36,9 +36,8 @@ pub const ROLE_DESCRIPTION_MAX: usize = 100;
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
 /// The palette colours, in swatch order: a role's colour and second colour
-/// (GEL-323, GEL-82) and a person's name colour (GEL-82). The first six are
-/// all a server before v0.19 knows. Migrations 0056 and 0124 list the same
-/// names, so a new one needs a migration as well.
+/// (GEL-323, GEL-82) and a person's name colour (GEL-82). Migrations 0056 and
+/// 0124 list the same names, so a new one needs a migration as well.
 pub const PALETTE: [&str; 12] = [
     "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
     "fuchsia",

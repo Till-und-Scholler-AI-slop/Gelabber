@@ -28,12 +28,13 @@ def run(args, cwd, timeout=300):
 def changed_files(root):
     """Paths changed in the working tree, staged, untracked or in commits no remote has."""
     paths = set()
-    for args in (['git', 'diff', '--name-only', 'HEAD'],
-                 ['git', 'ls-files', '--others', '--exclude-standard'],
-                 ['git', 'log', '--name-only', '--format=', 'HEAD', '--not', '--remotes']):
+    # -z: without it git quotes a path with an umlaut, and no such file exists.
+    for args in (['git', 'diff', '-z', '--name-only', 'HEAD'],
+                 ['git', 'ls-files', '-z', '--others', '--exclude-standard'],
+                 ['git', 'log', '-z', '--name-only', '--format=', 'HEAD', '--not', '--remotes']):
         code, out = run(args, root, timeout=30)
         if code == 0:
-            paths.update(line for line in out.splitlines() if line)
+            paths.update(path for path in out.split('\0') if path)
     return sorted(paths)
 
 
@@ -111,7 +112,7 @@ def main():
             cache = None
             continue  # the tool could not start: not this change's fault
         if code != 0:
-            failures.append(f'## {name} failed: {" ".join(args)} (in {cwd.relative_to(root) or "."})\n'
+            failures.append(f'## {name} failed: {" ".join(args)} (in {cwd.relative_to(root)})\n'
                             + '\n'.join(out.splitlines()[-TAIL:]))
     if not failures:
         if cache:

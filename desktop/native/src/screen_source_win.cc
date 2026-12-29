@@ -16,12 +16,11 @@
 // waits. GraphicsCapturePicker is agile and marked for both apartments, and
 // its UI runs outside this process; a desktop app has to give it an owner
 // window (IInitializeWithWindow) and documents calling it from that window's
-// UI thread. The owner here is the app's own top-level window (the Tauri
-// window, which belongs to the UI thread of the Rust side), found by the
-// core: no handle crosses the C ABI, and so none can come from the page. The
-// picker is called from this STA thread rather than from that UI thread:
-// the core has no way onto the Tauri event loop, and an STA with its own
-// message loop is what the picker gets on a UI thread as well, so the
+// UI thread. The owner here is the app's own top-level window (which belongs
+// to the UI thread of the Rust side), found by the core: no handle crosses the
+// C ABI. The picker is called from this STA thread rather than from that UI
+// thread: the core has no way onto the app's event loop, and an STA with its
+// own message loop is what the picker gets on a UI thread as well, so the
 // completion and any calls the picker makes back into this apartment are
 // delivered while the thread waits. The frame pool is free-threaded
 // (CreateFreeThreaded) and polled on the same thread at the requested rate,
@@ -140,8 +139,7 @@ namespace gelabber
 		}
 
 		// The window the picker opens over: the app's own, preferring the one
-		// in the foreground, where the user has just clicked. The webview's
-		// windows are children of the app's window, not top-level.
+		// in the foreground, where the user has just clicked.
 		HWND OwnerWindow()
 		{
 			if (HWND foreground = GetForegroundWindow())

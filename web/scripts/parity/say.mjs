@@ -261,8 +261,8 @@ if (command === "post") {
   const channel =
     target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
   if (!channel) throw new Error(`unknown channel ${target}`);
-  // A leading "image=<file>" attaches web/public/images/living-room/<file>,
-  // "file=<file>" the text file scripts/parity/files/<file>, and "spoiler="
+  // A leading "image=<file>" attaches the picture scripts/parity/files/<file>,
+  // "file=<file>" the text file of that name there, and "spoiler="
   // before either marks the file as a spoiler (GEL-112). A leading
   // "ghost=<emoji>" reacts with it and then deletes the row in the database,
   // without an event: open clients keep showing a message the server no
@@ -295,11 +295,7 @@ if (command === "post") {
     text = rest.join(" ");
     const image = file.startsWith("image=");
     const filename = file.slice(file.indexOf("=") + 1);
-    const data = await readFile(
-      image
-        ? join(here, "../../public/images/living-room", filename)
-        : join(here, "files", filename),
-    );
+    const data = await readFile(join(here, "files", filename));
     const presigned = await call("POST", `/channels/${channel}/attachments`, {
       filename,
       content_type: image ? "image/png" : "text/plain",

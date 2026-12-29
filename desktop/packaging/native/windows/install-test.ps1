@@ -1,7 +1,8 @@
 # gelabber-native-windows-x64-setup.exe (current directory) as a user runs it,
 # then as the app's updater does (shortcuts kept, the app restarted with its
-# arguments), then its uninstaller; each time it checks what is installed and
-# what is left. Installs into this account: run it on a test machine only.
+# arguments), then its uninstaller, silent and by hand with the sign-in deleted;
+# each time it checks what is installed and what is left. Installs into this
+# account: run it on a test machine only.
 # $CARGO_TARGET_DIR\release\gelabber.exe is the binary the installer must hold;
 # in a build that signs (GELABBER_AUTHENTICODE) the signed files of the stage are
 # (GELABBER_INSTALLER_STAGE), and Windows must accept their signatures.
@@ -64,9 +65,11 @@ function Installed($shortcuts) {
     if ($aumid -ne $id) { throw "$shortcut has the AppUserModelId '$aumid', not $id" }
   }
 }
-function Removed {
+# The uninstaller, silent or with $answers, which presses its buttons.
+function Removed([scriptblock]$answers) {
   $started = (Get-Date).ToUniversalTime()
-  Start-Process -FilePath (Join-Path $install 'uninstall.exe') -ArgumentList '/S'
+  $uninstaller = Join-Path $install 'uninstall.exe'
+  if ($answers) { Start-Process -FilePath $uninstaller; & $answers } else { Start-Process -FilePath $uninstaller -ArgumentList '/S' }
   $left = {
     @($install, $lnk, $desktop, $uninstallKey, "HKCU:\Software\Classes\AppUserModelId\$id", $schemeKey) |
       Where-Object { Test-Path -LiteralPath $_ }
@@ -81,9 +84,42 @@ function Removed {
     try { Remove-Item -LiteralPath $file -ErrorAction Stop; "${file}: deletes now" } catch { "${file}: does not delete now: $($_.Exception.Message)" }
   }
   if ($rest) { throw "left behind by the uninstaller: $($rest -join ', ')" }
-  if (-not (Test-Path -LiteralPath 'HKCU:\Software\Gelabber\Gelabber')) {
+  if (-not $answers -and -not (Test-Path -LiteralPath 'HKCU:\Software\Gelabber\Gelabber')) {
     throw "the uninstaller removed the installer's note of the folder without being asked"
   }
+}
+Add-Type -Namespace Native -Name Dialog -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int size);
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+[DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+# Presses button $id of the uninstaller's dialog once it can be pressed.
+function Press($id) {
+  $deadline = (Get-Date).AddMinutes(1)
+  while ((Get-Date) -lt $deadline) {
+    $dialog = [IntPtr]::Zero
+    while (($dialog = [Native.Dialog]::FindWindowEx([IntPtr]::Zero, $dialog, '#32770', [NullString]::Value)) -ne [IntPtr]::Zero) {
+      $title = [Text.StringBuilder]::new(200)
+      $null = [Native.Dialog]::GetWindowText($dialog, $title, 200)
+      $button = [Native.Dialog]::GetDlgItem($dialog, $id)
+      if ("$title" -like 'Gelabber*' -and $button -ne [IntPtr]::Zero -and [Native.Dialog]::IsWindowEnabled($button)) {
+        # WM_COMMAND
+        $null = [Native.Dialog]::PostMessage($dialog, 0x111, [IntPtr]$id, [IntPtr]::Zero)
+        return
+      }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "the uninstaller showed no button $id"
+}
+# Sign-ins as the app keeps them (session.rs, accounts.rs), and another program's.
+$signIns = 'Gelabber/https://gelabber.invalid', 'Gelabber/https://gelabber.invalid#00000000-0000-0000-0000-000000000001'
+$foreign = 'NotGelabber/https://gelabber.invalid'
+function Kept($targets) {
+  $list = cmdkey /list | Out-String
+  @($targets | Where-Object { $list -match "target=$([regex]::Escape($_))\s" })
 }
 $setup = (Resolve-Path gelabber-native-windows-x64-setup.exe).Path
 # A check that only ever passes proves nothing: the app before it was signed, and no timestamp.
@@ -122,4 +158,15 @@ foreach ($process in $restarted) {
 }
 Remove-Item Env:GELABBER_SMOKE
 Installed @($lnk, $desktop)
+foreach ($target in @($signIns) + $foreign) { $null = cmdkey "/generic:$target" /user:install-test /pass:install-test }
 Removed
+if ((Kept $signIns).Count -ne 2) { throw 'the silent uninstaller deleted the sign-in' }
+# Removed by hand, "Also delete Gelabber's settings and sign-in" answered with
+# Yes (GEL-816): Uninstall, Yes, Close.
+Run $setup '/S' 10
+Removed { Press 1; Press 6; Press 1 }
+$rest = @(Kept $signIns)
+if ($rest) { throw "the uninstaller left the sign-in behind: $($rest -join ', ')" }
+if (-not (Kept $foreign)) { throw "the uninstaller deleted another program's credential" }
+if (Test-Path -LiteralPath 'HKCU:\Software\Gelabber\Gelabber') { throw "the uninstaller kept the installer's note of the folder" }
+$null = cmdkey "/delete:$foreign"

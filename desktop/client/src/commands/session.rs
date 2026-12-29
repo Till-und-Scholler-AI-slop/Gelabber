@@ -242,14 +242,6 @@ impl Client {
         });
     }
 
-    /// `GET /api/auth/mail` for the login page into `State::mail`.
-    pub fn load_mail_status(&self) {
-        let http = self.http().clone();
-        self.run("mail", async move { http.mail_status().await }, |s, m| {
-            s.mail = Some(m)
-        });
-    }
-
     // ---------------------------------------------------------- workspace
 
     /// The web's startup request set (servers, DMs, unread, notification

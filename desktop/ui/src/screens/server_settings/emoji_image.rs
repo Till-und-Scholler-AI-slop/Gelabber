@@ -26,15 +26,14 @@ pub(super) fn prepare(bytes: &[u8]) -> Result<Picture, String> {
     if bytes.len() > MAX_BYTES {
         return Err(texts::emoji_too_large().into());
     }
-    let unreadable = || controls::unreadable();
-    let format = image::guess_format(bytes).map_err(|_| unreadable())?;
-    if moves(bytes, format).map_err(|_| unreadable())? {
+    let format = image::guess_format(bytes).map_err(|_| controls::unreadable())?;
+    if moves(bytes, format).map_err(|_| controls::unreadable())? {
         return Err(texts::emoji_animated().into());
     }
     // The reader refuses a picture that would not fit in memory.
     let mut picture = ImageReader::with_format(Cursor::new(bytes), format)
         .decode()
-        .map_err(|_| unreadable())?;
+        .map_err(|_| controls::unreadable())?;
     if picture.width().max(picture.height()) > MAX_EDGE {
         picture = picture.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Lanczos3);
     }

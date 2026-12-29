@@ -28,7 +28,7 @@ use axum::http::header::{
     IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{Json, Response};
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -786,7 +786,6 @@ async fn media(
         .status(StatusCode::OK)
         .body(Body::from_stream(stream))
         .map_err(|err| ApiError::Internal(err.to_string()))
-        .map(IntoResponse::into_response)
 }
 
 #[cfg(test)]

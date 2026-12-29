@@ -33,11 +33,7 @@ export function VersionGateView({
   return notice === "unsupported" ? <VersionUnsupportedView /> : children;
 }
 
-export function VersionUnsupportedView({
-  onReload = reload,
-}: {
-  onReload?: () => void;
-}) {
+function VersionUnsupportedView() {
   const t = useT(shell);
   return (
     <AuthFrame>
@@ -45,7 +41,7 @@ export function VersionUnsupportedView({
         <h1 id="version-title">{t("version.unsupportedTitle")}</h1>
         <p className="auth-lead">{t("version.unsupported")}</p>
         <div className="auth-actions">
-          <Button variant="primary" size="lg" onClick={onReload}>
+          <Button variant="primary" size="lg" onClick={reload}>
             {t("version.reload")}
           </Button>
         </div>
@@ -67,11 +63,9 @@ export function VersionNotice() {
 export function VersionNoticeView({
   show,
   inCall,
-  onReload = reload,
 }: {
   show: boolean;
   inCall: boolean;
-  onReload?: () => void;
 }) {
   const t = useT(shell);
   const text = t(inCall ? "version.newVersionInCall" : "version.newVersion");
@@ -88,7 +82,7 @@ export function VersionNoticeView({
         >
           <p>{text}</p>
           {inCall ? null : (
-            <Button size="sm" variant="primary" onClick={onReload}>
+            <Button size="sm" variant="primary" onClick={reload}>
               {t("version.reload")}
             </Button>
           )}

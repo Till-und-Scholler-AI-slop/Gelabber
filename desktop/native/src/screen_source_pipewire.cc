@@ -4,8 +4,7 @@
 // The portal talks D-Bus through GLib and dispatches its replies on the
 // thread-default GMainContext of the thread that started the request. The
 // capture thread owns such a context and iterates it between frames, so the
-// picker works without a GLib main loop in the host (Tauri's GTK loop or none
-// at all in tests).
+// picker works without a GLib main loop in the host.
 
 #include "local_video_source.h"
 

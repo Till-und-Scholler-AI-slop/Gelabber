@@ -22,7 +22,23 @@ pub mod pictures;
 pub mod slow_redis;
 pub mod ws;
 
+/// The migrations of every test database, for
+/// `#[sqlx::test(migrator = "crate::common::MIGRATOR")]`. A bare
+/// `#[sqlx::test]` writes all of them into each test again, which the
+/// compiler then expands anew after every edit.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 pub const SESSION: &str = "gelabber_session";
+
+/// Empties the database of a `#[sqlx::test(migrations = false)]` test, which
+/// starts from an older schema: `migrated-template.sh` hands out databases that
+/// hold today's already.
+pub async fn without_schema(pool: &PgPool) {
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        .execute(pool)
+        .await
+        .expect("emptying the test database");
+}
 
 /// What `mailer` sent, once every mail task spawned so far has ended
 /// ([`gelabber_api::mail::Mailer::settled`]): a mail missing then is not
@@ -161,7 +177,6 @@ pub fn ws_state_with(pool: PgPool, settings: &[(&str, String)]) -> AppState {
             "API_WS_REPLAY" => Some("8".to_owned()),
             "API_WS_IDLE_MS" => Some("30000".to_owned()),
             "API_WS_PRESENCE_TTL_MS" => Some("2000".to_owned()),
-            "API_WS_TYPING_TTL_MS" => Some("400".to_owned()),
             _ => None,
         }
     })
@@ -211,7 +226,6 @@ pub fn ws_state_idle(pool: PgPool, idle_ms: u64) -> AppState {
         "API_WS_REPLAY" => Some("8".to_owned()),
         "API_WS_IDLE_MS" => Some(idle_ms.to_string()),
         "API_WS_PRESENCE_TTL_MS" => Some("2000".to_owned()),
-        "API_WS_TYPING_TTL_MS" => Some("400".to_owned()),
         _ => None,
     })
     .expect("idle ws test config");
@@ -290,7 +304,7 @@ impl Client {
         befriend(&self.db, self.user_id(), other).await;
     }
 
-    /// Same as [`Self::new`] but with a live Redis (ticket mint / gateway).
+    /// Same as [`Self::new`] but with the short gateway timings of [`ws_state`].
     pub fn with_redis(pool: PgPool) -> Self {
         Self::with_state(ws_state(pool))
     }

@@ -77,7 +77,7 @@ function App({ stage = true }: { stage?: boolean }) {
             screen
             sourceWatch={{
               watching,
-              toggle: () => toggleSourceWatch("jonas", "s"),
+              toggle: () => toggleSourceWatch("jonas"),
               owner: "jonas",
             }}
           />

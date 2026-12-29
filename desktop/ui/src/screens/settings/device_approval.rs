@@ -462,9 +462,9 @@ mod tests {
     }
 
     /// A code that cannot be one is said at once; one the server does not
-    /// know is said under the field; after five the wait is the form's.
+    /// know is said under the field.
     #[test]
-    fn wrong_codes_are_said_at_the_field_and_then_wait() {
+    fn wrong_codes_are_said_at_the_field() {
         let _config = TempConfig::new("security-device-approve-wrong");
         let (api, sent) = server(false);
         let mut h = security(&api);

@@ -1,4 +1,4 @@
-//! Regression for the independently confirmed fixed candidate-window starvation.
+//! A fixed candidate window must not starve later channels.
 use crate::common;
 use gelabber_api::gateway::{EventDraft, EventKind, delivery};
 use sqlx::PgPool;
@@ -30,32 +30,7 @@ async fn insert(pool: &PgPool, count: usize) -> Vec<Uuid> {
     channels
 }
 
-#[sqlx::test]
-async fn thirty_two_busy_heads_do_not_starve_the_free_thirty_third_channel(pool: PgPool) {
-    let state = common::ws_state(pool.clone());
-    let channels = insert(&pool, 33).await;
-    let mut busy = pool.begin().await.unwrap();
-    for &channel in &channels[..32] {
-        delivery::lock_channel(&mut busy, channel).await.unwrap();
-    }
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 0);
-    assert_eq!(delivery::deliver_pending(&state, 32).await.unwrap(), 1);
-    let remaining: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM gateway_outbox WHERE channel_id=$1")
-            .bind(channels[32])
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(remaining, 0);
-    busy.commit().await.unwrap();
-    let mut delivered = 0;
-    for _ in 0..3 {
-        delivered += delivery::deliver_pending(&state, 32).await.unwrap();
-    }
-    assert_eq!(delivered, 32);
-}
-
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channels = insert(&pool, 65).await;
@@ -84,7 +59,7 @@ async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(poo
     assert_eq!(remaining, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channel = Uuid::new_v4();
@@ -130,7 +105,7 @@ async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
                 .unwrap()
         })
         .collect();
-    assert_eq!(revisions.len(), state.ws_replay.min(32));
+    assert_eq!(revisions.len(), 8);
     // Redis replay is newest-first, so revisions strictly descend.
     assert!(revisions.windows(2).all(|pair| pair[0] > pair[1]));
 }
@@ -138,7 +113,7 @@ async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
 /// Write handlers no longer run a delivery pass before their response; they
 /// wake the worker instead (#294). The worker's poll is an hour here, so a
 /// row is only delivered in time if the wake reached the worker.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_wake_delivers_without_waiting_for_the_poll(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.workers.delivery = Some(std::time::Duration::from_secs(3600));

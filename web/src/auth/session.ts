@@ -745,15 +745,18 @@ export async function changePassword(
   password: string,
   code?: string,
 ): Promise<User> {
-  const session = await api<SessionResponse>("/auth/password", {
-    method: "POST",
-    body: { current_password: currentPassword, password, code },
-  });
+  const session = await api<SessionResponse & { user: User }>(
+    "/auth/password",
+    {
+      method: "POST",
+      body: { current_password: currentPassword, password, code },
+    },
+  );
   // Ending the old sessions dropped this browser's push subscription too.
   void syncPush().catch(() => {
     // Push is extra; the next start subscribes again.
   });
-  return session.user as User;
+  return session.user;
 }
 
 /**
@@ -765,14 +768,17 @@ export async function setPassword(
   password: string,
   code?: string,
 ): Promise<User> {
-  const session = await api<SessionResponse>("/auth/password", {
-    method: "POST",
-    body: { password, code },
-  });
+  const session = await api<SessionResponse & { user: User }>(
+    "/auth/password",
+    {
+      method: "POST",
+      body: { password, code },
+    },
+  );
   void syncPush().catch(() => {
     // Push is extra; the next start subscribes again.
   });
-  return session.user as User;
+  return session.user;
 }
 
 /**
@@ -988,16 +994,6 @@ export function turnOffAuthenticator(code: string): Promise<SignInMethods> {
 }
 
 /**
- * Optimistic: the new name/avatar show up at once; on error the previous
- * user is restored and the error goes back to the form. A username waits for
- * the server: it may belong to someone else.
- *
- * The user id and generation are captured before the request. Success and
- * rollback both no-op once that stamp is stale, so a slow PATCH from the
- * previous account cannot overwrite whoever is signed in now. A response
- * that actually changes the user id still goes through `applySession`.
- */
-/**
  * Profile writes in flight, for every profile form of this tab. The count
  * lives here, not in the form: a write keeps running after its form
  * unmounts, and a form mounted again meanwhile must not start a second one,
@@ -1025,6 +1021,16 @@ export function claimProfileWrite(): (() => void) | null {
   };
 }
 
+/**
+ * Optimistic: the new name/avatar show up at once; on error the previous
+ * user is restored and the error goes back to the form. A username waits for
+ * the server: it may belong to someone else.
+ *
+ * The user id and generation are captured before the request. Success and
+ * rollback both no-op once that stamp is stale, so a slow PATCH from the
+ * previous account cannot overwrite whoever is signed in now. A response
+ * that actually changes the user id still goes through `applySession`.
+ */
 export async function updateProfile(patch: ProfilePatch): Promise<User> {
   const previous = useSession.getState().user;
   const stamp = takeStamp();

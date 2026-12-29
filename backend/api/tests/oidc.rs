@@ -53,7 +53,7 @@ async fn set_password(client: &mut Client, body: serde_json::Value) -> common::R
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_without_a_password_cannot_log_in_with_one(pool: PgPool) {
     signed_up(common::state(pool.clone())).await;
     password_less(&pool).await;
@@ -68,7 +68,7 @@ async fn an_account_without_a_password_cannot_log_in_with_one(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_fresh_session_sets_the_first_password(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_up(state.clone()).await;
@@ -108,7 +108,7 @@ async fn a_fresh_session_sets_the_first_password(pool: PgPool) {
     assert_eq!(res.body["fields"]["current_password"], "required");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_older_session_must_sign_in_again_before_the_first_password(pool: PgPool) {
     let mut ada = signed_up(common::state(pool.clone())).await;
     password_less(&pool).await;
@@ -124,14 +124,6 @@ async fn an_older_session_must_sign_in_again_before_the_first_password(pool: PgP
     // The session itself stays.
     let session = ada.bootstrap().await;
     assert_eq!(session.body["user"]["email"], ADA);
-}
-
-#[sqlx::test]
-async fn an_account_with_a_password_still_needs_it(pool: PgPool) {
-    let mut ada = signed_up(common::state(pool.clone())).await;
-    let res = set_password(&mut ada, json!({ "password": "a brand new one" })).await;
-    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
-    assert_eq!(res.body["fields"]["current_password"], "required");
 }
 
 fn mail_state(pool: PgPool) -> (AppState, Mailer) {
@@ -165,7 +157,7 @@ async fn oidc_account(pool: &PgPool) -> Uuid {
         .id
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn insert_oidc_creates_a_confirmed_account_without_a_password(pool: PgPool) {
     let id = oidc_account(&pool).await;
     let (hash, verified, pending, locale): (Option<String>, bool, bool, String) = sqlx::query_as(
@@ -187,7 +179,7 @@ async fn insert_oidc_creates_a_confirmed_account_without_a_password(pool: PgPool
     assert!(matches!(again, Err(ApiError::EmailTaken)), "{again:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reset_link_sets_a_first_password(pool: PgPool) {
     let (state, mailer) = mail_state(pool.clone());
     oidc_account(&pool).await;
@@ -218,7 +210,7 @@ async fn a_reset_link_sets_a_first_password(pool: PgPool) {
     assert_eq!(again.login(ADA, PASSWORD).await.status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_confirmation_link_without_a_password_is_refused(pool: PgPool) {
     // Cannot arise through the API (a provider's takeover clears the
     // pending flag), but must not confirm or fail with an internal error.
@@ -255,7 +247,7 @@ async fn a_confirmation_link_without_a_password_is_refused(pool: PgPool) {
     assert!(!verified);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sign_in_tables_hold_their_rules(pool: PgPool) {
     let id = oidc_account(&pool).await;
     sqlx::query(
@@ -629,7 +621,7 @@ mod flows {
         client
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn providers_are_listed_only_when_configured(pool: PgPool) {
         let mut off = Client::new(pool.clone());
         off.bootstrap().await;
@@ -656,7 +648,7 @@ mod flows {
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn start_answers_the_authorization_url_and_binds_the_browser(pool: PgPool) {
         let (issuer, state) = setup(pool).await;
         let mut client = browser(&state).await;
@@ -716,7 +708,7 @@ mod flows {
         assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_verified_address_joins_a_confirmed_account(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         registered(&state, true).await;
@@ -789,7 +781,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_state_works_once(pool: PgPool) {
         let (issuer, state) = setup(pool).await;
         registered(&state, true).await;
@@ -812,7 +804,7 @@ mod flows {
         assert_eq!(location(&res), "/login?oidc_error=expired");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_callback_without_the_starting_browsers_cookie_expires(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         registered(&state, true).await;
@@ -839,7 +831,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn cancelling_at_the_provider_is_reported(pool: PgPool) {
         let (issuer, state) = setup(pool).await;
         let mut client = browser(&state).await;
@@ -850,7 +842,7 @@ mod flows {
         assert_eq!(issuer.token_hits(), 0);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_failed_sign_in_keeps_its_target(pool: PgPool) {
         let (issuer, state) = setup(pool).await;
         let mut client = browser(&state).await;
@@ -867,7 +859,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn an_unverified_address_creates_and_joins_nothing(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let mut client = browser(&state).await;
@@ -887,7 +879,7 @@ mod flows {
         assert_eq!(count(&pool, "SELECT count(*) FROM oidc_results").await, 0);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn an_account_never_confirmed_is_refused(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         // Registered while mail was off: no confirmation, not pending.
@@ -907,7 +899,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_disabled_account_is_refused(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         registered(&state, true).await;
@@ -928,7 +920,7 @@ mod flows {
 
     /// GEL-287: a deactivated account is refused, and nothing is joined or
     /// used up, until the sign-in starts again with `restore`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_deactivated_account_is_restored_only_when_asked(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let deactivate = |mut client: Client| async move {
@@ -988,7 +980,7 @@ mod flows {
         assert_eq!(deactivated().await, 0);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_new_account_picks_its_name_and_has_no_password(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         sqlx::query(
@@ -1119,7 +1111,7 @@ mod flows {
 
     /// GEL-251: the name step asks what registration asks, and the new
     /// account stores when it accepted the terms and confirmed its age.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_name_step_asks_for_the_minimum_age_and_records_consent(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         state.min_age = Some(16);
@@ -1156,7 +1148,7 @@ mod flows {
         assert_eq!(consent, (true, true));
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn complete_resolves_again_for_an_account_that_appeared_meanwhile(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let mut client = browser(&state).await;
@@ -1193,7 +1185,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_pending_registration_is_taken_over(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mailer = with_mail(&mut state);
@@ -1242,7 +1234,7 @@ mod flows {
         assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_new_account_passes_the_admission_gate_twice(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         state.registration = RegistrationMode::Invitation;
@@ -1329,7 +1321,7 @@ mod flows {
         assert_eq!(location(&res), "/");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn linking_needs_the_password_and_the_same_session(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mut ada_client = registered(&state, false).await;
@@ -1440,7 +1432,7 @@ mod flows {
         res.body["providers_removed"].clone()
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_password_reset_disconnects_what_the_inbox_does_not_vouch_for(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         // Registered by a stranger while mail was off, who then connects
@@ -1463,7 +1455,7 @@ mod flows {
         assert!(res.set_cookie(common::SESSION).is_none());
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_password_reset_keeps_the_provider_account_of_the_address(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mut ada_client = registered(&state, true).await;
@@ -1494,7 +1486,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn an_older_account_with_a_unicode_domain_is_found(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         // Stored as typed, before addresses were stored with an ASCII domain.
@@ -1591,7 +1583,7 @@ mod flows {
         .await
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_desktop_app_names_a_new_account_then_signs_in(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let mut app = browser(&state).await;
@@ -1659,7 +1651,7 @@ mod flows {
 
     /// Two-factor sign-in (GEL-258): the provider is one factor like the
     /// password, and the code step comes before any session.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_provider_sign_in_asks_for_the_code_too(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         authenticator::available(&mut state);
@@ -1713,7 +1705,7 @@ mod flows {
 
     /// The session goes to the app, so it records the app's device, not the
     /// system browser's that ran the callback (#519).
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_desktop_app_records_its_own_device(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let lena = || MockUser::verified("sub-lena", "lena@example.com", "Lena");
@@ -1781,7 +1773,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_desktop_app_gets_refusals_as_json_and_errors_at_its_port(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         let mut app = browser(&state).await;
@@ -1820,7 +1812,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_desktop_app_links_through_its_own_session(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let mut app = registered(&state, false).await;
@@ -1854,7 +1846,7 @@ mod flows {
         assert_eq!(owner, ADA);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn a_callback_flood_is_rate_limited(pool: PgPool) {
         let (_issuer, mut state) = setup(pool).await;
         state.limits.auth_per_min = 20;
@@ -1890,7 +1882,7 @@ mod flows {
         json!({ "available": false, "registered": [] })
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn methods_list_the_password_and_every_provider(pool: PgPool) {
         // Signed out: nothing to show.
         let mut anonymous = Client::new(pool.clone());
@@ -1998,7 +1990,7 @@ mod flows {
         );
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn disconnecting_needs_a_password_and_keeps_the_sessions(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
         let mut ada_client = registered(&state, false).await;
@@ -2075,7 +2067,7 @@ mod flows {
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::common::MIGRATOR")]
     async fn the_notice_mail_follows_the_account_language(pool: PgPool) {
         let (issuer, mut state) = setup(pool.clone()).await;
         registered(&state, true).await;

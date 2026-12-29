@@ -230,7 +230,7 @@ impl Gateway {
         op: &str,
     ) -> Result<(), ApiError> {
         let payload = serde_json::json!({"op":op,"c":channel}).to_string();
-        self.with_conn(|mut conn| {
+        self.with_redis(|mut conn| {
             let payload = payload.clone();
             async move {
             redis::Script::new("local last=tonumber(redis.call('GET',KEYS[2]) or '0'); if last >= tonumber(ARGV[1]) then return 0 end; redis.call('PUBLISH',KEYS[1],ARGV[2]); redis.call('SET',KEYS[2],ARGV[1]); return 1")
@@ -244,7 +244,7 @@ impl Gateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn busy_channel_does_not_starve_another_channels_outbox(pool: sqlx::PgPool) {
         let config = crate::Config::from_source(|key| match key {
             "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),

@@ -73,14 +73,9 @@ fi
 # First, or the build machine's core directory (also in it, for cargo run) wins.
 readelf -d "$pkg/gelabber" | grep -E '\((RUNPATH|RPATH)\)' | grep -qF '[$ORIGIN' ||
   fail "gelabber's rpath does not start with \$ORIGIN: it would not load the libgelabber_media.so next to it"
-if needed "$pkg/gelabber" | grep -qx libgelabber_media.so; then
-  found="$(env -u LD_LIBRARY_PATH ldd "$pkg/gelabber" | awk '$1 == "libgelabber_media.so" {print $3}')"
-  [ "$found" = "$pkg/libgelabber_media.so" ] ||
-    fail "gelabber loads libgelabber_media.so from ${found:-nowhere}, not from next to itself"
-else
-  # Until the call engine is linked in, nothing of the core is used.
-  echo "note: gelabber does not load libgelabber_media.so (no gm_* call in the binary)"
-fi
+found="$(env -u LD_LIBRARY_PATH ldd "$pkg/gelabber" | awk '$1 == "libgelabber_media.so" {print $3}')"
+[ "$found" = "$pkg/libgelabber_media.so" ] ||
+  fail "gelabber loads libgelabber_media.so from ${found:-nowhere}, not from next to itself"
 
 tarball="$out/$name.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner -C "$stage" -czf "$tarball" "$name"

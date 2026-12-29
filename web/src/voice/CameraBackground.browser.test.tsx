@@ -9,6 +9,7 @@ import {
   replaceBackground,
   releaseBackground,
   setBackgroundWorkerForTests,
+  useBackgroundProblem,
   type BackgroundWorker,
 } from "./background.ts";
 import type { FromWorker, ToWorker } from "./backgroundMessages.ts";
@@ -126,6 +127,24 @@ describe("the camera with a background effect on air", () => {
     expect(onAir()).toBeNull();
     expect(effect.terminated).toBe(true);
     expect(ended(cameras[0]!)).toBe(true);
+  });
+
+  it("blames the camera, not the effect, when it was unplugged while the effect loaded", async () => {
+    await render(<Toasts />);
+    configureVoice({
+      getUserMedia: async () => {
+        const camera = openCamera();
+        camera.getTracks().forEach((track) => track.stop());
+        return camera;
+      },
+    });
+    choose("blur");
+    turnCameraOn();
+    await expect
+      .element(page.getByText("Die Kamera ist nicht verfügbar."))
+      .toBeVisible();
+    expect(useBackgroundProblem.getState().effect).toBeNull();
+    expect(workers).toEqual([]);
   });
 
   it("turns the camera off when a picture takes over 40 ms, says so and offers it without the effect", async () => {

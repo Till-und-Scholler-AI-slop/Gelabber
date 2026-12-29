@@ -165,7 +165,6 @@ pub struct LiveCauses {
 impl LiveCauses {
     /// One more look at the connection: the figures of the own Live while it
     /// runs, and of each watched one.
-    #[cfg_attr(not(feature = "media"), allow(dead_code))]
     pub(crate) fn follow(
         &mut self,
         own: Option<(Uuid, &[Flow], &CallSettings, HardwareVideo)>,

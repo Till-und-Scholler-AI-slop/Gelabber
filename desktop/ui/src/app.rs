@@ -10,8 +10,9 @@ mod session;
 pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, Then, is_invite_redirect, safe_redirect, with_query};
-use session::{RETRY, mail_check};
+use session::mail_check;
 pub use session::{Session, SessionStatus, account_locale, account_time_format};
+pub(crate) use session::{retry_wait, unanswered};
 
 use std::time::Duration;
 
@@ -318,9 +319,9 @@ impl GelabberApp {
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.
-            Some(Err(e)) if e.status().is_none_or(|s| s >= 500 || s == 429) => {
+            Some(Err(e)) if unanswered(&e) => {
                 let failures = self.mail_retry.map_or(0, |(n, _)| n) + 1;
-                self.mail_retry = Some((failures, now + RETRY[failures.min(4) - 1]));
+                self.mail_retry = Some((failures, now + retry_wait(failures)));
             }
             Some(result) => {
                 self.mail_retry = None;
@@ -471,10 +472,8 @@ impl GelabberApp {
         screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);
         if signed_in {
-            let (status, refused) = self
-                .client
-                .with_state(|s| (s.gateway, s.gateway_refused.clone()));
-            screens::shell::connection::show(ui, status, refused.as_deref());
+            let (status, refused) = self.client.with_state(|s| (s.gateway, s.gateway_refused));
+            screens::shell::connection::show(ui, status, refused);
             // The operator's word to everyone (GEL-308).
             let notice = self.client.with_state(|s| s.notice.clone());
             screens::shell::operator_notice::show(&ctx, notice.as_ref());

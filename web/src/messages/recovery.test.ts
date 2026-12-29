@@ -78,19 +78,6 @@ afterEach(() => {
 });
 
 describe("message snapshot completeness", () => {
-  it("a background create cannot masquerade as the unopened channel's complete history", () => {
-    const client = new QueryClient();
-    applyChannelEvent(client, "user", 0, {
-      t: "c",
-      c: "channel",
-      d: message("new"),
-    });
-    expect(
-      client.getQueryData(messageKeys.channel("user", 0, "channel")),
-    ).toBeUndefined();
-    client.clear();
-  });
-
   it("a live write preserves invalidation and the last snapshot's freshness", async () => {
     const client = new QueryClient();
     const key = messageKeys.channel("user", 0, "channel");

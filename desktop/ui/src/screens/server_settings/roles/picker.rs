@@ -279,7 +279,7 @@ pub(crate) fn picker_popover(
             let next = toggle_role(&held, id);
             r.members.insert(member.user_id, Ahead::new(next.clone()));
             let seq = r.next();
-            r.track(app, server, Write::Member(member.user_id, seq));
+            r.writes.push(Write::Member(member.user_id, seq));
             app.client
                 .set_member_roles(server, member.user_id, next, seq);
             Picked::Nothing

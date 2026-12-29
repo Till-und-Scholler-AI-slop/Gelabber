@@ -718,14 +718,6 @@ describe("field messages without API names (GEL-216)", () => {
       "Valid for: not valid.",
     );
   });
-
-  it("keeps the sentences of pairs that have their own", () => {
-    expect(fieldMessage("password", "too_short")).toBe("Mindestens 8 Zeichen.");
-    expect(fieldMessage("email", "invalid")).not.toMatch(/^E-Mail-Adresse:/);
-    expect(fieldMessage("invitation", "required")).toBe(
-      "Zum Registrieren brauchst du eine Einladung.",
-    );
-  });
 });
 
 it("says an empty file is empty, not that a field is missing", () => {

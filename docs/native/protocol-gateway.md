@@ -71,7 +71,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 | `ws_dead` | `API_WS_DEAD_MS` | 30 000 ms | server closes when nothing (text/ping/pong/binary) arrived for ≥ 30 s, checked on each heartbeat tick | `conn.rs:177-180` |
 | `ws_idle` | `API_WS_IDLE_MS` | 300 000 ms | without an *activity* frame for 5 min the server marks this socket idle (`i`); never while the socket holds a voice seat that is not deafened, and the 5 min start when it leaves or deafens (#566); a seat in the server's AFK channel (§5.2.4) does not count | `conn.rs` `idle_timer` |
 | presence TTL | `API_WS_PRESENCE_TTL_MS` | 45 000 ms | Redis TTL of presence keys, refreshed by heartbeats | `config.rs:86`, `live.rs:241-248` |
-| typing TTL | `API_WS_TYPING_TTL_MS` | 6 000 ms | Redis TTL of a typing key. **The server sends no `on:false` at expiry** — the client must time out | `live.rs:441-485` |
+| typing TTL | — | 6 000 ms, in the clients | the server keeps no typing state and sends no `on:false` at expiry: **the client must time out** (§6.2) | `live.rs` (`set_typing`) |
 | replay buffer | `API_WS_REPLAY` | 256 events per topic | bounded Redis list for resume | `config.rs:84`, `event_log.rs:78` |
 | focus TTL | — | `2 × ws_dead` = 60 000 ms | a `f:on` claim, refreshed each heartbeat tick while focused | `conn.rs:68-69,185-187` |
 | security backstop | — | 10 s (1 s while holding a voice seat) | session + ACL recheck cadence | `conn.rs:24-31,282-320` |
@@ -884,7 +884,7 @@ Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 - Store `byServer[s][u] = st`; `x` deletes the key. Snapshot replaces the server's map (dropping `x`). Unknown user ⇒ `x`.
 - Member list groups (`live.ts:157-177`): order `o` "Online" (with `d`), `i` "Abwesend", `x` "Offline"; each sorted by `name.localeCompare(b, "de")`; empty groups hidden.
 - Wire form: `sendPresence("o", true)` sends `{"op":"p","st":"o","a":true}` (`client.ts`). Frames while the socket is closed are dropped; input they would have reported goes out as `a` with the next frame.
-- On every open the clients first send `p` with their present `st` and `a` (GEL-198), before subscribing and before joining the call again. A new socket becomes `o` on the server with its first subscribe (`announce_server`), so a client that is idle says so.
+- On every open the clients first send `p` with their present `st` and `a` (GEL-198), before subscribing and before joining the call again. A new socket becomes `o` on the server with its first subscribe (`announce_servers`), so a client that is idle says so.
 
 ### 6.2 Typing
 
@@ -932,7 +932,7 @@ Typing bar visual (`web/src/components/TypingBar.tsx:31-46`, `web/src/components
 
 ### 6.3 Kicked / banned
 
-`web/src/ws/useRealtime.ts:306-358`, `web/src/ws/leaveView.ts:1-8`. Triggered by
+`web/src/ws/useRealtime.ts:306-358`. Triggered by
 `err` `kicked`/`banned` with `s`, or a server-topic `e` `t:"d"` with `i == me`
 (`d.k == "b"` ⇒ banned). Actions in order:
 1. If in voice on that server: `leaveVoice()` (sends sig `l`).
@@ -1258,12 +1258,10 @@ Server codes (`backend/media/src/error.rs:32-43`, `ws.rs:113-115`):
 |---|---|---|
 | `bad_request` | malformed / out-of-order id / protocol misuse | no |
 | `forbidden` | not allowed (go-live bit, replace mismatch, watch self) | no |
-| `unsupported_media_version` | | no |
 | `unsupported_codec` | | no |
 | `unavailable` | SFU worker/router unavailable; on `j` also a refused seat, narrowed by `detail` | no |
 | `unauthorized` | ticket invalid, or access revoked mid-call | **yes** |
 | `negotiation_failed` | mediasoup rejected parameters | no |
-| `ice_failed` | | no |
 | `update_required` | client protocol version ≠ 4 | **yes** |
 | `gone` | SFU shutting down | **yes** |
 

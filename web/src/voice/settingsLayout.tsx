@@ -175,7 +175,6 @@ export function Select({
   value,
   onChange,
   options,
-  defaultLabel = null,
 }: {
   id: string;
   /** A small label above the field; without it, the row names the field. */
@@ -183,8 +182,6 @@ export function Select({
   value: string;
   onChange: (value: string) => void;
   options: { id: string; label: string }[];
-  /** An empty first entry, for "none chosen". */
-  defaultLabel?: string | null;
 }) {
   const field = (
     <UiSelect
@@ -192,7 +189,6 @@ export function Select({
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >
-      {defaultLabel !== null && <option value="">{defaultLabel}</option>}
       {options.map((option) => (
         <option key={option.id} value={option.id}>
           {option.label}

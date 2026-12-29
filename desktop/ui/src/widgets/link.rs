@@ -14,7 +14,6 @@ use crate::theme::Theme;
 pub struct Link<'a> {
     label: &'a str,
     style: TextStyle,
-    disabled: bool,
     color: Option<Color32>,
     external: bool,
 }
@@ -25,7 +24,6 @@ impl<'a> Link<'a> {
         Self {
             label,
             style: text::BODY.weight(500.0),
-            disabled: false,
             color: None,
             external: false,
         }
@@ -44,12 +42,6 @@ impl<'a> Link<'a> {
 
     pub fn color(mut self, color: Color32) -> Self {
         self.color = Some(color);
-        self
-    }
-
-    /// `.auth-link:disabled`: subtle, no underline.
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
         self
     }
 
@@ -90,43 +82,32 @@ pub fn underline(
 impl Widget for Link<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let theme = Theme::of(ui.ctx());
-        let color = if self.disabled {
-            theme.c.subtle
-        } else {
-            self.color.unwrap_or(theme.c.accent_text)
-        };
+        let color = self.color.unwrap_or(theme.c.accent_text);
         let block = Block::single(ui, self.label, self.style, color);
-        let sense = if self.disabled {
-            Sense::hover()
-        } else {
-            Sense::click()
-        };
         let mark_w = if self.external {
             super::external::ROOM
         } else {
             0.0
         };
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(block.width() + mark_w, block.height()), sense);
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Link, !self.disabled, self.label)
-        });
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::new(block.width() + mark_w, block.height()),
+            Sense::click(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, self.label));
         if self.external {
             super::external::describe(&response);
         }
         if ui.is_rect_visible(rect) {
             block.paint(ui.painter(), rect.min);
-            if !self.disabled {
-                let text_right = rect.left() + block.width();
-                underline(
-                    ui.painter(),
-                    self.style,
-                    rect.top(),
-                    rect.left(),
-                    text_right,
-                    color,
-                );
-            }
+            let text_right = rect.left() + block.width();
+            underline(
+                ui.painter(),
+                self.style,
+                rect.top(),
+                rect.left(),
+                text_right,
+                color,
+            );
             if self.external {
                 let mid_y = rect.center().y;
                 super::external::paint(ui.painter(), rect.right(), mid_y, theme.c.muted);
@@ -135,7 +116,7 @@ impl Widget for Link<'_> {
                 focus_ring(ui.painter(), rect, 0.0, &theme);
             }
         }
-        if response.hovered() && !self.disabled {
+        if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         response

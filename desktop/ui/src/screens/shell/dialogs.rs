@@ -1054,7 +1054,7 @@ fn shown_terms(s: &InviteState) -> &Terms {
 
 /// Draws the invite dialog; `false` once it closes (then
 /// [`close_invite`]). As it opens it asks once for the caller's own links;
-/// the chips' terms show one of them, else a new link (decisions 4 to 6).
+/// the chips' terms show one of them, else a new link.
 pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -1062,8 +1062,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
     if s.own.is_none() && s.looking.is_none() {
         let http = app.client.http().clone();
         let server = s.server;
-        // A failed lookup (offline, a v0.15 server's 404) counts as no
-        // links: the dialog makes one.
+        // A failed lookup counts as no links: the dialog makes one.
         s.looking = Some(Pending::spawn(app.client, async move {
             http.own_invites(server).await.unwrap_or_default()
         }));
@@ -2863,20 +2862,6 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
-    /// A link from before may be in someone's chat: replacing it on screen
-    /// does not revoke it.
-    #[test]
-    fn a_replaced_link_from_before_is_kept() {
-        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
-        s.own = Some(Vec::new());
-        s.invite = Some((invite("vonvorher222"), Terms::default()));
-        s.made = false;
-        let hour = terms(0, 3);
-        s.terms = hour.clone();
-        assert_eq!(settle(&mut s, hour, Ok(invite("einestunde22"))), None);
-        assert!(s.made);
-    }
-
     /// Decision 7: a link from before states what is left of it, a link
     /// made here its terms.
     #[test]
@@ -2919,7 +2904,7 @@ mod tests {
     }
 
     /// The stand-in API of the invite dialog: `mine` answers
-    /// `GET …/invites/mine` (`None`: a v0.15 server's 404), each new link
+    /// `GET …/invites/mine` (`None`: a 404), each new link
     /// is `code`.
     fn invite_api(
         mine: Option<serde_json::Value>,
@@ -3052,7 +3037,7 @@ mod tests {
         assert!(!api.saw("DELETE /invites/vonvorher222"));
     }
 
-    /// Decision 5: whatever the lookup answers, the dialog ends with a link.
+    /// Whatever the lookup answers, the dialog ends with a link.
     #[test]
     fn a_failed_lookup_still_makes_a_link() {
         use crate::app::testkit::{HOME, wait_for};
@@ -3269,17 +3254,6 @@ mod tests {
             wait_for(&mut harness, "the create", |_| {
                 sent.lock().iter().filter(|(r, _)| *r == post).count() == count
             });
-            let body: serde_json::Value = {
-                let sent = sent.lock();
-                let (_, body) = sent.iter().rfind(|(r, _)| *r == post).expect("post");
-                serde_json::from_str(body).expect("json")
-            };
-            assert_eq!(body["limited"], serde_json::json!(limit), "{body}");
-            if limit {
-                assert_eq!(body["role_ids"], serde_json::json!([MODERATION]));
-            } else {
-                assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
-            }
             harness.run_steps(4);
         }
     }

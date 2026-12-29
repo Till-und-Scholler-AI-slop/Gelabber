@@ -4,8 +4,10 @@ rules:
   # third-party-notices.py read the calls as `./.github/workflows/...`.
   self-repository:
     disable: true
-  # Both run only for a successful push run of this repository's main
-  # (`head_repository` and `head_branch` are checked) and check out its SHA.
+  # publish-images.yml and release.yml run only for a successful push run of
+  # this repository's main (`head_repository` and `head_branch` are checked)
+  # and check out its SHA. cache-cleanup.yml checks out the default ref, never
+  # the triggering run's SHA.
   dangerous-triggers:
     ignore:
       - publish-images.yml

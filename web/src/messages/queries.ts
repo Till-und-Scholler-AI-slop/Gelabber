@@ -1,8 +1,9 @@
 // TanStack Query layer for a channel's messages.
 //
 // Feel rule: a send lands in the pending overlay *before* the request
-// leaves, so the row is on screen in the same frame (< 50 ms). An error
-// drops that row (no ghost). Edit/delete patch the cache first and roll
+// leaves, so the row is on screen in the same frame (< 50 ms). After an
+// error the row stays, queued or failed, and offers the retry; only a
+// blocked peer's refusal removes it. Edit/delete patch the cache first and roll
 // back on failure. History is an infinite query: first page = latest,
 // `fetchNextPage` walks older via the id cursor.
 
@@ -47,7 +48,6 @@ import { notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { isPendingId } from "../servers/queries.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
@@ -691,7 +691,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
     requireAttempt(attempt);
     attempt = { ...attempt, stage: "bind" };
     saveAttempt(attempt);
-    // A repeat carries the same nonce: a v0.18 server answers it with the
+    // A repeat carries the same nonce: the server answers it with the
     // message it saved the first time.
     const message = await remote.createMessage(
       channelId,
@@ -1473,5 +1473,3 @@ export function useDeleteMessage(channelId: string) {
     },
   });
 }
-
-export { isPendingId };

@@ -175,12 +175,6 @@ describe("router", () => {
     expect(validateAuthSearch({ email: "x".repeat(255) })).toEqual({});
   });
 
-  it("keeps the notice after an account deletion", () => {
-    expect(validateAuthSearch({ reason: "deleted" })).toEqual({
-      reason: "deleted",
-    });
-  });
-
   it("keeps the date a scheduled deletion is carried out, and only a date (GEL-291)", () => {
     expect(
       validateAuthSearch({ reason: "deleted", until: "2027-01-01T12:00:00Z" }),

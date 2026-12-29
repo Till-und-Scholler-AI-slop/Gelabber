@@ -367,20 +367,17 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         ui.add_space(16.0);
     }
     s.members.bulk.bar(ui, app, detail, rights);
-    let shown: Vec<Member> = visible(
+    let shown = visible(
         &detail.members,
         joined.as_ref().unwrap_or(&HashMap::new()),
         &s.members.query,
-    )
-    .into_iter()
-    .cloned()
-    .collect();
+    );
     if shown.is_empty() {
         super::hint(ui, texts::members_none_match());
         return;
     }
     list_top(ui);
-    for m in &shown {
+    for m in shown {
         row(ui, app, s, detail, m, joined.as_ref(), rights);
     }
 }

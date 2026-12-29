@@ -454,7 +454,6 @@ pub fn lock(ui: &Ui, painter: &Painter, id: Id, x: f32, mid: f32) -> Rect {
 /// who is left and the roles, and the hint under it.
 /// `roles_href` is Server settings > Rollen for whom it shows. True when
 /// that link was pressed.
-#[allow(clippy::too_many_arguments)]
 pub fn field(
     ui: &mut Ui,
     id: Id,

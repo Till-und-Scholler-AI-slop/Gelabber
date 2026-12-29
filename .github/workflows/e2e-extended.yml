@@ -170,6 +170,9 @@ jobs:
 
       - name: Cache dependencies of the API and desktop client
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           workspaces: |
             backend -> target
@@ -290,6 +293,9 @@ jobs:
 
       - name: Cache the backend's dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # rust-cache hashes RUST*: test_workflow_caches.py says when this changes (GEL-906).
+        env:
+          RUST_CACHE_PROFILES: "d34a960593a4"
         with:
           workspaces: backend -> target
           shared-key: e2e-backend

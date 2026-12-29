@@ -134,37 +134,10 @@ impl Window {
     }
 }
 
-/// A file this build cannot read (a hand edit, a newer version's) is moved
-/// to `native-state.json.unreadable` (`-2` and on when that is taken), so
-/// the next save does not overwrite it.
 pub fn load() -> Stored {
-    let Some(path) = super::paths::file(FILE) else {
-        return Stored::default();
-    };
-    let read =
-        std::fs::read(&path).map_err(|e| (e.kind() != std::io::ErrorKind::NotFound, e.to_string()));
-    let parsed =
-        read.and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| (true, e.to_string())));
-    match parsed {
-        Ok(stored) => stored,
-        Err((there, e)) => {
-            if there {
-                // Each one kept: an earlier rescued copy is not replaced.
-                let aside = (1..)
-                    .map(|n| match n {
-                        1 => path.with_file_name(format!("{FILE}.unreadable")),
-                        n => path.with_file_name(format!("{FILE}.unreadable-{n}")),
-                    })
-                    .find(|p| !p.exists())
-                    .unwrap_or_else(|| path.with_file_name(format!("{FILE}.unreadable")));
-                tracing::warn!("state: {e}; kept as {}", aside.display());
-                if let Err(e) = std::fs::rename(&path, &aside) {
-                    tracing::warn!("state: {e}");
-                }
-            }
-            Stored::default()
-        }
-    }
+    super::paths::file(FILE)
+        .map(|path| super::paths::read_or_set_aside(&path))
+        .unwrap_or_default()
 }
 
 /// Off the UI thread, in order; a failed write only loses the newest change.

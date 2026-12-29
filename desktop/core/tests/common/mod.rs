@@ -503,8 +503,8 @@ pub fn check_decoder(name: &str, stats: &Value, variable: &str, codec: &str, ele
 
 /// Builds `desktop/native/tests/<name>.cc`, plain C++ without the core's
 /// libraries, with the host's compiler (GELABBER_HOST_CXX, else c++) and
-/// runs it. False when there is no compiler, which fails in CI.
-pub fn run_host_test(name: &str, what: &str) -> bool {
+/// runs it. Without a compiler it skips, which fails in CI.
+pub fn run_host_test(name: &str, what: &str) {
     let native = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../native");
     let compiler = std::env::var("GELABBER_HOST_CXX").unwrap_or_else(|_| "c++".to_owned());
     let program = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -519,7 +519,7 @@ pub fn run_host_test(name: &str, what: &str) -> bool {
         Ok(built) => built,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             gelabber_testing::missing(&format!("the C++ compiler {compiler:?}"));
-            return false;
+            return;
         }
         Err(error) => panic!("{compiler}: {error}"),
     };
@@ -534,5 +534,4 @@ pub fn run_host_test(name: &str, what: &str) -> bool {
     let said = String::from_utf8_lossy(&run.stdout);
     eprint!("{said}");
     assert!(run.status.success(), "{what}:\n{said}");
-    true
 }

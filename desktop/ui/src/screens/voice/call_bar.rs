@@ -7,9 +7,7 @@
 //! headset (GEL-169); everything else from the user panel's gear.
 
 use egui::{Color32, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
-use gelabber_call::{
-    Call, CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus, VideoKey,
-};
+use gelabber_call::{Call, CallState, CallStatus, LiveSeat, LiveSound, MicStatus, VideoKey};
 use gelabber_i18n::{common as shared, settings as settings_texts, voice as texts};
 use uuid::Uuid;
 
@@ -152,14 +150,11 @@ struct InCall {
 fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<InCall> {
     app.client.with_state(|s| {
         let me = s.me().map(|m| m.id);
-        let members = s
-            .detail(server)
-            .map(|d| d.members.clone())
-            .unwrap_or_default();
+        let detail = s.detail(server);
         let mut out: Vec<InCall> = session::occupants(s, call, server, channel, true)
             .into_iter()
             .map(|(id, o)| {
-                let member = members.iter().find(|m| m.user_id == id);
+                let member = detail.and_then(|d| d.members.iter().find(|m| m.user_id == id));
                 let peer = s.conversation_person(channel, id);
                 // Without a member list, as in a conversation's call.
                 let account = match (&peer, member) {
@@ -167,7 +162,7 @@ fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<In
                     (None, Some(m)) => Some((m.name.as_str(), m.avatar_url.as_deref())),
                     (None, None) => s
                         .me()
-                        .filter(|m| m.id == id && s.detail(server).is_none())
+                        .filter(|m| m.id == id && detail.is_none())
                         .map(|m| (m.name.as_str(), m.avatar_url.as_deref())),
                 };
                 let shown = account.map(|(name, url)| s.shown(Some(server), id, name, url));
@@ -1627,7 +1622,7 @@ fn status(
 }
 
 /// "Verbindung" (`ConnectionDetails`, 340 wide, over the status): the
-/// compact status, what goes out and comes in, the call's volumes, the way
+/// compact status, what goes out and comes in, the way
 /// to the settings and to the diagnostics.
 fn connection_popover(ui: &mut Ui, app: &mut AppCtx, button: &egui::Response, state: &CallState) {
     let ctx = ui.ctx().clone();
@@ -1859,23 +1854,21 @@ fn live_menu(
                 texts::live_go_live(),
                 Some(reason.unwrap_or(texts::live_hint())),
                 reason.is_some(),
-                false,
             );
             if go_live.clicked() && reason.is_none() {
-                app.call
-                    .start_live(LiveSource::Screen { with_audio: sound });
+                app.call.start_live(sound);
                 done = true;
             }
             if can_live
                 && state.live_seat == LiveSeat::Outdated
-                && menu_entry(
+                && menu_row(
                     ui,
                     Icon::Speaker,
                     texts::live_rejoin(),
                     Some(texts::live_rejoin_hint()),
                     false,
-                    false,
                 )
+                .clicked()
             {
                 go_live.request_focus();
                 app.call.renew_live_seat();
@@ -2154,44 +2147,19 @@ fn sound_on(share: &str) -> bool {
     share != "off"
 }
 
-/// A `.voice-menu-item`: icon, title and hint; true when chosen.
-fn menu_entry(
-    ui: &mut Ui,
-    icon: Icon,
-    title: &str,
-    hint: Option<&str>,
-    disabled: bool,
-    danger: bool,
-) -> bool {
-    menu_row(ui, icon, title, hint, disabled, danger).clicked() && !disabled
-}
-
-/// [`menu_entry`]'s row.
+/// A `.voice-menu-item`: icon, title and hint.
 fn menu_row(
     ui: &mut Ui,
     icon: Icon,
     title: &str,
     hint: Option<&str>,
     disabled: bool,
-    danger: bool,
 ) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width().max(320.0 - 18.0);
-    let tone = if disabled {
-        c.subtle
-    } else if danger {
-        c.danger
-    } else {
-        c.text
-    };
-    let icon_tone = if disabled {
-        c.subtle
-    } else if danger {
-        c.danger
-    } else {
-        c.muted
-    };
+    let tone = if disabled { c.subtle } else { c.text };
+    let icon_tone = if disabled { c.subtle } else { c.muted };
     let t = Block::single(ui, title, text::UI, tone);
     let h_block = hint.map(|h| Block::wrapped(ui, h, text::META, c.muted, width - 20.0 - 27.0));
     let content = t.height() + h_block.as_ref().map_or(0.0, |b| 2.0 + b.height());

@@ -182,8 +182,6 @@ export const voice = defineCatalog(
     "people.someone": "Jemand",
     "notice.soundUnavailable":
       "Der Browser hat keinen Live-Ton freigegeben. Das Video läuft weiter.",
-    "notice.soundUnsupported":
-      "Dieser Medienserver unterstützt Live-Ton noch nicht. Das Video läuft weiter.",
     "notice.soundEnded": "Der Live-Ton wurde beendet. Das Video läuft weiter.",
     "notice.soundNextLive": "Ton ab dem nächsten Live.",
     "notice.soundCarriesCall": "Andere hören ihre Stimmen in deinem Live.",
@@ -630,8 +628,6 @@ export const voice = defineCatalog(
     "people.someone": "Someone",
     "notice.soundUnavailable":
       "Your browser didn’t share any Live audio. The video keeps going.",
-    "notice.soundUnsupported":
-      "This media server doesn’t support Live audio yet. The video keeps going.",
     "notice.soundEnded": "The Live audio has ended. The video keeps going.",
     "notice.soundNextLive": "Sound from your next Live.",
     "notice.soundCarriesCall": "Others hear their own voices in your Live.",

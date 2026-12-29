@@ -959,8 +959,6 @@ mod tab_tests {
     /// web's `changeAccountLocale` does in its own catch.
     #[test]
     fn a_language_save_that_fails_elsewhere_goes_back() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         let _config = TempConfig::new("language-failed-elsewhere");
         let mut user = lena();
@@ -1005,8 +1003,7 @@ mod tab_tests {
     /// its reload waits until the test lets it answer.
     #[test]
     fn the_cards_cannot_be_chosen_until_the_themes_load() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::atomic::AtomicUsize;
 
         let _locale = gelabber_i18n::on_this_thread(Locale::De);
         let _config = TempConfig::new("appearance-themes-load");

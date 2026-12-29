@@ -6,10 +6,9 @@ import { useRef, useState, type FormEvent } from "react";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { FormError } from "../components/FormError.tsx";
 import { ImageLightbox } from "../components/ImageLightbox.tsx";
-import { GhostButton } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
-import { Button } from "../components/ui/Button.tsx";
+import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
@@ -128,8 +127,7 @@ function ReplyForm({ entryId }: { entryId: string }) {
     setOpen(false);
     clear();
     // Back on "Antworten" once the form is gone.
-    if (typeof requestAnimationFrame !== "undefined")
-      requestAnimationFrame(() => toggle.current?.focus());
+    requestAnimationFrame(() => toggle.current?.focus());
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {

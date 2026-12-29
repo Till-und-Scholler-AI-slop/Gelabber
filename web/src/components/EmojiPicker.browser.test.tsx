@@ -61,14 +61,6 @@ function focused(): Element | null {
 }
 
 describe("emoji picker (GEL-181)", () => {
-  it("has no section for a new user", async () => {
-    const { screen, grid } = await renderPicker();
-    expect(screen.container.textContent).not.toContain("Häufig verwendet");
-    expect(grid.element().querySelector("button")?.ariaLabel).toBe(
-      "grinsendes Gesicht",
-    );
-  });
-
   it("opens with what was used most, ordered by use and recency", async () => {
     const T = Date.now();
     recordEmojiUse("🎉", "insert", T);

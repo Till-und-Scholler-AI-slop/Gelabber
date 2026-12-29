@@ -5,8 +5,8 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Color32, Frame, Id, Margin, Rect, Response, Sense, Stroke, StrokeKind, TextBuffer, TextEdit,
-    Ui, UiBuilder, Vec2, pos2,
+    Frame, Id, Margin, Rect, Response, Sense, Stroke, StrokeKind, TextBuffer, TextEdit, Ui,
+    UiBuilder, Vec2, pos2,
 };
 
 use super::{IconButton, field_focus_ring, snap};
@@ -393,11 +393,6 @@ pub fn field_id(id: impl std::hash::Hash + std::fmt::Debug) -> Id {
 /// Blink stores lengths in 1/64 px, rounding line boxes down.
 pub fn layout_unit(px: f32) -> f32 {
     (px * 64.0).floor() / 64.0
-}
-
-/// The colour of a field's bottom note, for callers drawing their own.
-pub fn note_color(theme: &Theme, error: bool) -> Color32 {
-    if error { theme.c.danger } else { theme.c.muted }
 }
 
 #[cfg(test)]

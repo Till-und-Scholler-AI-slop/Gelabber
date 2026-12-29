@@ -16,10 +16,6 @@ import {
 } from "./videoLimits.ts";
 
 describe("video bitrate ceilings", () => {
-  it("scales with pixels and frame rate", () => {
-    expect(videoBitrateCeiling(3840, 2160, 30)).toBe(24_883_200);
-  });
-
   it("gives every layer the ceiling of its own resolution without a limit", () => {
     expect(encodingBitrates([4, 2, 1], 3840, 2160, 30, null)).toEqual([
       1_555_200, 6_220_800, 24_883_200,

@@ -569,9 +569,9 @@ if (check) {
           "Record them again (node desktop/client/tests/record-fixtures.mjs) and adapt models.rs.\n" +
           details.join("\n"),
       );
-      process.exit(1);
-    }
-    console.log("every fixture has the shape the API sends");
+      // Not process.exit(): it would skip the finally.
+      process.exitCode = 1;
+    } else console.log("every fixture has the shape the API sends");
   } finally {
     await rm(fresh, { recursive: true, force: true });
   }

@@ -2,7 +2,12 @@
 // catalog.ts cannot see. A new namespace file is picked up by itself.
 import { describe, expect, it } from "vitest";
 
-import type { Catalog, Entry } from "./catalog.ts";
+import { translate, type Catalog, type Entry } from "./catalog.ts";
+import { auth } from "./catalogs/auth.ts";
+import { chat } from "./catalogs/chat.ts";
+import { emoji } from "./catalogs/emoji.ts";
+import { shell } from "./catalogs/shell.ts";
+import { setLocale } from "./locale.ts";
 
 const modules = import.meta.glob<Record<string, unknown>>("./catalogs/*.ts", {
   eager: true,
@@ -68,4 +73,23 @@ describe("string catalogs", () => {
             expect(text.trim(), key).not.toBe("");
     });
   });
+});
+
+// GEL-826: German said "1 Sekunden", "1 GIFs" and "1 Emojis".
+it("says a German count of one in the singular", () => {
+  setLocale("de", { persist: false });
+  const one = { count: 1 };
+  expect([
+    translate(auth, "form.rateLimited", one),
+    translate(shell, "recovery.retryInSeconds", one),
+    translate(chat, "gif.found", { ...one, query: "Katze" }),
+    translate(chat, "gif.trending", one),
+    translate(emoji, "picker.found", one),
+  ]).toEqual([
+    "Zu viele Versuche. Bitte 1 Sekunde warten.",
+    "Neuer Versuch in 1 Sekunde",
+    "1 GIF zu „Katze“",
+    "1 angesagtes GIF",
+    "1 Emoji gefunden",
+  ]);
 });

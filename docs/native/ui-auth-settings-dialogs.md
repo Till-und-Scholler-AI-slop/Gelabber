@@ -124,7 +124,7 @@ Layout: inline-flex, centred, `gap 8px`, `border 1px solid transparent`, radius 
 | `danger` | bg danger-bg, text `#fff`, weight 600 | brightness(1.1) |
 | `danger-outline` | border danger, transparent, text danger | bg danger-bg 14% |
 
-Disabled (and **not** pending): border `--lr-border`, bg surface, text subtle, cursor not-allowed — overrides every variant (`ui.css:90-96`). Pending: label swapped to `pendingLabel`, disabled, but **keeps its variant look** (`aria-busy`). Press: scale .97 for 100ms. `GhostButton` = ghost (or danger-outline with `tone="danger"`) (`Button.tsx:91-103`). `SubmitButton` = primary submit; while a rate-limit cooldown runs it is disabled (disabled look) and its label is "Erneut versuchen in {n} s". Default variant of `Button`/`buttonClass` is **secondary** (`Button.tsx:40`).
+Disabled (and **not** pending): border `--lr-border`, bg surface, text subtle, cursor not-allowed — overrides every variant (`ui.css:90-96`). Pending: label swapped to `pendingLabel`, disabled, but **keeps its variant look** (`aria-busy`). Press: scale .97 for 100ms. `GhostButton` = ghost (`Button.tsx:91-93`). `SubmitButton` = primary submit; while a rate-limit cooldown runs it is disabled (disabled look) and its label is "Erneut versuchen in {n} s". Default variant of `Button`/`buttonClass` is **secondary** (`Button.tsx:40`).
 
 Height note: a md button with one 13px line = 17.55 + 2 border → 36 (min-height wins); lg = 44.
 

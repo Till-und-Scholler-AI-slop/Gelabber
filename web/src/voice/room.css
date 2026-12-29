@@ -1988,10 +1988,10 @@ a.voice-session-link:hover > span {
   font: var(--lr-type-meta);
   font-weight: 600;
 }
-/* Under the microphone while it sends nothing. */
 .voice-quick:focus {
   outline: none;
 }
+/* Under the microphone while it sends nothing. */
 .voice-quick-warning {
   display: flex;
   align-items: center;

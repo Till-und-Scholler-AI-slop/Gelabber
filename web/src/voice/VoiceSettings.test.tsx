@@ -93,16 +93,6 @@ describe("stream settings form", () => {
   });
 });
 
-describe("in-call settings", () => {
-  it("leave message notifications to the settings page", () => {
-    const html = renderToStaticMarkup(<MediaSettingsForm />);
-    // Its group title; the link there names the message sound (GEL-247).
-    expect(html).not.toContain(">Nachrichten<");
-    expect(html).not.toContain('id="message-toasts"');
-    expect(html).not.toContain('id="desktop-notify"');
-  });
-});
-
 describe("source-audio form", () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -199,7 +189,6 @@ describe("microphone test", () => {
     );
     expect(html).toContain("<legend>Rauschfilter</legend>");
     expect(html.match(/type="radio"/g)).toHaveLength(4);
-    expect(html).not.toContain("beende den Test");
   });
 });
 

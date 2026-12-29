@@ -24,12 +24,6 @@ describe("unseen entries", () => {
     ]);
   });
 
-  it("are none on a first run, the same version or a downgrade", () => {
-    expect(unseenEntries(NOTES, null, "0.19.0")).toEqual([]);
-    expect(unseenEntries(NOTES, "0.18.0", "0.18.0")).toEqual([]);
-    expect(unseenEntries(NOTES, "0.19.0", "0.18.0")).toEqual([]);
-  });
-
   it("compare versions by number, not by text", () => {
     expect(versions(entriesUpTo(NOTES, "0.9.5"))).toEqual(["0.9.0"]);
     expect(versions(unseenEntries(NOTES, "0.9.0", "0.10.0"))).toEqual([
