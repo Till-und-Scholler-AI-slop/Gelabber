@@ -341,6 +341,7 @@ impl MessageToasts {
             t.label = input.label;
             t.author = input.author;
             t.avatar = input.avatar;
+            t.person = input.person;
             t.mentioned = input.mentioned;
             t.preview = input.preview;
             t.source = input.source;
@@ -1635,6 +1636,23 @@ mod tests {
             t.push(incoming(Uuid::from_u128(n)), 6.0);
         }
         assert_eq!(t.items.len(), 4);
+    }
+
+    /// The card shows the last writer: the initials' colour is theirs too.
+    #[test]
+    fn a_stacked_card_takes_the_last_writers_colour() {
+        let mut t = MessageToasts::default();
+        for person in [Uuid::from_u128(7), Uuid::from_u128(8)] {
+            t.push(
+                Incoming {
+                    person: Some(person),
+                    ..incoming(Uuid::from_u128(1))
+                },
+                0.0,
+            );
+        }
+        assert_eq!(t.items.len(), 1);
+        assert_eq!(t.items[0].person, Some(Uuid::from_u128(8)));
     }
 
     /// GEL-217: a toast that mentions me stays twice as long, and the
