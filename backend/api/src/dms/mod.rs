@@ -1110,7 +1110,8 @@ async fn opening(conn: &mut PgConnection, me: Uuid, peer: Uuid) -> Result<Openin
 
 /// `can_message` on `GET /api/users/{id}` (GEL-320): `POST /api/dms` with
 /// `target` would give `viewer` a DM, or a pause's `dms_paused`, rather
-/// than a refusal. A DM that exists always opens.
+/// than a refusal. A DM that exists always opens, except a request `target`
+/// opened and has not written into ([`take_over_empty`]).
 pub async fn can_message(
     conn: &mut PgConnection,
     viewer: Uuid,
@@ -1120,9 +1121,12 @@ pub async fn can_message(
         return Ok(false);
     }
     let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM channels WHERE kind = 'dm' AND pair_key = $1)",
+        "SELECT EXISTS (SELECT 1 FROM channels WHERE kind = 'dm' AND pair_key = $1 \
+           AND (dm_request_by = $2 AND dm_request_sent = 0 AND dm_declined_at IS NULL) \
+               IS NOT TRUE)",
     )
     .bind(pair_key(viewer, target))
+    .bind(target)
     .fetch_one(&mut *conn)
     .await?;
     Ok(exists || opening(conn, viewer, target).await?.offered())
@@ -1172,8 +1176,10 @@ async fn open_or_create(
 /// A request opened but not written into yet (the web's "Neue Nachricht"
 /// opens the DM before the first message): when the other person opens the
 /// DM, they start the request instead, so neither waits on an empty one.
-/// Strangers cannot: someone asked back about their request to join
-/// (GEL-146) does not get to write to the moderator that way.
+/// They need to be allowed to start one ([`opening`]): someone asked back
+/// about their request to join (GEL-146) does not get to write to the
+/// moderator that way, nor anyone to a person who takes no message requests
+/// (GEL-804).
 async fn take_over_empty(
     state: &AppState,
     existing: DirectMessage,
@@ -1192,9 +1198,9 @@ async fn take_over_empty(
     .await?
     .rows_affected();
     if taken > 0 {
-        if relation(&mut *tx, user_id, existing.peer.id).await? == Relation::Strangers {
-            return Err(ApiError::DmNotAllowed);
-        }
+        opening(&mut tx, user_id, existing.peer.id)
+            .await?
+            .request()?;
         // The first opener's list drops it until it is written into.
         crate::gateway::delivery::enqueue_dm(&mut tx, existing.peer.id, existing.id).await?;
     }
