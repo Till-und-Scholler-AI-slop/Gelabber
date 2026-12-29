@@ -80,7 +80,7 @@ function ensureGraph(): Graph | null {
 function idleGraph(): void {
   const shared = graph;
   if (!shared) return;
-  shared.out.pause?.();
+  shared.out.pause();
   void shared.ctx.suspend().catch(() => {});
 }
 
@@ -88,7 +88,7 @@ function closeGraph(): void {
   const shared = graph;
   graph = null;
   if (!shared) return;
-  shared.out.pause?.();
+  shared.out.pause();
   shared.out.srcObject = null;
   void shared.ctx.close().catch(() => {});
 }

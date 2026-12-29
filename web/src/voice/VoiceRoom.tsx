@@ -347,7 +347,7 @@ export function VoiceRoom({
       return {
         sourceWatch: {
           watching: voice.sourceSubscriptions[tile.userId]?.[kind] === true,
-          toggle: () => toggleSourceWatch(tile.userId, kind),
+          toggle: () => toggleSourceWatch(tile.userId),
           owner: tile.userId,
           ownerName: plainName(tile.userId),
         },
@@ -1182,8 +1182,6 @@ function useFullscreenWithin(ref: RefObject<HTMLElement | null>): boolean {
  * for a stage that the chat beside it makes as narrow. */
 const COMPACT_HEADER = 640;
 
-/** The element's size in CSS pixels while `active`, followed as it
- * changes; null before the first measure. */
 /** Beside "Beitreten" (GEL-114): the microphone and headset the call starts
  * with, as this device keeps them; in a call elsewhere, that call's, which a
  * switch keeps, except the AFK channel's mute (GEL-198). The call bar's names, icons and rule. Where the server
@@ -1265,6 +1263,8 @@ function JoinAudioToggles({
   );
 }
 
+/** The element's size in CSS pixels while `active`, followed as it
+ * changes; null before the first measure. */
 function useBoxSize<T extends HTMLElement>(
   active: boolean,
 ): [RefObject<T | null>, { width: number; height: number } | null] {

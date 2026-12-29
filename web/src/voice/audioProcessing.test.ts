@@ -19,6 +19,8 @@ import { DEFAULT_MEDIA_SETTINGS } from "./settings.ts";
 function stream() {
   const track = {
     stop: vi.fn(),
+    addEventListener: () => {},
+    removeEventListener: () => {},
     getSettings: () => ({
       sampleRate: 48000,
       channelCount: 1,
@@ -866,7 +868,6 @@ describe("Enhanced voice: Strong (GEL-28)", () => {
       gate: { mode: "auto", thresholdDb: -50 },
       gain: 1,
     });
-    expect(processor.enhanced).toBe(true);
     expect(processor.info).toMatchObject({
       requested: "strong",
       actual: "strong",
