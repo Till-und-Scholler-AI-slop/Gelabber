@@ -337,7 +337,6 @@ struct Call(std::process::Child);
 
 impl Call {
     fn start(spec: &str) -> Self {
-        use std::io::{BufRead, BufReader};
         let mut child = std::process::Command::new("node")
             .arg(parity_dir().join("call.mjs"))
             .args(spec.split(' '))
@@ -345,14 +344,18 @@ impl Call {
             .spawn()
             .expect("run call.mjs");
         let out = child.stdout.take().expect("call.mjs stdout");
-        for line in BufReader::new(out).lines() {
-            let line = line.expect("read call.mjs");
-            if line.contains("in the call") {
-                break;
-            }
-        }
+        Self::joined(std::io::BufReader::new(out));
         std::thread::sleep(Duration::from_millis(1500));
         Self(child)
+    }
+
+    /// Reads call.mjs's output until everyone is in the call. An output that
+    /// ends before that stops the run: the scene would show no call.
+    fn joined(out: impl std::io::BufRead) {
+        let joined = out
+            .lines()
+            .any(|line| line.expect("read call.mjs").contains("in the call"));
+        assert!(joined, "call.mjs ended before everyone was in the call");
     }
 }
 
@@ -1045,6 +1048,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scene_waits_until_everyone_is_in_the_call() {
+        Call::joined(&b"lena joins\nin the call; Ctrl+C or SIGTERM ends it\n"[..]);
+    }
+
+    #[test]
+    #[should_panic(expected = "call.mjs ended before everyone was in the call")]
+    fn a_call_that_ends_before_the_join_stops_the_run() {
+        Call::joined(&b"no \"Beitreten\" button\n"[..]);
+    }
 
     #[test]
     fn a_mask_follows_the_crop() {
