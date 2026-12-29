@@ -1655,14 +1655,9 @@ pub fn picture(
             } else {
                 0.62
             };
-            let rr = if kino_focus {
-                theme.radius.sm
-            } else {
-                theme.radius.sm
-            };
             painter.rect_filled(
                 r,
-                corner(rr),
+                corner(theme.radius.sm),
                 pill(alpha).gamma_multiply(actions_t * opacity),
             );
             let fg = if *pressed { c.accent } else { Color32::WHITE };
