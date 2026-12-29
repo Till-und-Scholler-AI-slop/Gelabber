@@ -83,7 +83,7 @@ services:
       # through the API on the app's origin, MinIO stays internal (#348).
       ATTACHMENT_DELIVERY: ${ATTACHMENT_DELIVERY:-redirect}
       API_COOKIE_SECURE: ${API_COOKIE_SECURE:-false}
-      # Empty keeps the API defaults: 30 days absolute, 14 days idle.
+      # Empty keeps the API defaults: no absolute end, 14 days idle.
       API_SESSION_TTL_HOURS: ${API_SESSION_TTL_HOURS:-}
       API_SESSION_IDLE_HOURS: ${API_SESSION_IDLE_HOURS:-}
       # One API process; keep both together well below Postgres
@@ -279,7 +279,6 @@ services:
       args:
         MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
       tags:
-        - gelabber/minio:v0.2.4
         - gelabber/minio:RELEASE.2025-10-15T17-29-55Z
     command: ["server", "/data", "--console-address", ":9001"]
     environment:

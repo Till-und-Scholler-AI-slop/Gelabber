@@ -13,18 +13,15 @@ writes RECORD for the runs after it (GH_TOKEN, GITHUB_REPOSITORY,
 GITHUB_REF_NAME and GITHUB_SHA from the environment). By hand, the changed
 paths on stdin give the same lines, and `--all` starts both.
 
-`result <plan> <faults> <desktop-live>`: the needed jobs' results give the
-push run's outcome for its issue: `failure` when one failed or was cancelled
-(a timeout; the job that reports does not run when the whole run was
-cancelled), `success` when every needed job ran green, otherwise `other`:
-a run that skipped a job says nothing about it, so it neither opens nor
-closes the issue.
-
 `nightly` pins the development branch and SHA. `outcome` evaluates the
-selected suite. `report <outcome>` manages distinct Quick and Extended issues
-through `gh` (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_SHA and
-RUN_URL from the environment): `failure` comments on the open one or opens
-it, `success` comments on it and closes it, `other` leaves it as it is.
+selected suite from its jobs' results: `failure` when a needed one failed or
+was cancelled (a timeout; the job that reports does not run when the whole
+run was cancelled), `success` when every needed job ran green, otherwise
+`other`: a run that skipped a job says nothing about it, so it neither opens
+nor closes the issue. `report <outcome>` manages distinct Quick and Extended
+issues through `gh` (GH_TOKEN, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_SHA
+and RUN_URL from the environment): `failure` comments on the open one or
+opens it, `success` comments on it and closes it, `other` leaves it as it is.
 """
 import json
 import os
@@ -209,9 +206,6 @@ def main(argv):
         return
     if argv[:1] == ['outcome']:
         print(outcome(os.environ))
-        return
-    if argv[:1] == ['result']:
-        print(result(*argv[1:]))
         return
     if argv[:1] == ['report']:
         report(argv[1])

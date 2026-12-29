@@ -99,7 +99,7 @@ jobs:
       - name: Push to GHCR
         run: python3 .github/workflows/scripts/minio_source.py publish "$MINIO_ACTION" "$MC_ACTION"
 
-      - name: Make packages public
+      - name: Check that the packages are public
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -112,13 +112,5 @@ jobs:
               echo "GHCR package gelabber/${package} is public."
               continue
             fi
-            echo "Current visibility of gelabber/${package}: ${vis:-unknown}. Setting public…"
-            gh api --method PATCH "$path" -f visibility=public || true
-            gh api --method PATCH "${path}/visibility" -f visibility=public || true
-            vis="$(gh api "$path" --jq .visibility || true)"
-            if [ "$vis" = "public" ]; then
-              echo "GHCR package gelabber/${package} is public."
-              continue
-            fi
-            echo "::warning::GHCR package gelabber/${package} is still ${vis:-unknown/private}. Fresh clones cannot pull until a maintainer sets it Public: https://github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/package/${encoded} → Package settings → Change visibility → Public. Until then: docker login ghcr.io, or compose falls back to the source build."
+            echo "::warning::GHCR package gelabber/${package} is ${vis:-unknown/private}. Fresh clones cannot pull until a maintainer sets it Public: https://github.com/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/package/${encoded} → Package settings → Change visibility → Public. Until then: docker login ghcr.io, or compose falls back to the source build."
           done

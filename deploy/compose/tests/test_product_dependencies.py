@@ -1,5 +1,4 @@
-"""No lock file pulls in a hosted realtime, media or audio service (GEL-517,
-formerly prose in AGENTS.md): signaling is Gelabber's own
+"""No lock file pulls in a hosted realtime, media or audio service (GEL-517): signaling is Gelabber's own
 WebSocket protocol, media is self-hosted mediasoup, and audio processing
 runs in the client with the pinned RNNoise and DeepFilterNet3 assets.
 """
