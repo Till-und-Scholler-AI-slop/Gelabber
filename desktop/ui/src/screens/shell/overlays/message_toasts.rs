@@ -12,15 +12,14 @@ use std::time::Instant;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::{OpenRing, RequestKind};
 use gelabber_client::{
-    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal,
-    RequestEvent, State,
+    ChannelKind, FriendAction, Message, Notice, NotificationLevel, Personal, RequestEvent, State,
 };
 use gelabber_i18n::{chat, shell, voice};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::platform::notify::rules::{self, InServer, conversation_setting};
+use crate::platform::notify::rules::{self, InServer, conversation_setting, preview_text};
 use crate::route::Route;
 use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
@@ -429,28 +428,6 @@ impl MessageToasts {
             source: input.source,
             countdown,
         }
-    }
-}
-
-/// `messagePreview`: whitespace collapsed, at most 140 characters.
-pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
-    let trimmed = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !trimmed.is_empty() {
-        let chars: Vec<char> = trimmed.chars().collect();
-        return if chars.len() > 140 {
-            chars[..137].iter().collect::<String>() + "…" // i18n-ok
-        } else {
-            trimmed
-        };
-    }
-    if gif {
-        "GIF".into()
-    } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
-        voice.name()
-    } else if !files.is_empty() {
-        chat::notify_file().into()
-    } else {
-        chat::notify_new_message().into()
     }
 }
 
@@ -1601,6 +1578,8 @@ fn actions(
 
 #[cfg(test)]
 mod tests {
+    use gelabber_client::Attachment;
+
     use super::*;
 
     fn incoming(channel: Uuid) -> Incoming {
@@ -2018,6 +1997,11 @@ mod tests {
             ..Attachment::default()
         };
         assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
+        let spoiler = Attachment {
+            spoiler: true,
+            ..Attachment::default()
+        };
+        assert_eq!(preview_text("", &[spoiler], false), "Spoiler");
         let long = "x".repeat(200);
         assert_eq!(preview_text(&long, &[], false).chars().count(), 138);
         let id = Uuid::from_u128(7);

@@ -322,7 +322,9 @@ export function previewText(
 ): string {
   const trimmed = content.trim().replace(/\s+/g, " ");
   if (trimmed) {
-    return trimmed.length > 140 ? `${trimmed.slice(0, 137)}…` : trimmed;
+    if (trimmed.length <= 140) return trimmed;
+    // Not between the two halves of an emoji.
+    return `${trimmed.slice(0, 137).replace(/[\uD800-\uDBFF]$/, "")}…`;
   }
   if (isGif) return "GIF";
   return translate(chat, hasAttachment ? "notify.file" : "notify.newMessage");
