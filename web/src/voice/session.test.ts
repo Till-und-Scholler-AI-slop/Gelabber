@@ -66,11 +66,7 @@ import type {
 import { usePushToTalk } from "./pushToTalk.ts";
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import {
-  buildDiagnosticExport,
-  diagnosticsPolling,
-  useVoiceDiagnostics,
-} from "./diagnostics.ts";
+import { buildDiagnosticExport, useVoiceDiagnostics } from "./diagnostics.ts";
 import { videoBitrateCeiling } from "./videoLimits.ts";
 import { resetLiveVolumesForTests, useLiveVolumes } from "./liveVolume.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
@@ -3746,21 +3742,27 @@ describe("voice session", () => {
   it("stops diagnostics on leave, rejoin, and logout", async () => {
     const env = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
     leaveVoice();
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
     expect(
       useVoiceDiagnostics.getState().phases.map((phase) => phase.phase),
     ).toContain("voice-only");
 
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
-    expect(diagnosticsPolling().watch).toBe(false);
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
+    expect(useVoiceDiagnostics.getState().polling.watch).toBe(false);
     leaveVoice();
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
 
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(diagnosticsPolling().voice).toBe(true));
+    await until(() =>
+      expect(useVoiceDiagnostics.getState().polling.voice).toBe(true),
+    );
     useSession.setState({
       status: "authenticated",
       user: {
@@ -3775,7 +3777,7 @@ describe("voice session", () => {
       },
     });
     useSession.setState({ status: "anonymous", user: null });
-    expect(diagnosticsPolling().voice).toBe(false);
+    expect(useVoiceDiagnostics.getState().polling.voice).toBe(false);
     expect(JSON.stringify(buildDiagnosticExport())).not.toContain(
       "ada@example.com",
     );
