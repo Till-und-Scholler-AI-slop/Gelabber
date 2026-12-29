@@ -296,7 +296,6 @@ impl Viewer {
         capacity: usize,
         hears: bool,
     ) -> Self {
-        use crate::redis_connection::ConnectionSource;
         use gelabber_shared::ticket;
         let channel = owner.authority.claim.c;
         let mut authority = owner.authority.clone();
@@ -330,10 +329,7 @@ impl Viewer {
                 .unwrap();
         }
         let (out, events) = mpsc::channel(capacity);
-        let id = sfu
-            .join_authorized_version(authority, MEDIA_PROTOCOL_VERSION, out)
-            .await
-            .unwrap();
+        let id = sfu.join_authorized(authority, out).await.unwrap();
         let router = room.router.get().unwrap();
         let mut options = WebRtcTransportOptions::new_with_server(room.engine.server().unwrap());
         options.app_data = AppData::new(AtomicU64::new(0));
@@ -362,7 +358,6 @@ impl Viewer {
         }
     }
     async fn revoke(&self, sfu: &Sfu) {
-        use crate::redis_connection::ConnectionSource;
         let mut redis = sfu.redis.connection().await.unwrap();
         for key in &self.keys {
             let _: () = redis::cmd("DEL")
@@ -1105,9 +1100,7 @@ async fn a_join_on_a_draining_pool_answers_gone() {
     let (_channel, peer, _rx) = seat(&sfu, &engine).await;
     sfu.draining.store(true, Ordering::SeqCst);
     let (out, _rx) = mpsc::channel(16);
-    let joined = sfu
-        .join_authorized_version(peer.authority.clone(), MEDIA_PROTOCOL_VERSION, out)
-        .await;
+    let joined = sfu.join_authorized(peer.authority.clone(), out).await;
     assert!(matches!(joined, Err(SfuError::Gone)), "{joined:?}");
 }
 
@@ -1200,8 +1193,8 @@ fn exit_while_threads_leave_openssl_ends_the_process_cleanly() {
     }
 }
 
-/// Without a `q` frame or any tile size, a viewer gets the top simulcast layer
-/// and mediasoup's bandwidth estimate steps down from there.
+/// A viewer starts on the top simulcast layer, and mediasoup's bandwidth
+/// estimate steps down from there.
 #[tokio::test]
 async fn video_consumers_start_on_the_highest_layer() {
     let (sfu, owner, _publication, _owner_events) = stopping_fixture().await;

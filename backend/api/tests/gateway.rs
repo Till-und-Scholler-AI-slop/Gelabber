@@ -902,7 +902,6 @@ async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
         loop {
             match ws.next().await {
                 Some(Ok(Message::Close(_))) | None => return,
-                Some(Ok(Message::Text(text))) if text.contains(r#""op":"h""#) => continue,
                 Some(Ok(_)) => continue,
                 Some(Err(_)) => return,
             }

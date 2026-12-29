@@ -1,4 +1,4 @@
-//! Regression for the independently confirmed fixed candidate-window starvation.
+//! A fixed candidate window must not starve later channels.
 use crate::common;
 use gelabber_api::gateway::{EventDraft, EventKind, delivery};
 use sqlx::PgPool;

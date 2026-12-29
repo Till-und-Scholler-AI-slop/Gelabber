@@ -1171,7 +1171,7 @@ async fn kick_on_another_process_reaches_an_idle_socket_without_waiting(pool: Pg
         )
         .await;
     assert_eq!(response.status, StatusCode::NO_CONTENT, "{}", response.body);
-    // No frame from either side in between: `until` waits at most 3 s.
+    // No frame from either side in between: `until` waits at most `ws::WAIT`.
     until(&mut ws, |f| {
         f["op"] == "err" && f["e"] == "not_found" && f["s"] == sid.to_string()
     })

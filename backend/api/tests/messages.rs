@@ -1130,7 +1130,6 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
     });
     let by_owner = tokio::spawn(async move { owner.send(Method::DELETE, &path, None).await });
     // Both have passed `message_for` once they wait on the lock.
-    // Both deletes wait on the channel lock.
     common::advisory_waiters(&pool, 2, || {
         by_author.is_finished() || by_owner.is_finished()
     })
