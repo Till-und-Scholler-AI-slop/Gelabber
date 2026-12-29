@@ -268,7 +268,8 @@ pub struct PaneState {
     opened: bool,
     /// Older pages the opening may still ask for.
     seek_left: u8,
-    away_from: Option<Uuid>,
+    /// The newest message (its `created_order`) when the reader left the end.
+    away_from: Option<i64>,
     pub highlight: Option<(Uuid, f64)>,
     pub editing: Option<(Uuid, String)>,
     pub edit_ui: row::EditUi,
@@ -1301,23 +1302,18 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // Who arrived while the reader was away from the end.
-    let newest_id = refs.last().map(|m| m.id);
     if at_latest {
         pane.away_from = None;
     } else if pane.away_from.is_none() {
-        pane.away_from = newest_id;
+        pane.away_from = history.messages.last().map(|m| m.created_order);
     }
-    let arrived = pane
-        .away_from
-        .and_then(|id| refs.iter().position(|m| m.id == id))
-        .map(|at| {
-            refs[at + 1..]
-                .iter()
-                .filter(|m| m.new_to(input.me) && m.nonce.is_none_or(|_| true))
-                .filter(|m| !history.pending.iter().any(|p| p.nonce == m.id))
-                .count()
-        })
-        .unwrap_or(0);
+    let arrived = pane.away_from.map_or(0, |newest| {
+        history
+            .messages
+            .iter()
+            .filter(|m| m.created_order > newest && m.new_to(input.me))
+            .count()
+    });
 
     let y0 = rect.top() - pane.offset;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
