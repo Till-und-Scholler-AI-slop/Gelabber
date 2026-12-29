@@ -61,6 +61,11 @@ export function formatTime(
   return formatDate(value, options);
 }
 
+/** A day with its time: "05.01.2026, 09:07". */
+export function formatDateTime(value: DateInput): string {
+  return formatDate(value, { dateStyle: "medium", timeStyle: "short" });
+}
+
 /** A time of day within a sentence: "14:30 Uhr", on a 12-hour clock
  * "2:30 PM" ("14:30" and "2:30 pm" in English). */
 export function formatOClock(value: DateInput): string {

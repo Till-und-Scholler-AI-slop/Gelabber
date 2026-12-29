@@ -18,7 +18,7 @@ import { Input } from "../../components/ui/Input.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate, formatFromNow } from "../../i18n/format.ts";
+import { formatDateTime, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
 import {
@@ -391,10 +391,7 @@ export function InvitationTable({
                 {invitation.expires_at ? (
                   <time
                     dateTime={invitation.expires_at}
-                    title={formatDate(invitation.expires_at, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    })}
+                    title={formatDateTime(invitation.expires_at)}
                   >
                     {formatFromNow(invitation.expires_at)}
                   </time>

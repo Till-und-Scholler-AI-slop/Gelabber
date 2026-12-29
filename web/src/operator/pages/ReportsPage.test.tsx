@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { translate } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { reports } from "../../i18n/catalogs/reports.ts";
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
@@ -98,6 +99,8 @@ const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
   snapshot: null,
   ...overrides,
 });
+const exact = (iso: string) =>
+  formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
 const messageReport = (
   snapshot: Partial<MessageReport["snapshot"]> = {},
 ): MessageReport => ({
@@ -213,6 +216,8 @@ describe("Meldungen page", () => {
     expect(body).toContain(
       "Sp Spieleabend Gesperrt Sonstiges – keine Angabe Gelöschtes Konto",
     );
+    const reported = /<time dateTime="([^"]+)" title="([^"]+)"/.exec(html);
+    expect(reported?.[2]).toBe(exact(reported?.[1] ?? ""));
     expect(html).toContain('aria-label="Aktionen für die Meldung zu Filmclub"');
     expect(html).toContain('data-label="Gemeldet von"');
     expect(html).toContain('class="operator-details"');
@@ -231,7 +236,9 @@ describe("Meldungen page", () => {
         report({ id: "r2", status: "actioned", resolved_at: hourAgo }),
       ]),
     };
-    const body = htmlText(render());
+    const html = render();
+    const body = htmlText(html);
+    expect(html).toContain(`dateTime="${hourAgo}" title="${exact(hourAgo)}"`);
     expect(body).toContain(
       "vor 5 Minuten Ohne Folgen Lena · vor 1 Stunde Geklärt mit der Inhaberin",
     );
@@ -384,6 +391,10 @@ describe("Meldungen page", () => {
     expect(body).toMatch(
       /B Bea Nachricht in Filmclub · #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
     );
+    expect(html).toContain(`title="${exact("2026-11-03T18:07:00Z")}"`);
+    expect(body).toMatch(
+      /Nachricht zur Zeit der Meldung \(\d\d\.\d\d\.\d{4}, \d\d:\d\d\)/,
+    );
     expect(body).toContain("B Bea Nachricht in einer Direktnachricht");
     expect(html).toContain('href="/s/s1/c/c1?m=m1"');
     expect(html).toContain('href="/d/d1?m=m1"');
@@ -396,7 +407,7 @@ describe("Meldungen page", () => {
     fixture.result = { data: page([accountReport()]) };
     const body = htmlText(render());
     expect(body).toMatch(
-      /B Bea Profil Spam – keine Angabe Profil zur Zeit der Meldung \(.+\) Pronomen sie\/ihr Status – keine Angabe Über mich Billige Uhren unter uhren\.example Tom/,
+      /B Bea Profil Spam – keine Angabe Profil zur Zeit der Meldung \(\d\d\.\d\d\.\d{4}, \d\d:\d\d\) Pronomen sie\/ihr Status – keine Angabe Über mich Billige Uhren unter uhren\.example Tom/,
     );
     setLocale("en", { persist: false });
     expect(htmlText(render())).toMatch(

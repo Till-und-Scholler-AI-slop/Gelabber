@@ -9,6 +9,7 @@ import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { formatDate, formatTime } from "../i18n/format.ts";
 import type { Locale } from "../i18n/locale.ts";
+import { sameDay } from "../lib/localDay.ts";
 
 export const NOTICE_KINDS = ["maintenance", "outage"] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
@@ -76,11 +77,6 @@ export async function getNotice(signal?: AbortSignal): Promise<Notice | null> {
 export function noticeText(notice: Notice, locale: Locale): string {
   return locale === "de" ? notice.text_de : notice.text_en;
 }
-
-const sameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() &&
-  a.getMonth() === b.getMonth() &&
-  a.getDate() === b.getDate();
 
 const DATE_AND_TIME: Intl.DateTimeFormatOptions = {
   dateStyle: "medium",
