@@ -583,6 +583,154 @@ describe("gap recovery on the existing gateway protocol", () => {
   });
 });
 
+describe("reading a history with older pages again after a reconnect (GEL-888)", () => {
+  /** A channel with `count` messages, five pages of it loaded and on screen,
+   * whose socket then drops. `reconnect` opens the next one. */
+  async function scrolledBack(count: number) {
+    const queryClient = client();
+    const { gateway: ws, socket, sockets } = gateway();
+    const server = {
+      history: Array.from({ length: count }, (_, n) => rows(1, n + 1)[0]!),
+      reads: 0,
+      answer: (page: MessagePage): Response | Promise<Response> => json(page),
+    };
+    install((url) => {
+      if (!url.pathname.endsWith("/messages")) return json([]);
+      server.reads++;
+      const before = url.searchParams.get("before");
+      const limit = Number(url.searchParams.get("limit"));
+      const eligible = server.history.filter(
+        (row) => !before || encodeCursor(row) < before,
+      );
+      return server.answer({
+        messages: eligible.slice(-limit),
+        has_more: eligible.length > limit,
+      });
+    });
+    await login(ada.email, "password123");
+    const stamp = takeStamp()!;
+    socket.frame({ op: "ok", s: "server", c: "channel", n: 1 });
+    const observer = new InfiniteQueryObserver(
+      queryClient,
+      options(queryClient),
+    );
+    const off = observer.subscribe(() => undefined);
+    cleanups.push(() => {
+      off();
+      observer.destroy();
+    });
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().data).toBeTruthy(),
+    );
+    for (let page = 1; page < 5; page++) await observer.fetchNextPage();
+    cleanups.push(
+      attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
+    );
+    server.reads = 0;
+    socket.close();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    return {
+      queryClient,
+      observer,
+      server,
+      reconnect: () => sockets[1]!.emit("open"),
+    };
+  }
+
+  it("asks for all loaded pages at once, each one time", async () => {
+    const { observer, server, reconnect } = await scrolledBack(400);
+    // No page is answered before every one of them is asked for.
+    const all = Promise.withResolvers<undefined>();
+    server.answer = async (page) => {
+      if (server.reads === 5) all.resolve(undefined);
+      await all.promise;
+      return json(page);
+    };
+    reconnect();
+    await vi.waitFor(() => expect(server.reads).toBe(5));
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isFetching).toBe(false),
+    );
+    expect(server.reads).toBe(5);
+  });
+
+  it("shows what changed in old pages, though no event told of it", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    const loaded = flattenPages(cache(queryClient).pages);
+    expect(loaded).toEqual(server.history.slice(-250));
+    const [edited, deleted, boundary, reacted] = [170, 180, 250, 330].map(
+      (n) => server.history[n]!,
+    );
+    // The first row of a page, whose cursor the next read begins at.
+    expect(cache(queryClient).pages[2]!.messages[0]).toEqual(boundary);
+    server.history = [
+      ...server.history
+        .filter((row) => row !== deleted && row !== boundary)
+        .map((row) =>
+          row === edited
+            ? { ...row, content: "edited meanwhile", revision: 2 }
+            : row === reacted
+              ? {
+                  ...row,
+                  reactions: [{ emoji: "👍", user_ids: ["user-b"] }],
+                  revision: 2,
+                }
+              : row,
+        ),
+      ...Array.from({ length: 3 }, (_, n) => rows(1, 401 + n)[0]!),
+    ];
+    reconnect();
+    // All of it, and still down to the row the reader had reached.
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(
+        server.history.slice(150),
+      ),
+    );
+    while (observer.getCurrentResult().hasNextPage)
+      await observer.fetchNextPage();
+    expect(flattenPages(cache(queryClient).pages)).toEqual(server.history);
+  });
+
+  it("leaves no hole when more was missed than one read holds", async () => {
+    const { queryClient, server, reconnect } = await scrolledBack(400);
+    server.history = [
+      ...server.history,
+      ...Array.from({ length: 300 }, (_, n) => rows(1, 401 + n)[0]!),
+    ];
+    reconnect();
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(
+        server.history.slice(150),
+      ),
+    );
+  });
+
+  it("ends where the history now ends when the older messages are gone", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    server.history = server.history.slice(-70);
+    reconnect();
+    await vi.waitFor(() =>
+      expect(flattenPages(cache(queryClient).pages)).toEqual(server.history),
+    );
+    expect(observer.getCurrentResult().hasNextPage).toBe(false);
+  });
+
+  it("keeps what is shown when one of the pages fails", async () => {
+    const { queryClient, observer, server, reconnect } =
+      await scrolledBack(400);
+    const shown = flattenPages(cache(queryClient).pages);
+    server.answer = (page) =>
+      server.reads === 3 ? json({ error: "internal" }, 503) : json(page);
+    reconnect();
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isRefetchError).toBe(true),
+    );
+    expect(flattenPages(cache(queryClient).pages)).toEqual(shown);
+  });
+});
+
 describe("private DM discovery and topicless resync", () => {
   it("resync fetches lists with no existing topics or cache, subscribes newly discovered DMs and reads first history", async () => {
     const queryClient = client();
