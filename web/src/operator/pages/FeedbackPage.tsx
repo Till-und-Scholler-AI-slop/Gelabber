@@ -47,7 +47,7 @@ import {
   type FeedbackKindFilter,
 } from "../feedbackActions.ts";
 import { usePaging } from "../paging.ts";
-import { AppLink, Pager, RowMenuButton } from "../parts.tsx";
+import { AppLink, None, Pager, RowMenuButton } from "../parts.tsx";
 import {
   useOperatorFeedback,
   useOperatorFeedbackEntry,
@@ -358,10 +358,7 @@ function TechnicalDetails({ entry }: { entry: OperatorFeedback }) {
                 </>
               ) : null}
               {row.value === null ? (
-                <>
-                  <span aria-hidden="true">{t("cell.none")}</span>
-                  <span className="sr-only">{t("cell.noneLabel")}</span>
-                </>
+                <None />
               ) : row.code ? (
                 <code className={row.link ? "operator-muted" : undefined}>
                   {row.value}
