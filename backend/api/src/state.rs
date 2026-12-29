@@ -33,11 +33,12 @@ pub const REPLAY_DEADLINE: Duration = Duration::from_secs(5);
 pub struct AppState {
     /// Connection pool for domain queries (later issues).
     pub db: PgPool,
-    /// The gateway's per-socket session and access checks (every frame in,
-    /// every delivered batch, the security timer). A pool of their own keeps
-    /// thousands of sockets from queueing ahead of REST requests and the
-    /// outbox worker, whose events they wait for (#611, #612). The same pool
-    /// as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0 and in tests.
+    /// The gateway's per-socket session and access checks (every frame in
+    /// but heartbeats and cursors, every delivered batch, the timers). A pool
+    /// of their own keeps thousands of sockets from queueing ahead of REST
+    /// requests and the outbox worker, whose events they wait for (#611,
+    /// #612). The same pool as `db` when `API_DB_GATEWAY_CONNECTIONS` is 0
+    /// and in tests.
     pub gateway_db: PgPool,
     /// Parsed `DATABASE_URL`; `/ready` opens a fresh connection from it so a
     /// refused or misconfigured Postgres surfaces its real error immediately
