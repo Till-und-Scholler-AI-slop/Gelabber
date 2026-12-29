@@ -311,6 +311,9 @@ pub struct PickerState {
     opener: Option<egui::Id>,
     /// Only a row of what this account reacts with, and "Mehr".
     short: bool,
+    /// Its button is at the row's end, so it opens to the left, over the
+    /// conversation, and stays there when "Mehr" makes it higher.
+    at_end: bool,
     query: String,
     /// What the grid shows the matches of.
     searched: String,
@@ -335,6 +338,7 @@ impl PickerState {
     pub fn short() -> Self {
         Self {
             short: true,
+            at_end: true,
             ..Self::default()
         }
     }
@@ -1206,24 +1210,27 @@ pub fn show(
     let tone_open = state.tone_open;
     let mut picked = None;
     let room = ctx.content_rect().height() - 2.0 * 8.0 - PANEL_EDGE;
-    let open = Popover::new(("emoji", id), anchor)
+    let mut popover = Popover::new(("emoji", id), anchor)
         .min_width(PANEL.x + PANEL_EDGE)
-        .max_width(PANEL.x + PANEL_EDGE)
-        .show(ctx, |ui| {
-            if state.short {
-                let panel = crate::widgets::popover::panel(ui.ctx());
-                let named = ui.interact(panel, ui.scope_id().with("name"), Sense::hover());
-                crate::widgets::announce(&named, egui::Role::Dialog, title);
-                picked = short_row(ui, me, own, marked, state);
-                return;
-            }
-            let size = vec2(PANEL.x, PANEL.y.min(room));
-            let (area, resp) = ui.allocate_exact_size(size, Sense::hover());
-            crate::widgets::announce(&resp, egui::Role::Dialog, title);
-            let ground = Theme::of(ui.ctx()).c.elevated;
-            let typed = Typed::default();
-            picked = body(ui, id, area, ground, me, own, marked, typed, state);
-        });
+        .max_width(PANEL.x + PANEL_EDGE);
+    if state.at_end {
+        popover = popover.align_end();
+    }
+    let open = popover.show(ctx, |ui| {
+        if state.short {
+            let panel = crate::widgets::popover::panel(ui.ctx());
+            let named = ui.interact(panel, ui.scope_id().with("name"), Sense::hover());
+            crate::widgets::announce(&named, egui::Role::Dialog, title);
+            picked = short_row(ui, me, own, marked, state);
+            return;
+        }
+        let size = vec2(PANEL.x, PANEL.y.min(room));
+        let (area, resp) = ui.allocate_exact_size(size, Sense::hover());
+        crate::widgets::announce(&resp, egui::Role::Dialog, title);
+        let ground = Theme::of(ui.ctx()).c.elevated;
+        let typed = Typed::default();
+        picked = body(ui, id, area, ground, me, own, marked, typed, state);
+    });
     let closed = open.is_none() && !tone_open;
     let done = match picked {
         Some((_, keep_open)) => !keep_open,

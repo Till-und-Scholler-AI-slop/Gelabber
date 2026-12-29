@@ -1732,7 +1732,7 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
     } else if look.danger {
         c.danger
     } else if look.checked == Some(true) {
-        c.accent_text
+        c.text
     } else {
         c.muted
     };
