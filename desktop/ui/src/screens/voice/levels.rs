@@ -11,7 +11,7 @@ use gelabber_call::Call;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::screens::settings::prefs;
+use crate::platform::paths;
 
 /// `SAVE_DELAY_MS`: a slider drag is written once it rests.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -104,16 +104,9 @@ pub fn sync<L: Kept>(ctx: &egui::Context, call: &Call, account: Option<Uuid>) {
     }
 }
 
-fn read_file(path: &PathBuf) -> Map<String, Value> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
 fn load<L: Kept>(account: Uuid) -> HashMap<Uuid, L> {
-    let file = prefs::config_file(L::FILE).map(|path| read_file(&path));
+    let file = paths::file(L::FILE);
+    let file = file.map(|path| paths::read_or_set_aside::<Map<String, Value>>(&path));
     let saved = file.and_then(|mut all| all.remove(&account.to_string()));
     parse(&saved.unwrap_or_default())
 }
@@ -153,13 +146,13 @@ static WRITTEN: parking_lot::Mutex<Vec<(PathBuf, Map<String, Value>)>> =
     parking_lot::Mutex::new(Vec::new());
 
 fn save<L: Kept>(account: Uuid, levels: HashMap<Uuid, L>) {
-    let Some(path) = prefs::config_file(L::FILE) else {
+    let Some(path) = paths::file(L::FILE) else {
         return;
     };
     let mut written = WRITTEN.lock();
     let at = written.iter().position(|(file, _)| *file == path);
     let at = at.unwrap_or_else(|| {
-        written.push((path.clone(), read_file(&path)));
+        written.push((path.clone(), paths::read_or_set_aside(&path)));
         written.len() - 1
     });
     let all = &mut written[at].1;
@@ -174,5 +167,25 @@ fn save<L: Kept>(account: Uuid, levels: HashMap<Uuid, L>) {
     }
     let text = serde_json::to_vec_pretty(&Value::Object(all.clone())).unwrap_or_default();
     // Off the UI thread and in order; a failed write only loses the levels on restart.
-    crate::platform::paths::write_latest(path, text, false);
+    paths::write_latest(path, text, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::voice::volume::Level;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let config = paths::testing::TempConfig::new("levels-damaged");
+        let name = Level::FILE;
+        std::fs::write(config.dir.join(name), "{halb").unwrap();
+        save(
+            Uuid::from_u128(1),
+            HashMap::from([(Uuid::from_u128(2), Level::default())]),
+        );
+        while !paths::flush(Duration::from_secs(1)) {}
+        let aside = config.dir.join(format!("{name}.unreadable"));
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "{halb");
+    }
 }
