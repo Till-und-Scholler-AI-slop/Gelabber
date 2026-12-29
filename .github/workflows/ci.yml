@@ -110,7 +110,7 @@ jobs:
             echo "Release candidate: every area runs, so that main can reuse this run." | tee -a "$GITHUB_STEP_SUMMARY"
             git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --all >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = pull_request ]; then
-            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py >> "$GITHUB_OUTPUT"
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD | python3 .github/workflows/scripts/changes.py --pull-request >> "$GITHUB_OUTPUT"
           elif [ -n "$REUSED_RUN" ]; then
             echo "Run $REUSED_RUN passed this tree: no area runs again." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 .github/workflows/scripts/changes.py < /dev/null >> "$GITHUB_OUTPUT"
@@ -738,7 +738,8 @@ jobs:
           if-no-files-found: ignore
 
   # The app images a pull request touches, built without pushing;
-  # publish-images.yml pushes them from main.
+  # publish-images.yml pushes them from main. Not api and web when only their
+  # sources changed (SOURCES in changes.py, GEL-773).
   images:
     name: Image ${{ matrix.name }}
     needs: changes
