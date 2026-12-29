@@ -6,13 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, Id, Mesh, Rect, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{Permission, ServerDetail, Welcome};
+use gelabber_client::{ServerDetail, Welcome};
 use gelabber_i18n::servers;
 
 use super::common::{click, focus_visible, line, paint_mid, server_icon};
 use super::state;
 use crate::app::AppCtx;
-use crate::icons::Icon;
 use crate::initials::{tile_initials, tile_tone};
 use crate::screens::chat::content::{self, ContentAction, Laid, Mentions};
 use crate::screens::chat::own_emoji::OwnEmoji;
@@ -103,31 +102,13 @@ pub fn show(
     ui: &mut Ui,
     app: &mut AppCtx,
     detail: &ServerDetail,
-    offered: bool,
     (left, y, width): (f32, f32, f32),
     gap: f32,
 ) -> f32 {
     match &detail.welcome {
         Some(welcome) => block(ui, app, detail, welcome, (left, y + gap, width)),
-        None if !offered && detail.server.can(Permission::ManageServer) => {
-            let label = servers::welcome_text_add();
-            let button = || Button::new(label).small().ghost().icon(Icon::Pencil);
-            let size = vec2(button().natural_width(ui), 32.0);
-            let rect = Rect::from_min_size(pos2(left, y + gap), size);
-            if ui.put(rect, button()).clicked() {
-                open_settings(app, detail);
-            }
-            rect.bottom()
-        }
-        _ => y,
+        None => y,
     }
-}
-
-/// Where the text is written.
-pub fn open_settings(app: &mut AppCtx, detail: &ServerDetail) {
-    let server = detail.server.id;
-    app.nav
-        .navigate(&crate::screens::server_settings::Page::Greeting.href(server));
 }
 
 fn block(

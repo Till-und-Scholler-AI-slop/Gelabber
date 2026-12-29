@@ -1,38 +1,16 @@
-//! What a server made from a layout has (GEL-142, web LayoutPreview.tsx):
-//! the short list on a starter layout's card, and the whole structure
-//! behind a template link.
+//! What a server made from a template link has (GEL-142, web
+//! LayoutPreview.tsx).
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Layout, LayoutChannel, LayoutRole};
+use gelabber_client::{Layout, LayoutRole};
 use gelabber_i18n::{roles as role_texts, servers as texts};
 
 use super::server_settings::permission_labels;
 use super::server_settings::roles::dot;
-use super::shell::common::{channel_icon, channel_tag};
+use super::shell::common::channel_icon;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-
-/// A channel's name in a line of text, as mentions write it.
-fn written(channel: &LayoutChannel) -> String {
-    channel_tag(channel.kind, channel.name())
-}
-
-/// "#allgemein, Wohnzimmer", and its roles in a line of their own.
-pub fn summary(layout: &Layout) -> String {
-    let mut out = layout
-        .channels
-        .iter()
-        .map(written)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if !layout.roles.is_empty() {
-        let names: Vec<&str> = layout.roles.iter().map(|role| role.name.as_str()).collect();
-        out.push('\n');
-        out.push_str(&texts::layout_role_names(&names.join(", ")));
-    }
-    out
-}
 
 /// The tallest the whole structure gets before it scrolls.
 const BOX_MAX: f32 = 320.0;

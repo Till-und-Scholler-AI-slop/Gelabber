@@ -105,12 +105,12 @@ impl Target {
         }
     }
 
-    fn lead(&self) -> String {
+    fn lead(&self) -> &'static str {
         match self {
-            Self::Server { name, .. } => texts::report_lead(name),
-            Self::Message { name, .. } => texts::report_lead_message(name),
-            Self::Account { name, .. } => texts::report_lead_account(name),
-            Self::Flag { .. } => texts::flag_lead().to_owned(),
+            Self::Server { .. } => texts::report_lead(),
+            Self::Message { .. } => texts::report_lead_message(),
+            Self::Account { .. } => texts::report_lead_account(),
+            Self::Flag { .. } => texts::flag_lead(),
         }
     }
 
@@ -285,7 +285,7 @@ fn form(ui: &mut Ui, app: &AppCtx, d: &mut ReportDialog) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let pending = d.pending.is_some();
-    lead(ui, &d.target.lead());
+    lead(ui, d.target.lead());
     if let Some((name, excerpt)) = d.target.quote() {
         quote(ui, name, excerpt);
     }
@@ -550,7 +550,7 @@ mod tests {
         click_role(&mut harness, Role::MenuItem, "Nachricht melden");
         wait_for_label(
             &mut harness,
-            "Meldung zur Nachricht von Jonas. Sie geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird.",
+            "Der Betreiber sieht die Nachricht, wie sie jetzt ist.",
         );
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
@@ -598,7 +598,7 @@ mod tests {
         click_role(&mut harness, Role::Button, "Melden");
         wait_for_label(
             &mut harness,
-            "Meldung zu Jonas. Sie geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist.",
+            "Der Betreiber sieht das Profil, wie es jetzt ist.",
         );
         assert!(harness.query_by_label("Nachricht senden").is_none());
         click_role(&mut harness, Role::RadioButton, "Belästigung");
@@ -654,7 +654,7 @@ mod tests {
         click_role(&mut harness, Role::MenuItem, "An Moderation melden");
         wait_for_label(
             &mut harness,
-            "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.",
+            "Geht an die Moderation, nicht an den Betreiber.",
         );
         harness.get_by_label("Jonas: Kauft billige Uhren!");
         click_role(&mut harness, Role::RadioButton, "Spam");
@@ -723,10 +723,7 @@ mod tests {
         click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
         wait_for_label(&mut harness, "Server melden");
         click_role(&mut harness, Role::Button, "Server melden");
-        wait_for_label(
-            &mut harness,
-            "Meldung zu Wohnzimmer. Sie geht an den Betreiber.",
-        );
+        wait_for_label(&mut harness, "Geht an den Betreiber.");
         click_role(&mut harness, Role::RadioButton, "Spam");
         wait_until_idle(&mut harness);
         click_role(&mut harness, Role::Button, "Melden");

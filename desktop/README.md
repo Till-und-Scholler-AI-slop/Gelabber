@@ -45,7 +45,7 @@ client dropped its Tauri code.
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
-| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
+| `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Adresse wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
 | `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, `install.sh` (the tarball's launcher entry), desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
@@ -74,8 +74,14 @@ Server and settings: in the Tauri app's config directory
 `%APPDATA%\io.github.till-und-scholler-ai-slop.gelabber`), with its
 `desktop.json` (docs/native/platform.md). Server choice, first match wins:
 `--server <url>`, `GELABBER_SERVER`, `server` in `desktop.json`, else the
-setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
-after that long, with 0 once it painted its setup or login screen; CI's
+first start. It offers "Konto anlegen" and "Anmelden" on gelabber.com
+(`Hosted::GELABBER` in `ui/src/setup.rs`), which the app contacts only after
+one of the two was clicked. "Eigener Server" leads to the address field: it
+takes an address or an invite link, whose server it connects to and whose
+invite then opens. Only an address where Gelabber answered is stored. Tests
+and the parity tool pass a `Hosted` of their own. "Adresse wechseln …" in
+the user menu, or Ctrl+Shift+S, opens the address field with the way back.
+`GELABBER_SMOKE=<seconds>` makes the app end after that long, with 0 once it painted its setup or login screen; CI's
 smoke tests use it. `--software-render` draws this start without the
 graphics card; `--autostart` is the start the system makes at sign-in
 (docs/native/platform.md).
@@ -296,7 +302,7 @@ has changed, the script stops and says what it needs (`--webrtc-src`,
 
 ## Running the app
 
-See "Native app" for the server choice and the setup screen, and
+See "Native app" for the server choice and the first start, and
 docs/native/platform.md for what the app does around its window: the
 files in the config directory, notifications, tray and close-to-tray, one
 instance per user, `gelabber://` links, global push-to-talk and the update

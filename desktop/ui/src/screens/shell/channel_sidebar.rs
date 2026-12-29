@@ -2653,8 +2653,8 @@ mod tests {
         };
         use crate::platform::paths::testing::TempConfig;
 
-        const OPEN: &str = "In Entdecken gelistet · Beitritt offen";
-        const REQUEST: &str = "In Entdecken gelistet · Beitritt auf Anfrage";
+        const OPEN: &str = "In Entdecken, Beitritt offen";
+        const REQUEST: &str = "In Entdecken, Beitritt auf Anfrage";
         let _config = TempConfig::new("server-menu-listed");
         let mode = std::sync::Arc::new(Mutex::new(json!("open")));
         let answer = std::sync::Arc::clone(&mode);
@@ -3655,21 +3655,32 @@ mod tests {
                                 server["needs_rules"] = serde_json::json!(true);
                             }
                         }
-                        server => server["needs_rules"] = serde_json::json!(true),
+                        server => {
+                            server["needs_rules"] = serde_json::json!(true);
+                            server["rules"] = serde_json::json!({
+                                "text": "Seid nett.", "required": true, "version": 1
+                            });
+                        }
                     }
                 }
                 Some(reply)
             });
             let mut h = open(&api);
+            let accept = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+                h.query_by_role_and_label(egui::accesskit::Role::Button, "Akzeptieren")
+                    .is_some()
+            };
+            // Closed once, they no longer open by themselves.
+            click_role(&mut h, egui::accesskit::Role::Button, "Später");
+            wait_for(&mut h, "the rules closed", |h| !accept(h));
+            wait_until_idle(&mut h);
+            // That click is no part of the double click that follows.
+            h.run_steps(60);
             let at = row(&h).center();
             press_at(&mut h, at);
             press_at(&mut h, at);
-            // The notice over the server says it as well.
-            wait_for(&mut h, "the refusal", |h| {
-                h.query_all_by_label("Akzeptiere die Regeln, um mitzumachen.")
-                    .count()
-                    == 2
-            });
+            // The rules open, the only thing between the user and the call.
+            wait_for(&mut h, "the rules", |h| accept(h));
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }

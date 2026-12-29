@@ -4,9 +4,7 @@
 //! "Neue Nachricht". One is open at a time; [`show`] draws it.
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{
-    ApiError, Category, Channel, ChannelKind, Client, Invite, OpState, PostCard, StarterLayout,
-};
+use gelabber_client::{ApiError, Category, Channel, Client, Invite, OpState, PostCard};
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -20,20 +18,16 @@ use super::new_channel;
 use super::overlays::picker::{PickerState, Row, RowIcon};
 use super::people::Candidate;
 pub use super::state::InviteState;
-use super::state::{
-    self, AddStep, Created, Dialog, NewMessage, NewPicture, PickedPicture, Structure, Terms,
-};
+use super::state::{self, Created, Dialog, NewMessage, Terms};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::rules;
 use crate::screens::chat::forum;
-use crate::screens::settings::controls::{self, ImageEvent, ImageFlow};
 use crate::task::Pending;
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
-use crate::widgets::crop::CropTarget;
-use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField, modal};
+use crate::widgets::{Button, FormError, InlineStatus, Link, Modal, StatusTone, TextField};
 
 const EXPIRY: [(Text, Option<u32>); 4] = [
     (servers::terms_expiry_hour, Some(1)),
@@ -48,30 +42,7 @@ const USES: [(Text, Option<u32>); 4] = [
     (servers::terms_uses_unlimited, None),
 ];
 
-pub fn open_add(ctx: &egui::Context, step: AddStep) {
-    open_new_server(ctx, step, Structure::default());
-}
-
-/// "Server erstellen" with what the template link `code` holds (GEL-142).
-pub fn open_from_template(ctx: &egui::Context, code: &str) {
-    let structure = Structure::Link(code.to_owned());
-    open_new_server(ctx, AddStep::Create, structure);
-}
-
-fn open_new_server(ctx: &egui::Context, step: AddStep, structure: Structure) {
-    super::overlays::opened(ctx);
-    state::with(ctx, |s| {
-        s.dialog = Some(Dialog::Add {
-            step,
-            name: String::new(),
-            structure,
-            picture: NewPicture::default(),
-            code: String::new(),
-            error: None,
-            sent: false,
-        });
-    });
-}
+pub use super::new_server::{open_add, open_create, open_from_template};
 
 /// "Zu {server} einladen": shows an own link from before with the default
 /// terms as it opens, else creates one.
@@ -206,15 +177,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         return;
     };
     let keep = match &mut dialog {
-        Dialog::Add {
-            step,
-            name,
-            structure,
-            picture,
-            code,
-            error,
-            sent,
-        } => add_server(ui, app, step, name, structure, picture, code, error, sent),
+        Dialog::Add => super::new_server::choose(ui, app),
+        Dialog::Create(form) => super::new_server::dialog(ui, app, form),
+        Dialog::Join(form) => super::join::dialog(ui, app, form),
         Dialog::Invite(invite) => {
             let keep = invite_dialog(ui, app, invite);
             if !keep {
@@ -232,6 +197,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Dialog::RailFolder(edit) => super::rail::folder_dialog::dialog(ui, app, edit),
         Dialog::Group(group) => super::groups::dialog(ui, app, group),
         Dialog::NewMessage(form) => new_message(ui, app, form),
+        Dialog::AddFriend(form) => super::add_friend::dialog(ui, app, form),
+        Dialog::SentRequests => super::add_friend::sent_dialog(ui, app),
         Dialog::NewPost(draft) => forum::new_post::dialog(ui, app, draft),
         Dialog::PostEdit(edit) => forum::edit::dialog(ui, app, edit),
     };
@@ -251,355 +218,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn add_server(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    step: &mut AddStep,
-    name: &mut String,
-    structure: &mut Structure,
-    picture: &mut NewPicture,
-    code: &mut String,
-    error: &mut Option<String>,
-    sent: &mut bool,
-) -> bool {
-    let ctx = ui.ctx().clone();
-    let title = match step {
-        AddStep::Choose => servers::add_title(),
-        AddStep::Create => servers::create_title(),
-        AddStep::Join => servers::join_title(),
-    };
-    let op = app.client.with_state(|s| s.op("create_server").cloned());
-    let pending = *sent && matches!(op, Some(OpState::Pending));
-    if *sent {
-        match &op {
-            Some(OpState::Done) => {
-                // The newest server is the one just made.
-                let made = app.client.with_state(|s| {
-                    s.servers.last().map(|v| {
-                        let first = s
-                            .detail(v.id)
-                            .and_then(|d| d.channels.iter().find(|c| c.kind == ChannelKind::Text))
-                            .map(|c| c.id);
-                        (v.id, v.name.clone(), first, s.me().map(|m| m.id))
-                    })
-                });
-                app.client.clear_op("create_server");
-                if let Some((id, server_name, first, user)) = made {
-                    if let Some(first) = first {
-                        state::remember(&ctx, user, |m| {
-                            m.channels.insert(id, first);
-                        });
-                    }
-                    state::with(&ctx, |s| s.invite_prompt = Some((id, server_name)));
-                    app.nav.navigate(&format!("/s/{id}"));
-                }
-                return false;
-            }
-            Some(OpState::Failed(e)) => {
-                *error = Some(rules::failure_message(
-                    &rules::Failure::from_api(e),
-                    chrono::Utc::now(),
-                ));
-                *sent = false;
-            }
-            _ => {}
-        }
-    }
-    // Without an answer the form makes the usual server, as it says.
-    // Asked for as the dialog opens, so that the form mostly has them.
-    structure.load(app);
-    let mut close = false;
-    let shown_step = match step {
-        AddStep::Choose => 0,
-        AddStep::Create | AddStep::Join => 1,
-    };
-    let output = Modal::new("add-server", title)
-        .step(shown_step)
-        .dirty(
-            !name.is_empty() || !code.is_empty() || picture.picked.is_some() || structure.changed(),
-        )
-        .covered(picture.flow.as_ref().is_some_and(ImageFlow::shows_dialog))
-        .show(
-            &ctx,
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 20.0;
-                match step {
-                    AddStep::Choose => {
-                        ui.spacing_mut().item_spacing.y = 8.0;
-                        let create = choice(
-                            ui,
-                            Icon::Plus,
-                            servers::create_title(),
-                            servers::create_hint(),
-                        );
-                        // The dialog opens on its first control, as showModal does.
-                        if crate::widgets::field::mounted(ui.ctx(), Id::unique("gelabber-add-open"))
-                        {
-                            create.request_focus();
-                        }
-                        if create.clicked() {
-                            *step = AddStep::Create;
-                        }
-                        let hint = servers::join_hint();
-                        if choice(ui, Icon::Link, servers::join_title(), hint).clicked() {
-                            *step = AddStep::Join;
-                        }
-                        // The way to them while the directory is off
-                        // (GEL-150).
-                        if crate::screens::discover::own::any(ui.ctx(), app)
-                            && ui
-                                .add(Link::new(servers::add_own_requests()).style(text::UI))
-                                .clicked()
-                        {
-                            app.nav.navigate(&crate::route::Route::OwnRequests.path());
-                            close = true;
-                        }
-                    }
-                    AddStep::Create => {
-                        let field = TextField::new("server-name", name)
-                            .label(servers::form_name_label())
-                            .autofocus(true)
-                            .char_limit(100)
-                            .hint(structure.usual().then(servers::create_hint))
-                            .error(error.as_deref())
-                            .show(ui);
-                        if field.response.changed() {
-                            *error = None;
-                        }
-                        let mut submit = field.submitted;
-                        if structure.loading() {
-                            crate::widgets::skeleton::rows(ui, 3);
-                        } else if let Structure::Starter {
-                            layouts, chosen, ..
-                        } = &mut *structure
-                            && !layouts.is_empty()
-                        {
-                            layout_field(ui, layouts, chosen, pending);
-                        }
-                        picture_field(ui, picture, name, pending);
-                        modal::footer(ui, |ui| {
-                            submit |= ui
-                                .add(
-                                    Button::new(servers::form_create())
-                                        .primary()
-                                        .pending(pending.then_some(servers::form_creating())),
-                                )
-                                .clicked();
-                            let from_link = matches!(structure, Structure::Link(_));
-                            let back = if from_link {
-                                gelabber_i18n::common::cancel()
-                            } else {
-                                gelabber_i18n::common::back()
-                            };
-                            if ui.add(Button::new(back).ghost()).clicked() {
-                                close = from_link;
-                                *step = AddStep::Choose;
-                            }
-                        });
-                        if submit && !pending {
-                            match rules::validate_name(name) {
-                                Some(code) => *error = Some(rules::field_message("name", code)),
-                                None => {
-                                    let picture = picture.picked.as_ref();
-                                    app.client.create_server(
-                                        name.trim(),
-                                        structure.template(),
-                                        picture.map(|p| (p.data.clone(), p.kind)),
-                                    );
-                                    *sent = true;
-                                }
-                            }
-                        }
-                    }
-                    AddStep::Join => {
-                        let example = servers::join_example(
-                            &app.client.http().invite_link(EXAMPLE_CODE),
-                            EXAMPLE_CODE,
-                        );
-                        let field = TextField::new("join-invite", code)
-                            .label(servers::join_input_label())
-                            .placeholder(servers::join_input_placeholder())
-                            .autofocus(true)
-                            .hint(Some(&example))
-                            .error(error.as_deref())
-                            .show(ui);
-                        if field.response.changed() {
-                            *error = None;
-                        }
-                        let mut submit = field.submitted;
-                        let parsed = read_link(app.client.http(), code);
-                        if let (Some(_), Err(InviteError::Foreign(Some(invite)))) =
-                            (&error, &parsed)
-                        {
-                            let label = servers::join_open_foreign(&invite.host);
-                            let button = Button::new(&label)
-                                .external()
-                                .max_width(ui.available_width());
-                            if ui.add(button).clicked() {
-                                crate::platform::open_link(ui.ctx(), &invite.url);
-                            }
-                        }
-                        if discover_link(ui, app) {
-                            close = true;
-                        }
-                        modal::footer(ui, |ui| {
-                            submit |= ui
-                                .add(Button::new(gelabber_i18n::common::next()).primary())
-                                .clicked();
-                            if ui
-                                .add(Button::new(gelabber_i18n::common::back()).ghost())
-                                .clicked()
-                            {
-                                *step = AddStep::Choose;
-                            }
-                        });
-                        if submit {
-                            match parsed {
-                                Ok(linked) => {
-                                    app.nav.navigate(&linked.path());
-                                    close = true;
-                                }
-                                Err(e) => *error = Some(e.message().to_owned()),
-                            }
-                        }
-                    }
-                }
-            },
-            None,
-        );
-    if let Some(flow) = picture.flow.take() {
-        let (next, event) = flow.step(&ctx);
-        picture.flow = next;
-        match event {
-            None | Some(ImageEvent::Applied) => {}
-            Some(ImageEvent::Ready(data, kind)) => match crate::images::decode(&data) {
-                Some(image) => {
-                    let shown = ctx.load_texture("new-server", image, egui::TextureOptions::LINEAR);
-                    picture.picked = Some(PickedPicture { data, kind, shown });
-                }
-                None => picture.error = Some(controls::unreadable()),
-            },
-            Some(ImageEvent::Failed(message)) => picture.error = Some(message),
-        }
-    }
-    !(close || output.close_requested)
-}
-
-/// "Vorlage": the starter layouts, each with its channels and roles.
-fn layout_field(ui: &mut Ui, layouts: &[StarterLayout], chosen: &mut String, busy: bool) {
-    let color = Theme::of(ui.ctx()).c.text;
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 8.0;
-        text::label(ui, servers::create_layout(), text::UI, color);
-        for StarterLayout { id, name, layout } in layouts {
-            let holds = crate::screens::layout_preview::summary(layout);
-            let checked = chosen == id;
-            if super::overlays::notify::radio_card(ui, name, Some(&holds), checked, busy) {
-                chosen.clone_from(id);
-            }
-        }
-    });
-}
-
-/// "Serverbild (optional)": the tile as the rail will show it, the way to
-/// choose a picture and, with one, to take it away.
-fn picture_field(ui: &mut Ui, picture: &mut NewPicture, name: &str, busy: bool) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        text::label(ui, servers::create_picture(), text::UI, c.text);
-        controls::row(ui, 12.0, 44.0, |ui| {
-            let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-            let round = corner(theme.radius.lg * 2.2);
-            match &picture.picked {
-                Some(picked) => {
-                    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    let face = egui::epaint::RectShape::filled(tile, round, egui::Color32::WHITE);
-                    ui.painter().add(face.with_texture(picked.shown.id(), all));
-                }
-                None => {
-                    ui.painter().rect_filled(tile, round, c.surface);
-                    if !name.trim().is_empty() {
-                        let letters = crate::initials::tile_initials(name);
-                        let style = TextStyle::new(15.0, 600.0, 1.0);
-                        let block = Block::single(ui, &letters, style, c.text);
-                        block.paint(ui.painter(), tile.center() - block.size() / 2.0);
-                    }
-                }
-            }
-            let pick = Button::new(servers::create_pick_picture())
-                .small()
-                .disabled(busy);
-            if ui.add(pick).clicked() && !busy && picture.flow.is_none() {
-                picture.error = None;
-                picture.flow = Some(ImageFlow::pick(
-                    ui.ctx(),
-                    gelabber_i18n::server_settings::icon_pick_label(),
-                    CropTarget::SERVER_IMAGE,
-                ));
-            }
-            if picture.picked.is_some() {
-                let remove = Button::new(gelabber_i18n::common::remove())
-                    .small()
-                    .ghost()
-                    .disabled(busy);
-                if ui.add(remove).clicked() && !busy {
-                    picture.picked = None;
-                }
-            }
-        });
-        if let Some(error) = &picture.error {
-            ui.add(FormError::new(error));
-        }
-    });
-}
-
-/// `.add-server-choice`: icon, a 600 14px title and a muted line.
-fn choice(ui: &mut Ui, icon: Icon, title: &str, detail: &str) -> egui::Response {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let width = ui.available_width();
-    let left = 17.0 + 20.0 + 12.0;
-    let strong = Block::single(ui, title, text::BODY.weight(600.0), c.text);
-    let small = Block::wrapped(ui, detail, text::META, c.muted, width - left - 13.0);
-    let h = strong.height() + 2.0 + small.height();
-    let height = (h + 24.0).max(64.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
-    let hovered = response.hovered();
-    if hovered {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-        crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
-    }
-    ui.painter().rect(
-        rect,
-        corner(theme.radius.sm),
-        if hovered { c.hover } else { c.panel },
-        Stroke::new(1.0, if hovered { c.text } else { c.border_strong }),
-        StrokeKind::Inside,
-    );
-    icons::paint(
-        ui.painter(),
-        icon,
-        pos2(rect.left() + 17.0, rect.top() + 13.0 + 2.0),
-        20.0,
-        c.text,
-    );
-    let x = rect.left() + left;
-    let top = rect.top() + (height - h) / 2.0;
-    strong.paint(ui.painter(), pos2(x, top));
-    small.paint(ui.painter(), pos2(x, top + strong.height() + 2.0));
-    response
-}
-
-/// The code in the example under the join field.
-const EXAMPLE_CODE: &str = "abcd2345efgh";
-
-/// "Keine Einladung? Server entdecken", only once the instance answered
+/// "Server entdecken", only once the instance answered
 /// that its directory is on. True when it led to Entdecken.
 pub fn discover_link(ui: &mut Ui, app: &mut AppCtx) -> bool {
     if crate::screens::discover::enabled(ui.ctx(), app) != Some(true) {
@@ -932,13 +551,9 @@ fn shown_terms(s: &InviteState) -> &Terms {
     s.invite.as_ref().map_or(&s.terms, |(_, terms)| terms)
 }
 
-/// Draws the invite dialog; `false` once it closes (then
-/// [`close_invite`]). As it opens it asks once for the caller's own links;
-/// the chips' terms show one of them, else a new link.
-pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
-    let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = theme.c;
+/// Asks once for the caller's own links, and has a link with the terms of
+/// `s`: one of them, else a new one.
+pub fn serve_invite(app: &AppCtx, s: &mut InviteState) {
     if s.own.is_none() && s.looking.is_none() {
         let http = app.client.http().clone();
         let server = s.server;
@@ -963,6 +578,15 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
     {
         app.client.revoke_invite(&code);
     }
+}
+
+/// Draws the invite dialog; `false` once it closes (then
+/// [`close_invite`]).
+pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool {
+    let ctx = ui.ctx().clone();
+    let theme = Theme::of(&ctx);
+    let c = theme.c;
+    serve_invite(app, s);
     // Before the first link the lookup counts as making one.
     let creating = s.creating.is_some() || s.invite.is_none();
     let link = s
@@ -1092,12 +716,12 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                 s.terms_open = !s.terms_open;
             }
             if s.terms_open {
-                // Column gap 8, margin-top 8; each caps label 8 more (the
+                // Column gap 8, margin-top 8; each heading 8 more (the
                 // panel's 12 after the summary already counts).
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let mut changed = None;
-                for (n, (caps, options, current, which)) in [
+                for (n, (heading, options, current, which)) in [
                     (
                         servers::invite_expires_after(),
                         EXPIRY.map(|o| o.0()),
@@ -1117,7 +741,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                     if n > 0 {
                         ui.add_space(8.0);
                     }
-                    text::label(ui, &caps.to_uppercase(), text::CAPS, c.muted);
+                    text::label(ui, heading, text::GROUP, c.muted);
                     super::overlays::row(ui, 32.0, 8.0, |ui| {
                         for (i, option) in options.iter().enumerate() {
                             if chip(ui, option, i == current).clicked() && i != current {
@@ -1188,9 +812,9 @@ pub(crate) fn link_box(ui: &Ui, field: Rect, link: &str) {
         StrokeKind::Inside,
     );
     // `ui-monospace` 13px.
-    let mono = TextStyle::new(13.0, 400.0, 1.5);
+    let mono = text::UI.weight(400.0);
     let mut format = mono.format(c.text);
-    format.font_id = egui::FontId::new(13.0, crate::fonts::mono_family());
+    format.font_id = egui::FontId::new(mono.size, crate::fonts::mono_family());
     let mut job = egui::text::LayoutJob::single_section(link.to_owned(), format);
     job.wrap = egui::text::TextWrapping {
         max_width: field.width() - 22.0,
@@ -1283,27 +907,19 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
             .filter(|v| s.detail(v.id).is_none())
             .map(|v| v.id)
             .collect();
-        // id, name, avatar, detail, note, friend.
-        type Shown = (Uuid, String, Option<String>, String, Option<String>, bool);
+        // id, name, avatar, detail, friend, and whether a message to them
+        // is a request first.
+        type Shown = (Uuid, String, Option<String>, String, bool, bool);
         let rows: Vec<Shown> = super::people::candidates(s)
             .into_iter()
             .map(|person| {
-                let (detail, note) = if person.dm.is_some() {
-                    (dms::new_message_continue().to_owned(), None)
+                let asks = person.dm.is_none() && !person.friend;
+                let detail = if person.dm.is_some() {
+                    dms::new_message_continue().to_owned()
                 } else if person.friend {
-                    (
-                        gelabber_i18n::friends::new_message_friend().to_owned(),
-                        None,
-                    )
+                    gelabber_i18n::friends::new_message_friend().to_owned()
                 } else {
-                    // The rule on a line of its own: with the servers it
-                    // would not fit.
-                    (
-                        gelabber_i18n::friends::new_message_request(&person.servers.join(", ")),
-                        Some(gelabber_i18n::friends::new_message_request_rule(
-                            gelabber_client::REQUEST_MESSAGE_LIMIT,
-                        )),
-                    )
+                    person.servers.join(", ")
                 };
                 let Candidate {
                     id,
@@ -1312,7 +928,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                     friend,
                     ..
                 } = person;
-                (id, name, avatar, detail, note, friend)
+                (id, name, avatar, detail, friend, asks)
             })
             .collect();
         (rows, missing)
@@ -1364,10 +980,9 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
     let shown: Vec<_> = scored.iter().map(|(_, i)| &people[*i]).collect();
     let rows: Vec<Row> = shown
         .iter()
-        .map(|(id, name, avatar, detail, note, friend)| Row {
+        .map(|(id, name, avatar, detail, friend, _)| Row {
             label: name.clone(),
             detail: Some(detail.clone()),
-            note: note.clone(),
             trailing: None,
             icon: RowIcon::Avatar {
                 id: Some(*id),
@@ -1444,6 +1059,14 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
                     gelabber_i18n::intl::and_list(&chosen)
                 };
                 text::label(ui, &hint, text::META, c.muted);
+                if let super::groups::Outcome::Dm(user) = &outcome
+                    && people.iter().any(|p| p.0 == *user && p.5)
+                {
+                    let limit = gelabber_client::REQUEST_MESSAGE_LIMIT;
+                    let rule = gelabber_i18n::friends::new_message_request_rule(limit);
+                    let said = text::label(ui, &rule, text::META, c.muted);
+                    crate::widgets::announce(&said, egui::Role::Label, &rule);
+                }
             }
             if matches!(outcome, super::groups::Outcome::Group(_)) {
                 ui.add_space(12.0);
@@ -1459,7 +1082,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
     );
     match way {
         Some(Way::FriendCode) => {
-            super::friends::open_add(&ctx, app.nav);
+            super::add_friend::open(&ctx);
             return false;
         }
         Some(Way::Discover) => {
@@ -1470,7 +1093,7 @@ fn new_message(ui: &mut Ui, app: &mut AppCtx, form: &mut NewMessage) -> bool {
         None => {}
     }
     if let Some(i) = picked {
-        pick.toggle(shown[i].0, shown[i].5);
+        pick.toggle(shown[i].0, shown[i].4);
     }
     if go {
         match outcome {
@@ -1853,7 +1476,7 @@ mod tests {
         use egui::accesskit::Role;
         use egui_kittest::kittest::Queryable;
 
-        use crate::app::testkit::{wait_for_label, wait_for_path};
+        use crate::app::testkit::wait_for_label;
         use crate::platform::paths::testing::TempConfig;
 
         let _config = TempConfig::new("new-message-nobody");
@@ -1865,7 +1488,6 @@ mod tests {
         );
         assert!(h.query_by_label("Server entdecken").is_none());
         click(&mut h, "Freundescode eingeben");
-        wait_for_path(&mut h, "/d/friends");
         wait_for_label(&mut h, "Anfrage senden");
         assert!(
             h.query_by_role_and_label(Role::Heading, "Neue Nachricht")
@@ -2178,20 +1800,21 @@ mod tests {
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         wait_for_label(&mut harness, "Einstellungen");
+        const NAME: &str = "Name";
         let question = "Änderungen verwerfen?";
         // Empty: Esc closes it.
-        open_add(&harness.ctx.clone(), AddStep::Join);
-        wait_for_label(&mut harness, "Einladungslink oder Code");
+        open_from_template(&harness.ctx.clone(), "k7xm2pqrstuv");
+        wait_for_label(&mut harness, NAME);
         harness.key_press(egui::Key::Escape);
         harness.run_steps(4);
-        assert!(harness.query_by_label("Einladungslink oder Code").is_none());
+        assert!(harness.query_by_label(NAME).is_none());
         assert!(harness.query_by_label(question).is_none());
-        // With a code typed: Esc asks, and Esc again keeps the dialog.
-        open_add(&harness.ctx.clone(), AddStep::Join);
-        wait_for_label(&mut harness, "Einladungslink oder Code");
+        // With a name typed: Esc asks, and Esc again keeps the dialog.
+        open_from_template(&harness.ctx.clone(), "k7xm2pqrstuv");
+        wait_for_label(&mut harness, NAME);
         fn field<'a>(h: &'a egui_kittest::Harness<'_, crate::Launcher>) -> egui_kittest::Node<'a> {
             use egui_kittest::kittest::NodeT;
-            h.query_all_by_label("Einladungslink oder Code")
+            h.query_all_by_label(NAME)
                 .find(|n| n.accesskit_node().role() == Role::TextInput)
                 .expect("the field")
         }
@@ -2205,7 +1828,7 @@ mod tests {
         harness.key_press(egui::Key::Escape);
         harness.run_steps(4);
         assert!(harness.query_by_label(question).is_none());
-        assert!(harness.query_by_label("Einladungslink oder Code").is_some());
+        assert!(harness.query_by_label(NAME).is_some());
         // "Schließen" asks too; "Verwerfen" closes it.
         crate::app::testkit::click_node(&mut harness, "the close button", |h| {
             use egui_kittest::kittest::NodeT;
@@ -2218,7 +1841,7 @@ mod tests {
         click_role(&mut harness, Role::Button, "Verwerfen");
         harness.run_steps(4);
         assert!(harness.query_by_label(question).is_none());
-        assert!(harness.query_by_label("Einladungslink oder Code").is_none());
+        assert!(harness.query_by_label(NAME).is_none());
         assert!(!crate::screens::shell::dialog_open(&harness.ctx));
     }
 

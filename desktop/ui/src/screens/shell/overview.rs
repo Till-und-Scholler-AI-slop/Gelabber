@@ -209,7 +209,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
         return;
     };
 
-    let rooms = calls(app, &detail);
+    let mut rooms = calls(app, &detail);
     let streams = streams(app, &detail);
     // Before the read state is in, "Alles gelesen." would not be known.
     let read_loaded = app.client.with_state(|s| {
@@ -223,6 +223,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     let single = unread.len() == 1;
     let (cards, more_channels) = cards(unread);
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 52.0), rect.max);
+    let body = super::rules::row(ui, app, server, body);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     egui::ScrollArea::vertical()
@@ -270,7 +271,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let top = notices(ui, app, &theme, (left, top, left_w));
             let top = join_requests(ui, app, &theme, server, (left, top, left_w));
             let steps = FirstSteps::of(ui, app, &detail);
-            let mut y = greet(ui, app, &theme, (left, top, left_w), all_read);
+            let mut y = greet(
+                ui,
+                app,
+                &theme,
+                (left, top, left_w),
+                all_read && !steps.shown(),
+            );
+            rooms.retain(|room| !steps.shows_room(room.channel));
             if let Some(mode) = detail.directory_join_mode {
                 y = listed(ui, &theme, mode, (left, y + 10.0, left_w));
             }
@@ -281,7 +289,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             {
                 y = alone(ui, &theme, &detail, left, y + 10.0, left_w);
             }
-            y = welcome::show(ui, app, &detail, steps.shown(), (left, y, left_w), GAP);
+            y = welcome::show(ui, app, &detail, (left, y, left_w), GAP);
             y = super::rules::link(ui, &detail, (left, y), GAP);
             y = steps.show(ui, app, &detail, (left, y, left_w), GAP);
             if !rooms.is_empty() {
@@ -342,14 +350,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             s.text_view = view;
         }
     });
-
-    // A server just created asks for its first invite once its page is up.
-    let prompt = state::with(ui.ctx(), |s| {
-        s.invite_prompt.take_if(|(id, _)| *id == server)
-    });
-    if let Some((id, name)) = prompt {
-        super::dialogs::open_invite(ui.ctx(), id, &name);
-    }
 }
 
 /// The bar: the chat icon and "Übersicht", then on the right the search
@@ -530,7 +530,7 @@ fn greet(
     bottom
 }
 
-/// "In Entdecken gelistet · Beitritt offen" (`.overview-listed`, GEL-168).
+/// "In Entdecken, Beitritt offen" (`.overview-listed`, GEL-168).
 /// Returns the bottom.
 fn listed(ui: &mut Ui, theme: &Theme, mode: JoinMode, (left, top, width): (f32, f32, f32)) -> f32 {
     let words = crate::screens::discover::listed_notice(mode);

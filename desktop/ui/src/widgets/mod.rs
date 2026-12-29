@@ -30,11 +30,14 @@ pub mod avatar_frame;
 pub mod badge;
 pub mod button;
 pub mod crop;
+pub mod empty;
 pub mod external;
 pub mod field;
 #[cfg(test)]
 mod gallery;
+pub mod glide;
 pub mod link;
+pub mod menu;
 pub mod modal;
 pub mod motion;
 pub mod opener;
@@ -49,6 +52,7 @@ pub mod status;
 pub mod switch;
 pub mod tabs;
 pub mod tooltip;
+pub mod travel;
 pub mod typing;
 pub mod unfold;
 
@@ -56,8 +60,11 @@ pub use avatar::{Avatar, AvatarSize, Presence};
 pub use avatar_frame::{AvatarFrame, framed};
 pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton};
+pub use empty::empty;
 pub use field::{FieldOutput, TextField};
+pub use glide::Glide;
 pub use link::Link;
+pub use menu::menu;
 pub use modal::{Modal, ModalOutput, ModalWidth};
 pub use popover::{Popover, menu_item};
 pub use separator::{edge_h, edge_v, hairline_h, hairline_v, line, rule_h, rule_v};
@@ -65,7 +72,7 @@ pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
 pub use switch::{Checkbox, Switch};
 pub use tooltip::Tooltip;
 pub use typing::{TYPING_DOTS, typing_dots};
-pub use unfold::unfold;
+pub use unfold::{details, unfold};
 
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
 

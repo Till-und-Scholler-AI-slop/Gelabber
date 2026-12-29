@@ -21,7 +21,7 @@ use self::folders::{Folder, Row};
 use super::arranging;
 use super::common;
 use super::row_menu::{self, Owner};
-use super::state::{self, AddStep};
+use super::state;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::ImageState;
@@ -1056,7 +1056,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     );
     common::focus_visible(ui, &response, add, radius);
     if response.clicked() {
-        super::dialogs::open_add(ui.ctx(), AddStep::Choose);
+        super::dialogs::open_add(ui.ctx());
     }
     if discover {
         let tile = add.translate(Vec2::new(0.0, foot));
@@ -1330,6 +1330,18 @@ fn action_tile(
 /// theme's corner while `square`, hovered or active. The edge pill marks the
 /// active one; an accent ring would read as the keyboard focus ring.
 fn server_tile(ui: &Ui, app: &AppCtx, theme: &Theme, tile: Rect, server: &Server, square: bool) {
+    let journey = super::join::journey(server.id);
+    if let Some(at) = crate::widgets::travel::on_the_way(ui.ctx(), journey, tile) {
+        // Over everything, on its way here from the dialog.
+        let layer = egui::LayerId::new(egui::Order::Foreground, journey);
+        let over = egui::UiBuilder::new().layer_id(layer).max_rect(at);
+        let over = Ui::new(ui.ctx().clone(), journey, over);
+        let style = TextStyle::new(15.0, 600.0, 1.0);
+        let letters = tile_initials(&server.name);
+        let letters = (letters.as_str(), style);
+        server_face(&over, app, theme, at, theme.radius.lg, server, letters, 1.0);
+        return;
+    }
     let id = Id::unique(("rail-radius", server.id));
     let t = ui
         .ctx()

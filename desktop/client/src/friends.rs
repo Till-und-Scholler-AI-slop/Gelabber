@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::Client;
 use crate::api::FriendTarget;
 use crate::models::{FriendAnswer, RequestEvent, RequestNotice};
-use crate::store::{Notice, RequestKind};
+use crate::store::{Declined, Notice, RequestKind};
 
 /// A friend action on someone, with its op key `friend_<kind>:{user}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,23 +171,44 @@ impl Client {
         );
     }
 
-    /// Declines quietly: the request leaves the list; the sender is not
-    /// told. `confirm`: "Anfrage abgelehnt." once it went through, for a
-    /// request declined in its conversation, which the user left (GEL-318).
-    /// Op key `dm_decline:{channel}`.
-    pub fn decline_dm_request(&self, channel: Uuid, confirm: bool) {
+    /// "Ablehnen": the request is out of sight ([`crate::State::declined`])
+    /// while it can be undone; [`Self::send_decline`] or
+    /// [`Self::keep_request`] ends that.
+    pub fn hold_declined(&self, request: Declined) {
+        self.write(|s| {
+            if !s.declined.contains(&request) {
+                s.declined.push(request);
+            }
+        });
+    }
+
+    /// "Rückgängig": the request is there again.
+    pub fn keep_request(&self, request: Declined) {
+        self.write(|s| s.declined.retain(|d| *d != request));
+    }
+
+    /// Declines quietly: the sender is not told. The request leaves its
+    /// list; one the server did not take shows again. Op keys
+    /// `friend_decline:{user}` and `dm_decline:{channel}`.
+    pub fn send_decline(&self, declined: Declined) {
         let http = self.http().clone();
-        self.run_then(
-            format!("dm_decline:{channel}"),
-            async move { http.decline_dm_request(channel).await },
-            move |s, ()| {
-                if let Some(list) = &mut s.dm_requests {
-                    list.retain(|d| d.id != channel);
+        let op = match declined {
+            Declined::Friend(user) => FriendAction::Decline.op(user),
+            Declined::Message(channel) => format!("dm_decline:{channel}"),
+        };
+        let op = self.begin(op);
+        let this = self.clone();
+        self.spawn(async move {
+            let sent = match declined {
+                Declined::Friend(user) => this.op(&op, http.decline_friend(user)).await,
+                Declined::Message(channel) => this.op(&op, http.decline_dm_request(channel)).await,
+            };
+            this.write(|s| {
+                if sent.is_some() {
+                    s.drop_request(declined);
                 }
-                s.dms.retain(|d| d.id() != channel);
-                confirm
-                    .then(|| Notice::Info(gelabber_i18n::friends::requests_declined().to_owned()))
-            },
-        );
+                s.declined.retain(|d| *d != declined);
+            });
+        });
     }
 }

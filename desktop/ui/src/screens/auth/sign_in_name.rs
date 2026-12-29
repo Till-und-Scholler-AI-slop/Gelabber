@@ -8,13 +8,14 @@ use gelabber_client::{ApiError, OidcPending, SignIn};
 use gelabber_i18n::auth;
 
 use super::consent::Consent;
+use super::register::account_message;
 use super::username::Username;
 use super::{
     focus_invalid, form_error, layout, oidc, result_lines, sign_in_code::after_sign_in,
     submit_after,
 };
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, NAME_MAX, failure_message, field_message, validate_name};
+use crate::rules::{Failure, FormErrors, NAME_MAX, failure_message, validate_name};
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::{Theme, space};
@@ -156,7 +157,6 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
             .autofocus(true)
             .char_limit(NAME_MAX)
             .error(s.errors.field("name"))
-            .hint(Some(auth::register_name_hint()))
             .show(ui);
         if name.response.changed() {
             s.errors.clear_field("name");
@@ -183,7 +183,7 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
             ];
             let fields: Vec<(&str, String)> = checks
                 .iter()
-                .filter_map(|(f, code)| code.map(|c| (*f, field_message(f, c))))
+                .filter_map(|(f, code)| code.map(|c| (*f, account_message(f, c))))
                 .collect();
             if !fields.is_empty() {
                 s.errors.set_fields(fields);

@@ -172,6 +172,22 @@ impl SchemeLink {
         Some(Self { url, path })
     }
 
+    /// The page an http(s) address names, such as an invite link someone
+    /// pasted into the address field.
+    pub fn of_web(href: &str) -> Option<Self> {
+        let (scheme, rest) = href
+            .trim()
+            .split_once("://")
+            .unwrap_or(("https", href.trim()));
+        if !["https", "http"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s))
+        {
+            return None;
+        }
+        Self::parse(&format!("{SCHEME}://{rest}"))
+    }
+
     /// The page to open: a path with its query and fragment.
     pub fn path(&self) -> &str {
         &self.path
@@ -465,5 +481,26 @@ mod tests {
         assert!(local.is_on("http://localhost:5180"));
         assert!(!local.is_on("http://localhost"));
         assert_eq!(local.host(), "localhost:5180");
+    }
+
+    /// The address field takes a page's address as the browser shows it,
+    /// with or without its scheme.
+    #[test]
+    fn a_web_address_names_a_page() {
+        for href in [
+            "https://chat.example.org/invite/x",
+            " chat.example.org/invite/x ",
+            "HTTP://chat.example.org/invite/x",
+        ] {
+            let link = SchemeLink::of_web(href).unwrap_or_else(|| panic!("{href:?}"));
+            assert_eq!(link.path(), "/invite/x", "{href:?}");
+            assert!(link.is_on("https://chat.example.org"), "{href:?}");
+        }
+        for href in [
+            "ftp://chat.example.org/invite/x",
+            "https://chat.example.org/nope",
+        ] {
+            assert!(SchemeLink::of_web(href).is_none(), "{href:?}");
+        }
     }
 }

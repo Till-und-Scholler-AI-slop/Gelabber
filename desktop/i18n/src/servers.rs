@@ -19,14 +19,10 @@ crate::strings! {
 
     add_title = "Server hinzufügen" | "Add a server";
     create_title = "Server erstellen" | "Create a server";
-    create_hint = "Mit #allgemein und einem Sprachkanal." | "With #general and a voice channel.";
     join_title = "Server beitreten" | "Join a server";
-    join_hint = "Mit einem Einladungslink oder Code. Vorlagenlinks gehen auch."
-        | "With an invite link or code. Template links work too.";
     join_input_label = "Einladungslink oder Code" | "Invite link or code";
-    join_input_placeholder = "Link oder Code einfügen" | "Paste a link or code";
     add_own_requests = "Deine Beitrittsanfragen" | "Your requests to join";
-    join_discover = "Keine Einladung? Server entdecken" | "No invite? Browse Discover";
+    join_discover = "Server entdecken" | "Browse servers";
     join_error_empty = "Bitte einen Einladungslink oder Code eingeben."
         | "Enter an invite link or code.";
     join_error_foreign = "Dieser Link gehört zu einem anderen Gelabber-Server."
@@ -34,9 +30,6 @@ crate::strings! {
     join_error_invalid = "Das sieht nicht wie ein Einladungslink aus."
         | "That doesn’t look like an invite link.";
 
-    /// The starter layouts, and what one or a template link holds
-    /// (GEL-142).
-    create_layout = "Vorlage" | "Template";
     layout_channels = "Kanäle" | "Channels";
     layout_roles = "Rollen" | "Roles";
     template_title = "Servervorlage" | "Server template";
@@ -47,12 +40,6 @@ crate::strings! {
     template_load_failed = "Vorlage konnte nicht geladen werden"
         | "The template couldn’t be loaded";
     template_dead_title = "Vorlage nicht nutzbar" | "Template can’t be used";
-
-    create_picture = "Serverbild (optional)" | "Server picture (optional)";
-    create_pick_picture = "Bild auswählen" | "Choose picture";
-    /// The toast when the server exists and its picture does not.
-    error_picture_not_saved = "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen."
-        | "Server created, but the picture wasn’t saved. You can set it in the server settings.";
 
     form_name_label = "Name" | "Name";
     form_create = "Erstellen" | "Create";
@@ -156,14 +143,8 @@ crate::strings! {
     overview_label = "Übersicht" | "Overview";
     overview_invite = "Einladen" | "Invite";
     first_steps_title = "Erste Schritte" | "First steps";
-    first_steps_invite = "Leute einladen" | "Invite people";
-    first_steps_picture = "Serverbild festlegen" | "Set a server picture";
-    first_steps_channel = "Kanal erstellen" | "Create a channel";
-    first_steps_settings = "Einstellungen öffnen" | "Open the settings";
-    first_steps_done = "Erledigt" | "Done";
     first_steps_hide = "Ausblenden" | "Hide";
-    /// The server's welcome text (GEL-156), also as one of the first steps.
-    welcome_text_add = "Willkommenstext hinzufügen" | "Add a welcome text";
+    first_steps_hidden = "Ausgeblendet." | "Hidden.";
     welcome_text_collapse = "Einklappen" | "Collapse";
     welcome_text_expand = "Willkommenstext anzeigen" | "Show the welcome text";
     welcome_text_more = "Mehr anzeigen" | "Show more";
@@ -251,7 +232,6 @@ crate::strings! {
     /// and in the server menu, and the notice until they are accepted.
     rules_label = "Regeln" | "Rules";
     rules_own = "Akzeptiere die Regeln, um mitzumachen." | "Accept the rules to take part.";
-    rules_show = "Regeln ansehen" | "View rules";
     rules_accept = "Akzeptieren" | "Accept";
     rules_later = "Später" | "Later";
     error_rules_not_accepted = "Regeln nicht akzeptiert." | "Rules not accepted.";
@@ -259,11 +239,9 @@ crate::strings! {
     /// The roles members pick for themselves (GEL-163), from the server menu
     /// and once after joining.
     role_choice_title = "Rollen wählen" | "Choose roles";
-    role_choice_text = "Du kannst deine Auswahl jederzeit im Servermenü ändern."
-        | "You can change your choice in the server menu at any time.";
+    role_choice_joining = "Was interessiert dich?" | "What are you into?";
     role_choice_none = "Dieser Server hat keine Rollen zum Auswählen."
         | "This server has no roles to choose.";
-    role_choice_skip = "Überspringen" | "Skip";
     /// "Serverprofil bearbeiten" (GEL-91, GEL-94): what the user shows in
     /// one server in place of their account's values.
     server_profile_title = "Serverprofil bearbeiten" | "Edit server profile";
@@ -360,14 +338,6 @@ pub fn voice_headings() -> [String; 2] {
         .copied()
         .unwrap_or(("", "", ""));
     [de.to_lowercase(), en.to_lowercase()]
-}
-
-/// The roles of a starter layout: "Rollen: Moderation, Stammgäste".
-pub fn layout_role_names(names: &str) -> String {
-    match get() {
-        Locale::De => format!("Rollen: {names}"),
-        Locale::En => format!("Roles: {names}"),
-    }
 }
 
 /// When a template link was last saved: "Stand vom 22.12.2026".
@@ -723,11 +693,11 @@ pub fn joins_paused_until_dms(time: &str) -> String {
     }
 }
 
-/// The example under the join field.
-pub fn join_example(link: &str, code: &str) -> String {
+/// The way into a new server's room: "Wohnzimmer betreten".
+pub fn first_steps_enter(room: &str) -> String {
     match get() {
-        Locale::De => format!("Zum Beispiel: {link} oder {code}"),
-        Locale::En => format!("For example: {link} or {code}"),
+        Locale::De => format!("{room} betreten"),
+        Locale::En => format!("Join {room}"),
     }
 }
 

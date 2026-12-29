@@ -121,6 +121,16 @@ pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
     }
 }
 
+/// [`header`] with a title that screen readers hear as the page's heading.
+pub fn titled(ui: &Ui, page: Rect, title: &str) {
+    header(ui, page, title, None);
+    let width = Block::single(ui, title, HEADER, Color32::PLACEHOLDER).width();
+    let left = page.left() + crate::screens::layout::HEADER_LEAD + 20.0;
+    let at = Rect::from_min_size(pos2(left, page.top() + 14.0), vec2(width, 24.0));
+    let read = ui.interact(at, Id::unique("gelabber-page-title"), Sense::hover());
+    crate::widgets::announce(&read, egui::Role::Heading, title);
+}
+
 /// The scrolling body under the header. The app's scrollbar (style.rs),
 /// floating over the content without a gutter of its own.
 pub fn scroll<R>(

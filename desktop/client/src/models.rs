@@ -2540,6 +2540,8 @@ pub struct InviteServer {
     pub id: Uuid,
     pub name: String,
     pub icon_url: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     pub member_count: i64,
 }
 
@@ -6896,7 +6898,7 @@ pub struct PublicPages {
     /// The help pages (GEL-206).
     pub help: Option<LegalPage>,
     /// The instance's status page (`GELABBER_STATUS_URL`, GEL-308), which
-    /// the "Server antwortet nicht" card links to: an http or https
+    /// the "Gelabber antwortet nicht" card links to: an http or https
     /// address only.
     pub status_url: Option<String>,
 }

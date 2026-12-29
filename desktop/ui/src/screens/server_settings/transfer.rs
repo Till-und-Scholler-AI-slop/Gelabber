@@ -246,7 +246,6 @@ impl Dialog {
             .map(|member| Row {
                 label: member.name.clone(),
                 detail: Some(member.handle.clone()),
-                note: None,
                 trailing: None,
                 icon: RowIcon::Avatar {
                     id: Some(member.id),

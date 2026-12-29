@@ -524,7 +524,7 @@ mod tests {
         wait_for_label(&mut h, "Zum Anmelden mit deiner E-Mail-Adresse.");
         change_to(&mut h, NEW);
         click_role(&mut h, Role::Button, "Weiter");
-        wait_for_text(&mut h, "Dieser Server verschickt keine E-Mails");
+        wait_for_text(&mut h, "Die neue Adresse wird nicht bestätigt.");
         h.get_by_label(NEW);
         assert!(sent.lock().is_empty(), "nothing is sent before");
         // "Zurück" keeps what was typed.

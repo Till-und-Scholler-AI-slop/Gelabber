@@ -20,7 +20,7 @@ use crate::icons::Icon;
 use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::settings::controls::{self, Picked, TextareaExtras};
 use crate::task::{Pending, poll};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
     Button, Checkbox, FormError, IconButton, Link, Modal, focus_ring, keyboard_focus,
@@ -128,8 +128,8 @@ pub(super) struct Dialog {
     sending: Option<Answer<FeedbackEntry>>,
     picking: Option<Picked>,
     reading: Option<Pending<Result<Attached, Refused>>>,
-    /// "Wird mitgeschickt" is open until the person closes it.
-    details_closed: bool,
+    /// The list of what goes along is unfolded.
+    details_open: bool,
     content_open: bool,
 }
 
@@ -144,7 +144,7 @@ impl Default for Dialog {
             sending: None,
             picking: None,
             reading: None,
-            details_closed: false,
+            details_open: false,
             content_open: false,
         }
     }
@@ -464,12 +464,6 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
     ui.spacing_mut().item_spacing.y = space::S4;
     let width = ui.available_width();
 
-    // The lead.
-    let lead = Block::wrapped(ui, texts::dialog_description(), text::BODY, c.muted, width);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, lead.height()), Sense::hover());
-    lead.paint(ui.painter(), rect.min);
-    crate::widgets::announce(&response, egui::Role::Label, texts::dialog_description());
-
     // "Es gibt eine neue Antwort auf dein Feedback. Ansehen"
     if unread > 0 {
         let mut rich = text::Rich::new(text::BODY);
@@ -482,7 +476,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
             if piece.tag == Some("link") {
                 link_at = Some(i);
                 link_label = piece.text;
-                rich = rich.push(piece.text, text::BODY, c.accent_text);
+                rich = rich.push(piece.text, text::BODY, c.text);
             } else {
                 rich = rich.push(piece.text, text::BODY, c.text);
             }
@@ -506,7 +500,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
                 link.top() - 1.0,
                 link.left(),
                 link.right(),
-                c.accent_text,
+                c.text,
             );
             let id = egui::Id::unique("feedback-unread-link");
             if Link::interact(ui, link, id, link_label).clicked() {
@@ -571,7 +565,7 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
         meta(ui, &texts::text_left(left), c.muted, egui::Role::Label);
     }
 
-    // The image: the thumbnail, "Bild anhängen", the hint or the error.
+    // The image: the thumbnail, "Bild anhängen", the error.
     let image_error = d.errors.field("image").map(str::to_owned);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S2;
@@ -590,15 +584,15 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
         let (rect, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
         let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         let pressed = slot.add(button.width(w));
-        let note = image_error.as_deref().unwrap_or(texts::image_hint());
-        ui.ctx()
-            .accesskit_node_builder(pressed.id, |node| node.set_description(note));
+        if let Some(error) = &image_error {
+            ui.ctx()
+                .accesskit_node_builder(pressed.id, |node| node.set_description(error.as_str()));
+        }
         if pressed.clicked() && !pending {
             action = Action::Pick;
         }
-        match &image_error {
-            Some(error) => meta(ui, error, c.danger, egui::Role::Alert),
-            None => meta(ui, texts::image_hint(), c.muted, egui::Role::Label),
+        if let Some(error) = &image_error {
+            meta(ui, error, c.danger, egui::Role::Alert);
         }
         if let Some(note) = d.note {
             // `role="status"`: read out, not shown.
@@ -731,7 +725,7 @@ fn thumbnail(ui: &mut Ui, image: &mut Attached, pending: bool) -> bool {
     painter.rect_stroke(
         rect,
         corner(theme.radius.sm),
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let at = Rect::from_min_size(
@@ -748,8 +742,8 @@ fn thumbnail(ui: &mut Ui, image: &mut Attached, pending: bool) -> bool {
     remove.clicked() && !pending
 }
 
-/// `.feedback-context`: "Wird mitgeschickt" with exactly the values that go
-/// along, open until closed.
+/// `.feedback-context`: "Mit App-Version und Seite", and unfolded exactly
+/// the values that go along.
 fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -773,7 +767,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let width = ui.available_width();
     let inner_w = width - 2.0 - 24.0;
     let summary = Block::single(ui, texts::context_title(), text::UI, c.text);
-    let open = !d.details_closed;
+    let open = d.details_open;
     // The rows: `dt` as wide as the widest, 12px, `dd`; 4px between rows.
     let dts: Vec<Block> = rows
         .iter()
@@ -826,7 +820,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     painter.rect_stroke(
         rect,
         corner(theme.radius.sm),
-        Stroke::new(1.0, c.border),
+        crate::widgets::line(ui.ctx(), c.border),
         StrokeKind::Inside,
     );
     let left = rect.left() + 1.0 + space::S3;
@@ -841,7 +835,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
         texts::context_title(),
         open,
     ) {
-        d.details_closed = open;
+        d.details_open = !open;
     }
     y += summary.height();
     if open {
@@ -954,9 +948,9 @@ pub(crate) fn triangle(painter: &egui::Painter, min: Pos2, line: f32, open: bool
 
 /// `<code>` in the list: the system's monospace font at the list's 12px.
 fn code(ui: &Ui, s: &str, color: Color32, width: f32) -> Block {
-    let style = TextStyle::new(12.0, 400.0, 1.4);
+    let style = text::META;
     let mut format = style.format(color);
-    format.font_id = egui::FontId::new(12.0, crate::fonts::mono_family());
+    format.font_id = egui::FontId::new(style.size, crate::fonts::mono_family());
     let mut job = egui::text::LayoutJob::single_section(s.to_owned(), format);
     job.wrap.max_width = width;
     job.wrap.break_anywhere = true;

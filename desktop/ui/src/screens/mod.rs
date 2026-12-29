@@ -94,26 +94,36 @@ fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
         ScreenState::Template(s) => auth::template::show(ui, app, s),
         ScreenState::SignInName(s) => auth::sign_in_name::show(ui, app, s),
         ScreenState::SignInCode(s) => auth::sign_in_code::show(ui, app, s),
-        ScreenState::None => match app.nav.route() {
-            Route::NotFound(_) => auth::not_found::show(ui, app),
-            // Only for an operator: everyone else meets "not found", as on
-            // the web.
-            Route::Operator(_) if !app.session.operator() => auth::not_found::show(ui, app),
-            // An unknown page of the area is not found either (`requireOperator`).
-            Route::Operator(page) if !shell::operator::is_page(page.as_deref()) => {
-                auth::not_found::show(ui, app)
+        ScreenState::None => {
+            if let Route::Operator(page) = app.nav.route().clone()
+                && !missing(ui.ctx(), app)
+            {
+                shell::operator::hand_off(ui.ctx(), app, page.as_deref());
             }
-            // Off, the directory has no page (the web's `notFound()`).
-            Route::Discover(_) if discover::guard(ui.ctx(), app) == Some(false) => {
-                auth::not_found::show(ui, app)
-            }
-            _ => {
+            if missing(ui.ctx(), app) && app.client.with_state(|s| s.me().is_none()) {
+                auth::not_found::show(ui, app);
+            } else {
                 shell::show(ui, app);
                 return false;
             }
-        },
+        }
     }
     true
+}
+
+/// Whether the address leads nowhere, for this account.
+pub(crate) fn missing(ctx: &egui::Context, app: &AppCtx) -> bool {
+    match app.nav.route() {
+        Route::NotFound(_) => true,
+        // Only for an operator, and only the pages the area has: everyone
+        // else meets "not found", as on the web (`requireOperator`).
+        Route::Operator(page) => {
+            !app.session.operator() || !shell::operator::is_page(page.as_deref())
+        }
+        // Off, the directory has no page (the web's `notFound()`).
+        Route::Discover(_) => discover::guard(ctx, app) == Some(false),
+        _ => false,
+    }
 }
 
 fn media_space_id() -> egui::Id {

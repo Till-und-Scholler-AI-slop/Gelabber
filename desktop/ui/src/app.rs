@@ -219,8 +219,13 @@ impl GelabberApp {
             // A friend code's link (GEL-285): "Hinzufügen" with the code
             // in its field; signed out, the sign-in comes first.
             Route::Friend(code) if signed_in => {
-                screens::shell::friends::open_code(&self.ctx, code);
+                screens::shell::add_friend::open_code(&self.ctx, code);
                 self.nav.replace(&Route::Friends.path());
+            }
+            // An invite opens over the page the person was on.
+            Route::Invite(code) if signed_in => {
+                screens::shell::join::open_code(&self.ctx, self.client.http(), code);
+                self.nav.step_aside();
             }
             // A template link is for accounts only (GEL-142).
             route if (is_workspace(route) || matches!(route, Route::Template(_))) && !signed_in => {
@@ -533,6 +538,12 @@ impl GelabberApp {
             Some(crate::toasts::Acted::Undo(gelabber_client::Undo::ClosedDm { peer })) => {
                 self.client.reopen_dm(peer)
             }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Declined(request))) => {
+                self.client.keep_request(request)
+            }
+            Some(crate::toasts::Acted::ShowSteps(server)) => {
+                screens::shell::first_steps::show_again(ui.ctx(), &self.client, server);
+            }
             None => {}
         }
     }
@@ -601,15 +612,16 @@ pub fn content_anchor(ui: &Ui, at: egui::Pos2) {
 /// An element with `tabIndex={-1}` at `at` that takes the focus when
 /// `take` (a skip target, a heading focused on mount). It is a Tab stop
 /// only while it holds the focus, so the next Tab reaches what follows it.
-pub fn focus_anchor(ui: &Ui, id: egui::Id, at: egui::Pos2, take: bool) {
+pub fn focus_anchor(ui: &Ui, id: egui::Id, at: egui::Pos2, take: bool) -> Option<egui::Response> {
     if !take && !ui.memory(|m| m.has_focus(id)) {
-        return;
+        return None;
     }
     let rect = egui::Rect::from_min_size(at, egui::vec2(1.0, 1.0));
-    ui.interact(rect, id, egui::Sense::focusable_noninteractive());
+    let anchor = ui.interact(rect, id, egui::Sense::focusable_noninteractive());
     if take {
         ui.memory_mut(|m| m.request_focus(id));
     }
+    Some(anchor)
 }
 
 impl SkipLink {
@@ -734,7 +746,6 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Dms
             | Route::Friends
             | Route::Friend(_)
-            | Route::DmRequests
             | Route::OperatorMessages
             | Route::Dm(_)
             | Route::Profile

@@ -1,14 +1,25 @@
-//! A part of a page or dialog that opens under what it belongs to.
+//! A part of a page or dialog that opens under what it belongs to:
+//! [`unfold`] moves what is under it along, [`details`] puts it behind a
+//! small button.
 
-use egui::{Id, Rect, Sense, Ui, UiBuilder, vec2};
+use egui::{Id, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::motion::settle;
-use crate::theme::motion;
+use super::{focus_ring, keyboard_focus};
+use crate::icons::{self, Icon};
+use crate::text::{self, Block};
+use crate::theme::{Theme, motion};
+
+/// How far open the part `id` is, from 0 to 1. A new one starts where it
+/// stands; a change of mind turns around where it is.
+pub fn openness(ctx: &egui::Context, id: Id, open: bool) -> f32 {
+    settle(ctx, id, if open { 1.0 } else { 0.0 }, motion::SMALL)
+}
 
 /// Draws `content` as far as it is unfolded: nothing while closed, and on
 /// the way it grows from its top edge as it fades in.
 pub fn unfold(ui: &mut Ui, id: Id, open: bool, content: impl FnOnce(&mut Ui)) {
-    let t = settle(ui.ctx(), id, if open { 1.0 } else { 0.0 }, motion::SMALL);
+    let t = openness(ui.ctx(), id, open);
     if t <= 0.0 {
         return;
     }
@@ -31,6 +42,46 @@ pub fn unfold(ui: &mut Ui, id: Id, open: bool, content: impl FnOnce(&mut Ui)) {
     }
     ui.allocate_exact_size(vec2(at.width(), measured.min(shown)), Sense::hover());
 }
+
+/// A small button that opens `add` under it and closes it again.
+pub fn details(ui: &mut Ui, id: Id, label: &str, add: impl FnOnce(&mut Ui)) -> Response {
+    let mut open = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let block = Block::single(ui, label, text::META, c.muted);
+    let size = Vec2::new(ICON + 4.0 + block.width() + 4.0, ROW);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if response.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_temp(id, open));
+    }
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
+    }
+    let color = if response.hovered() { c.text } else { c.muted };
+    let mid = rect.center().y;
+    let mark = pos2(rect.left(), mid - ICON / 2.0);
+    if open {
+        icons::paint(ui.painter(), Icon::Chevron, mark, ICON, color);
+    } else {
+        icons::paint_turned(ui.painter(), Icon::Chevron, mark, ICON, color, 3);
+    }
+    let block = Block::single(ui, label, text::META, color);
+    let at = pos2(rect.left() + ICON + 4.0, mid - block.height() / 2.0);
+    block.paint(ui.painter(), at);
+    unfold(ui, id.with("fold"), open, add);
+    response
+}
+
+/// The least height a pointer needs.
+const ROW: f32 = 24.0;
+const ICON: f32 = 14.0;
 
 #[cfg(test)]
 mod tests {

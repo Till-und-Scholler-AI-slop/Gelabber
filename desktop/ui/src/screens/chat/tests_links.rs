@@ -328,7 +328,7 @@ fn invite_links_show_a_card_to_join() {
     wait_for_label(&mut harness, "Einladung ungültig");
     wait_for_label(&mut harness, "Kein Zutritt");
     harness.get_by_label("Grund: Spam");
-    harness.get_by_label("Nur die Moderatoren dieses Servers können die Sperre aufheben.");
+    harness.get_by_label("Nur Moderatoren können dich entsperren.");
     harness.get_by_label("12 Mitglieder");
     // The link stays in the text.
     harness.get_by_role_and_label(Role::Link, &format!("{}/invite/abc", api.origin));

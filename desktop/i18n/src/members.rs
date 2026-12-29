@@ -26,9 +26,9 @@ crate::strings! {
     badge_hint = "Sie stehen im Profil unter dem Namen. Vom Alter des Kontos zeigt es nur die höchste Stufe. Gelabber zeichnet dafür nichts auf."
         | "They sit under the name in the profile. Of the account’s age it shows only the highest step. Gelabber records nothing for them.";
     badge_operator = "Betreiber" | "Operator";
-    badge_operator_meaning = "Betreibt diese Instanz." | "Runs this instance.";
-    badge_operator_how = "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten."
-        | "For operators of this instance who turn it on under “Operations”.";
+    badge_operator_meaning = "Betreibt Gelabber für euch." | "Runs Gelabber for you.";
+    badge_operator_how = "Für Betreiber, die es unter „Betrieb“ einschalten."
+        | "For operators who turn it on under “Operations”.";
     badge_owner = "Server-Inhaber" | "Server owner";
     badge_owner_meaning = "Inhaber dieses Servers." | "Owner of this server.";
     badge_owner_how = "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden."

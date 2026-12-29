@@ -2256,7 +2256,7 @@ mod tests {
             crate::app::testkit::wait_until_idle(&mut harness);
             assert_eq!(
                 harness
-                    .query_by_role_and_label(Role::Image, "Betreiber: Betreibt diese Instanz.")
+                    .query_by_role_and_label(Role::Image, "Betreiber: Betreibt Gelabber für euch.")
                     .is_some(),
                 operator
             );
@@ -2264,7 +2264,7 @@ mod tests {
             for (name, how) in [
                 (
                     "Betreiber",
-                    "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+                    "Für Betreiber, die es unter „Betrieb“ einschalten.",
                 ),
                 (
                     "Server-Inhaber",

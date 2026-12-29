@@ -73,7 +73,7 @@ crate::strings! {
     status_clear_today = "Heute" | "Today";
     status_clear_never = "Nicht löschen" | "Don't clear";
     /// The desktop app's own menu item: back to the instance setup.
-    user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
+    user_panel_switch_server = "Adresse wechseln …" | "Change address…";
 
     /// Several accounts of one instance signed in at once (GEL-281).
     accounts_switch = "Konto wechseln" | "Switch account";
@@ -252,9 +252,8 @@ crate::strings! {
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";
     shortcuts_fullscreen_mute = "Im Vollbild: Stummschaltung ein oder aus"
         | "In full screen: mute on or off";
-    /// The desktop app's own shortcut, as "Instanz wechseln …".
-    shortcuts_switch_server = "Mit einer anderen Gelabber-Instanz verbinden"
-        | "Connect to another Gelabber instance";
+    /// The desktop app's own shortcut, as "Adresse wechseln …".
+    shortcuts_switch_server = "Adresse wechseln" | "Change address";
 
     someone = "Jemand" | "Someone";
     overview = "Übersicht" | "Overview";
@@ -358,16 +357,11 @@ crate::strings! {
     removed_banned = "Du wurdest vom Server gesperrt." | "You were banned from the server.";
     removed_kicked = "Du wurdest vom Server entfernt." | "You were removed from the server.";
 
-    welcome_title = "Willkommen" | "Welcome";
     welcome_load_failed = "Die Server konnten nicht geladen werden." | "Couldn’t load the servers.";
-    welcome_create_title = "Eigenen Server erstellen" | "Create your own server";
-    welcome_create_lead = "Mit #allgemein und einem Sprachkanal."
-        | "With #general and a voice channel.";
-    welcome_create_action = "Server erstellen" | "Create server";
-    welcome_join_title = "Server beitreten" | "Join a server";
+    first_server_title = "Wie heißt dein Server?" | "What’s your server called?";
+    first_server_create = "Erstellen und betreten" | "Create and join";
+    first_server_invited = "Ich habe eine Einladung" | "I have an invite";
 
-    no_servers = "Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink."
-        | "No servers. Create one with + in the server bar or open an invite link.";
     server_gone = "Server nicht gefunden oder kein Zugriff."
         | "Server not found, or you have no access.";
     channels_load_failed = "Die Kanäle konnten nicht geladen werden." | "Couldn’t load the channels.";
@@ -848,11 +842,16 @@ pub fn typing_more(first: &str, second: &str, count: u64) -> String {
     }
 }
 
-/// "Willkommen, {name}"
-pub fn welcome_title_named(name: &str) -> String {
+/// The name a first server starts with: "Noras Runde", "Hans’ Runde".
+pub fn first_server_name(person: &str) -> String {
+    let person = person.trim();
+    if person.is_empty() {
+        return String::new();
+    }
     match get() {
-        Locale::De => format!("Willkommen, {name}"),
-        Locale::En => format!("Welcome, {name}"),
+        Locale::De if person.ends_with(['s', 'ß', 'x', 'z']) => format!("{person}’ Runde"),
+        Locale::De => format!("{person}s Runde"),
+        Locale::En => format!("{person}’s place"),
     }
 }
 

@@ -19,7 +19,8 @@ type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 type Detail = Arc<Mutex<Value>>;
 
 const TITLE: &str = "Rollen wählen";
-const SKIP: &str = "Überspringen";
+/// The same choice as the step after joining.
+const STEP: &str = "Was interessiert dich?";
 const OPTION: &str = "Mitglieder können sie selbst wählen";
 const LOCKED: &str = "Selbst wählbare Rollen haben keine Rechte.";
 const ONLY_WITHOUT: &str = "Nur für Rollen ohne Rechte";
@@ -113,8 +114,7 @@ fn a_new_member_picks_roles_once() {
     let _config = TempConfig::new("role-choice-join");
     let (api, _) = api(lena(), joined());
     let mut h = open(&api);
-    wait_for_label(&mut h, TITLE);
-    wait_for_label(&mut h, SKIP);
+    wait_for_label(&mut h, STEP);
     assert_eq!(switch(&h, "Stammgäste"), (false, false));
     assert_eq!(
         said(&h, "Stammgäste").as_deref(),
@@ -126,26 +126,25 @@ fn a_new_member_picks_roles_once() {
     click_role(&mut h, Role::Switch, "Stammgäste");
     wait_for_label(&mut h, "spiele");
     assert_eq!(switch(&h, "Stammgäste"), (true, false));
-    assert!(h.query_by_label(SKIP).is_none());
     click(&mut h, "Fertig");
     let closed = format!("DELETE /servers/{HOME}/members/me/role-choice");
     wait_for(&mut h, "the step closed", |_| api.saw(&closed));
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
 
     let mut again = open(&api);
     wait_until_idle(&mut again);
-    assert!(again.query_by_label(TITLE).is_none());
+    assert!(again.query_by_label(STEP).is_none());
 }
 
 #[test]
-fn the_step_can_be_skipped() {
+fn the_step_closes_without_a_choice() {
     let _config = TempConfig::new("role-choice-skip");
     let (api, detail) = api(lena(), joined());
     let mut h = open(&api);
-    click(&mut h, SKIP);
+    click(&mut h, "Fertig");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
     let detail = detail.lock();
     assert_eq!(detail["role_choice"], false);
     assert_eq!(detail["members"][0]["role_ids"], json!([]));
@@ -161,7 +160,7 @@ fn the_step_waits_for_the_username() {
     let mut h = open(&api);
     wait_for_label(&mut h, "Wähle deinen Benutzernamen");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label(TITLE).is_none());
+    assert!(h.query_by_label(STEP).is_none());
 }
 
 #[test]
@@ -173,7 +172,7 @@ fn the_server_menu_opens_the_choice() {
     let (api, detail) = api(lena(), member);
     let mut h = open(&api);
     wait_for_label(&mut h, "spiele");
-    assert!(h.query_by_label(TITLE).is_none(), "no step");
+    assert!(h.query_by_label(STEP).is_none(), "no step");
     menu(&mut h);
     click(&mut h, TITLE);
     wait_for_label(&mut h, "Fertig");
@@ -196,7 +195,7 @@ fn a_timeout_holds_the_choice() {
     member["timeout_until"] = json!(chrono::Utc::now() + chrono::TimeDelta::hours(1));
     let (api, _) = api(lena(), member);
     let mut h = open(&api);
-    wait_for_label(&mut h, TITLE);
+    wait_for_label(&mut h, STEP);
     assert_eq!(switch(&h, "Stammgäste"), (false, true));
 }
 
@@ -209,7 +208,7 @@ fn the_menu_has_no_choice_without_such_roles_or_for_the_owner() {
         let (api, _) = api(lena(), detail);
         let mut h = open(&api);
         wait_until_idle(&mut h);
-        assert!(h.query_by_label(TITLE).is_none(), "no step");
+        assert!(h.query_by_label(STEP).is_none(), "no step");
         click_role(&mut h, Role::DisclosureTriangle, "Wohnzimmer");
         wait_for_label(&mut h, "Serverprofil bearbeiten");
         assert!(h.query_by_label(TITLE).is_none());

@@ -19,9 +19,8 @@ type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
 const TITLE: &str = "Regeln von Wohnzimmer";
 const NOTICE: &str = "Akzeptiere die Regeln, um mitzumachen.";
-const SHOW: &str = "Regeln ansehen";
 const ACCEPT: &str = "Akzeptieren";
-const ROLES: &str = "Rollen wählen";
+const ROLES: &str = "Was interessiert dich?";
 const REQUIRED: &str = "Regeln müssen akzeptiert werden";
 const ASK_AGAIN: &str = "Alle erneut fragen";
 
@@ -179,8 +178,18 @@ fn a_new_member_accepts_the_rules_and_then_picks_roles() {
     assert!(h.query_by_label(NOTICE).is_none());
 }
 
-/// Closed, they stay closed while the notice asks and leads back to them;
-/// the roles wait.
+/// The top of the overview's first line.
+fn greeting(h: &Harness) -> f32 {
+    let shapes = &h.output().shapes;
+    let top = shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text().starts_with("Guten ") => Some(t.pos.y),
+        _ => None,
+    });
+    top.expect("the greeting")
+}
+
+/// Closed, they stay closed while the row over the page asks and leads back
+/// to them; the page starts under it, and the roles wait.
 #[test]
 fn whoever_closes_the_rules_can_accept_them_later() {
     let _config = TempConfig::new("rules-later");
@@ -195,7 +204,9 @@ fn whoever_closes_the_rules_can_accept_them_later() {
     assert!(h.query_by_label(TITLE).is_none(), "it stays closed");
     assert!(h.query_by_label(ROLES).is_none());
 
-    click(&mut h, SHOW);
+    let sentence = h.get_by_label(NOTICE).rect();
+    assert!(sentence.bottom() < greeting(&h), "it pushes the page down");
+    click_role(&mut h, Role::Button, "Regeln");
     wait_for_label(&mut h, TITLE);
     click(&mut h, ACCEPT);
     gone(&mut h, NOTICE);

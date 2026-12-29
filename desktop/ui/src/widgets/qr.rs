@@ -14,10 +14,13 @@ const QUIET_ZONE: i32 = 4;
 /// `qr` in black on white, as scanners expect, also in a dark theme.
 pub fn qr_code(ui: &mut Ui, qr: &QrCode, label: &str) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), QR_SIDE), Sense::hover());
-    let side = crate::widgets::snap(
-        ui.ctx(),
-        Rect::from_center_size(row.center(), vec2(QR_SIDE, QR_SIDE)),
-    );
+    let side = Rect::from_center_size(row.center(), vec2(QR_SIDE, QR_SIDE));
+    qr_code_at(ui, side, qr, label);
+}
+
+/// [`qr_code`] in the square `side`.
+pub fn qr_code_at(ui: &Ui, side: Rect, qr: &QrCode, label: &str) {
+    let side = crate::widgets::snap(ui.ctx(), side);
     let response = ui.interact(side, ui.scope_id().with("qr-code"), Sense::hover());
     crate::widgets::announce(&response, egui::Role::Image, label);
     let theme = Theme::of(ui.ctx());
@@ -26,8 +29,8 @@ pub fn qr_code(ui: &mut Ui, qr: &QrCode, label: &str) {
     // Whole device pixels per module, so the edges stay sharp.
     let ppp = ui.ctx().pixels_per_point();
     let modules = qr.size() + 2 * QUIET_ZONE;
-    let module = ((QR_SIDE * ppp / modules as f32).floor() / ppp).max(1.0 / ppp);
-    let margin = ((QR_SIDE - module * qr.size() as f32) / 2.0 * ppp).round() / ppp;
+    let module = ((side.width() * ppp / modules as f32).floor() / ppp).max(1.0 / ppp);
+    let margin = ((side.width() - module * qr.size() as f32) / 2.0 * ppp).round() / ppp;
     let mut mesh = egui::Mesh::default();
     for y in 0..qr.size() {
         for x in 0..qr.size() {

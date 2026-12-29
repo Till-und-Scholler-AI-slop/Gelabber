@@ -48,6 +48,10 @@ impl ButtonSize {
     }
 }
 
+/// The chevron of [`Button::dropdown`], and with the gap before it.
+const CHEVRON: f32 = 14.0;
+const CHEVRON_ROOM: f32 = 20.0;
+
 /// A button as `<Button variant size>`: `ui.add(Button::new("…").primary())`.
 #[must_use]
 pub struct Button<'a> {
@@ -66,6 +70,8 @@ pub struct Button<'a> {
     text_color: Option<Color32>,
     /// Opens the browser: the mark after the label ([`super::external`]).
     external: bool,
+    /// Opens a menu: the chevron after the label.
+    dropdown: bool,
     /// The accessible name where the label alone does not say what it
     /// acts on (`aria-label`).
     name: Option<&'a str>,
@@ -87,6 +93,7 @@ impl<'a> Button<'a> {
             pending: None,
             text_color: None,
             external: false,
+            dropdown: false,
             name: None,
         }
     }
@@ -100,6 +107,12 @@ impl<'a> Button<'a> {
     /// A click that opens the browser: the mark after the label.
     pub fn external(mut self) -> Self {
         self.external = true;
+        self
+    }
+
+    /// A click that opens a menu: the chevron after the label.
+    pub fn dropdown(mut self) -> Self {
+        self.dropdown = true;
         self
     }
 
@@ -202,6 +215,8 @@ impl<'a> Button<'a> {
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
         let mark_w = if self.external {
             super::external::ROOM
+        } else if self.dropdown {
+            CHEVRON_ROOM
         } else {
             0.0
         };
@@ -385,6 +400,13 @@ impl Widget for Button<'_> {
         if self.external {
             let right = x + block.width() + super::external::ROOM;
             super::external::paint(painter, right, rect.center().y, look.text);
+        }
+        if self.dropdown {
+            let at = egui::pos2(
+                x + block.width() + CHEVRON_ROOM - CHEVRON,
+                rect.center().y - CHEVRON / 2.0,
+            );
+            icons::paint(painter, Icon::Chevron, at, CHEVRON, look.text);
         }
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

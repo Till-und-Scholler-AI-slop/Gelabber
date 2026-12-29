@@ -1,154 +1,59 @@
-//! `/invite/{code}` (pages/InvitePage.tsx): the server an invite opens,
-//! and one click to join it, or a request where new members need approval
-//! (GEL-153); without a session the way to an account and back (GEL-123).
+//! `/invite/{code}` without a session (pages/InvitePage.tsx, GEL-123): the
+//! server the invite opens, and the way to an account and back. Signed in,
+//! the link opens "Server beitreten" (`shell/join.rs`).
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, pos2};
-use gelabber_client::{ApiError, InviteApproval, RequestAnswer, RequestState};
 use gelabber_i18n::intl::{Unit, format_relative};
-use gelabber_i18n::{auth, common, discovery};
-use reqwest::Method;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use gelabber_i18n::{auth, common};
+use serde_json::Value;
 
-use super::{Request, form_error, layout, result_lines, submit, submit_after, wide_button};
-use crate::app::{AppCtx, SessionStatus, with_query};
+use super::{Request, layout, result_lines, wide_button};
+use crate::app::{AppCtx, with_query};
 use crate::images::ImageState;
 use crate::initials::{initials, tile_tone};
-use crate::rules::{Failure, error_message, failure_message, format_day, shown_reference};
-use crate::screens::discover::request_message::RequestMessage;
-use crate::screens::discover::{requests_changed, requests_version};
+use crate::rules::{Failure, failure_message};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
-use crate::widgets::{Button, FormError};
+use crate::widgets::Button;
 
 pub struct State {
     code: String,
-    /// Whether the rest is what someone signed in sees.
-    signed_in: bool,
     preview: Option<Result<Value, Failure>>,
     load: Request,
-    join: Request,
-    join_failure: Option<Failure>,
-    /// The request to join, where the link leads to one.
-    message: RequestMessage,
-    send: Option<Pending<Result<RequestAnswer, ApiError>>>,
-    withdraw: Option<Pending<Result<(), ApiError>>>,
-    /// The [`requests_version`] the preview is from.
-    requests: u64,
 }
 
 impl State {
     pub fn new(code: &str) -> Self {
         Self {
             code: code.to_owned(),
-            signed_in: false,
             preview: None,
             load: None,
-            join: None,
-            join_failure: None,
-            message: RequestMessage::default(),
-            send: None,
-            withdraw: None,
-            requests: 0,
         }
     }
 
-    /// The account's request as the server just answered, without waiting
-    /// for the preview to say so.
-    fn requested(&mut self, ctx: &egui::Context, request: Option<RequestState>) {
-        if let Some(Ok(preview)) = &mut self.preview {
-            preview["approval"]["request"] = json!(request);
-        }
-        requests_changed(ctx);
+    fn load(&mut self, app: &AppCtx) {
+        let http = app.client.http().clone();
+        let path = format!("/invites/{}/public", self.code);
+        self.load = Some(Pending::spawn(app.client, async move {
+            http.get::<Value>(&path).await
+        }));
     }
 }
 
 /// Answers that say the link itself is no good, not that loading failed.
 const DEAD: [&str; 4] = ["not_found", "invite_invalid", "banned", "server_blocked"];
 
-fn load(app: &AppCtx, s: &State) -> Request {
-    let http = app.client.http().clone();
-    let public = if s.signed_in { "" } else { "/public" };
-    let path = format!("/invites/{}{public}", s.code);
-    Some(Pending::spawn(app.client, async move {
-        http.get::<Value>(&path).await
-    }))
-}
-
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
-    let signed_in = matches!(app.session.status, SessionStatus::Authenticated(_));
-    if s.signed_in != signed_in {
-        *s = State {
-            signed_in,
-            ..State::new(&s.code)
-        };
-    }
-    let requests = requests_version(ui.ctx());
-    if s.load.is_none() && (s.preview.is_none() || s.requests != requests) {
-        s.requests = requests;
-        s.load = load(app, s);
+    if s.load.is_none() && s.preview.is_none() {
+        s.load(app);
     }
     if let Some(result) = poll(&mut s.load) {
-        let result = result.map_err(|e| Failure::from_api(&e));
-        // A failed refresh leaves what is shown, unless the link is dead.
-        let refreshing = matches!(s.preview, Some(Ok(_)));
-        if !matches!(&result, Err(f) if refreshing && !DEAD.contains(&f.code.as_str())) {
-            s.preview = Some(result);
-        }
-    }
-    if let Some(result) = poll(&mut s.send) {
-        match result {
-            Ok(answer) => s.requested(ui.ctx(), Some(answer.request)),
-            Err(error) => {
-                s.message.refused(&error);
-                // Declined, let in or banned meanwhile: the preview says so.
-                s.load = load(app, s);
-            }
-        }
-    }
-    if let Some(result) = poll(&mut s.withdraw) {
-        match result {
-            Ok(()) => s.requested(ui.ctx(), None),
-            Err(error) => {
-                app.toasts.api_error(&error);
-                s.load = load(app, s);
-            }
-        }
-    }
-    if let Some(result) = poll(&mut s.join) {
-        match result {
-            Ok(server) => {
-                if let Some(id) = server.get("id").and_then(Value::as_str) {
-                    app.nav.replace(&format!("/s/{id}"));
-                    return;
-                }
-            }
-            Err(error) => {
-                // The approval was switched on since: the preview has the form.
-                if error.code() == "join_request_required" {
-                    s.load = load(app, s);
-                }
-                s.join_failure = Some(Failure::from_api(&error));
-            }
-        }
-    }
-
-    let dead_join = s
-        .join_failure
-        .as_ref()
-        .filter(|f| DEAD.contains(&f.code.as_str()))
-        .cloned();
-    let dead_load = match &s.preview {
-        Some(Err(failure)) if DEAD.contains(&failure.code.as_str()) => Some(failure.clone()),
-        _ => None,
-    };
-    if let Some(failure) = dead_join.or(dead_load) {
-        dead(ui, app, &failure, signed_in);
-        return;
+        s.preview = Some(result.map_err(|e| Failure::from_api(&e)));
     }
     match &s.preview {
         None => skeleton(ui, app),
+        Some(Err(failure)) if DEAD.contains(&failure.code.as_str()) => dead(ui, app, failure),
         Some(Err(failure)) => {
             let message = failure_message(failure, chrono::Utc::now());
             let reloading = s.load.is_some();
@@ -163,36 +68,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 layout::heading(ui, heading);
                 layout::lead(ui, &message);
                 ui.add_space(space::S6);
-                retry = ui
-                    .add(
-                        Button::new(common::try_again())
-                            .primary()
-                            .large()
-                            .fill()
-                            .pending(reloading.then_some(common::loading())),
-                    )
-                    .clicked();
+                let button = Button::new(common::try_again())
+                    .primary()
+                    .large()
+                    .fill()
+                    .pending(reloading.then_some(common::loading()));
+                retry = ui.add(button).clicked();
                 ui.add_space(space::S2);
-                if signed_in {
-                    if wide_button(ui, auth::invite_to_servers(), true) {
-                        app.nav.navigate("/");
-                    }
-                } else if wide_button(ui, auth::page_to_sign_in(), true) {
+                if wide_button(ui, auth::page_to_sign_in(), true) {
                     app.nav.navigate(&back_here("/login", &s.code));
                 }
             });
             if retry && !reloading {
-                s.load = load(app, s);
+                s.load(app);
             }
         }
-        Some(Ok(preview)) => {
-            let preview = preview.clone();
-            if signed_in {
-                loaded(ui, app, s, &preview);
-            } else {
-                signed_out(ui, app, &s.code, &preview);
-            }
-        }
+        Some(Ok(preview)) => signed_out(ui, app, &s.code, preview),
     }
 }
 
@@ -227,135 +118,6 @@ fn signed_out(ui: &mut Ui, app: &mut AppCtx, code: &str, preview: &Value) {
     });
 }
 
-fn loaded(ui: &mut Ui, app: &mut AppCtx, s: &mut State, preview: &Value) {
-    let server = &preview["server"];
-    let id = server["id"].as_str().unwrap_or_default().to_owned();
-    let member = preview["member"].as_bool().unwrap_or(false);
-    let approval = InviteApproval::deserialize(&preview["approval"]).ok();
-    let requested = approval.as_ref().is_some_and(|a| a.request.is_some());
-    let pending = s.join.is_some();
-    let join_message = s
-        .join_failure
-        .as_ref()
-        .map(|f| failure_message(f, chrono::Utc::now()));
-    let mut join = false;
-    layout::frame(ui, app, "invite", |ui, app| {
-        invite_server(ui, app, preview);
-        ui.add_space(space::S6);
-        if member {
-            if ui
-                .add(
-                    Button::new(auth::invite_to_server())
-                        .primary()
-                        .large()
-                        .fill(),
-                )
-                .clicked()
-            {
-                app.nav.navigate(&format!("/s/{id}"));
-            }
-        } else if let Some(approval) = &approval {
-            request(ui, app, s, &id, approval);
-        } else {
-            if let Some(message) = join_message {
-                let theme = Theme::of(ui.ctx());
-                let reference = s.join_failure.as_ref().and_then(shown_reference);
-                ui.add(
-                    FormError::new(&message)
-                        .on(theme.c.panel)
-                        .reference(reference),
-                );
-                ui.add_space(space::S3);
-            }
-            join = submit(ui, auth::invite_join(), auth::invite_joining(), pending);
-        }
-        ui.add_space(space::S2);
-        let leave = if requested {
-            auth::invite_to_servers()
-        } else {
-            common::cancel()
-        };
-        if wide_button(ui, leave, true) {
-            app.nav.navigate("/");
-        }
-    });
-    if join && !pending {
-        s.join_failure = None;
-        let http = app.client.http().clone();
-        let path = format!("/invites/{}/join", s.code);
-        s.join = Some(Pending::spawn(app.client, async move {
-            http.send::<Value, Value>(Method::POST, &path, &json!({}))
-                .await
-        }));
-    }
-}
-
-/// `JoinRequest`: the message to ask with, or how the request sent before
-/// stands.
-fn request(ui: &mut Ui, app: &AppCtx, s: &mut State, server: &str, approval: &InviteApproval) {
-    match approval.request {
-        Some(RequestState::Pending) => {
-            layout::message_lead(ui, auth::invite_requested());
-            ui.add_space(space::S5);
-            let label = discovery::actions_withdraw();
-            let withdrawing = s.withdraw.is_some();
-            let button = Button::new(label)
-                .large()
-                .fill()
-                .pending(withdrawing.then_some(label));
-            if ui.add(button).clicked()
-                && !withdrawing
-                && let Ok(server) = server.parse()
-            {
-                let http = app.client.http().clone();
-                s.withdraw = Some(Pending::spawn(app.client, async move {
-                    http.withdraw_request(server).await
-                }));
-            }
-        }
-        Some(RequestState::Declined) => {
-            let mut text = discovery::actions_declined().to_owned();
-            if let Some(at) = approval.retry_at {
-                let again = discovery::actions_declined_until(&format_day(at));
-                text = format!("{text}. {again}");
-            }
-            layout::message_lead(ui, &text);
-            ui.add_space(space::S3);
-        }
-        None => {
-            layout::message_lead(ui, auth::invite_needs_approval());
-            ui.add_space(space::S2);
-            layout::message_lead(ui, discovery::request_moderators());
-            ui.add_space(space::S5);
-            let required = approval.message_required;
-            let prompt = approval.request_prompt.as_deref();
-            let entered = s.message.field(ui, prompt, required, false);
-            ui.add_space(space::S5);
-            form_error(ui, &s.message.errors);
-            let sending = s.send.is_some();
-            let cooldown = s.message.errors.cooldown();
-            let sent = submit_after(
-                ui,
-                discovery::actions_request(),
-                discovery::request_sending(),
-                sending,
-                cooldown,
-            );
-            if (sent || entered)
-                && !sending
-                && cooldown == 0
-                && let Some(message) = s.message.checked(required)
-            {
-                let http = app.client.http().clone();
-                let code = s.code.clone();
-                s.send = Some(Pending::spawn(app.client, async move {
-                    http.request_invite(&code, &message).await
-                }));
-            }
-        }
-    }
-}
-
 /// `InviteServer`: the banner and the tile on its lower edge, "Einladung
 /// zu", the name, the description, members and expiry.
 fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
@@ -365,7 +127,6 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     let name = server["name"].as_str().unwrap_or_default();
     // The public preview names no server id: the code picks the tint.
     let tone = server["id"].as_str().or(preview["code"].as_str());
-    let member = preview["member"].as_bool().unwrap_or(false);
     let width = ui.available_width();
     let banner = server["banner_url"].as_str();
     let banner = banner.map(|url| app.images.get(ui.ctx(), url));
@@ -404,7 +165,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
                 corner(theme.radius.lg),
                 theme.tile(tile_tone(tone.unwrap_or_default())),
             );
-            let style = TextStyle::new(20.0, 600.0, 1.0).tracking(0.02);
+            let style = text::glyph(20.0);
             let letters = Block::single(ui, &initials(name), style, c.text);
             letters.paint(
                 ui.painter(),
@@ -417,16 +178,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     }
     // margin-bottom 8 on the tile, then the column gap of 8.
     ui.add_space(space::S2 + space::S2);
-    centered(
-        ui,
-        if member {
-            auth::invite_already_member()
-        } else {
-            auth::invite_invited_to()
-        },
-        text::UI,
-        c.muted,
-    );
+    centered(ui, auth::invite_invited_to(), text::UI, c.muted);
     ui.add_space(space::S2);
     centered(ui, name, layout::HEADING, c.text);
     ui.add_space(space::S2);
@@ -436,13 +188,8 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
     }
     let count = server["member_count"].as_i64().unwrap_or(0);
     let people = auth::invite_members(count.max(0) as u64);
-    let expiry = if member {
-        None
-    } else {
-        preview["expires_at"].as_str().and_then(invite_expiry)
-    };
-    let line = match expiry {
-        Some(expiry) => format!("{people} · {expiry}"),
+    let line = match preview["expires_at"].as_str().and_then(invite_expiry) {
+        Some(expiry) => format!("{people}, {expiry}"),
         None => people,
     };
     centered(ui, &line, text::UI, c.muted);
@@ -481,44 +228,18 @@ fn expiry_text(left_ms: i64) -> String {
     auth::invite_expiry_in(&relative)
 }
 
-/// `DeadInvite`.
-fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure, signed_in: bool) {
-    let code = failure.code.as_str();
-    let banned = code == "banned";
-    let message = if !signed_in {
-        auth::invite_dead_signed_out()
-    } else if code == "not_found" {
-        auth::invite_not_found()
-    } else {
-        error_message(code)
-    };
+/// `DeadInvite`: why the link leads nowhere.
+fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure) {
     layout::frame(ui, app, "invite-dead", |ui, app| {
-        layout::heading(
-            ui,
-            if banned {
-                auth::invite_banned_title()
-            } else {
-                auth::invite_dead_title()
-            },
-        );
-        let reason = failure.ban_reason.as_deref().map(auth::measure_reason);
-        let mut lines = vec![(message, false)];
-        if banned {
-            // A new link would not help: only the server's moderators can
-            // let the account back in (GEL-118).
-            lines.extend(reason.as_deref().map(|r| (r, false)));
-            lines.push((auth::invite_banned_lift(), true));
-        } else if code != "server_blocked" {
-            // Nor would one to a server the operator blocked.
+        layout::heading(ui, auth::invite_dead_title());
+        let mut lines = vec![(auth::invite_dead_signed_out(), false)];
+        // A new link to a server the operator blocked would not help.
+        if failure.code != "server_blocked" {
             lines.push((auth::invite_ask_for_new(), true));
         }
         result_lines(ui, &lines);
         ui.add_space(space::S6);
-        if signed_in {
-            if wide_button(ui, auth::invite_to_servers(), false) {
-                app.nav.navigate("/");
-            }
-        } else if wide_button(ui, auth::page_to_sign_in(), false) {
+        if wide_button(ui, auth::page_to_sign_in(), false) {
             app.nav.navigate("/login");
         }
     });

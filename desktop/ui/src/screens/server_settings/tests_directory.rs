@@ -613,8 +613,7 @@ fn delisted(delisting: Value) -> Value {
     settings
 }
 
-const REVIEW: &str =
-    "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.";
+const REVIEW: &str = "Einspruch: Antworte auf die E-Mail dazu.";
 
 /// The owner reads under the note why, whom to contact and how to ask
 /// for a review (GEL-176).

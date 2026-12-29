@@ -222,7 +222,7 @@ fn a_listing_that_did_not_load_is_read_again() {
     });
     let mut harness = open_channel(&api);
     click_tag(&mut harness);
-    wait_for_label(&mut harness, "Der Eintrag konnte nicht geladen werden.");
+    wait_for_label(&mut harness, "Eintrag nicht geladen.");
     click_last(&mut harness, Role::Button, "Erneut versuchen");
     wait_for_label(&mut harness, "Filmclub");
 }

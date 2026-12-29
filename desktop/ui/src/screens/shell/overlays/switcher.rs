@@ -460,7 +460,6 @@ fn found_row(found: &Found, theme: &Theme) -> Row {
     Row {
         label,
         detail: Some(detail),
-        note: None,
         trailing: None,
         icon: RowIcon::Glyph(icon),
         badge: Badge::default(),
@@ -479,7 +478,6 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
             e.label.clone()
         },
         detail: e.detail.clone(),
-        note: None,
         trailing: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm | Kind::Person, _) => RowIcon::Avatar {

@@ -484,29 +484,44 @@ impl Block {
     }
 
     /// The rect of section `index` in the first row it appears in, relative
-    /// to `top_left` as given to [`Self::paint`] (for links inside text).
+    /// to `top_left` as given to [`Self::paint`].
     pub fn section_rect(&self, top_left: Pos2, index: usize) -> Option<Rect> {
-        let section = self.job.sections.get(index)?;
-        let text = &self.job.text;
-        let range = section.byte_range.start.0..section.byte_range.end.0;
-        let start = text.get(..range.start)?.chars().count();
-        let len = text.get(range)?.chars().count();
-        let a = self.galley.pos_from_cursor(egui::text::CCursor::new(start));
-        let b = self
-            .galley
-            .pos_from_cursor(egui::text::CCursor::new(start + len));
-        let line = self.style.line_px();
-        let row = (a.center().y / self.galley.rows[0].size.y.max(1.0)).floor();
-        let top = top_left.y + row * line;
-        let right = if (b.min.y - a.min.y).abs() < 1.0 {
-            b.min.x
-        } else {
-            self.galley.rect.right()
+        self.section_rects(top_left, index).into_iter().next()
+    }
+
+    /// The rects of section `index`, one for each row it runs over, without
+    /// the spaces a row breaks at (for links inside text).
+    pub fn section_rects(&self, top_left: Pos2, index: usize) -> Vec<Rect> {
+        let Some(section) = self.job.sections.get(index) else {
+            return Vec::new();
         };
-        Some(Rect::from_min_max(
-            Pos2::new(top_left.x + a.min.x, top),
-            Pos2::new(top_left.x + right, top + line),
-        ))
+        let text = &self.job.text;
+        let at = |byte: usize| text.get(..byte).map_or(0, |t| t.chars().count());
+        let range = at(section.byte_range.start.0)..at(section.byte_range.end.0);
+        let line = self.style.line_px();
+        let mut rects = Vec::new();
+        let mut first = 0;
+        for (n, placed) in self.galley.rows.iter().enumerate() {
+            let glyphs = &placed.row.glyphs;
+            let inside = glyphs
+                .iter()
+                .enumerate()
+                .filter(|(i, g)| range.contains(&(first + i)) && !g.chr.is_whitespace())
+                .map(|(_, g)| g);
+            let (left, right) = inside.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), g| {
+                (l.min(g.pos.x), r.max(g.max_x()))
+            });
+            if left < right {
+                let x = top_left.x + placed.pos.x;
+                let top = top_left.y + n as f32 * line;
+                rects.push(Rect::from_min_max(
+                    Pos2::new(x + left, top),
+                    Pos2::new(x + right, top + line),
+                ));
+            }
+            first += glyphs.len() + usize::from(placed.ends_with_newline);
+        }
+        rects
     }
 }
 
@@ -653,9 +668,6 @@ mod tests {
     /// moves one of them to the scale takes it off; nothing is added.
     const NOT_YET: &[&str] = &[
         "platform/update.rs",
-        "screens/auth/invite.rs",
-        "screens/auth/layout.rs",
-        "screens/auth/not_found.rs",
         "screens/chat/attachments.rs",
         "screens/chat/composer.rs",
         "screens/chat/content.rs",
@@ -678,8 +690,6 @@ mod tests {
         "screens/chat/suggest.rs",
         "screens/chat/text_file.rs",
         "screens/chat/topic.rs",
-        "screens/discover/mod.rs",
-        "screens/feedback/dialog.rs",
         "screens/settings/appearance.rs",
         "screens/settings/badges.rs",
         "screens/settings/card.rs",
@@ -689,7 +699,6 @@ mod tests {
         "screens/settings/themes.rs",
         "screens/shell/channel_sidebar.rs",
         "screens/shell/events.rs",
-        "screens/shell/first_steps.rs",
         "screens/shell/members.rs",
         "screens/shell/overlays/inbox.rs",
         "screens/shell/overlays/message_toasts.rs",

@@ -55,8 +55,8 @@ crate::strings! {
     area_app_description_updates = "Updates und Log dieser App." | "Updates and log of this app.";
     area_app_description_log = "Log dieser App." | "Log of this app.";
     area_about_label = "Über" | "About";
-    area_about_description = "Version, Instanz und rechtliche Seiten."
-        | "Version, instance and legal pages.";
+    area_about_description = "Version, Adresse und rechtliche Seiten."
+        | "Version, address and legal pages.";
     /// While the instance takes feedback (#542).
     area_feedback_label = "Feedback" | "Feedback";
     area_feedback_description = "Was du geschickt hast und die Antworten darauf."
@@ -251,8 +251,8 @@ crate::strings! {
         | "We send a link to the new address. Your address changes only once you open it.";
     security_email_send_link = "Link senden" | "Send link";
     /// Without account mail, over the new address in full before it is sent.
-    security_email_check_lead = "Dieser Server verschickt keine E-Mails, die neue Adresse wird also nicht bestätigt. Stimmt sie?"
-        | "This server sends no email, so the new address is not confirmed. Is it right?";
+    security_email_check_lead = "Die neue Adresse wird nicht bestätigt. Stimmt sie?"
+        | "The new address is not confirmed. Is it right?";
     security_email_submit = "Adresse ändern" | "Change address";
     /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
     security_email_sent = "Wir haben einen Link an <b>{email}</b> geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse."
@@ -616,10 +616,10 @@ crate::strings! {
     about_app_release_notes = "Versionshinweise" | "Release notes";
     // What changed for members in the latest versions (GEL-286).
     about_whats_new_title = "Was ist neu" | "What’s new";
-    about_instance_title = "Instanz" | "Instance";
+    about_instance_title = "Verbunden mit" | "Connected to";
     about_instance_address = "Adresse" | "Address";
-    about_legal_none = "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht."
-        | "This instance has published no imprint, privacy policy or terms.";
+    about_legal_none = "Dein Betreiber hat keine rechtlichen Seiten veröffentlicht."
+        | "Your operator has published no legal pages.";
     about_licences_title = "Lizenzen Dritter" | "Third-party licences";
     about_licences_hint = "Die Lizenzhinweise dieser Version (THIRD-PARTY-NOTICES.txt) auf GitHub."
         | "This version's notices (THIRD-PARTY-NOTICES.txt) on GitHub.";

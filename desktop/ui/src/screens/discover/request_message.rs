@@ -48,17 +48,11 @@ impl RequestMessage {
         } else {
             texts::request_message()
         });
-        let hint = if prompt.is_some() && !required {
-            texts::request_answer_hint()
-        } else {
-            texts::request_message_hint()
-        };
         if self.errors.focus.take().is_some() {
             ui.memory_mut(|m| m.request_focus(field_id(FIELD)));
         }
         let field = TextField::new(FIELD, &mut self.text)
             .label(label)
-            .hint(Some(hint))
             .autofocus(autofocus)
             .char_limit(MAX)
             .error(self.errors.field("message"))
@@ -67,6 +61,11 @@ impl RequestMessage {
             self.errors.clear_field("message");
         }
         field.submitted
+    }
+
+    /// Whether something was written.
+    pub fn started(&self) -> bool {
+        !self.text.trim().is_empty()
     }
 
     /// The message to send, or `None` with the reason at the field.

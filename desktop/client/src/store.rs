@@ -139,7 +139,6 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "accept_rules" => servers::error_rules_not_accepted(),
         "acknowledge" => servers::error_content_not_confirmed(),
         "ask_rules_again" => servers::error_rules_not_asked_again(),
-        "server_picture" => servers::error_picture_not_saved(),
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -335,6 +334,17 @@ pub enum Undo {
     /// A DM closed (GEL-282): its peer, with whom `POST /api/dms` opens it
     /// again.
     ClosedDm { peer: Uuid },
+    /// A request declined in the list: it goes out once the notice is gone.
+    Declined(Declined),
+}
+
+/// A request the user declined whose answer is not sent yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declined {
+    /// The friend request of this person.
+    Friend(Uuid),
+    /// The message request in this DM.
+    Message(Uuid),
 }
 
 /// A one-off message for a toast.
@@ -489,6 +499,9 @@ pub struct State {
     pub friends: Option<FriendList>,
     /// Incoming message requests (#563), newest first; `None` until read.
     pub dm_requests: Option<Vec<DirectMessage>>,
+    /// Requests declined but still listed: "Rückgängig" is offered, or the
+    /// answer is on its way. They count no more.
+    pub declined: Vec<Declined>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
     /// The account's nicknames by person (GEL-313); empty until read.

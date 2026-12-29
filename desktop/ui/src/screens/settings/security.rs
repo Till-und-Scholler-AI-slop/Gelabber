@@ -2582,7 +2582,7 @@ mod drawn {
                 wait_for_label(
                     &mut h,
                     &format!(
-                        "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+                        "Dein Konto wird am {day} gelöscht. Melde dich an, um es zu behalten."
                     ),
                 );
                 assert_eq!(
@@ -2713,7 +2713,7 @@ mod drawn {
         press_last(&mut h, "Deaktivieren");
         wait_for_label(
             &mut h,
-            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+            "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
         );
         assert_eq!(href(&mut h), "/login?reason=deactivated");
         assert!(done.load(Ordering::SeqCst));
@@ -2761,7 +2761,7 @@ mod drawn {
         press_last(&mut h, "Deaktivieren");
         wait_for_label(
             &mut h,
-            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+            "Dein Konto ist deaktiviert. Anmelden stellt es wieder her.",
         );
         assert_eq!(href(&mut h), "/login?reason=deactivated");
         assert!(done.load(Ordering::SeqCst));

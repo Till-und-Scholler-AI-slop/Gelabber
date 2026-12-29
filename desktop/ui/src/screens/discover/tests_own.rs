@@ -129,9 +129,6 @@ fn discover_leads_to_the_own_requests() {
     click_role(&mut h, Role::Button, "Deine Anfragen");
     wait_for_path(&mut h, "/join-requests");
     wait_for_label(&mut h, "Filmclub");
-    // The directory's languages stay beside them and lead back.
-    click_role(&mut h, Role::Button, "Deutsch");
-    wait_for_path(&mut h, "/discover?lang=de");
 }
 
 /// A decline pops up with when to ask again and leads to the own requests,

@@ -18,7 +18,6 @@ use crate::screens::auth::tests::{painted, wait_for_painted};
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 
-const ADD: &str = "Willkommenstext hinzufügen";
 const LABEL: &str = "Willkommenstext";
 const SETTINGS: &str = "/settings#server-settings-regeln";
 const UNSAVED: &str = "Nicht gespeichert";
@@ -150,20 +149,6 @@ fn a_channel_in_the_text_opens() {
         .expect("the chip");
     press_at(&mut h, chip.center());
     wait_for_path(&mut h, &format!("/s/{HOME}/c/{SPIELE}"));
-}
-
-/// Without a text, whoever may write one is asked for it, nobody else.
-#[test]
-fn a_missing_text_asks_only_those_who_may_write_it() {
-    let _config = TempConfig::new("welcome-missing");
-    let (mut h, _api, _) = opened(false, "", Value::Null);
-    wait_until_idle(&mut h);
-    assert!(h.query_by_label(ADD).is_none());
-    drop(h);
-
-    let (mut h, _api, _) = opened(true, "", Value::Null);
-    click_role(&mut h, Role::Button, ADD);
-    wait_for_path(&mut h, &format!("/s/{HOME}/settings"));
 }
 
 /// Written with a name for a channel, saved as its token, shown as typed;

@@ -819,13 +819,12 @@ pub fn request_text(event: RequestEvent, kind: RequestKind, name: &str) -> Strin
 }
 
 /// Where "Ansehen" and a click on a request's notification lead
-/// (GEL-242), as the push's link: the friend list, the message requests,
-/// or the DM an accepted message request became.
+/// (GEL-242): the page of friends and requests, or the DM an accepted
+/// message request became.
 pub fn request_path(event: RequestEvent, kind: RequestKind) -> String {
     match (event, kind) {
-        (_, RequestKind::Friend) => crate::route::Route::Friends.path(),
-        (RequestEvent::Incoming, RequestKind::Message { .. }) => {
-            crate::route::Route::DmRequests.path()
+        (_, RequestKind::Friend) | (RequestEvent::Incoming, RequestKind::Message { .. }) => {
+            crate::route::Route::Friends.path()
         }
         (RequestEvent::Accepted, RequestKind::Message { channel }) => format!("/d/{channel}"),
     }

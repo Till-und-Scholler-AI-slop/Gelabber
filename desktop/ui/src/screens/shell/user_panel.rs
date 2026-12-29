@@ -397,7 +397,7 @@ impl MenuItem {
 /// "Tastenkürzel", "Hilfe" where the instance has help pages (GEL-206),
 /// "Betrieb" for operators (`Some` with what is open there), the app's own
 /// update that waits, under "Konto wechseln" the `others` signed in on this
-/// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
+/// instance and "Konto hinzufügen", "Adresse wechseln …", and after a line
 /// "Abmelden", with others "Von allen Konten abmelden". No
 /// "Einstellungen": the gear is beside the avatar.
 fn menu_items(
@@ -431,7 +431,7 @@ fn menu_items(
         };
         items.push((MenuItem::Operator, label));
     }
-    // The update and "Instanz wechseln …" are the desktop app's own.
+    // The update and "Adresse wechseln …" are the desktop app's own.
     if let Some(notice) = update
         && let Some(action) = notice.offer.action()
     {
@@ -1659,8 +1659,7 @@ mod tests {
         let mut harness = launcher(&api, "/");
         choose_sign_out(&mut harness);
         click_last(&mut harness, Role::Button, "Abmelden");
-        let text =
-            "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.";
+        let text = "Abmelden nicht bestätigt. Versuche es noch einmal.";
         wait_for_label(&mut harness, text);
         fail.store(false, std::sync::atomic::Ordering::SeqCst);
         click_role(&mut harness, Role::Button, "Erneut abmelden");
@@ -1779,7 +1778,7 @@ mod tests {
                 "Tastenkürzel",
                 "Jonas, @jonas",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden",
                 "Von allen Konten abmelden"
             ]
@@ -1947,7 +1946,7 @@ mod tests {
     /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
     /// "Feedback geben" while the instance takes feedback, "Tastenkürzel"
     /// and "Hilfe" (GEL-206), "Betrieb" for operators, the other accounts
-    /// and "Konto hinzufügen" (GEL-281), the app's own "Instanz wechseln …",
+    /// and "Konto hinzufügen" (GEL-281), the app's own "Adresse wechseln …",
     /// then "Abmelden", with other accounts "Von allen Konten abmelden". No
     /// "Einstellungen": the gear is beside the avatar.
     #[test]
@@ -2125,7 +2124,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb (3 offen)",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2196,7 +2195,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2497,7 +2496,7 @@ mod tests {
                 "Tastenkürzel",
                 "Betrieb",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2561,7 +2560,7 @@ mod tests {
                 "Tastenkürzel",
                 "Update installieren (0.99.0)",
                 "Konto hinzufügen",
-                "Instanz wechseln …",
+                "Adresse wechseln …",
                 "Abmelden"
             ]
         );
@@ -2603,7 +2602,7 @@ mod tests {
                     "Profil bearbeiten",
                     "Tastenkürzel",
                     "Konto hinzufügen",
-                    "Instanz wechseln …",
+                    "Adresse wechseln …",
                     "Abmelden"
                 ]
             );
@@ -2612,52 +2611,54 @@ mod tests {
         }
     }
 
-    /// `/operator/{page}`: operators get the hand-off card, which opens the
-    /// same page in the browser; anyone else meets "not found".
+    /// `/operator/{page}`: for operators the same page opens in the browser
+    /// at once, and the app shows its start; anyone else meets "not found".
     #[test]
     fn betrieb_in_the_app_hands_off_to_the_browser() {
         let _config = TempConfig::new("route-operator");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/operator/reports");
         let opened = crate::platform::open_testing::Recording::start();
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        click_role(&mut harness, Role::Button, "Im Browser öffnen");
+        let mut harness = launcher(&api, "/operator/reports");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
             opened.opened(),
             [format!("{}/operator/reports", api.origin)]
         );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
+        });
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/operator");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
     }
 
     /// The area's old address (GEL-257), from an operator mail already
-    /// sent, becomes the new one in place, keeping its query and fragment;
-    /// anyone but an operator meets "not found" there, as before.
+    /// sent, opens the new one in the browser; anyone but an operator meets
+    /// "not found" there, as before.
     #[test]
     fn an_old_operator_address_forwards() {
         let _config = TempConfig::new("route-operator-old");
         let api = operator_api(true);
-        let mut harness = launcher(&api, "/betrieb/konten?q=lena#x");
-        wait_for_label(&mut harness, "Im Browser öffnen");
-        crate::app::testkit::wait_until(&mut harness, "the new address", |h| {
-            h.state_mut()
-                .app()
-                .is_some_and(|app| app.nav().location().path == "/operator/accounts")
+        let opened = crate::platform::open_testing::Recording::start();
+        let mut harness = launcher(&api, "/betrieb/konten");
+        wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
+        assert_eq!(
+            opened.opened(),
+            [format!("{}/operator/accounts", api.origin)]
+        );
+        crate::app::testkit::wait_until(&mut harness, "a page of the app", |h| {
+            let app = h.state_mut().app().expect("the app");
+            !app.nav().location().path.starts_with("/operator")
         });
-        let app = harness.state_mut().app().unwrap();
-        let location = app.nav().location();
-        assert_eq!(location.href(), "/operator/accounts?q=lena");
-        assert_eq!(location.fragment, "x");
-        assert!(!app.nav().can_go_back());
+        assert!(!harness.state_mut().app().unwrap().nav().can_go_back());
 
         let api = operator_api(false);
         let mut harness = launcher(&api, "/betrieb/meldungen");
         wait_for_label(&mut harness, "Zur Startseite");
-        assert!(harness.query_by_label("Im Browser öffnen").is_none());
+        assert_eq!(opened.opened().len(), 1);
         let path = harness
             .state_mut()
             .app()

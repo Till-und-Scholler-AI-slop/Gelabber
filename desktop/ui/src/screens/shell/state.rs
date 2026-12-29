@@ -10,12 +10,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::{DateTime, Utc};
 use gelabber_client::{
     ApiError, AudioQuality, Channel, ChannelKind, ContentWarning, Invite, Message, SharedFile,
-    StarterLayout,
 };
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::screens::settings::controls::ImageFlow;
 use crate::task::Pending;
 
 /// `Place` of lastPlace.ts.
@@ -56,14 +54,6 @@ impl Memory {
             self.recent.truncate(RECENT_KEPT);
         }
     }
-}
-
-/// The step of the "Server hinzufügen" dialog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddStep {
-    Choose,
-    Create,
-    Join,
 }
 
 /// How long an invite link works, how often and which roles it gives
@@ -152,112 +142,13 @@ impl InviteState {
     }
 }
 
-/// The picture chosen for a server that does not exist yet (GEL-115).
-#[derive(Default)]
-pub struct NewPicture {
-    /// From the file chooser through the crop dialog.
-    pub flow: Option<ImageFlow>,
-    pub picked: Option<PickedPicture>,
-    pub error: Option<String>,
-}
-
-/// The cropped picture as it is uploaded, and as it shows.
-pub struct PickedPicture {
-    pub data: Vec<u8>,
-    pub kind: &'static str,
-    pub shown: egui::TextureHandle,
-}
-
-/// What a new server starts with (GEL-142).
-pub enum Structure {
-    /// One of the layouts the server offers. While `layouts` is empty
-    /// (loading, failed) it gets the usual channels.
-    Starter {
-        layouts: Vec<StarterLayout>,
-        load: Option<Pending<Vec<StarterLayout>>>,
-        asked: bool,
-        /// The chosen one's id.
-        chosen: String,
-    },
-    /// What the template link with this code holds.
-    Link(String),
-}
-
-/// The layout every server had before there were others; it is chosen at
-/// first.
-const EMPTY_LAYOUT: &str = "empty";
-
-impl Default for Structure {
-    fn default() -> Self {
-        Self::Starter {
-            layouts: Vec::new(),
-            load: None,
-            asked: false,
-            chosen: EMPTY_LAYOUT.to_owned(),
-        }
-    }
-}
-
-impl Structure {
-    /// Asks once for the layouts and takes them.
-    pub fn load(&mut self, app: &crate::app::AppCtx) {
-        let Self::Starter {
-            layouts,
-            load,
-            asked,
-            ..
-        } = self
-        else {
-            return;
-        };
-        if !*asked {
-            *asked = true;
-            let http = app.client.http().clone();
-            *load = Some(Pending::spawn(app.client, async move {
-                http.starter_layouts().await.unwrap_or_default()
-            }));
-        }
-        if let Some(found) = crate::task::poll(load) {
-            *layouts = found;
-        }
-    }
-
-    /// The layouts are on their way.
-    pub fn loading(&self) -> bool {
-        matches!(self, Self::Starter { load: Some(_), .. })
-    }
-
-    /// Whether the server gets the usual channels without the user having
-    /// seen a choice.
-    pub fn usual(&self) -> bool {
-        !self.loading() && matches!(self, Self::Starter { layouts, .. } if layouts.is_empty())
-    }
-
-    /// The user chose another layout.
-    pub fn changed(&self) -> bool {
-        matches!(self, Self::Starter { chosen, .. } if chosen != EMPTY_LAYOUT)
-    }
-
-    /// The new server's `template`.
-    pub fn template(&self) -> Option<&str> {
-        match self {
-            Self::Link(code) => Some(code),
-            Self::Starter { chosen, .. } => (!self.usual()).then_some(chosen),
-        }
-    }
-}
-
 pub enum Dialog {
-    Add {
-        step: AddStep,
-        name: String,
-        structure: Structure,
-        picture: NewPicture,
-        code: String,
-        error: Option<String>,
-        /// "create_server" was sent; the answer opens the server.
-        sent: bool,
-    },
+    /// "Server hinzufügen".
+    Add,
+    /// "Server erstellen".
+    Create(super::new_server::Form),
+    /// "Server beitreten".
+    Join(Box<super::join::Form>),
     Invite(Box<InviteState>),
     Channel(Box<super::channel_dialog::ChannelForm>),
     Category(Box<super::channel_dialog::CategoryForm>),
@@ -276,6 +167,10 @@ pub enum Dialog {
     /// A group's name, members and leaving (GEL-311).
     Group(Box<super::groups::GroupDialog>),
     NewMessage(NewMessage),
+    /// "Freund hinzufügen".
+    AddFriend(super::add_friend::Form),
+    /// "Gesendete Anfragen".
+    SentRequests,
     /// "Neuer Beitrag" (GEL-272).
     NewPost(Box<crate::screens::chat::forum::new_post::Draft>),
     /// A post's title or tags.
@@ -420,8 +315,10 @@ pub struct ShellState {
     pub new_in_list: Option<super::new_channel::NewInList>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
-    /// A server just created: its overview opens the invite dialog.
-    pub invite_prompt: Option<(Uuid, String)>,
+    /// The first server, while its owner names it.
+    pub first_server: Option<super::new_server::Form>,
+    /// server → the invite link its first steps show.
+    pub first_links: HashMap<Uuid, InviteState>,
     /// The menu of a channel, category, server or conversation row.
     pub row_menu: Option<super::row_menu::Open>,
     /// The full voice channels whose people the user unfolded to names.

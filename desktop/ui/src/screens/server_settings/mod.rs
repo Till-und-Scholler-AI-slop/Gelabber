@@ -430,7 +430,6 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         }
         return;
     };
-    crate::screens::shell::first_steps::settings_opened(&ctx, app, &detail);
     let shared = state(&ctx);
     let mut s = shared.lock();
     enter(&ctx, app, &mut s, &detail);

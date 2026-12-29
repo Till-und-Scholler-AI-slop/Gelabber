@@ -572,9 +572,9 @@ mod tests {
                 )
             );
             let entry = h.get_by_label(&label).rect();
-            let requests = h.get_by_label("Anfragen").rect();
-            // Under "Freunde" and "Anfragen", above the conversations.
-            assert!(entry.top() > requests.bottom(), "{entry:?} {requests:?}");
+            let people = h.get_by_label("Leute").rect();
+            // Under "Leute", above the conversations.
+            assert!(entry.top() > people.bottom(), "{entry:?} {people:?}");
         }
     }
 
@@ -599,7 +599,7 @@ mod tests {
             .rect();
         assert!(welcome.top() < hidden.top(), "oldest first");
         assert!(
-            h.query_by_label_contains("Antworten ist hier nicht möglich.")
+            h.query_by_label_contains("Antworten geht hier nicht.")
                 .is_some()
         );
         // Nothing to type into.

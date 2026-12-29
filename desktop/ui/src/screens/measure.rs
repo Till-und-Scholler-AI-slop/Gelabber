@@ -114,7 +114,7 @@ fn contact_line(ui: &mut Ui, to: &Contact, color: Color32) {
     let link_style = text::BODY.weight(500.0);
     let block = Rich::new(text::BODY)
         .push(&format!("{prefix} "), text::BODY, color)
-        .push(&to.label, link_style, theme.c.accent_text)
+        .push(&to.label, link_style, theme.c.text)
         .wrap(ui.available_width())
         .layout(ui);
     let top_left = ui.cursor().min;

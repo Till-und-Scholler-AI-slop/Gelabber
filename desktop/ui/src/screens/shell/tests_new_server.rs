@@ -10,14 +10,11 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::state::{self, AddStep, Dialog};
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, english_account, film_night, launcher,
-    raw_body, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click_role, english_account, film_night, launcher, raw_body,
+    wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::settings::controls::{ImageFile, ImageFlow};
-use crate::widgets::crop::CropTarget;
 
 type Harness = egui_kittest::Harness<'static, crate::Launcher>;
 /// Writes with their bodies.
@@ -48,69 +45,64 @@ fn new_server(id: &str) -> Value {
     detail
 }
 
-/// The app at Wohnzimmer with a name in "Server erstellen" and the crop
-/// dialog open over it. `icon` answers the picture's upload.
-fn cropping(
-    config: &TempConfig,
-    icon: impl Fn() -> Reply + Send + Sync + 'static,
-) -> (Harness, FakeApi, Writes) {
-    let writes: Writes = Arc::default();
-    let log = writes.clone();
-    let api = FakeApi::start(true, move |method, path, _| {
-        if method != "GET" {
-            log.lock().push((format!("{method} {path}"), raw_body()));
-        }
-        match (method, path) {
-            ("POST", "/servers") => Some(Reply::status(201, new_server(NEW))),
-            ("GET", p) if p == format!("/servers/{NEW}") => Some(Reply::json(new_server(NEW))),
-            ("PUT", p) if p == format!("/servers/{NEW}/icon") => Some(icon()),
-            _ => workspace(method, path),
-        }
-    });
-    let mut h = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut h, "allgemein");
-    super::dialogs::open_add(&h.ctx.clone(), AddStep::Choose);
-    click_role(&mut h, Role::Button, "Server erstellen");
-    wait_until_idle(&mut h);
-    h.get_by_role_and_label(Role::TextInput, "Name").focus();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "Name")
-        .type_text("Werkstatt");
-    h.run_steps(2);
-
-    let file = config.dir.join("wide.png");
-    image::RgbaImage::from_pixel(400, 300, image::Rgba([40, 160, 40, 255]))
-        .save(&file)
-        .expect("png");
-    let ctx = h.ctx.clone();
-    state::with(&ctx, |s| {
-        let Some(Dialog::Add { picture, .. }) = &mut s.dialog else {
-            panic!("the dialog");
-        };
-        let target = CropTarget::SERVER_IMAGE;
-        picture.flow = Some(ImageFlow::open(&ctx, ImageFile::Path(file), target));
-    });
-    wait_for_label(&mut h, "Bild zuschneiden");
-    (h, api, writes)
-}
-
-/// [`cropping`] with the crop applied.
-fn filled(
-    config: &TempConfig,
-    icon: impl Fn() -> Reply + Send + Sync + 'static,
-) -> (Harness, FakeApi, Writes) {
-    let (mut h, api, writes) = cropping(config, icon);
-    click(&mut h, "Anwenden");
-    // "Entfernen" is there as long as a picture is.
-    wait_for_label(&mut h, "Entfernen");
-    (h, api, writes)
-}
-
-/// The starter layouts say what they hold, "Leer" is chosen first, and the
-/// server is made from the chosen one.
+/// The starter layouts by name alone: "Freunde" is chosen first and
+/// "Leer" stands last. The server is made from the chosen one.
 #[test]
 fn a_starter_layout_can_be_chosen() {
     let _config = TempConfig::new("new-server-layout");
+    for (pick, template) in [(None, "friends"), (Some("Leer"), "empty")] {
+        let writes = Writes::default();
+        let log = writes.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if method == "POST" {
+                log.lock().push((format!("{method} {path}"), raw_body()));
+            }
+            match (method, path) {
+                ("GET", "/templates") => Some(Reply::json(json!([
+                    {"id": "empty", "name": "Leer", "layout": {
+                        "roles": [], "categories": [], "channels": [
+                            {"name": "general", "starter_key": "general", "kind": "text",
+                             "category": null, "seen_by": null}]}},
+                    {"id": "friends", "name": "Freunde", "layout": film_night()},
+                ]))),
+                ("POST", "/servers") => Some(Reply::status(201, new_server(NEW))),
+                ("GET", p) if p == format!("/servers/{NEW}") => Some(Reply::json(new_server(NEW))),
+                _ => workspace(method, path),
+            }
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut h, "allgemein");
+        super::dialogs::open_add(&h.ctx.clone());
+        click_role(&mut h, Role::Button, "Server erstellen");
+        wait_for_label(&mut h, "Freunde");
+        let chip = |name: &str| {
+            let chip = h.get_by_role_and_label(Role::RadioButton, name);
+            let on = chip.accesskit_node().toggled() == Some(Toggled::True);
+            (on, chip.rect().left())
+        };
+        let (friends, empty) = (chip("Freunde"), chip("Leer"));
+        assert!(friends.0 && !empty.0);
+        assert!(friends.1 < empty.1);
+        wait_until_idle(&mut h);
+        type_into(&mut h, "Name", "Werkstatt");
+        if let Some(pick) = pick {
+            click_role(&mut h, Role::RadioButton, pick);
+        }
+        click_role(&mut h, Role::Button, "Erstellen");
+        wait_for_path(&mut h, &format!("/s/{NEW}"));
+        let writes = writes.lock();
+        let (_, body) = writes.iter().find(|(l, _)| l == "POST /servers").unwrap();
+        let body: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(body, json!({"name": "Werkstatt", "template": template}));
+    }
+}
+
+/// Someone without a server: the page asks only for a name, with one
+/// suggested, and "Erstellen und betreten" leads into the new server's
+/// room.
+#[test]
+fn the_first_server_is_one_click_and_leads_into_its_room() {
+    let _config = TempConfig::new("first-server");
     let writes = Writes::default();
     let log = writes.clone();
     let api = FakeApi::start(true, move |method, path, _| {
@@ -118,116 +110,52 @@ fn a_starter_layout_can_be_chosen() {
             log.lock().push((format!("{method} {path}"), raw_body()));
         }
         match (method, path) {
-            ("GET", "/templates") => Some(Reply::json(json!([
-                {"id": "empty", "name": "Leer", "layout": {
-                    "roles": [], "categories": [], "channels": [
-                        {"name": "general", "starter_key": "general", "kind": "text",
-                         "category": null, "seen_by": null}]}},
-                {"id": "friends", "name": "Freunde", "layout": film_night()},
-            ]))),
+            ("GET", "/servers") => Some(Reply::json(json!([]))),
             ("POST", "/servers") => Some(Reply::status(201, new_server(NEW))),
             ("GET", p) if p == format!("/servers/{NEW}") => Some(Reply::json(new_server(NEW))),
             _ => workspace(method, path),
         }
     });
-    let mut h = launcher(&api, &format!("/s/{HOME}"));
-    wait_for_label(&mut h, "allgemein");
-    super::dialogs::open_add(&h.ctx.clone(), AddStep::Create);
-    wait_for_label(&mut h, "Freunde");
-    let card = |h: &Harness, name: &str| {
-        let card = h.get_by_role_and_label(Role::RadioButton, name);
-        let node = card.accesskit_node();
-        (node.toggled() == Some(Toggled::True), node.description())
-    };
-    assert_eq!(card(&h, "Leer"), (true, Some("#allgemein".into())));
-    let friends = "#allgemein, regie\nRollen: Moderation, Filmfans";
-    assert_eq!(card(&h, "Freunde"), (false, Some(friends.into())));
-
-    click_role(&mut h, Role::RadioButton, "Freunde");
-    h.get_by_role_and_label(Role::TextInput, "Name").focus();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "Name")
-        .type_text("Werkstatt");
-    h.run_steps(2);
-    click_role(&mut h, Role::Button, "Erstellen");
-    wait_for_path(&mut h, &format!("/s/{NEW}"));
-    let writes = writes.lock();
-    let (_, body) = writes.iter().find(|(l, _)| l == "POST /servers").unwrap();
-    let body: Value = serde_json::from_slice(body).unwrap();
-    assert_eq!(body, json!({"name": "Werkstatt", "template": "friends"}));
-}
-
-/// Esc in the crop dialog closes that one alone; the next one is the
-/// dialog's under it, which asks about the typed name.
-#[test]
-fn esc_in_the_crop_dialog_keeps_the_new_server() {
-    const QUESTION: &str = "Änderungen verwerfen?";
-    let config = TempConfig::new("new-server-crop-esc");
-    let (mut h, _api, writes) = cropping(&config, || Reply::error(403, "forbidden"));
-    h.key_press(Key::Escape);
-    h.run_steps(4);
-    assert!(h.query_by_label(QUESTION).is_none());
-    assert!(h.query_by_label("Bild zuschneiden").is_none());
-    let name = h.get_by_role_and_label(Role::TextInput, "Name");
-    assert_eq!(name.accesskit_node().value().as_deref(), Some("Werkstatt"));
-
-    h.key_press(Key::Escape);
-    wait_for_label(&mut h, QUESTION);
-    click_role(&mut h, Role::Button, "Verwerfen");
-    wait_until_idle(&mut h);
-    assert!(state::with(&h.ctx, |s| s.dialog.is_none()));
-    assert!(writes.lock().is_empty());
-}
-
-/// "Zurück" to the choices and forward again keeps the name and the
-/// picture; the picture goes up once the server exists.
-#[test]
-fn creating_a_server_keeps_the_input_and_uploads_the_picture() {
-    let config = TempConfig::new("new-server-picture");
-    let (mut h, _api, writes) = filled(&config, || {
-        let mut server = new_server(NEW);
-        server["icon_url"] = json!("/api/server-icons/neu");
-        Reply::json(server)
+    let mut h = launcher(&api, "/");
+    // The smallest window holds the whole page's way in.
+    h.set_size(egui::vec2(480.0, 360.0));
+    wait_for(&mut h, "the page", |h| {
+        h.query_by_role_and_label(Role::Button, "Erstellen und betreten")
+            .is_some()
     });
-    click_role(&mut h, Role::Button, "Zurück");
     wait_until_idle(&mut h);
-    assert!(h.query_by_label("Entfernen").is_none());
-    click_role(&mut h, Role::Button, "Server erstellen");
-    wait_for_label(&mut h, "Entfernen");
-    let name = h.get_by_role_and_label(Role::TextInput, "Name");
-    assert_eq!(name.accesskit_node().value().as_deref(), Some("Werkstatt"));
-    assert!(writes.lock().is_empty());
+    let window = h.ctx.content_rect();
+    let create = h.get_by_role_and_label(Role::Button, "Erstellen und betreten");
+    assert!(window.contains_rect(create.rect()), "{:?}", create.rect());
+    let field = h.get_by_role_and_label(Role::TextInput, "Wie heißt dein Server?");
+    let suggested = field.accesskit_node().value().unwrap_or_default();
+    assert!(suggested.contains("Lena"), "{suggested:?}");
 
-    click_role(&mut h, Role::Button, "Erstellen");
+    let call = h.state_mut().app().expect("the app").call().clone();
+    call.count_joins_only();
+    click_role(&mut h, Role::Button, "Erstellen und betreten");
     wait_for_path(&mut h, &format!("/s/{NEW}"));
-    let client = h.state_mut().app().expect("the app").client().clone();
-    wait_for(&mut h, "the picture", |_| {
-        client.with_state(|s| {
-            let server = s.server(NEW.parse().unwrap());
-            server.is_some_and(|server| server.icon_url.is_some())
+    let room = new_server(NEW)["channels"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_for(&mut h, "the call", |_| {
+        call.last_join().is_some_and(|(server, channel, _)| {
+            (server.to_string(), channel.to_string()) == (NEW.to_owned(), room.clone())
         })
     });
     let writes = writes.lock();
-    let of = |line: &str| writes.iter().position(|(l, _)| l == line).expect("sent");
-    let created = of("POST /servers");
-    let uploaded = of(&format!("PUT /servers/{NEW}/icon"));
-    assert!(created < uploaded);
-    let body: Value = serde_json::from_slice(&writes[created].1).unwrap();
-    assert_eq!(body, json!({"name": "Werkstatt"}));
-    let sent = image::load_from_memory(&writes[uploaded].1).expect("an image");
-    assert_eq!((sent.width(), sent.height()), (256, 256));
+    let (_, body) = writes.iter().find(|(l, _)| l == "POST /servers").unwrap();
+    let body: Value = serde_json::from_slice(body).unwrap();
+    assert_eq!(body, json!({"name": suggested}));
 }
 
-#[test]
-fn a_server_whose_picture_failed_opens_and_says_so() {
-    let config = TempConfig::new("new-server-picture-failed");
-    let (mut h, _api, _) = filled(&config, || Reply::error(403, "forbidden"));
-    click_role(&mut h, Role::Button, "Erstellen");
-    wait_for_path(&mut h, &format!("/s/{NEW}"));
-    wait_for_text(
-        &mut h,
-        "Server erstellt, aber das Bild wurde nicht gespeichert. Du kannst es in den Servereinstellungen festlegen.",
-    );
+fn type_into(h: &mut Harness, field: &str, text: &str) {
+    h.get_by_role_and_label(Role::TextInput, field).focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, field)
+        .type_text(text);
+    h.run_steps(2);
 }
 
 /// The new server as Lena opens it, in the language `english` says.
@@ -302,45 +230,31 @@ fn the_first_channels_are_named_in_the_readers_language() {
     assert_eq!(save(&mut h, "allgemein"), (json!("allgemein"), json!("")));
 }
 
-/// Each step leads to where it is done and ticks itself; hidden, the list
-/// stays away.
+/// A new server's overview shows its room, the way in and the link that
+/// brings someone. Hidden by mistake, "Rückgängig" brings it back.
 #[test]
-fn the_first_steps_tick_themselves_and_can_be_hidden() {
+fn the_first_steps_can_be_hidden_and_brought_back() {
     let _config = TempConfig::new("new-server-steps");
-    let (mut h, _api) = opened(false, &Writes::default());
-    wait_for_label(&mut h, "Erste Schritte");
-    // Alone here, but the list says how to change that.
-    assert!(
-        h.query_by_label("Noch keine weiteren Mitglieder.")
-            .is_none()
-    );
-    click_role(&mut h, Role::Button, "Kanal erstellen");
-    wait_for(&mut h, "the channel dialog", |h| {
-        h.query_by_role_and_label(Role::Heading, "Kanal erstellen")
-            .is_some()
+    let (mut h, api) = opened(false, &Writes::default());
+    let enter = "Wohnzimmer betreten";
+    wait_for_label(&mut h, enter);
+    wait_for(&mut h, "the invite link", |_| {
+        api.asked_starting(&format!("POST /api/servers/{HOME}/invites"))
     });
-    h.key_press(Key::Escape);
-    wait_until_idle(&mut h);
-    click_role(&mut h, Role::Button, "Einstellungen öffnen");
-    wait_for_path(&mut h, &format!("/s/{HOME}/settings"));
-    wait_until_idle(&mut h);
-    h.state_mut()
-        .app()
-        .expect("the app")
-        .navigate(&format!("/s/{HOME}"));
-    wait_for_label(&mut h, "Einstellungen öffnen Erledigt");
-    for open in ["Serverbild festlegen", "Kanal erstellen"] {
-        assert!(
-            h.query_by_role_and_label(Role::Button, open).is_some(),
-            "{open}"
-        );
-    }
+    // Alone here, but the room says how to change that.
+    let alone = "Noch keine weiteren Mitglieder.";
+    assert!(h.query_by_label(alone).is_none());
 
     click_role(&mut h, Role::Button, "Ausblenden");
-    wait_until_idle(&mut h);
-    assert!(h.query_by_label("Erste Schritte").is_none());
-    assert!(
-        h.query_by_label("Noch keine weiteren Mitglieder.")
-            .is_none()
-    );
+    wait_for(&mut h, "it to fold away", |h| {
+        h.query_by_label(enter).is_none()
+    });
+    click_role(&mut h, Role::Button, "Rückgängig");
+    wait_for_label(&mut h, enter);
+
+    click_role(&mut h, Role::Button, "Ausblenden");
+    wait_for(&mut h, "it to fold away", |h| {
+        h.query_by_label(enter).is_none()
+    });
+    assert!(h.query_by_label(alone).is_none());
 }

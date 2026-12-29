@@ -273,7 +273,7 @@ mod tests {
     /// without a reference there is no button.
     #[test]
     fn a_form_line_copies_its_reference() {
-        let message = "Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815";
+        let message = "Da ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815";
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(480.0, 300.0))
             .build_ui(|ui| {

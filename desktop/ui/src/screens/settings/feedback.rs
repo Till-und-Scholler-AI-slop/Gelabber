@@ -363,18 +363,10 @@ fn paragraph(ui: &mut Ui, s: &str, style: TextStyle, color: Color32, role: egui:
     crate::widgets::announce(&response, role, s);
 }
 
-/// `.feedback-empty`: the line and its hint, 4px apart.
+/// `.feedback-empty`.
 fn empty(ui: &mut Ui) {
     let c = Theme::of(ui.ctx()).c;
     paragraph(ui, texts::area_empty(), TEXT, c.text, egui::Role::Label);
-    ui.add_space(space::S1);
-    paragraph(
-        ui,
-        texts::area_empty_hint(),
-        text::META,
-        c.muted,
-        egui::Role::Label,
-    );
 }
 
 /// `.feedback-entry`: a bordered card, padding 16, its parts 12px apart.
@@ -888,7 +880,7 @@ mod tests {
             "Betreiber",
             "Du",
             "Neu",
-            "Die Betreiber haben das als erledigt markiert. Wenn du antwortest, ist es wieder offen.",
+            "Erledigt. Eine Antwort öffnet es wieder.",
         ] {
             assert!(harness.query_by_label(shown).is_some(), "{shown}");
         }
@@ -925,21 +917,14 @@ mod tests {
             Arc::default(),
         );
         let mut harness = launcher(&api, "/settings/feedback");
-        wait_for_label(&mut harness, "Du hast noch kein Feedback geschickt.");
-        assert!(
-            harness
-                .query_by_label(
-                    "Ideen, Probleme und Lob gehen direkt an die Betreiber dieser Instanz."
-                )
-                .is_some()
-        );
+        wait_for_label(&mut harness, "Noch kein Feedback.");
         assert!(
             harness
                 .query_by_role_and_label(Role::Link, "Feedback")
                 .is_some()
         );
         click_role(&mut harness, Role::Button, "Feedback geben");
-        wait_for_label(&mut harness, "Wird mitgeschickt");
+        wait_for_label(&mut harness, "Mit App-Version und Seite");
     }
 
     #[test]
@@ -965,7 +950,7 @@ mod tests {
             Role::Button,
             gelabber_i18n::common::try_again(),
         );
-        wait_for_label(&mut harness, "Du hast noch kein Feedback geschickt.");
+        wait_for_label(&mut harness, "Noch kein Feedback.");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 

@@ -167,6 +167,13 @@ pub(super) fn show(
                             )
                         };
                         said(ui, "read-only", &note, controls::HINT);
+                        let rules = conv.server.filter(|_| conv.rules);
+                        let label = gelabber_i18n::servers::rules_label();
+                        if let Some(server) = rules
+                            && ui.add(Button::new(label).small()).clicked()
+                        {
+                            crate::screens::shell::rules::open(ui.ctx(), server);
+                        }
                     }
                     if !forum.tags.is_empty()
                         && let Some(tags) =

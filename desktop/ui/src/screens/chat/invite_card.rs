@@ -456,7 +456,14 @@ fn labelled(ui: &Ui, rect: Rect, id: egui::Id, text: &str) {
 }
 
 /// The server's picture, or its initials on its tint.
-fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: Option<&str>) {
+pub(crate) fn paint_tile(
+    ui: &Ui,
+    images: &Images,
+    tile: Rect,
+    id: Uuid,
+    name: &str,
+    icon: Option<&str>,
+) {
     let theme = Theme::of(ui.ctx());
     let radius = corner(theme.radius.sm);
     if let Some(ImageState::Ready(texture)) = icon.map(|url| images.get(ui.ctx(), url)) {
