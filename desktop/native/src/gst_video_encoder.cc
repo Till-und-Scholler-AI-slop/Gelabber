@@ -424,7 +424,7 @@ namespace gelabber
 				ConfigureEncoder(encoder, element);
 				SetBitrate(encoder, element, bitrate.load());
 				appliedBitrate = bitrate.load();
-				if (gst.element_set_state(pipeline, kStatePlaying) == kStateChangeFailure || CheckBus())
+				if (gst.element_set_state(pipeline, kStatePlaying) == kStateChangeFailure || PopErrors(bus, element))
 				{
 					RTC_LOG(LS_WARNING) << "GStreamer " << element << " did not start";
 					Release();
@@ -451,19 +451,13 @@ namespace gelabber
 				return Start();
 			}
 
-			// True when the pipeline reported an error.
-			bool CheckBus()
-			{
-				return PopErrors(bus, element);
-			}
-
 			void Pull()
 			{
 				const auto& gst = Gst();
 				webrtc::H264BitstreamParser parser;
 				while (running)
 				{
-					if (CheckBus())
+					if (PopErrors(bus, element))
 					{
 						// Encode() hands over to the software encoder.
 						failed = true;

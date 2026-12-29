@@ -2,8 +2,8 @@
  * Gelabber native media core: C ABI over libmediasoupclient + libwebrtc.
  *
  * Only this C surface leaves the shared library. libwebrtc, libmediasoupclient
- * and Chromium's libc++ stay hidden inside it so they cannot clash with the
- * libstdc++ that WebKitGTK/Tauri load into the same process. On Windows the
+ * and Chromium's libc++ stay hidden inside it so they cannot clash with a
+ * libstdc++ that the app or a driver loads into the same process. On Windows the
  * DLL links its own static C/C++ runtime for the same reason.
  *
  * Conventions

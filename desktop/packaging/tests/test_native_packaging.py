@@ -414,6 +414,7 @@ class TarballInstallScript(unittest.TestCase):
         shutil.copy(DESKTOP / 'packaging/icons/icon.png', self.root / 'repo/desktop/packaging/icons')
         fake_command(self.bin, 'strip', '#!/bin/sh\ncp "$4" "$3"\n')
         fake_command(self.bin, 'readelf', "#!/bin/sh\necho ' 0x1d (RUNPATH) Library runpath: [$ORIGIN]'\n")
+        fake_command(self.bin, 'ldd', '#!/bin/sh\necho " libgelabber_media.so => $(dirname "$1")/libgelabber_media.so (0x0)"\n')
         fake_command(self.root, 'gelabber', '#!/bin/sh\n')
         (self.root / 'libgelabber_media.so').write_text('core')
         result = subprocess.run(['bash', native / 'tarball.sh', '--binary', self.root / 'gelabber',

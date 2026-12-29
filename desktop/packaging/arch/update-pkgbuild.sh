@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Points the PKGBUILD next to it at one build of the app and regenerates
-# .SRCINFO (repo.sh copies it next to a copy of native/PKGBUILD, or of the
-# Tauri package's PKGBUILD for the upgrade test).
+# .SRCINFO (repo.sh copies it next to a copy of native/PKGBUILD).
 #
 #   update-pkgbuild.sh <version> <source> <tarball> [pkgrel]
 #
