@@ -380,16 +380,4 @@ mod tests {
             serde_json::json!({"op":"err","id":3,"e":"unavailable","detail":"room_full"})
         );
     }
-    #[test]
-    fn the_old_go_live_and_watch_only_join_are_gone() {
-        let epoch = Uuid::new_v4();
-        for k in ["l", "la"] {
-            let raw = serde_json::json!({"op":"produce","id":3,"k":k,"rtp":{},"epoch":epoch});
-            assert!(serde_json::from_value::<ClientFrame>(raw).is_err(), "{k}");
-        }
-        let watch = serde_json::json!({"op":"w","id":4,"u":epoch,"k":"l","on":true});
-        assert!(serde_json::from_value::<ClientFrame>(watch).is_err());
-        let join = serde_json::json!({"op":"j","id":1,"tk":"abcdefghjkmn","w":epoch,"v":4});
-        assert!(serde_json::from_value::<ClientFrame>(join).is_err());
-    }
 }

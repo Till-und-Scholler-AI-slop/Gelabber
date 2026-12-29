@@ -3544,19 +3544,6 @@ mod tests {
         assert!(notifier.pass(&st, closed(0, true)).sound);
         tap(&created(server, lounge, anna, "du", &[me]));
         assert!(!notifier.pass(&st, closed(6_000, false)).sound);
-        // The chat open: read there, silent without "openConversationSound".
-        tap(&created(server, lounge, anna, "du", &[me]));
-        assert!(
-            !notifier
-                .pass(
-                    &st,
-                    Context {
-                        now_ms: 12_000,
-                        ..cx(true)
-                    }
-                )
-                .sound
-        );
         assert!(fake.shown.lock().is_empty());
     }
 

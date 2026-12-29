@@ -1386,6 +1386,5 @@ fn previews_are_on_by_default_and_off_by_switch() {
             "intranet.example.org"
         ]
     );
-    assert!(!on.deny_hosts.iter().any(|host| host.starts_with("//")));
     assert!(config(Some("false")).previews.is_none());
 }

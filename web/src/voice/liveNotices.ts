@@ -245,7 +245,7 @@ export function liveSoundWanted(
 }
 
 /** "Ada ist live in Lounge.", as the chat notice said. */
-export function liveText(author: string, voiceName: string): string {
+function liveText(author: string, voiceName: string): string {
   return translate(texts, "live.inChannel", {
     sentence: liveSentence([author], false),
     channel: voiceName,
@@ -254,7 +254,7 @@ export function liveText(author: string, voiceName: string): string {
 
 /** The system notification's words. With message content hidden (#268)
  * only who, not where. */
-export function liveNotificationText(
+function liveNotificationText(
   hide: boolean,
   notice: { author: string; serverName: string; text: string },
 ): { title: string; body: string } {

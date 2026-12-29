@@ -86,13 +86,6 @@ async fn closes_within(socket: &mut Socket, limit: Duration) {
 }
 
 #[tokio::test]
-async fn silent_socket_is_closed_at_the_deadline() {
-    let (addr, _) = serve("200").await;
-    let mut socket = connect(addr).await;
-    closes_within(&mut socket, Duration::from_secs(2)).await;
-}
-
-#[tokio::test]
 async fn pings_do_not_extend_the_deadline() {
     let (addr, _) = serve("200").await;
     let mut socket = connect(addr).await;

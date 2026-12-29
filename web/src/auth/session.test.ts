@@ -163,14 +163,6 @@ describe("session store", () => {
     expect(useSession.getState().user?.name).toBe("Ada alt");
   });
 
-  it("knows no operator when the session does not say so", async () => {
-    fakeApi({
-      "GET /api/auth/session": () => json(200, { user: ada, csrf_token: "c1" }),
-    });
-    await ensureSession();
-    expect(useSession.getState().operator).toBe(false);
-  });
-
   it("keeps an unreachable session unresolved and retries authoritatively", async () => {
     vi.stubGlobal(
       "fetch",

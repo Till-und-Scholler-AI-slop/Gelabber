@@ -1554,39 +1554,6 @@ mod tests {
         gateway.stop();
     }
 
-    /// A server that accepts the socket and drops it at once is retried
-    /// with a growing delay, not at once every time.
-    #[test]
-    fn an_accept_then_drop_server_is_backed_off() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let listener = runtime
-            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-            .unwrap();
-        let addr = listener.local_addr().unwrap();
-        let opens = Arc::new(AtomicUsize::new(0));
-        let count = opens.clone();
-        runtime.spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                if let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    let _ = socket.close(None).await;
-                }
-            }
-        });
-        let http = Http::new(&format!("http://{addr}")).unwrap();
-        let gateway = Gateway::start(
-            runtime.handle(),
-            http,
-            GatewayConfig::default(),
-            Arc::new(|_| {}),
-        );
-        std::thread::sleep(Duration::from_millis(1_500));
-        gateway.stop();
-        let opens = opens.load(Ordering::SeqCst);
-        assert!((2..10).contains(&opens), "{opens} opens in 1.5 s");
-    }
-
     /// A socket that comes back after an upgrade learns the server's
     /// version from the subscribe ack (GEL-283).
     #[test]

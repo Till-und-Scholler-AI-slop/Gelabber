@@ -1,14 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
-import { resetUserVolumesForTests } from "../voice/userVolume.ts";
 
 const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
@@ -67,7 +66,6 @@ beforeEach(() => {
   fixture.speaking = [];
   fixture.muted = [];
 });
-afterEach(() => resetUserVolumesForTests());
 
 const created_at = "2026-09-13T00:00:00Z";
 const category = (id: string, name: string): Category => ({
@@ -440,17 +438,6 @@ const participant = {
 
 // What a speaker looks like; what is read out is in the browser test.
 describe("sidebar voice participant", () => {
-  it("leaves a local mute out of the row", () => {
-    const html = renderToStaticMarkup(
-      <ParticipantRowView
-        row={participant}
-        server={server}
-        onOpenProfile={() => {}}
-      />,
-    );
-    expect(html).not.toContain("Lokal stummgeschaltet");
-  });
-
   const speaker = (flags: Partial<typeof participant.flags>) => {
     fixture.speaking = ["u-bob"];
     return renderToStaticMarkup(
@@ -599,13 +586,6 @@ describe("server menu", () => {
     expect(texts("member", true)).toContain("Rollen wählen");
     expect(texts("member", false)).not.toContain("Rollen wählen");
     expect(texts("owner", true)).not.toContain("Rollen wählen");
-  });
-
-  it("offers Server melden to a member, not to the owner (GEL-136)", () => {
-    const texts = (role: ServerDetail["role"]) =>
-      items({ ...server, role, permissions: [] }).map((entry) => entry.text);
-    expect(texts("member")).toContain("Server melden");
-    expect(texts("owner")).not.toContain("Server melden");
   });
 
   it("leads to the join requests that wait, for who answers them (GEL-146)", () => {

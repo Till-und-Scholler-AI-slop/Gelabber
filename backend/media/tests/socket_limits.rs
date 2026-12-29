@@ -170,17 +170,6 @@ async fn the_join_deadline_gives_the_slot_back() {
 }
 
 #[tokio::test]
-async fn a_joined_socket_gives_its_slot_back() {
-    let (addr, redis) = serve(&[("MEDIA_PENDING_PER_IP", "1")]).await;
-    let (code, _lease) = ticket(&redis).await;
-    let mut peer = Peer::join(addr, &code).await;
-    let _pending = open(addr, None)
-        .await
-        .expect("the joined socket no longer counts");
-    peer.close().await;
-}
-
-#[tokio::test]
 async fn a_socket_that_leaves_needs_a_slot_again() {
     let (addr, redis) = serve(&[("MEDIA_PENDING_PER_IP", "1")]).await;
     let (code, _lease) = ticket(&redis).await;

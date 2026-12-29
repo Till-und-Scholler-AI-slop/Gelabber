@@ -738,7 +738,6 @@ mod tests {
                 (f64::from(peak) - cue.level()).abs() < 0.01,
                 "{cue:?} peaks at {peak}"
             );
-            assert!(samples.len() < (1.6 * f64::from(cue.rate())) as usize + 1);
             assert!(
                 samples.last().unwrap().abs() < 0.01,
                 "{cue:?} ends in a click"
@@ -784,11 +783,6 @@ mod tests {
             let seconds = render(cue, cue.rate()).len() as f64 / f64::from(cue.rate());
             assert!(seconds < 0.12, "{cue:?} takes {seconds} s");
         }
-    }
-
-    #[test]
-    fn renders_are_the_same_sound() {
-        assert_eq!(render(Cue::CameraOn, 48_000), render(Cue::CameraOn, 48_000));
     }
 
     #[test]

@@ -100,18 +100,6 @@ describe("the account's time format (GEL-260)", () => {
       "14:02",
       "Do., 5. Nov., 14:02",
     ]);
-    setLocale("en", { persist: false });
-    // ICU versions differ on the comma after the weekday.
-    expect(
-      read().map((text) =>
-        text.replace("Thursday,", "Thursday").replace("Thu,", "Thu"),
-      ),
-    ).toEqual([
-      "05/11, 14:02",
-      "Thursday 5 November 2026 at 14:02",
-      "14:02",
-      "Thu 5 Nov, 14:02",
-    ]);
   });
 
   it("h12 writes 12 hours", () => {

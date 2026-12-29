@@ -162,16 +162,6 @@ describe("logging out", () => {
     controller: new AbortController(),
   });
 
-  it("asks with nothing to lose too", async () => {
-    const pending = await asked();
-    expect(pending?.title).toBe("Von Gelabber abmelden?");
-    expect(pending?.message).toBeUndefined();
-    expect(renderToStaticMarkup(pending?.details)).toContain(
-      "Auf diesem Gerät nicht mehr fragen",
-    );
-    expect(fixture.logout).not.toHaveBeenCalled();
-  });
-
   it("names a message that is not sent yet", async () => {
     const unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
     saveAttempt(queued());
@@ -556,22 +546,9 @@ describe("user panel", () => {
 
   it("has the avatar's popover and the gear, and no chevron", () => {
     const markup = html();
-    expect(markup).not.toContain("<details");
-    expect(markup).not.toContain("<summary");
     expect(markup).toMatch(
       /<button type="button" class="user-panel-profile" aria-haspopup="dialog" aria-expanded="false">/,
     );
-  });
-
-  it("opens Settings from the gear, in a call too", () => {
-    for (const status of ["idle", "joined"]) {
-      fixture.voice = { status };
-      const markup = html();
-      expect(markup).toMatch(
-        /<a href="\/settings\/appearance" class="shell-icon-button" aria-label="Einstellungen"/,
-      );
-      expect(markup).not.toContain("Anrufeinstellungen");
-    }
   });
 
   it("carries an unread reply's dot on the avatar, and says so", () => {

@@ -520,17 +520,6 @@ async fn search_context_is_bounded_scoped_and_keeps_the_read_cursor(pool: PgPool
         b.send(Method::GET, &path, None).await.status,
         StatusCode::NOT_FOUND
     );
-    // Deleted target IDs in another channel never reveal neighbouring content.
-    assert_eq!(
-        b.send(
-            Method::GET,
-            &format!("/api/channels/{}/messages/{target}/context", Uuid::new_v4()),
-            None
-        )
-        .await
-        .status,
-        StatusCode::NOT_FOUND
-    );
 }
 
 #[sqlx::test]

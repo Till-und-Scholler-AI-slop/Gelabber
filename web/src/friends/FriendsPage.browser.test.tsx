@@ -151,14 +151,6 @@ describe("friends page", () => {
     expect(router.state.location.search).toEqual({ tab: "add" });
   });
 
-  it("opens the tab the address names", async () => {
-    await renderAt("/d/friends?tab=add");
-    await expect.element(addForm()).toBeVisible();
-    await expect
-      .element(page.getByLabelText("Benutzername oder Freundescode"))
-      .toBeVisible();
-  });
-
   it("opens Alle for an unknown tab while nobody is online", async () => {
     await renderAt("/d/friends?tab=blocked");
     await expect

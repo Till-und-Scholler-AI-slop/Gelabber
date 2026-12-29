@@ -667,9 +667,12 @@ mod tests {
         });
         let mut h = launcher(&api, "/d");
         // `push` reaches open sockets only: a frame pushed before the socket
-        // is up is lost.
-        wait_for(&mut h, "the read and the socket", |_| {
-            api.saw("GET /me/operator-messages") && !api.gateway.sent_by_app().is_empty()
+        // is up is lost. The popup's title has the instance's name from the
+        // read; one that comes before it is titled with the host.
+        crate::app::testkit::wait_until(&mut h, "the read and the socket", |h| {
+            let app = h.state_mut().app();
+            app.is_some_and(|app| app.client().with_state(|s| s.operator_messages.is_some()))
+                && !api.gateway.sent_by_app().is_empty()
         });
         *current.lock() = answer(Value::Null, two());
         api.gateway.push(json!({"op": "om", "m": {

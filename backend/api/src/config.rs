@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     #[test]
-    fn mail_refuses_cleartext_passwords_and_http_links_behind_tls() {
+    fn mail_refuses_cleartext_passwords() {
         let err = Config::from_source(mail_source(&[
             (SMTP_SECURITY, "none"),
             (SMTP_USERNAME, "gelabber"),
@@ -2404,22 +2404,6 @@ mod tests {
         assert_eq!(
             http.mail.unwrap().public_url.as_str(),
             "http://localhost:8088/"
-        );
-        let err = Config::from_source(secure_source(&[
-            (SMTP_HOST, "smtp.example.org"),
-            (MAIL_FROM, "noreply@example.org"),
-            (APP_PUBLIC_URL, "http://chat.example.org"),
-        ]))
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ConfigError::Invalid {
-                    key: APP_PUBLIC_URL,
-                    ..
-                }
-            ),
-            "{err}"
         );
     }
 

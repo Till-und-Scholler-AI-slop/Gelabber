@@ -1,7 +1,7 @@
 // "Bild bearbeiten" (GEL-345): crops a picture in the composer's tray, freely
 // or to a square, and turns it, on the stage of ImageCropDialog.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { cropRect } from "../auth/avatarImage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -29,11 +29,15 @@ import "./imageCrop.css";
 export function PictureEditor({
   file,
   onApply,
+  onApplied,
   onClose,
 }: {
   file: File;
   /** Takes the edited picture; why it cannot, or null. */
   onApply: (edited: File) => string | null;
+  /** The edited picture was taken and the editor is off the page, which can
+   * take the focus again. */
+  onApplied?: () => void;
   onClose: () => void;
 }) {
   const t = useT(chat);
@@ -65,6 +69,9 @@ export function PictureEditor({
     };
   }, [file]);
 
+  const applied = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => applied.current?.(), []);
+
   const patch = (next: (edit: PictureEdit) => PictureEdit) => {
     setChanged(true);
     setError(null);
@@ -76,7 +83,10 @@ export function PictureEditor({
     setBusy(true);
     try {
       const refused = onApply(await editPicture(file, image, edit));
-      if (refused === null) return onClose();
+      if (refused === null) {
+        applied.current = onApplied;
+        return onClose();
+      }
       setError(refused);
     } catch {
       setError(t("picture.unreadable"));

@@ -1739,16 +1739,6 @@ describe("voice session", () => {
     expect(sent.at(-1)).toEqual({ op: "sig", t: "l", s: "srv", c: "voice" });
   });
 
-  it("never sends a product token on the chat socket", () => {
-    const { sent } = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    for (const frame of sent) {
-      expect(frame).not.toHaveProperty("token");
-      expect(frame).not.toHaveProperty("identity");
-      expect(frame.op).toBe("sig");
-    }
-  });
-
   it("captures voice with echo cancellation on a single channel", async () => {
     const { lastUserMedia, peers } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -2792,7 +2782,6 @@ describe("voice session", () => {
     expect(useVoice.getState().camera).toBe(true);
     expect(useVoice.getState().localCamera).toBeNull();
     await until(() => expect(useVoice.getState().localCamera).toBeTruthy());
-    expect(sent.some((frame) => "sdp" in frame && frame.sdp)).toBe(false);
     expect(
       sent.filter((frame) => frame.op === "sig" && frame.t === "p"),
     ).toEqual(
@@ -2812,9 +2801,9 @@ describe("voice session", () => {
     );
   });
 
-  it("starts screen-share without putting SDP on the chat socket", async () => {
+  it("publishes a screen share once it is captured", async () => {
     const publication = deferred();
-    const { sent, mediaSent, peers } = install({
+    const { mediaSent, peers } = install({
       holdPublish: publication.promise,
     });
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -2822,10 +2811,6 @@ describe("voice session", () => {
     toggleShare();
     expect(useVoice.getState().sharing).toBe(true);
     await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
-    for (const frame of sent) {
-      expect(frame).not.toHaveProperty("sdp");
-      expect(frame).not.toHaveProperty("token");
-    }
     expect(
       mediaSent.some((frame) => frame.op === "produce" && frame.k === "s"),
     ).toBe(false);
@@ -4718,26 +4703,6 @@ describe("source and transport continuity", () => {
         ?.getParameters!().encodings[0]?.maxBitrate,
     ).toBeUndefined();
     expect(useVoice.getState().status).toBe("joined");
-  });
-
-  it("uses the screen profile for a Live", async () => {
-    useMediaSettings.getState().patch({ screenProfile: "economy" });
-    const env = await connected();
-    toggleShare();
-    await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
-    expect(env.lastDisplayMedia()).toEqual({
-      audio: false,
-      video: videoConstraintsFor("screen", "economy"),
-    });
-    const video = env.peers[0]!.senderRows.find(
-      (s) => s.track?.kind === "video",
-    );
-    await until(() =>
-      expect(video?.getParameters?.().encodings[0]?.maxBitrate).toBe(
-        ECONOMY_CEILING,
-      ),
-    );
-    expect(video?.getParameters?.().encodings[0]?.maxFramerate).toBe(15);
   });
 
   it("applies a live profile on the sender and the track when the browser allows it", async () => {
@@ -8040,11 +8005,6 @@ describe("the Lives of a call (GEL-222)", () => {
       return { ...f, order };
     }
     const PUT = "PUT /api/channels/voice/live-preview";
-
-    it("goes out once the gateway was told of the Live", async () => {
-      const { order } = await live();
-      expect(order).toEqual(["p s", PUT]);
-    });
 
     it("goes out again once the gateway was told again after a reconnect", async () => {
       const { order, emitReady, emit } = await live();

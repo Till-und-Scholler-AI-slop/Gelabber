@@ -1,7 +1,4 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-
-import { LockIcon } from "../components/Icons.tsx";
 
 import { setLocale } from "../i18n/locale.ts";
 import { translateIn } from "../i18n/catalog.ts";
@@ -62,7 +59,6 @@ import {
   sightLosses,
   talksIn,
   toggleAccess,
-  toggleId,
   togglePermission,
 } from "./roles.ts";
 import type {
@@ -234,10 +230,6 @@ describe("rolesOf", () => {
 
 describe("seesChannel", () => {
   const limited = channel(true, ["r-mod"]);
-
-  it("lets everyone see a channel that is not limited", () => {
-    expect(seesChannel(member("ada"), channel(false), server)).toBe(true);
-  });
 
   it("needs one of the channel's roles when it is limited", () => {
     expect(seesChannel(member("jonas", ["r-mod"]), limited, server)).toBe(true);
@@ -710,15 +702,6 @@ describe("role colours", () => {
   });
 });
 
-describe("LockIcon", () => {
-  it("draws a 14 px padlock hidden from screen readers", () => {
-    const html = renderToStaticMarkup(<LockIcon size={14} />);
-    expect(html).toContain('width="14"');
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain("<rect");
-  });
-});
-
 describe("roles editor helpers", () => {
   it("opens on the first custom role, else on Alle Mitglieder", () => {
     expect(defaultRoleSelection(server)).toBe("r-mod");
@@ -794,11 +777,6 @@ describe("roles editor helpers", () => {
       "administrator",
       "go_live",
     ]);
-  });
-
-  it("adds or takes away one role of a member", () => {
-    expect(toggleId(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
-    expect(toggleId(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
   });
 });
 

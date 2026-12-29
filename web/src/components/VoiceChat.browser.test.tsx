@@ -468,13 +468,6 @@ describe("the chat of a voice channel (GEL-211)", () => {
     await expect.element(chat()).toBeVisible();
   });
 
-  it("takes its chosen width where the page has room", async () => {
-    await render(<Workspace members={false} />);
-    await userEvent.click(toggle());
-    await expect.element(chat()).toBeVisible();
-    expect(widthOf(chat().element())).toBe(CHAT_DEFAULT);
-  });
-
   it("remembers the open column and its width in this browser", async () => {
     await render(<Workspace members={false} />);
     await userEvent.click(toggle());

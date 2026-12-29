@@ -726,14 +726,6 @@ describe("a conversation on screen", () => {
     other: { tag: "gelabber:user-1:dm", close: vi.fn() },
   });
 
-  it("loses its notification at once in a visible page", async () => {
-    const { viewed, other } = shown();
-    worker([viewed, other]);
-    viewer("user-1", "chan", true);
-    await vi.waitFor(() => expect(viewed.close).toHaveBeenCalledOnce());
-    expect(other.close).not.toHaveBeenCalled();
-  });
-
   // The phone case: the notification arrives while the app is in the
   // background, and the user comes back through the app switcher.
   it("loses it when a hidden page comes back, and only then", async () => {

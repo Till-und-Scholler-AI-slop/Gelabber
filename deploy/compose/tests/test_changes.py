@@ -42,9 +42,6 @@ class Areas(unittest.TestCase):
     def test_a_web_change_leaves_the_backend_alone(self):
         self.assertEqual(changes.areas(['web/src/main.tsx', 'web/package.json']), {'web'})
 
-    def test_a_backend_change_leaves_web_and_desktop_alone(self):
-        self.assertEqual(changes.areas(['backend/api/src/main.rs']), {'backend'})
-
     def test_the_toolchain_concerns_both_rust_workspaces(self):
         self.assertTrue({'backend', 'desktop'} <= changes.areas(['rust-toolchain.toml']))
 

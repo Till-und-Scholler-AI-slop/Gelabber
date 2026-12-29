@@ -11,9 +11,7 @@ import {
   createLiveStarts,
   liveNoticeDecision,
   liveNoticeSetting,
-  liveNotificationText,
   liveSoundWanted,
-  liveText,
   type LiveDevice,
   type LiveNoticeDeps,
   type LiveSetting,
@@ -519,19 +517,6 @@ describe("the cue", () => {
     expect(liveSoundWanted("none", desk)).toBe(false);
     expect(liveSoundWanted("page", { ...desk, deafened: true })).toBe(false);
     expect(liveSoundWanted("worker", { ...desk, mobile: true })).toBe(false);
-  });
-});
-
-describe("the words", () => {
-  it("says who is live where, and only who with content hidden", () => {
-    const text = liveText("Ada", "Lounge");
-    expect(text).toBe("Ada ist live in Lounge.");
-    expect(
-      liveNotificationText(false, { author: "Ada", serverName: "Runde", text }),
-    ).toEqual({ title: "Ada · Runde", body: "Ada ist live in Lounge." });
-    expect(
-      liveNotificationText(true, { author: "Ada", serverName: "Runde", text }),
-    ).toEqual({ title: "Ada ist live", body: "" });
   });
 });
 

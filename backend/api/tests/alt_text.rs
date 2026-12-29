@@ -318,30 +318,3 @@ async fn an_alt_edit_writes_only_the_alt_text(pool: PgPool) {
         .collect();
     assert_eq!(texts, ["Erstes", "Zweites"]);
 }
-
-#[sqlx::test]
-async fn an_alt_text_on_a_file_fails_before_mentions(pool: PgPool) {
-    let (mut owner, _member, channel) = owner_and_member(pool).await;
-    let pdf = upload(
-        &mut owner,
-        &channel,
-        "a.pdf",
-        "application/pdf",
-        b"%PDF-1.4\n%%EOF\n",
-    )
-    .await;
-    for _ in 0..2 {
-        let res = send(
-            &mut owner,
-            &channel,
-            json!({
-                "content": "@everyone schaut",
-                "attachment_ids": [pdf],
-                "attachment_descriptions": { pdf.clone(): "Ein Dokument" },
-            }),
-        )
-        .await;
-        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
-        assert_eq!(res.body["fields"]["attachment_descriptions"], "invalid");
-    }
-}

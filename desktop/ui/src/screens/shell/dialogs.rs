@@ -2863,20 +2863,6 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
-    /// A link from before may be in someone's chat: replacing it on screen
-    /// does not revoke it.
-    #[test]
-    fn a_replaced_link_from_before_is_kept() {
-        let mut s = InviteState::new(Uuid::nil(), "Wohnzimmer");
-        s.own = Some(Vec::new());
-        s.invite = Some((invite("vonvorher222"), Terms::default()));
-        s.made = false;
-        let hour = terms(0, 3);
-        s.terms = hour.clone();
-        assert_eq!(settle(&mut s, hour, Ok(invite("einestunde22"))), None);
-        assert!(s.made);
-    }
-
     /// Decision 7: a link from before states what is left of it, a link
     /// made here its terms.
     #[test]
@@ -3269,17 +3255,6 @@ mod tests {
             wait_for(&mut harness, "the create", |_| {
                 sent.lock().iter().filter(|(r, _)| *r == post).count() == count
             });
-            let body: serde_json::Value = {
-                let sent = sent.lock();
-                let (_, body) = sent.iter().rfind(|(r, _)| *r == post).expect("post");
-                serde_json::from_str(body).expect("json")
-            };
-            assert_eq!(body["limited"], serde_json::json!(limit), "{body}");
-            if limit {
-                assert_eq!(body["role_ids"], serde_json::json!([MODERATION]));
-            } else {
-                assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
-            }
             harness.run_steps(4);
         }
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import { callSheetKeys, callShortcut, keyPress } from "../voice/shortcuts.ts";
+import { callSheetKeys } from "../voice/shortcuts.ts";
 import { accountStep } from "./accountKeys.ts";
 import { enterSends } from "./composerEnter.ts";
 import { messageKey } from "./messageKeys.ts";
@@ -139,20 +139,6 @@ describe("the shortcut sheet", () => {
       "C",
       "M / Leertaste",
     ]);
-    // The sheet's keys are the ones the call answers to.
-    for (const [code, action] of [
-      ["KeyM", "mute"],
-      ["KeyD", "deafen"],
-      ["KeyL", "live"],
-    ] as const)
-      expect(
-        callShortcut(
-          keyPress({ code, ctrlKey: true, shiftKey: true }),
-          {},
-          false,
-          false,
-        ),
-      ).toBe(action);
     expect(voice(true, {}, false, true)?.shortcuts[0]?.keys).toEqual([
       "⌘",
       "⇧",

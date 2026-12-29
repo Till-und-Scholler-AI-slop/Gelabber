@@ -82,7 +82,7 @@ export function exportKey(userId: string) {
   return ["account", "export", userId] as const;
 }
 
-export function isBuilding(status: ExportStatus | undefined): boolean {
+function isBuilding(status: ExportStatus | undefined): boolean {
   const state = status?.export?.state;
   return state === "pending" || state === "running";
 }

@@ -36,7 +36,7 @@ export type GateReport = {
 
 /** Original / music stays unprocessed, and push-to-talk sends what the key
  * opens. Otherwise the gate follows the settings. */
-export function gateConfig(
+function gateConfig(
   settings: Pick<
     MediaSettings,
     "gateAuto" | "gateThresholdDb" | "voiceInput" | "processingMode"

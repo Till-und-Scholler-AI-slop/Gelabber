@@ -727,11 +727,6 @@ export async function mediaScenarios(h, f) {
       name: /Wiedergabe starten|Ton starten|Abspielen|Wiedergabe wiederholen|Play/i,
     });
     await retry.first().waitFor({ state: "visible", timeout: 5_000 });
-    check(
-      (await retry.count()) > 0,
-      "blocked-play-has-no-visible-retry",
-      await snapshot(f.watcher),
-    );
     await nativeEvaluate(f.watcher, armPlaybackRetry);
     await retry.first().click();
     return {

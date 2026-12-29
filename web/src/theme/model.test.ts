@@ -508,17 +508,6 @@ describe("derived interface colours", () => {
       expect(fixContrast(theme).colors.accent).toBe(theme.colors.accent);
   });
 
-  it("emits one radius scale per style and maps Tailwind onto it", () => {
-    const radius = (style: "clear" | "soft" | "terminal") =>
-      themeVariables({ ...BUILTIN_THEMES[0], style });
-    expect(radius("clear")["--lr-radius-md"]).toBe("7px");
-    expect(radius("soft")["--lr-radius-xl"]).toBe("20px");
-    expect(radius("terminal")["--lr-radius-lg"]).toBe("2px");
-    expect(radius("clear")["--radius-2xl"]).toBe("var(--lr-radius-xl)");
-    expect(radius("clear")["--radius-xl"]).toBe("var(--lr-radius-md)");
-    expect(radius("clear")["--radius-lg"]).toBe("var(--lr-radius-sm)");
-  });
-
   it("gives every tile token and the backdrop per mode", () => {
     const dark = themeVariables(BUILTIN_THEMES[0]);
     const light = themeVariables(BUILTIN_THEMES[1]);

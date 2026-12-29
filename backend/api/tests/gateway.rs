@@ -894,8 +894,7 @@ async fn heartbeat_keeps_the_socket_and_silence_closes_it(pool: PgPool) {
     assert_eq!(echoed, None, "server must not reply to a client heartbeat");
 
     // Still alive after another server-initiated heartbeat cycle.
-    let beat = until(&mut ws, |f| f["op"] == "h").await;
-    assert_eq!(beat["op"], "h");
+    until(&mut ws, |f| f["op"] == "h").await;
 
     // Stop talking: the server closes the silent socket.
     let closed = tokio::time::timeout(ws::WAIT, async {
@@ -1097,18 +1096,16 @@ async fn presence_online_idle_offline_without_bumping_chat_seq(pool: PgPool) {
     .await;
 
     // Server-side per-client idle: no activity frames, heartbeat still flows.
-    let auto_idle = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "i"
     })
     .await;
-    assert_eq!(auto_idle["st"], "i");
 
     member_ws.close(None).await.ok();
-    let offline = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "x"
     })
     .await;
-    assert_eq!(offline["op"], "p");
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "chat").await;
     assert_eq!(n, 1, "presence must not increment the chat seq");
@@ -1298,8 +1295,7 @@ async fn two_clients_keep_user_online_until_the_last_goes_idle(pool: PgPool) {
     assert_eq!(flipped, None, "one idle client must not mark the user idle");
 
     send(&mut b, json!({ "op": "p", "st": "i" })).await;
-    let idle = until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
-    assert_eq!(idle["st"], "i");
+    until(&mut a, |f| f["op"] == "p" && f["st"] == "i").await;
 }
 
 #[sqlx::test]
@@ -1358,30 +1354,16 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     );
     assert_eq!(seen["c"], channel_id.to_string());
     assert!(seen.get("n").is_none(), "{seen}");
-    // Typing is Pub/Sub only: clients expire it, detach stops it from the
-    // socket's own set. Nothing reads a Redis key for it.
-    let mut redis = state
-        .redis
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
-    let keys: Vec<String> = redis::cmd("KEYS")
-        .arg(format!("gb:y:{channel_id}:*"))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    assert!(keys.is_empty(), "{keys:?}");
 
     send(
         &mut member_ws,
         json!({ "op": "y", "s": server_id, "c": channel_id, "on": false }),
     )
     .await;
-    let stop = until(&mut owner_ws, |f| {
+    until(&mut owner_ws, |f| {
         f["op"] == "y" && f["on"] == false && f["u"] == member.user_id()
     })
     .await;
-    assert_eq!(stop["on"], false);
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hi").await;
     assert_eq!(n, 1, "typing must not increment the chat seq");

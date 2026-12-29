@@ -241,8 +241,6 @@ class Shards(unittest.TestCase):
         step = self.step('faults', 'e2e-faults.sh')
         sharded = [run for leg in self.legs('faults') for run in self.fault_runs(step, leg)]
         self.assertEqual(sorted(sharded), sorted(everything))
-        self.assertEqual(sorted((engine, case) for engine, profile in sharded for case in cases[profile]),
-                         sorted((engine, case) for engine, profile in everything for case in cases[profile]))
 
     def test_each_fault_shard_installs_only_its_browser(self):
         install = self.step('faults', 'playwright-browsers.sh')

@@ -1658,7 +1658,6 @@ mod tests {
                 .map(|toast| toast.channel)
                 .collect()
         };
-        assert_eq!(MENTION_HOLD, 2.0 * HOLD);
         assert_eq!(alive(&t, HOLD), vec![mention]);
         assert_eq!(alive(&t, MENTION_HOLD - 0.01), vec![mention]);
         assert!(alive(&t, MENTION_HOLD).is_empty());

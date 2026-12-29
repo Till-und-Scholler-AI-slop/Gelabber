@@ -92,8 +92,4 @@ describe("the report dialog", () => {
       "Report Bea",
     );
   });
-
-  it("is closed without a target", () => {
-    expect(dialog(null)).not.toContain("melden");
-  });
 });

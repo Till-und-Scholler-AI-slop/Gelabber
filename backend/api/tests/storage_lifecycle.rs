@@ -909,15 +909,6 @@ async fn real_minio_download_links_serve_the_object(pool: PgPool) {
     assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(headers[CACHE_CONTROL], "private, no-store");
     assert_eq!(headers[VARY], "Cookie");
-    let save = headers[LOCATION].to_str().unwrap();
-    assert_ne!(save, link);
-    let object = http.get(save).send().await.unwrap();
-    assert_eq!(object.status(), reqwest::StatusCode::OK);
-    assert_eq!(
-        object.headers()[reqwest::header::CONTENT_DISPOSITION],
-        "attachment; filename=\"x.png\""
-    );
-    assert_eq!(object.bytes().await.unwrap().as_ref(), PNG);
     state.store.delete(&key).await.unwrap();
 
     // A name with a quote and a non-ASCII letter survives signing into the

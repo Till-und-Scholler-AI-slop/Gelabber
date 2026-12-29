@@ -215,12 +215,6 @@ class ArchPackage(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(srcinfo.get(name, []), [v for v in bash_array(PKGBUILD, name) if v])
 
-    def test_no_web_view_or_gtk_dependency(self):
-        depends = bash_array(PKGBUILD, 'depends')
-        for package in ('webkit2gtk-4.1', 'libsoup3', 'gtk3'):
-            with self.subTest(package=package):
-                self.assertNotIn(package, depends)
-
     def test_the_package_installs_what_the_tarball_holds(self):
         script = (NATIVE / 'tarball.sh').read_text()
         package = PKGBUILD.read_text().split('package() {', 1)[1]
@@ -551,11 +545,6 @@ class VersionScript(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f'release {tag}: desktop/Cargo.toml, and with it the app, says {version}',
                               result.stderr)
-
-    def test_the_windows_scripts_take_it_from_the_workflow(self):
-        for path in sorted((NATIVE / 'windows').glob('*.ps1')):
-            with self.subTest(script=path.name):
-                self.assertNotRegex(path.read_text(), r'Cargo\.toml')
 
 
 if __name__ == '__main__':

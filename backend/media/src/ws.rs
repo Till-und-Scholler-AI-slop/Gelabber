@@ -446,7 +446,11 @@ mod tests {
     }
     #[test]
     fn oversized_frames_are_bounded_before_decode() {
-        assert!(parse_frame(&"€".repeat(MAX_FRAME)).is_err());
+        // Valid but for its length: blanks may follow the frame.
+        let join = r#"{"op":"j","tk":"abcdefghjkmn"}"#;
+        let fits = join.to_owned() + &" ".repeat(MAX_FRAME - join.len());
+        assert!(parse_frame(&fits).is_ok());
+        assert!(parse_frame(&(fits + " ")).is_err());
     }
     #[test]
     fn legacy_join_is_decodable_but_terminal() {
