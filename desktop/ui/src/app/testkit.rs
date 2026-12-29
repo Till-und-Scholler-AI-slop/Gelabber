@@ -1345,18 +1345,24 @@ fn a_204_leaves_the_connection_clean_for_the_next_answer() {
 fn a_closed_connection_leaves_its_port_free() {
     use std::net::Shutdown;
     let api = FakeApi::start(true, |_, _, _| None);
-    let mut stream = TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
-    let port = stream.local_addr().expect("addr");
-    stream.shutdown(Shutdown::Write).expect("close");
-    // Waits for the stand-in to close too; a reset fails this read.
-    let _ = stream.read(&mut [0]);
-    drop(stream);
-    // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
-    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
-    socket
-        .expect("socket")
-        .bind(&port.into())
-        .expect("the port is free");
+    let mut free = || {
+        let mut stream =
+            TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
+        let port = stream.local_addr().expect("addr");
+        stream.shutdown(Shutdown::Write).expect("close");
+        // Waits for the stand-in to close too; a reset fails this read.
+        let _ = stream.read(&mut [0]);
+        drop(stream);
+        // Not `TcpListener::bind`: it takes a port in TIME_WAIT as well.
+        let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
+        socket.expect("socket").bind(&port.into()).is_ok()
+    };
+    // A test beside this one may take a freed port at once, but not each of
+    // them; TIME_WAIT would hold them all.
+    assert!(
+        (0..20).any(|_| free()),
+        "no closed connection's port is free"
+    );
 }
 
 /// Frames pushed to a socket that ended before it sent them are no longer

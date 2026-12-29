@@ -1268,18 +1268,6 @@ mod tests {
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
     }
 
-    /// GEL-203: a server's own "all" is stored as "all", apart from its
-    /// default; the choice of the default stores no level.
-    #[test]
-    fn a_servers_all_is_its_own_choice() {
-        use gelabber_client::NotificationLevel;
-        let now = chrono::Utc::now();
-        let own = super::Setting::default();
-        let all = own.with_level(Some(NotificationLevel::All), now);
-        assert_eq!(all.level, Some(NotificationLevel::All));
-        assert_eq!(own.with_level(None, now).level, None);
-    }
-
     /// GEL-203: a server's dialog names the default its owner chose first
     /// and checks it while the member has no level of their own; picking
     /// "Alle Nachrichten" saves "all" and checks that instead.

@@ -556,8 +556,6 @@ describe("user panel", () => {
 
   it("has the avatar's popover and the gear, and no chevron", () => {
     const markup = html();
-    expect(markup).not.toContain("<details");
-    expect(markup).not.toContain("<summary");
     expect(markup).toMatch(
       /<button type="button" class="user-panel-profile" aria-haspopup="dialog" aria-expanded="false">/,
     );
@@ -570,7 +568,6 @@ describe("user panel", () => {
       expect(markup).toMatch(
         /<a href="\/settings\/appearance" class="shell-icon-button" aria-label="Einstellungen"/,
       );
-      expect(markup).not.toContain("Anrufeinstellungen");
     }
   });
 

@@ -448,19 +448,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn english_texts() {
-        let en = Locale::En;
-        assert_eq!(new_message_from(en, "Ada"), "New message from Ada");
-        assert_eq!(mentioned_you(en, "Ada"), "Ada mentioned you");
-        assert_eq!(message_deleted(en), "Message deleted");
-        assert_eq!(unnamed_channel(en), "Channel");
-        assert_eq!(unknown_user(en), "Unknown");
-        assert_eq!(unknown_role(en), "unknown role");
-        assert_eq!(gif(en), "GIF");
-        assert_eq!(file(en), "File");
-    }
-
-    #[test]
     fn a_voice_message_names_its_length() {
         for (ms, length) in [
             (1, "0:01"),

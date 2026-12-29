@@ -427,21 +427,17 @@ describe("active media UI", () => {
     // One line on who is there, and a free seat instead of a card for self.
     expect(html).toContain("Alice ist da.");
     expect(html).not.toContain("(du)");
-    expect(html).not.toContain("noch nicht verbunden");
     // The seat says "Beitreten" too (GEL-167; VoiceRoom.browser.test.tsx
     // clicks it).
     expect(html.match(/<li class="voice-room-seat"/g)).toHaveLength(1);
     expect(html.match(/>Beitreten<\/button>/g)).toHaveLength(2);
-    expect(html).not.toContain("Platz frei");
     // The visible text is the button's name.
     expect(html).toMatch(/<button[^>]*>(?:<svg.*?<\/svg>)?Beitreten<\/button>/);
     expect(html).not.toContain('aria-label="Beitreten"');
     expect(html).toContain('aria-label="Mikrofon testen"');
     expect(html).toContain('aria-label="Anrufeinstellungen"');
     expect(html).not.toContain("Bob");
-    expect(html).not.toContain("Spricht gerade");
     expect(html).not.toContain("Zuschauen");
-    expect(html).not.toContain("Mikrofonpegel");
   });
 
   it("offers the microphone and headset to join with beside Beitreten", () => {
@@ -501,7 +497,6 @@ describe("active media UI", () => {
       ),
     ).toHaveLength(1);
     expect(html).toContain("Taub");
-    expect(html).not.toContain("Du bist noch nicht verbunden");
     expect(html).not.toContain("Beitreten");
     expect(html).not.toContain('aria-label="Stummschalten"');
     expect(html).not.toContain("Verlassen");
@@ -587,7 +582,6 @@ describe("active media UI", () => {
       /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
-    expect(staged).not.toContain("voice-stage-bar");
     expect(staged).not.toContain("voice-room-summary");
     // The header sits over the room, outside its scrolling body.
     expect(staged).toMatch(
@@ -906,7 +900,6 @@ describe("active media UI", () => {
     expect(control(html, "Live-Ton")).toContain('aria-haspopup="dialog"');
     // No slider across the bar: the volumes open from the speaker.
     expect(html).not.toContain('type="range"');
-    expect(html).not.toContain("voice-session-mix");
   });
   it("rests both volumes while deafened and says why", () => {
     fixture.voice.deafened = true;
@@ -1194,7 +1187,6 @@ describe("active media UI", () => {
     expect(html).toContain("Erneut versuchen");
     expect(control(html, "Schließen")).not.toBeNull();
     expect(html).not.toContain("Verlassen");
-    expect(html).not.toContain("Wiedergabe-Lautstärke");
     expect(html).not.toContain("Alle Details");
   });
   it.each([

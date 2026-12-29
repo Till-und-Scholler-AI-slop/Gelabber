@@ -2790,7 +2790,9 @@ mod tests {
     /// again once someone joins (GEL-166).
     #[test]
     fn moderators_see_how_members_joined_and_follow_a_join() {
-        use crate::app::testkit::{EPOCH, HOME, launcher, wait_for, wait_for_label};
+        use crate::app::testkit::{
+            EPOCH, HOME, launcher, wait_for, wait_for_label, wait_until_idle,
+        };
         use egui_kittest::kittest::{NodeT, Queryable};
         use std::sync::atomic::Ordering;
         let _config = crate::platform::paths::testing::TempConfig::new("member-joins");
@@ -2822,6 +2824,9 @@ mod tests {
         wait_for(&mut harness, "the server's topic", |_| {
             api.gateway.subscribed(HOME, None)
         });
+        // A read of the server from before the join, answered after it, would
+        // take Kai off the list again and ask once more.
+        wait_until_idle(&mut harness);
         kai.store(true, Ordering::SeqCst);
         api.gateway.push(serde_json::json!({
             "op": "e", "t": "c", "s": HOME, "n": 1, "ep": EPOCH, "i": KAI,

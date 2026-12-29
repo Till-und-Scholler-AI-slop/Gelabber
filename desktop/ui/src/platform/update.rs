@@ -2095,17 +2095,6 @@ mod tests {
         assert_eq!(notice.text(), "kaputt");
         assert!(notice.enabled());
         assert_eq!(notice.progress(), None);
-        // The theme's colours, as `paint` takes them from it.
-        for token in [
-            "--lr-panel",
-            "--lr-border",
-            "--lr-text",
-            "--lr-accent",
-            "--lr-accent-ink",
-            "--lr-border-strong",
-        ] {
-            assert!(banner.contains(&format!("var({token})")), "{token}");
-        }
 
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");

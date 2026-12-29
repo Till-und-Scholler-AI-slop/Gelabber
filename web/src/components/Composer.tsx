@@ -1275,13 +1275,9 @@ export function Composer({
       {cropping ? (
         <PictureEditor
           file={cropping}
-          onApply={(edited) => {
-            const refused = replaceFile(cropping, edited);
-            // Its place in the tray is new, and what opened this gone.
-            if (refused === null)
-              requestAnimationFrame(() => composerInput.current?.focus());
-            return refused;
-          }}
+          onApply={(edited) => replaceFile(cropping, edited)}
+          // Its place in the tray is new, and what opened this gone.
+          onApplied={() => composerInput.current?.focus()}
           onClose={() => setCropping(null)}
         />
       ) : null}

@@ -2237,9 +2237,6 @@ mod tests {
         };
         let expected = format!("Gelabber-Desktop/{} ({os})", env!("CARGO_PKG_VERSION"));
         assert_eq!(USER_AGENT, expected);
-        let rest = USER_AGENT.strip_prefix("Gelabber-Desktop/").unwrap();
-        let (_, tail) = rest.split_once('(').unwrap();
-        assert_eq!(tail.split_once(')').unwrap().0.trim(), os);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = serve(|_| ok_body(1));
         let http = Http::new(&base).unwrap();

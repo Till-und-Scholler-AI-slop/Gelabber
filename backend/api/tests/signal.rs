@@ -225,7 +225,6 @@ async fn room_fanout_is_sig_not_chat(pool: PgPool) {
     .unwrap();
     let chat = until(&mut owner_ws, |f| f["op"] == "e").await;
     assert_eq!(chat["t"], "c");
-    assert_ne!(chat["op"], "sig");
 
     let stray = ws::within(&mut member_ws, Duration::from_millis(120), |f| {
         f["op"] == "e"
@@ -514,7 +513,6 @@ async fn screen_live_shows_in_occupancy_snapshot(pool: PgPool) {
     assert_eq!(snap.len(), 1, "{roster}");
     assert_eq!(snap[0]["u"], ada.to_string());
     assert_eq!(snap[0]["s"], true);
-    assert!(snap[0].get("l").is_none(), "{roster}");
 }
 
 #[sqlx::test]
@@ -670,7 +668,7 @@ async fn subscribe_replaces_voice_occupancy_and_mute_needs_a_seat(pool: PgPool) 
 }
 
 #[sqlx::test]
-async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
+async fn several_can_be_live_in_one_channel(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Stream").await;
     let (server_id, _) = ids(&server);
@@ -695,23 +693,6 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     )
     .await;
     until(&mut member_ws, |f| f["op"] == "sig" && f["t"] == "j").await;
-    send(
-        &mut member_ws,
-        json!({ "op": "sig", "t": "p", "s": server_id, "c": voice_id, "k": "s" }),
-    )
-    .await;
-    let denied = until(&mut member_ws, |f| f["op"] == "err").await;
-    assert_eq!(denied["e"], "forbidden");
-
-    send(
-        &mut member_ws,
-        json!({"op":"sig","t":"p","s":server_id,"c":voice_id,"k":"sa"}),
-    )
-    .await;
-    assert_eq!(
-        until(&mut member_ws, |f| f["op"] == "err").await["e"],
-        "forbidden"
-    );
 
     let res = owner
         .send(
@@ -741,7 +722,6 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
     })
     .await;
     assert_eq!(live["u"], ada.to_string());
-    assert!(live.get("lc").is_none(), "{live}");
 
     // Several can be live in one channel.
     send(

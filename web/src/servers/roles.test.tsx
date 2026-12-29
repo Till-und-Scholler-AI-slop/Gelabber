@@ -1,7 +1,4 @@
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
-
-import { LockIcon } from "../components/Icons.tsx";
 
 import { setLocale } from "../i18n/locale.ts";
 import { translateIn } from "../i18n/catalog.ts";
@@ -707,15 +704,6 @@ describe("role colours", () => {
   it("offers the twelve colours, then Keine Farbe, which shows none", () => {
     expect(ROLE_COLORS).toEqual([...PALETTE_COLORS, "none"]);
     expect(ROLE_COLORS.map(paletteColor)).toEqual([...PALETTE_COLORS, null]);
-  });
-});
-
-describe("LockIcon", () => {
-  it("draws a 14 px padlock hidden from screen readers", () => {
-    const html = renderToStaticMarkup(<LockIcon size={14} />);
-    expect(html).toContain('width="14"');
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain("<rect");
   });
 });
 

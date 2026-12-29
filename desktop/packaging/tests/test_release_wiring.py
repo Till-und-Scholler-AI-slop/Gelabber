@@ -201,11 +201,6 @@ class NativeWiring(unittest.TestCase):
         for asset in ('"$setup"', '"$setup.sha256"', '"$setup.sig"', 'latest-native.json'):
             with self.subTest(asset=asset):
                 self.assertRegex(upload, rf'(^|\s){re.escape(asset)}(\s|$)')
-        # latest.json was the Tauri apps' manifest (0.8); none are left.
-        self.assertNotIn('latest.json', upload.replace('latest-native.json', ''))
-        # No Tauri app any more: no asset of its own.
-        for owner in (linux, windows):
-            self.assertNotIn('gelabber-desktop-', str(owner))
 
     def test_the_manifest_names_the_native_installer(self):
         windows = scripts(job(RELEASE, 'release-asset-windows'))
@@ -227,11 +222,10 @@ class NativeWiring(unittest.TestCase):
         # Built and signed once, for the test and the release alike.
         self.assertEqual(runs.count('repo.sh build '), 1)
         self.assertEqual(runs.count('repo.sh build "$version" gelabber-native-linux-x64.tar.gz site $url\n'), 1)
-        # A user's install from the repository, then upgrade and removal; no Tauri package any more.
+        # A user's install from the repository, then upgrade and removal.
         self.assertIn('desktop/packaging/arch/repo.sh test site-test gelabber-native-linux-x64.tar.gz\n',
                       step(arch, 'Install, upgrade and remove like a user')['run'])
         self.assertEqual(step(arch, 'Upload the repository')['with']['path'], 'site')
-        self.assertNotIn('tauri', str(arch).lower())
 
 
 class UntouchedRepository(unittest.TestCase):

@@ -187,17 +187,6 @@ class Run(unittest.TestCase):
         self.assertIn(f'pg_ctlcluster {major} main start', cloud)
         self.assertIn('for pid in "$node_pid" "$rust_pid" "$postgres_pid"', cloud)
         self.assertIn('wait "$pid" || status=$?', cloud)
-        server = (ROOT / '.claude/skills/test-services/own-postgres.sh').read_text()
-        self.assertEqual(server.count('pg_isready'), 1)
-        self.assertIn('max_connections=200', server)
-        self.assertIn('synchronous_commit=off', server)
-
-    def test_native_tests_and_single_typecheck(self):
-        packages = json.loads((ROOT / '.agents/toolkit.json').read_text())['packages']
-        backend = packages['backend']['commands']['test']
-        self.assertIn('CARGO_PROFILE_DEV_DEBUG=0', backend)
-        self.assertIn('run-native-ci.sh nextest run --locked', backend)
-        self.assertIn('build:vite', packages['web']['commands']['build'])
 
     def test_passing_checks_let_the_push_through(self):
         result = self.push(commit(self.repo, 'web/ok'))

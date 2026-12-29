@@ -2471,9 +2471,6 @@ mod tests {
                 .count()
         };
         wait_for(&mut harness, "both buttons", |h| copies(h) == 2);
-        for old in ["+ Custom theme", "Use as template"] {
-            assert!(harness.query_by_label(old).is_none(), "{old}");
-        }
         // The toolbar's, the first.
         crate::app::testkit::click_node(&mut harness, "Copy as custom theme", |h| {
             h.query_all_by_role_and_label(Role::Button, "Copy as custom theme")

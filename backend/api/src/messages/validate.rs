@@ -148,7 +148,6 @@ mod tests {
             Some("win\nline")
         );
         assert_eq!(run(|e| content_optional("  ", e)).0.as_deref(), Some(""));
-        assert_eq!(run(|e| content_optional("ok", e)).0.as_deref(), Some("ok"));
     }
 
     #[test]

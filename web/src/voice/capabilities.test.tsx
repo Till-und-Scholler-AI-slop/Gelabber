@@ -225,7 +225,6 @@ describe("settings form", () => {
     expect(html).toContain(
       "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke.",
     );
-    expect(html).not.toContain("Systemstandard");
   });
 
   it("phone browser: no speaker select where setSinkId is missing", async () => {

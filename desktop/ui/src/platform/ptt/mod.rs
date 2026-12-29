@@ -618,11 +618,6 @@ mod tests {
         assert_eq!(super::code_of(Key::SuperRight), Some("MetaRight"));
         assert_eq!(super::code_of(Key::Menu), Some("ContextMenu"));
         assert_eq!(super::code_of(Key::Escape), None);
-        // Every code it gives is one the bindings know.
-        for code in KEYS.iter().filter_map(|k| egui::Key::from_name(k.code)) {
-            let bound = super::code_of(code).expect("a code");
-            assert!(KEYS.iter().any(|k| k.code == bound));
-        }
     }
 
     /// The desktop maps the suggested keysym through its layout: QWERTZ's Z

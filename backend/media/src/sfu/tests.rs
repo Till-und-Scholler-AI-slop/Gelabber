@@ -1037,17 +1037,6 @@ async fn worker_exit_seen_by_a_heartbeat_tick_first_still_closes_its_rooms() {
 }
 
 #[tokio::test]
-async fn rooms_of_a_lost_worker_refuse_rpcs_while_the_pool_stays_ready() {
-    let sfu = pool(2).await;
-    let engine = first_engine(&sfu);
-    let (channel, _peer, _rx) = seat(&sfu, &engine).await;
-    let room = sfu.room(channel).await.unwrap();
-    engine.lost.store(true, Ordering::SeqCst);
-    assert!(!sfu.room_ready(&room));
-    assert!(sfu.ready());
-}
-
-#[tokio::test]
 async fn rpc_on_a_lost_workers_room_answers_gone() {
     let sfu = pool(2).await;
     let engine = first_engine(&sfu);

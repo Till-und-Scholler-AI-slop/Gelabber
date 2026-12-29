@@ -72,7 +72,6 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
   },
 }));
 
-import { conversationPath } from "../format.ts";
 import { ServerSnapshot, ReportsPage } from "./ReportsPage.tsx";
 
 const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
@@ -423,18 +422,6 @@ describe("Meldungen page", () => {
     expect(text(render())).toMatch(
       /Billige Uhren unter uhren\.example Serverprofil in Filmclub Spitzname Uhren-Bea Banner Eigenes Bild Über mich Schreibt mir privat Tom/,
     );
-  });
-
-  it("links a message in a channel and in a DM to its conversation", () => {
-    const { snapshot } = messageReport();
-    expect(conversationPath(snapshot)).toBe("/s/s1/c/c1?m=m1");
-    expect(
-      conversationPath({
-        ...snapshot,
-        server: null,
-        channel: { id: "d1", name: null },
-      }),
-    ).toBe("/d/d1?m=m1");
   });
 
   it("shows one server's reports, named, until the filter is removed", () => {

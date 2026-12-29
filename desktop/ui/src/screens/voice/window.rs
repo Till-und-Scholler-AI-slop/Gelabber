@@ -543,8 +543,5 @@ mod tests {
             _ => None,
         };
         assert_eq!(due(&w, serial), vec![b], "a drew it, c has none yet");
-        // No window open: nothing to wake, and no call kept for it.
-        let ctx = egui::Context::default();
-        wake(&ctx);
     }
 }

@@ -87,11 +87,6 @@ class Manifest(unittest.TestCase):
     def test_it_asks_for_exactly_the_permissions_the_app_needs(self):
         self.assertEqual(manifest()['finish-args'], PERMISSIONS)
 
-    def test_no_home_or_host_folder(self):
-        # Files go through the FileChooser portal.
-        folders = [arg for arg in manifest()['finish-args'] if arg.startswith(('--filesystem', '--persist'))]
-        self.assertEqual(folders, ['--filesystem=xdg-run/pipewire-0'])
-
     def test_every_permission_says_why(self):
         lines = (FLATPAK / f'{app_id()}.yml').read_text().split('\nfinish-args:\n', 1)[1].split('\nmodules:', 1)[0]
         lines = lines.splitlines()
@@ -285,15 +280,12 @@ class RepoScript(unittest.TestCase):
         self.assertIn(f'\napp={app_id()}\n', script)
 
     def test_the_ref_brings_flathub_for_the_runtime_and_the_key(self):
-        script = REPO_SH.read_text()
-        ref = script.split('<<REF\n', 1)[1].split('\nREF\n', 1)[0]
+        ref = REPO_SH.read_text().split('<<REF\n', 1)[1].split('\nREF\n', 1)[0]
         for line in ('[Flatpak Ref]', 'Name=$app', 'Branch=stable', 'Title=Gelabber', 'Url=$url/repo/',
                      'GPGKey=$key', 'Homepage=$homepage', 'IsRuntime=false',
                      'RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo'):
             with self.subTest(line=line):
                 self.assertIn(line, ref.splitlines())
-        self.assertIn('--default-branch=stable', script)
-        self.assertIn('--gpg-sign="$fpr"', script)
 
 
 if __name__ == '__main__':

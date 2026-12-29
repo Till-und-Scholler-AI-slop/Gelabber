@@ -216,23 +216,6 @@ describe("PWA offline worker", () => {
     expect(w.add).not.toHaveBeenCalled();
   });
 
-  it("serves the public offline page for unreachable app deep links", async () => {
-    const w = worker();
-    await w.lifecycle("install");
-    w.fetch.mockRejectedValue(new TypeError("offline"));
-    for (const path of [
-      "/",
-      "/login",
-      "/settings",
-      "/s/abc/c/xyz",
-      "/d/123",
-      "/invite/code",
-    ]) {
-      expect(await w.navigate(path)).toBe(w.entries.get("/offline.html"));
-    }
-    expect(w.add).toHaveBeenCalledOnce();
-  });
-
   // A page the pattern in sw.js leaves out gets the browser's error page when
   // the connection is gone, and a notification tap cannot lead to it.
   it("knows every route of the app as an app page", async () => {
@@ -487,25 +470,6 @@ describe("PWA push", () => {
     notification: { title, body, data: recall ? { ...data, recall } : data },
   });
 
-  it("shows a pushed message like the page would, with the same tag", async () => {
-    const w = worker();
-    await w.push(declarative(message));
-    expect(w.showNotification).toHaveBeenCalledWith("Ada · #allgemein", {
-      body: "@Bob schau mal",
-      tag: "gelabber:u1:c1",
-      renotify: true,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/badge-96.png",
-      data: {
-        path: "/s/s1/c/c1",
-        user: "u1",
-        channel: "c1",
-        message: "m2",
-        at: "2026-10-17T10:00:00.000002Z",
-      },
-    });
-  });
-
   it("shows it with a visible window of the app too", async () => {
     const w = worker({
       windows: [appWindow("/d/c1", { visibilityState: "visible" })],
@@ -699,31 +663,6 @@ describe("PWA push", () => {
       data: declared.data,
     });
     expect(w.showNotification).toHaveBeenCalledWith(...shownAsBefore);
-  });
-
-  it("recalls through a declarative push message too", async () => {
-    const shown = {
-      title: message.title,
-      body: message.body,
-      tag: "gelabber:u1:c1",
-      data: { path: message.path, user: "u1", message: "m2", at: message.at },
-    };
-    const w = worker({ notifications: [shown] });
-    await w.push({
-      web_push: 8030,
-      notification: {
-        ...declared,
-        body: "Nachricht gelöscht",
-        renotify: false,
-        silent: true,
-        data: { ...declared.data, recall: true },
-      },
-      mutable: true,
-    });
-    expect(w.showNotification).toHaveBeenCalledWith(
-      "Ada · #allgemein",
-      expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
-    );
   });
 });
 

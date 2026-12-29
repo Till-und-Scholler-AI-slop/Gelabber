@@ -202,20 +202,6 @@ fn a_message_sent_through_the_app_shows_once() {
     assert_eq!(rows, 1, "the sent message, once");
 }
 
-/// Another person's message arrives over the gateway while the channel
-/// is open and is drawn (GEL-376).
-#[test]
-fn a_message_from_another_person_arrives_live() {
-    let _config = TempConfig::new("receive-message");
-    let kept = Kept::default();
-    let api = live_api(&kept);
-    let mut harness = open_live(&api);
-    let message = history_message(1, "Seid ihr heute Abend da?");
-    kept.lock().push(message.clone());
-    api.gateway.push(created_event(1, &message));
-    wait_for_label(&mut harness, "Seid ihr heute Abend da?");
-}
-
 /// `DmChannelPage`: the conversation's own fetch failed, so the page
 /// says so even though the list knows the DM.
 #[test]

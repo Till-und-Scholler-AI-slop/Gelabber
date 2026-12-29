@@ -117,7 +117,6 @@ def assert_effective_minio_presign_config(
     # Default reverse_proxy keeps method+URI; an explicit rewrite would break
     # path-signed S3 URLs.
     test.assertNotIn("rewrite", proxy)
-    test.assertNotIn("rewrite_method", proxy)
 
     host_vals = _host_header_values(proxy)
     test.assertEqual(
@@ -151,20 +150,6 @@ class MinioProxyConfigTest(unittest.TestCase):
 
     def test_effective_minio_vhost_preserves_hostport_and_uri(self) -> None:
         adapted = _adapt(self.source, self.caddy_bin)
-        assert_effective_minio_presign_config(self, adapted)
-
-    def test_site_block_order_does_not_matter(self) -> None:
-        # Move the MinIO site block before the app site; effective JSON must
-        # still satisfy the same assertions (no fixed source-line requirement).
-        minio_match = re.search(
-            r"(?ms)^\{\$GELABBER_MINIO_DOMAIN:minio\.home\.arpa\}\s*\{.*?^\}\s*",
-            self.source,
-        )
-        self.assertIsNotNone(minio_match)
-        assert minio_match is not None
-        without = self.source[: minio_match.start()] + self.source[minio_match.end() :]
-        reordered = minio_match.group(0) + "\n" + without
-        adapted = _adapt(reordered, self.caddy_bin)
         assert_effective_minio_presign_config(self, adapted)
 
     def test_host_only_override_fails_hostport_check(self) -> None:

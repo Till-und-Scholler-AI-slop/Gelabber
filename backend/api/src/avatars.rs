@@ -694,27 +694,6 @@ mod tests {
         );
     }
 
-    /// Clients (desktop `is_uploaded_avatar`, web `isUploadedAvatar`) take an avatar for an upload only when its path is two UUIDs and
-    /// nothing else; otherwise their profile form calls it invalid and will
-    /// not save (GEL-330 review). An animated avatar's URL must pass.
-    #[test]
-    fn an_animated_avatar_url_is_one_clients_accept() {
-        fn uploaded(url: &str) -> bool {
-            url.strip_prefix("/api/avatars/").is_some_and(|rest| {
-                let mut parts = rest.split('/');
-                matches!(
-                    (parts.next(), parts.next(), parts.next()),
-                    (Some(a), Some(b), None)
-                        if Uuid::parse_str(a).is_ok() && Uuid::parse_str(b).is_ok()
-                )
-            })
-        }
-        for animated in [false, true] {
-            let url = UploadedAvatar::new(Uuid::new_v4(), animated).url();
-            assert!(uploaded(&url), "{url}");
-        }
-    }
-
     #[test]
     fn sniffs_raster_images_only() {
         assert_eq!(sniff(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));

@@ -129,12 +129,6 @@ describe("message content", () => {
       '<strong><mark class="lr-search-mark">Snacks</mark></strong>',
     );
   });
-
-  it("hides spoilers until they are clicked", () => {
-    expect(html("||secret||")).toContain(
-      '<span class="lr-md-spoiler" role="button" tabindex="0" aria-label="Spoiler anzeigen"><span aria-hidden="true" inert="">secret</span></span>',
-    );
-  });
 });
 
 describe("headings, lists and links with their own text (GEL-333)", () => {

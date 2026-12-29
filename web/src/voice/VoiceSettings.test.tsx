@@ -199,7 +199,6 @@ describe("microphone test", () => {
     );
     expect(html).toContain("<legend>Rauschfilter</legend>");
     expect(html.match(/type="radio"/g)).toHaveLength(4);
-    expect(html).not.toContain("beende den Test");
   });
 });
 

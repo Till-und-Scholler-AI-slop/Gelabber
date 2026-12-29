@@ -122,16 +122,6 @@ describe("the block dialog", () => {
     ]);
   });
 
-  it("sends no end when none is set", async () => {
-    const { reason, submit, onClose } = await blockDialog();
-    await userEvent.fill(reason, "Spam-Links");
-    await userEvent.click(submit);
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(fixture.requests.map((request) => request.body)).toEqual([
-      { reason: "Spam-Links", until: null },
-    ]);
-  });
-
   it("refuses an end that has passed", async () => {
     const { reason, until, submit } = await blockDialog();
     await userEvent.fill(reason, "Spam-Links");

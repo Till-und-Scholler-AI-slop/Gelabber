@@ -372,13 +372,9 @@ function NewPostForm({
       {cropping ? (
         <PictureEditor
           file={cropping}
-          onApply={(edited) => {
-            const refused = files.replace(cropping, edited);
-            // The picture that opened this is gone.
-            if (refused === null)
-              requestAnimationFrame(() => text.input.current?.focus());
-            return refused;
-          }}
+          onApply={(edited) => files.replace(cropping, edited)}
+          // The picture that opened this is gone.
+          onApplied={() => text.input.current?.focus()}
           onClose={() => setCropping(null)}
         />
       ) : null}

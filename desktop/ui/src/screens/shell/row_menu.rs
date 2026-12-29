@@ -2661,6 +2661,7 @@ mod tests {
             suppress_everyone: false,
         };
         let body = muted.with_level(None, now);
+        assert_eq!(body.level, None);
         assert!(body.muted);
         assert_eq!(body.mute_minutes, Some(30));
         // A choice that is not about the voice push leaves it alone.

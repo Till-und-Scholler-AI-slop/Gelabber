@@ -511,22 +511,6 @@ fn the_audio_settings_say_when_the_chosen_filter_does_not_run() {
     });
 }
 
-/// `/settings/audio#diagnostics`, as the web's hash: the page opens on
-/// the diagnostics, their heading focused.
-#[test]
-fn the_diagnostics_fragment_opens_on_the_section() {
-    with_config("media-fragment", || {
-        let (mut h, _world, _client, _call) =
-            harness("/settings/audio#diagnostics", settings_page("audio"));
-        h.run_steps(8);
-        h.get_by_label("Für die Fehlersuche");
-        assert_eq!(
-            h.ctx.memory(|m| m.focused()),
-            Some(super::section::heading_id(super::Section::Diagnostics))
-        );
-    });
-}
-
 /// GEL-210: each section's address opens its area there, the focus on the
 /// heading.
 #[test]

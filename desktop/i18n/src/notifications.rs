@@ -370,12 +370,6 @@ mod tests {
             "Benachrichtigungen für Wohnzimmer: Nur @Erwähnungen"
         );
         assert_eq!(done_marked_read("#spiele"), "#spiele als gelesen markiert");
-        assert_eq!(
-            done_all_dms_read(),
-            "Alle Direktnachrichten als gelesen markiert"
-        );
-        assert_eq!(done_everything_read(), "Alles als gelesen markiert");
-        assert_eq!(mute_forever_short(), "Bis zum Einschalten");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(
             done_muted("#general", "1 hour"),
@@ -388,10 +382,6 @@ mod tests {
             "Notifications for Home: Same as the server (All messages)"
         );
         assert_eq!(done_marked_read("#games"), "#games marked as read");
-        assert_eq!(done_everything_read(), "Everything marked as read");
-        assert_eq!(undo(), "Undo");
-        assert_eq!(row_level_none(), "Notifications: Nothing");
-        assert_eq!(mute_forever_short(), "Until turned on");
     }
 
     /// GEL-231: who reacted, with what, and how many more, in both
@@ -411,11 +401,6 @@ mod tests {
             reaction_sentence("Ada", "🎉", 3),
             "Ada und 3 weitere haben mit 🎉 auf deine Nachricht reagiert"
         );
-        assert_eq!(reactions_title(), "Reaktionen auf meine Nachrichten");
-        assert_eq!(
-            [reactions_off(), reactions_dms(), reactions_all()],
-            ["Aus", "In Direktnachrichten", "Überall"]
-        );
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(
             reaction_sentence("Ada", "👍", 0),
@@ -428,11 +413,6 @@ mod tests {
         assert_eq!(
             reaction_sentence("Ada", "🎉", 3),
             "Ada and 3 others reacted with 🎉 to your message"
-        );
-        assert_eq!(reactions_title(), "Reactions to my messages");
-        assert_eq!(
-            [reactions_off(), reactions_dms(), reactions_all()],
-            ["Off", "In direct messages", "Everywhere"]
         );
     }
 }

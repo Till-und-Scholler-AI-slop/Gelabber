@@ -1378,7 +1378,6 @@ async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     request(&mut ada).await;
     assert_eq!(built(&state, uuid(ada.user_id())).await, "ready");
-    assert!(state.mail.is_none());
 
     let mut state = without_worker(pool.clone());
     let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());

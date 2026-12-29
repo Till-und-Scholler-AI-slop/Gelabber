@@ -1,5 +1,5 @@
 // "Neuer Beitrag" (GEL-272), from the forum's page.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import { noisePicture } from "../messages/noisePicture.testing.ts";
@@ -25,6 +25,8 @@ async function open() {
   await expect.element(title).toBeVisible();
   return forum;
 }
+
+afterEach(() => void vi.restoreAllMocks());
 
 it("shows the guideline and opens the post it made", async () => {
   const { at } = await open();
@@ -253,6 +255,11 @@ it("turns a picture before it is published", async () => {
   await picture.click();
   const editor = page.getByRole("dialog", { name: "Bild bearbeiten" });
   await editor.getByRole("button", { name: "Um 90° drehen" }).click();
+  // A frame can come while the editor still keeps the focus from the page.
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => {
+    frame(performance.now());
+    return 0;
+  });
   await editor.getByRole("button", { name: "Anwenden" }).click();
   await expect.element(editor).not.toBeInTheDocument();
   await expect.element(text).toHaveFocus();
