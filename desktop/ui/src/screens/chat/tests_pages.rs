@@ -2027,7 +2027,9 @@ fn moderators_take_reactions_off_from_the_chip() {
         )));
 
         harness.key_press(egui::Key::Escape);
-        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        wait_for(&mut harness, "the dialog to close", |h| {
+            h.query_all_by_label("👍: 1 Reaktion").count() == 1
+        });
         harness.get_by_label("👍: 1 Reaktion").click_secondary();
         wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
         click_role(&mut harness, Role::Button, "Entfernen");

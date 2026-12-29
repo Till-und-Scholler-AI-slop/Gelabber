@@ -19,9 +19,7 @@ use crate::screens::settings::controls::{self, place, radio_mark};
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
-use crate::widgets::{
-    Button, ButtonSize, Modal, eased, focus_ring, keyboard_focus, snap, unfold,
-};
+use crate::widgets::{Button, ButtonSize, Modal, eased, focus_ring, keyboard_focus, snap, unfold};
 
 /// `NotificationTarget`.
 #[derive(Clone, Debug, PartialEq)]

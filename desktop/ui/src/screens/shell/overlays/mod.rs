@@ -248,10 +248,7 @@ pub fn open_listing(ctx: &egui::Context, server: Uuid) {
 
 /// `openNotificationSettings`.
 pub fn open_notifications(ctx: &egui::Context, target: Target) {
-    open(
-        ctx,
-        Overlay::Notify(notify::NotifyDialog::new(target)),
-    );
+    open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
 }
 
 /// The report dialog for `target`, in place of the overlay it opens from

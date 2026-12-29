@@ -21,7 +21,7 @@ use crate::setup::Launcher;
 const MIA: &str = "00000000-0000-4000-8000-00000000007d";
 
 /// Opens `group` of the open message menu until `entry` is there.
-pub(super) fn open_group(harness: &mut Harness<'_, Launcher>, group: &str, entry: &str) {
+pub(crate) fn open_group(harness: &mut Harness<'_, Launcher>, group: &str, entry: &str) {
     wait_for_label(harness, group);
     click(harness, group);
     wait_for_label(harness, entry);

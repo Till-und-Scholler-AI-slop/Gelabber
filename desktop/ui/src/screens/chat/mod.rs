@@ -1957,7 +1957,7 @@ mod tests_links;
 #[cfg(test)]
 mod tests_media;
 #[cfg(test)]
-mod tests_menu;
+pub(crate) mod tests_menu;
 #[cfg(test)]
 mod tests_message_content;
 #[cfg(test)]
