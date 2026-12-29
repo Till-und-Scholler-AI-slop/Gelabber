@@ -2606,8 +2606,8 @@ impl Session {
                     seat.apply_parameters().await;
                 }
             }
-            // The sound can end on its own (the application quit); the
-            // picture goes on.
+            // The sound can end on its own (the application quit) and come
+            // back (GEL-827); the picture goes on.
             let audio = self
                 .st
                 .lock()
@@ -2618,17 +2618,12 @@ impl Session {
                 && let Ok(state) = audio.state()
                 && let Some(inner) = self.inner()
             {
-                let ended = state["state"].as_str().is_some_and(|st| st != "live");
+                let live = state["state"].as_str().is_none_or(|st| st == "live");
                 // `noteSilentSource`: a chosen application that plays nothing.
                 let silent = logic::silent_app(&app, state["streams"].as_u64(), &mut quiet);
                 inner.write(|s| {
-                    if !matches!(s.live_sound, LiveSound::Sharing | LiveSound::Silent(_)) {
-                        return;
-                    }
-                    if ended {
-                        s.live_sound = LiveSound::Ended;
-                    } else if let Some(silent) = silent {
-                        s.live_sound = silent.map_or(LiveSound::Sharing, LiveSound::Silent);
+                    if let Some(sound) = logic::polled_sound(&s.live_sound, live, silent) {
+                        s.live_sound = sound;
                     }
                 });
             }
