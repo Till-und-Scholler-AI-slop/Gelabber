@@ -1128,6 +1128,29 @@ impl Gateway {
         Ok(())
     }
 
+    /// Everyone with a voice seat in `server_id`: the seats of every API
+    /// process, and those this one's sockets hold.
+    pub async fn seated(&self, server_id: Uuid) -> Result<HashSet<Uuid>, ApiError> {
+        let seats = self.voice_snapshot(server_id).await?;
+        let mut users: HashSet<Uuid> = seats.into_iter().map(|seat| seat.u).collect();
+        users.extend(
+            self.connections
+                .inner
+                .sockets
+                .read()
+                .await
+                .values()
+                .filter(|socket| {
+                    socket
+                        .rooms
+                        .values()
+                        .any(|seat| seat.server_id == server_id)
+                })
+                .map(|socket| socket.user_id),
+        );
+        Ok(users)
+    }
+
     /// Cut voice for `user_ids` after a permission reduction: one rotation
     /// pipeline and one socket table scan for all of them.
     pub async fn revoke_voice_access(

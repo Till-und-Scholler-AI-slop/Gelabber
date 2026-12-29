@@ -1061,14 +1061,13 @@ async fn apply_category_access(
 
     // Exactly the category's lists, so single members of the channels go.
     let lists = RoleLists::default().or_category(&category);
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     for channel in &channels {
         lists
             .write(&mut tx, &CHANNEL, server_id, channel.id)
             .await?;
     }
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -1143,7 +1142,7 @@ async fn create_channel(
         None => lists,
     };
     lists.check(&mut tx, server_id).await?;
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     let created = insert_channel(
         &mut *tx,
         server_id,
@@ -1158,8 +1157,7 @@ async fn create_channel(
         .write(&mut tx, &CHANNEL, server_id, created.id)
         .await?;
     let channel = get(&mut *tx, created.id).await?.ok_or(ApiError::NotFound)?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,
@@ -1240,7 +1238,7 @@ async fn update_channel(
         member.require(Permission::ManageChannels)?;
         let lists = touched.resolve(|list| locked.setting(list))?;
         lists.check(&mut tx, server_id).await?;
-        let before = access::snapshot(&mut tx, server_id).await?;
+        let before = access::snapshot(&state, &mut tx, server_id).await?;
         lists
             .write(&mut tx, &CHANNEL, server_id, channel_id)
             .await?;
@@ -1284,8 +1282,7 @@ async fn update_channel(
     .await?
     .ok_or(ApiError::NotFound)?;
     if let Some(before) = &before {
-        let after = access::snapshot(&mut tx, server_id).await?;
-        access::after_change(&state, server_id, before, &after).await?;
+        access::after_change(&state, &mut tx, server_id, before).await?;
     }
     let mut changes = Changes::default()
         .field("name", &old.name, &updated.name)
