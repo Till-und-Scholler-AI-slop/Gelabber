@@ -88,8 +88,7 @@ function worker(
 
 describe("message notifications", () => {
   // On a phone the notification is the only thing that tells of a message:
-  // the app has no message sound, and the phone is in a pocket. `silent` was
-  // carried over from the desktop path, where the banner pops up anyway.
+  // the app has no message sound, and the phone is in a pocket.
   it("goes through the service worker on a phone, with sound and for every message", async () => {
     useInstallation.setState({ mobile: true });
     const created = pageApi("granted", true);

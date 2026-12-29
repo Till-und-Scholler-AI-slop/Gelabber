@@ -20,13 +20,6 @@ export type MemberView = {
   nicknames?: ReadonlyMap<string, string>;
 };
 
-export const WHOLE_LIST: MemberView = {
-  search: "",
-  sort: "oldest",
-  role: "all",
-  invite: null,
-};
-
 const byName = (a: Member, b: Member) =>
   compareNames(a.name, b.name) ||
   (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0);

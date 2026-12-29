@@ -89,16 +89,15 @@ export function mergeTopics(...groups: Topic[][]): Topic[] {
 export function workspaceTopics(
   serverId: string | undefined,
   channelId: string | undefined,
-  extras: Topic[] = [],
 ): Topic[] {
-  const base: Topic[] = [];
+  const topics: Topic[] = [];
   if (serverId) {
-    base.push({ s: serverId });
-    if (channelId) base.push({ s: serverId, c: channelId });
+    topics.push({ s: serverId });
+    if (channelId) topics.push({ s: serverId, c: channelId });
   } else if (channelId) {
-    base.push({ s: channelId, c: channelId });
+    topics.push({ s: channelId, c: channelId });
   }
-  return mergeTopics(base, extras);
+  return topics;
 }
 
 /** The channels of the remembered server + every known DM. A voice channel
@@ -157,7 +156,7 @@ export function mediaContextTopics(input: {
       topics.push({ s: input.serverId });
     topics.push({ s: input.serverId, c: input.channelId });
   }
-  return mergeTopics(topics);
+  return topics;
 }
 
 type SessionInput = {

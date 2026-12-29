@@ -718,7 +718,7 @@ describe("per-row rollback using real mutation observers", () => {
     await done;
     expect(cached().map((r) => r.id)).toEqual(["two"]);
   });
-  it("reviewer successful PATCH must replace an older REST snapshot", async () => {
+  it("a successful PATCH replaces an older REST snapshot", async () => {
     seed();
     const response = held();
     routes((key) =>
@@ -772,7 +772,7 @@ describe("per-row rollback using real mutation observers", () => {
     await done;
     expect(cached()[0]).toEqual(canonical);
   });
-  it("reviewer late PATCH response cannot replace a newer REST row", async () => {
+  it("a late PATCH response cannot replace a newer REST row", async () => {
     seed();
     const response = held();
     routes((key) =>

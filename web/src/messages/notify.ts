@@ -7,11 +7,6 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import type { Message } from "./types.ts";
 import { voiceExcerpt } from "./voiceMessage.ts";
 
-export type ToastDecision = {
-  show: boolean;
-  dm: boolean;
-};
-
 export function isDmTopic(serverId: string, channelId: string): boolean {
   return serverId === channelId;
 }
@@ -360,10 +355,9 @@ export function stackOnto(
   open: StackableToast[],
   channelId: string,
   now: number,
-  windowMs = TOAST_STACK_MS,
 ): StackableToast | null {
   const current = open.find((row) => row.channelId === channelId);
   if (!current) return null;
-  if (now - current.at > windowMs) return null;
+  if (now - current.at > TOAST_STACK_MS) return null;
   return current;
 }

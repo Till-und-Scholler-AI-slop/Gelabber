@@ -2636,7 +2636,8 @@ const deferredAccess = new Set<string>();
  * The access-changed event (`{"k":"a"}`) reads the server and the list
  * again. Our own writes announce it too, so during a burst the refetch
  * could land between two PATCHes and the next click would build on it;
- * it waits until the burst has settled.
+ * it waits until the burst has settled. An open channel that is gone sends
+ * `ChannelPage` to the server's first channel.
  */
 export function refetchOnAccessChange(
   client: QueryClient,

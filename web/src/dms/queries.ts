@@ -1,4 +1,4 @@
-// TanStack Query layer for 1:1 DMs.
+// TanStack Query layer for direct messages, 1:1 and groups.
 //
 // Feel rule: opening an already-known DM is a cache hit and navigates in
 // the same frame. The first open waits on POST /api/dms (idempotent);

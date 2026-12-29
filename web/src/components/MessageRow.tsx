@@ -43,7 +43,7 @@ import {
   isUploading,
   type SendAttempt,
 } from "../messages/pending.ts";
-import { isPendingId } from "../messages/queries.ts";
+import { isPendingId } from "../servers/pendingId.ts";
 import type { FileEdit } from "../messages/api.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
 import type {

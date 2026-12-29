@@ -172,12 +172,12 @@ export type Channel = {
   /** The roles a limited channel is for; empty when it is not limited. */
   role_ids: string[];
   /** The single members a limited channel is opened to (GEL-99), by user
-   * id; empty when it is not limited. Absent from a server before v0.19. */
+   * id; empty when it is not limited. */
   member_ids?: string[];
   /** Who writes in a text channel, who speaks in a voice channel (GEL-92):
    * only the owner, administrators and holders of one of `send_role_ids`.
    * A list whose last role was deleted leaves the owner and administrators.
-   * Absent from a server before v0.19: everyone who sees the channel. */
+   * Absent: everyone who sees the channel. */
   send_limited?: boolean;
   /** The roles of a `send_limited` channel; empty when it is not. */
   send_role_ids?: string[];

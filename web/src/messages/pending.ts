@@ -67,8 +67,6 @@ export function isUploading(attempt: SendAttempt): boolean {
   );
 }
 
-export const noneAttempts: SendAttempt[] = [];
-
 function revoke(message: Message): void {
   for (const attachment of message.attachments) {
     if (attachment.preview_url?.startsWith("blob:"))
@@ -83,96 +81,11 @@ const displayed = new Map<string, number>();
 type PendingState = {
   attempts: Record<string, SendAttempt>;
   byChannel: Record<string, Message[]>;
-  add: (channelId: string, message: Message) => void;
-  confirm: (channelId: string, tmpId: string, message: Message) => void;
-  remove: (channelId: string, id: string) => void;
-  clear: (channelId: string) => void;
-  upload: (
-    channelId: string,
-    id: string,
-    index: number,
-    state: "waiting" | "uploading" | "done",
-    progress?: number,
-  ) => void;
 };
 
-export const usePendingMessages = create<PendingState>((set) => ({
+export const usePendingMessages = create<PendingState>(() => ({
   byChannel: {},
   attempts: {},
-  add: (channelId, message) =>
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: [...(state.byChannel[channelId] ?? []), message],
-      },
-    })),
-  confirm: (channelId, tmpId, message) =>
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: (state.byChannel[channelId] ?? []).flatMap((row) => {
-          if (row.id !== tmpId) return [row];
-          // Nobody sees it; the page or the next read shows the server row.
-          if (!displayed.has(channelId)) {
-            revoke(row);
-            return [];
-          }
-          return [
-            {
-              ...message,
-              attachments: message.attachments.map((attachment, index) => ({
-                ...attachment,
-                preview_url: row.attachments[index]?.preview_url,
-              })),
-            },
-          ];
-        }),
-      },
-    })),
-  remove: (channelId, id) => {
-    const row = usePendingMessages
-      .getState()
-      .byChannel[channelId]?.find((m) => m.id === id);
-    if (row) revoke(row);
-    set((state) => ({
-      byChannel: {
-        ...state.byChannel,
-        [channelId]: (state.byChannel[channelId] ?? []).filter(
-          (m) => m.id !== id,
-        ),
-      },
-    }));
-  },
-  upload: (channelId, id, index, upload, progress) =>
-    set((state) => {
-      const rows = state.byChannel[channelId];
-      if (!rows?.some((row) => row.id === id)) return state;
-      return {
-        byChannel: {
-          ...state.byChannel,
-          [channelId]: rows.map((row) =>
-            row.id === id
-              ? {
-                  ...row,
-                  attachments: row.attachments.map((attachment, i) =>
-                    i === index
-                      ? { ...attachment, upload, progress }
-                      : attachment,
-                  ),
-                }
-              : row,
-          ),
-        },
-      };
-    }),
-  clear: (channelId) =>
-    set((state) => {
-      if (!(channelId in state.byChannel)) return state;
-      for (const row of state.byChannel[channelId] ?? []) revoke(row);
-      const next = { ...state.byChannel };
-      delete next[channelId];
-      return { byChannel: next };
-    }),
 }));
 
 /** A pane shows the overlay; leaving drops its confirmed rows and previews.
@@ -199,11 +112,36 @@ export function markUpload(
   state: "waiting" | "uploading" | "done",
   progress?: number,
 ): void {
-  usePendingMessages.getState().upload(channelId, id, index, state, progress);
+  usePendingMessages.setState((pending) => {
+    const rows = pending.byChannel[channelId];
+    if (!rows?.some((row) => row.id === id)) return pending;
+    return {
+      byChannel: {
+        ...pending.byChannel,
+        [channelId]: rows.map((row) =>
+          row.id === id
+            ? {
+                ...row,
+                attachments: row.attachments.map((attachment, i) =>
+                  i === index
+                    ? { ...attachment, upload: state, progress }
+                    : attachment,
+                ),
+              }
+            : row,
+        ),
+      },
+    };
+  });
 }
 
 export function addPending(channelId: string, message: Message): void {
-  usePendingMessages.getState().add(channelId, message);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: [...(state.byChannel[channelId] ?? []), message],
+    },
+  }));
 }
 
 /** Swap the `tmp:` row for the server message — same overlay, new id. */
@@ -212,11 +150,43 @@ export function confirmPending(
   tmpId: string,
   message: Message,
 ): void {
-  usePendingMessages.getState().confirm(channelId, tmpId, message);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: (state.byChannel[channelId] ?? []).flatMap((row) => {
+        if (row.id !== tmpId) return [row];
+        // Nobody sees it; the page or the next read shows the server row.
+        if (!displayed.has(channelId)) {
+          revoke(row);
+          return [];
+        }
+        return [
+          {
+            ...message,
+            attachments: message.attachments.map((attachment, index) => ({
+              ...attachment,
+              preview_url: row.attachments[index]?.preview_url,
+            })),
+          },
+        ];
+      }),
+    },
+  }));
 }
 
 export function removePending(channelId: string, id: string): void {
-  usePendingMessages.getState().remove(channelId, id);
+  const row = usePendingMessages
+    .getState()
+    .byChannel[channelId]?.find((m) => m.id === id);
+  if (row) revoke(row);
+  usePendingMessages.setState((state) => ({
+    byChannel: {
+      ...state.byChannel,
+      [channelId]: (state.byChannel[channelId] ?? []).filter(
+        (m) => m.id !== id,
+      ),
+    },
+  }));
 }
 
 /** The nonce a send carries: the uuid of its `tmp:` attempt id (#355). */

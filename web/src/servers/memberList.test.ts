@@ -4,7 +4,6 @@ import {
   inviteCodes,
   membersNamed,
   visibleMembers,
-  WHOLE_LIST,
   type MemberView,
 } from "./memberList.ts";
 import type { Member, MemberJoin } from "./types.ts";
@@ -27,6 +26,13 @@ const member = (
   role: "member",
   role_ids,
 });
+
+const WHOLE_LIST: MemberView = {
+  search: "",
+  sort: "oldest",
+  role: "all",
+  invite: null,
+};
 
 // In the server's order: join time, then user id.
 const MEMBERS = [

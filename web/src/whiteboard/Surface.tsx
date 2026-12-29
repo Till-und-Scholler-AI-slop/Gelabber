@@ -267,13 +267,10 @@ export function Surface({
     [members],
   );
   const shownPerson = useShownPerson();
-  const nameOf = useCallback(
-    (id: string) => {
-      const name = names.get(id);
-      return name === undefined ? null : shownPerson({ id, name }).name;
-    },
-    [names, shownPerson],
-  );
+  const nameOf = (id: string) => {
+    const name = names.get(id);
+    return name === undefined ? null : shownPerson({ id, name }).name;
+  };
   const labelOf = (note: DrawnNote) => {
     const name = nameOf(note.author_id);
     const { text } = note.shape.data;

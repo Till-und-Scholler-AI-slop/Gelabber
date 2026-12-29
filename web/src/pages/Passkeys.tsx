@@ -22,7 +22,6 @@ import {
   keepsASignIn,
   needsFreshSignIn,
   needsReauth,
-  registeredPasskeys,
   SECURITY_PATH,
   signInMethodsKey,
   signInProvider,
@@ -116,7 +115,7 @@ export function PasskeyRows({
           }}
         />
       </ActionRow>
-      {registeredPasskeys(methods).map((passkey) => (
+      {methods.passkeys.registered.map((passkey) => (
         <PasskeyRow
           key={passkey.id}
           passkey={passkey}

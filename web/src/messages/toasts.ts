@@ -213,7 +213,3 @@ export function clearMessageToasts(): void {
   holds.clear();
   useMessageToasts.setState({ toasts: [] });
 }
-
-export function resetMessageToastsForTests(): void {
-  clearMessageToasts();
-}
