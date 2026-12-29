@@ -2553,6 +2553,46 @@ async fn an_edit_dropping_a_token_keeps_whom_here_reached(pool: PgPool) {
     assert_eq!(edited.body["mentions"], json!([]));
 }
 
+/// `@here` with nobody else online is kept as having reached nobody: an edit
+/// that keeps it does not reach a member who has come online since.
+#[sqlx::test]
+async fn an_edit_keeping_here_that_reached_nobody_still_reaches_nobody(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Here").await;
+    let (server_id, channel_id) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
+    send(&mut owner_ws, json!({ "op": "s", "s": server_id })).await;
+    until(&mut owner_ws, |f| f["op"] == "ok").await;
+
+    let sent = owner
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": "@here kurz?" })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    assert_eq!(sent.body["mentions"], json!([]));
+
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
+    send(&mut member_ws, json!({ "op": "s", "s": server_id })).await;
+    until(&mut owner_ws, |f| {
+        f["op"] == "p" && f["u"] == member.user_id() && f["st"] == "o"
+    })
+    .await;
+    let edited = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", sent.body["id"].as_str().unwrap()),
+            Some(json!({ "content": "@here kurz? (Tippfehler)" })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["mentions"], json!([]));
+}
+
 /// The count `gelabber_rate_limited_total` holds for `bucket`.
 fn rate_limited(state: &AppState, bucket: &str) -> u64 {
     let needle = format!("gelabber_rate_limited_total{{bucket=\"{bucket}\"}} ");
