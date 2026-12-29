@@ -773,7 +773,7 @@ async fn set_timeout(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let before = access::snapshot(&mut tx, server_id).await?;
+    let before = access::snapshot(&state, &mut tx, server_id).await?;
     let until: DateTime<Utc> = sqlx::query_scalar(
         "INSERT INTO server_timeouts (server_id, user_id, until) \
          VALUES ($1, $2, now() + make_interval(secs => $3)) \
@@ -785,8 +785,7 @@ async fn set_timeout(
     .bind(seconds as f64)
     .fetch_one(&mut *tx)
     .await?;
-    let after = access::snapshot(&mut tx, server_id).await?;
-    access::after_change(&state, server_id, &before, &after).await?;
+    access::after_change(&state, &mut tx, server_id, &before).await?;
     audit::record(
         &mut tx,
         server_id,

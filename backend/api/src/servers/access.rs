@@ -5,10 +5,9 @@
 //!
 //! 1. `before = snapshot(tx)`
 //! 2. the write
-//! 3. `after = snapshot(tx)`
-//! 4. [`after_change`]
-//! 5. commit
-//! 6. [`announce`]
+//! 3. [`after_change`], which reads the access after the write
+//! 4. commit
+//! 5. [`announce`]
 //!
 //! [`after_change`] cuts voice that is no longer allowed before the commit;
 //! [`announce`] makes every socket of the server recheck its topics and seats
@@ -27,9 +26,9 @@ use crate::state::AppState;
 
 use super::permissions::{Permission, Permissions};
 
-/// What every non-owner member of a server may do and where they may talk.
-/// Text channels are left to the recheck and to each write. The owner always
-/// holds everything and is left out.
+/// What the members of a server who are in voice ([`in_voice`]) may do and
+/// where they may talk. Text channels are left to the recheck and to each
+/// write. The owner always holds everything and is left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot(HashMap<Uuid, Access>);
 
@@ -77,9 +76,59 @@ impl Snapshot {
     }
 }
 
-/// Reads the [`Snapshot`] in one query. Run it inside the exclusive server
-/// lock, before and after the write.
-pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot, ApiError> {
+/// The [`Snapshot`] before a write. Run it inside the exclusive server lock:
+/// a ticket and a seat are given under the shared one, so nobody else gets
+/// into voice until the write is committed.
+pub async fn snapshot(
+    state: &AppState,
+    db: &mut PgConnection,
+    server_id: Uuid,
+) -> Result<Snapshot, ApiError> {
+    let members: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
+         WHERE m.server_id = $1 AND m.user_id <> s.owner_id",
+    )
+    .bind(server_id)
+    .fetch_all(&mut *db)
+    .await?;
+    let users = match in_voice(state, db, server_id, &members).await {
+        Ok(users) => users,
+        // Without Redis nobody can be ruled out.
+        Err(err) => {
+            warn!(error = err.code(), %server_id, "who is in voice not read, checking every member");
+            members
+        }
+    };
+    read(db, server_id, &users).await
+}
+
+/// Those of `members` a change can take voice from: whoever holds a seat on
+/// any API process, an unused ticket or a media connection. The authority of
+/// everyone else is gone afterwards, so nothing of theirs is left to cut.
+async fn in_voice(
+    state: &AppState,
+    db: &mut PgConnection,
+    server_id: Uuid,
+    members: &[Uuid],
+) -> Result<Vec<Uuid>, ApiError> {
+    let mut users = state.gateway.seated(server_id).await?;
+    users.extend(crate::media::end_idle(state, db, server_id, members, &users).await?);
+    Ok(members
+        .iter()
+        .copied()
+        .filter(|member| users.contains(member))
+        .collect())
+}
+
+/// The access of `users` as the transaction sees it now.
+async fn read(
+    db: &mut PgConnection,
+    server_id: Uuid,
+    users: &[Uuid],
+) -> Result<Snapshot, ApiError> {
+    if users.is_empty() {
+        return Ok(Snapshot::default());
+    }
     let rows: Vec<(Uuid, i32, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
         "SELECT m.user_id, server_member_call_bits(m.server_id, m.user_id), \
              ARRAY(SELECT c.id FROM channels c \
@@ -88,10 +137,11 @@ pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot
              ARRAY(SELECT c.id FROM channels c \
                     WHERE c.server_id = $1 AND c.parent_id IS NULL AND c.kind = 'voice' \
                       AND channel_talks_to(c.id, m.user_id)) \
-         FROM server_members m JOIN servers s ON s.id = m.server_id \
-         WHERE m.server_id = $1 AND m.user_id <> s.owner_id",
+         FROM server_members m \
+         WHERE m.server_id = $1 AND m.user_id = ANY($2)",
     )
     .bind(server_id)
+    .bind(users)
     .fetch_all(db)
     .await?;
     Ok(Snapshot(
@@ -119,12 +169,14 @@ pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot
 /// nothing: tickets and seats already given stay.
 pub async fn after_change(
     state: &AppState,
+    db: &mut PgConnection,
     server_id: Uuid,
     before: &Snapshot,
-    after: &Snapshot,
 ) -> Result<(), ApiError> {
-    let mut users = before.lost_voice_rights(after);
-    users.extend(before.lost_voice_rooms(after));
+    let checked: Vec<Uuid> = before.0.keys().copied().collect();
+    let after = read(db, server_id, &checked).await?;
+    let mut users = before.lost_voice_rights(&after);
+    users.extend(before.lost_voice_rooms(&after));
     if users.is_empty() {
         return Ok(());
     }

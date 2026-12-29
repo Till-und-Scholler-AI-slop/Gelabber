@@ -7,6 +7,7 @@
 //! whether this caller may Go Live. The SFU refuses an `l` announce
 //! without that bit.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::Json;
@@ -19,9 +20,10 @@ use gelabber_shared::ticket::{
     session_authority_key, session_owner_key,
 };
 use serde::Serialize;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::auth::session::CurrentSession;
+use crate::auth::session::{CurrentSession, fingerprint};
 use crate::error::ApiError;
 use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
@@ -293,6 +295,83 @@ pub async fn revoke_members(
     }
     pipe.query_async::<()>(conn).await
 }
+
+/// Those of `members` who may hold an unused ticket or a media connection of
+/// `server_id`. Both need the member's authority, a live lease of the session
+/// they came from and, for the lease to be renewed, its demand. The authority
+/// of the others (`seated` ones aside) is deleted, which voids whatever was
+/// ever given out under it: the next ticket starts a new one. It has no TTL,
+/// so without this everyone who was ever in voice would count. Run it inside
+/// the exclusive server lock, so that no ticket is minted meanwhile.
+pub async fn end_idle(
+    state: &AppState,
+    db: &mut PgConnection,
+    server_id: Uuid,
+    members: &[Uuid],
+    seated: &HashSet<Uuid>,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let key = |user: &Uuid| member_authority_key(server_id, *user);
+    let held = present(state, members.iter().map(key).collect()).await?;
+    let holders: Vec<Uuid> = std::iter::zip(members, held)
+        .filter_map(|(user, held)| held.then_some(*user))
+        .collect();
+    if holders.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let sessions: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT user_id, token_hash FROM sessions WHERE user_id = ANY($1) \
+         UNION ALL SELECT bot_id, token_hash FROM bot_tokens WHERE bot_id = ANY($1)",
+    )
+    .bind(&holders)
+    .fetch_all(db)
+    .await?;
+    let keys = sessions.iter().flat_map(|(_, hash)| {
+        let session = fingerprint(hash);
+        [session_authority_key(&session), media_demand_key(&session)]
+    });
+    let found = present(state, keys.collect()).await?;
+    let live: HashSet<Uuid> = std::iter::zip(&sessions, found.chunks(2))
+        .filter_map(|((user, _), found)| found.contains(&true).then_some(*user))
+        .collect();
+    let idle: Vec<String> = holders
+        .iter()
+        .filter(|user| !live.contains(user) && !seated.contains(user))
+        .map(key)
+        .collect();
+    if !idle.is_empty() {
+        state
+            .gateway
+            .with_redis(|mut conn| {
+                let idle = idle.clone();
+                async move {
+                    redis::cmd("DEL")
+                        .arg(idle)
+                        .query_async::<()>(&mut conn)
+                        .await
+                }
+            })
+            .await
+            .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
+    }
+    Ok(live)
+}
+
+/// Which of `keys` Redis has, in their order.
+async fn present(state: &AppState, keys: Vec<String>) -> Result<Vec<bool>, ApiError> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values: Vec<Option<String>> = state
+        .gateway
+        .with_redis(|mut conn| {
+            let keys = keys.clone();
+            async move { redis::cmd("MGET").arg(keys).query_async(&mut conn).await }
+        })
+        .await
+        .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
+    Ok(values.iter().map(Option::is_some).collect())
+}
+
 pub async fn revoke_channel(redis: &redis::Client, channel_id: Uuid) -> Result<(), ApiError> {
     rotate(redis, channel_authority_key(channel_id)).await
 }
