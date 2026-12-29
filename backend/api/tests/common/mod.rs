@@ -25,7 +25,7 @@ pub mod ws;
 pub const SESSION: &str = "gelabber_session";
 
 /// Empties the database of a `#[sqlx::test(migrations = false)]` test, which
-/// starts from an older schema: `own-postgres.sh` hands out databases that
+/// starts from an older schema: `migrated-template.sh` hands out databases that
 /// hold today's already.
 pub async fn without_schema(pool: &PgPool) {
     sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")

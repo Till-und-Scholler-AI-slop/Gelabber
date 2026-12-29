@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+import workflow_data
+
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.claude/skills/test-services/own-postgres.sh'
 
@@ -72,6 +74,15 @@ class OwnTestServicesTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, 'ran\n'), result.stderr)
         self.assertIn('the migrations failed', result.stderr)
         self.assertFalse(any('RENAME' in call for call in calls))
+
+    def test_ci_copies_the_same_schema(self):
+        # The template goes into the Postgres the tests use, before they run (GEL-789).
+        steps = workflow_data.load('ci.yml')['jobs']['rust-test']['steps']
+        runs = [str(step.get('run', '')) for step in steps]
+        template = next(index for index, run in enumerate(runs) if 'backend/build/migrated-template.sh' in run)
+        container = re.search(r'migrated-template\.sh (\S+)', runs[template]).group(1)
+        self.assertIn(f'docker run -d --name {container} -p 127.0.0.1:5432:5432', '\n'.join(runs[:template]))
+        self.assertLess(template, next(index for index, run in enumerate(runs) if 'nextest run' in run))
 
     def test_both_servers_go_when_the_command_fails(self):
         result, calls = self.run_script('sh', '-c', 'exit 7')
