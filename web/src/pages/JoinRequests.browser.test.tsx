@@ -57,9 +57,8 @@ beforeEach(() => {
       sent.push({ path, method, body });
       const answer = answers[`${method} ${path}`];
       return Promise.resolve(
-        new Response(JSON.stringify(answer ?? { error: "not_found" }), {
+        Response.json(answer ?? { error: "not_found" }, {
           status: answer === undefined ? 404 : 200,
-          headers: { "Content-Type": "application/json" },
         }),
       );
     }),

@@ -9,6 +9,7 @@ import { useSession } from "../auth/session.ts";
 import { useKeptSteps } from "../servers/firstSteps.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import { FirstSteps } from "./FirstSteps.tsx";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
@@ -18,39 +19,9 @@ const created_at = new Date(Date.now() - DAY).toISOString();
 /** The API makes the first channels a moment after their server. */
 const moment = (ms: number) =>
   new Date(Date.parse(created_at) + ms).toISOString();
-const channel = (id: string, created: string): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at: created,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const NEW: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  afk_timeout_s: 900,
+const channel = (id: string, created: string): Channel =>
+  fakeChannel(id, { created_at: created });
+const NEW = fakeServerDetail({
   id: "s1",
   name: "Werkstatt",
   owner_id: "u1",
@@ -58,22 +29,9 @@ const NEW: ServerDetail = {
   created_at,
   role: "owner",
   permissions: ["manage_channels", "manage_server", "create_invites"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
   channels: [channel("allgemein", moment(3)), channel("Wohnzimmer", moment(5))],
   members: [{ user_id: "u1", name: "Ada" } as Member],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 const DONE: ServerDetail = {
   ...NEW,
   icon_url: "/api/server-icons/1",

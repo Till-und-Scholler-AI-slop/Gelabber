@@ -17,20 +17,11 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 import { ApiError } from "../api/client.ts";
-import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { CONFIRMATION_CHECK_MS, MailSent } from "./RegisterPage.tsx";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const lena: User = {
-  id: "u1",
-  email: "lena@example.com",
-  name: "Lena",
-  username: "lena",
-  username_chosen: true,
-  avatar_url: null,
-  created_at: "2026-01-01T00:00:00Z",
-  locale: "de",
-};
+const lena = fakeUser("u1", "Lena", { created_at: "2026-01-01T00:00:00Z" });
 const CHECK = {
   email: "lena@example.com",
   password: "password123",

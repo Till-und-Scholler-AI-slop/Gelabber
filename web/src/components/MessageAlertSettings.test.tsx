@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,24 +43,7 @@ vi.mock("../pwa/push.ts", () => ({
   resyncPush: async () => undefined,
 }));
 vi.mock("../voice/callSounds.ts", () => ({ playMessageSound: () => {} }));
-// Outside a router: a link is its address (GEL-247).
-vi.mock("@tanstack/react-router", () => ({
-  Link: ({
-    to,
-    params,
-    className,
-    children,
-  }: {
-    to: string;
-    params?: { area?: string };
-    className?: string;
-    children: ReactNode;
-  }) => (
-    <a href={to.replace("$area", params?.area ?? "")} className={className}>
-      {children}
-    </a>
-  ),
-}));
+vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 

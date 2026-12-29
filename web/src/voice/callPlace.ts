@@ -86,8 +86,6 @@ export function conversationPlace(
     adult: false,
     adult_notice: false,
     accent: null,
-    whiteboard: true,
-    webhooks: true,
     categories: [],
     channels: [
       {
@@ -111,7 +109,6 @@ export function conversationPlace(
     welcome: null,
     directory_join_mode: null,
     channel_notices: [],
-    forums: true,
     rules: null,
   };
 }

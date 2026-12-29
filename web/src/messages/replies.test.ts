@@ -1,7 +1,6 @@
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { useSession } from "../auth/store.ts";
 import { loadDraft } from "./drafts.ts";
 import { isContinued, refreshReplies } from "./pages.ts";
 import { applyMessageDeleted, applyMessageEdited } from "./queries.ts";
@@ -18,6 +17,7 @@ import {
   type Message,
   type MessagePage,
 } from "./types.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 function msg(id: string, extra: Partial<Message> = {}): Message {
   return {
@@ -38,19 +38,7 @@ function msg(id: string, extra: Partial<Message> = {}): Message {
 const target = (channelId: string) => loadDraft("me", channelId).reply;
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "me",
-      email: "me@example.com",
-      name: "Ich",
-      username: "ich",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("me", "Ich", { email: "me@example.com" });
   setReplyTarget("c1", null);
 });
 

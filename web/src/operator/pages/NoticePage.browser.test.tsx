@@ -4,8 +4,6 @@ import { render } from "vitest-browser-react";
 
 import type { Notice } from "../../notice/notice.ts";
 
-type Request = { method: string; path: string; body: unknown };
-
 const fixture = vi.hoisted(() => ({
   notice: null as Notice | null,
   refresh: vi.fn(),
@@ -26,12 +24,9 @@ vi.mock("../../components/confirm.ts", () => ({
 }));
 
 import { NoticePage } from "./NoticePage.tsx";
+import { stubRequests, type Request } from "../requests.testing.ts";
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 const notice = (overrides: Partial<Notice> = {}): Notice => ({
   id: "n1",
@@ -46,20 +41,8 @@ const notice = (overrides: Partial<Notice> = {}): Notice => ({
 
 beforeEach(() => {
   fixture.notice = null;
-  fixture.requests = [];
   fixture.answer = () => new Response(null, { status: 204 });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-      const request = {
-        method: init.method ?? "GET",
-        path: new URL(String(input), location.origin).pathname,
-        body: typeof init.body === "string" ? JSON.parse(init.body) : null,
-      };
-      fixture.requests.push(request);
-      return fixture.answer(request);
-    }),
-  );
+  stubRequests(fixture);
 });
 afterEach(() => {
   vi.unstubAllGlobals();

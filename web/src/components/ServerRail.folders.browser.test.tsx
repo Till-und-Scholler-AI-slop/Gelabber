@@ -65,38 +65,16 @@ import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { ServerList } from "./ServerRail.tsx";
 import { isMac } from "./shellShortcuts.ts";
 import "../index.css";
+import { fakeServer } from "../servers/fixtures.testing.ts";
 
-const server = (id: string, name: string): Server => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  id,
-  name,
-  owner_id: "ada",
-  created_at: "2026-12-01T00:00:00Z",
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-});
+const server = (id: string, name: string): Server =>
+  fakeServer({
+    id,
+    name,
+    owner_id: "ada",
+    role: "member",
+    permissions: [],
+  });
 const wohnzimmer = server("s-wohn", "Wohnzimmer");
 const spieleabend = server("s-spiel", "Spieleabend");
 const lesekreis = server("s-lese", "Lesekreis");

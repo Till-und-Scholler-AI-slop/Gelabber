@@ -1,6 +1,5 @@
-//! Which links of a message get a preview: the server's reading of the web
-//! client's `previewLinks` (`web/src/messages/markdown.ts`). Bare `http(s)`
-//! links count, and those behind a text (`[text](url)`, GEL-333), also in
+//! Which links of a message get a preview, as the web client reads links
+//! (`web/src/messages/markdown.ts`). Bare `http(s)` links count, and those behind a text (`[text](url)`, GEL-333), also in
 //! `||spoilers||`, whose cards the clients cover (GEL-112); links in code and
 //! in `<url>` brackets (Discord's "no preview") do not. At most
 //! [`MAX_PER_MESSAGE`], in order, without duplicates.
@@ -586,7 +585,6 @@ mod tests {
         assert!(urls("https:// http://").is_empty());
     }
 
-    /// The cases of `previewLinks` in `web/src/messages/markdown.test.ts`.
     #[test]
     fn agrees_with_the_web_client() {
         let links = |content: &str| -> Vec<(String, bool)> {

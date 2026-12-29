@@ -33,7 +33,6 @@ vi.mock("../components/emojiSupport.ts", () => ({
   useMissingEmoji: () => new Set(),
 }));
 
-import { useSession } from "../auth/store.ts";
 import { Composer } from "../components/Composer.tsx";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { MentionContext } from "../components/mentionContext.ts";
@@ -47,6 +46,7 @@ import { InServer } from "./InServer.tsx";
 import { useNicknamesBridge } from "./nicknames.ts";
 import { PanePersonPlace, type PanePlace } from "./panePlace.ts";
 import "../components/chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 const BEA = "00000000-0000-4000-8000-000000000002";
 const CLEO = "00000000-0000-4000-8000-000000000003";
@@ -66,19 +66,7 @@ const message: Message = {
 };
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
   server.api.mockReset();
   server.api.mockImplementation(async (path, options) => {
     if (options?.method) return undefined;

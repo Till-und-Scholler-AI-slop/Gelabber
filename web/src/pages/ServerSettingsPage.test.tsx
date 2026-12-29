@@ -163,6 +163,11 @@ import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
 const role = (
@@ -171,38 +176,18 @@ const role = (
   position: number,
   color: ServerRole["color"],
   permissions: Permission[] = [],
-): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color,
-  color2: null,
-  icon: null,
-  permissions,
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
+): ServerRole =>
+  fakeRole(id, name, { color, permissions, position, created_at });
 const member = (
   user_id: string,
   name: string,
   role_ids: string[] = [],
-): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
+): Member =>
+  fakeMember(user_id, name, {
+    joined_at: created_at,
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
 // The server of roles-editor.png and roles-members.png.
 const moderation = role("r-mod", "Moderation", 0, "blue", [
   "moderate_members",
@@ -235,48 +220,15 @@ function detail(
   permissions: Permission[],
   overrides: Partial<ServerDetail> = {},
 ): ServerDetail {
-  return {
+  return fakeServerDetail({
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
     created_at,
     role: "member",
     permissions,
-    member_permissions: [],
-    blocked: false,
-    timeout_until: null,
-    waiting_until: null,
-    joins_pause: null,
-    default_notify_level: "all",
-    afk_channel_id: null,
-    afk_timeout_s: 900,
-    system_channel_id: null,
-    banner_url: null,
-    description: "",
-    role_choice: false,
-    join_approval: false,
-    join_request_prompt: null,
-    join_message_required: false,
-    needs_rules: false,
-    rail_folder: null,
-    stats_since: "2026-12-21T00:00:00Z",
-    adult: false,
-    adult_notice: false,
-    accent: null,
-    whiteboard: true,
-    webhooks: true,
-    categories: [],
-    channels: [],
-    members: [],
-    roles: [],
-    emoji: [],
-    welcome: null,
-    directory_join_mode: null,
-    channel_notices: [],
-    forums: true,
-    rules: null,
     ...overrides,
-  };
+  });
 }
 
 function render(node: ReactNode) {

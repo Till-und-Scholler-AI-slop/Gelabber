@@ -38,10 +38,9 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   (a.camera ?? false) === (b.camera ?? false) &&
   a.seat === b.seat;
 
-export type LiveKind = "s";
 /** What one person is live with, and since when (`ls`, ms): a start event
  * does not say, the next snapshot does. */
-export type LiveKinds = Partial<Record<LiveKind, true>> & { since?: number };
+export type LiveKinds = { s?: true; since?: number };
 /** userId → what they are live with, in the order they went live. */
 export type LivePeople = Record<string, LiveKinds>;
 /** channelId → who is live there. */
@@ -55,8 +54,6 @@ export const EMPTY_LIVE_PEOPLE: LivePeople = Object.freeze({});
 export const EMPTY_WATCHES: Record<string, readonly string[]> = Object.freeze(
   {},
 );
-
-export const VOICE_ICON_SLOT_PX = 32;
 
 /** channelId → watcherId → the owners whose Live they watch there. */
 export type ChannelWatches = Record<string, Record<string, readonly string[]>>;
@@ -289,12 +286,11 @@ export function applyLiveStart(
   serverId: string,
   channelId: string,
   userId: string,
-  kind: LiveKind,
 ): void {
   useVoiceRoster.setState((state) => {
     const current = state.live[serverId] ?? EMPTY_LIVE;
     const people = current[channelId] ?? EMPTY_LIVE_PEOPLE;
-    if (people[userId]?.[kind]) return state;
+    if (people[userId]?.s) return state;
     return {
       ...state,
       live: {
@@ -303,7 +299,7 @@ export function applyLiveStart(
           ...current,
           [channelId]: {
             ...people,
-            [userId]: { ...people[userId], [kind]: true },
+            [userId]: { ...people[userId], s: true },
           },
         },
       },
@@ -489,7 +485,7 @@ export function applyVoiceSig(event: SigEvent): void {
       patchFlags(event.s, userId, { modDeafened: event.on === true });
       return;
     case "p":
-      if (event.k === "s") applyLiveStart(event.s, channelId, userId, event.k);
+      if (event.k === "s") applyLiveStart(event.s, channelId, userId);
       if (event.k === "v")
         patchInChannel(event.s, channelId, userId, { camera: true });
       return;

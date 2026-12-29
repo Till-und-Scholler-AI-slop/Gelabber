@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   Gateway,
+  type GatewayOptions,
   gatewayUrl,
   LIMITED_RETRY_MS,
   type SocketEvent,
@@ -57,23 +58,36 @@ class FakeSocket implements SocketLike {
   }
 }
 
+/** A gateway, not started, and the sockets it opens. */
+function connect({
+  holdClose = false,
+  ...options
+}: GatewayOptions & { holdClose?: boolean } = {}) {
+  const sockets: FakeSocket[] = [];
+  const gateway = new Gateway({
+    url: "ws://test/ws",
+    retryMs: 10,
+    maxRetryMs: 10,
+    heartbeatMs: 10_000,
+    deadMs: 20_000,
+    ...options,
+    open: () => {
+      const socket = new FakeSocket();
+      socket.holdClose = holdClose;
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  return { gateway, sockets };
+}
+
 describe("gateway client", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it("tells why the server ended the session, and only then (GEL-83)", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     const ended: string[] = [];
     gateway.onSessionEnded((reason) => ended.push(reason));
     gateway.start();
@@ -95,19 +109,7 @@ describe("gateway client", () => {
   });
 
   it("reports the page in front once, and again after a reconnect", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.start();
     sockets[0]?.emit("open");
     gateway.setInFront(true);
@@ -130,19 +132,7 @@ describe("gateway client", () => {
   });
 
   it("says which conversation the page shows while it is in front", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.start();
     sockets[0]?.emit("open");
     const focus = (socket?: FakeSocket) =>
@@ -201,19 +191,7 @@ describe("gateway client", () => {
   });
 
   it("re-announces idle after its subscribes on a reconnect and a resync", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.setTopics([{ s: "srv", c: "ch" }]);
     gateway.start();
     sockets[0]?.emit("open");
@@ -240,19 +218,7 @@ describe("gateway client", () => {
 
   // GEL-198: the server moves nobody whose input it never heard of.
   it("tells a new socket of input that came while there was none", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.start();
     sockets[0]?.emit("open");
     expect(sockets[0]?.sent).toEqual(['{"op":"p","st":"o","a":false}']);
@@ -271,19 +237,7 @@ describe("gateway client", () => {
   // GEL-283: a socket that comes back after an upgrade learns of it.
   it("takes the server's version from a subscribe ack", () => {
     useServerVersion.setState({ server: null });
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.setTopics([{ s: "srv", c: "ch" }]);
     gateway.start();
     sockets[0]?.emit("open");
@@ -299,19 +253,7 @@ describe("gateway client", () => {
   });
 
   it("resubscribes with last seq after a drop and ignores duplicate events", async () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 10,
-      maxRetryMs: 10,
-      heartbeatMs: 10_000,
-      deadMs: 20_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
 
     const seen: ChatEvent[] = [];
     gateway.onEvent((event) => seen.push(event));
@@ -356,19 +298,12 @@ describe("gateway client", () => {
   it("replies to heartbeats and reconnects after silence", async () => {
     vi.useFakeTimers();
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 5,
       maxRetryMs: 5,
       heartbeatMs: 20,
       deadMs: 40,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
 
     gateway.start();
@@ -386,20 +321,13 @@ describe("gateway client", () => {
   it("reconnects after silence even when the dead socket never reports close", async () => {
     vi.useFakeTimers();
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 5,
       maxRetryMs: 5,
       heartbeatMs: 20,
       deadMs: 40,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        socket.holdClose = true;
-        sockets.push(socket);
-        return socket;
-      },
+      holdClose: true,
     });
 
     gateway.start();
@@ -418,19 +346,12 @@ describe("gateway client", () => {
 
   it("stays silent across a new socket until the server says something", () => {
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 5,
       maxRetryMs: 5,
       heartbeatMs: 20,
       deadMs: 40,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
     gateway.start();
     sockets[0]?.emit("open");
@@ -458,20 +379,13 @@ describe("gateway client", () => {
   it("gives up on a handshake that never answers", async () => {
     vi.useFakeTimers();
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 5,
       maxRetryMs: 5,
       heartbeatMs: 20,
       deadMs: 40,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        socket.holdClose = true;
-        sockets.push(socket);
-        return socket;
-      },
+      holdClose: true,
     });
 
     gateway.start();
@@ -490,18 +404,11 @@ describe("gateway client", () => {
     vi.useFakeTimers();
     const target = new EventTarget();
     vi.stubGlobal("window", target);
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 1_000,
       maxRetryMs: 1_000,
       heartbeatMs: 60_000,
       deadMs: 120_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
     try {
       gateway.start();
@@ -528,17 +435,7 @@ describe("gateway client", () => {
 
   it("asks once per failed streak whether a refused handshake means the session ended", async () => {
     vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 5,
-      maxRetryMs: 5,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect({ retryMs: 5, maxRetryMs: 5 });
     let refused = 0;
     gateway.onRefused(() => refused++);
 
@@ -564,17 +461,7 @@ describe("gateway client", () => {
 
   it("tells subscribers where the socket stands", async () => {
     vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      retryMs: 5,
-      maxRetryMs: 5,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect({ retryMs: 5, maxRetryMs: 5 });
     const seen: string[] = [];
     const off = gateway.onStatus((status) => seen.push(status));
 
@@ -604,18 +491,11 @@ describe("gateway client", () => {
   it("jitters later reconnects between half and all of the backoff", async () => {
     vi.useFakeTimers();
     const random = vi.spyOn(Math, "random");
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 100,
       maxRetryMs: 400,
       heartbeatMs: 60_000,
       deadMs: 120_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
 
     gateway.start();
@@ -647,18 +527,11 @@ describe("gateway client", () => {
   it("backs off when the server closes every socket right after it opens", async () => {
     vi.useFakeTimers();
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 100,
       maxRetryMs: 400,
       heartbeatMs: 60_000,
       deadMs: 120_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
 
     gateway.start();
@@ -685,19 +558,12 @@ describe("gateway client", () => {
     vi.useFakeTimers();
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 100,
       maxRetryMs: 400,
       heartbeatMs: 60_000,
       deadMs: 120_000,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
 
     gateway.start();
@@ -729,21 +595,14 @@ describe("gateway client", () => {
     vi.useFakeTimers();
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     let now = 0;
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    // A black-holed path: only the watchdog notices it.
+    const { gateway, sockets } = connect({
       retryMs: 100,
       maxRetryMs: 400,
       heartbeatMs: 20,
       deadMs: 40,
       now: () => now,
-      open: () => {
-        const socket = new FakeSocket();
-        // A black-holed path: only the watchdog notices it.
-        socket.holdClose = true;
-        sockets.push(socket);
-        return socket;
-      },
+      holdClose: true,
     });
 
     gateway.start();
@@ -771,18 +630,11 @@ describe("gateway client", () => {
 
   it("starts a new session without the old backoff", async () => {
     vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
+    const { gateway, sockets } = connect({
       retryMs: 1_000,
       maxRetryMs: 1_000,
       heartbeatMs: 60_000,
       deadMs: 120_000,
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
     });
     const seen: string[] = [];
     gateway.onStatus((status) => seen.push(status));
@@ -805,18 +657,11 @@ describe("gateway client", () => {
 
   describe("over the account's socket limit (GEL-541)", () => {
     const limitedGateway = () => {
-      const sockets: FakeSocket[] = [];
-      const gateway = new Gateway({
-        url: "ws://test/ws",
+      const { gateway, sockets } = connect({
         retryMs: 100,
         maxRetryMs: 400,
         heartbeatMs: 60_000,
         deadMs: 120_000,
-        open: () => {
-          const socket = new FakeSocket();
-          sockets.push(socket);
-          return socket;
-        },
       });
       const seen: string[] = [];
       gateway.onStatus((status) => seen.push(status));
@@ -928,15 +773,7 @@ describe("gateway client", () => {
   });
 
   it("routes signaling off the chat event stream", () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
 
     const chat: ChatEvent[] = [];
     const sigs: { t: string }[] = [];
@@ -963,15 +800,7 @@ describe("gateway client", () => {
   });
 
   it("forwards presence and typing without touching chat cursors", () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     const presence: unknown[] = [];
     const typing: unknown[] = [];
     const events: ChatEvent[] = [];
@@ -1002,15 +831,7 @@ describe("gateway client", () => {
   });
 
   it("resetSession forgets topics and resume cursors", () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      url: "ws://test/ws",
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     const seen: ChatEvent[] = [];
     gateway.onEvent((event) => {
       seen.push(event);
@@ -1039,14 +860,7 @@ describe("gateway client", () => {
   });
 
   it("keeps gap heads pending and rejects acknowledgements from an older gap or session", () => {
-    const sockets: FakeSocket[] = [];
-    const gateway = new Gateway({
-      open: () => {
-        const socket = new FakeSocket();
-        sockets.push(socket);
-        return socket;
-      },
-    });
+    const { gateway, sockets } = connect();
     gateway.start();
     sockets[0]!.emit("open");
     const frame = (data: unknown) =>

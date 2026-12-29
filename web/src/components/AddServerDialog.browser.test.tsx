@@ -12,12 +12,7 @@ import { ApiError } from "../api/client.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type {
-  Layout,
-  Server,
-  ServerDetail,
-  StarterLayout,
-} from "../servers/types.ts";
+import type { Layout, Server, StarterLayout } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
   createServer: vi.fn(),
@@ -47,49 +42,16 @@ vi.mock("../discover/api.ts", async (importOriginal) => ({
 import { AddServerDialog } from "./ServerDialogs.tsx";
 import { useConfirm } from "./confirm.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
-const CREATED: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  afk_timeout_s: 900,
+const CREATED = fakeServerDetail({
   id: "s1",
   name: "Werkstatt",
   owner_id: "u1",
   icon_url: null,
-  created_at: "2026-12-01T00:00:00Z",
   role: "owner",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const channel = (name: string, kind: "text" | "voice" = "text") => ({
   name,

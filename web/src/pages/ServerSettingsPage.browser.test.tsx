@@ -46,48 +46,20 @@ import type { ErrFrame } from "../ws/protocol.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
   created_at: "2026-09-13T00:00:00Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const LOUNGE = "0190f6b2-0000-7000-8000-0000000000c1";
 
@@ -191,19 +163,8 @@ it("goes to a section linked to while the page is open (GEL-146)", async () => {
 });
 
 it("filters the members as one types into the search (GEL-166)", async () => {
-  const member = (user_id: string, name: string) => ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: "2026-09-13T00:00:00Z",
-    deactivated: false,
-    bot: false,
-    role: "member" as const,
-    role_ids: [],
-  });
+  const member = (user_id: string, name: string) =>
+    fakeMember(user_id, name, { joined_at: "2026-09-13T00:00:00Z" });
   await open({
     ...SERVER,
     members: [member("u1", "Mira"), member("u2", "Jonas"), member("u3", "Ada")],
@@ -246,12 +207,7 @@ function stubSafety(answer: (body: unknown) => [number, unknown]) {
             min_account_age_days: 7,
             flagged_members: [],
           };
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return puts;
@@ -300,39 +256,12 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
 });
 
 it("saves the default notifications at once, Alle Nachrichten as all (GEL-203)", async () => {
-  const patches: unknown[] = [];
   const manager = {
     ...SERVER,
     permissions: ["manage_server" as const],
     default_notify_level: "mentions" as const,
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
-      const path = new URL(String(input), location.href).pathname;
-      let body: unknown = { csrf_token: "csrf" };
-      if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
-      if (path === "/api/servers/s1/safety")
-        body = {
-          mention_limit: null,
-          blocked_name_words: [],
-          wait_minutes: null,
-          min_account_age_days: null,
-          flagged_members: [],
-        };
-      if (path === "/api/servers/s1" && init.method === "PATCH") {
-        const sent = JSON.parse(String(init.body)) as object;
-        patches.push(sent);
-        body = { ...manager, ...sent };
-      }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    }),
-  );
+  const patches = stubPatches(manager);
   await open(manager);
   const choice = page.getByRole("group", {
     name: "Standard-Benachrichtigungen",
@@ -363,41 +292,8 @@ describe("the server's accent colour (GEL-232)", () => {
     page.getByRole("textbox", { name: "Server-Akzentfarbe Hexwert" });
   const remove = () => page.getByRole("button", { name: "Farbe entfernen" });
 
-  /** Each `PATCH` body; the server then holds the colour. */
-  function stubPatches() {
-    const patches: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
-        const path = new URL(String(input), location.href).pathname;
-        let body: unknown = { csrf_token: "csrf" };
-        if (/\/(invites|bots|webhooks)$/.test(path)) body = [];
-        if (path === "/api/servers/s1/safety")
-          body = {
-            mention_limit: null,
-            blocked_name_words: [],
-            wait_minutes: null,
-            min_account_age_days: null,
-            flagged_members: [],
-          };
-        if (path === "/api/servers/s1" && init.method === "PATCH") {
-          const sent = JSON.parse(String(init.body)) as { accent: string };
-          patches.push(sent);
-          body = { ...manager, accent: sent.accent || null };
-        }
-        return Promise.resolve(
-          new Response(JSON.stringify(body), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }),
-        );
-      }),
-    );
-    return patches;
-  }
-
   it("is saved, and removed again", async () => {
-    const patches = stubPatches();
+    const patches = stubPatches(manager);
     await open(manager);
     await expect.element(remove()).not.toBeInTheDocument();
     await hex().fill("#3AA89F");
@@ -513,42 +409,30 @@ function stubApi(route: (call: Call) => [number, unknown] | undefined) {
       return Promise.resolve(
         status === 204
           ? new Response(null, { status })
-          : new Response(JSON.stringify(answer), {
-              status,
-              headers: { "Content-Type": "application/json" },
-            }),
+          : Response.json(answer, { status }),
       );
     }),
   );
   return writes;
 }
 
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: "2026-09-13T00:00:00Z",
-});
+/** Each `PATCH` body; the server then holds it, and no colour for "". */
+function stubPatches(server: ServerDetail) {
+  const patches: unknown[] = [];
+  stubApi(({ method, path, body }) => {
+    if (method !== "PATCH" || path !== "/api/servers/s1") return undefined;
+    patches.push(body);
+    const stored = { ...server, ...(body as Partial<ServerDetail>) };
+    return [200, { ...stored, accent: stored.accent || null }];
+  });
+  return patches;
+}
+
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position, created_at: "2026-09-13T00:00:00Z" });
 const person = (user_id: string, name: string, role_ids: string[] = []) =>
-  ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
+  fakeMember(user_id, name, {
     joined_at: "2026-09-13T00:00:00Z",
-    deactivated: false,
-    bot: false,
     role: user_id === "lena" ? "owner" : "member",
     role_ids,
   }) satisfies Member;
@@ -1346,11 +1230,7 @@ it("has nothing unsaved once the name is saved", async () => {
   useLastChannel.getState().remember("u1", "s1", "c9");
   const router = await open(manager);
   await nameField().fill("Küche");
-  await page
-    .getByRole("region", { name: "Allgemein" })
-    .getByRole("button", { name: "Speichern" })
-    .first()
-    .click();
+  await saveGeneral();
   await expect
     .element(page.getByRole("button", { name: "Zurücksetzen" }))
     .not.toBeInTheDocument();
@@ -1513,19 +1393,13 @@ describe("the members of a big server", () => {
   } as never;
   /** Every third holds the role, so its row wraps on a phone. */
   const people = (count: number): Member[] =>
-    Array.from({ length: count }, (_, i) => ({
-      user_id: `m${i + 1}`,
-      name: name(i + 1),
-      username: `m${i + 1}`,
-      avatar_url: null,
-      nickname: null,
-      server_avatar_url: null,
-      joined_at: "2026-09-13T00:00:00Z",
-      deactivated: false,
-      bot: false,
-      role: "member" as const,
-      role_ids: i % 3 === 0 ? [ROLE.id] : [],
-    }));
+    Array.from({ length: count }, (_, i) =>
+      fakeMember(`m${i + 1}`, name(i + 1), {
+        username: `m${i + 1}`,
+        joined_at: "2026-09-13T00:00:00Z",
+        role_ids: i % 3 === 0 ? [ROLE.id] : [],
+      }),
+    );
   const checkbox = (n: number) =>
     page.getByRole("checkbox", { name: `${name(n)} auswählen` });
   const scroller = () => document.querySelector(".settings-scroll")!;
@@ -1752,22 +1626,20 @@ describe("the members of a big server", () => {
       const before = now();
       const height = scroller().scrollHeight;
       answer(
-        new Response(
-          JSON.stringify(
-            Array.from({ length: 20 }, (_, i) => ({
-              code: `code${i}`,
-              created_at: "2026-09-13T00:00:00Z",
-              server_id: "s1",
-              created_by: "u1",
-              creator_name: "Mira",
-              creator_avatar_url: null,
-              role_ids: [],
-              expires_at: null,
-              max_uses: null,
-              uses: 0,
-            })),
-          ),
-          { status: 200, headers: { "Content-Type": "application/json" } },
+        Response.json(
+          Array.from({ length: 20 }, (_, i) => ({
+            code: `code${i}`,
+            created_at: "2026-09-13T00:00:00Z",
+            server_id: "s1",
+            created_by: "u1",
+            creator_name: "Mira",
+            creator_avatar_url: null,
+            role_ids: [],
+            expires_at: null,
+            max_uses: null,
+            uses: 0,
+          })),
+          { status: 200 },
         ),
       );
       await expect

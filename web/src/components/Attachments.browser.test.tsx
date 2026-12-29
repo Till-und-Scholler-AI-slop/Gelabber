@@ -38,6 +38,7 @@ import { MessagePane } from "./MessagePane.tsx";
 import { OpenViewer } from "./openViewer.ts";
 import { setPlaybackSpeed } from "./playbackSpeed.ts";
 import "./chat.css";
+import { signIn } from "../auth/session.testing.ts";
 
 // A file of any type may be a program, so the end of its name must show
 // however long it is (GEL-305).
@@ -213,19 +214,7 @@ describe("a text file (GEL-128)", () => {
       </div>,
     );
   const openPane = (file: Attachment, ...more: unknown[]) => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "u1",
-        email: "ada@example.com",
-        name: "Ada",
-        username: "ada",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
+    signIn("u1", "Ada");
     history = [message([file]), ...more];
     return render(pane());
   };

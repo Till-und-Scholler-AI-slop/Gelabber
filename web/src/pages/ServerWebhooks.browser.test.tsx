@@ -11,11 +11,11 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 vi.mock("../servers/clipboard.ts", () => ({ copyText: sent.copy }));
 
 import { ApiError } from "../api/client.ts";
-import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import type { ServerDetail, Webhook } from "../servers/types.ts";
 import { WebhookList } from "./ServerWebhooks.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const TOKEN = "gB7kq0Yp3vR9sT1uW5xZ2aC4dE6fG8hJ0kL2mN4pQ6r";
 const ADDRESS = `${window.location.origin}/api/webhooks/w1/${TOKEN}`;
@@ -62,19 +62,7 @@ beforeEach(() => {
     if (method === "DELETE") webhooks = [];
     return null;
   });
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "u1",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("u1", "Ada");
 });
 
 const show = () =>

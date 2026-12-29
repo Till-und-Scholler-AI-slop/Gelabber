@@ -25,17 +25,12 @@ import {
 } from "./queries.ts";
 import { PAGE_SIZE } from "./rules.ts";
 import type { Message, MessagePage } from "./types.ts";
+import { fakeUser } from "../auth/user.testing.ts";
 
-const user = {
-  id: "retention-user",
-  name: "R",
-  username: "r",
-  username_chosen: true,
+const user = fakeUser("retention-user", "R", {
   email: "r@example.test",
-  locale: "de",
-  avatar_url: null,
   created_at: "2026-09-28T00:00:00Z",
-};
+});
 function row(channel: string, n: number): Message {
   return {
     id: `${channel}-${String(n).padStart(6, "0")}`,
@@ -51,10 +46,7 @@ function row(channel: string, n: number): Message {
     attachments: [],
   };
 }
-const json = (body: unknown) =>
-  new Response(JSON.stringify(body), {
-    headers: { "Content-Type": "application/json" },
-  });
+const json = (body: unknown) => Response.json(body);
 
 let client: QueryClient;
 /** What the server holds per channel, oldest first. */

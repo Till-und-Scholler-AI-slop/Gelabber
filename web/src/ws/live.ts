@@ -16,9 +16,6 @@ export const PRESENCE_ACTIVITY_EVENTS = [
   "mousemove",
 ] as const;
 
-export function isPresenceActivityEvent(type: string): boolean {
-  return (PRESENCE_ACTIVITY_EVENTS as readonly string[]).includes(type);
-}
 export const TYPING_TTL_MS = 6_000;
 export const TYPING_REFRESH_MS = 3_000;
 /** No keystroke for this long ends "tippt…" though the caret stays put. */

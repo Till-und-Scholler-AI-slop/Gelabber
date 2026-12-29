@@ -17,6 +17,7 @@ import {
   useNotificationActions,
 } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
+import { fakeSetting } from "../messages/notificationSettings.testing.ts";
 
 const cache = vi.hoisted(() => ({
   settings: [] as NotificationSetting[],
@@ -178,17 +179,6 @@ describe("a server's default level (GEL-203)", () => {
     name: "#allgemein",
     serverId: "s1",
   };
-  const serverSetting = (level: NotificationSetting["level"]) => ({
-    scope: "server" as const,
-    id: "s1",
-    level,
-    muted: false,
-    muted_until: null,
-    voice: false,
-    live: null,
-    suppress_everyone: false,
-    content_hidden: false,
-  });
 
   const follows = (level: NotifyLevel) => ({ level, from: "server" as const });
 
@@ -212,7 +202,7 @@ describe("a server's default level (GEL-203)", () => {
     expect(actionsFor(server).isLevel(null)).toBe(true);
     expect(actionsFor(server).isLevel("mentions")).toBe(false);
 
-    cache.settings = [serverSetting("all")];
+    cache.settings = [fakeSetting("server", "s1", { level: "all" })];
     expect(actionsFor(server).isLevel("all")).toBe(true);
     expect(actionsFor(server).isLevel(null)).toBe(false);
   });
@@ -231,7 +221,7 @@ describe("a server's default level (GEL-203)", () => {
 
   it("gives a channel the server's own level, else its default", () => {
     expect(actionsFor(channel).inherited).toEqual(follows("mentions"));
-    cache.settings = [serverSetting("all")];
+    cache.settings = [fakeSetting("server", "s1", { level: "all" })];
     expect(actionsFor(channel).inherited).toEqual(follows("all"));
   });
 });
@@ -249,21 +239,6 @@ describe("a category (GEL-171)", () => {
     name: "#termine",
     serverId: "s1",
   };
-  const setting = (
-    scope: NotificationSetting["scope"],
-    id: string,
-    change: Partial<NotificationSetting>,
-  ): NotificationSetting => ({
-    scope,
-    id,
-    level: null,
-    muted: false,
-    muted_until: null,
-    voice: false,
-    live: null,
-    suppress_everyone: false,
-    ...change,
-  });
 
   beforeEach(() => {
     cache.settings = [];
@@ -287,12 +262,12 @@ describe("a category (GEL-171)", () => {
   });
 
   it("gives its channels its level before the server's, and follows the server itself", () => {
-    cache.settings = [setting("server", "s1", { level: "all" })];
+    cache.settings = [fakeSetting("server", "s1", { level: "all" })];
     expect(actionsFor(inside).inherited).toEqual({
       level: "all",
       from: "server",
     });
-    cache.settings.push(setting("category", "k1", { level: "none" }));
+    cache.settings.push(fakeSetting("category", "k1", { level: "none" }));
     expect(actionsFor(inside).inherited).toEqual({
       level: "none",
       from: "category",
@@ -305,7 +280,9 @@ describe("a category (GEL-171)", () => {
   });
 
   it("mutes its channels, except those with a level of their own", () => {
-    cache.settings = [setting("category", "k1", { level: "all", muted: true })];
+    cache.settings = [
+      fakeSetting("category", "k1", { level: "all", muted: true }),
+    ];
     const actions = actionsFor(inside);
     expect(actions.mutedAbove).toMatchObject({
       scope: "category",
@@ -316,10 +293,10 @@ describe("a category (GEL-171)", () => {
       level: "all",
       muted: false,
     });
-    cache.settings.push(setting("channel", "c1", { level: "mentions" }));
+    cache.settings.push(fakeSetting("channel", "c1", { level: "mentions" }));
     expect(actionsFor(inside).mutedAbove).toBeNull();
     // A muted server silences the category and its channels first.
-    cache.settings.push(setting("server", "s1", { muted: true }));
+    cache.settings.push(fakeSetting("server", "s1", { muted: true }));
     expect(actionsFor(inside).mutedAbove?.scope).toBe("server");
     expect(actionsFor(category).mutedAbove?.scope).toBe("server");
   });
@@ -341,17 +318,6 @@ describe("a server's Live notices", () => {
     id: "s1",
     name: "Wohnzimmer",
   };
-  const own = (change: Partial<NotificationSetting>): NotificationSetting => ({
-    scope: "server",
-    id: "s1",
-    level: null,
-    muted: false,
-    muted_until: null,
-    voice: false,
-    live: null,
-    suppress_everyone: false,
-    ...change,
-  });
 
   beforeEach(() => {
     cache.settings = [];
@@ -367,17 +333,23 @@ describe("a server's Live notices", () => {
     cache.liveNotices = true;
     cache.servers = [{ id: "s1", default_notify_level: "mentions" }];
     expect(actionsFor(server).live).toBe(false);
-    cache.settings = [own({ level: "all" })];
+    cache.settings = [fakeSetting("server", "s1", { level: "all" })];
     expect(actionsFor(server).live).toBe(true);
-    cache.settings = [own({ level: "all", live: false })];
+    cache.settings = [
+      fakeSetting("server", "s1", { level: "all", live: false }),
+    ];
     expect(actionsFor(server).live).toBe(false);
-    cache.settings = [own({ level: "none", live: true })];
+    cache.settings = [
+      fakeSetting("server", "s1", { level: "none", live: true }),
+    ];
     cache.liveNotices = false;
     expect(actionsFor(server).live).toBe(true);
   });
 
   it("saves the choice explicitly, with level and mute as they are", () => {
-    cache.settings = [own({ level: "mentions", muted: true })];
+    cache.settings = [
+      fakeSetting("server", "s1", { level: "mentions", muted: true }),
+    ];
     void actionsFor(server).setLive(true);
     expect(cache.change).toHaveBeenCalledWith("server", "s1", {
       level: "mentions",

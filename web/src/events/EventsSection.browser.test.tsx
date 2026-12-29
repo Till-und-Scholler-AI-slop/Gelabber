@@ -142,10 +142,7 @@ beforeEach(() => {
       );
       return body === null
         ? new Response(null, { status: 204 })
-        : new Response(JSON.stringify(body), {
-            status,
-            headers: { "Content-Type": "application/json" },
-          });
+        : Response.json(body, { status });
     }),
   );
   useSession.setState({

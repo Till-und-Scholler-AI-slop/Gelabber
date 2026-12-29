@@ -8,7 +8,7 @@ import { render } from "vitest-browser-react";
 
 import "../index.css";
 import "./room.css";
-import type { Member, ServerDetail } from "../servers/types.ts";
+import type { Member } from "../servers/types.ts";
 import type { CallEntry } from "../ws/protocol.ts";
 
 const sent = vi.hoisted(() => vi.fn());
@@ -22,84 +22,29 @@ vi.mock("../auth/store.ts", () => ({
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
-  // A plain link with the row's attributes, without the router.
-  Link: (props: Record<string, unknown>) => (
-    <a
-      href="#channel"
-      {...Object.fromEntries(
-        Object.entries(props).filter(
-          ([name]) => name !== "to" && name !== "params",
-        ),
-      )}
-    />
-  ),
-  useNavigate: () => () => Promise.resolve(),
+  ...(await import("../components/plainLink.testing.ts")),
 }));
 
 import { ChannelList } from "../components/ChannelSidebar.tsx";
 import { useSidebarRows } from "../components/voiceRows.ts";
 import { CallLine, CallStatusDialog } from "./CallStatus.tsx";
 import { applyVoiceSig, applyVoiceStatus, resetVoiceRoster } from "./roster.ts";
+import { fakeChannel, fakeServerDetail } from "../servers/fixtures.testing.ts";
+import { quietList } from "../components/channelList.testing.tsx";
 
 const created_at = "2026-09-13T00:00:00Z";
-const server: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const server = fakeServerDetail({
   id: "s1",
   name: "Spieleabend",
   owner_id: "bob",
   created_at,
   role: "member",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [
-    {
-      id: "sofa",
-      server_id: "s1",
-      category_id: null,
-      name: "Sofa",
-      kind: "voice",
-      created_at,
-      limited: false,
-      role_ids: [],
-      user_limit: null,
-      audio_quality: "standard",
-      topic: null,
-      content_warning: null,
-    },
-  ],
+  channels: [fakeChannel("sofa", { name: "Sofa", kind: "voice", created_at })],
   members: ["ada", "bob"].map(
     (user_id) => ({ user_id, name: user_id, avatar_url: null }) as Member,
   ),
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 /** The gateway's snapshot: `people` sit in "Sofa". */
 function seated(people: string[], calls?: CallEntry[]) {
@@ -113,7 +58,6 @@ function seated(people: string[], calls?: CallEntry[]) {
 }
 const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
 
-const noop = () => {};
 function Screen() {
   const [editing, setEditing] = useState(false);
   return (
@@ -137,16 +81,7 @@ function Screen() {
           rows={useSidebarRows(server)}
           activeChannelId={undefined}
           voiceChannelId={null}
-          liveChannels={{}}
-          manageChannels={false}
-          onEditChannel={noop}
-          onDuplicateChannel={() => {}}
-          onCreateChannel={noop}
-          onEditCategory={noop}
-          onOpenProfile={noop}
-          onSetStatus={noop}
-          onChannelNotifications={noop}
-          onCategoryNotifications={noop}
+          {...quietList}
         />
       </div>
     </>

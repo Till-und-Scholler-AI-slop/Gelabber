@@ -838,14 +838,13 @@ export async function sample({ deadlineEpochMs } = {}) {
       continue;
     }
     const entries = [...report.values()];
-    audioRtpTracks.set(
-      pc,
+    const rtpTrackIds = (kind) =>
       new Set(
         entries
           .filter(
             (s) =>
               s.type === "inbound-rtp" &&
-              (s.kind ?? s.mediaType) === "audio" &&
+              (s.kind ?? s.mediaType) === kind &&
               s.packetsReceived > 0,
           )
           .map(
@@ -853,25 +852,9 @@ export async function sample({ deadlineEpochMs } = {}) {
               s.trackIdentifier ?? report.get(s.receiverId)?.trackIdentifier,
           )
           .filter((id) => typeof id === "string"),
-      ),
-    );
-    videoRtpTracks.set(
-      pc,
-      new Set(
-        entries
-          .filter(
-            (s) =>
-              s.type === "inbound-rtp" &&
-              (s.kind ?? s.mediaType) === "video" &&
-              s.packetsReceived > 0,
-          )
-          .map(
-            (s) =>
-              s.trackIdentifier ?? report.get(s.receiverId)?.trackIdentifier,
-          )
-          .filter((id) => typeof id === "string"),
-      ),
-    );
+      );
+    audioRtpTracks.set(pc, rtpTrackIds("audio"));
+    videoRtpTracks.set(pc, rtpTrackIds("video"));
     const selected = [];
     for (const transport of entries.filter(
       (s) => s.type === "transport" && s.selectedCandidatePairId,

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { CallEntry, SigEvent } from "../ws/protocol.ts";
 import {
   EMPTY_WATCHES,
-  VOICE_ICON_SLOT_PX,
   applyLiveStart,
   applyVoiceJoin,
   applyVoiceLeave,
@@ -49,7 +48,6 @@ describe("voice roster", () => {
     });
     applyVoiceLeave("s1", "u1");
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")).toBeNull();
-    expect(VOICE_ICON_SLOT_PX).toBe(32);
   });
 
   it("tracks several people live in one channel, in the order they started", () => {
@@ -73,7 +71,7 @@ describe("voice roster", () => {
 
   it("clears live when the streamer leaves and restores it from a snap", () => {
     applyVoiceJoin("s1", "u1", "voice");
-    applyLiveStart("s1", "voice", "u1", "s");
+    applyLiveStart("s1", "voice", "u1");
     applyVoiceLeave("s1", "u1");
     expect(liveIn(useVoiceRoster.getState().live, "s1", "voice")).toEqual([]);
     applyVoiceSnap("s1", [
@@ -124,8 +122,8 @@ describe("voice roster", () => {
   it("keeps someone where they are when another channel's leave comes", () => {
     // Live in b; a second device's seat in a leaves.
     applyVoiceJoin("s1", "u1", "b");
-    applyLiveStart("s1", "b", "u1", "s");
-    applyLiveStart("s1", "a", "u1", "s");
+    applyLiveStart("s1", "b", "u1");
+    applyLiveStart("s1", "a", "u1");
     applyVoiceSig({ op: "sig", t: "l", s: "s1", c: "a", u: "u1" });
     const state = useVoiceRoster.getState();
     expect(liveIn(state.live, "s1", "a")).toEqual([]);

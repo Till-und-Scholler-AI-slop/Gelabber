@@ -24,36 +24,19 @@ vi.mock("../servers/queries.ts", () => ({
 }));
 
 import { MemberActions } from "./MemberActions.tsx";
+import { fakeMember, fakeRole } from "../servers/fixtures.testing.ts";
 
-const member = (overrides: Partial<Member> = {}): Member => ({
-  user_id: "jonas",
-  name: "Jonas",
-  username: "jonas",
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-01-01T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: "member",
-  role_ids: [],
-  ...overrides,
-});
-const rank = (id: string, position: number): ServerRole => ({
-  id,
-  server_id: "s",
-  name: id,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at: "2026-01-01T00:00:00Z",
-});
+const member = (overrides: Partial<Member> = {}): Member =>
+  fakeMember("jonas", "Jonas", {
+    joined_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  });
+const rank = (id: string, position: number): ServerRole =>
+  fakeRole(id, id, {
+    server_id: "s",
+    position,
+    created_at: "2026-01-01T00:00:00Z",
+  });
 // The caller ("self") holds Moderation, below Admins and above Stammgäste.
 const server: Pick<
   ServerDetail,

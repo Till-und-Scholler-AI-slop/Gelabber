@@ -12,69 +12,26 @@ import { serverKeys, useServer } from "../servers/queries.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
 import { RolesEditor } from "./ServerRoles.tsx";
+import {
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
 
-const created_at = "2026-12-01T00:00:00Z";
-const role = (id: string, name: string, position: number): ServerRole => ({
-  id,
-  server_id: "s1",
-  name,
-  color: "blue",
-  color2: null,
-  icon: null,
-  permissions: [],
-  position,
-  hoist: false,
-  mentionable: false,
-  self_assignable: false,
-  description: null,
-  created_at,
-});
-const member = (user_id: string, role_ids: string[]): Member => ({
-  user_id,
-  name: user_id,
-  username: user_id.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: created_at,
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids,
-});
+const role = (id: string, name: string, position: number): ServerRole =>
+  fakeRole(id, name, { position });
+const member = (user_id: string, role_ids: string[]): Member =>
+  fakeMember(user_id, user_id, {
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  });
 // Max holds Moderation: below Admins, above Stammgäste and Gäste.
-const SERVER: ServerDetail = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
+const SERVER = fakeServerDetail({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
-  created_at,
   role: "member",
   permissions: ["manage_server"],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
   members: [member("lena", []), member("max", ["r-mod"])],
   roles: [
     role("r-admin", "Admins", 0),
@@ -82,13 +39,7 @@ const SERVER: ServerDetail = {
     role("r-reg", "Stammgäste", 2),
     role("r-guest", "Gäste", 3),
   ],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 const orders: unknown[] = [];
 /** Each `PATCH /api/roles/{id}`: the role id and the body. */
@@ -172,11 +123,7 @@ beforeEach(() => {
         holdersOf.set(holders[1]!, after);
         body = { role_id: holders[1], user_ids: after };
       }
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -189,7 +136,7 @@ afterEach(() => {
 });
 
 /** The editor on the cached server, so an optimistic write shows. */
-function Editor({ initial = "r-guest" }: { initial?: string }) {
+function Editor({ initial }: { initial: string }) {
   const { data } = useServer("s1");
   return data ? <RolesEditor server={data} initial={initial} /> : null;
 }
@@ -245,18 +192,7 @@ const names = () =>
   );
 
 it("moves only roles below one's own, sending the whole order", async () => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  });
-  client.setQueryData(
-    serverKeys.detail("max", scopeGeneration(), "s1"),
-    SERVER,
-  );
-  await render(
-    <QueryClientProvider client={client}>
-      <Editor />
-    </QueryClientProvider>,
-  );
+  await renderEditor(SERVER, "r-guest");
 
   // Max may not move Admins or his own Moderation, nor past it.
   await expect
@@ -457,29 +393,13 @@ const TEAM: ServerDetail = {
   ],
 };
 
-async function openTeam(user: string, initial: string) {
-  useSession.setState({
-    status: "authenticated",
-    user: { id: user, name: user, email: `${user}@example.test` } as never,
-  });
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-  });
-  client.setQueryData(serverKeys.detail(user, scopeGeneration(), "s1"), TEAM);
-  await render(
-    <QueryClientProvider client={client}>
-      <Editor initial={initial} />
-    </QueryClientProvider>,
-  );
-}
-
 const holderNames = () =>
   [...document.querySelectorAll(".role-members__name")].map(
     (name) => name.textContent,
   );
 
 it("adds several members in one request and removes one in another", async () => {
-  await openTeam("max", "r-guest");
+  await renderEditor(TEAM, "r-guest");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   expect(holderNames()).toEqual(["Mira"]);
 
@@ -519,7 +439,7 @@ it("adds several members in one request and removes one in another", async () =>
 });
 
 it("locks a role at or above one's own", async () => {
-  await openTeam("max", "r-admin");
+  await renderEditor(TEAM, "r-admin");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   await expect
     .element(page.getByText(/^Diese Rolle steht nicht unter deiner höchsten/))
@@ -533,7 +453,7 @@ it("locks a role at or above one's own", async () => {
 });
 
 it("disables adding a role with a right one lacks, saying so", async () => {
-  await openTeam("max", "r-live");
+  await renderEditor(TEAM, "r-live");
   await page.getByRole("tab", { name: "Mitglieder (0)" }).click();
   await expect
     .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
@@ -545,7 +465,7 @@ it("disables adding a role with a right one lacks, saying so", async () => {
 });
 
 it("keeps one's own last Server verwalten", async () => {
-  await openTeam("kai", "r-help");
+  await renderEditor(TEAM, "r-help", "kai");
   await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
   await expect
     .element(page.getByRole("button", { name: "Kai entfernen" }))
@@ -682,7 +602,7 @@ it("duplicates a role below itself and opens the copy (GEL-323)", async () => {
 });
 
 it("does not duplicate a role above one's own or with a right one lacks", async () => {
-  await openTeam("max", "r-admin");
+  await renderEditor(TEAM, "r-admin");
   await expect
     .element(page.getByRole("button", { name: "Rolle duplizieren" }))
     .toBeDisabled();

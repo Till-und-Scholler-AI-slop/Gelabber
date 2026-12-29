@@ -55,30 +55,19 @@ vi.mock("../servers/queries.ts", () => ({
 }));
 
 import { NotificationSettingsForm } from "./NotificationSettingsDialog.tsx";
-
-const setting = (
-  scope: "server" | "channel",
-  id: string,
-  change: Partial<NotificationSetting>,
-): NotificationSetting => ({
-  scope,
-  id,
-  level: null,
-  muted: false,
-  muted_until: null,
-  voice: false,
-  live: null,
-  suppress_everyone: false,
-  ...change,
-});
+import { fakeSetting } from "../messages/notificationSettings.testing.ts";
 
 describe("a server's notification dialog", () => {
   it("ignores @everyone and @here and keeps the rest, and resets a channel", async () => {
     // Muted until turned back on, on "Nur @Erwähnungen", with the voice
     // push on; #spiele has a level of its own and is muted.
     cache.settings = [
-      setting("server", "s1", { level: "mentions", muted: true, voice: true }),
-      setting("channel", "c2", { level: "none", muted: true }),
+      fakeSetting("server", "s1", {
+        level: "mentions",
+        muted: true,
+        voice: true,
+      }),
+      fakeSetting("channel", "c2", { level: "none", muted: true }),
     ];
     await render(
       <NotificationSettingsForm

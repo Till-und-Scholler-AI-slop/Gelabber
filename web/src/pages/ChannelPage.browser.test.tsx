@@ -15,8 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import type { SocketLike } from "../ws/client.ts";
-
 const wire = vi.hoisted(() => ({
   gateway: null as unknown,
   socket: null as unknown,
@@ -95,110 +93,34 @@ import type { Channel, ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
 import { useRealtimeBridge } from "../ws/useRealtime.ts";
 import { ChannelPage } from "./ChannelPage.tsx";
-
-class Socket implements SocketLike {
-  private listeners = new Map<
-    string,
-    Set<(event: { data?: string }) => void>
-  >();
-  send() {}
-  close() {
-    this.emit("close");
-  }
-  addEventListener(type: string, handler: (event: { data?: string }) => void) {
-    const listeners = this.listeners.get(type) ?? new Set();
-    listeners.add(handler);
-    this.listeners.set(type, listeners);
-  }
-  removeEventListener(
-    type: string,
-    handler: (event: { data?: string }) => void,
-  ) {
-    this.listeners.get(type)?.delete(handler);
-  }
-  emit(type: string, data?: string) {
-    for (const handler of this.listeners.get(type) ?? []) handler({ data });
-  }
-  frame(data: unknown) {
-    this.emit("message", JSON.stringify(data));
-  }
-}
+import {
+  fakeChannel,
+  fakeMember,
+  fakeRole,
+  fakeServerDetail,
+} from "../servers/fixtures.testing.ts";
+import { signIn } from "../auth/session.testing.ts";
+import { TestSocket } from "../ws/socket.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
-const channel = (id: string): Channel => ({
-  id,
-  server_id: "s1",
-  category_id: null,
-  name: id,
-  kind: "text",
-  created_at,
-  limited: false,
-  role_ids: [],
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
-const server = (channels: string[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id: "s1",
-  name: "Spieleabend",
-  owner_id: "jonas",
-  created_at,
-  role: "member",
-  permissions: ["send_messages"],
-  member_permissions: ["send_messages"],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: channels.map(channel),
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+const channel = (id: string): Channel => fakeChannel(id);
+const server = (channels: string[]): ServerDetail =>
+  fakeServerDetail({
+    id: "s1",
+    name: "Spieleabend",
+    owner_id: "jonas",
+    role: "member",
+    permissions: ["send_messages"],
+    member_permissions: ["send_messages"],
+    channels: channels.map(channel),
+  });
 
 let served: ServerDetail;
-let socket: Socket;
+let socket: TestSocket;
 
 beforeEach(() => {
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
-  socket = new Socket();
+  signIn("lena", "Lena", { created_at });
+  socket = new TestSocket();
   const gateway = new Gateway({ open: () => socket });
   gateway.start();
   socket.emit("open");
@@ -214,11 +136,7 @@ beforeEach(() => {
           : path === "/api/friends"
             ? { friends: [], incoming: [], outgoing: [] }
             : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });
@@ -446,34 +364,9 @@ describe("a channel's topic (GEL-186)", () => {
 
 // GEL-92: a text channel may let only some roles write.
 describe("a text channel that lets only some roles write", () => {
-  const lena = (role_ids: string[]) => ({
-    user_id: "lena",
-    name: "Lena",
-    username: "lena",
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: created_at,
-    deactivated: false,
-    bot: false,
-    role: "member" as const,
-    role_ids,
-  });
-  const role = (id: string, name: string, position: number) => ({
-    id,
-    server_id: "s1",
-    name,
-    color: "blue" as const,
-    color2: null,
-    icon: null,
-    permissions: [],
-    position,
-    hoist: false,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
-    created_at,
-  });
+  const lena = (role_ids: string[]) => fakeMember("lena", "Lena", { role_ids });
+  const role = (id: string, name: string, position: number) =>
+    fakeRole(id, name, { position });
   const limitedTo = (
     send_role_ids: string[],
     own: string[],
@@ -667,34 +560,12 @@ it("says to accept the rules in place of the field until the member did", async 
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {
-  const person = (user_id: string, name: string) => ({
-    user_id,
-    name,
-    username: name.toLowerCase(),
-    avatar_url: null,
-    nickname: null,
-    server_avatar_url: null,
-    joined_at: created_at,
-    deactivated: false,
-    bot: false,
-    role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
-    role_ids: [],
-  });
-  const role = (id: string, name: string, position: number) => ({
-    id,
-    server_id: "s1",
-    name,
-    color: "blue" as const,
-    color2: null,
-    icon: null,
-    permissions: [],
-    position,
-    hoist: false,
-    mentionable: false,
-    self_assignable: false,
-    description: null,
-    created_at,
-  });
+  const person = (user_id: string, name: string) =>
+    fakeMember(user_id, name, {
+      role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
+    });
+  const role = (id: string, name: string, position: number) =>
+    fakeRole(id, name, { position });
   const start = () => page.getByRole("region", { name: "Anfang" });
 
   it("says whom a limited channel is for, and nothing for an open one", async () => {
@@ -783,21 +654,7 @@ describe("a DM peer's new profile (pf)", () => {
   it("reaches the cached server through the bridge", async () => {
     served = {
       ...server(["allgemein"]),
-      members: [
-        {
-          user_id: "bea",
-          name: "Bea",
-          username: "bea",
-          avatar_url: null,
-          nickname: null,
-          server_avatar_url: null,
-          joined_at: created_at,
-          deactivated: false,
-          bot: false,
-          role: "member",
-          role_ids: [],
-        },
-      ],
+      members: [fakeMember("bea", "Bea")],
     };
     const { client } = await mount("allgemein");
 
@@ -864,37 +721,12 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
       permissions: ["administrator"],
       member_permissions: ["view_channels", "send_messages"],
       roles: [
-        {
-          id: "r-mod",
-          server_id: "s1",
-          name: "Moderation",
-          color: "blue",
-          color2: null,
-          icon: null,
+        fakeRole("r-mod", "Moderation", {
           permissions: ["moderate_members"],
           position: 0,
-          hoist: false,
-          mentionable: false,
-          self_assignable: false,
-          description: null,
-          created_at,
-        },
+        }),
       ],
-      members: [
-        {
-          user_id: "lena",
-          name: "Lena",
-          username: "lena",
-          avatar_url: null,
-          nickname: null,
-          server_avatar_url: null,
-          joined_at: created_at,
-          deactivated: false,
-          bot: false,
-          role: "owner",
-          role_ids: [],
-        },
-      ],
+      members: [fakeMember("lena", "Lena", { role: "owner" })],
     };
     startPreview({ server: "s1", roles: ["r-mod"] });
     try {

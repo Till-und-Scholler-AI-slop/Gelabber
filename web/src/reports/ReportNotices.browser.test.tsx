@@ -9,9 +9,9 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
   api: sent.api,
 }));
 
-import { useSession } from "../auth/store.ts";
 import { ReportNotices } from "./ReportNotices.tsx";
 import type { ReportNotice } from "./types.ts";
+import { signIn } from "../auth/session.testing.ts";
 
 const notices: ReportNotice[] = [
   {
@@ -33,19 +33,7 @@ beforeEach(() => {
   sent.api.mockImplementation(async (path: string) =>
     path === "/report-notices" ? notices : null,
   );
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "ada",
-      email: "ada@example.com",
-      name: "Ada",
-      username: "ada",
-      username_chosen: true,
-      avatar_url: null,
-      created_at: "2026-01-01T00:00:00.000Z",
-      locale: "de",
-    },
-  });
+  signIn("ada", "Ada");
 });
 
 describe("Hinweise on the overview (GEL-136)", () => {

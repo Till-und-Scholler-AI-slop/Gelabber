@@ -52,6 +52,7 @@ import { applyCallStatus, forgetLeftCallRing } from "../voice/callRing.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { DmChannelPage } from "./DmChannelPage.tsx";
+import { signIn } from "../auth/session.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
 const dm = (id: string, peer: string): DirectMessage => ({
@@ -105,19 +106,7 @@ function show(channelId: string) {
 beforeEach(() => {
   localStorage.clear();
   profileFails = false;
-  useSession.setState({
-    status: "authenticated",
-    user: {
-      id: "lena",
-      email: "lena@example.com",
-      name: "Lena",
-      username: "lena",
-      username_chosen: true,
-      avatar_url: null,
-      created_at,
-      locale: "de",
-    },
-  });
+  signIn("lena", "Lena", { created_at });
   client = new QueryClient({
     defaultOptions: { queries: { retryDelay: 0 } },
   });
@@ -144,11 +133,7 @@ beforeEach(() => {
           new Response(JSON.stringify({ code: "internal" }), { status: 500 }),
         );
       const body = user ? card(user, { bio: "Baut Brücken." }) : [];
-      return Promise.resolve(
-        new Response(JSON.stringify(body), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json(body));
     }),
   );
 });

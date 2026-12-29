@@ -4,22 +4,15 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useSession } from "../auth/session.ts";
-import type { Member, Server, ServerDetail } from "../servers/types.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
 import { MemberActions } from "./MemberActions.tsx";
+import { fakeMember, fakeServer } from "../servers/fixtures.testing.ts";
 
-const member = (user_id: string, name: string): Member => ({
-  user_id,
-  name,
-  username: name.toLowerCase(),
-  avatar_url: null,
-  nickname: null,
-  server_avatar_url: null,
-  joined_at: "2026-01-01T00:00:00Z",
-  deactivated: false,
-  bot: false,
-  role: user_id === "lena" ? "owner" : "member",
-  role_ids: [],
-});
+const member = (user_id: string, name: string): Member =>
+  fakeMember(user_id, name, {
+    joined_at: "2026-01-01T00:00:00Z",
+    role: user_id === "lena" ? "owner" : "member",
+  });
 const SERVER: Pick<
   ServerDetail,
   "id" | "name" | "role" | "permissions" | "owner_id" | "members" | "roles"
@@ -34,37 +27,14 @@ const SERVER: Pick<
 };
 
 /** The server as Lena sees it once it is Jonas's (GEL-134). */
-const HANDED_OVER: Server = {
+const HANDED_OVER = fakeServer({
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",
   created_at: "2026-01-01T00:00:00Z",
   role: "member",
   permissions: [],
-  member_permissions: [],
-  default_notify_level: "all",
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-};
+});
 
 /** The JSON body of each kick or ban the page sent. */
 let removals: { path: string; body: unknown }[] = [];
@@ -91,11 +61,7 @@ beforeEach(() => {
       }
       if (url.endsWith("/transfer")) {
         transfers.push(JSON.parse(String(init?.body)));
-        return Promise.resolve(
-          new Response(JSON.stringify(HANDED_OVER), {
-            headers: { "Content-Type": "application/json" },
-          }),
-        );
+        return Promise.resolve(Response.json(HANDED_OVER));
       }
       if (url.endsWith("/nickname")) {
         timeouts.push({ method: init?.method ?? "GET", path: url });
@@ -113,17 +79,10 @@ beforeEach(() => {
           body: JSON.parse(String(init?.body)),
         });
         return Promise.resolve(
-          new Response(
-            JSON.stringify({ timeout_until: "2999-01-01T00:00:00Z" }),
-            { headers: { "Content-Type": "application/json" } },
-          ),
+          Response.json({ timeout_until: "2999-01-01T00:00:00Z" }),
         );
       }
-      return Promise.resolve(
-        new Response(JSON.stringify({ csrf_token: "csrf" }), {
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
+      return Promise.resolve(Response.json({ csrf_token: "csrf" }));
     }),
   );
 });

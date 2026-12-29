@@ -12,52 +12,26 @@ import { getServer } from "./api.ts";
 import { serverKeys, updateChannelOptions } from "./queries.ts";
 import { followStarterNames, starterName } from "./starterNames.ts";
 import type { ServerDetail } from "./types.ts";
+import { fakeChannel, fakeServerDetail } from "./fixtures.testing.ts";
 
 const created_at = "2026-12-01T00:00:00Z";
-const row = { server_id: "s1", created_at, limited: false, role_ids: [] };
-const channel = (id: string, name: string, starter_key?: string) => ({
-  ...row,
-  id,
-  name,
-  starter_key,
-  category_id: "text",
-  kind: "text",
-  user_limit: null,
-  audio_quality: "standard",
-  topic: null,
-  content_warning: null,
-});
+const row = {
+  server_id: "s1",
+  created_at,
+  limited: false,
+  role_ids: [],
+  send_limited: false,
+  send_role_ids: [],
+};
+const channel = (id: string, name: string, starter_key?: string) =>
+  fakeChannel(id, { name, starter_key, category_id: "text" });
 // As the API sends a server whose creator writes German.
-const stored = {
-  default_notify_level: "all",
-  afk_channel_id: null,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  afk_timeout_s: 900,
+const stored = fakeServerDetail({
   id: "s1",
   name: "Werkstatt",
   owner_id: "u1",
-  created_at,
   role: "owner",
   permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
   categories: [
     { ...row, id: "text", name: "Textkanäle", starter_key: "text_channels" },
     { ...row, id: "own", name: "Sprachkanäle" },
@@ -67,15 +41,7 @@ const stored = {
     channel("own", "allgemein"),
     channel("later", "neues", "from_a_newer_server"),
   ],
-  members: [],
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-};
+});
 
 let client: QueryClient;
 let stop: () => void;

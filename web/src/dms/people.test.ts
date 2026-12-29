@@ -3,51 +3,21 @@ import { describe, expect, it } from "vitest";
 import type { Member, ServerDetail } from "../servers/types.ts";
 import { dmCandidates, filterCandidates } from "./people.ts";
 import type { DirectMessage } from "./types.ts";
+import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
 const created_at = "2026-09-13T00:00:00Z";
 const member = (user_id: string, name: string) =>
   ({ user_id, name, avatar_url: null }) as Member;
-const server = (id: string, name: string, members: Member[]): ServerDetail => ({
-  default_notify_level: "all",
-  afk_channel_id: null,
-  afk_timeout_s: 900,
-  system_channel_id: null,
-  banner_url: null,
-  description: "",
-  role_choice: false,
-  join_approval: false,
-  join_request_prompt: null,
-  join_message_required: false,
-  needs_rules: false,
-  rail_folder: null,
-  stats_since: "2026-12-21T00:00:00Z",
-  adult: false,
-  adult_notice: false,
-  accent: null,
-  whiteboard: true,
-  webhooks: true,
-  id,
-  name,
-  owner_id: "me",
-  created_at,
-  role: "member",
-  permissions: [],
-  member_permissions: [],
-  blocked: false,
-  timeout_until: null,
-  waiting_until: null,
-  joins_pause: null,
-  categories: [],
-  channels: [],
-  members,
-  roles: [],
-  emoji: [],
-  welcome: null,
-  directory_join_mode: null,
-  channel_notices: [],
-  forums: true,
-  rules: null,
-});
+const server = (id: string, name: string, members: Member[]): ServerDetail =>
+  fakeServerDetail({
+    id,
+    name,
+    owner_id: "me",
+    created_at,
+    role: "member",
+    permissions: [],
+    members,
+  });
 const dm = (id: string, peer: string): DirectMessage => ({
   id,
   kind: "dm",
