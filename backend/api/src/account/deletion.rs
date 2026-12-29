@@ -26,7 +26,9 @@
 //!    DM with someone who stays is kept for them, with their messages;
 //!    then it leaves its groups (GEL-311), one per transaction and without
 //!    a line: the members are told (`op: "group"`), and the last member to
-//!    go deletes the group with its messages;
+//!    go deletes the group with its messages; then what it drew on the
+//!    whiteboards goes (GEL-284), one board per transaction, each told to
+//!    its viewers;
 //! 3. uploads not bound to a message;
 //! 4. last, the avatar, recent avatar and banner objects (queued in
 //!    `storage_cleanup`), the images of the person's feedback (unset, so the

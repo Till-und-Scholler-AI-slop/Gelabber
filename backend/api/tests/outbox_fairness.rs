@@ -130,7 +130,7 @@ async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
                 .unwrap()
         })
         .collect();
-    assert_eq!(revisions.len(), state.ws_replay.min(32));
+    assert_eq!(revisions.len(), 8);
     // Redis replay is newest-first, so revisions strictly descend.
     assert!(revisions.windows(2).all(|pair| pair[0] > pair[1]));
 }

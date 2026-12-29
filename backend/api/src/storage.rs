@@ -196,7 +196,7 @@ impl ObjectStore {
             Self::Minio(store) if store.inner.delivery == AttachmentDelivery::Proxy => {
                 store.stream(key, range).await.map(ObjectBody::Stream)
             }
-            Self::Minio(store) => store.get_at(key, disposition, Some(content_type), now),
+            Self::Minio(store) => store.get_at(key, disposition, content_type, now),
         }
     }
 
@@ -505,15 +505,13 @@ impl MinioStore {
         &self,
         key: &str,
         disposition: Option<&str>,
-        content_type: Option<&str>,
+        content_type: &str,
         now: SystemTime,
     ) -> Result<ObjectBody, StoreError> {
         let mut action = self.inner.public.get_object(Some(&self.inner.creds), key);
-        if let Some(content_type) = content_type {
-            action
-                .query_mut()
-                .insert("response-content-type", content_type.to_owned());
-        }
+        action
+            .query_mut()
+            .insert("response-content-type", content_type.to_owned());
         // Signed into the URL, so MinIO answers with it: the object never
         // changes, and the link outlives this cache time (see GET_WINDOW).
         action.query_mut().insert(
@@ -903,7 +901,14 @@ mod tests {
         // 2026-10-12T10:00:00Z, the start of a window.
         let start = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
         assert_eq!(get_window(start).1, 1_800);
-        let at = |secs| link(store.get_at("att/x", None, None, start + Duration::from_secs(secs)));
+        let at = |secs| {
+            link(store.get_at(
+                "att/x",
+                None,
+                "image/png",
+                start + Duration::from_secs(secs),
+            ))
+        };
         let first = at(0);
         assert_eq!(first, at(1));
         assert_eq!(first, at(1_799));
@@ -933,7 +938,7 @@ mod tests {
     fn minio_link_signs_the_vouched_content_type() {
         let store = minio();
         let now = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
-        let url = link(store.get_at("att/x", None, Some("text/plain; charset=utf-8"), now));
+        let url = link(store.get_at("att/x", None, "text/plain; charset=utf-8", now));
         assert_eq!(
             query(&url, "response-content-type").as_deref(),
             Some("text/plain; charset=utf-8")
@@ -945,14 +950,14 @@ mod tests {
         let store = minio();
         let now = UNIX_EPOCH + Duration::from_secs(1_791_799_200);
         let disposition = "attachment; filename=\"B_r.png\"; filename*=UTF-8''B%C3%A4r.png";
-        let url = link(store.get_at("att/x", Some(disposition), None, now));
+        let url = link(store.get_at("att/x", Some(disposition), "image/png", now));
         assert_eq!(
             query(&url, "response-content-disposition").as_deref(),
             Some(disposition)
         );
         assert!(query(&url, "X-Amz-Signature").is_some(), "{url}");
         // The display link of the same window stays as it was.
-        assert_ne!(url, link(store.get_at("att/x", None, None, now)));
+        assert_ne!(url, link(store.get_at("att/x", None, "image/png", now)));
     }
 
     #[test]

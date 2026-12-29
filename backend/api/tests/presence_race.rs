@@ -97,7 +97,7 @@ async fn lost_users(left_in_set: bool) -> usize {
             .iter()
             .map(|&(id, _)| {
                 let g = g.clone();
-                tokio::spawn(async move { g.announce_server(id, server_id).await.unwrap() })
+                tokio::spawn(async move { g.announce_servers(id, &[server_id]).await.unwrap() })
             })
             .collect();
         for task in announces {

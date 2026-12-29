@@ -54,14 +54,13 @@ pub struct AppState {
     pub gateway: Gateway,
     /// Socket table and Redis subscriber.
     pub connections: ConnTable,
-    /// Sequenced chat log (`publish` / `catch_up`).
+    /// Sequenced chat log (`publish` / `catch_up_epoch`).
     pub events: EventLog,
     /// Voice roster: seats and publications.
     pub voice: VoiceRoster,
     pub ws_heartbeat: Duration,
     pub ws_dead: Duration,
     pub ws_idle: Duration,
-    pub ws_replay: usize,
     /// How long one subscribe's replay may take to write ([`REPLAY_DEADLINE`]).
     pub ws_replay_deadline: Duration,
     pub ice_servers: Vec<IceServer>,
@@ -450,7 +449,6 @@ impl AppState {
             ws_heartbeat: config.ws_heartbeat,
             ws_dead: config.ws_dead,
             ws_idle: config.ws_idle,
-            ws_replay: config.ws_replay,
             ws_replay_deadline: REPLAY_DEADLINE,
             ice_servers: config.ice_servers.clone(),
             turn_auth_secret: config.turn_auth_secret.clone(),

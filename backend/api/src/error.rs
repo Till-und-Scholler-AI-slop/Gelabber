@@ -7,10 +7,10 @@
 //! `error` is a stable machine code the web client switches on, `fields`
 //! carries per-field codes (`required`, `invalid`, `too_short`, `too_long`,
 //! `taken`) so the UI can render them inline in its own language. `message`
-//! is a short English fallback (`update_required` excepted: it is for apps
-//! that predate the code, in the request's language). Internal failures
-//! never leak their cause into the body; the detail goes to the `error!`
-//! log line.
+//! is a short English fallback, except for `update_required` (for apps that
+//! predate the code) and `group_member_refused`, which are in the request's
+//! language. Internal failures never leak their cause into the body; the
+//! detail goes to the `error!` log line.
 //!
 //! A 5xx body also carries `request_id`, the id of the request that failed
 //! (`request_id.rs`, also in every response's `x-request-id` header and in

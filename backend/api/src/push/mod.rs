@@ -497,9 +497,9 @@ impl Payload<'_> {
             at: chrono::DateTime<chrono::Utc>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             recall: bool,
-            /// With `recall`: the conversation was read, nothing deleted. A
-            /// worker of the release before reads only `recall` and shows
-            /// the title and body in place of the message.
+            /// With `recall`: the conversation was read, nothing deleted. The
+            /// title and body show only where the browser displays the
+            /// declarative push itself, without the worker.
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             read: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
