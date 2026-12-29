@@ -1,6 +1,7 @@
 """Native bootstrap integrity and image-smoke failure contracts; the affinity check uses Linux in Docker on macOS."""
 import copy
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -268,11 +270,12 @@ class NextestPin(unittest.TestCase):
 
 class FakeRuntime:
     """Stateful Docker/HTTP stand-in to test cleanup and fail-closed gates."""
-    def __init__(self, media_ready=True, exit_code=0, term_stalls=False):
+    def __init__(self, media_ready=True, exit_code=0, term_stalls=False, early=()):
         self.revision = "a" * 40
         self.media_ready = media_ready
         self.exit_code = exit_code
         self.term_stalls = term_stalls
+        self.early = list(early)  # what the first polls run into
         self.containers = {}
         self.network = None
         self.calls = []
@@ -324,6 +327,8 @@ class FakeRuntime:
         self.clock += seconds
 
     def open(self, address, timeout):
+        if self.early:
+            raise self.early.pop(0)
         response = io.BytesIO(json.dumps({"status": "ready", "checks": {
             "redis": {"status": "ok"}, **({"media": {"status": "ok"}} if self.media_ready else {})}}).encode())
         response.status = 200
@@ -373,6 +378,14 @@ class ImageSmoke(unittest.TestCase):
         self.assertIsNone(runtime.network)
         media_run = next(call for call in runtime.calls if call[0] == "run" and call[-1] == "media-image")
         self.assertEqual(media_run[media_run.index("--publish") + 1], "127.0.0.1::8081")
+
+    def test_a_connection_closed_before_media_listens_is_tried_again(self):
+        """Docker's published port accepts it and closes it."""
+        early = (http.client.RemoteDisconnected("closed"), ConnectionResetError("reset"),
+                 http.client.IncompleteRead(b""), urllib.error.URLError("refused"))
+        report = FakeRuntime(early=early).run()
+        self.assertNotIn("error", report)
+        self.assertEqual(report["status"], "PASS")
 
     def test_redis_only_readiness_fails_and_cleans_running_media(self):
         runtime = FakeRuntime(media_ready=False)

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Exercise actual media image readiness and SIGTERM, using owned Docker resources."""
 import argparse
+import http.client
 import json
 import re
 import subprocess
 import time
-import urllib.error
 import urllib.request
 import uuid
 
@@ -143,7 +143,9 @@ def smoke(image, revision):
                         report["ready_checks"] = {name: payload["checks"][name]["status"]
                                                   for name in ("redis", "media")}
                         break
-            except (urllib.error.URLError, TimeoutError, ValueError):
+            # Docker's published port accepts a connection before media listens
+            # and closes it, which reads as a reset or an incomplete answer.
+            except (OSError, http.client.HTTPException, ValueError):
                 pass
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
         docker("kill", "--signal", "TERM", candidate["id"])
