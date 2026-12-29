@@ -69,8 +69,6 @@ crate::strings! {
         | "Two or more make a group.";
     new_message_limit = "Höchstens neun Personen." | "Nine people at most.";
     group_create = "Gruppe erstellen" | "Create group";
-    /// The first line of a group's history.
-    group_start = "Anfang der Gruppe." | "Start of the group.";
     /// The header's button that opens the group's name and members.
     group_details = "Gruppe: Name und Mitglieder" | "Group: name and members";
     group_name = "Gruppenname (optional)" | "Group name (optional)";

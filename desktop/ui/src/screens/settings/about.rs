@@ -48,6 +48,9 @@ fn instance(http: &Http) -> String {
     http.base().origin().ascii_serialization()
 }
 
+/// The terms of the emoji's names and search words.
+const UNICODE_LICENCE: &str = "https://www.unicode.org/license.txt";
+
 /// The licence notices shipped with `version`.
 fn notices_url(version: &str) -> String {
     format!(
@@ -95,6 +98,14 @@ pub fn area(ui: &mut Ui, app: &AppCtx, s: &mut State) {
     );
     if licences {
         open_link(ui.ctx(), &notices_url(VERSION));
+    }
+    ui.add_space(8.0);
+    let emoji = crate::screens::chat::emoji::licence();
+    if ui
+        .add(Link::new(&emoji).style(text::META).external())
+        .clicked()
+    {
+        open_link(ui.ctx(), UNICODE_LICENCE);
     }
 }
 
@@ -300,6 +311,11 @@ mod tests {
                 update::release_page(VERSION),
             ),
             (Role::Button, "Öffnen", notices_url(VERSION)),
+            (
+                Role::Link,
+                &crate::screens::chat::emoji::licence(),
+                UNICODE_LICENCE.to_owned(),
+            ),
         ] {
             // Each release adds notes above the legal links and licences.
             harness.get_by_role_and_label(role, label).scroll_to_me();

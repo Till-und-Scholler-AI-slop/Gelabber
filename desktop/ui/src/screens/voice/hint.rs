@@ -517,7 +517,8 @@ fn paint_strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, row: Rect, shown: &S
     if let Some(action) = shown.action {
         let button = Button::new(action.label()).small();
         let width = button.natural_width(ui);
-        let at = Rect::from_min_size(pos2(right - width, mid - 14.0), vec2(width, 28.0));
+        let height = crate::theme::control::SM;
+        let at = Rect::from_min_size(pos2(right - width, mid - height / 2.0), vec2(width, height));
         if ui.put(at, button).clicked() {
             act(ui.ctx(), app, server, channel, &shown.others, action);
         }

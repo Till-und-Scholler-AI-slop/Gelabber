@@ -67,6 +67,7 @@ mod thumbs;
 pub mod time;
 pub(crate) mod time_dialog;
 mod topic;
+mod tray;
 mod video_player;
 mod writing;
 
@@ -126,6 +127,8 @@ struct ChatState {
     /// A message shown in its context, per conversation.
     contexts: HashMap<Uuid, context::ContextState>,
     picker: emoji::PickerState,
+    /// The emoji in the composer's tray; `picker` is a message's.
+    tray: emoji::PickerState,
     gif: gif::GifState,
     requests: Vec<ChatRequest>,
     /// "Nachricht weiterleiten" (GEL-151); it stays when the reader goes on
@@ -727,8 +730,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // The composer's pickers close with the page that had them, as on
         // the web (a route change, back with Alt+←); the draft stays.
         if let Some(composer) = chat.composers.get_mut(&channel) {
-            composer.emoji_open = false;
-            composer.gif_open = false;
+            composer.tray = None;
             // The note on files left out goes with the page, as on the
             // web, where the composer is mounted afresh (GEL-8).
             composer.set_file_error(None);
@@ -737,6 +739,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // Opened, the conversation takes what is typed next (GEL-143).
         chat.composers.entry(channel).or_default().open_focus = true;
         chat.picker = Default::default();
+        chat.tray = Default::default();
         chat.gif = Default::default();
     }
     chat.shown = Some((channel, frame));
@@ -781,8 +784,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             author_frames(s, conv.server, channel),
         )
     });
-    let gifs =
-        composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
+    let gifs = client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.enabled));
     let unsent = client.with_state(|s| {
         s.messages(channel)
             .map_or(0, |h| h.pending.iter().filter(|p| p.stopped()).count())
@@ -1038,11 +1040,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         can_send_files: conv.can_send_files,
         polls: conv.request.is_none(),
         // A message request takes text alone (GEL-318): no GIF button.
-        gifs: if conv.request.is_some() {
-            composer::Gifs::Unknown
-        } else {
-            gifs
-        },
+        gifs: gifs && conv.request.is_none(),
         images: app.images,
         members: &conv.members,
         me: Some(me),
@@ -1668,7 +1666,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 }
             }
             ComposerAction::Gif(search) => {
-                composer_state.gif_open = true;
+                composer_state.tray = Some(tray::Tray::Gif);
                 chat.gif = gif::GifState::searching(&search);
             }
             ComposerAction::Message(name) => {
@@ -1816,7 +1814,7 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
             || p.poll_voters.is_some()
             || p.reactors.is_some()
     }) || composer.is_some_and(|c| {
-        c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.gif_open || c.emoji_open
+        c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.tray.is_some()
     })
         // A dialog over the page (quick switcher, profile…) owns Esc.
         || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -1992,6 +1990,8 @@ mod tests_text_files;
 mod tests_theme_file;
 #[cfg(test)]
 mod tests_topic;
+#[cfg(test)]
+mod tests_tray;
 #[cfg(test)]
 mod tests_uploads;
 #[cfg(test)]

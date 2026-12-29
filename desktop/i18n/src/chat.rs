@@ -402,8 +402,6 @@ crate::strings! {
     // Favourites and topics (GEL-351).
     gif_favourites = "Favoriten" | "Favourites";
     gif_fewer_favourites = "Weniger anzeigen" | "Show fewer";
-    gif_topics = "Themen" | "Topics";
-    gif_trending_title = "Angesagt" | "Trending";
     /// The topics: the word is the search it runs.
     gif_topic_hello = "Hallo" | "Hello";
     gif_topic_lol = "lol" | "lol";
@@ -1271,38 +1269,6 @@ pub fn gif_wait_minutes(minutes: u64) -> String {
     match get() {
         Locale::De => format!("{minutes} Min."),
         Locale::En => format!("{minutes} min"),
-    }
-}
-
-/// "{count} GIFs zu „{query}“".
-pub fn gif_found(count: u64, query: &str) -> String {
-    match get() {
-        Locale::De => plural(
-            count,
-            format!("{count} GIF zu „{query}“"),
-            format!("{count} GIFs zu „{query}“"),
-        ),
-        Locale::En => plural(
-            count,
-            format!("{count} GIF for “{query}”"),
-            format!("{count} GIFs for “{query}”"),
-        ),
-    }
-}
-
-/// "{count} angesagte GIFs".
-pub fn gif_trending(count: u64) -> String {
-    match get() {
-        Locale::De => plural(
-            count,
-            format!("{count} angesagtes GIF"),
-            format!("{count} angesagte GIFs"),
-        ),
-        Locale::En => plural(
-            count,
-            format!("{count} trending GIF"),
-            format!("{count} trending GIFs"),
-        ),
     }
 }
 

@@ -1,6 +1,6 @@
 use super::actions::{here, jump_to, message_path, open_message_link, react};
 use super::{
-    ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
+    ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, mentions,
     own_emoji, own_emoji::OwnEmoji, row, text_file, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
@@ -324,7 +324,7 @@ pub(super) fn overlays(
                 MenuChoice::React(emoji, add) => {
                     react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 }
-                MenuChoice::Picker => pane.picker = Some(id),
+                MenuChoice::Picker => pane.picker = Some((id, Default::default())),
                 MenuChoice::Entry(MenuEntry::CopySelection) => {
                     if let Some(text) = &target.selection {
                         clipboard::copy_message(&ctx, text, app.toasts);
@@ -460,7 +460,7 @@ pub(super) fn overlays(
     };
     super::reaction_dialog::show(&ctx, client, conv, pane, &mut chat.requests, me, own, now_t);
     // The reaction picker.
-    if let Some(id) = pane.picker {
+    if let Some((id, mut state)) = pane.picker.take() {
         let given = client.with_state(|s| {
             let message = s.find_message(id)?;
             let votes = super::reactions::votes(&pane.intents, id);
@@ -468,66 +468,20 @@ pub(super) fn overlays(
             Some(super::reactions::given_by(&shown, me))
         });
         let given = given.unwrap_or_default();
-        match emoji::show(
-            &ctx,
-            ("reaction", id),
-            texts::reactions_pick(),
-            me,
-            own,
-            &given,
-            &mut chat.picker,
-        ) {
-            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
-                let pane = chat.panes.entry(channel).or_default();
-                let add = !given.iter().any(|g| same_reaction(g, &emoji));
-                react(&ctx, client, pane, me, id, &emoji, add, now_t);
-                // With Shift the picker stays for the next reaction.
-                if !keep_open {
-                    pane.picker = None;
-                    chat.picker = Default::default();
-                }
-            }
-            Some(emoji::PickerEvent::Closed) => {
-                chat.panes.entry(channel).or_default().picker = None;
-                chat.picker = Default::default();
-            }
-            None => {}
+        let title = texts::reactions_pick();
+        let event = emoji::show(&ctx, ("reaction", id), title, me, own, &given, &mut state);
+        // With Shift the picker stays for the next reaction.
+        let mut stays = event.is_none();
+        if let Some(emoji::PickerEvent::Picked { emoji, keep_open }) = event {
+            let add = !given.iter().any(|g| same_reaction(g, &emoji));
+            react(&ctx, client, pane, me, id, &emoji, add, now_t);
+            stays = keep_open;
+        }
+        if stays {
+            pane.picker = Some((id, state));
         }
     }
-    // The composer's emoji picker.
-    let open = chat.composers.get(&channel).is_some_and(|c| c.emoji_open);
-    if open {
-        match emoji::show(
-            &ctx,
-            ("composer", channel),
-            texts::composer_insert_emoji(),
-            me,
-            own,
-            &[],
-            &mut chat.picker,
-        ) {
-            Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
-                emoji_usage::record(&ctx, me, &emoji, emoji_usage::Use::Insert);
-                let composer = chat.composers.entry(channel).or_default();
-                // With Shift the picker stays open and keeps the keyboard;
-                // the next emoji goes after this one.
-                composer.insert(&emoji, !keep_open);
-                if !keep_open {
-                    composer.emoji_open = false;
-                    chat.picker = Default::default();
-                }
-            }
-            Some(emoji::PickerEvent::Closed) => {
-                let composer = chat.composers.entry(channel).or_default();
-                composer.emoji_open = false;
-                // After picks with Shift the keyboard returns to the draft,
-                // as the web's dialog returns it to the page.
-                composer.focus = true;
-                chat.picker = Default::default();
-            }
-            None => {}
-        }
-    }
+    super::tray::show(ui, app, chat, channel, me, own);
     // The message editor's emoji picker.
     let pane = chat.panes.entry(channel).or_default();
     if pane.edit_ui.emoji_open {
@@ -656,33 +610,6 @@ pub(super) fn overlays(
                 ctx.memory_mut(|m| m.request_focus(row::editor_id(*id)));
             }
             TimeOutcome::Insert(token) => pane.edit_ui.insert_time(draft, &token),
-        }
-    }
-    // The composer's GIF picker.
-    let open = chat.composers.get(&channel).is_some_and(|c| c.gif_open);
-    if open {
-        match gif::show(&ctx, client, app.images, &mut chat.gif) {
-            Some(Some(picked)) => {
-                let composer = chat.composers.entry(channel).or_default();
-                composer.gif_open = false;
-                composer.focus = true;
-                if composer.holds_gifs() {
-                    composer.gif = Some(picked);
-                    composer.set_file_error(None);
-                } else {
-                    let reply = composer.reply.take().map(super::composer::Replying::sent);
-                    client.send_gif(channel, "", picked, reply);
-                    chat.panes.entry(channel).or_default().to_latest = true;
-                }
-                chat.gif = Default::default();
-            }
-            Some(None) => {
-                let composer = chat.composers.entry(channel).or_default();
-                composer.gif_open = false;
-                composer.focus = true;
-                chat.gif = Default::default();
-            }
-            None => {}
         }
     }
     // My optimistic votes end once the server agrees, or after a while.

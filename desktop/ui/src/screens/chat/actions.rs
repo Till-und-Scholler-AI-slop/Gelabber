@@ -276,7 +276,9 @@ pub(super) fn row_action(
                 .unwrap_or_default();
             react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
-        RowAction::Picker(id) => pane.picker = Some(id),
+        RowAction::Picker(id) => {
+            pane.picker = Some((id, super::emoji::PickerState::short()));
+        }
         RowAction::Reply(id, quiet) => {
             let reply = client.with_state(|s| {
                 s.find_message(id)

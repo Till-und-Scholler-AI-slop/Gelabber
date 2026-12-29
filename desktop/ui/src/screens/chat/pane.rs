@@ -32,9 +32,9 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::settings::prefs::{self, MessageDisplay};
 use crate::text::{self, Block};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, control, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, ButtonVariant, motion, skeleton};
+use crate::widgets::{Button, ButtonVariant, IconButton, motion, skeleton};
 
 /// "At the end" within this distance (`useMessageScroll.ts`).
 const LATEST_SLACK: f32 = 16.0;
@@ -319,7 +319,8 @@ pub struct PaneState {
     /// What had the focus as a key opened the menu: the menu takes the
     /// focus then, and gives it back.
     pub menu_opener: Option<egui::Id>,
-    pub picker: Option<Uuid>,
+    /// The reaction picker, and for which message.
+    pub picker: Option<(Uuid, super::emoji::PickerState)>,
     pub confirm_delete: Option<Uuid>,
     /// "Nachricht anpinnen?" is asked for this message (GEL-116).
     pub confirm_pin: Option<Uuid>,
@@ -2045,47 +2046,57 @@ fn paint_unread_bar(
     };
     let lead = texts::pane_new_messages(count as u64, &shown);
     let style = text::UI.weight(400.0);
-    let mut rich = text::Rich::new(style).push(&lead, style.weight(600.0), c.text);
-    if let Some(first) = first {
-        rich = rich.push(
-            &format!(
-                " {}",
-                texts::pane_unread_since(&time::format_when(first.created_at, now))
-            ),
-            style,
-            c.text,
-        );
+    let words = |since: bool| {
+        let mut rich = text::Rich::new(style).push(&lead, style.weight(600.0), c.text);
+        if let Some(first) = first.filter(|_| since) {
+            let when = time::format_when(first.created_at, now);
+            rich = rich.push(
+                &format!(" {}", texts::pane_unread_since(&when)),
+                style,
+                c.text,
+            );
+        }
+        rich.layout(ui)
+    };
+    let row = Rect::from_min_max(
+        pos2(bar.left() + 20.0, bar.top() + 2.0),
+        pos2(bar.right() - 12.0, bar.top() + 34.0),
+    );
+    // Where not all of it fits, "seit …" goes first, then the words of
+    // the button that Esc presses too.
+    let mark_read = format!("{}  Esc", texts::pane_mark_read());
+    let mark_read = Button::new(&mark_read)
+        .small()
+        .variant(ButtonVariant::Ghost);
+    let jump = Button::new(texts::pane_jump()).small();
+    let room = row.width() - jump.natural_width(ui) - 2.0 * 8.0;
+    let roomy = room - mark_read.natural_width(ui);
+    let narrow = words(false).width() > roomy;
+    let mut block = words(true);
+    if block.width() > if narrow { room - control::SM } else { roomy } {
+        block = words(false);
     }
-    let block = rich.layout(ui);
     block.paint(
         ui.painter(),
-        pos2(
-            bar.left() + 20.0,
-            bar.top() + 2.0 + 16.0 - style.line_px() / 2.0,
-        ),
+        pos2(row.left(), row.center().y - style.line_px() / 2.0),
     );
     let mut out = None;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(bar.left() + 20.0, bar.top() + 2.0),
-                pos2(bar.right() - 12.0, bar.top() + 34.0),
-            ))
+            .max_rect(row)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     child.spacing_mut().item_spacing.x = 8.0;
-    let mark_read = format!("{}  Esc", texts::pane_mark_read());
-    if child
-        .add(
-            Button::new(&mark_read)
-                .small()
-                .variant(ButtonVariant::Ghost),
-        )
-        .clicked()
-    {
+    let marked = if narrow {
+        let icon = IconButton::new(Icon::Check, texts::pane_mark_read());
+        child.add(icon.size(control::SM).icon_size(icons::MD))
+    } else {
+        child.add(mark_read)
+    };
+    if marked.clicked() {
         out = Some(ListAction::MarkReadNow);
     }
-    if child.add(Button::new(texts::pane_jump()).small()).clicked() {
+    if child.add(jump).clicked() {
         pane.to_unread = true;
     }
     out

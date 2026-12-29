@@ -719,7 +719,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             0.0
         };
         // The `@…` suggestions above the field, with the same gap.
-        let list = list_space(cx.edit_suggestions.len());
+        let list = list_space(ui.ctx(), cx.edit_suggestions.len());
         let h = list + editor + chips + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
@@ -1333,7 +1333,7 @@ impl EditUi {
         self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
-    /// The suggestions `list` of the field `edit_id`, at `rect`.
+    /// The suggestions `list` of the field `edit_id`, at `rect` on `ground`.
     #[allow(clippy::too_many_arguments)]
     pub fn show_list(
         &mut self,
@@ -1341,6 +1341,7 @@ impl EditUi {
         images: &Images,
         edit_id: egui::Id,
         rect: Rect,
+        ground: Color32,
         list: &Suggestions,
         draft: &mut String,
         me: Uuid,
@@ -1350,6 +1351,7 @@ impl EditUi {
             ui,
             images,
             rect,
+            ground,
             edit_id,
             list,
             had_focus,
@@ -1396,8 +1398,13 @@ impl EditUi {
 }
 
 /// The room the editor's suggestions take above the field, with its gap.
-pub fn list_space(n: usize) -> f32 {
-    suggest::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
+pub fn list_space(ctx: &egui::Context, n: usize) -> f32 {
+    list_height(ctx, n) + if n > 0 { 6.0 } else { 0.0 }
+}
+
+/// Their height in this window.
+pub fn list_height(ctx: &egui::Context, n: usize) -> f32 {
+    suggest::list_height(n, ctx.content_rect().height())
 }
 
 pub struct Painted {
@@ -2035,10 +2042,11 @@ pub fn edit_field(
     // The list's keys before the editor's own.
     if !list.is_empty() {
         let list_rect = Rect::from_min_size(
-            pos2(rect.left(), rect.top() - list_space(list.len())),
-            vec2(rect.width(), suggest::list_height(list.len())),
+            pos2(rect.left(), rect.top() - list_space(ui.ctx(), list.len())),
+            vec2(rect.width(), list_height(ui.ctx(), list.len())),
         );
-        state.show_list(ui, images, edit_id, list_rect, list, draft, me);
+        let ground = theme.c.elevated;
+        state.show_list(ui, images, edit_id, list_rect, ground, list, draft, me);
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
