@@ -28,7 +28,6 @@ crate::strings! {
     // The card.
     hint_one = "Wähle eine Antwort" | "Choose one answer";
     hint_multiple = "Mehrere Antworten möglich" | "You can choose several answers";
-    no_votes = "Noch keine Stimmen" | "No votes yet";
     ends_soon = "Endet gleich" | "Ends in a moment";
     ended = "Beendet" | "Ended";
     winner = "Gewonnen" | "Winner";
@@ -78,9 +77,6 @@ pub fn share(percent: u32) -> String {
 
 /// "{n} Personen haben abgestimmt", or that nobody has yet.
 pub fn voted(people: u64) -> String {
-    if people == 0 {
-        return no_votes().into();
-    }
     let n = intl::count(people);
     match get() {
         Locale::De => plural(

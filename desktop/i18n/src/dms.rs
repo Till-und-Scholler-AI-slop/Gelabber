@@ -136,16 +136,16 @@ pub fn system_call(by: Option<&str>, seconds: Option<u64>) -> String {
         return match (get(), by) {
             (Locale::De, Some(by)) => format!("Verpasster Anruf von {by}"),
             (Locale::En, Some(by)) => format!("Missed call from {by}"),
-            (Locale::De, None) => "Du hast angerufen · keine Antwort".into(),
-            (Locale::En, None) => "You called · no answer".into(),
+            (Locale::De, None) => "Du hast angerufen, keine Antwort".into(),
+            (Locale::En, None) => "You called, no answer".into(),
         };
     };
     let lasted = call_length(seconds);
     match (get(), by) {
-        (Locale::De, Some(by)) => format!("Anruf von {by} · {lasted}"),
-        (Locale::En, Some(by)) => format!("Call from {by} · {lasted}"),
-        (Locale::De, None) => format!("Du hast angerufen · {lasted}"),
-        (Locale::En, None) => format!("You called · {lasted}"),
+        (Locale::De, Some(by)) => format!("Anruf von {by}, {lasted}"),
+        (Locale::En, Some(by)) => format!("Call from {by}, {lasted}"),
+        (Locale::De, None) => format!("Du hast angerufen, {lasted}"),
+        (Locale::En, None) => format!("You called, {lasted}"),
     }
 }
 

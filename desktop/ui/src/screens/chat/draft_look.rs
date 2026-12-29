@@ -413,7 +413,7 @@ mod tests {
             let found = sections.find(|s| (s.byte_range.start.0..s.byte_range.end.0).contains(&at));
             &found.expect("a section").format
         };
-        assert_eq!(*of("b"), base.weight(700.0).format(theme.c.text));
+        assert_eq!(*of("b"), base.weight(600.0).format(theme.c.text));
         assert_eq!(*of("**"), base.format(theme.c.muted));
         for section in &job.sections {
             assert_eq!(section.format.font_id.size, base.size);

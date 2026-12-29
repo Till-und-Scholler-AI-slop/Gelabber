@@ -602,7 +602,7 @@ fn draft_height(
     let look = input.names(&state.picked).of(&state.draft).look(ctx);
     let job = look.job(&Theme::of(ctx), DRAFT, wrap);
     let rows = ctx.fonts_mut(|f| f.layout_job(job)).rows.len().max(1);
-    (rows as f32 * DRAFT.line_px() + 12.0).clamp(DRAFT_MIN, draft_cap(input.page_height))
+    (rows as f32 * DRAFT.line_px() + 13.0).clamp(DRAFT_MIN, draft_cap(input.page_height))
 }
 
 /// Whether `caret` (in chars) is inside a ``` code block that is not
@@ -1439,7 +1439,7 @@ pub fn show(
                             left: 6,
                             right: 6,
                             top: 6,
-                            bottom: 6,
+                            bottom: 7,
                         }))
                         .desired_width(text_rect.width())
                         .desired_rows(1)
@@ -2033,7 +2033,7 @@ pub(super) fn attached_chips(
         let name = Block::single(ui, &file.filename, crate::text::UI.weight(600.0), c.text);
         let mut note = format_size(file.data.len() as i64);
         if file.spoiler {
-            note = format!("{note} · {}", texts::attachment_spoiler());
+            note = format!("{note}, {}", texts::attachment_spoiler());
         }
         let size = Block::single(ui, &note, crate::text::TIME, c.muted);
         let w = (8.0
@@ -4267,10 +4267,10 @@ mod tests {
             )
         };
         let one = tall("", 900.0);
-        // Two more lines of 22px.
-        assert_eq!(tall("eins\nzwei\ndrei", 900.0) - one, 44.0);
+        // Two more lines of 21px.
+        assert_eq!(tall("eins\nzwei\ndrei", 900.0) - one, 42.0);
         // A line break at the end is a line too.
-        assert_eq!(tall("eins\n", 900.0) - one, 22.0);
+        assert_eq!(tall("eins\n", 900.0) - one, 21.0);
         let long = "Zeile\n".repeat(40);
         // Half of 900px, then it scrolls.
         assert_eq!(tall(&long, 900.0) - one, 450.0 - 34.0);

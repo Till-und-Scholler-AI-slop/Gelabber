@@ -457,17 +457,17 @@ fn person(ui: &mut Ui, client: &Client, images: &Images, channel: Uuid, voter: &
     name.paint(ui.painter(), at);
 }
 
-/// "2 blockierte Personen · Anzeigen"; true when they are to be shown.
+/// "2 blockierte Personen  Anzeigen"; true when they are to be shown.
 fn fold(ui: &mut Ui, count: u64) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let style = text::UI.weight(400.0);
-    let said = format!("{} · ", texts::folded(count));
+    let said = format!("{}  ", texts::folded(count));
     let note = Block::single(ui, &said, style, c.muted);
     let label = gelabber_i18n::blocks::folded_show();
     let show = Block::single(ui, label, style, c.text);
     let size = vec2(ui.available_width(), note.height() + 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Label, said.trim_end_matches(" · "));
+    crate::widgets::announce(&response, egui::Role::Label, said.trim_end());
     let at = rect.min + vec2(0.0, 5.0);
     note.paint(ui.painter(), at);
     let link = Rect::from_min_size(at + vec2(note.width(), 0.0), show.size());

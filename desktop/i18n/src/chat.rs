@@ -108,8 +108,6 @@ crate::strings! {
     // The message menu (right click, "Mehr", long press).
     /// Saved messages and their reminders (GEL-120): the entries of a
     /// message's menu, the question when to remind, and the list.
-    bookmarks_save = "Für später speichern" | "Save for later";
-    bookmarks_unsave = "Aus „Gespeichert“ entfernen" | "Remove from Saved";
     bookmarks_remind_me = "Erinnern…" | "Remind me…";
     bookmarks_change_reminder = "Erinnerung ändern…" | "Change reminder…";
     bookmarks_remind_title = "Erinnerung" | "Reminder";
@@ -1315,11 +1313,11 @@ pub fn toast_voice_chat(voice: &str) -> String {
     }
 }
 
-/// "{where} · {count} neu".
+/// "{where}, {count} neu".
 pub fn toast_new_count(place: &str, count: u64) -> String {
     match get() {
-        Locale::De => format!("{place} · {count} neu"),
-        Locale::En => format!("{place} · {count} new"),
+        Locale::De => format!("{place}, {count} neu"),
+        Locale::En => format!("{place}, {count} new"),
     }
 }
 
@@ -1349,10 +1347,10 @@ pub fn header_profile_of(name: &str) -> String {
     }
 }
 
-/// The invite link went to the clipboard: "Link kopiert · {terms}".
+/// The invite link went to the clipboard: "Link kopiert: {terms}".
 pub fn link_copied(terms: &str) -> String {
     match get() {
-        Locale::De => format!("Link kopiert · {terms}"),
-        Locale::En => format!("Link copied · {terms}"),
+        Locale::De => format!("Link kopiert: {terms}"),
+        Locale::En => format!("Link copied: {terms}"),
     }
 }

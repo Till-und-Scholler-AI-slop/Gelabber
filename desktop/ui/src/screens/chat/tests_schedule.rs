@@ -539,7 +539,7 @@ fn the_line_counts_and_opens_the_list() {
     api.gateway.push(json!({"op": "sc"}));
     wait_for_label(
         &mut harness,
-        "Geplant: 1 Nachricht konnte nicht gesendet werden · 1 Nachricht geplant",
+        "Geplant: 1 Nachricht konnte nicht gesendet werden, 1 Nachricht geplant",
     );
     click(&mut harness, SHOW);
     wait_for_label(&mut harness, "Zu spät");

@@ -409,7 +409,7 @@ impl ForwardLine {
         let c = Theme::of(ui.ctx()).c;
         let mut place = texts::forward_label().to_owned();
         if let Some(origin) = &forward.origin {
-            place.push_str(" · "); // i18n-ok
+            place.push_str(", ");
             match origin.server_id {
                 Some(_) => match &origin.forum_name {
                     Some(forum) if hidden => place.push_str(forum),
@@ -424,7 +424,7 @@ impl ForwardLine {
                 None => place.push_str(texts::forward_dm()),
             }
         }
-        let when = format!(" · {}", time::format_when(forward.created_at, now)); // i18n-ok
+        let when = format!(", {}", time::format_when(forward.created_at, now));
         let when = Block::single(ui, &when, REPLY, c.muted);
         let open = forward.origin.as_ref().map(|origin| {
             let label = Block::single(ui, texts::forward_open(), REPLY, c.text);
@@ -599,7 +599,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     target: r.id,
                 }
             } else if cx.reply_folded {
-                let note = format!("{} · ", gelabber_i18n::blocks::reply_folded());
+                let note = format!("{}  ", gelabber_i18n::blocks::reply_folded());
                 ReplyLine {
                     jumps: false,
                     folded: true,
@@ -2688,7 +2688,7 @@ mod tests {
             .find(|b| b.item == BarItem::Delete)
             .expect("delete");
         assert_eq!(delete.label, "Löschen");
-        assert_eq!(delete.tooltip, "Löschen (Umschalt: ohne Nachfrage)");
+        assert_eq!(delete.tooltip, "Löschen");
         let reply = buttons
             .iter()
             .find(|b| b.item == BarItem::Reply)

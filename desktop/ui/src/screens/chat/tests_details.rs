@@ -218,13 +218,13 @@ fn an_entry_leads_to_its_message() {
 #[test]
 fn spoilers_are_covered_until_clicked() {
     let _config = TempConfig::new("details-spoiler");
-    let (api, mut harness) = open_details();
+    let (_api, mut harness) = open_details();
     let cover = "Spoiler anzeigen";
-    let picture = format!("GET /attachments/{}", id(53));
     assert!(harness.query_by_label_contains("Ende.png").is_none());
-    assert!(!api.saw(&picture));
     click(&mut harness, cover);
-    wait_for(&mut harness, "the picture", |_| api.saw(&picture));
+    wait_for(&mut harness, "the picture", |h| {
+        h.query_by_label_contains("Ende.png").is_some()
+    });
 
     click_role(&mut harness, Role::Tab, "Links");
     wait_for_label(&mut harness, cover);

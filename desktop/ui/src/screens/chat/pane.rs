@@ -517,7 +517,7 @@ struct Item<'a> {
 /// A row in a run of messages by someone the user blocks (#565).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fold {
-    /// The run's first row: "Blockierte Nachricht(en) · Anzeigen" for all
+    /// The run's first row: "Blockierte Nachricht(en)  Anzeigen" for all
     /// `n` of them.
     First(u64),
     Hidden,
@@ -565,23 +565,21 @@ pub fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     let style = text::UI.weight(400.0);
     let note = Block::single(
         ui,
-        &format!("{} · ", gelabber_i18n::blocks::folded(count)),
+        &format!("{}  ", gelabber_i18n::blocks::folded(count)),
         style,
         c.muted,
     );
     let y = at.y + 2.0 + 4.0;
     note.paint(ui.painter(), pos2(at.x, y));
     let label = gelabber_i18n::blocks::folded_show();
-    let link = Block::single(ui, label, style, c.accent_text);
+    let link = Block::single(ui, label, style, c.text);
     let rect = Rect::from_min_size(
         pos2(at.x + note.width(), y),
         vec2(link.width(), link.height()),
     );
     ui.put(
         rect,
-        crate::widgets::Link::new(label)
-            .style(style)
-            .color(c.accent_text),
+        crate::widgets::Link::new(label).style(style).color(c.text),
     )
 }
 
@@ -1204,7 +1202,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = false;
         pane.anchor = None;
         pane.offset = (starts[i] + heights[i] / 2.0 - viewport / 2.0).clamp(0.0, max_offset);
-        pane.highlight = Some((target, now_t));
+        // A message being edited shows its field.
+        let edited = pane.editing.as_ref().is_some_and(|(id, _)| *id == target);
+        pane.highlight = (!edited).then_some((target, now_t));
     }
     // Something over the list came or went: the text stays on the screen.
     if let (Some(was), Some(anchor)) = (pane.page_top.replace(rect.top()), &mut pane.anchor) {

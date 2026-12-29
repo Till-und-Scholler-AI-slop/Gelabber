@@ -307,16 +307,11 @@ fn a_forwarded_message_says_where_it_is_from_to_whoever_sees_it_there() {
         .filter_map(|n| n.value())
         .filter(|label| label.starts_with("Weitergeleitet"))
         .collect();
-    let parts: Vec<Vec<&str>> = labels.iter().map(|l| l.split(" · ").collect()).collect();
-    assert_eq!(parts[0][..2], ["Weitergeleitet", "#musik"]);
-    assert_eq!(parts[1][..2], ["Weitergeleitet", "Direktnachricht"]);
-    assert_eq!(
-        parts[2].len(),
-        2,
-        "only when it was written: {:?}",
-        parts[2]
-    );
-    assert_eq!(parts[0][2], parts[2][1]);
+    // Of the third only when it was written.
+    let when = labels[2].strip_prefix("Weitergeleitet, ").expect("when");
+    assert!(when.starts_with(|c: char| c.is_ascii_digit()), "{when}");
+    assert_eq!(labels[0], format!("Weitergeleitet, #musik, {when}"));
+    assert!(labels[1].starts_with("Weitergeleitet, Direktnachricht, "));
     // No way to an original the reader cannot see.
     let links = h.query_all_by_label("Zum Original").count();
     assert_eq!(links, 2);

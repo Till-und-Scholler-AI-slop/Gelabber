@@ -626,7 +626,7 @@ fn message_text_selects_across_rows() {
     harness
         .get_by_label("Erst Film, dann Spiel.")
         .click_secondary();
-    wait_for_label(&mut harness, "Antworten");
+    wait_for_label(&mut harness, "Auswahl kopieren");
 }
 
 /// A message that arrives while the window is in the background is
@@ -1698,10 +1698,7 @@ fn the_emoji_key_opens_the_picker() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     press(&mut harness, Row::Emoji, 0);
-    // The button and the picker's title.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
 }
 
 /// A picker left open closes with its page: back (Alt+←) and forward
@@ -1717,19 +1714,16 @@ fn a_picker_closes_when_the_route_changes() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
     click(&mut harness, "Emoji einfügen");
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Emoji einfügen").count() > 1
-    });
+    wait_for_label(&mut harness, "Emoji suchen");
     press(&mut harness, Row::History, 0);
     wait_for_label(&mut harness, "Nachricht an #spiele");
     harness.run_steps(4);
-    assert_eq!(harness.query_all_by_label("Emoji einfügen").count(), 1);
+    assert!(harness.query_by_label("Emoji suchen").is_none());
     press(&mut harness, Row::History, 1);
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     harness.run_steps(4);
-    assert_eq!(
-        harness.query_all_by_label("Emoji einfügen").count(),
-        1,
+    assert!(
+        harness.query_by_label("Emoji suchen").is_none(),
         "closed with its page"
     );
 }
@@ -1762,10 +1756,7 @@ fn the_conversation_speaks_english() {
     assert!(harness.query_by_label("Nachricht an #allgemein").is_none());
     harness.run_steps(4);
     click(&mut harness, "Insert emoji");
-    // The picker's title is the button's label.
-    wait_for(&mut harness, "the picker", |h| {
-        h.query_all_by_label("Insert emoji").count() > 1
-    });
+    wait_for_label(&mut harness, "Search emoji");
 }
 
 /// GEL-278: the open channel deleted elsewhere says so in a toast and
@@ -2029,17 +2020,19 @@ fn moderators_take_reactions_off_from_the_chip() {
         assert!(harness.query_by_label("Antworten").is_none());
         click(&mut harness, "Alle 🎉-Reaktionen entfernen");
         wait_for(&mut harness, "🎉 to come off", |h| {
-            h.query_by_label_contains("🎉: ").is_none()
+            h.query_all_by_label_contains("🎉: ").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%8E%89/all"
         )));
 
+        harness.key_press(egui::Key::Escape);
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
         harness.get_by_label("👍: 1 Reaktion").click_secondary();
         wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
         click_role(&mut harness, Role::Button, "Entfernen");
         wait_for(&mut harness, "Mia's 👍 to come off", |h| {
-            h.query_by_label("👍: 1 Reaktion").is_none()
+            h.query_all_by_label("👍: 1 Reaktion").next().is_none()
         });
         assert!(api.asked(&format!(
             "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%91%8D/users/{MIA}"

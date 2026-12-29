@@ -1051,7 +1051,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
     ];
     let (_board, api, mut harness) = board.open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_painted(&mut harness, "Weitergeleitet · hilfe");
+    wait_for_painted(&mut harness, "Weitergeleitet, hilfe");
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
         "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
@@ -1110,7 +1110,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
     api.gateway.push(json!({"op": "ca", "s": HOME, "c": HILFE}));
     wait_for_painted(
         &mut harness,
-        &format!("Weitergeleitet · hilfe › {MICROPHONE}"),
+        &format!("Weitergeleitet, hilfe › {MICROPHONE}"),
     );
     for (what, open, _) in places {
         open(&mut harness);
