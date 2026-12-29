@@ -137,7 +137,7 @@ pub(crate) fn json_entry(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Val
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     let state = without_worker(pool);
     let mut anon = Client::from_state(state.clone());
@@ -191,7 +191,7 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     assert_eq!(res.body["error"], "export_pending");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgPool) {
     let mut state = without_worker(pool.clone());
     authenticator::available(&mut state);
@@ -664,7 +664,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
 
 /// An animated avatar goes with its still (GEL-330): `{name}.png` and
 /// `{name}-animated.gif`, current and recent alike.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_both_objects_of_animated_avatars(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -710,7 +710,7 @@ async fn the_archive_holds_both_objects_of_animated_avatars(pool: PgPool) {
     assert_eq!(account["recent_avatars"][0]["animated"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ready_export_waits_a_day_and_a_failed_one_does_not(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -764,7 +764,7 @@ async fn a_ready_export_waits_a_day_and_a_failed_one_does_not(pool: PgPool) {
     assert_eq!(res.body["export"]["state"], "pending");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_expired_export_is_swept_and_its_archive_queued(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -804,7 +804,7 @@ async fn an_expired_export_is_swept_and_its_archive_queued(pool: PgPool) {
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_retention_setting_decides_how_long_it_stays(pool: PgPool) {
     let mut state = without_worker(pool.clone());
     state.export_retention = Duration::from_secs(3 * 3600);
@@ -859,7 +859,7 @@ async fn attempts(pool: &PgPool) -> i32 {
 
 /// An archive that would pass `API_EXPORT_MAX_BYTES` fails at once rather
 /// than being tried again: the files' sizes are summed before the build.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn files_past_the_size_limit_fail_the_export_at_once(pool: PgPool) {
     let mut state = without_worker(pool.clone());
     state.export_max_bytes = 100_000;
@@ -909,7 +909,7 @@ async fn files_past_the_size_limit_fail_the_export_at_once(pool: PgPool) {
 
 /// Every part on its own: only its entries are in the archive, beside the
 /// README. Choosing nothing is refused.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
     let state = without_worker(pool.clone());
     let (mut ada, ada_id, message_id, channel_id) = wrote_once(&state).await;
@@ -991,7 +991,7 @@ async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
 
 /// GEL-331: the structure of the servers the person owns, without a trace
 /// of who else is in them. Servers of others stay out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1357,7 +1357,7 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
 
 /// The archive file itself refuses to grow past the limit, for messages
 /// as much as for files.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_archive_growing_past_the_size_limit_fails_at_once(pool: PgPool) {
     let mut state = without_worker(pool.clone());
     state.export_max_bytes = 2000;
@@ -1372,7 +1372,7 @@ async fn an_archive_growing_past_the_size_limit_fails_at_once(pool: PgPool) {
     assert_eq!(left, 0, "nothing was uploaded");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
     // Mail off: nothing to send, and the page polls instead.
     let state = without_worker(pool.clone());
@@ -1419,7 +1419,7 @@ async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
 
 /// GEL-811: the archive is uploaded, then the database fails: the archive
 /// must not stay in storage with nothing that knows it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_archive_whose_export_was_never_finished_is_deleted(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1477,7 +1477,7 @@ async fn an_archive_whose_export_was_never_finished_is_deleted(pool: PgPool) {
     download(&mut ada).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_under_deletion_is_not_built(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1513,7 +1513,7 @@ async fn an_account_under_deletion_is_not_built(pool: PgPool) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_export_claimed_too_often_fails(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1557,7 +1557,7 @@ async fn feedback_entry(pool: &PgPool, user: Uuid, text: &str, image: Option<(&s
     .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1660,7 +1660,7 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
 }
 
 /// Feedback images count toward the size check before the build.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn feedback_images_count_toward_the_size_limit(pool: PgPool) {
     let mut state = without_worker(pool.clone());
     state.export_max_bytes = 100_000;
@@ -1675,7 +1675,7 @@ async fn feedback_images_count_toward_the_size_limit(pool: PgPool) {
 
 /// GEL-21: a message edited for oneself under a block is exported as its
 /// author reads it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_an_edit_kept_for_oneself(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1723,7 +1723,7 @@ async fn the_archive_holds_an_edit_kept_for_oneself(pool: PgPool) {
 
 /// The official messages the operators sent the person (GEL-191) are part
 /// of the archive, oldest first, without who sent them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_operators_messages_to_the_person(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1779,7 +1779,7 @@ async fn the_archive_holds_the_operators_messages_to_the_person(pool: PgPool) {
 }
 
 /// Messages that wait for their time are the person's too (GEL-96).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
     let mut state = common::state(pool);
     state.workers.account_export = None;
@@ -1841,7 +1841,7 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
 
 /// What the person drew on whiteboards, theirs alone and without what they
 /// removed (GEL-284).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_what_the_person_drew(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1878,7 +1878,7 @@ async fn the_archive_holds_what_the_person_drew(pool: PgPool) {
 
 /// GEL-282: the DMs the person pinned or closed in their list, with when,
 /// and nothing of the peer's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_pinned_and_closed_dms_and_missed_calls(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1954,7 +1954,7 @@ async fn the_archive_holds_the_pinned_and_closed_dms_and_missed_calls(pool: PgPo
 /// GEL-146, GEL-150: `join_requests.json` has the person's own requests to
 /// join a server: those that wait with their text, the decided ones without
 /// who decided; without any there is no file.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_join_requests(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -2015,7 +2015,7 @@ async fn the_archive_holds_the_join_requests(pool: PgPool) {
 
 /// GEL-311: a group's file names the group and its members next to the
 /// person's messages; who left it learns neither any more.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -2082,7 +2082,7 @@ async fn the_archive_names_a_group_and_its_members_to_a_member(pool: PgPool) {
 /// GEL-707: every group the person is a member of has its file with the
 /// name and members, also one they never wrote in or only pinned; a group
 /// they left is not one of theirs any more. (A group cannot be closed.)
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -2153,7 +2153,7 @@ async fn the_archive_lists_the_groups_the_person_never_wrote_in(pool: PgPool) {
 
 /// GEL-280: `events.json` has the events the person planned and those they
 /// are going to; without any there is no file.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_events(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -2206,7 +2206,7 @@ async fn the_archive_holds_the_events(pool: PgPool) {
 
 /// GEL-272: a post's title is what its author wrote, so it is there also
 /// when they deleted the post's first message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_archive_holds_the_opened_and_the_followed_posts(pool: PgPool) {
     let state = without_worker(pool);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;

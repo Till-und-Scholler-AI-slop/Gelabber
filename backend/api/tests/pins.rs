@@ -147,7 +147,7 @@ async fn unseen(client: &mut Client, channel: &str) -> bool {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pinning_takes_its_permission_or_managing_messages(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -194,7 +194,7 @@ async fn pinning_takes_its_permission_or_managing_messages(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_newest_pin_comes_first_and_goes_with_its_message(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -235,7 +235,7 @@ async fn the_newest_pin_comes_first_and_goes_with_its_message(pool: PgPool) {
     assert_eq!(pinned(&mut bob, &channel).await, ["second"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_fifty_first_pin_is_refused(pool: PgPool) {
     let state = common::state(pool.clone());
     let World {
@@ -275,7 +275,7 @@ async fn the_fifty_first_pin_is_refused(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_channel_hides_its_pins(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -309,7 +309,7 @@ async fn a_hidden_channel_hides_its_pins(pool: PgPool) {
     assert_eq!(pinned(&mut ada, &channel).await, ["for the team"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_the_history_older_pins_are_left_out(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -342,7 +342,7 @@ async fn without_the_history_older_pins_are_left_out(pool: PgPool) {
     assert_eq!(pinned(&mut ada, &channel).await, ["new", "old"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn both_people_of_a_dm_pin_until_a_block_closes_it(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -380,7 +380,7 @@ async fn both_people_of_a_dm_pin_until_a_block_closes_it(pool: PgPool) {
 }
 
 /// What Bob wrote under Ada's block is his alone (GEL-21), pinned or not.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_only_its_sender_reads_stays_theirs(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -406,7 +406,7 @@ async fn a_message_only_its_sender_reads_stays_theirs(pool: PgPool) {
     assert!(!unseen(&mut ada, &dm).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pin_is_news_until_the_list_is_opened(pool: PgPool) {
     let state = common::state(pool);
     let World {
@@ -438,7 +438,7 @@ async fn a_pin_is_news_until_the_list_is_opened(pool: PgPool) {
     assert!(unseen(&mut bob, &channel).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pins_go_out_live_to_those_in_the_conversation(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;

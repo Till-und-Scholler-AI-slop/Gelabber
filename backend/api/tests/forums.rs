@@ -162,7 +162,7 @@ fn field_error(res: &Response, field: &str, code: &str) {
     assert_eq!(res.body["fields"][field], code, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_lists_with_its_text_tags_and_replies(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let made = fine(
@@ -207,7 +207,7 @@ async fn a_post_lists_with_its_text_tags_and_replies(pool: PgPool) {
     assert_eq!(forum.unwrap()["tags"][0]["name"], "Frage");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_list_sorts_filters_and_pages(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let first = opened(&mut w.bob, &w.forum, "eins").await;
@@ -231,7 +231,7 @@ async fn the_list_sorts_filters_and_pages(pool: PgPool) {
     assert!(page.get("next").is_none(), "{page}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_needs_a_title_a_text_and_where_asked_a_tag(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let res = open(&mut w.bob, &w.forum, json!({"title": " ", "content": "x"})).await;
@@ -263,7 +263,7 @@ async fn a_post_needs_a_title_a_text_and_where_asked_a_tag(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_repeated_create_answers_with_the_same_post(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let body = json!({"title": "x", "content": "x", "nonce": uuid::Uuid::new_v4()});
@@ -277,7 +277,7 @@ async fn a_repeated_create_answers_with_the_same_post(pool: PgPool) {
 }
 
 /// The file is uploaded to the forum, before there is a post.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_takes_the_files_uploaded_to_its_forum(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let file = upload_text(&mut w.bob, &w.forum, "log.txt").await;
@@ -302,7 +302,7 @@ async fn a_post_takes_the_files_uploaded_to_its_forum(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_sees_and_writes_in_the_forum_does_in_its_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -338,7 +338,7 @@ async fn who_sees_and_writes_in_the_forum_does_in_its_posts(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn title_tags_pin_and_close_have_their_own_rights(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let old = opened(&mut w.bob, &w.forum, "alt").await;
@@ -380,7 +380,7 @@ async fn title_tags_pin_and_close_have_their_own_rights(pool: PgPool) {
     fine(reply(&mut w.bob, &old, "noch was").await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forum_has_at_most_20_tags_each_name_once(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let tags = format!("/api/channels/{}/tags", w.forum);
@@ -411,7 +411,7 @@ async fn a_forum_has_at_most_20_tags_each_name_once(pool: PgPool) {
     assert_eq!(res.body["error"], "forum_tags_full");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_replies_outlive_the_first_message_but_not_the_post(pool: PgPool) {
     let w = &mut world(&common::state(pool.clone())).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -442,7 +442,7 @@ async fn the_replies_outlive_the_first_message_but_not_the_post(pool: PgPool) {
     assert_eq!(entry["action"], "channel.post_delete", "{log}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_a_forum_deletes_its_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -454,7 +454,7 @@ async fn deleting_a_forum_deletes_its_posts(pool: PgPool) {
 
 /// Its author and whoever replied follow a post: a reply is unread for them
 /// as an answer to their own message, and for nobody else.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reply_is_unread_for_those_who_follow(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -496,7 +496,7 @@ async fn a_reply_is_unread_for_those_who_follow(pool: PgPool) {
 
 /// Who joins without the right to read what was written before sees no older
 /// post in the list, and of one opened by its link not the text.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_a_forum_starts_at_the_join(pool: PgPool) {
     let state = common::state(pool);
     let w = &mut world(&state).await;
@@ -529,7 +529,7 @@ async fn without_read_history_a_forum_starts_at_the_join(pool: PgPool) {
 
 /// The line under an ended poll moves the post up, and nobody is told it as
 /// if someone had answered them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_ended_poll_is_activity_but_no_answer(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -561,7 +561,7 @@ async fn an_ended_poll_is_activity_but_no_answer(pool: PgPool) {
 
 /// A ban that deletes what someone wrote takes the posts they opened, but
 /// not one someone else answered in.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ban_with_messages_takes_the_posts_along(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     opened(&mut w.cem, &w.forum, "Spam").await;
@@ -574,7 +574,7 @@ async fn a_ban_with_messages_takes_the_posts_along(pool: PgPool) {
     assert_eq!(titles(&page["posts"]), ["beantwortet"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_post_takes_the_notification_settings_of_its_forum(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -589,7 +589,7 @@ async fn a_post_takes_the_notification_settings_of_its_forum(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_search_finds_a_post_by_title_and_by_text(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "Rasenmäher springt nicht an").await;
@@ -616,7 +616,7 @@ async fn the_search_finds_a_post_by_title_and_by_text(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_media_post_needs_a_file_but_no_title(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let gallery = make_gallery(w).await;
@@ -647,7 +647,7 @@ async fn a_media_post_needs_a_file_but_no_title(pool: PgPool) {
     field_error(&res, "title", "required");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_media_channel_lists_the_posts_that_still_have_a_file(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let gallery = make_gallery(w).await;
@@ -687,7 +687,7 @@ async fn a_media_channel_lists_the_posts_that_still_have_a_file(pool: PgPool) {
 }
 
 /// A post is behind the notice of its channel (GEL-264).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_media_channels_content_warning_holds_for_its_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let gallery = make_gallery(w).await;
@@ -712,7 +712,7 @@ async fn a_media_channels_content_warning_holds_for_its_posts(pool: PgPool) {
 
 /// Clients up to v0.33 say in a header that they know forums; others get the
 /// same.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_client_gets_the_forums_and_what_is_in_their_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let gallery = make_gallery(w).await;
@@ -752,7 +752,7 @@ async fn every_client_gets_the_forums_and_what_is_in_their_posts(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_template_keeps_a_forum_without_its_posts(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let change = json!({"topic": "Eine Frage je Beitrag", "require_tag": true});
@@ -789,7 +789,7 @@ async fn subscribe(ws: &mut Ws, server: &str, channel: &str) {
     until(ws, |f| f["op"] == "ok" && f["c"] == channel).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let w = &mut world(&state).await;
@@ -820,7 +820,7 @@ async fn whoever_has_the_forum_open_hears_of_its_posts(pool: PgPool) {
 
 /// The grid shows a picture's thumbnail once it is there, without the post
 /// open (GEL-276).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let w = &mut world(&state).await;
@@ -847,7 +847,7 @@ async fn a_media_channel_hears_of_a_finished_thumbnail(pool: PgPool) {
 
 /// A mention reaches someone who does not follow the post, whose clients do
 /// not have its topic.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mention_in_a_post_reaches_whoever_does_not_follow_it(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let w = &mut world(&state).await;
@@ -879,7 +879,7 @@ async fn a_mention_in_a_post_reaches_whoever_does_not_follow_it(pool: PgPool) {
 
 /// After 30 quiet days a post is in nobody's list, so no client has its
 /// topic: the reply that wakes it reaches each follower by itself.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reply_that_wakes_a_post_reaches_its_followers(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let w = &mut world(&state).await;
@@ -902,7 +902,7 @@ async fn a_reply_that_wakes_a_post_reaches_its_followers(pool: PgPool) {
 /// `@here` in a woken post reaches a follower who may ignore it; `p` tells it
 /// from a message that names them, which an answer to theirs only does
 /// through what `mp` leaves out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_woken_post_says_whether_the_reply_names_its_follower(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let w = &mut world(&state).await;
@@ -944,7 +944,7 @@ async fn a_woken_post_says_whether_the_reply_names_its_follower(pool: PgPool) {
 
 /// A copy and a scheduled message name the post's forum with its id, whose
 /// content notice (GEL-264) stands before the post's title.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn forwarded_and_scheduled_replies_say_which_forum_it_is(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -975,7 +975,7 @@ async fn forwarded_and_scheduled_replies_say_which_forum_it_is(pool: PgPool) {
 }
 
 /// The owner's statistics (GEL-288) know a forum, not its posts.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
     let w = &mut world(&common::state(pool)).await;
     let post = opened(&mut w.bob, &w.forum, "eins").await;
@@ -1001,7 +1001,7 @@ async fn the_statistics_count_the_posts_messages_for_the_forum(pool: PgPool) {
 
 /// A report names the post and its forum; a picture's post without a title
 /// (GEL-276) has its channel alone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_report_names_the_post_and_its_forum(pool: PgPool) {
     let w = &mut world(&common::state(pool.clone())).await;
     let gallery = make_gallery(w).await;

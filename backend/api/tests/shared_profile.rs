@@ -132,7 +132,7 @@ fn names(list: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -217,7 +217,7 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     assert_eq!(peer["accent_color"], "#3366ff", "{peer}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -290,7 +290,7 @@ async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     assert_eq!(event["d"]["profile"]["status_text"], "Zurück", "{event}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -324,7 +324,7 @@ async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -375,7 +375,7 @@ async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -404,7 +404,7 @@ async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     assert_eq!(names(&seen["mutual_friends"]), ["Cara"], "{seen}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;
@@ -458,7 +458,7 @@ async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_shared_lists_show_twenty_and_count_the_rest(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "Ada").await;

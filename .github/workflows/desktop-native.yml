@@ -281,7 +281,8 @@ jobs:
     env:
       GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
     steps:
-      - name: Checkout
+      - &desktop-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -308,7 +309,8 @@ jobs:
           fi
           .github/workflows/scripts/apt-install.sh "${packages[@]}"
 
-      - name: Rust toolchain
+      - &linux-toolchain
+        name: Rust toolchain
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
 
       # The mediasoup worker (dev-dependency) takes minutes to build.
@@ -319,6 +321,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop
+          # app-tests-linux reads it under the same key, which this job's id made before.
+          shared-key: core-linux
           save-if: ${{ github.event_name == 'push' }}
 
       # As on Windows (GEL-560): checks reuse the core of an earlier run while
@@ -326,7 +330,8 @@ jobs:
       # sysroot the build takes from it), the sources and build scripts, the
       # crates that run CMake, and the runner's CMake and Ninja (GEL-586).
       # A release and its candidate build it.
-      - name: Native core cache key
+      - &linux-core-key
+        name: Native core cache key
         id: core-key
         if: inputs.release_tag == '' && !inputs.candidate
         env:
@@ -345,7 +350,8 @@ jobs:
           echo "key=media-core-linux-x64-$(sha256sum < "$inputs" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           echo "dir=$HOME/gelabber-media-core" >> "$GITHUB_OUTPUT"
 
-      - name: Restore the native core
+      - &linux-core-cache
+        name: Restore the native core
         id: core-cache
         if: steps.core-key.outcome == 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -355,11 +361,13 @@ jobs:
 
       # A core built here reads libwebrtc, and tarball.sh builds the binary with
       # the package's toolchain and sysroot.
-      - name: Prepare package directory
+      - &linux-package-directory
+        name: Prepare package directory
         if: steps.core-cache.outputs.cache-hit != 'true' || inputs.package
         run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
 
-      - name: Restore libwebrtc package
+      - &linux-libwebrtc-cache
+        name: Restore libwebrtc package
         id: libwebrtc-cache
         if: steps.core-cache.outputs.cache-hit != 'true' || inputs.package
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -369,7 +377,8 @@ jobs:
 
       # libwebrtc-linux saw the cache or filled it, but cache-cleanup.yml may
       # have deleted a pull request's entry since.
-      - name: Fetch the stored libwebrtc package
+      - &linux-libwebrtc-fetch
+        name: Fetch the stored libwebrtc package
         if: steps.libwebrtc-cache.outcome == 'success' && steps.libwebrtc-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -380,7 +389,8 @@ jobs:
       # after this one take the core from the cache's directory, restored or
       # filled here: build.rs through GELABBER_MEDIA_LIB_DIR, the tests through
       # LD_LIBRARY_PATH, as cargo puts only a core in the target directory on it.
-      - name: Native core (libgelabber_media.so)
+      - &linux-core
+        name: Native core (libgelabber_media.so)
         id: core
         env:
           CORE_DIR: ${{ steps.core-key.outputs.dir }}
@@ -432,45 +442,37 @@ jobs:
         if: inputs.release_tag == ''
         run: .github/workflows/scripts/install-nextest.sh
 
-      # Every test of the workspace. This core is built with H264, so the
-      # loopback call must use it. Profile ci retries a failed test once and
-      # writes JUnit (desktop/.config/nextest.toml); nextest skips doctests.
-      # The media tests run one at a time, the others side by side (GEL-393):
-      # the core's, and those of the call crate that start its engine
-      # (`media::`); its other tests run side by side (GEL-586). Without
-      # core_tests, ci-media runs the call crate's engine tests alone (GEL-559).
+      # The core's tests and those of the call crate that start its engine
+      # (`media::`), one at a time (GEL-393, GEL-586); app-tests-linux runs
+      # every other test beside this job (GEL-793). This core is built with
+      # H264, so the loopback call must use it. Profile ci-media retries a
+      # failed test once and writes JUnit (desktop/.config/nextest.toml).
+      # Without core_tests, only the call crate's engine tests run (GEL-559).
       - name: Loopback call against mediasoup 0.36
         if: inputs.release_tag == ''
         env:
           GELABBER_EXPECT_H264: "1"
-          CALL_ENGINE_TESTS: package(gelabber-call) & test(/^media::/)
+          CALL_ENGINE_TESTS: &call-engine-tests package(gelabber-call) & test(/^media::/)
           CORE_TESTS: ${{ inputs.core_tests }}
         run: |
-          set -uo pipefail
-          status=0
+          set -euo pipefail
           media="package(gelabber-media-core) | ($CALL_ENGINE_TESTS)"
-          others="not ($media)"
           if [ "$CORE_TESTS" != true ]; then media="$CALL_ENGINE_TESTS"; fi
-          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$media" || status=1
-          cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$others" || status=1
-          cargo test --locked --manifest-path desktop/Cargo.toml --doc || status=1
-          exit "$status"
+          cargo nextest run --profile ci-media --locked --manifest-path desktop/Cargo.toml --no-fail-fast -E "$media"
 
       # A test that passed only on retry passes the run, but never silently.
       - name: Flaky tests
         if: ${{ !cancelled() && inputs.release_tag == '' }}
         env:
           JOB_LABEL: Native core (Linux x64)
-        run: python3 .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci-media/junit.xml desktop/target/nextest/ci/junit.xml
+        run: python3 .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci-media/junit.xml
 
       - name: Upload the test report
         if: ${{ !cancelled() && inputs.release_tag == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-desktop-linux
-          path: |
-            desktop/target/nextest/ci-media/junit.xml
-            desktop/target/nextest/ci/junit.xml
+          path: desktop/target/nextest/ci-media/junit.xml
           if-no-files-found: ignore
           retention-days: 7
 
@@ -611,6 +613,72 @@ jobs:
         env:
           CORE_LIB: ${{ steps.core.outputs.lib }}
         run: desktop/packaging/native/check-core.sh --summary "$GITHUB_STEP_SUMMARY" "$CORE_LIB"
+
+  # The app's tests (UI, client, calls without the engine), beside core-linux:
+  # they took five of its ten minutes, and it finished last on most pull
+  # requests (GEL-793). The same build as there, from the same Rust cache.
+  app-tests-linux:
+    name: Tests of the app (Linux x64)
+    needs: libwebrtc-linux
+    if: inputs.prebuilt_run == '' && inputs.release_tag == ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
+    steps:
+      - *desktop-checkout
+
+      # Ninja for the core's cache key and build, lavapipe for the tests that draw.
+      - name: Build and test tools
+        timeout-minutes: 15
+        run: .github/workflows/scripts/apt-install.sh ninja-build python3-venv xvfb xauth libxkbcommon-x11-0 mesa-vulkan-drivers
+
+      - *linux-toolchain
+
+      # core-linux' cache, read only.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          shared-key: core-linux
+          save-if: false
+
+      - *linux-core-key
+      - *linux-core-cache
+      - *linux-package-directory
+      - *linux-libwebrtc-cache
+      - *linux-libwebrtc-fetch
+      - *linux-core
+
+      - name: Install cargo-nextest
+        run: .github/workflows/scripts/install-nextest.sh
+
+      # Every test core-linux does not run, side by side; nextest skips doctests.
+      - name: Tests of the app
+        env:
+          CALL_ENGINE_TESTS: *call-engine-tests
+        run: |
+          set -uo pipefail
+          status=0
+          cargo nextest run --profile ci --locked --manifest-path desktop/Cargo.toml --no-fail-fast \
+            -E "not (package(gelabber-media-core) | ($CALL_ENGINE_TESTS))" || status=1
+          cargo test --locked --manifest-path desktop/Cargo.toml --doc || status=1
+          exit "$status"
+
+      - name: Flaky tests
+        if: ${{ !cancelled() }}
+        env:
+          JOB_LABEL: Tests of the app (Linux x64)
+        run: python3 .github/workflows/scripts/flaky_tests.py summary desktop/target/nextest/ci/junit.xml
+
+      - name: Upload the test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-desktop-linux-app
+          path: desktop/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The app's THIRD-PARTY-NOTICES.txt must match desktop/Cargo.lock and the
   # build configuration (desktop/packaging/third-party-notices.py writes
@@ -1036,10 +1104,9 @@ jobs:
         timeout-minutes: 30
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
 
-      # The core alone: with the app, features unify and the worker rebuilds.
-      # The empty core directory keeps the build scripts from compiling the C++ again.
-      - name: Clippy
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
+      # As the step above: Clippy runs in app-tests-windows, from this cache (GEL-791).
+      - name: Clippy (for the cache)
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 45
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -1049,7 +1116,8 @@ jobs:
 
   # The app's platform tests (tray, toasts, push-to-talk hook, paths) on the
   # system they are written for, beside core-windows: they need neither
-  # libwebrtc nor the core, and took that job 220 s (GEL-558).
+  # libwebrtc nor the core, and took that job 220 s (GEL-558). Clippy needs
+  # neither either: here it takes its 50 s off the longer job (GEL-791).
   app-tests-windows:
     name: Platform tests of the app (Windows x64)
     if: inputs.prebuilt_run == '' && inputs.release_tag == ''
@@ -1058,6 +1126,9 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      # As in core-windows: mediasoup-sys, which Clippy builds, runs "$PYTHON -m invoke".
+      PYTHON: python
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1079,8 +1150,9 @@ jobs:
           python-version: "3.12"
 
       - name: Rust toolchain
+        id: toolchain
         shell: bash
-        run: .github/workflows/scripts/rust-toolchain.sh
+        run: .github/workflows/scripts/rust-toolchain.sh clippy
 
       # As in core-windows, whose Rust cache this job reads.
       - name: MSVC v143 toolset
@@ -1102,6 +1174,14 @@ jobs:
           shared-key: 1-core-windows
           env-vars: MESON_ARGS
           save-if: false
+
+      # As in core-windows: Clippy builds the mediasoup worker the cache lacks.
+      - name: Python packages for the mediasoup worker
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP invoke-requirements.txt
+          'invoke==3.0.3 --hash=sha256:f11327165e5cbb89b2ad1d88d3292b5113332c43b8553b494da435d6ec6f5053' | Set-Content $requirements
+          python -m pip install --require-hashes --only-binary=:all: -r $requirements
 
       - name: Install cargo-nextest
         shell: bash
@@ -1136,6 +1216,17 @@ jobs:
           path: desktop/target/nextest/ci/junit.xml
           if-no-files-found: ignore
           retention-days: 7
+
+      # The core alone: with the app, features unify and the worker rebuilds.
+      # The empty core directory keeps the build scripts from compiling the C++ again.
+      - name: Clippy
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:GELABBER_MEDIA_LIB_DIR = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'no-core')).FullName
+          cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --all-targets -- -D warnings
+          cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber -p gelabber-ui -p gelabber-call -p gelabber-client -p gelabber-i18n --all-targets -- -D warnings
 
   # A release whose pull request packaged its apps (candidate, GEL-358): the
   # installer gets the release key's signature here, and nothing built runs.

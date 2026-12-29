@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import workflow_data
+from workflow_expressions import condition
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / '.github/workflows/scripts/tested_tree.py'
@@ -181,6 +182,41 @@ class PassedTest(unittest.TestCase):
         self.assertEqual(tested_tree.reusable(old, TREE, 'v0.14', self.API, self.KEYS), {'web', 'deploy'})
 
 
+class RepeatedTest(unittest.TestCase):
+    """An earlier green run of a pull request with the same merge (GEL-772)."""
+
+    def repeated(self, tested, repo=REPO):
+        def gh(*args):
+            if args[:2] == ('run', 'download'):
+                if tested is None:
+                    raise subprocess.CalledProcessError(1, 'gh')
+                (Path(args[args.index('--dir') + 1]) / 'tested-tree.json').write_text(json.dumps(tested))
+                return ''
+            self.assertIn('branch=fix%2Fgel-1-x&', args[-1])
+            return json.dumps({'workflow_runs': [run(7, head_repository={'full_name': repo})]})
+
+        with mock.patch.object(tested_tree, 'gh', gh), mock.patch('sys.stderr', io.StringIO()):
+            return tested_tree.repeated(REPO, 'fix/gel-1-x', TREE, 'v0.14', HEAD)
+
+    def test_the_same_tree_on_the_same_base(self):
+        tested = tested_tree.record(ALL, SHA, TREE, target='v0.14', base=HEAD)
+        self.assertEqual(self.repeated(tested), (7, tested))
+
+    def test_anything_else_runs_again(self):
+        same = {'areas': ALL, 'sha': SHA, 'tree': TREE, 'target': 'v0.14', 'base': HEAD}
+        for name, tested, repo in (
+                ('tree', tested_tree.record(**{**same, 'tree': 'f' * 40}), REPO),
+                # The diff, and so the areas and crates, can differ.
+                ('base', tested_tree.record(**{**same, 'base': 'f' * 40}), REPO),
+                ('target', tested_tree.record(**{**same, 'target': 'v0.13'}), REPO),
+                ('no base recorded', tested_tree.record(**{**same, 'base': None}), REPO),
+                ('candidate', tested_tree.record(**same, candidate=True), REPO),
+                ('fork', tested_tree.record(**same), 'someone/Gelabber'),
+                ('no record', None, REPO)):
+            with self.subTest(name):
+                self.assertIsNone(self.repeated(tested, repo))
+
+
 class CacheInputsTest(unittest.TestCase):
     """What the cache keys hash; rust_tests.py runs every backend test for it."""
 
@@ -238,6 +274,23 @@ class WorkflowTest(unittest.TestCase):
         # main reuses the merged pull request's run; a version branch only finds where its changes start.
         self.assertEqual(self.reuse('refs/heads/main'), ['since', 'find'])
         self.assertEqual(self.reuse('refs/heads/v0.14'), ['since'])
+
+    def test_a_pull_request_looks_for_an_earlier_run_unless_re_run(self):
+        step = self.steps['Earlier run of this tree']
+        context = {'github.event_name': 'pull_request', 'github.run_attempt': 1, 'github.repository': REPO,
+                   'steps.candidate.outputs.candidate': 'false',
+                   'github.event.pull_request.head.repo.full_name': REPO}
+        for change, looks in (({}, True), ({'github.run_attempt': 2}, False),
+                              ({'steps.candidate.outputs.candidate': 'true'}, False),
+                              ({'github.event_name': 'push'}, False),
+                              ({'github.event.pull_request.head.repo.full_name': 'someone/Gelabber'}, False)):
+            with self.subTest(change):
+                self.assertIs(condition(step['if'], {**context, **change}.__getitem__), looks)
+        self.assertIn('steps.repeat.outputs.run', self.steps['Areas']['env']['REUSED_RUN'])
+        # The copied record of the earlier run is uploaded, not a new one without areas.
+        record = self.steps['Record the tested tree']['if']
+        for found, records in (('7', False), ('', True)):
+            self.assertIs(condition(record, {**context, 'steps.repeat.outputs.run': found}.__getitem__), records)
 
     def test_pull_requests_record_the_tree_find_reads(self):
         record, upload = self.steps['Record the tested tree'], self.steps['Upload the tested tree']

@@ -364,6 +364,23 @@ class Images(unittest.TestCase):
         self.assertEqual(changes.images(['.github/workflows/ci.yml']), {'api', 'media', 'web'})
         self.assertEqual(changes.images(['backend/api/README.md', 'deploy/backup.sh']), {'api'})
 
+    def test_a_pull_request_builds_no_image_for_sources_alone(self):
+        """GEL-773: other jobs compile them, and the push after the merge
+        builds the image."""
+        for paths, pull_request, push in (
+                (['backend/api/src/main.rs', 'web/src/main.tsx'], set(), {'api', 'web'}),
+                (['backend/api/migrations/0001_init.sql'], set(), {'api'}),
+                (['backend/shared/src/lib.rs'], {'media'}, {'api', 'media'}),
+                (['backend/media/src/main.rs'], {'media'}, {'media'}),
+                (['backend/api/src/main.rs', 'backend/api/Dockerfile'], {'api'}, {'api'}),
+                (['backend/api/Cargo.toml'], {'api', 'media'}, {'api', 'media'}),
+                (['backend/shared/data/emoji-18.0.json'], {'api', 'media'}, {'api', 'media'}),
+                (['web/src/main.tsx', 'web/package-lock.json'], {'web'}, {'web'}),
+                (['web/docker-entrypoint.d/50-gelabber-public-pages.sh'], {'web'}, {'web'})):
+            with self.subTest(paths=paths):
+                self.assertEqual(changes.images(paths, pull_request=True), pull_request)
+                self.assertEqual(changes.images(paths), push)
+
     def test_a_backend_change_outside_the_images_builds_none(self):
         self.assertEqual(changes.images(['backend/build/run-native-ci.sh']), set())
 
@@ -446,6 +463,16 @@ class Workflow(unittest.TestCase):
         ran, commands = run_areas({}, ['web/src/main.tsx'])
         self.assertEqual(ran, {'web'})
         self.assertIn('-c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD', commands)
+        # An earlier run passed the same merge (GEL-772).
+        self.assertEqual(run_areas({'REUSED_RUN': '42'}, ['web/src/main.tsx'])[0], set())
+
+    def test_only_a_push_builds_the_images_of_changed_sources(self):
+        before = 'a' * 40
+        for env, images in (({}, []), ({'EVENT': 'push', 'BEFORE': before}, ['web'])):
+            with self.subTest(env=env):
+                out, _ = areas_outputs(env, ['web/src/main.tsx'])
+                self.assertEqual(out['web'], 'true')
+                self.assertEqual([image['name'] for image in json.loads(out['images'])], images)
 
     def test_a_push_runs_the_areas_since_its_starting_point(self):
         # GEL-360: a merge into a version branch no longer runs every area;

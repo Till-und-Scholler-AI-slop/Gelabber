@@ -64,6 +64,8 @@ JOBS = {
     'libwebrtc-linux': BUILT,
     'libwebrtc-windows': BUILT,
     'core-linux': BUILT,
+    # The app's own tests beside the core's (GEL-793), as on Windows.
+    'app-tests-linux': CI,
     'notices': BUILT,
     'core-windows': BUILT,
     # A release build runs no tests of the app; CI ran them on the same tree.
@@ -95,6 +97,7 @@ STEPS = {
     ('core-linux', 'Voice test backtrace'): set(),
     # The core from the cache of earlier checks, as on Windows (GEL-586).
     **{('core-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
+    **{('app-tests-linux', step): CI - CANDIDATES for step in ('Native core cache key', 'Restore the native core')},
     ('core-linux', 'Save the native core'): {'push to v*', 'push to main'},
     ('core-linux', 'Loopback call of the release build'): {'release build'},
     ('core-linux', 'Package the native app'): PACKAGED - {'release from prebuilt'},
@@ -122,9 +125,8 @@ STEPS = {
         'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
         'Address for the loopback call', 'Loopback call against mediasoup 0.36')},
     # Only the runs that save the Rust cache app-tests-windows reads.
-    ('core-windows', 'Platform tests of the app (build, for the cache)'): {
-        'push to v*', 'push to main', 'release merged to main'},
-    ('core-windows', 'Clippy'): CI,
+    **{('core-windows', step): {'push to v*', 'push to main', 'release merged to main'} for step in (
+        'Platform tests of the app (build, for the cache)', 'Clippy (for the cache)')},
 }
 
 
@@ -239,7 +241,7 @@ class Modes(unittest.TestCase):
         candidate, _ = inputs_from('release candidate')
         self.assertEqual(merged, candidate)
         # Except for what only a run that saves the Rust cache builds.
-        merged_runs = {job: [step for step in steps if step != 'Platform tests of the app (build, for the cache)']
+        merged_runs = {job: [step for step in steps if not step.endswith('for the cache)')]
                        for job, steps in self.runs['release merged to main'].items()}
         self.assertEqual(merged_runs, self.runs['release candidate'])
 

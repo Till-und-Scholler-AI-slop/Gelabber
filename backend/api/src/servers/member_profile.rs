@@ -39,7 +39,7 @@ use crate::auth::user::ProfileSummary;
 use crate::auth::validate as profile_rules;
 use crate::avatars::{self, BANNER_MAX_BYTES, ImageKind, MAX_BYTES};
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::{EventKind, publish_server};
+use crate::gateway::{EventDraft, EventKind};
 use crate::json::Body;
 use crate::path::{Id, Ids};
 use crate::profile::present;
@@ -461,7 +461,12 @@ async fn announce(state: &AppState, tx: &mut PgConnection, server_id: Uuid, user
     .fetch_optional(&mut *tx)
     .await;
     match row {
-        Ok(Some(row)) => publish_member(state, server_id, &row.profile, &row.shown).await,
+        Ok(Some(row)) => {
+            let event = member_event(server_id, &row.profile, &row.shown);
+            if let Err(err) = state.gateway.publish(event).await {
+                warn!(error = err.code(), %server_id, "member event not published");
+            }
+        }
         Ok(None) => {}
         Err(err) => warn!(error = %err, %server_id, "changed member not loaded for the event"),
     }
@@ -469,12 +474,7 @@ async fn announce(state: &AppState, tx: &mut PgConnection, server_id: Uuid, user
 
 /// The server event `{"k": "m", "profile": …, "nickname": …,
 /// "server_avatar_url": …}` about `profile`'s owner on the server's topic.
-pub(crate) async fn publish_member(
-    state: &AppState,
-    server_id: Uuid,
-    profile: &ProfileSummary,
-    shown: &Shown,
-) {
+pub(crate) fn member_event(server_id: Uuid, profile: &ProfileSummary, shown: &Shown) -> EventDraft {
     #[derive(Serialize)]
     struct Event<'a> {
         k: &'static str,
@@ -482,21 +482,16 @@ pub(crate) async fn publish_member(
         #[serde(flatten)]
         shown: &'a Shown,
     }
-    let event = Event {
-        k: "m",
-        profile,
-        shown,
-    };
-    if let Err(err) = publish_server(
-        state,
+    EventDraft {
+        kind: EventKind::E,
         server_id,
-        EventKind::E,
-        Some(profile.user_id),
-        Some(serde_json::json!(event)),
-    )
-    .await
-    {
-        warn!(error = err.code(), %server_id, "member event not published");
+        channel_id: None,
+        entity_id: Some(profile.user_id),
+        delta: Some(serde_json::json!(Event {
+            k: "m",
+            profile,
+            shown,
+        })),
     }
 }
 

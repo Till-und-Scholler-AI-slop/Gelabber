@@ -171,7 +171,7 @@ async fn notices_so_far(state: &AppState, ws: &mut Ws, person: &Client) -> Vec<V
     before.into_iter().filter(|f| f["op"] == "ev").collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_event_is_planned_changed_and_cancelled(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -219,7 +219,7 @@ async fn an_event_is_planned_changed_and_cancelled(pool: PgPool) {
 
 /// Whoever planned an event changes it while they are a member, also
 /// without "Manage channels" by now; so does whoever holds that flag.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn its_creator_and_the_managers_change_an_event(pool: PgPool) {
     let state = by_hand(common::state(pool.clone()));
     let World {
@@ -255,7 +255,7 @@ async fn its_creator_and_the_managers_change_an_event(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_event_needs_a_title_a_time_ahead_and_a_voice_channel(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -303,7 +303,7 @@ async fn an_event_needs_a_title_a_time_ahead_and_a_voice_channel(pool: PgPool) {
     assert!(list(&mut ada, &server).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_101st_event_is_refused(pool: PgPool) {
     let state = by_hand(common::state(pool.clone()));
     let World {
@@ -332,7 +332,7 @@ async fn the_101st_event_is_refused(pool: PgPool) {
     plan(&mut ada, &server, game_night(&lounge, ahead(1))).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn everyone_marks_only_themselves_as_going(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -383,7 +383,7 @@ async fn everyone_marks_only_themselves_as_going(pool: PgPool) {
 
 /// An event in a limited voice channel does not exist for whoever does not
 /// see the channel, neither in the list nor by its id nor as news.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_event_is_seen_where_its_channel_is(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -430,7 +430,7 @@ async fn an_event_is_seen_where_its_channel_is(pool: PgPool) {
 }
 
 /// The list goes 30 days ahead; whoever may change a later event finds it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn later_events_wait_and_past_ones_are_gone(pool: PgPool) {
     let state = by_hand(common::state(pool.clone()));
     let World {
@@ -475,7 +475,7 @@ async fn later_events_wait_and_past_ones_are_gone(pool: PgPool) {
     assert_eq!(left, [uuid(&long)]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_start_is_announced_once_to_those_going(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -521,7 +521,7 @@ async fn a_start_is_announced_once_to_those_going(pool: PgPool) {
 }
 
 /// Do not disturb and a muted server let the notice through without a sound.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_start_is_quiet_for_whoever_does_not_want_to_be_disturbed(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -552,7 +552,7 @@ async fn a_start_is_quiet_for_whoever_does_not_want_to_be_disturbed(pool: PgPool
 
 /// Moving the start and cancelling are news; a new title is not. The one
 /// who did it is not told.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn those_going_hear_of_a_moved_and_a_cancelled_event(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -601,7 +601,7 @@ async fn those_going_hear_of_a_moved_and_a_cancelled_event(pool: PgPool) {
     assert_eq!(own, ["started", "started"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_cancelled_event_never_starts(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -629,7 +629,7 @@ async fn a_cancelled_event_never_starts(pool: PgPool) {
 /// Whoever follows the server hears that its events changed, and nothing
 /// that would tell of one in a channel they do not see, live or when they
 /// catch up.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_change_reaches_whoever_follows_the_server(pool: PgPool) {
     let state = by_hand(common::ws_state(pool));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -662,7 +662,7 @@ async fn a_change_reaches_whoever_follows_the_server(pool: PgPool) {
 
 /// A deleted account is not going any more; what it planned stays, without
 /// its name.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_deleted_accounts_events_stay_without_its_name(pool: PgPool) {
     let mut state = by_hand(common::state(pool.clone()));
     state.account_deletion_grace_days = 0;

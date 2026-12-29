@@ -80,7 +80,7 @@ async fn owner_with_voice(pool: PgPool) -> (Client, String, String, String) {
     )
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ticket_requires_session(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
@@ -94,7 +94,7 @@ async fn ticket_requires_session(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ticket_rejects_text_channel(pool: PgPool) {
     let (mut owner, _, _, text_id) = owner_with_voice(pool).await;
     let res = owner
@@ -108,7 +108,7 @@ async fn ticket_rejects_text_channel(pool: PgPool) {
     assert_eq!(res.body["error"], "bad_request");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ticket_hides_foreign_channel(pool: PgPool) {
     let (owner, _, voice_id, _) = owner_with_voice(pool.clone()).await;
     let mut stranger = Client::new(pool);
@@ -127,7 +127,7 @@ async fn ticket_hides_foreign_channel(pool: PgPool) {
     let _ = owner;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ticket_is_short_and_stored_in_redis(pool: PgPool) {
     // Without Redis this fails, like every test that needs it.
     let mut conn = redis::Client::open(redis_url())

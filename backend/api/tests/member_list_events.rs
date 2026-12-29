@@ -112,7 +112,7 @@ fn assert_joined(event: &Value, server: Uuid, user: &str, name: &str) {
     assert!(member["joined_at"].is_string(), "{event}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -158,7 +158,7 @@ async fn an_invite_join_reaches_the_members_once(pool: PgPool) {
     assert_eq!(next["d"]["k"], "a", "no second join event: {next}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_open_listing_join_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -180,7 +180,7 @@ async fn an_open_listing_join_reaches_the_members(pool: PgPool) {
     assert_joined(&event, server, &lena_id, "Lena");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_accepted_request_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -210,7 +210,7 @@ async fn an_accepted_request_reaches_the_members(pool: PgPool) {
     assert_joined(&event, server, &tom_id, "Tom");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_leave_reaches_the_members_once_and_is_no_removal(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -266,7 +266,7 @@ async fn a_leave_reaches_the_members_once_and_is_no_removal(pool: PgPool) {
 
 /// GEL-113: a rejoin keeps a timeout, and every member gets the join event,
 /// so the event's row names none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -311,7 +311,7 @@ async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
 /// GEL-91: the members see a nickname set, and one a moderator reset, as
 /// the member event with the profile and the nickname; setting the one the
 /// member has sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_nickname_change_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;
@@ -364,7 +364,7 @@ async fn a_nickname_change_reaches_the_members(pool: PgPool) {
 /// GEL-94: the members hear of every change of what a member shows in the
 /// server: the event carries the picture, and what only the card shows is
 /// read again with it. A change that changes nothing sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_profile_change_reaches_the_members(pool: PgPool) {
     let (addr, state) = serve(pool).await;
     let mut ada = registered(&state, "ada@example.com", "Ada").await;

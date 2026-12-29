@@ -156,7 +156,7 @@ async fn set_rights(ada: &mut Client, sid: Uuid, rights: &[&str]) {
     ok(ada, Method::PATCH, format!("/api/servers/{sid}"), body).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn members_see_the_newest_picture_while_the_live_runs(pool: PgPool) {
     let Team {
         mut ada,
@@ -210,7 +210,7 @@ async fn members_see_the_newest_picture_while_the_live_runs(pool: PgPool) {
     assert_eq!(seen(&mut bob, lounge, &ada_id).await, None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_picture_goes_with_the_live(pool: PgPool) {
     let Team {
         mut ada,
@@ -254,7 +254,7 @@ async fn the_picture_goes_with_the_live(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_left_behind_is_not_shown_nor_taken_for_the_next_live(pool: PgPool) {
     let Team {
         mut ada,
@@ -284,7 +284,7 @@ async fn a_picture_left_behind_is_not_shown_nor_taken_for_the_next_live(pool: Pg
     assert_eq!(seen(&mut bob, lounge, &ada_id).await, Some(image(2)));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_those_who_may_join_see_it(pool: PgPool) {
     let Team {
         mut ada,
@@ -330,7 +330,7 @@ async fn only_those_who_may_join_see_it(pool: PgPool) {
     assert_eq!(seen(&mut bob, lounge, &ada_id).await, None);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_small_jpeg_of_the_own_running_live_is_taken(pool: PgPool) {
     let Team {
         mut ada,
