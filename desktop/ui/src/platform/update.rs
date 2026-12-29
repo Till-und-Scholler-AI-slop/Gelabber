@@ -1414,6 +1414,12 @@ impl Updater {
             None => {}
         }
     }
+
+    /// Tests: a check's answer as if it had come.
+    #[cfg(test)]
+    fn set_found(&mut self, found: Option<Found>) {
+        self.found = found;
+    }
 }
 
 #[cfg(test)]
@@ -1893,11 +1899,11 @@ mod tests {
             });
             updater.key = KEY_A;
             updater.next = Instant::now() + Duration::from_secs(3600);
-            updater.found = Some(Found {
+            updater.set_found(Some(Found {
                 version: "0.9.1".into(),
                 whats_new: None,
                 package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-            });
+            }));
             updater.requested = true;
             assert!(!updater.tick(&client, Instant::now()));
             assert!(!until_downloaded(&mut updater, &client));
@@ -2174,11 +2180,11 @@ mod tests {
         let tarball = setup_view(&ctx).unwrap();
         assert!(!tarball.installs, "the tarball does not install itself");
         // Its update links the release page; "Update installieren" does nothing.
-        manual.found = Some(Found {
+        manual.set_found(Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: None,
-        });
+        }));
         ask(&ctx, SetupAsk::Install);
         manual.setup(&ctx);
         assert!(!manual.requested);
@@ -2224,11 +2230,11 @@ mod tests {
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
         updater.key = KEY_A;
         updater.next = Instant::now() + Duration::from_secs(3600);
-        updater.found = Some(Found {
+        updater.set_found(Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        });
+        }));
         updater.requested = true;
         assert!(!updater.tick(&client, Instant::now()));
         // The pass that sees it checked ends the app and leaves the
@@ -2252,11 +2258,11 @@ mod tests {
         let dir = temp_dir("install-setup");
         let mut updater = Updater::new(Install::Setup { dir: dir.clone() });
         updater.key = KEY_A;
-        updater.found = Some(Found {
+        updater.set_found(Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        });
+        }));
         updater.dismissed = Some("0.9.1".into());
         ask(&ctx, SetupAsk::Install);
         updater.setup(&ctx);
@@ -2287,11 +2293,11 @@ mod tests {
             dir: temp_dir("restart"),
         });
         updater.next = Instant::now() + Duration::from_secs(3600);
-        updater.found = Some(Found {
+        updater.set_found(Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: Some((format!("http://{addr}/setup.exe"), SIG_A.into())),
-        });
+        }));
         updater.requested = true;
         assert!(!updater.tick(&client, Instant::now()));
         assert!(matches!(updater.phase, Phase::Downloading { .. }));
@@ -2317,11 +2323,11 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("update-later");
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
-        updater.lock().found = Some(Found {
+        updater.lock().set_found(Some(Found {
             version: "0.9.1".into(),
             whats_new: None,
             package: None,
-        });
+        }));
         let u = updater.clone();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(1280.0, 800.0))
@@ -2384,7 +2390,9 @@ mod tests {
         use egui_kittest::kittest::{NodeT, Queryable};
         let latest: Latest = serde_json::from_str(WITH_WHATS_NEW).unwrap();
         let updater = Arc::new(Mutex::new(Updater::new(Install::Manual)));
-        updater.lock().found = newer(&latest, "0.17.0", "linux-x86_64");
+        updater
+            .lock()
+            .set_found(newer(&latest, "0.17.0", "linux-x86_64"));
         let status = |locale| {
             let _locale = gelabber_i18n::on_this_thread(locale);
             let u = updater.clone();
