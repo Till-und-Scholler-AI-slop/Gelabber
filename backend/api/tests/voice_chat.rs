@@ -135,7 +135,7 @@ async fn member_permissions(owner: &mut Client, server: &str, permissions: Value
 
 /// History, reply, reaction, edit, search, context and delete, on the
 /// routes a text channel has.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_channel_has_a_chat_like_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -219,7 +219,7 @@ async fn a_voice_channel_has_a_chat_like_a_text_channel(pool: PgPool) {
 /// Writing needs `send_messages`, as in a text channel; the call's own
 /// permission (`join_voice`) is not asked for: the chat is reachable
 /// without joining the call.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_chat_asks_for_the_rights_of_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -270,7 +270,7 @@ async fn the_chat_asks_for_the_rights_of_a_text_channel(pool: PgPool) {
 
 /// A voice channel limited to roles: whoever does not see it gets neither
 /// its chat nor a row for it, as for a limited text channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_voice_channel_hides_its_chat(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -305,7 +305,7 @@ async fn a_hidden_voice_channel_hides_its_chat(pool: PgPool) {
 }
 
 /// Unread and mention counts, the read position, and the bulk reads.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_chat_is_unread_and_read_like_a_text_channel(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -369,7 +369,7 @@ async fn a_voice_chat_is_unread_and_read_like_a_text_channel(pool: PgPool) {
 }
 
 /// The notification level and the mute of a voice channel are its chat's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_voice_channel_takes_a_level_and_a_mute(pool: PgPool) {
     let state = common::state(pool);
     let Team { mut bob, voice, .. } = team(&state).await;
@@ -390,7 +390,7 @@ async fn a_voice_channel_takes_a_level_and_a_mute(pool: PgPool) {
 }
 
 /// Every client gets the rows of voice chats: a desktop app need not ask.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_desktop_app_gets_rows_for_voice_chats_without_asking(pool: PgPool) {
     let state = common::state(pool);
     let Team {
@@ -427,7 +427,7 @@ async fn a_desktop_app_gets_rows_for_voice_chats_without_asking(pool: PgPool) {
 /// A message in a voice channel's chat and someone typing there reach the
 /// sockets subscribed to the channel, as in a text channel, whether or not
 /// a desktop app says `vc`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_chat_reaches_the_sockets_on_the_voice_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let Team {

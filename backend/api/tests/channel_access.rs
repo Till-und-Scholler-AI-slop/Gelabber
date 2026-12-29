@@ -134,7 +134,7 @@ fn has(list: &Value, wanted: Uuid) -> bool {
         .any(|item| item["id"] == wanted.to_string())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_ids_limit_a_channel_on_create_and_patch(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -271,7 +271,7 @@ async fn channel_in(
     id(&res.body["id"])
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_detail_leaves_out_hidden_channels_and_their_categories(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -328,7 +328,7 @@ async fn the_detail_leaves_out_hidden_channels_and_their_categories(pool: PgPool
     assert_eq!(kept["role_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -475,7 +475,7 @@ async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mentions_reach_only_members_who_see_the_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -504,7 +504,7 @@ async fn mentions_reach_only_members_who_see_the_channel(pool: PgPool) {
 
 /// An upload started before the channel was limited cannot finish, and its
 /// pending file cannot be fetched.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_pending_upload_stops_once_the_channel_is_limited(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -538,7 +538,7 @@ async fn a_pending_upload_stops_once_the_channel_is_limited(pool: PgPool) {
 }
 
 /// `@here` reaches only the online members who see the channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn here_reaches_only_members_who_see_the_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -615,7 +615,7 @@ async fn redis_get(key: String) -> Option<String> {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -689,7 +689,7 @@ async fn the_socket_loses_a_channel_once_it_is_limited(pool: PgPool) {
 /// Media checks a ticket and a connection by authority alone, not by the
 /// gateway seat: losing sight of a voice room rotates the member authority
 /// even for a member who holds a ticket there without sitting in the room.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_a_voice_room_voids_an_unused_ticket(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -736,7 +736,7 @@ async fn losing_a_voice_room_voids_an_unused_ticket(pool: PgPool) {
     assert_ne!(now.as_deref(), Some(minted.as_str()));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_and_read_all_skip_a_hidden_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -840,7 +840,7 @@ async fn join_voice(addr: std::net::SocketAddr, client: &Client, sid: Uuid, room
     ws
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -964,7 +964,7 @@ async fn ticket_claim(client: &mut Client, room: Uuid) -> Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn go_live_through_a_role_reaches_the_ticket_and_the_gateway(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1026,7 +1026,7 @@ async fn publish_track(ws: &mut Ws, sid: Uuid, room: Uuid, kind: &str) -> Value 
 
 /// GEL-84: a member without `speak` and `camera` joins and listens; a role
 /// adds each, and the ticket and the gateway agree.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1084,7 +1084,7 @@ async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: P
 
 /// Watching a Live goes through the same room check as every voice signal:
 /// a hidden room is not found, and whom someone in it watches stays there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn watching_in_a_hidden_room_is_not_found_and_does_not_leak(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1132,7 +1132,7 @@ async fn watching_in_a_hidden_room_is_not_found_and_does_not_leak(pool: PgPool) 
 /// `{"k": "a"}` on the server topic (GEL-278), also when it changes no
 /// access; a deleted channel names itself. A request that changes nothing
 /// sends nothing.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1220,7 +1220,7 @@ async fn category_and_channel_changes_reach_members_once(pool: PgPool) {
 /// A role with `administrator` (GEL-319) sees every channel: one limited to
 /// another role, one created limited afterwards, and the mentions in them.
 /// Taking the flag away hides them again.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_administrator_sees_every_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1322,7 +1322,7 @@ async fn channel_of(client: &mut Client, sid: Uuid, cid: Uuid) -> Value {
 
 /// GEL-92: `send_role_ids` sets who writes or speaks, with the semantics of
 /// `role_ids` and apart from them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_role_ids_limit_who_talks_on_create_and_patch(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1479,7 +1479,7 @@ async fn post(client: &mut Client, channel: Uuid, content: &str) -> common::Resp
 /// administrators and holders of one of them post and edit; everyone who
 /// sees it still reads and reacts. A voice channel's list is who speaks and
 /// leaves its chat alone, and `send_messages` still applies.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1578,7 +1578,7 @@ async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
 /// join still joins and listens; only the owner, administrators and
 /// holders of one of the roles get the microphone, from the ticket and the
 /// gateway alike. The camera is not the list's.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn who_speaks_limits_the_microphone_in_a_voice_room(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -1653,7 +1653,7 @@ fn lists(item: &Value) -> Value {
 
 /// GEL-95: a category carries both role lists, and a channel created in it
 /// starts with each list its body leaves out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_channel_in_a_limited_category_starts_with_its_lists(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1783,7 +1783,7 @@ async fn a_new_channel_in_a_limited_category_starts_with_its_lists(pool: PgPool)
 /// GEL-95: `apply-access` copies the category's lists onto exactly the
 /// listed channels, or onto none when one of them is not the caller's to
 /// change.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn apply_access_changes_only_the_listed_channels(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1868,7 +1868,7 @@ async fn apply_access_changes_only_the_listed_channels(pool: PgPool) {
 
 /// GEL-95: channels never follow their category by themselves. Moving one
 /// in keeps its lists, and deleting the category leaves them as they are.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn moving_into_or_deleting_a_limited_category_keeps_channel_access(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -1932,7 +1932,7 @@ async fn moving_into_or_deleting_a_limited_category_keeps_channel_access(pool: P
 /// GEL-95: a limited category without a channel the member sees is hidden
 /// from members without its role. Deleting the role leaves it limited, to
 /// the owner alone.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_limited_category_hides_from_members_without_its_role(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2025,7 +2025,7 @@ async fn make_admin(owner: &mut Client, sid: Uuid, client: &Client) {
 
 /// GEL-99: a limited channel opened to a single member is theirs to see,
 /// on create and on PATCH, and nobody else's who holds none of its roles.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_member_sees_a_limited_channel(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2083,7 +2083,7 @@ async fn a_single_member_sees_a_limited_channel(pool: PgPool) {
 
 /// GEL-99: leaving drops a single member's access for good; joining again
 /// does not bring it back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_member_loses_the_channel_on_leave_and_a_rejoin_does_not_restore_it(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2133,7 +2133,7 @@ async fn a_single_member_loses_the_channel_on_leave_and_a_rejoin_does_not_restor
 
 /// GEL-99: "Nur Inhaber": `limited: true` with neither roles nor members
 /// leaves the channel to the owner and administrators.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn limited_with_empty_lists_is_the_owner_and_administrators_only(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2172,7 +2172,7 @@ async fn limited_with_empty_lists_is_the_owner_and_administrators_only(pool: PgP
 
 /// GEL-99: a client of the previous minor sends `role_ids` alone; that
 /// keeps the channel's single members.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_ids_alone_keep_the_single_members(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2216,7 +2216,7 @@ async fn role_ids_alone_keep_the_single_members(pool: PgPool) {
 
 /// GEL-99: single members must be members of the server, and an explicit
 /// `false` flag takes no ids.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_ids_and_flags_are_validated(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2283,7 +2283,7 @@ async fn member_ids_and_flags_are_validated(pool: PgPool) {
 
 /// GEL-99: "Nur Administratoren": `send_limited: true` with no roles leaves
 /// writing to the owner and administrators.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn send_limited_with_no_roles_leaves_only_administrators_talking(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2317,7 +2317,7 @@ async fn send_limited_with_no_roles_leaves_only_administrators_talking(pool: PgP
 
 /// GEL-99: taking a single member off a voice room's sight list cuts their
 /// voice access, as losing a role does.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn losing_a_voice_room_by_member_ids_voids_the_ticket(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2356,7 +2356,7 @@ async fn losing_a_voice_room_by_member_ids_voids_the_ticket(pool: PgPool) {
 /// GEL-95 with GEL-99: `limited: true` without roles makes a category the
 /// owner's and administrators' alone, as on a channel; `false` next to
 /// roles is refused under the flag.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_category_limited_without_roles_is_owner_and_administrators_only(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2409,7 +2409,7 @@ async fn a_category_limited_without_roles_is_owner_and_administrators_only(pool:
 /// body, not the category's roles; its single member sees the category
 /// through it; `apply-access` sets the category's lists exactly and so
 /// drops the single member.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn single_members_in_a_limited_category(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
@@ -2488,7 +2488,7 @@ fn blind_base() -> Value {
 /// is the 404 of a hidden channel and the voice roster shows no seat. A role
 /// with the flag brings back each channel's own list, and the owner and
 /// administrators see everything.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_view_channels_a_member_sees_no_channel(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
     let Team {
@@ -2621,7 +2621,7 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 /// Every channel and category route writes its entry to the server's audit
 /// log (GEL-140): edits with the fields they changed, roles and members by
 /// name; a refused request writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channel_and_category_routes_write_the_audit_log(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {

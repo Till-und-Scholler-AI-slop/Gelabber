@@ -215,7 +215,7 @@ async fn until_gone(user: &str) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn others_see_the_mode_and_the_own_sockets_hear_it(pool: PgPool) {
     let World {
         mut owner,
@@ -291,7 +291,7 @@ async fn others_see_the_mode_and_the_own_sockets_hear_it(pool: PgPool) {
     assert_eq!(modes, ["idle", "invisible", "auto"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn invisible_typing_reaches_nobody(pool: PgPool) {
     let World {
         mut owner,
@@ -348,7 +348,7 @@ async fn invisible_typing_reaches_nobody(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_mode_runs_out_and_is_announced(pool: PgPool) {
     let World {
         mut owner,
@@ -416,7 +416,7 @@ async fn del(keys: &[String]) {
 
 /// The last socket of an invisible account closes: nobody hears it leave,
 /// as nobody saw it there.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invisible_account_leaves_without_a_word(pool: PgPool) {
     let World {
         mut owner,
@@ -466,7 +466,7 @@ async fn an_invisible_account_leaves_without_a_word(pool: PgPool) {
 
 /// Redis restarted under open sockets: they only subscribe again
 /// (`resync`), and the record's mode is back before they announce.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
     let World {
         mut owner,
@@ -498,7 +498,7 @@ async fn a_subscribe_after_a_redis_restart_restores_the_mode(pool: PgPool) {
 
 /// Redis lost the mode (a restart): the next socket of the account puts the
 /// record's back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_socket_restores_a_lost_mode(pool: PgPool) {
     let World {
         mut owner,
@@ -528,7 +528,7 @@ async fn a_new_socket_restores_a_lost_mode(pool: PgPool) {
 /// Two sockets of an account subscribe again at once after a restart: the
 /// one that finds another's check still under way checks too, rather than
 /// announcing itself before the copy is back.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_socket_does_not_skip_a_check_still_under_way(pool: PgPool) {
     let World {
         mut owner,
@@ -568,7 +568,7 @@ async fn a_socket_does_not_skip_a_check_still_under_way(pool: PgPool) {
 }
 
 /// The lengths a mute offers (GEL-199), and the ones older apps send.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_offered_duration_sets_its_end(pool: PgPool) {
     let World { mut member, .. } = setup(pool).await;
     for (duration, minutes) in [
@@ -595,7 +595,7 @@ async fn every_offered_duration_sets_its_end(pool: PgPool) {
     assert_eq!(saved, json!({ "mode": "dnd", "until": null }));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_bad_mode_or_duration_is_refused(pool: PgPool) {
     let World { mut member, .. } = setup(pool).await;
     for (body, field, code) in [
@@ -711,7 +711,7 @@ async fn heard(ws: &mut Ws, t: &str, id: &str) -> Value {
 /// `@here` reaches an invisible member (GEL-43), but only they learn that
 /// it did: what others read of the message, live, in the history, on an
 /// edit or in a replay, names only the members shown online.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn here_reaches_an_invisible_member_without_showing_them(pool: PgPool) {
     let World {
         mut owner,
@@ -826,7 +826,7 @@ async fn here_reaches_an_invisible_member_without_showing_them(pool: PgPool) {
 /// So an edit that drops the name but keeps `@here` drops the mention, as
 /// for an offline member, and shows nobody that `@here` had reached them
 /// (GEL-43).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invisible_member_is_shown_only_while_named(pool: PgPool) {
     let World {
         mut owner,
@@ -862,7 +862,7 @@ async fn an_invisible_member_is_shown_only_while_named(pool: PgPool) {
 /// A member who blocks the author is offline to them (GEL-316), so `@here`
 /// treats them as invisible (GEL-708): only they learn it reached them,
 /// the author and everyone else see the members shown online.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn here_does_not_show_the_blocker_to_the_blocked(pool: PgPool) {
     let World {
         mut owner,
@@ -910,7 +910,7 @@ async fn here_does_not_show_the_blocker_to_the_blocked(pool: PgPool) {
 
 /// A member whose client shows another server is online on this one too
 /// (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_is_online_on_a_server_they_have_not_opened(pool: PgPool) {
     let World {
         mut owner,
@@ -932,7 +932,7 @@ async fn a_member_is_online_on_a_server_they_have_not_opened(pool: PgPool) {
 
 /// A client that subscribes to nothing (the DM page after a restart) is
 /// online on every server of the account (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_socket_that_subscribes_to_nothing_is_online_on_every_server(pool: PgPool) {
     let World {
         mut owner,
@@ -960,7 +960,7 @@ async fn a_socket_that_subscribes_to_nothing_is_online_on_every_server(pool: PgP
 
 /// The last socket of a member who opened no server goes offline on every
 /// server they were shown on, and leaves none of the sets behind.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_last_socket_closing_goes_offline_on_every_server(pool: PgPool) {
     let World {
         mut owner,
@@ -989,7 +989,7 @@ async fn the_last_socket_closing_goes_offline_on_every_server(pool: PgPool) {
 
 /// Idle, Do not disturb and Invisible show on a server the member has not
 /// opened as on one they have (#590, GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn manual_modes_show_on_servers_the_member_has_not_opened(pool: PgPool) {
     let World {
         mut owner,
@@ -1020,7 +1020,7 @@ async fn manual_modes_show_on_servers_the_member_has_not_opened(pool: PgPool) {
 
 /// An invisible member is announced on every server, but nobody hears of
 /// it: not when they connect, not in a snapshot, not when they leave.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invisible_member_connects_unseen_on_every_server(pool: PgPool) {
     let World {
         mut owner,
@@ -1060,7 +1060,7 @@ async fn an_invisible_member_connects_unseen_on_every_server(pool: PgPool) {
 /// A leave under way when the member connects: the connect waits for the
 /// membership row, so once the leave cleared the member's presence there,
 /// the connect cannot put it back (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_removal_under_way_is_not_undone_by_a_connect(pool: PgPool) {
     let World {
         mut owner,
@@ -1107,7 +1107,7 @@ async fn a_removal_under_way_is_not_undone_by_a_connect(pool: PgPool) {
 /// A connected member who joins a server is shown there at once, without
 /// opening it; leaving takes them out, and a reconnect does not bring them
 /// back (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn joining_shows_the_presence_at_once_and_leaving_removes_it(pool: PgPool) {
     let World {
         mut owner,
@@ -1146,7 +1146,7 @@ async fn joining_shows_the_presence_at_once_and_leaving_removes_it(pool: PgPool)
 
 /// The creator of a server is shown on it while connected, though no
 /// client of theirs opened it (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_new_server_lists_its_creator_who_never_opened_it(pool: PgPool) {
     let World {
         mut owner,
@@ -1175,7 +1175,7 @@ async fn a_new_server_lists_its_creator_who_never_opened_it(pool: PgPool) {
 /// Redis restarted under an open socket that subscribed to nothing: the
 /// socket is announced again on every server before it reads `resync`, so
 /// its member stays online where no client of theirs looks (GEL-164).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn presence_is_back_on_every_server_after_redis_lost_it(pool: PgPool) {
     let World {
         mut owner,

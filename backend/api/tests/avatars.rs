@@ -35,7 +35,7 @@ async fn signed_in(state: &AppState, email: &str) -> Client {
     client
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     let mut ada = signed_in(&state(pool), "ada@example.com").await;
 
@@ -112,7 +112,7 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     assert_eq!(recent_urls(&mut ada).await, [second_url, first_url]);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn refuses_non_images_strangers_and_foreign_paths(pool: PgPool) {
     // One state: the in-memory store is per state.
     let state = state(pool);
@@ -194,7 +194,7 @@ fn key_of(url: &str) -> String {
     format!("avatars/{}", url.strip_prefix("/api/avatars/").unwrap())
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn clearing_an_uploaded_avatar_deletes_it(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -224,7 +224,7 @@ async fn clearing_an_uploaded_avatar_deletes_it(pool: PgPool) {
 
 /// Each replaced upload goes first in the list; the seventh earlier one is
 /// pushed out and its object deleted.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn replacing_keeps_six_earlier_avatars_newest_first(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -257,7 +257,7 @@ async fn replacing_keeps_six_earlier_avatars_newest_first(pool: PgPool) {
 
 /// Choosing a recent avatar makes it current and puts the current one in
 /// its place; it stores nothing, so the upload quota stays as it was.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn switching_back_swaps_without_using_the_quota(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -305,7 +305,7 @@ async fn switching_back_swaps_without_using_the_quota(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn removing_a_recent_avatar_deletes_it(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -347,7 +347,7 @@ async fn removing_a_recent_avatar_deletes_it(pool: PgPool) {
 
 /// Another account sees only the current avatar and can neither choose nor
 /// remove someone else's recent one.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_reaches_recent_avatars(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -382,7 +382,7 @@ async fn only_the_owner_reaches_recent_avatars(pool: PgPool) {
 /// pending cleanup row; the worker deletes the orphan once it is due. A
 /// late profile update for it is then refused instead of pointing at a
 /// deleted object.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
     let state = state(pool.clone());
     let ada = signed_in(&state, "ada@example.com").await;
@@ -446,7 +446,7 @@ async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
 /// the row lock while our clear starts. Our statement must read the
 /// predecessor under its own lock, i.e. after B commits, and delete B. An
 /// unlocked read sees A from the statement snapshot and deletes A instead.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_write_reads_its_predecessor_under_the_row_lock(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -492,7 +492,7 @@ async fn concurrent_write_reads_its_predecessor_under_the_row_lock(pool: PgPool)
 
 /// The banner analogue: an upload holding the row lock commits banner B
 /// while our clear waits; the clear must delete B, not the earlier A.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_banner_write_reads_its_predecessor_under_the_row_lock(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -539,7 +539,7 @@ async fn concurrent_banner_write_reads_its_predecessor_under_the_row_lock(pool: 
 /// A foreign-key check (e.g. inserting a message by this user) holds a
 /// key-share lock on the user row. A profile write must not wait for it:
 /// the row lock is `FOR NO KEY UPDATE`, not `FOR UPDATE`.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn profile_write_does_not_wait_for_foreign_key_share_locks(pool: PgPool) {
     let state = state(pool.clone());
     let ada = signed_in(&state, "ada@example.com").await;
@@ -571,7 +571,7 @@ async fn profile_write_does_not_wait_for_foreign_key_share_locks(pool: PgPool) {
 /// The worker has claimed the abandoned upload's row (and may be deleting
 /// the object) but has not removed the row yet. A late profile save must not
 /// withdraw that row and point the profile at the object being deleted.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn late_save_is_refused_once_the_worker_claimed_the_upload(pool: PgPool) {
     let state = state(pool.clone());
     let ada = signed_in(&state, "ada@example.com").await;
@@ -634,7 +634,7 @@ async fn late_save_is_refused_once_the_worker_claimed_the_upload(pool: PgPool) {
 /// A PUT that fails (or only times out on our side) may still complete in
 /// the store later. The pending cleanup row must stay so the worker removes
 /// that object; an immediate delete that also withdrew the row would leak it.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn failed_put_keeps_its_pending_cleanup(pool: PgPool) {
     use axum::body::Body;
     use axum::http::Request;
@@ -689,7 +689,7 @@ async fn failed_put_keeps_its_pending_cleanup(pool: PgPool) {
 /// The same flow against the local MinIO test service (CI starts it). The
 /// public endpoint is unreachable on purpose: avatars must only use the
 /// internal one.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_avatar_upload_fetch_and_replace(pool: PgPool) {
     let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
     assert!(
@@ -778,7 +778,7 @@ async fn assert_still(client: &mut Client, path: &str) {
 /// its URL is an ordinary upload's path and serves the still, which clients
 /// that know nothing of animations show, `/animated` the GIF. Its
 /// bytes count against the upload quota.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn animated_gif_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -817,7 +817,7 @@ async fn animated_gif_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
     assert_eq!(res.body["avatar_url"], url.as_str());
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn animated_webp_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
     let mut ada = signed_in(&state(pool), "ada@example.com").await;
     let webp = pictures::animated_webp(300, 3);
@@ -832,7 +832,7 @@ async fn animated_webp_is_stored_with_a_still_of_its_first_frame(pool: PgPool) {
 
 /// The limits are read from the headers: square, at most 512×512, 200
 /// frames and 2 MiB. Nothing is stored or counted for a refused upload.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn animated_uploads_outside_the_limits_are_refused(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -880,7 +880,7 @@ async fn animated_uploads_outside_the_limits_are_refused(pool: PgPool) {
 /// before anything is decoded: with an alpha plane the decoder would panic
 /// (a 500), without one it would decode the picture at its own size first.
 /// The same frame with a picture of its size is an ordinary upload.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_webp_frame_with_a_picture_of_another_size_is_refused(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -901,7 +901,7 @@ async fn a_webp_frame_with_a_picture_of_another_size_is_refused(pool: PgPool) {
 
 /// A GIF of one frame is an ordinary picture: a still, a plain URL and no
 /// animation.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_of_one_frame_becomes_a_still(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -916,7 +916,7 @@ async fn a_gif_of_one_frame_becomes_a_still(pool: PgPool) {
 
 /// A replaced animated avatar is a recent one with its animation; made
 /// current again it is still animated. Clearing it deletes both objects.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_recent_animated_avatar_keeps_its_animation(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -951,7 +951,7 @@ async fn a_recent_animated_avatar_keeps_its_animation(pool: PgPool) {
 
 /// Removing a recent animated avatar, or pushing it out of the list,
 /// deletes its still and its animation.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn removing_or_pushing_out_an_animated_avatar_deletes_both_objects(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -987,7 +987,7 @@ async fn removing_or_pushing_out_an_animated_avatar_deletes_both_objects(pool: P
 }
 
 /// A recent animated avatar is its owner's alone, still and animation.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_stranger_cannot_load_a_recent_animated_avatar(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com").await;
@@ -1011,7 +1011,7 @@ async fn a_stranger_cannot_load_a_recent_animated_avatar(pool: PgPool) {
 
 /// The animation route serves only an animation: a still stored where an
 /// animation belongs is not served.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_animation_route_serves_only_animations(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_in(&state, "ada@example.com").await;

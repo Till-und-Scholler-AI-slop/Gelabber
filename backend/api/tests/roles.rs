@@ -126,7 +126,7 @@ async fn member_bits(pool: &PgPool, server: Uuid, user: Uuid) -> i32 {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool) {
     let (_owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -239,7 +239,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
 /// Without `view_channels` from the base role or a role a member sees no
 /// channel, not an open one and not one opened to them alone; the owner and
 /// administrators see every channel all the same.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channel_visible_to_needs_view_channels(pool: PgPool) {
     let (owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -294,7 +294,7 @@ async fn channel_visible_to_needs_view_channels(pool: PgPool) {
     assert!(visible(&pool, his, bob).await, "an administrator");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool) {
     let (mut owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -359,7 +359,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
     assert_eq!(limited["role_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_drops_the_role_assignments(pool: PgPool) {
     let (_owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -414,7 +414,7 @@ pub fn field(res: &common::Response, name: &str) -> Value {
     res.body["fields"][name].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn roles_are_created_edited_and_deleted(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -523,7 +523,7 @@ async fn roles_are_created_edited_and_deleted(pool: PgPool) {
     assert_eq!(res.body["position"], 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_bodies_are_validated(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -630,7 +630,7 @@ async fn role_bodies_are_validated(pool: PgPool) {
     assert_eq!(res.body["roles"][1]["id"], other.as_str());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_holds_at_most_fifty_roles(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -654,7 +654,7 @@ async fn a_server_holds_at_most_fifty_roles(pool: PgPool) {
     assert_eq!(field(&res, "roles"), "too_many");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_routes_need_manage_server_and_membership(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -755,7 +755,7 @@ async fn role_routes_need_manage_server_and_membership(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -894,7 +894,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
     let (mut owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -938,7 +938,7 @@ pub async fn access_changed(ws: &mut Ws, server: Uuid) -> Value {
     frame
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut owner = Client::with_state(state.clone());
@@ -1154,7 +1154,7 @@ pub async fn ranked(pool: &PgPool) -> Ranked {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1266,7 +1266,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_edits_and_deletes_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut bob,
@@ -1326,7 +1326,7 @@ async fn a_member_edits_and_deletes_only_roles_below_their_own(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_assigns_and_removes_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1367,7 +1367,7 @@ async fn a_member_assigns_and_removes_only_roles_below_their_own(pool: PgPool) {
     assert_eq!(res.body["role_ids"], json!([admin, regulars]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
     let (mut owner, mut bob, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1467,7 +1467,7 @@ fn order_of(res: &common::Response) -> Vec<(String, i64)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_owner_orders_every_role(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1526,7 +1526,7 @@ async fn the_owner_orders_every_role(pool: PgPool) {
     assert_eq!(detail.body["roles"][0]["id"], c.as_str(), "unchanged");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_orders_only_roles_below_their_own(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1617,7 +1617,7 @@ fn strangers(n: usize) -> Vec<String> {
     (0..n).map(|_| Uuid::new_v4().to_string()).collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1711,7 +1711,7 @@ pub async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<V
         .1
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changing_a_roles_members_announces_only_a_change(pool: PgPool) {
     let (state, mut owner, member, sid, mut ws) = watched(pool).await;
     let ada = owner.user_id().to_owned();
@@ -1742,7 +1742,7 @@ async fn changing_a_roles_members_announces_only_a_change(pool: PgPool) {
     access_changed(&mut ws, sid).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_member_bodies_are_validated(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1800,7 +1800,7 @@ async fn role_member_bodies_are_validated(pool: PgPool) {
     assert_eq!(field(&res, "add"), "invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_members_need_manage_server_and_membership(pool: PgPool) {
     let Ranked {
         mut cara,
@@ -1825,7 +1825,7 @@ async fn role_members_need_manage_server_and_membership(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_changes_the_members_of_roles_below_their_own_only(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -1882,7 +1882,7 @@ async fn a_member_changes_the_members_of_roles_below_their_own_only(pool: PgPool
     assert_eq!(res.body["user_ids"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
     let (mut owner, mut bob, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1923,14 +1923,14 @@ async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
 /// GEL-321: "In der Mitgliederliste getrennt anzeigen" is the role's
 /// `hoist`, off for a new role, set on create and edit like the name, and
 /// seen by every member in the server's detail.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
     a_switch_round_trips_and_follows_the_rank(&pool, "hoist").await;
 }
 
 /// GEL-107: "Jeder darf diese Rolle erwähnen" is the role's `mentionable`,
 /// under the same rules as `hoist`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn mentionable_round_trips_and_follows_the_rank(pool: PgPool) {
     a_switch_round_trips_and_follows_the_rank(&pool, "mentionable").await;
 }
@@ -2018,7 +2018,7 @@ const COLORS: [&str; 13] = [
     "fuchsia", "none",
 ];
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2072,7 +2072,7 @@ pub async fn patch_role(client: &mut Client, role: &str, body: Value) -> common:
 }
 
 /// GEL-82: a second palette colour draws the role's names as a gradient.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2171,7 +2171,7 @@ async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) 
 }
 
 /// GEL-82: a role's icon is one standard emoji, stored as a reaction is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_role_has_one_standard_emoji_as_its_icon(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2222,7 +2222,7 @@ async fn a_role_has_one_standard_emoji_as_its_icon(pool: PgPool) {
 
 /// Whoever may edit a role may set its gradient and icon (GEL-82); a role
 /// above their own stays as it is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn gradient_and_icon_follow_the_rank(pool: PgPool) {
     let Ranked {
         mut bob,
@@ -2247,7 +2247,7 @@ async fn gradient_and_icon_follow_the_rank(pool: PgPool) {
 
 /// `role.update` records the second colour and the icon (GEL-82), also when
 /// a new first colour drops the gradient.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn gradient_and_icon_changes_reach_the_audit_log(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2312,7 +2312,7 @@ async fn ranking(client: &mut Client, server: Uuid) -> Vec<(String, i64)> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_members(
     pool: PgPool,
 ) {
@@ -2434,7 +2434,7 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
     assert_eq!(res.body["color"], "none");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_copy_ranks_directly_below_its_original(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2460,7 +2460,7 @@ async fn a_copy_ranks_directly_below_its_original(pool: PgPool) {
     assert_eq!(ranking(&mut owner, sid).await, expected);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_copies_are_validated(pool: PgPool) {
     let (mut owner, _member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2503,7 +2503,7 @@ async fn role_copies_are_validated(pool: PgPool) {
     assert_eq!(ranking(&mut owner, sid).await.len(), 50);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -2542,7 +2542,7 @@ async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: P
 
 // The administrator permission (GEL-319).
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) {
     let (_owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -2576,7 +2576,7 @@ async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) 
     assert!(res.is_err(), "the check constraint refuses it");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_owner_switches_administrator(pool: PgPool) {
     let Ranked {
         mut owner,
@@ -2728,7 +2728,7 @@ fn logged(entry: &Value) -> (String, Value, Value) {
 
 /// Every role route writes its entry to the server's audit log (GEL-140),
 /// with the names at the time; a refused or no-op request writes none.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn role_routes_write_the_audit_log(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);

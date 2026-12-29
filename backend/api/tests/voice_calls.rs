@@ -184,7 +184,7 @@ fn refused(code: &str, sid: Uuid, room: Uuid) -> Value {
     json!({"op": "err", "e": code, "r": "voice_status", "s": sid, "c": room})
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_in_the_channel_set_its_status_and_moderators_clear_it(pool: PgPool) {
     let Team {
         ada,
@@ -265,7 +265,7 @@ async fn people_in_the_channel_set_its_status_and_moderators_clear_it(pool: PgPo
     assert!(roster["calls"][0].get("status").is_none(), "{roster}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channels_status_changes_five_times_a_minute(pool: PgPool) {
     let Team {
         ada,

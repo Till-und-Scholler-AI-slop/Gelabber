@@ -255,7 +255,7 @@ fn media_path(url: &str) -> String {
     format!("/api/gifs/media?{}", encoded.finish())
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     let state = app_state(pool, None, &[]);
     let mut ada = user(&state, "ada@example.com", "Ada").await;
@@ -283,7 +283,7 @@ async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     assert_eq!(res.body["fields"]["gif"], "unavailable");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn routes_require_a_session(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -309,7 +309,7 @@ async fn routes_require_a_session(pool: PgPool) {
     assert!(klipy.seen().is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -376,7 +376,7 @@ async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) 
     assert_eq!(klipy.seen().len(), 2, "invalid requests stay local");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_and_trending_pages_are_shared_through_the_cache(pool: PgPool) {
     let klipy = klipy().await;
     let key = format!("cache-{}", uuid::Uuid::new_v4().simple());
@@ -429,7 +429,7 @@ async fn search_and_trending_pages_are_shared_through_the_cache(pool: PgPool) {
     ));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_has_its_own_rate_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[("API_RATE_GIF_PER_MIN", "2")]);
@@ -444,7 +444,7 @@ async fn search_has_its_own_rate_limit(pool: PgPool) {
     assert_eq!(klipy.seen().len(), 2);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_is_sent_as_its_own_message(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -530,7 +530,7 @@ async fn a_gif_is_sent_as_its_own_message(pool: PgPool) {
 /// #581: Klipy's search results name a GIF `<slug>--<token>`, which its
 /// items lookup does not know. A GIF picked from a search must still send,
 /// stored under its base slug; the share trigger keeps the token.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_picked_from_search_results_is_sent(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -587,7 +587,7 @@ async fn a_gif_picked_from_search_results_is_sent(pool: PgPool) {
 
 /// A real slug that only looks like `<slug>--<token>` is sent as itself,
 /// even when Klipy also knows the shorter slug (#581 review).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_slug_with_a_double_dash_is_kept_when_klipy_knows_it(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -608,7 +608,7 @@ async fn a_slug_with_a_double_dash_is_kept_when_klipy_knows_it(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_can_be_sent_in_a_dm(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -637,7 +637,7 @@ async fn a_gif_can_be_sent_in_a_dm(pool: PgPool) {
     assert_eq!(res.body["messages"][0]["gif"]["slug"], "hello-hi-662");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn media_is_streamed_only_from_the_allowed_origin(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -711,7 +711,7 @@ fn api_count(klipy: &Klipy) -> usize {
         .count()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn media_loads_have_their_own_rate_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(
@@ -751,7 +751,7 @@ async fn media_loads_have_their_own_rate_limit(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn provider_failures_are_upstream_errors_not_the_users_limit(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -773,7 +773,7 @@ async fn provider_failures_are_upstream_errors_not_the_users_limit(pool: PgPool)
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn klipys_429_pauses_every_klipy_call_and_says_so(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -815,7 +815,7 @@ async fn klipys_429_pauses_every_klipy_call_and_says_so(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn oversized_media_is_refused_or_cut_off(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -851,7 +851,7 @@ async fn oversized_media_is_refused_or_cut_off(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -913,7 +913,7 @@ async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
     assert!(klipy.seen().is_empty(), "{:?}", klipy.seen());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn sending_a_gif_counts_against_the_gif_bucket(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[("API_RATE_GIF_PER_MIN", "1")]);
@@ -939,7 +939,7 @@ async fn sending_a_gif_counts_against_the_gif_bucket(pool: PgPool) {
 
 /// GEL-351: the text and the GIF are one message. Its text reads like any
 /// other (reply excerpt, edit), and may go while the GIF stays.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_goes_out_together_with_text(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -1015,7 +1015,7 @@ async fn favourite_slugs(client: &mut Client) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn favourites_follow_the_account_and_open_without_klipy(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);
@@ -1064,7 +1064,7 @@ async fn favourites_follow_the_account_and_open_without_klipy(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool.clone(), Some(&klipy), &[]);
@@ -1114,7 +1114,7 @@ async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_gif_message_reaches_subscribers_through_the_gateway(pool: PgPool) {
     let klipy = klipy().await;
     let state = app_state(pool, Some(&klipy), &[]);

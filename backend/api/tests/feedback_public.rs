@@ -164,7 +164,7 @@ async fn operator(pool: &PgPool) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn off_without_mail_or_without_operators(pool: PgPool) {
     for (operators, mail) in [(false, true), (true, false)] {
         let (state, mailer) = state_with(pool.clone(), operators, mail);
@@ -180,7 +180,7 @@ async fn off_without_mail_or_without_operators(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn answers_go_to_the_pages_of_the_form_language(pool: PgPool) {
     let (state, _) = form_state(pool.clone());
     see_other(
@@ -259,7 +259,7 @@ async fn answers_go_to_the_pages_of_the_form_language(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_full_text_with_line_breaks_or_of_any_script_is_taken(pool: PgPool) {
     let (state, _) = form_state(pool.clone());
     // `maxlength` counts a line break once; the form sends it as CRLF.
@@ -286,7 +286,7 @@ async fn a_full_text_with_line_breaks_or_of_any_script_is_taken(pool: PgPool) {
     assert_eq!(stored, [lines.replace("\r\n", "\n"), euros]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_honeypot_stores_and_sends_nothing(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     let body = form(&[
@@ -301,7 +301,7 @@ async fn the_honeypot_stores_and_sends_nothing(pool: PgPool) {
     assert!(common::settled_mails(&mailer).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cross_site_and_same_site_posts_are_refused(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     for site in ["cross-site", "same-site"] {
@@ -338,7 +338,7 @@ async fn cross_site_and_same_site_posts_are_refused(pool: PgPool) {
     mails(&mailer, 2).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sixth_post_from_one_address_is_refused(pool: PgPool) {
     let (state, _) = form_state(pool.clone());
     for n in 0..5 {
@@ -369,7 +369,7 @@ async fn the_sixth_post_from_one_address_is_refused(pool: PgPool) {
     assert_eq!(rows(&pool).await, 6);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_address_out_of_mails_gets_the_sent_page_and_nothing_is_stored(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     for n in 0..5 {
@@ -390,7 +390,7 @@ async fn an_address_out_of_mails_gets_the_sent_page_and_nothing_is_stored(pool: 
     mails(&mailer, 5).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_confirmation_mail_has_the_link_and_not_the_text(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     see_other(
@@ -428,7 +428,7 @@ async fn the_confirmation_mail_has_the_link_and_not_the_text(pool: PgPool) {
     assert_eq!(sent[1].subject, "Confirm your feedback to Gelabber");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn confirming_opens_the_entry_once_and_tells_the_operators_once(pool: PgPool) {
     operator(&pool).await;
     let (state, mailer) = form_state(pool.clone());
@@ -510,7 +510,7 @@ async fn confirming_opens_the_entry_once_and_tells_the_operators_once(pool: PgPo
     assert_eq!(res.body["entries"][0]["sender"]["type"], "visitor");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn wrong_malformed_or_expired_tokens_land_on_expired(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     // No token, a malformed one, one that matches nothing: the browser's
@@ -554,7 +554,7 @@ async fn wrong_malformed_or_expired_tokens_land_on_expired(pool: PgPool) {
     assert_eq!(status, "pending");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_sweeper_deletes_run_out_pending_entries_and_clears_run_out_hashes(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     for email in ["old@example.org", "done@example.org", "new@example.org"] {
@@ -601,7 +601,7 @@ async fn the_sweeper_deletes_run_out_pending_entries_and_clears_run_out_hashes(p
     assert_eq!(public::sweep(&state).await.unwrap(), (0, 0));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn too_many_pending_entries_refuse_the_form(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     // Made outside the ceilings' windows, so that only the cap refuses.
@@ -669,7 +669,7 @@ async fn post_as(state: &AppState, n: usize, email: &str) -> (StatusCode, Option
     post_from(state, valid("en", email), &ip, None).await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_21st_post_of_the_hour_over_all_visitors_is_refused(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     let ceiling = gelabber_api::limits::FEEDBACK_FORM_PER_HOUR as usize;
@@ -713,7 +713,7 @@ async fn the_21st_post_of_the_hour_over_all_visitors_is_refused(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_daily_ceiling_refuses_until_the_oldest_post_is_a_day_old(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     let day = gelabber_api::limits::FEEDBACK_FORM_PER_DAY;
@@ -746,7 +746,7 @@ async fn the_daily_ceiling_refuses_until_the_oldest_post_is_a_day_old(pool: PgPo
     mails(&mailer, 1).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn confirmed_entries_count_against_the_hour(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     let hour = gelabber_api::limits::FEEDBACK_FORM_PER_HOUR;
@@ -760,7 +760,7 @@ async fn confirmed_entries_count_against_the_hour(pool: PgPool) {
     assert!(common::settled_mails(&mailer).await.is_empty());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn honeypot_invalid_and_signed_in_posts_do_not_count_against_the_ceilings(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     let hour = gelabber_api::limits::FEEDBACK_FORM_PER_HOUR as usize;

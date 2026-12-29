@@ -152,7 +152,7 @@ fn names(body: &Value) -> Vec<&str> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn newest_message_first_with_sender_and_channel(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let homework = channel(&mut ada, &server, "hausaufgaben").await;
@@ -177,7 +177,7 @@ async fn newest_message_first_with_sender_and_channel(pool: PgPool) {
     assert_eq!(names(&body), ["b.png"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_what_the_history_shows(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let secret = channel(&mut ada, &server, "geheim").await;
@@ -210,7 +210,7 @@ async fn only_what_the_history_shows(pool: PgPool) {
 
 /// A file sent in a voice channel's chat is shared as one of a text
 /// channel (GEL-512), to every client: a desktop app need not ask.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let lounge = channel_of(&mut ada, &server, "Lounge", "voice").await;
@@ -236,7 +236,7 @@ async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     assert_eq!(names(&app.body), ["voice.png", "text.pdf"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn limit_is_checked(pool: PgPool) {
     let (mut ada, _, server, _) = member_pair(pool).await;
     for query in ["?limit=0", "?limit=51"] {
@@ -249,7 +249,7 @@ async fn limit_is_checked(pool: PgPool) {
 
 /// GEL-329: without `read_history` "Geteilt" lists only files sent since
 /// the member joined.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn without_read_history_only_files_since_the_join(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     send_files(&pool, &mut ada, &text, "", &["alt.pdf"]).await;
@@ -320,7 +320,7 @@ async fn mark(pool: &PgPool, message: &str, change: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_lists_its_media_and_its_other_files(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let other = channel(&mut ada, &server, "anderswo").await;
@@ -354,7 +354,7 @@ async fn a_channel_lists_its_media_and_its_other_files(pool: PgPool) {
 }
 
 /// A file waits for its message: the list goes by when that was sent.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pages_follow_the_messages_and_keep_each_one_whole(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool.clone()).await;
     let mut sent = Vec::new();
@@ -398,7 +398,7 @@ async fn pages_follow_the_messages_and_keep_each_one_whole(pool: PgPool) {
     assert_eq!(pages.concat(), all);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_lists_its_links_with_their_titles(pool: PgPool) {
     let (mut ada, mut bob, _, text) = member_pair(pool.clone()).await;
     let first = post(&mut ada, &text, "see https://a.example/x, and no more").await;
@@ -444,7 +444,7 @@ async fn a_channel_lists_its_links_with_their_titles(pool: PgPool) {
 
 /// Also past messages whose text has nothing to open, though the search
 /// finds them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn links_come_in_pages(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool.clone()).await;
     sqlx::query(
@@ -478,7 +478,7 @@ async fn links_come_in_pages(pool: PgPool) {
     assert_eq!(found, all);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_shares_only_what_its_history_shows(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let old = "https://old.example/";
@@ -546,7 +546,7 @@ async fn a_channel_shares_only_what_its_history_shows(pool: PgPool) {
     assert_eq!(urls(&body), ["https://open.example/"]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_out_of_sight_shares_nothing(pool: PgPool) {
     let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
     let secret = channel(&mut ada, &server, "geheim").await;
@@ -566,7 +566,7 @@ async fn a_channel_out_of_sight_shares_nothing(pool: PgPool) {
     assert_eq!(links(&mut bob, &text).await.0, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_shares_with_its_two_people(pool: PgPool) {
     let (mut ada, mut bob, _, _) = member_pair(pool.clone()).await;
     let mut eve = Client::new(pool.clone());
@@ -589,7 +589,7 @@ async fn a_dm_shares_with_its_two_people(pool: PgPool) {
 
 /// Reading the lists has its own limit: it uses up no upload, and no upload
 /// uses it up.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_lists_have_their_own_limit(pool: PgPool) {
     let (mut ada, _, _, text) = member_pair(pool).await;
     for n in 0..SHARED_PER_MIN {

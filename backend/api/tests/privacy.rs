@@ -73,7 +73,7 @@ async fn buttons(viewer: &mut Client, target: &str) -> [bool; 2] {
     [flag("can_message"), flag("can_friend")]
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_settings_start_open_and_a_put_changes_only_what_it_names(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -101,7 +101,7 @@ async fn the_settings_start_open_and_a_put_changes_only_what_it_names(pool: PgPo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_the_own_sockets_hear_of_a_change(pool: PgPool) {
     let state = common::ws_state(pool);
     let addr = common::serve_ws_state(state.clone()).await;
@@ -135,7 +135,7 @@ async fn only_the_own_sockets_hear_of_a_change(pool: PgPool) {
 /// The buttons a profile offers follow the settings: a shared server
 /// opens both until the person turns them off; friends write each other
 /// but are friends already; oneself gets neither.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_profile_says_whether_the_viewer_may_write_or_ask(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -166,7 +166,7 @@ async fn the_profile_says_whether_the_viewer_may_write_or_ask(pool: PgPool) {
 
 /// A DM that exists always opens, and a pending request between the two
 /// can always be answered by asking back, whatever the settings say.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_existing_dm_and_a_pending_request_keep_their_buttons(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;
@@ -198,7 +198,7 @@ async fn an_existing_dm_and_a_pending_request_keep_their_buttons(pool: PgPool) {
 
 /// A block takes both buttons away on both sides, and a deactivated
 /// account offers neither.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_or_a_deactivation_offers_neither(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = person(&state, "ada@example.com", "Ada").await;

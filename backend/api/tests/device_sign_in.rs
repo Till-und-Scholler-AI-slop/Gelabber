@@ -112,7 +112,7 @@ async fn expire(pool: &PgPool, device: &NewDevice) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approved_device_signs_in(pool: PgPool) {
     let state = state(pool.clone());
     let first = signed_up(&state, ADA).await;
@@ -177,7 +177,7 @@ async fn an_approved_device_signs_in(pool: PgPool) {
     assert_eq!(mails[0].to, ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_code_works_once_and_only_while_it_lives(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -223,7 +223,7 @@ async fn a_code_works_once_and_only_while_it_lives(pool: PgPool) {
     assert!(res.set_cookie(SESSION).is_none());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn wrong_codes_block_and_an_approval_clears_them(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -274,7 +274,7 @@ async fn wrong_codes_block_and_an_approval_clears_them(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_factor_asks_for_a_code_to_approve(pool: PgPool) {
     let mut state = state(pool.clone());
     authenticator::available(&mut state);
@@ -305,7 +305,7 @@ async fn two_factor_asks_for_a_code_to_approve(pool: PgPool) {
     field(&approve(&mut ada, body).await, "code", "used");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_passkey_approves_in_place_of_the_code(pool: PgPool) {
     let mut state = state(pool.clone());
     authenticator::available(&mut state);
@@ -369,7 +369,7 @@ async fn a_passkey_approves_in_place_of_the_code(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unknown_secret_polls_nothing(pool: PgPool) {
     let state = state(pool);
     let mut client = Client::from_state(state);
@@ -380,7 +380,7 @@ async fn an_unknown_secret_polls_nothing(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn new_codes_count_in_the_sign_in_window_and_polls_do_not(pool: PgPool) {
     let mut state = common::state(pool);
     state.limits.auth_per_min = 2;

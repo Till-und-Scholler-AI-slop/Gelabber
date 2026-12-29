@@ -115,7 +115,7 @@ async fn watching(team: &Team, client: &Client) -> Ws {
     socket
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_marked_channel_asks_each_person_once(pool: PgPool) {
     let mut team = team(pool).await;
     let mut bob_ws = watching(&team, &team.bob).await;
@@ -203,7 +203,7 @@ async fn a_marked_channel_asks_each_person_once(pool: PgPool) {
     assert_eq!(log.last().unwrap()["changes"], changes, "{log:?}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_is_made_with_its_warning(pool: PgPool) {
     let mut team = team(pool).await;
     let channels = format!("/api/servers/{}/channels", team.server);
@@ -221,7 +221,7 @@ async fn a_channel_is_made_with_its_warning(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_channel_one_cannot_see_is_not_confirmed(pool: PgPool) {
     let mut team = team(pool).await;
     let path = format!("/api/channels/{}", team.channel);
@@ -237,7 +237,7 @@ async fn a_channel_one_cannot_see_is_not_confirmed(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_adult_server_asks_each_person_once(pool: PgPool) {
     let mut team = team(pool).await;
     let mut bob_ws = watching(&team, &team.bob).await;

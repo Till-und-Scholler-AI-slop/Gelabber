@@ -22,6 +22,12 @@ pub mod pictures;
 pub mod slow_redis;
 pub mod ws;
 
+/// The migrations of every test database, for
+/// `#[sqlx::test(migrator = "crate::common::MIGRATOR")]`. A bare
+/// `#[sqlx::test]` writes all of them into each test again, which the
+/// compiler then expands anew after every edit.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 pub const SESSION: &str = "gelabber_session";
 
 /// What `mailer` sent, once every mail task spawned so far has ended

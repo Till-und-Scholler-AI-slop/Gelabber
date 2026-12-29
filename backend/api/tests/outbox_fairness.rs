@@ -30,7 +30,7 @@ async fn insert(pool: &PgPool, count: usize) -> Vec<Uuid> {
     channels
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn thirty_two_busy_heads_do_not_starve_the_free_thirty_third_channel(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channels = insert(&pool, 33).await;
@@ -55,7 +55,7 @@ async fn thirty_two_busy_heads_do_not_starve_the_free_thirty_third_channel(pool:
     assert_eq!(delivered, 32);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channels = insert(&pool, 65).await;
@@ -84,7 +84,7 @@ async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(poo
     assert_eq!(remaining, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channel = Uuid::new_v4();
@@ -138,7 +138,7 @@ async fn one_channel_can_deliver_a_full_batch_in_revision_order(pool: PgPool) {
 /// Write handlers no longer run a delivery pass before their response; they
 /// wake the worker instead (#294). The worker's poll is an hour here, so a
 /// row is only delivered in time if the wake reached the worker.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_wake_delivers_without_waiting_for_the_poll(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.workers.delivery = Some(std::time::Duration::from_secs(3600));

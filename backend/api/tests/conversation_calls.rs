@@ -176,7 +176,7 @@ async fn media_generation(c: &str, user: &str) -> Option<String> {
         .unwrap()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_call_rings_every_device_until_one_takes_it(pool: PgPool) {
     let (ada, mut bob, dm) = friends(&pool).await;
     let bob_id = bob.user_id().to_owned();
@@ -219,7 +219,7 @@ async fn a_call_rings_every_device_until_one_takes_it(pool: PgPool) {
     assert_eq!(unread(&mut bob, &dm).await, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_missed_call_is_unread_and_a_declined_one_is_not(pool: PgPool) {
     let (mut ada, mut bob, mut cara, group) = group(&pool).await;
     let (bob_id, cara_id) = (bob.user_id().to_owned(), cara.user_id().to_owned());
@@ -289,7 +289,7 @@ async fn until_over(pool: &PgPool) {
         .expect("the call goes on");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_an_accepted_conversation_takes_a_call(pool: PgPool) {
     let (mut ada, mut bob, dm) = friends(&pool).await;
     let mut eve = register(&pool, "Eve").await;
@@ -336,7 +336,7 @@ async fn only_an_accepted_conversation_takes_a_call(pool: PgPool) {
     assert_eq!(shown["callable"], true, "nothing tells Bob before he calls");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_block_ends_the_call_of_the_two_at_once(pool: PgPool) {
     let (mut ada, mut bob, dm) = friends(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
@@ -365,7 +365,7 @@ async fn a_block_ends_the_call_of_the_two_at_once(pool: PgPool) {
     line(&mut ada_ws).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn leaving_a_group_ends_the_leavers_part_of_the_call(pool: PgPool) {
     let (ada, mut bob, _cara, group) = group(&pool).await;
     let (addr, _state) = common::serve_ws(pool).await;
@@ -396,7 +396,7 @@ async fn leaving_a_group_ends_the_leavers_part_of_the_call(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn in_a_group_a_block_rings_neither_of_the_two(pool: PgPool) {
     let (ada, mut bob, cara, group) = group(&pool).await;
     let (bob_id, cara_id) = (bob.user_id().to_owned(), cara.user_id().to_owned());
@@ -427,7 +427,7 @@ async fn in_a_group_a_block_rings_neither_of_the_two(pool: PgPool) {
 
 /// Without a connection the last person has a while to come back; then the
 /// call ends as of when they were last seen.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_lost_connection_ends_the_call_only_after_a_while(pool: PgPool) {
     let (ada, bob, dm) = friends(&pool).await;
     let mut state = common::ws_state(pool.clone());
@@ -496,7 +496,7 @@ async fn unoccupied(state: &AppState, c: &str) {
 /// One call at a time: a server's voice channel takes the seat from the
 /// conversation, whose call ends with it. Whoever opens the conversation
 /// while a call runs reads who is in it and since when.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_running_call_shows_until_its_last_person_goes_elsewhere(pool: PgPool) {
     let (mut ada, bob, dm) = friends(&pool).await;
     let team = json!({"name": "Team"});

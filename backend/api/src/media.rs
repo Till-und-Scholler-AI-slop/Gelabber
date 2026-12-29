@@ -575,7 +575,7 @@ mod tests {
         .expect("the worker renews the lease");
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn one_slow_refresh_keeps_the_lease_and_a_lasting_fault_ends_it(pool: sqlx::PgPool) {
         let (state, session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();
@@ -628,7 +628,7 @@ mod tests {
         held.commit().await.unwrap();
     }
 
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn ticket_and_lease_end_with_the_session_not_its_expiry_at_mint(pool: sqlx::PgPool) {
         let (state, mut session, mut conn) = test_session(&pool, "2").await;
         let key = session.key();

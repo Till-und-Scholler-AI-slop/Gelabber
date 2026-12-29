@@ -31,7 +31,7 @@ fn server_state(pool: PgPool) -> AppState {
 /// pass. The intervals are shorter, so the test does not wait minutes for
 /// the first sweep. The struct is taken apart field by field: a new worker
 /// does not compile here until it is listed with the passes that show it ran.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_server_runs_every_background_worker(pool: PgPool) {
     let Workers {
         delivery,

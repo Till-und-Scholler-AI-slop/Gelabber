@@ -62,7 +62,7 @@ async fn a_restart_builds_the_index_again_whose_build_failed(pool: PgPool) {
     assert_ne!(rebuilt, broken);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_broken_index_that_no_pending_migration_builds_is_only_reported(pool: PgPool) {
     // The name is one of migration 0047, which is already applied.
     let name = "messages_sender_only_content_idx";

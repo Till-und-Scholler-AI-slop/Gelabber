@@ -1386,7 +1386,7 @@ mod tests {
     /// member and publishes its event. The event of a join that committed
     /// before it, still on its way, waits for that, finds the member gone
     /// and sends nothing: the members never get "l" and then "j".
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn a_late_join_event_never_follows_the_leave(pool: PgPool) {
         let state = state(pool.clone());
         let ada = user(&pool, "ada").await;

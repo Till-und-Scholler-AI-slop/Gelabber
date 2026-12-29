@@ -187,7 +187,7 @@ async fn run_out(pool: &PgPool, id: &str) {
         .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_poll_is_a_message_of_its_own_with_plain_text(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -265,7 +265,7 @@ async fn a_poll_is_a_message_of_its_own_with_plain_text(pool: PgPool) {
     assert_eq!(edited.body["fields"]["poll"], "not_editable");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_single_choice_moves_and_several_add_up(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -321,7 +321,7 @@ async fn a_single_choice_moves_and_several_add_up(pool: PgPool) {
     assert_eq!(end(&mut ada, &plain).await.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -394,7 +394,7 @@ async fn its_author_or_a_moderator_ends_it_early(pool: PgPool) {
     assert_eq!(line["system"]["params"]["winners"], json!([]));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_poll_ends_when_its_time_is_up(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -441,7 +441,7 @@ async fn a_poll_ends_when_its_time_is_up(pool: PgPool) {
     assert_eq!(line["reply"]["deleted"], true);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn voting_takes_the_right_to_react(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -486,7 +486,7 @@ async fn voting_takes_the_right_to_react(pool: PgPool) {
 
 /// Bob, blocked by Ada, must not learn of it (#619): he votes as before, and
 /// only he reads it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_vote_under_a_block_stays_the_voters(pool: PgPool) {
     let state = state(pool.clone());
     let World {
@@ -539,7 +539,7 @@ async fn a_vote_under_a_block_stays_the_voters(pool: PgPool) {
     assert_eq!(his, both);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_request_takes_no_poll(pool: PgPool) {
     let state = state(pool);
     let World {
@@ -558,7 +558,7 @@ async fn a_message_request_takes_no_poll(pool: PgPool) {
 
 /// Each vote reaches everyone as counts; only the voter's sockets hear what
 /// they chose, also one that comes back after somebody else voted.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn results_go_out_live_without_the_voters(pool: PgPool) {
     let (addr, state) = {
         let state = without_worker(common::ws_state(pool));
