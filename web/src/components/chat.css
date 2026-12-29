@@ -4254,8 +4254,7 @@ button.lr-md-time:hover {
 .voice-chat-column.is-column .lr-header-search > kbd,
 .voice-chat-column.is-column
   .lr-channel-header:has(.lr-header-search:is(:focus-within, [data-active]))
-  .voice-chat-title
-  > span {
+  .voice-chat-title-text {
   display: none;
 }
 .voice-chat-column.is-column .lr-message-row {
