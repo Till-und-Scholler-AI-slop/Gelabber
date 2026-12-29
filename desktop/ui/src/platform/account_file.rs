@@ -27,20 +27,15 @@ impl AccountFile {
         }
     }
 
-    fn read(&self) -> Accounts {
-        match paths::read_json(self.name) {
-            Value::Object(all) => all,
-            _ => Map::new(),
-        }
-    }
-
     /// `account`'s value; `Null` without one.
     pub fn load(&self, account: Uuid) -> Value {
         let key = account.to_string();
-        let path = paths::file(self.name);
+        let Some(path) = paths::file(self.name) else {
+            return Value::Null;
+        };
         let value = match &*self.written.lock() {
-            Some((at, all)) if Some(at) == path.as_ref() => all.get(&key).cloned(),
-            _ => self.read().remove(&key),
+            Some((at, all)) if *at == path => all.get(&key).cloned(),
+            _ => paths::read_or_set_aside::<Accounts>(&path).remove(&key),
         };
         value.unwrap_or_default()
     }
@@ -54,7 +49,10 @@ impl AccountFile {
         let mut written = self.written.lock();
         let all = match &mut *written {
             Some((at, all)) if *at == path => all,
-            slot => &mut slot.insert((path.clone(), self.read())).1,
+            slot => {
+                let all = paths::read_or_set_aside(&path);
+                &mut slot.insert((path.clone(), all)).1
+            }
         };
         match value {
             Some(value) => all.insert(account.to_string(), value),
@@ -62,5 +60,21 @@ impl AccountFile {
         };
         let text = serde_json::to_vec_pretty(all).unwrap_or_default();
         paths::write_latest(path, text, false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let config = paths::testing::TempConfig::new("account-file-damaged");
+        static FILE: AccountFile = AccountFile::new("list.json");
+        std::fs::write(config.dir.join("list.json"), "{halb").unwrap();
+        FILE.save(Uuid::from_u128(1), Some(Value::Bool(true)));
+        while !paths::flush(std::time::Duration::from_secs(1)) {}
+        let aside = config.dir.join("list.json.unreadable");
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "{halb");
     }
 }
