@@ -148,7 +148,12 @@
         background: var(--lr-bg, %theme.dark.background%);
         color: var(--lr-text, %theme.dark.text%);
       }
-      /* Shown until React's first render replaces it. */
+      body {
+        margin: 0;
+      }
+      /* Shown until React's first render replaces it, first without the app's
+         stylesheet and then with it (src/appStylesheet.ts): what that one
+         would change here is set here already, or the splash would move. */
       .boot-splash {
         display: grid;
         place-content: center;
@@ -163,6 +168,12 @@
           BlinkMacSystemFont,
           "Segoe UI",
           sans-serif;
+        font-synthesis: none;
+        line-height: 1.5;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
       }
       .boot-splash-icon {
         width: 48px;
@@ -201,6 +212,7 @@
       .boot-splash a {
         color: inherit;
         font-weight: 600;
+        text-decoration: none;
       }
       .boot-splash[data-failed] .boot-splash-status {
         display: none;

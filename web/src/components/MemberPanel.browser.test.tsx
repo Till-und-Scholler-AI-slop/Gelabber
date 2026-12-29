@@ -2,12 +2,15 @@
 // their highest role shown apart, names take their highest role's colour
 // where the theme reads it as text, else the role's dot follows the name.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it } from "vitest";
+import { Profiler } from "react";
+import { flushSync } from "react-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
 import { formatUntil } from "../i18n/format.ts";
+import { InServer } from "../people/InServer.tsx";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import {
@@ -19,7 +22,16 @@ import {
 } from "../theme/model.ts";
 import { BUILTIN_THEMES } from "../theme/presets.ts";
 import { applyDefinition } from "../theme/theme.ts";
-import { applyPresence, resetLiveStores } from "../ws/live.ts";
+import {
+  applyVoiceJoin,
+  applyVoiceSnap,
+  resetVoiceRoster,
+} from "../voice/roster.ts";
+import {
+  applyPresence,
+  applyPresenceSnap,
+  resetLiveStores,
+} from "../ws/live.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
 
@@ -109,6 +121,7 @@ const nameOf = (name: string) =>
 
 afterEach(() => {
   resetLiveStores();
+  resetVoiceRoster();
   closeListingCard();
 });
 
@@ -295,4 +308,99 @@ describe("member list roles", () => {
       expect(nameOf("Ada").querySelector(".styled-name__dot")).toBeNull();
     },
   );
+});
+
+describe("member list updates", () => {
+  const roles = [role("Moderation", 0, true)];
+  const names = () =>
+    [
+      ...panel()
+        .element()
+        .querySelectorAll(".member-row strong > :first-child"),
+    ].map((name) => name.textContent);
+
+  /** The panel with a count of its commits. */
+  async function live(first: Member[]) {
+    setMemberPanelHidden(false);
+    const commits = { count: 0 };
+    const client = new QueryClient();
+    const ui = (members: Member[]) => {
+      const detail = server(members, roles);
+      return (
+        <QueryClientProvider client={client}>
+          <InServer server={detail}>
+            <div style={{ display: "flex", height: 600, width: 1400 }}>
+              <Profiler id="members" onRender={() => commits.count++}>
+                <MemberPanel server={detail} />
+              </Profiler>
+            </div>
+          </InServer>
+        </QueryClientProvider>
+      );
+    };
+    const view = await render(ui(first));
+    return { commits, show: (members: Member[]) => view.rerender(ui(members)) };
+  }
+
+  it("follows presence, nickname, role, join and leave", async () => {
+    applyPresence(SERVER, "Bob", "o");
+    const [ada, bob, cy] = ["Ada", "Bob", "Cy"].map((id) => member(id));
+    const { show: update } = await live([cy!, bob!, ada!]);
+    await expect.poll(headings).toEqual(["Online — 1", "Offline — 2"]);
+    expect(names()).toEqual(["Bob", "Ada", "Cy"]);
+
+    applyPresence(SERVER, "Ada", "o");
+    await expect.poll(names).toEqual(["Ada", "Bob", "Cy"]);
+    expect(headings()).toEqual(["Online — 2", "Offline — 1"]);
+
+    const zora = { ...ada!, nickname: "Zora" };
+    await update([cy!, bob!, zora]);
+    await expect.poll(names).toEqual(["Bob", "Zora", "Cy"]);
+
+    const mod = { ...zora, role_ids: ["Moderation"] };
+    await update([cy!, bob!, mod]);
+    await expect.poll(names).toEqual(["Zora", "Bob", "Cy"]);
+    expect(headings()).toEqual(["Moderation — 1", "Online — 1", "Offline — 1"]);
+
+    await update([cy!, bob!, mod, member("Abel")]);
+    await expect.poll(names).toEqual(["Zora", "Bob", "Abel", "Cy"]);
+
+    await update([cy!, mod, member("Abel")]);
+    await expect.poll(names).toEqual(["Zora", "Abel", "Cy"]);
+
+    applyPresence(SERVER, "Ada", "x");
+    await expect.poll(names).toEqual(["Abel", "Cy", "Zora"]);
+  });
+
+  it("draws nothing for the frames of other servers", async () => {
+    const { commits } = await live([member("Ada"), member("Bob")]);
+    const commitsOf = (frame: () => void) => {
+      const before = commits.count;
+      flushSync(frame);
+      return commits.count - before;
+    };
+    const frames = (serverId: string) => [
+      () => applyPresenceSnap(serverId, [{ u: "Ada", st: "o" }]),
+      () => applyPresence(serverId, "Bob", "o"),
+      () => applyVoiceSnap(serverId, [{ u: "Ada", c: "c1", s: true }]),
+      () => applyVoiceJoin(serverId, "Bob", "c1"),
+    ];
+    expect(frames("s2").map(commitsOf)).toEqual([0, 0, 0, 0]);
+    // The same frames of this server do count.
+    for (const count of frames(SERVER).map(commitsOf))
+      expect(count).toBeGreaterThan(0);
+  });
+
+  it("sorts no names again for a presence", async () => {
+    await live(Array.from({ length: 200 }, (_, n) => member(`M${n}`)));
+    await expect.poll(headings).toEqual(["Offline — 200"]);
+    const compared = vi.spyOn(Intl.Collator.prototype, "compare", "get");
+    try {
+      flushSync(() => applyPresence(SERVER, "M5", "o"));
+      expect(headings()).toEqual(["Online — 1", "Offline — 199"]);
+      expect(compared).not.toHaveBeenCalled();
+    } finally {
+      compared.mockRestore();
+    }
+  });
 });

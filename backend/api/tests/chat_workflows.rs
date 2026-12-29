@@ -533,6 +533,111 @@ async fn search_context_is_bounded_scoped_and_keeps_the_read_cursor(pool: PgPool
     );
 }
 
+/// Entries read from the indexes that hold `messages` by time. The pool must
+/// hold one connection: only that connection's counts are flushed.
+async fn messages_walked(pool: &PgPool) -> i64 {
+    sqlx::query("SELECT pg_stat_force_next_flush()")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query_scalar(
+        "SELECT sum(idx_tup_read)::bigint FROM pg_stat_user_indexes \
+         WHERE indexrelname IN ('messages_channel_created_id_idx', 'messages_created_at_idx')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// GEL-787: a jump walks what it shows, however many messages lie between
+/// the target and either end of the channel, or in other channels.
+#[sqlx::test]
+async fn a_jump_walks_only_the_messages_around_its_target(
+    options: sqlx::postgres::PgPoolOptions,
+    connect: sqlx::postgres::PgConnectOptions,
+) {
+    let pool = options
+        .max_connections(1)
+        .connect_with(connect)
+        .await
+        .unwrap();
+    let (a, mut b, server, channel) = setup(pool.clone()).await;
+    let channel_id: Uuid = channel.parse().unwrap();
+    let author: Uuid = a.user_id().parse().unwrap();
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH other AS (
+            INSERT INTO channels (server_id, name, kind) VALUES ($3, 'other', 'text') RETURNING id
+        ), elsewhere AS (
+            INSERT INTO messages (channel_id, author_id, content, created_at)
+            SELECT other.id, $2, 'other ' || n, now() + n * interval '1 second'
+            FROM other, generate_series(1, 4000) n
+        )
+        INSERT INTO messages (channel_id, author_id, content, created_at)
+        SELECT $1, $2, 'message ' || n, now() + n * interval '1 second'
+        FROM generate_series(1, 4000) n RETURNING id",
+    )
+    .bind(channel_id)
+    .bind(author)
+    .bind(server.parse::<Uuid>().unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE messages")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for target in [ids[100], ids[2000], ids[3900]] {
+        let before = messages_walked(&pool).await;
+        let path = format!("/api/channels/{channel}/messages/{target}/context");
+        let context = b.send(Method::GET, &path, None).await;
+        assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+        assert_eq!(context.body["messages"].as_array().unwrap().len(), 61);
+        let walked = messages_walked(&pool).await - before;
+        assert!(walked >= 61, "the counters missed the request: {walked}");
+        assert!(walked < 1000, "{walked} messages walked to show 61");
+    }
+    // Dropping the test's database waits for its connections.
+    pool.close().await;
+}
+
+/// Messages of one moment are ordered by their id; the target's page starts
+/// and ends in the right place among them and at the ends of the channel.
+#[sqlx::test]
+async fn a_jump_keeps_the_order_among_messages_of_one_moment(pool: PgPool) {
+    let (a, mut b, _, channel) = setup(pool.clone()).await;
+    let channel_id: Uuid = channel.parse().unwrap();
+    let author: Uuid = a.user_id().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO messages (channel_id, author_id, content, created_at)
+         SELECT $1, $2, 'same moment', now() + (n / 50) * interval '1 second'
+         FROM generate_series(0, 99) n",
+    )
+    .bind(channel_id)
+    .bind(author)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM messages WHERE channel_id = $1 ORDER BY created_at, id")
+            .bind(channel_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    for at in [0, 1, 29, 30, 49, 50, 51, 69, 70, ids.len() - 1] {
+        let path = format!("/api/channels/{channel}/messages/{}/context", ids[at]);
+        let context = b.send(Method::GET, &path, None).await;
+        assert_eq!(context.status, StatusCode::OK, "{}", context.body);
+        let shown: Vec<Uuid> = context.body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+        let expected = &ids[at.saturating_sub(30)..ids.len().min(at + 31)];
+        assert_eq!(shown, expected, "around message {at}");
+    }
+}
+
 #[sqlx::test]
 async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
@@ -608,4 +713,12 @@ async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
     let boundary = json!({"id": ids[139]});
     assert_eq!(read(&mut b, &channel, &boundary).await["unread_count"], 10);
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 10);
+    // Behind a read position too, and the mentions are not cut at 100.
+    let reader: Uuid = b.user_id().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO messages(channel_id,author_id,content,mentions) SELECT $1,$2,'@',ARRAY[$3] FROM generate_series(1,150)",
+    ).bind(cid).bind(author).bind(reader).execute(&pool).await.unwrap();
+    let row = summary(&mut b, &channel).await;
+    assert_eq!(row["unread_count"], 100, "{row}");
+    assert_eq!(row["mention_count"], 150, "{row}");
 }

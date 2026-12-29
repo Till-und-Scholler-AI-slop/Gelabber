@@ -26,9 +26,9 @@ import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
+  EMPTY_OCCUPANCY,
   isLiveIn,
   useVoiceRoster,
-  voiceOf,
   type LiveMap,
   type VoiceFlags,
 } from "../voice/roster.ts";
@@ -43,6 +43,7 @@ import {
   groupMembers,
   memberListRows,
   memberRowEstimate,
+  membersByName,
   type MemberGroup,
   type MemberListRow,
 } from "./memberListRows.ts";
@@ -108,9 +109,12 @@ export function MemberPanel({
   );
   const meUser = useSession((state) => state.user);
   const me = meUser?.id;
-  const byServer = usePresenceStore((state) => state.byServer);
-  const roster = useVoiceRoster((state) => state.byServer);
-  const live = useVoiceRoster((state) => state.live);
+  // Of this server only: a frame of another one must not reach the list.
+  const presence = usePresenceStore((state) => state.byServer[serverId]);
+  const seats = useVoiceRoster(
+    (state) => state.byServer[serverId] ?? EMPTY_OCCUPANCY,
+  );
+  const live = useVoiceRoster((state) => state.live[serverId] ?? EMPTY_LIVE);
   const session = useVoice(
     useShallow((state) => ({
       status: state.status,
@@ -142,16 +146,20 @@ export function MemberPanel({
   const roles = server.roles;
   // By the names the rows show (GEL-91).
   const shown = useShownPerson();
-  const groups = useMemo(
+  // Sorted apart from the presence, which changes far more often.
+  const sorted = useMemo(
     () =>
-      groupMembers(
+      membersByName(
         members,
-        (id) => presenceOf(byServer, serverId, id),
-        { roles },
         (member) => shown({ id: member.user_id, name: member.name }).name,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [members, byServer, serverId, roles, locale, shown],
+    [members, locale, shown],
+  );
+  const groups = useMemo(
+    () => groupMembers(sorted, (id) => presence?.[id] ?? "x", { roles }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
+    [sorted, presence, roles, locale],
   );
 
   return (
@@ -208,8 +216,8 @@ export function MemberPanel({
               server={server}
               me={me}
               meUser={meUser}
-              roster={roster}
-              live={live[serverId] ?? EMPTY_LIVE}
+              seats={seats}
+              live={live}
               session={session}
               names={names}
               onOpenProfile={(memberId) => {
@@ -242,7 +250,7 @@ function MemberList({
   server,
   me,
   meUser,
-  roster,
+  seats,
   live,
   session,
   names,
@@ -252,7 +260,7 @@ function MemberList({
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
-  roster: Record<string, Record<string, VoiceFlags>>;
+  seats: Record<string, VoiceFlags>;
   live: LiveMap;
   session: VoiceSession;
   names: Map<string, string>;
@@ -370,7 +378,7 @@ function MemberList({
                   server={server}
                   me={me}
                   meUser={meUser}
-                  roster={roster}
+                  seats={seats}
                   live={live}
                   session={session}
                   names={names}
@@ -410,7 +418,7 @@ function MemberRow({
   server,
   me,
   meUser,
-  roster,
+  seats,
   live,
   session,
   names,
@@ -422,7 +430,7 @@ function MemberRow({
   server: ServerDetail;
   me: string | undefined;
   meUser: User | null;
-  roster: Record<string, Record<string, VoiceFlags>>;
+  seats: Record<string, VoiceFlags>;
   live: LiveMap;
   session: VoiceSession;
   names: Map<string, string>;
@@ -489,7 +497,7 @@ function MemberRow({
   ]
     .filter(Boolean)
     .join(", ");
-  const flags = flagsFor(roster, serverId, member.user_id, me, session);
+  const flags = flagsFor(seats, serverId, member.user_id, me, session);
   const statusText = statusLine(member);
   const isLive = isLiveIn(live, member.user_id);
   return (
@@ -588,7 +596,7 @@ function MemberRow({
 }
 
 function flagsFor(
-  roster: Record<string, Record<string, VoiceFlags>>,
+  seats: Record<string, VoiceFlags>,
   serverId: string,
   userId: string,
   selfId: string | undefined,
@@ -603,11 +611,11 @@ function flagsFor(
   ) {
     // What a moderator set comes with the gateway's roster (GEL-145).
     return {
-      ...voiceOf(roster, serverId, userId),
+      ...seats[userId],
       channelId: session.channelId,
       muted: session.muted,
       deafened: session.deafened,
     };
   }
-  return voiceOf(roster, serverId, userId);
+  return seats[userId] ?? null;
 }

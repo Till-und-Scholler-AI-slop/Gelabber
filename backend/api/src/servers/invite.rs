@@ -257,6 +257,9 @@ async fn usable_invites(
     .bind(creator)
     .fetch_all(db)
     .await?;
+    if invites.is_empty() {
+        return Ok(invites);
+    }
     // The rule of `admits`, for every creator at once.
     let admitting = access::holders(db, server_id, Permission::ModerateMembers).await?;
     for view in &mut invites {
