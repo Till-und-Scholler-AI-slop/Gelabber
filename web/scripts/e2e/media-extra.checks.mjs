@@ -384,7 +384,11 @@ for (const [name, owner, code] of [
 
 // GEL-460: a passing retry keeps its step times, so a slow one that still
 // passes says which step took its time.
-async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
+async function sdpRetryRow(
+  firstFrameMs,
+  { evidenceFails = false, failsAndPagesDie = null } = {},
+) {
+  let dead = false;
   const clock = { now: 10_000 };
   const flows = {
     owner: {
@@ -412,6 +416,7 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
   const actor = (name) => ({
     page: {
       evaluate: async (fn) => {
+        if (dead) throw new Error("page-does-not-answer");
         if (fn.name === "sendTimeline") return [];
         if (fn.name !== "samplePublicationFlow") return undefined;
         if (evidenceFails) throw new Error("evidence-read-failed");
@@ -429,7 +434,11 @@ async function sdpRetryRow(firstFrameMs, { evidenceFails = false } = {}) {
   const mocks = {
     "./harness.mjs": {
       CheckFailure,
-      check() {},
+      check(_condition, code) {
+        if (code !== failsAndPagesDie) return;
+        dead = true;
+        throw new CheckFailure(code);
+      },
       click: async () => {},
       liveTiles: (page) => page.locator("figure"),
       snapshot: async () => snapshot,
@@ -522,6 +531,18 @@ test("a Live retry whose evidence cannot be read still passes, with null steps",
   assert.equal(row.retrySteps.consumerArrived, null);
   assert.equal(row.retrySteps.firstFrame, 4_465);
   assert.equal(row.publisherLive, null);
+});
+test("a failed SDP rejection keeps its reason when the pages stop answering", async () => {
+  await assert.rejects(
+    sdpRetryRow(1_200, { failsAndPagesDie: "rejected-sdp-lost-existing-mic" }),
+    (error) => {
+      assert.equal(error.message, "rejected-sdp-lost-existing-mic");
+      assert.equal(error.metrics.faultExercised, true);
+      assert.equal(error.metrics.publisherLive, null);
+      assert.equal(error.metrics.subscriberLive, null);
+      return true;
+    },
+  );
 });
 
 // The page of an actor that took part in the Live sound scenario: its

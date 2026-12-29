@@ -539,6 +539,7 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         };
       } catch (error) {
         const observed = await snapshot(f.owner).catch(() => null);
+        // Evidence only: a read that fails never replaces the reason.
         const diagnostics = {
           cameraFixtureWarmup,
           // With the RPC and consumer times below, where a slow retry spent
@@ -548,12 +549,12 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
           sdpRejectionErrors: observed?.rejectedSdpErrors ?? [],
           publisherLive: await nativeEvaluate(f.owner, samplePublicationFlow, {
             kind: "s",
-          }),
+          }).catch(() => null),
           subscriberLive: await nativeEvaluate(
             f.member,
             samplePublicationFlow,
             { kind: "s" },
-          ),
+          ).catch(() => null),
         };
         if (retryClickedAt !== null) {
           diagnostics.retrySteps = retrySteps(
@@ -573,9 +574,10 @@ export async function mediaExtraScenarios(h, f, { begin, reset, options }) {
         }
         throw new CheckFailure("sdp-fault-interface-error", diagnostics);
       } finally {
+        // A page that cannot take this fails the next case by itself.
         await nativeEvaluate(f.owner, () => {
           window.__e2e.rejectNextVideoAnswer = false;
-        });
+        }).catch(() => null);
       }
     },
   );
