@@ -91,7 +91,7 @@ async fn summary(client: &mut Client, channel: &str) -> Value {
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cursors_are_monotonic_cross_device_and_preserve_later_messages(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "first").await;
@@ -129,7 +129,7 @@ async fn cursors_are_monotonic_cross_device_and_preserve_later_messages(pool: Pg
     assert_eq!(summary(&mut device, &channel).await["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_devices_cannot_move_a_read_cursor_backwards(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "one").await;
@@ -147,7 +147,7 @@ async fn concurrent_devices_cannot_move_a_read_cursor_backwards(pool: PgPool) {
     assert_eq!(state["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn workflows_are_private_and_rejoin_starts_a_new_scope(pool: PgPool) {
     let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
     let message = post(&mut a, &channel, "secret word").await;
@@ -229,7 +229,7 @@ async fn workflows_are_private_and_rejoin_starts_a_new_scope(pool: PgPool) {
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 1);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn postgres_search_tracks_edits_deletes_and_pages_stably(pool: PgPool) {
     let (mut a, mut b, sid, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "red fox").await;
@@ -327,7 +327,7 @@ async fn postgres_search_tracks_edits_deletes_and_pages_stably(pool: PgPool) {
     assert_eq!(missing.body["fields"]["q"], "required");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn dm_unread_and_search_are_participant_scoped(pool: PgPool) {
     let (mut a, mut b, _, _) = setup(pool.clone()).await;
     a.befriend(b.user_id()).await;
@@ -384,7 +384,7 @@ async fn dm_unread_and_search_are_participant_scoped(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_transaction_started_before_read_still_creates_an_unread_later_message(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let mut delayed = pool.begin().await.unwrap();
@@ -441,7 +441,7 @@ async fn a_transaction_started_before_read_still_creates_an_unread_later_message
     assert_eq!(summary(&mut b, &channel).await["unread_count"], 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn equal_timestamp_and_lower_uuid_cannot_hide_a_later_unread_insert(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let first = post(&mut a, &channel, "visible boundary").await;
@@ -463,7 +463,7 @@ async fn equal_timestamp_and_lower_uuid_cannot_hide_a_later_unread_insert(pool: 
     assert_eq!(stale["read_message_id"], Uuid::nil().to_string());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn search_context_is_bounded_scoped_and_keeps_the_read_cursor(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let channel_uuid = Uuid::parse_str(&channel).unwrap();
@@ -540,7 +540,7 @@ async fn messages_walked(pool: &PgPool) -> i64 {
 
 /// GEL-787: a jump walks what it shows, however many messages lie between
 /// the target and either end of the channel, or in other channels.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_jump_walks_only_the_messages_around_its_target(
     options: sqlx::postgres::PgPoolOptions,
     connect: sqlx::postgres::PgConnectOptions,
@@ -591,7 +591,7 @@ async fn a_jump_walks_only_the_messages_around_its_target(
 
 /// Messages of one moment are ordered by their id; the target's page starts
 /// and ends in the right place among them and at the ends of the channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_jump_keeps_the_order_among_messages_of_one_moment(pool: PgPool) {
     let (a, mut b, _, channel) = setup(pool.clone()).await;
     let channel_id: Uuid = channel.parse().unwrap();
@@ -627,7 +627,7 @@ async fn a_jump_keeps_the_order_among_messages_of_one_moment(pool: PgPool) {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     let (mut a, mut b, _, channel) = setup(pool.clone()).await;
     let message = post(&mut a, &channel, "private context").await;
@@ -690,7 +690,7 @@ async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn unread_is_capped_and_returns_to_exact_counts_after_read(pool: PgPool) {
     let (a, mut b, _, channel) = setup(pool.clone()).await;
     let cid: Uuid = channel.parse().unwrap();

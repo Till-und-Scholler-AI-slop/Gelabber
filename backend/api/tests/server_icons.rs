@@ -90,7 +90,7 @@ fn key_of(url: &str) -> String {
     )
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn upload_serves_replaces_and_removes(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -135,7 +135,7 @@ async fn upload_serves_replaces_and_removes(pool: PgPool) {
 
 /// GEL-123: without a session the picture comes through an invite, by an
 /// address that names neither server nor file, until the link ends.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_shows_the_picture_without_a_session_while_it_works(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -177,7 +177,7 @@ async fn an_invite_shows_the_picture_without_a_session_while_it_works(pool: PgPo
     assert_eq!(status, StatusCode::GONE);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn needs_manage_server_and_a_small_raster_image(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -223,7 +223,7 @@ async fn needs_manage_server_and_a_small_raster_image(pool: PgPool) {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deleting_the_server_deletes_its_icon_and_banner(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -253,7 +253,7 @@ async fn deleting_the_server_deletes_its_icon_and_banner(pool: PgPool) {
 
 /// Setting and removing the icon each reach a member's socket as one
 /// `{"k": "a"}` (GEL-278).
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn icon_changes_reach_members(pool: PgPool) {
     let (addr, state) = common::serve_ws(pool).await;
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -284,7 +284,7 @@ async fn icon_changes_reach_members(pool: PgPool) {
 /// Setting, replacing and removing the icon write their entries to the
 /// server's audit log (GEL-140); a refused upload and removing an icon the
 /// server does not have write none.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn icon_changes_are_logged(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -314,7 +314,7 @@ async fn icon_changes_are_logged(pool: PgPool) {
 }
 
 /// GEL-130: the banner follows the icon's rules, in a file of its own.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_banner_is_served_replaced_removed_and_logged(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -372,7 +372,7 @@ async fn a_banner_is_served_replaced_removed_and_logged(pool: PgPool) {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_banner_needs_manage_server_and_a_picture_of_its_size(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
@@ -403,7 +403,7 @@ async fn a_banner_needs_manage_server_and_a_picture_of_its_size(pool: PgPool) {
 
 /// GEL-130: like the picture, without a session only through an invite that
 /// works.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_invite_shows_banner_and_description(pool: PgPool) {
     let state = common::state(pool);
     let mut ada = signed_in(&state, "ada@example.com", "Ada").await;

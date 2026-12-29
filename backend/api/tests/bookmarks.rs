@@ -146,7 +146,7 @@ async fn save_due(pool: &PgPool, client: &mut Client, message: &str) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_newest_saved_comes_first_and_only_its_owner_sees_it(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -193,7 +193,7 @@ async fn the_newest_saved_comes_first_and_only_its_owner_sees_it(pool: PgPool) {
     assert_eq!(texts(&mut bob).await, [Some("first".to_owned())]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_direct_message_names_the_other_person(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -216,7 +216,7 @@ async fn a_direct_message_names_the_other_person(pool: PgPool) {
 
 /// Nothing of a message leaks once access to it is lost, and its bookmark
 /// stays until its owner removes it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_out_of_reach_stays_without_its_content(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -260,7 +260,7 @@ async fn a_message_out_of_reach_stays_without_its_content(pool: PgPool) {
 
 /// Who joins without the right to read the history does not read it through
 /// a bookmark from an earlier membership either.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_history_before_joining_stays_hidden(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -287,7 +287,7 @@ async fn the_history_before_joining_stays_hidden(pool: PgPool) {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_501st_is_refused(pool: PgPool) {
     let state = by_hand(common::state(pool.clone()));
     let World {
@@ -321,7 +321,7 @@ async fn the_501st_is_refused(pool: PgPool) {
     save(&mut bob, &late).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reminder_is_set_moved_and_done(pool: PgPool) {
     let state = by_hand(common::state(pool));
     let World {
@@ -355,7 +355,7 @@ async fn a_reminder_is_set_moved_and_done(pool: PgPool) {
     assert_eq!(texts(&mut bob).await, [Some("plan".to_owned())]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_due_reminder_goes_out_once_to_its_owner(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;
@@ -407,7 +407,7 @@ async fn a_due_reminder_goes_out_once_to_its_owner(pool: PgPool) {
 
 /// The reminder of a message its owner can no longer read turns due in the
 /// list and tells nothing of the message.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_reminder_without_access_says_nothing(pool: PgPool) {
     let state = by_hand(common::ws_state(pool.clone()));
     let addr = common::serve_ws_state(state.clone()).await;

@@ -112,7 +112,7 @@ async fn listed(op: &mut Client, id: &str) -> Value {
         .clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_message_report_keeps_the_message_through_edit_and_deletion(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -237,7 +237,7 @@ async fn a_message_report_keeps_the_message_through_edit_and_deletion(pool: PgPo
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_dm_message_report_has_no_server(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
@@ -284,7 +284,7 @@ async fn a_dm_message_report_has_no_server(pool: PgPool) {
     assert_eq!(details, "immer wieder");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;
@@ -371,7 +371,7 @@ async fn people_who_see_a_profile_report_the_person(pool: PgPool) {
 
 /// GEL-94: a report from a server's card also keeps what the person showed
 /// there, as the reporter read it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_report_from_a_server_keeps_the_server_profile(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut tom = registered(&state, "tom@example.test", "Tom").await;
@@ -412,7 +412,7 @@ async fn a_report_from_a_server_keeps_the_server_profile(pool: PgPool) {
     assert!(kept.get("server_profile").is_none(), "{kept}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn every_kind_counts_against_the_report_limit(pool: PgPool) {
     let state = operator_state(pool);
     let mut tom = registered(&state, "tom@example.test", "Tom").await;
@@ -449,7 +449,7 @@ async fn heard_before_now(client: &mut Client, ws: &mut common::ws::Ws) -> Vec<V
     common::ws::until_skipping(ws, |f| f["op"] == "ns").await.1
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
     let mut state = common::ws_state(pool.clone());
     state.operators = Arc::new(HashSet::from([LENA.to_owned()]));

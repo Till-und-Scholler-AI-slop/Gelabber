@@ -111,7 +111,7 @@ async fn edit(client: &mut Client, message: &str, body: Value) -> common::Respon
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_picture_is_sent_with_and_without_alt_text(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool).await;
     let a = upload(&mut owner, &channel, "IMG_1.png", "image/png", &png()).await;
@@ -146,7 +146,7 @@ async fn a_picture_is_sent_with_and_without_alt_text(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn alt_text_is_checked_like_message_text(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool).await;
     let pic = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;
@@ -195,7 +195,7 @@ async fn alt_text_is_checked_like_message_text(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_author_changes_and_clears_it_by_editing(pool: PgPool) {
     let (mut owner, mut member, channel) = owner_and_member(pool).await;
     let pic = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;
@@ -274,7 +274,7 @@ async fn the_author_changes_and_clears_it_by_editing(pool: PgPool) {
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_alt_edit_writes_only_the_alt_text(pool: PgPool) {
     let (mut owner, _member, channel) = owner_and_member(pool.clone()).await;
     let first = upload(&mut owner, &channel, "a.png", "image/png", &png()).await;

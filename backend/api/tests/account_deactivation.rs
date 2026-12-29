@@ -151,7 +151,7 @@ async fn friend_ids(client: &mut Client) -> Vec<String> {
         .collect()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_owner_of_servers_is_told_which_ones(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -169,7 +169,7 @@ async fn an_owner_of_servers_is_told_which_ones(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_wrong_or_missing_password_changes_nothing(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -186,7 +186,7 @@ async fn a_wrong_or_missing_password_changes_nothing(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn deactivating_signs_out_every_device(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -219,7 +219,7 @@ async fn deactivating_signs_out_every_device(pool: PgPool) {
     assert!(is_deactivated(&pool, ADA).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn signing_in_without_restore_changes_nothing(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -261,7 +261,7 @@ async fn signing_in_without_restore_changes_nothing(pool: PgPool) {
     assert_eq!(again.bootstrap().await.body["user"]["email"], ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn restoring_brings_back_servers_and_friends(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -290,7 +290,7 @@ async fn restoring_brings_back_servers_and_friends(pool: PgPool) {
     assert_eq!(login(&mut later, ADA, false).await.status, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn with_two_factor_the_code_step_restores(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -322,7 +322,7 @@ async fn with_two_factor_the_code_step_restores(pool: PgPool) {
     assert!(!is_deactivated(&pool, ADA).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_ticket_from_before_the_deactivation_signs_nobody_in(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -345,7 +345,7 @@ async fn a_ticket_from_before_the_deactivation_signs_nobody_in(pool: PgPool) {
     assert!(is_deactivated(&pool, ADA).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_block_wins_over_restore(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -371,7 +371,7 @@ async fn an_operator_block_wins_over_restore(pool: PgPool) {
     assert!(is_deactivated(&pool, ADA).await);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn nobody_new_reaches_a_deactivated_account(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;
@@ -460,7 +460,7 @@ async fn nobody_new_reaches_a_deactivated_account(pool: PgPool) {
     assert_eq!(res.body["deactivated"], false, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operators_see_and_filter_deactivated_accounts(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA, "Ada").await;

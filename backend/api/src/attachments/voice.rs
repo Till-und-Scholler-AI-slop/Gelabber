@@ -88,6 +88,9 @@ pub fn validate(
 /// Whether one of these files is a voice message. Set at the presign, it
 /// never changes.
 pub async fn any(db: &PgPool, ids: &[Uuid]) -> Result<bool, ApiError> {
+    if ids.is_empty() {
+        return Ok(false);
+    }
     Ok(
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM attachments WHERE id = ANY($1) AND voice)",

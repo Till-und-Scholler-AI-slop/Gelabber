@@ -1683,7 +1683,7 @@ mod tests {
 
     /// Socket activity renews a session that is due, through the frame's
     /// stale copy of the expiry, and leaves a fresh one alone.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn activity_renews_a_due_session_only(pool: sqlx::PgPool) {
         use std::time::Duration;
         let config = crate::Config::from_source(|key| match key {
@@ -1763,7 +1763,7 @@ mod tests {
 
     /// The tick waits on `voice_ops` while another voice operation holds it.
     /// On a one-connection pool, that wait must not keep the only connection.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn security_tick_returns_the_pool_connection_before_voice_renewal(pool: sqlx::PgPool) {
         use std::time::Duration;
         let config = crate::Config::from_source(|key| match key {
@@ -1909,7 +1909,7 @@ mod tests {
     /// #612: a socket's check waits for a busy pool (bounded by the pool's
     /// acquire timeout) instead of ending the socket after a second, but a
     /// session row held by a logout still ends it after `SESSION_LOCK_WAIT`.
-    #[sqlx::test]
+    #[sqlx::test(migrator = "crate::migrations::MIGRATOR")]
     async fn socket_check_waits_for_the_pool_but_not_for_a_held_session(pool: sqlx::PgPool) {
         use std::time::Duration;
         let small = sqlx::postgres::PgPoolOptions::new()

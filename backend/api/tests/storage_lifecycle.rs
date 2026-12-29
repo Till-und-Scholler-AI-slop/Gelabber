@@ -121,7 +121,7 @@ async fn due(state: &AppState) {
         .execute(&state.db).await.unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn concurrent_reservations_are_atomic_and_deleted_messages_keep_daily_consumption(
     pool: PgPool,
 ) {
@@ -186,7 +186,7 @@ async fn concurrent_reservations_are_atomic_and_deleted_messages_keep_daily_cons
     assert_eq!(rejected.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_expiry_refunds_missing_uploads_but_charges_uploaded_bytes(pool: PgPool) {
     let state = state(pool, 8);
     let (mut client, _, channel) = owner(&state).await;
@@ -237,7 +237,7 @@ async fn pending_expiry_refunds_missing_uploads_but_charges_uploaded_bytes(pool:
 /// The app's own cleanup worker, as a server runs it (the other tests here
 /// switch it off and run its passes by hand): a deleted message's file is
 /// gone from the store without anything else asking for it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_running_cleanup_worker_deletes_a_queued_object(pool: PgPool) {
     let mut state = common::state(pool.clone());
     // As on a server, only sooner.
@@ -276,7 +276,7 @@ async fn the_running_cleanup_worker_deletes_a_queued_object(pool: PgPool) {
 
 /// GEL-108: an attachment the author removes by editing leaves the storage;
 /// the rest of the message keeps its files.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_attachment_removed_by_an_edit_is_deleted(pool: PgPool) {
     let state = state(pool, 0);
     let (mut client, _server, channel) = owner(&state).await;
@@ -377,7 +377,7 @@ async fn stored(state: &AppState, key: &str) -> [bool; 3] {
 
 /// GEL-151: a forward names the same stored file. It stays, thumbnails
 /// included, until the last message that shows it is gone, whichever that is.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_forwarded_file_is_deleted_with_the_last_message_that_shows_it(pool: PgPool) {
     let state = state(pool, 0);
     let (mut client, _, channel) = owner(&state).await;
@@ -401,7 +401,7 @@ async fn a_forwarded_file_is_deleted_with_the_last_message_that_shows_it(pool: P
 
 /// The last two messages deleted at once each still see the other's file;
 /// it must not stay behind for good.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_last_deletes_at_once_leave_no_forwarded_file(pool: PgPool) {
     let state = state(pool.clone(), 0);
     let (mut client, _, channel) = owner(&state).await;
@@ -423,7 +423,7 @@ async fn two_last_deletes_at_once_leave_no_forwarded_file(pool: PgPool) {
 
 /// A file never forwarded before, whose message is deleted while the first
 /// forward of it is being written: the delete waits and the copy keeps it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_delete_during_the_first_forward_keeps_the_file(pool: PgPool) {
     let state = state(pool.clone(), 0);
     let (mut client, _, channel) = owner(&state).await;
@@ -472,7 +472,7 @@ async fn message_id(client: &mut Client, channel: &str, content: &str) -> String
     res.body["id"].as_str().unwrap().to_owned()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cascades_enqueue_objects_and_rollback_never_deletes_bytes(pool: PgPool) {
     let state = state(pool.clone(), 0);
     let (mut client, server, channel) = owner(&state).await;
@@ -541,7 +541,7 @@ async fn cascades_enqueue_objects_and_rollback_never_deletes_bytes(pool: PgPool)
     deleted(&state, &key).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn valid_and_foreign_pending_objects_survive_failed_attachment_bind(pool: PgPool) {
     let state = state(pool, 0);
     let (mut client, server, channel) = owner(&state).await;
@@ -704,7 +704,7 @@ fn minio_config(endpoint: &str) -> gelabber_api::config::MinioConfig {
     }
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_failed_delete_retains_job_and_later_retry_removes_only_its_object(
     pool: PgPool,
 ) {
@@ -810,7 +810,7 @@ async fn real_minio_failed_delete_retains_job_and_later_retry_removes_only_its_o
 
 /// A delete that keeps failing is retried later each time, up to a cap,
 /// not every second forever.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_failed_deletes_back_off(pool: PgPool) {
     let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
     let proxy = proxy(endpoint).await;
@@ -848,7 +848,7 @@ async fn real_minio_failed_deletes_back_off(pool: PgPool) {
 /// MinIO: the redirect is cacheable per session for the rest of its window,
 /// the signed link serves the bytes with the signed cache header, and the
 /// variant makes MinIO itself answer `Content-Disposition: attachment`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_download_links_serve_the_object(pool: PgPool) {
     use axum::http::header::{CACHE_CONTROL, LOCATION, VARY};
     let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
@@ -992,7 +992,7 @@ async fn real_minio_proxy_upload_deadline_leaves_no_object() {
 /// the signed link overrides them: no content coding the viewer's browser
 /// would undo (the content check read the raw bytes), and the API's own
 /// disposition.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_links_never_replay_the_uploaders_headers(pool: PgPool) {
     use axum::http::header::LOCATION;
     let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
@@ -1053,7 +1053,7 @@ async fn real_minio_links_never_replay_the_uploaders_headers(pool: PgPool) {
 /// #348 against real MinIO: with `ATTACHMENT_DELIVERY=proxy` and a public
 /// endpoint nobody can reach, the browser's upload and download both go
 /// through the API, a media player's range included.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn real_minio_proxy_delivery_never_needs_the_public_endpoint(pool: PgPool) {
     use axum::http::header::{ACCEPT_RANGES, CONTENT_RANGE, RANGE};
     let endpoint = std::env::var("MINIO_ENDPOINT").expect("source local minio-test.env");
@@ -1142,7 +1142,7 @@ async fn missing_production_storage_is_rejected_and_memory_requires_explicit_opt
     ));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn stale_cleanup_ack_cannot_remove_a_new_claim_and_s3_does_not_hold_pool_connection(
     pool: PgPool,
 ) {
@@ -1203,7 +1203,7 @@ async fn stale_cleanup_ack_cannot_remove_a_new_claim_and_s3_does_not_hold_pool_c
     task.abort();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cleanup_batches_are_bounded_and_never_delete_a_referenced_object(pool: PgPool) {
     let state = state(pool, 0); // no router/worker: deterministic batch observation
     let user:Uuid=sqlx::query_scalar("INSERT INTO users (email,name,username,password_hash) VALUES ('test@example.com','Test','test','unused') RETURNING id")
@@ -1263,7 +1263,7 @@ async fn cleanup_batches_are_bounded_and_never_delete_a_referenced_object(pool: 
     assert_eq!(state.store.head(&referenced).await.unwrap().size, 4);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn presign_parent_lock_precedes_quota_and_cannot_deadlock_a_channel_cascade(pool: PgPool) {
     let state = state(pool.clone(), 0);
     let (mut client, _, channel) = owner(&state).await;
@@ -1323,7 +1323,7 @@ async fn presign_parent_lock_precedes_quota_and_cannot_deadlock_a_channel_cascad
     );
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_channel_cascade_commits_without_waiting_for_another_quota_owner(pool: PgPool) {
     let state = state(pool.clone(), 0);
     let (mut client, _, channel) = owner(&state).await;
@@ -1359,7 +1359,7 @@ async fn pending_channel_cascade_commits_without_waiting_for_another_quota_owner
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn pending_upload_expiring_during_storage_head_cannot_bind(pool: PgPool) {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -1458,7 +1458,7 @@ async fn pending_upload_expiring_during_storage_head_cannot_bind(pool: PgPool) {
     server.abort();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn inflight_put_after_expiry_is_not_lost_from_daily_usage(pool: PgPool) {
     use rusty_s3::actions::S3Action;
     use rusty_s3::{Bucket, Credentials, UrlStyle};
@@ -1558,7 +1558,7 @@ async fn inflight_put_after_expiry_is_not_lost_from_daily_usage(pool: PgPool) {
     assert_eq!(usage(&state, client.user_id()).await, (0, 4));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn absent_upload_keeps_quota_through_grace_and_concurrent_expiry_refunds_once(pool: PgPool) {
     let state = state(pool.clone(), 4);
     let (mut client, _, channel) = owner(&state).await;
@@ -1630,7 +1630,7 @@ async fn absent_upload_keeps_quota_through_grace_and_concurrent_expiry_refunds_o
 
 /// An export's archive goes to `storage_cleanup` when its row is deleted or
 /// its object is replaced, never while a row still points at it (#519).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_export_archive_is_queued_with_its_row(pool: PgPool) {
     let state = common::state(pool.clone());
     let (client, _, _) = owner(&state).await;

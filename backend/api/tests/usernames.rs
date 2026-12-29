@@ -104,7 +104,7 @@ async fn days_pass(pool: &PgPool, days: i32) {
     .unwrap();
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_username_belongs_to_one_account_in_any_case(pool: PgPool) {
     let state = common::state(pool);
     let mut client = visitor(&state).await;
@@ -125,7 +125,7 @@ async fn a_username_belongs_to_one_account_in_any_case(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_generated_username_can_be_kept(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut client = unasked(&pool, &state).await;
@@ -138,7 +138,7 @@ async fn a_generated_username_can_be_kept(pool: PgPool) {
 }
 
 /// The question was still open on a second device.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn keeping_takes_back_no_username_picked_elsewhere(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut client = unasked(&pool, &state).await;
@@ -146,7 +146,7 @@ async fn keeping_takes_back_no_username_picked_elsewhere(pool: PgPool) {
     assert_eq!(keep(&mut client).await["username"], "lena");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn two_changes_in_seven_days_after_the_first_pick(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut client = unasked(&pool, &state).await;
@@ -177,7 +177,7 @@ async fn two_changes_in_seven_days_after_the_first_pick(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_username_given_up_is_free_again_after_thirty_days(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut lena = person(&state, "lena").await;
@@ -201,7 +201,7 @@ async fn a_username_given_up_is_free_again_after_thirty_days(pool: PgPool) {
 
 /// Whether a username is free must not tell which addresses have an
 /// account, and a mistyped address must not block the name.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_unconfirmed_registration_does_not_hold_its_username(pool: PgPool) {
     let mut state = common::state(pool.clone());
     let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
@@ -244,7 +244,7 @@ async fn an_unconfirmed_registration_does_not_hold_its_username(pool: PgPool) {
     assert_eq!(lena, "lena", "a confirmed account keeps its own");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friend_request_goes_by_username(pool: PgPool) {
     let state = common::state(pool.clone());
     let mut lena = person(&state, "lena").await;
@@ -282,7 +282,7 @@ async fn a_friend_request_goes_by_username(pool: PgPool) {
 
 /// A code typed without its dash reads like a username, and goes to whom
 /// the code belongs even if someone took it as their username.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_friend_code_without_its_dash_works_as_a_username(pool: PgPool) {
     let state = common::state(pool);
     let mut lena = person(&state, "lena").await;
@@ -295,7 +295,7 @@ async fn a_friend_code_without_its_dash_works_as_a_username(pool: PgPool) {
     assert_eq!(res.body["peer"]["id"], lena.user_id());
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn username_lookups_share_the_limit_of_friend_codes(pool: PgPool) {
     let state = common::state(pool);
     let mut tom = person(&state, "tom").await;
@@ -307,7 +307,7 @@ async fn username_lookups_share_the_limit_of_friend_codes(pool: PgPool) {
     assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn others_see_it_in_the_member_list_and_on_the_card(pool: PgPool) {
     let state = common::state(pool);
     let mut lena = person(&state, "lena").await;
@@ -344,7 +344,7 @@ async fn others_see_it_in_the_member_list_and_on_the_card(pool: PgPool) {
     assert!(card.body.get("username_chosen").is_none(), "{}", card.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn generated_names_start_with_the_display_name(pool: PgPool) {
     for (name, base) in [
         ("Lena", "lena"),

@@ -62,7 +62,7 @@ async fn badge(client: &mut Client, user: &str) -> Value {
     res.body["operator"].clone()
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_operator_shows_the_badge_only_once_they_choose_to(pool: PgPool) {
     let state = with_operators(common::state(pool), &["ada@example.com"]);
     let (mut ada, mut bob, _) = ada_and_bob(&state).await;
@@ -111,7 +111,7 @@ async fn an_operator_shows_the_badge_only_once_they_choose_to(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_badge_goes_with_the_operators_right_and_the_account(pool: PgPool) {
     let state = with_operators(common::state(pool), &["ada@example.com"]);
     let (mut ada, bob, _) = ada_and_bob(&state).await;
@@ -158,7 +158,7 @@ async fn the_badge_goes_with_the_operators_right_and_the_account(pool: PgPool) {
 
 /// A reduced card (GEL-102, GEL-316) keeps the badge back, and no list
 /// carries it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_whole_profile_carries_the_badge(pool: PgPool) {
     let state = with_operators(common::state(pool), &["ada@example.com"]);
     let (mut ada, mut bob, server) = ada_and_bob(&state).await;
@@ -187,7 +187,7 @@ async fn only_a_whole_profile_carries_the_badge(pool: PgPool) {
 }
 
 /// Open profiles are read again on the member event and `pf`.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn switching_the_badge_announces_the_profile(pool: PgPool) {
     let state = with_operators(common::ws_state(pool), &["ada@example.com"]);
     let addr = common::serve_ws_state(state.clone()).await;

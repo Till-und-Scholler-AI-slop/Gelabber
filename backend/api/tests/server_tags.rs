@@ -104,7 +104,7 @@ async fn mark(pool: &PgPool, column: &str, server: &str, on: bool) {
         .unwrap();
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn only_a_listed_server_takes_a_tag_and_a_save_without_one_keeps_it(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -150,7 +150,7 @@ async fn only_a_listed_server_takes_a_tag_and_a_save_without_one_keeps_it(pool: 
     assert_eq!(res.body["tag"], Value::Null, "{}", res.body);
 }
 
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_member_wears_one_tag_of_their_own_servers(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -213,7 +213,7 @@ async fn a_member_wears_one_tag_of_their_own_servers(pool: PgPool) {
 
 /// Unlisted, delisted, blocked or with the directory off, the tag is hidden
 /// from everyone, its members and wearer included, and back afterwards.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_tag_shows_only_while_its_server_is_in_the_directory(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -262,7 +262,7 @@ async fn a_tag_shows_only_while_its_server_is_in_the_directory(pool: PgPool) {
 
 /// Leaving, a kick, a ban and the server's deletion each end the choice for
 /// good.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_membership_that_ends_takes_the_tag_with_it(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -307,7 +307,7 @@ async fn a_membership_that_ends_takes_the_tag_with_it(pool: PgPool) {
 
 /// A tag names a server the person is in, so it is part of the card they
 /// keep from people they block and, with the setting, from non-friends.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn whoever_reads_the_reduced_card_gets_no_tag(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -354,7 +354,7 @@ async fn whoever_reads_the_reduced_card_gets_no_tag(pool: PgPool) {
 
 /// The card a tag opens: the same row as in the search, for whoever sees it
 /// there, and `404` for everyone else.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn the_listing_card_follows_the_rules_of_the_directory(pool: PgPool) {
     let state = directory_on(pool.clone());
     let mut ada = person(&state, "Ada").await;
@@ -387,7 +387,7 @@ async fn the_listing_card_follows_the_rules_of_the_directory(pool: PgPool) {
 
 /// The worker tells everyone who sees a wearer, on any server, when the tag
 /// is chosen, changed, hidden, shown again or lost with the membership.
-#[sqlx::test(migrations = "./migrations")]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn open_clients_hear_of_every_change_of_a_worn_tag(pool: PgPool) {
     let mut state = directory_on(pool.clone());
     state.workers = Workers {

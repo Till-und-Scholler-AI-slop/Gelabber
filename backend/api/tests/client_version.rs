@@ -44,7 +44,7 @@ async fn get(
         .await
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_app_older_than_the_supported_versions_is_told_to_update(pool: PgPool) {
     let (_, too_old) = edge_and_too_old();
     let mut client = Client::new(pool);
@@ -104,7 +104,7 @@ async fn an_app_older_than_the_supported_versions_is_told_to_update(pool: PgPool
     assert_eq!(res.0, StatusCode::OK);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_app_at_the_edge_of_the_supported_versions_is_answered_as_before(pool: PgPool) {
     let (edge, _) = edge_and_too_old();
     let mut client = Client::new(pool);
@@ -123,7 +123,7 @@ async fn an_app_at_the_edge_of_the_supported_versions_is_answered_as_before(pool
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn requests_without_the_apps_user_agent_are_answered_as_before(pool: PgPool) {
     let mut client = Client::new(pool);
 
