@@ -578,7 +578,9 @@ jobs:
         run: desktop/packaging/native/tarball.sh "$CORE_LIB"
 
       # Launch the shipped binary beside its media core, without the build
-      # library path. Other checks reuse the debug build (GEL-586).
+      # library path. Other checks reuse the debug build (GEL-586), with the
+      # targets of the test run: `-p gelabber` alone resolves other features
+      # and compiles the dependencies a second time (GEL-775).
       - name: Native app smoke test
         timeout-minutes: 10
         env:
@@ -592,7 +594,7 @@ jobs:
             unset LD_LIBRARY_PATH
             binary="$unpacked/gelabber-native-linux-x64/gelabber"
           else
-            cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber
+            cargo build --locked --manifest-path desktop/Cargo.toml --workspace --bins --tests
             binary=desktop/target/debug/gelabber
           fi
           desktop/packaging/native/smoke.sh "$binary" 10
