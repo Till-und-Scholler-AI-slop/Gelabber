@@ -500,59 +500,49 @@ export function uploadLimitFromField(text: string): number | null {
   return clampVideoUploadLimit(mbit * 1_000_000);
 }
 
+const SETTING_KEYS = Object.keys(
+  DEFAULT_MEDIA_SETTINGS,
+) as readonly (keyof MediaSettings)[];
+
 function snapshot(state: MediaSettingsState): MediaSettings {
-  return {
-    audioInputId: state.audioInputId,
-    audioOutputId: state.audioOutputId,
-    videoInputId: state.videoInputId,
-    echoCancellation: state.echoCancellation,
-    noiseSuppression: state.noiseSuppression,
-    autoGainControl: state.autoGainControl,
-    outputVolume: state.outputVolume,
-    inputGain: state.inputGain,
-    sourceAudioShare: state.sourceAudioShare,
-    sourceAudioVolume: state.sourceAudioVolume,
-    sourceAudioMuted: state.sourceAudioMuted,
-    liveDucking: state.liveDucking,
-    liveDuckingStrength: state.liveDuckingStrength,
-    liveDuckingOwn: state.liveDuckingOwn,
-    livePreview: state.livePreview,
-    autoWatchLives: state.autoWatchLives,
-    spatialAudio: state.spatialAudio,
-    liveFloat: state.liveFloat,
-    cameraPreview: state.cameraPreview,
-    cameraBackground: state.cameraBackground,
-    hideOwnPicture: state.hideOwnPicture,
-    onlyWithPicture: state.onlyWithPicture,
-    pictureStats: state.pictureStats,
-    quality: state.quality,
-    processingMode: state.processingMode,
-    economyMode: state.economyMode,
-    cameraProfile: state.cameraProfile,
-    screenProfile: state.screenProfile,
-    screenMode: state.screenMode,
-    videoUploadLimit: state.videoUploadLimit,
-    videoEncoder: state.videoEncoder,
-    preferredCodec: state.preferredCodec,
-    callSounds: state.callSounds,
-    callSoundVolume: state.callSoundVolume,
-    callSoundGroups: state.callSoundGroups,
-    messageToasts: state.messageToasts,
-    voiceChatPreview: state.voiceChatPreview,
-    desktopNotify: state.desktopNotify,
-    messageSound: state.messageSound,
-    openConversationSound: state.openConversationSound,
-    unreadDot: state.unreadDot,
-    pushEnabled: state.pushEnabled,
-    pushKinds: state.pushKinds,
-    voiceInput: state.voiceInput,
-    shortcuts: state.shortcuts,
-    pttReleaseDelay: state.pttReleaseDelay,
-    gateAuto: state.gateAuto,
-    gateThresholdDb: state.gateThresholdDb,
-    joinMuted: state.joinMuted,
-    joinDeafened: state.joinDeafened,
-  };
+  return Object.fromEntries(
+    SETTING_KEYS.map((key) => [key, state[key]]),
+  ) as MediaSettings;
+}
+
+/** What `patch` makes of a value before it is kept; the other settings are
+ * kept as they come. */
+const CLEAN: {
+  readonly [K in keyof MediaSettings]?: (
+    value: MediaSettings[K],
+  ) => MediaSettings[K];
+} = {
+  outputVolume: clampPlaybackVolume,
+  inputGain: clampGain,
+  sourceAudioShare: asSourceAudioShare,
+  sourceAudioVolume: clampPlaybackVolume,
+  quality: asQuality,
+  processingMode: asProcessingMode,
+  cameraProfile: asStreamProfile,
+  screenProfile: asStreamProfile,
+  screenMode: asScreenMode,
+  videoUploadLimit: clampVideoUploadLimit,
+  callSoundVolume: clampVolume,
+  pushKinds: asPushKinds,
+  voiceInput: asVoiceInputMode,
+  shortcuts: asCallShortcuts,
+  pttReleaseDelay: clampReleaseDelay,
+  gateThresholdDb: clampGateThreshold,
+};
+
+function take<K extends keyof MediaSettings>(
+  next: MediaSettings,
+  key: K,
+  value: MediaSettings[K] | undefined,
+): void {
+  if (value === undefined) return;
+  const clean = CLEAN[key];
+  next[key] = clean ? clean(value) : value;
 }
 
 export const useMediaSettings = create<MediaSettingsState>()(
@@ -563,132 +553,9 @@ export const useMediaSettings = create<MediaSettingsState>()(
       screenProfileApply: "idle",
       patch: (partial) => {
         const prev = snapshot(get());
-        set({
-          audioInputId:
-            partial.audioInputId !== undefined
-              ? partial.audioInputId
-              : prev.audioInputId,
-          audioOutputId:
-            partial.audioOutputId !== undefined
-              ? partial.audioOutputId
-              : prev.audioOutputId,
-          videoInputId:
-            partial.videoInputId !== undefined
-              ? partial.videoInputId
-              : prev.videoInputId,
-          echoCancellation:
-            partial.echoCancellation !== undefined
-              ? partial.echoCancellation
-              : prev.echoCancellation,
-          noiseSuppression:
-            partial.noiseSuppression !== undefined
-              ? partial.noiseSuppression
-              : prev.noiseSuppression,
-          autoGainControl:
-            partial.autoGainControl !== undefined
-              ? partial.autoGainControl
-              : prev.autoGainControl,
-          outputVolume:
-            partial.outputVolume !== undefined
-              ? clampPlaybackVolume(partial.outputVolume)
-              : prev.outputVolume,
-          inputGain:
-            partial.inputGain !== undefined
-              ? clampGain(partial.inputGain)
-              : prev.inputGain,
-          sourceAudioShare:
-            partial.sourceAudioShare !== undefined
-              ? asSourceAudioShare(partial.sourceAudioShare)
-              : prev.sourceAudioShare,
-          sourceAudioVolume:
-            partial.sourceAudioVolume !== undefined
-              ? clampPlaybackVolume(partial.sourceAudioVolume)
-              : prev.sourceAudioVolume,
-          sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
-          liveDucking: partial.liveDucking ?? prev.liveDucking,
-          liveDuckingStrength:
-            partial.liveDuckingStrength ?? prev.liveDuckingStrength,
-          liveDuckingOwn: partial.liveDuckingOwn ?? prev.liveDuckingOwn,
-          livePreview: partial.livePreview ?? prev.livePreview,
-          autoWatchLives: partial.autoWatchLives ?? prev.autoWatchLives,
-          spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
-          liveFloat: partial.liveFloat ?? prev.liveFloat,
-          cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
-          cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
-          hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
-          onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
-          pictureStats: partial.pictureStats ?? prev.pictureStats,
-          quality:
-            partial.quality !== undefined
-              ? asQuality(partial.quality)
-              : prev.quality,
-          processingMode:
-            partial.processingMode !== undefined
-              ? asProcessingMode(partial.processingMode)
-              : prev.processingMode,
-          economyMode: partial.economyMode ?? prev.economyMode,
-          cameraProfile:
-            partial.cameraProfile !== undefined
-              ? asStreamProfile(partial.cameraProfile)
-              : prev.cameraProfile,
-          screenProfile:
-            partial.screenProfile !== undefined
-              ? asStreamProfile(partial.screenProfile)
-              : prev.screenProfile,
-          screenMode:
-            partial.screenMode !== undefined
-              ? asScreenMode(partial.screenMode)
-              : prev.screenMode,
-          videoUploadLimit:
-            partial.videoUploadLimit !== undefined
-              ? clampVideoUploadLimit(partial.videoUploadLimit)
-              : prev.videoUploadLimit,
-          videoEncoder: partial.videoEncoder ?? prev.videoEncoder,
-          preferredCodec: partial.preferredCodec ?? prev.preferredCodec,
-          callSounds: partial.callSounds ?? prev.callSounds,
-          callSoundVolume:
-            partial.callSoundVolume !== undefined
-              ? clampVolume(partial.callSoundVolume)
-              : prev.callSoundVolume,
-          callSoundGroups: partial.callSoundGroups ?? prev.callSoundGroups,
-          messageToasts:
-            partial.messageToasts !== undefined
-              ? partial.messageToasts
-              : prev.messageToasts,
-          voiceChatPreview: partial.voiceChatPreview ?? prev.voiceChatPreview,
-          desktopNotify:
-            partial.desktopNotify !== undefined
-              ? partial.desktopNotify
-              : prev.desktopNotify,
-          messageSound: partial.messageSound ?? prev.messageSound,
-          openConversationSound:
-            partial.openConversationSound ?? prev.openConversationSound,
-          unreadDot: partial.unreadDot ?? prev.unreadDot,
-          pushEnabled: partial.pushEnabled ?? prev.pushEnabled,
-          pushKinds:
-            partial.pushKinds !== undefined
-              ? asPushKinds(partial.pushKinds)
-              : prev.pushKinds,
-          voiceInput:
-            partial.voiceInput !== undefined
-              ? asVoiceInputMode(partial.voiceInput)
-              : prev.voiceInput,
-          shortcuts:
-            partial.shortcuts !== undefined
-              ? asCallShortcuts(partial.shortcuts)
-              : prev.shortcuts,
-          pttReleaseDelay:
-            partial.pttReleaseDelay !== undefined
-              ? clampReleaseDelay(partial.pttReleaseDelay)
-              : prev.pttReleaseDelay,
-          gateAuto: partial.gateAuto ?? prev.gateAuto,
-          gateThresholdDb:
-            partial.gateThresholdDb !== undefined
-              ? clampGateThreshold(partial.gateThresholdDb)
-              : prev.gateThresholdDb,
-          joinMuted: partial.joinMuted ?? prev.joinMuted,
-          joinDeafened: partial.joinDeafened ?? prev.joinDeafened,
-        });
+        const next = { ...prev };
+        for (const key of SETTING_KEYS) take(next, key, partial[key]);
+        set(next);
         listener?.(prev, snapshot(get()));
       },
     }),

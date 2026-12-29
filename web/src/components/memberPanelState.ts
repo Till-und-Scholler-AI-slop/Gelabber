@@ -17,6 +17,8 @@
 
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
+
 const KEY = "gelabber.members.hidden";
 const VIDEO_KEY = "gelabber.members.hiddenWithVideo";
 const DM_PROFILE_KEY = "gelabber.dms.profileOpen";
@@ -38,20 +40,12 @@ type PanelState = {
 };
 
 function load(key: string): boolean | null {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? null : value === "1";
-  } catch {
-    return null;
-  }
+  const value = readStored(key);
+  return value === null ? null : value === "1";
 }
 
 function save(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? "1" : "0");
-  } catch {
-    /* Storage can be blocked; the toggle still works for this tab. */
-  }
+  writeStored(key, value ? "1" : "0");
 }
 
 const usePanel = create<PanelState>(() => ({

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { Usage } from "../types.ts";
 import { usageGroups } from "../usage.ts";
@@ -97,7 +98,9 @@ describe("Auslastung", () => {
     const html = render();
     const body = htmlText(html);
     expect(html).toContain(">Auslastung</h1>");
-    expect(body).toContain("Registrierung: nur mit Einladung · Stand:");
+    expect(body).toContain(
+      `Registrierung: nur mit Einladung · Stand: ${formatDate(usage.generated_at, { dateStyle: "medium", timeStyle: "short" })}`,
+    );
     expect(html).toContain('<h2 id="operator-usage-now">Jetzt</h2>');
     expect(html).toContain("<dt>Sockets dieses API-Prozesses</dt><dd>61</dd>");
     expect(html.match(/<dd>/g)).toHaveLength(18);

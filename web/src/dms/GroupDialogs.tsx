@@ -3,6 +3,7 @@
 
 import { useId, useMemo, useState, type FormEvent } from "react";
 
+import { errorText } from "../auth/errorText.ts";
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -20,7 +21,6 @@ import { dms } from "../i18n/catalogs/dms.ts";
 import { useNicknames } from "../people/nicknames.ts";
 import { useShownPerson } from "../people/shownPerson.ts";
 import { filterCandidates, type DmCandidate } from "./people.ts";
-import { groupErrorText } from "./groupErrors.ts";
 import {
   useAddGroupMembers,
   useLeaveGroup,
@@ -111,7 +111,7 @@ function RenameForm({ group }: { group: Group }) {
       {
         onSuccess: () => setValue(name),
         onError: (failure) =>
-          setError(`${t("group.notRenamed")} ${groupErrorText(failure)}`),
+          setError(`${t("group.notRenamed")} ${errorText(failure)}`),
       },
     );
   };
@@ -258,7 +258,7 @@ function AddFriendsBody({
       { id: group.id, userIds: picked.map((person) => person.id) },
       {
         onSuccess: onClose,
-        onError: (failure) => setError(groupErrorText(failure)),
+        onError: (failure) => setError(errorText(failure)),
       },
     );
   };

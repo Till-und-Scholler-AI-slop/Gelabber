@@ -17,7 +17,7 @@ import { Textarea } from "../components/ui/Textarea.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import * as remote from "./api.ts";
 import { useOfficialMessages } from "./queries.ts";
@@ -213,10 +213,7 @@ function SentList({ accountId }: { accountId: string }) {
         <li key={message.id}>
           <p className="operator-official-meta">
             <time dateTime={message.created_at}>
-              {formatDate(message.created_at, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
+              {formatDateTime(message.created_at)}
             </time>{" "}
             {t("official.sentBy", {
               sender:

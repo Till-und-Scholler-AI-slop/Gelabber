@@ -25,6 +25,7 @@ import { topicName } from "../../discover/topics.ts";
 import { postName } from "../../forums/postName.ts";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
+import { reports as reportTexts } from "../../i18n/catalogs/reports.ts";
 import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { PreferenceSwitch } from "../PreferenceSwitch.tsx";
@@ -35,7 +36,7 @@ import {
 } from "../format.ts";
 import { usePaging } from "../paging.ts";
 import { statusLine } from "../../profile/status.ts";
-import { AppLink, Pager, RowMenuButton, ServerName } from "../parts.tsx";
+import { AppLink, None, Pager, RowMenuButton, ServerName } from "../parts.tsx";
 import { useOperatorOverview, useOperatorReports } from "../queries.ts";
 import {
   dismissRequest,
@@ -231,6 +232,7 @@ export function ReportTable({
   menu: (report: Report) => ReturnType<typeof reportMenuEntries>;
 }) {
   const t = useT(operator);
+  const tr = useT(reportTexts);
   const column = {
     reason: t("reports.column.reason"),
     details: t("reports.column.details"),
@@ -257,9 +259,7 @@ export function ReportTable({
             <th scope="row" className="is-title">
               <ReportTarget report={report} />
             </th>
-            <td data-label={column.reason}>
-              {t(`reports.reason.${report.reason}`)}
-            </td>
+            <td data-label={column.reason}>{tr(`reasons.${report.reason}`)}</td>
             <td data-label={column.details} className="is-details">
               <Details text={report.details} />
               <TargetSnapshot report={report} />
@@ -415,17 +415,6 @@ function TargetSnapshot({ report }: { report: Report }) {
 
 const atMinute = (iso: string) =>
   formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
-
-/** "–", read out as "keine Angabe". */
-function None() {
-  const t = useT(operator);
-  return (
-    <>
-      <span aria-hidden="true">{t("cell.none")}</span>
-      <span className="sr-only">{t("cell.noneLabel")}</span>
-    </>
-  );
-}
 
 /**
  * The message when it was reported: when it was sent, its text and the

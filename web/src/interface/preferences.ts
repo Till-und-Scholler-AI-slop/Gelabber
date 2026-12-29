@@ -240,22 +240,7 @@ export const useInterfacePreferences = create<
   ...load(),
   patch: (next) =>
     set((current) => {
-      const value = {
-        appIcon: next.appIcon ?? current.appIcon,
-        defaultReaction: next.defaultReaction ?? current.defaultReaction,
-        density: next.density ?? current.density,
-        dmPreview: next.dmPreview ?? current.dmPreview,
-        emoticons: next.emoticons ?? current.emoticons,
-        hdrLimit: next.hdrLimit ?? current.hdrLimit,
-        messageDisplay: next.messageDisplay ?? current.messageDisplay,
-        messageScale: next.messageScale ?? current.messageScale,
-        motion: next.motion ?? current.motion,
-        participantNames: next.participantNames ?? current.participantNames,
-        saturation: next.saturation ?? current.saturation,
-        spoilers: next.spoilers ?? current.spoilers,
-        uiScale: next.uiScale ?? current.uiScale,
-        uploadSaver: next.uploadSaver ?? current.uploadSaver,
-      };
+      const value = { ...current, ...next };
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
       } catch {

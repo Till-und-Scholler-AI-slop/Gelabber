@@ -3,6 +3,7 @@
 // from the chat, which grows.
 
 import { VIEWS, type PersonId, type View } from "../people.ts";
+import { phone } from "./phone.ts";
 import { clock, play, type Screen, screensIn } from "./player.ts";
 
 type State = {
@@ -47,7 +48,6 @@ const SPEAKING: readonly (readonly [PersonId[], number])[] = [
 
 const MOVE = { duration: 420, easing: "cubic-bezier(0.2, 0.7, 0.1, 1)" };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-const phone = matchMedia("(max-width: 759px)");
 
 export function demo(root: HTMLElement) {
   const all = <E extends HTMLElement>(selector: string) => [

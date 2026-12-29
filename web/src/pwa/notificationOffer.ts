@@ -13,6 +13,7 @@
 // the card stays. The settings stay either way.
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import type { NotificationPermissionState } from "../messages/notify.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useVoice } from "../voice/voiceStore.ts";
@@ -35,27 +36,11 @@ let loadedAt = Date.now();
 // blocked that is all there is.
 const answered = new Set<string>();
 
-function stored(userId: string): string | null {
-  try {
-    return localStorage.getItem(askedKey(userId));
-  } catch {
-    return null;
-  }
-}
-
-function store(userId: string, value: string): void {
-  try {
-    localStorage.setItem(askedKey(userId), value);
-  } catch {
-    /* Storage can be blocked; the answer still holds for this page. */
-  }
-}
-
 /** Whether the offer has nothing left to ask in this page: it is over, it
  * was answered here, or it was put off and this page loaded before that. */
 export function notificationsAsked(userId: string): boolean {
   if (answered.has(userId)) return true;
-  const value = stored(userId);
+  const value = readStored(askedKey(userId));
   if (value === DONE) return true;
   if (value?.startsWith(LATER)) {
     const at = Number(value.slice(LATER.length));
@@ -74,7 +59,7 @@ export function isOfferAnswer(value: string | null): boolean {
  * the switch was set by hand. */
 export function markNotificationsAsked(userId: string): void {
   answered.add(userId);
-  store(userId, DONE);
+  writeStored(askedKey(userId), DONE);
 }
 
 /**
@@ -138,9 +123,12 @@ export function offerNotifications(userId: string): void {
 /** "Nicht jetzt", or Escape: the first time it comes again in a later page
  * load, the second time never. */
 export function deferNotificationOffer(userId: string): void {
-  const before = stored(userId);
+  const before = readStored(askedKey(userId));
   answered.add(userId);
-  store(userId, before?.startsWith(LATER) ? DONE : `${LATER}${Date.now()}`);
+  writeStored(
+    askedKey(userId),
+    before?.startsWith(LATER) ? DONE : `${LATER}${Date.now()}`,
+  );
   closeNotificationOffer(userId);
 }
 

@@ -3,8 +3,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import { ApiError } from "../api/client.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
 import { stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { openDm } from "../dms/api.ts";
 import { cacheOpenedDm } from "../dms/queries.ts";
@@ -28,9 +27,7 @@ export async function sendInvite(
   try {
     dm = await openDm(friendId);
   } catch (error) {
-    return error instanceof ApiError
-      ? apiErrorMessage(error)
-      : errorMessage("internal");
+    return errorText(error);
   }
   cacheOpenedDm(client, stamp, dm);
   try {

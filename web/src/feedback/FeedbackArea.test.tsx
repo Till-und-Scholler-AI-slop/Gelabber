@@ -16,6 +16,7 @@ vi.mock("./queries.ts", () => ({
   markFeedbackRead: vi.fn(() => Promise.resolve()),
 }));
 
+import { formatDate } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { FeedbackArea } from "./FeedbackArea.tsx";
 import { entriesToRead, rememberNew } from "./thread.ts";
@@ -129,6 +130,12 @@ describe("Einstellungen → Feedback", () => {
     );
     expect(html).toMatch(/<strong>Betreiber<\/strong>.*Welchen Browser/s);
     expect(html).toMatch(/<strong>Du<\/strong>.*Firefox\./s);
+    expect(html).toContain(
+      formatDate("2026-11-03T12:00:00Z", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     expect(html).not.toContain(">Neu<");
     expect(html).not.toContain("als erledigt markiert");
     expect(html).toContain(">Antworten</button>");

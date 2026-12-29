@@ -29,7 +29,7 @@ import { Input } from "../components/ui/Input.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
-import { formatDate } from "../i18n/format.ts";
+import { formatDateTime } from "../i18n/format.ts";
 import { SEARCH_MAX } from "./areas.ts";
 import { utcInstant } from "./format.ts";
 import "./operator.css";
@@ -178,7 +178,7 @@ export function Until({ at }: { at: string | null | undefined }) {
   return (
     <time className="operator-until" dateTime={at}>
       {t("row.until", {
-        date: formatDate(at, { dateStyle: "medium", timeStyle: "short" }),
+        date: formatDateTime(at),
       })}
     </time>
   );
@@ -386,5 +386,16 @@ function ReasonForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** "–", read out as "keine Angabe". */
+export function None() {
+  const t = useT(operator);
+  return (
+    <>
+      <span aria-hidden="true">{t("cell.none")}</span>
+      <span className="sr-only">{t("cell.noneLabel")}</span>
+    </>
   );
 }

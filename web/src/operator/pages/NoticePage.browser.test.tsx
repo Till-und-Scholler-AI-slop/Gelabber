@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { formatDate } from "../../i18n/format.ts";
 import type { Notice } from "../../notice/notice.ts";
 
 const fixture = vi.hoisted(() => ({
@@ -135,6 +136,16 @@ describe("Hinweis page", () => {
           .getByText("Voice channels are down."),
       )
       .toBeVisible();
+    expect(
+      document
+        .querySelector(`time[datetime="${fixture.notice.published_at}"]`)
+        ?.getAttribute("title"),
+    ).toBe(
+      formatDate(fixture.notice.published_at, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }),
+    );
     await expect.element(textDe()).toHaveValue("Sprachkanäle sind gestört.");
     await expect
       .element(page.getByRole("radio", { name: "Störung" }))

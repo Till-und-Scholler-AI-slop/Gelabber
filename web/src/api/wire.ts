@@ -403,12 +403,7 @@ export const isTemplatePreview: Check<TemplatePreview> = (
   text(value.updated_at) &&
   isLayout(value.layout);
 
-const isAuditPerson = (value: unknown) =>
-  value === null ||
-  (record(value) &&
-    text(value.id) &&
-    text(value.name) &&
-    textOrNull(value.avatar_url));
+const isAuditPerson = (value: unknown) => value === null || isAuthor(value);
 
 const isAuditValue = (value: unknown) =>
   value === null || text(value) || count(value) || flag(value) || texts(value);

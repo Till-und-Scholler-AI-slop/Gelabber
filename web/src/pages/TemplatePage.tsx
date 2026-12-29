@@ -6,7 +6,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
 import { useSession, useSessionProblems } from "../auth/session.ts";
 import { LayoutPreview } from "../components/LayoutPreview.tsx";
 import { CreateServerDialog } from "../components/ServerDialogs.tsx";
@@ -48,11 +48,7 @@ function Template({ code }: { code: string }) {
       <section className="lr-auth-card">
         <h1>{dead ? t("template.deadTitle") : t("template.loadFailed")}</h1>
         <div role="alert" className="auth-result">
-          <p>
-            {error instanceof ApiError
-              ? apiErrorMessage(error)
-              : errorMessage("internal")}
-          </p>
+          <p>{errorText(error)}</p>
         </div>
         <div className="auth-actions">
           {dead ? null : (
