@@ -191,33 +191,40 @@ async fn an_event_redis_refuses_does_not_take_the_others_with_it(pool: PgPool) {
     assert_eq!([&got[0].0, &got[1].0], [&on(first), &on(last)]);
 }
 
-/// The connection ends with the first round trip under way: it is sent again
-/// on a new one, and the rest follows.
+/// The connection ends with the first round trip under way. When the next one
+/// ends too, that costs the one event it was for, not everything under way.
 #[sqlx::test(migrations = false)]
-async fn a_connection_lost_on_the_way_loses_no_event(pool: PgPool) {
+async fn a_lost_connection_costs_no_more_than_the_event_it_was_for(pool: PgPool) {
     let redis = SlowRedis::start().await;
     let state = through(&redis, pool).await;
-    let server = Uuid::new_v4();
-    let mut heard = listen().await;
-    // Opens the connection that is cut.
-    let opening = state.gateway.publish_all(vec![draft(server, 0)]).await;
-    assert!(opening.is_empty(), "{opening:?}");
+    for cuts in [1, 2] {
+        let server = Uuid::new_v4();
+        let mut heard = listen().await;
+        // Opens the connection that is cut.
+        let opening = state.gateway.publish_all(vec![draft(server, 0)]).await;
+        assert!(opening.is_empty(), "{opening:?}");
 
-    redis.delay(Duration::from_millis(100));
-    let before = redis.round_trips();
-    let drafts = (1..MANY).map(|n| draft(server, n)).collect();
-    let publishing = state.gateway.publish_all(drafts);
-    let cutting = async {
-        while redis.round_trips() == before {
-            tokio::task::yield_now().await;
-        }
-        redis.cut();
-        redis.delay(Duration::ZERO);
-    };
-    let (failed, ()) = tokio::join!(publishing, cutting);
-    assert!(failed.is_empty(), "{failed:?}");
+        redis.delay(Duration::from_millis(100));
+        let drafts = (1..MANY).map(|n| draft(server, n)).collect();
+        let publishing = state.gateway.publish_all(drafts);
+        let cutting = async {
+            for _ in 0..cuts {
+                let before = redis.round_trips();
+                while redis.round_trips() == before {
+                    tokio::task::yield_now().await;
+                }
+                redis.cut();
+            }
+            redis.delay(Duration::ZERO);
+        };
+        let (failed, ()) = tokio::join!(publishing, cutting);
+        assert!(failed.len() < cuts, "{cuts} cuts: {failed:?}");
 
-    let got = next_on(&mut heard, &[on(server)], MANY).await;
-    let steps = got.iter().map(|(_, event)| event["d"]["step"].clone());
-    assert_eq!(steps.collect::<Vec<_>>(), (0..MANY).collect::<Vec<_>>());
+        let got = next_on(&mut heard, &[on(server)], MANY - failed.len()).await;
+        let steps: Vec<u64> = got
+            .iter()
+            .map(|(_, event)| event["d"]["step"].as_u64().unwrap())
+            .collect();
+        assert!(steps.is_sorted_by(|a, b| a < b), "{cuts} cuts: {steps:?}");
+    }
 }
