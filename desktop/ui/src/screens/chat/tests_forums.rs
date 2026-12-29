@@ -9,6 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, click, click_last, click_role, launcher,
     press_at, query, wait_for, wait_for_label, wait_for_path, wait_for_text, wait_until_idle,
@@ -876,7 +877,7 @@ fn a_message_is_not_forwarded_to_a_followed_post() {
     wait_for_label(&mut harness, "Weiß jemand Rat?");
     wait_until_idle(&mut harness);
     harness.get_by_label("Weiß jemand Rat?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
+    wait_for_label(&mut harness, "Weiterleiten");
     click_role(&mut harness, Role::MenuItem, "Weiterleiten");
     wait_for(&mut harness, "the conversations", |h| {
         h.query_by_role_and_label(Role::ListBoxOption, "#allgemein")
@@ -896,7 +897,7 @@ fn only_a_followed_post_is_marked_unread() {
         wait_for_label(&mut harness, "Weiß jemand Rat?");
         wait_until_idle(&mut harness);
         harness.get_by_label("Weiß jemand Rat?").click_secondary();
-        wait_for_label(&mut harness, "Link kopieren");
+        open_group(&mut harness, "Mehr", "An Moderation melden");
         let entry = harness.query_by_label("Als ungelesen markieren");
         assert_eq!(entry.is_some(), offered, "post {post}");
     }

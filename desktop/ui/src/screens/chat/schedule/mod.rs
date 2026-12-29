@@ -48,6 +48,21 @@ struct Given {
     reply: Option<Replying>,
 }
 
+/// The two times a reminder is asked for most: in an hour and tomorrow at
+/// nine, by name, in a word, and when.
+pub(super) fn soon(now: DateTime<Utc>) -> Vec<(String, &'static str, DateTime<Utc>)> {
+    let short = [
+        None,
+        Some(gelabber_i18n::chat::menu_in_an_hour()),
+        None,
+        Some(gelabber_i18n::chat::menu_tomorrow()),
+    ];
+    let times = presets::reminders(now, &Local).into_iter().zip(short);
+    times
+        .filter_map(|((name, at), short)| Some((name, short?, at)))
+        .collect()
+}
+
 impl Schedule {
     /// The composer neither sends nor schedules meanwhile.
     pub fn running(&self) -> bool {

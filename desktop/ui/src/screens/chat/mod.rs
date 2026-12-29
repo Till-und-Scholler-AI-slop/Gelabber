@@ -29,7 +29,7 @@ pub(crate) mod forum;
 pub(crate) mod forward;
 mod gif;
 mod glide;
-mod header;
+pub(crate) mod header;
 mod hold;
 pub(crate) mod invite_card;
 mod link_text;
@@ -39,6 +39,7 @@ pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
 pub(crate) mod message_keys;
+mod message_menu;
 pub mod message_text;
 mod notice;
 pub(crate) mod own_emoji;
@@ -80,9 +81,9 @@ use actions::{
     go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
 };
 use details::{DetailsAction, DetailsState};
-use overlays::overlays;
 #[cfg(test)]
-use overlays::{MenuEntry, MenuRights, menu_entries};
+use message_menu::{Group, Line, MenuEntry, MenuRights, Saved, menu_lines};
+use overlays::overlays;
 pub use pages::{channel_page, dm_page, voice_chat};
 
 use std::collections::{HashMap, HashSet};
@@ -101,7 +102,7 @@ use crate::screens::layout;
 use crate::screens::settings::prefs;
 use crate::screens::shell::row_menu;
 use crate::screens::voice::{conversation, session};
-use crate::text::{Block, TextStyle};
+use crate::text::Block;
 use crate::theme::Theme;
 use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, typing_dots};
 pub(crate) use actions::open_message_link;
@@ -1810,7 +1811,6 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
-            || p.confirm_pin.is_some()
             || p.confirm_end_poll.is_some()
             || p.poll_voters.is_some()
             || p.reactors.is_some()
@@ -1919,15 +1919,10 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
     let left = pos2(rect.left(), rect.center().y);
     typing_dots(ui, left, style, c.muted);
     let x = left.x + TYPING_DOTS.x + 7.0;
-    let mut job = crate::text::job(
-        text,
-        TextStyle::new(12.0, 400.0, 1.5),
-        c.muted,
-        Some(rect.right() - x),
-    );
+    let mut job = crate::text::job(text, crate::text::META, c.muted, Some(rect.right() - x));
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
-    let block = Block::new(ui, job, TextStyle::new(12.0, 400.0, 1.5));
+    let block = Block::new(ui, job, crate::text::META);
     block.paint(ui.painter(), pos2(x, rect.center().y - 9.0));
 }
 
@@ -1961,6 +1956,8 @@ mod tests_jumps;
 mod tests_links;
 #[cfg(test)]
 mod tests_media;
+#[cfg(test)]
+mod tests_menu;
 #[cfg(test)]
 mod tests_message_content;
 #[cfg(test)]

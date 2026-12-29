@@ -60,8 +60,10 @@ enum Act {
     /// The people of another emoji.
     Show(String),
     Profile(Uuid),
-    /// My own reaction back.
-    Remove,
+    /// My own reaction back, or as a moderator someone else's (GEL-149).
+    Remove(Uuid),
+    /// Every reaction with this emoji, as a moderator.
+    RemoveAll,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,6 +99,12 @@ pub(super) fn show(
         return;
     };
     let mut act = None;
+    let mut all = false;
+    let emoji = own_emoji::in_words(&current.emoji, own.list);
+    let mut footer = |ui: &mut Ui| {
+        let label = texts::reactions_remove_all(&emoji);
+        all |= ui.add(Button::new(&label).danger()).clicked();
+    };
     let output = Modal::new(("reactors", id), texts::reactions_label()).show(
         ctx,
         |ui| {
@@ -114,16 +122,19 @@ pub(super) fn show(
                         for person in people(&current.users, conv, me) {
                             let mine = person.id == me;
                             let picture = if mine { avatar.as_deref() } else { None };
-                            let remove = mine && !conv.preview;
+                            let remove = (mine || conv.can_moderate) && !conv.preview;
                             row(ui, own.images, &person, picture, remove, &mut act);
                         }
                     });
             });
         },
-        None,
+        (conv.can_moderate && !conv.preview).then_some(&mut footer),
     );
     if output.close_requested {
         pane.reactors = None;
+    }
+    if all {
+        act = Some(Act::RemoveAll);
     }
     match act {
         Some(Act::Show(emoji)) => pane.reactors = Some((id, emoji)),
@@ -135,7 +146,11 @@ pub(super) fn show(
                 None => ChatRequest::Profile { user },
             });
         }
-        Some(Act::Remove) => react(ctx, client, pane, me, id, &current.emoji, false, now_t),
+        Some(Act::Remove(user)) if user == me => {
+            react(ctx, client, pane, me, id, &current.emoji, false, now_t);
+        }
+        Some(Act::Remove(user)) => client.remove_reactions(id, &current.emoji, Some(user)),
+        Some(Act::RemoveAll) => client.remove_reactions(id, &current.emoji, None),
         None => {}
     }
 }
@@ -262,7 +277,7 @@ fn tabs(
 }
 
 /// One person: the avatar and the name, which open the profile, and
-/// "Entfernen" beside my own.
+/// "Entfernen" beside those the account may take off.
 fn row(
     ui: &mut Ui,
     images: &Images,
@@ -297,7 +312,7 @@ fn row(
         );
         let button = side.add(Button::new(remove_label).small().ghost());
         if button.clicked() {
-            *act = Some(Act::Remove);
+            *act = Some(Act::Remove(person.id));
         }
         rect.set_right(button.rect.left() - 8.0);
     }

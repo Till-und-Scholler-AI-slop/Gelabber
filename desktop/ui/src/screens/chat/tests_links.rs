@@ -7,6 +7,7 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
     wait_for_label, wait_for_path, wait_until_idle, workspace,
@@ -251,8 +252,8 @@ fn the_message_menu_copies_the_messages_link() {
     wait_until_idle(&mut harness);
     record_copies(&harness.ctx);
     harness.get_by_label("Kommt ihr heute?").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    click(&mut harness, "Link kopieren");
+    open_group(&mut harness, "Kopieren", "Link");
+    click(&mut harness, "Link");
     wait_for_label(&mut harness, "Link kopiert.");
     assert_eq!(
         copied(&harness.ctx),

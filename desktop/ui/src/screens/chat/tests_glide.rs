@@ -264,3 +264,45 @@ fn placeholders_wait() {
     h.run_steps(10);
     assert_eq!(pictures(&h), before);
 }
+
+/// Message `n` as someone reacted to it.
+fn reacted(api: &FakeApi, n: u64) {
+    let mut changed = message(n);
+    changed["revision"] = json!(1);
+    changed["reactions"] =
+        json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+    api.gateway.push(json!({
+        "op": "e", "t": "e", "s": HOME, "c": ALLGEMEIN, "n": 1, "ep": EPOCH, "i": id(n),
+        "d": changed,
+    }));
+}
+
+/// The first reaction makes a row higher: at the end of the list the rows
+/// above make room, the row below stands.
+#[test]
+fn a_first_reaction_pushes_the_rows_above_up() {
+    let _config = TempConfig::new("glide-reaction");
+    let (mut h, api) = opened(Motion::Full);
+    let below = top(&h, COUNT);
+    reacted(&api, COUNT - 2);
+    glides(&way(&mut h, COUNT - 3));
+    assert_eq!(top(&h, COUNT), below);
+}
+
+#[test]
+fn a_first_reaction_moves_nothing_further_up() {
+    let _config = TempConfig::new("glide-reaction-up");
+    let (mut h, api) = opened(Motion::Full);
+    scroll(&mut h, 300.0);
+    h.run_steps(30);
+    let seen = COUNT - 12;
+    let stands = top(&h, seen);
+    reacted(&api, COUNT - 11);
+    wait_for(&mut h, "the reaction", |h| {
+        painted_texts(h).iter().any(|(t, _)| t == "👍")
+    });
+    for _ in 0..20 {
+        assert_eq!(top(&h, seen), stands);
+        h.step();
+    }
+}

@@ -1,23 +1,23 @@
 //! The pinned messages of a conversation (GEL-116; messages/PinnedMessages.tsx,
-//! chat.css `.lr-pin*`): the list over the history, and "Nachricht anpinnen?".
+//! chat.css `.lr-pin*`): the list over the history.
 
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Rect, Sense, Ui, vec2};
 use gelabber_client::{Attachment, Client, Message, OpState};
-use gelabber_i18n::{chat as texts, common};
+use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
-use super::delete_question::{excerpt, label, message_box};
+use super::delete_question::{excerpt, label};
 use super::file_chips::{FileChips, Purpose};
 use super::mentions::Channels;
-use super::pane::{self, PaneState};
+use super::pane;
 use super::time;
 use crate::images::Images;
 use crate::text::{BODY, META, Rich, UI};
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal, announce};
+use crate::widgets::{Button, announce};
 
 /// The open list.
 #[derive(Default)]
@@ -199,44 +199,4 @@ fn row(ui: &mut Ui, message: &Message, input: &PinsInput) -> Option<PinsAction> 
             });
         });
     action
-}
-
-/// Asks about `pane.confirm_pin`: which message, and who then finds it.
-pub(super) fn question(
-    ctx: &egui::Context,
-    client: &Client,
-    pane: &mut PaneState,
-    channel: Uuid,
-    names: &HashMap<String, String>,
-    channels: &Channels,
-) {
-    let Some(id) = pane.confirm_pin else {
-        return;
-    };
-    let Some(message) = client.with_state(|s| s.find_message(id).cloned()) else {
-        pane.confirm_pin = None;
-        return;
-    };
-    let now = client.http().server_now();
-    let mut confirm = false;
-    let mut cancel = false;
-    let output = Modal::new(("pin", id), texts::pins_question_title()).show(
-        ctx,
-        |ui| {
-            let c = Theme::of(ui.ctx()).c;
-            ui.spacing_mut().item_spacing.y = 10.0;
-            message_box(ui, &message, &excerpt(&message, names, channels), now);
-            label(ui, texts::pins_question(), BODY, c.muted);
-        },
-        Some(&mut |ui: &mut Ui| {
-            confirm |= ui.add(Button::new(texts::pins_pin()).primary()).clicked();
-            cancel |= ui.add(Button::new(common::cancel())).clicked();
-        }),
-    );
-    if confirm {
-        client.set_pin(channel, id, true);
-    }
-    if confirm || cancel || output.close_requested {
-        pane.confirm_pin = None;
-    }
 }

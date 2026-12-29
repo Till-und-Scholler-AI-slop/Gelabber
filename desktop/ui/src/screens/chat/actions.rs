@@ -325,17 +325,13 @@ pub(super) fn row_action(
         RowAction::ServerTag(server) => {
             crate::screens::shell::overlays::open_listing(ui.ctx(), server);
         }
-        RowAction::Reactions(id, emoji, anchor) => {
+        RowAction::Reactions(id, emoji) => {
             pane.menu = None;
-            pane.reaction_menu = Some((id, emoji, anchor));
+            pane.reactors = Some((id, emoji));
         }
         // The bar's "Löschen" (Shift on my own message), as the menu's.
         RowAction::Delete(id, skip) => {
-            if skip {
-                client.delete_message(id);
-            } else {
-                pane.confirm_delete = Some(id);
-            }
+            super::delete_question::delete(client, pane, id, skip);
         }
         RowAction::Poll(id, action) => match action {
             PollAction::Vote(answer) => client.toggle_poll_vote(id, answer),
@@ -437,7 +433,8 @@ pub(super) fn row_action(
                 return;
             };
             if leaves_nothing(client, id, draft, &pane.edit_ui.files.removed) {
-                pane.confirm_delete = Some(id);
+                super::delete_question::delete(client, pane, id, false);
+                pane.keys.edit_closed(id);
             } else if edit_error(ui.ctx(), conv, draft, &pane.edit_ui.picked).is_none()
                 && let Some((_, draft)) = pane.editing.take()
             {
@@ -565,6 +562,8 @@ pub(super) fn react(
         Some(same.emoji.clone())
     });
     let emoji = given.as_deref().unwrap_or(emoji);
+    let first = add && given.is_none();
+    super::reactions::changed(ctx, row::row_id(id), emoji, first);
     pane.intents.insert((id, emoji.to_owned()), (add, now_t));
     client.set_reaction(id, emoji, add);
     note_reaction(ctx, me, emoji, add);

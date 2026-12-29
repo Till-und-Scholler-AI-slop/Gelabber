@@ -9,9 +9,10 @@ use egui_kittest::kittest::Queryable;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, click_role, focused_label, launcher,
-    wait_for, wait_for_label, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::prefs;
@@ -134,38 +135,46 @@ impl Server {
     }
 }
 
-/// Opens the menu on Mia's rules.
 /// The pins among what the conversation shares.
 fn open_pins(harness: &mut Harness) {
     click(harness, TITLE);
     click_role(harness, Role::Tab, "Angepinnt");
 }
 
+/// Opens the menu on Mia's rules.
 fn open_menu(harness: &mut Harness) {
     harness
         .get_by_label("Lest die Regeln zuerst")
         .click_secondary();
-    wait_for_label(harness, "Text kopieren");
+    wait_for_label(harness, "Kopieren");
 }
 
 #[test]
-fn a_message_is_pinned_after_a_question_and_unpinned_from_its_menu() {
+fn a_message_is_pinned_at_once_with_a_way_back() {
     let _config = TempConfig::new("pins-menu");
     let (server, _api, mut harness) = Server::new(&[], "pin_messages").open();
     open_menu(&mut harness);
-    click(&mut harness, "Nachricht anpinnen");
-    wait_for_label(&mut harness, "Nachricht anpinnen?");
-    // Under the question and in its excerpt.
-    let shown = harness.query_all_by_label("Lest die Regeln zuerst").count();
-    assert_eq!(shown, 2);
-    assert!(server.pinned.lock().is_empty());
-    click_last(&mut harness, Role::Button, "Anpinnen");
+    open_group(&mut harness, "Mehr", "Anpinnen");
+    click(&mut harness, "Anpinnen");
     wait_for(&mut harness, "the pin", |_| *server.pinned.lock() == [1]);
-    wait_until_idle(&mut harness);
+    wait_for_label(&mut harness, "Nachricht angepinnt.");
+    click(&mut harness, "Rückgängig");
+    wait_for(&mut harness, "the way back", |_| {
+        server.pinned.lock().is_empty()
+    });
 
+    wait_until_idle(&mut harness);
     open_menu(&mut harness);
-    assert!(harness.query_by_label("Nachricht anpinnen").is_none());
-    click(&mut harness, "Nachricht abpinnen");
+    open_group(&mut harness, "Mehr", "Anpinnen");
+    click(&mut harness, "Anpinnen");
+    wait_for(&mut harness, "the second pin", |_| {
+        *server.pinned.lock() == [1]
+    });
+    wait_until_idle(&mut harness);
+    open_menu(&mut harness);
+    open_group(&mut harness, "Mehr", "Abpinnen");
+    assert!(harness.query_by_label("Anpinnen").is_none());
+    click(&mut harness, "Abpinnen");
     wait_for(&mut harness, "the unpin", |_| {
         server.pinned.lock().is_empty()
     });
@@ -178,8 +187,8 @@ fn a_line_the_server_wrote_is_not_offered_for_pinning() {
     // The row, then its text.
     let line = harness.query_all_by_label_contains("Mia hat etwas getan");
     line.last().expect("the line").click_secondary();
-    wait_for_label(&mut harness, "Link kopieren");
-    assert!(harness.query_by_label("Nachricht anpinnen").is_none());
+    open_group(&mut harness, "Mehr", "An Moderation melden");
+    assert!(harness.query_by_label("Anpinnen").is_none());
 }
 
 /// The live frame brings the dot, which goes once the list is opened; the
@@ -263,10 +272,13 @@ fn who_may_not_pin_only_reads_the_list() {
     let _config = TempConfig::new("pins-member");
     let (_server, _api, mut harness) = Server::new(&[1], "add_reactions").open();
     open_menu(&mut harness);
-    assert!(harness.query_by_label("Nachricht abpinnen").is_none());
+    open_group(&mut harness, "Mehr", "An Moderation melden");
+    assert!(harness.query_by_label("Abpinnen").is_none());
+    harness.key_press(Key::Escape);
+    harness.run_steps(2);
     harness.key_press(Key::Escape);
     wait_for(&mut harness, "the menu to close", |h| {
-        h.query_by_label("Text kopieren").is_none()
+        h.query_by_label("Kopieren").is_none()
     });
     open_pins(&mut harness);
     wait_for_label(&mut harness, "Springen");

@@ -12,8 +12,8 @@ use crate::text::{self, Block, Rich, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::tooltip::{Side, Tooltip};
 
-const LINE: TextStyle = crate::text::UI.weight(400.0);
-const TIME: TextStyle = crate::text::TIME;
+const LINE: TextStyle = text::UI.weight(400.0);
+const TIME: TextStyle = text::TIME;
 /// The runs of the line that are more than text.
 const NAME: usize = 1;
 const LINK: usize = 3;

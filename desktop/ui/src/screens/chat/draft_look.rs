@@ -212,7 +212,7 @@ impl Look {
         for Run { styles, bytes, .. } in &self.runs {
             let mut style = base;
             if styles.has(Styles::STRONG) {
-                style = style.weight(700.0);
+                style = style.weight(600.0);
             }
             if styles.has(Styles::EM) {
                 style = style.italic();

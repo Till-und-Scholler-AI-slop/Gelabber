@@ -31,7 +31,7 @@ use crate::initials::{initials, person_tone};
 use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block, META, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{AvatarFrame, Button, ButtonVariant, framed};
@@ -172,9 +172,6 @@ pub struct RowCx<'a> {
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
-    /// A right click on a reaction chip opens the moderator's menu of its
-    /// reactions (GEL-149).
-    pub moderate_reactions: bool,
     /// End the poll: its author, or who manages messages (GEL-90).
     pub can_end_poll: bool,
     pub me: Uuid,
@@ -308,9 +305,8 @@ pub enum RowAction {
     /// The server tag after the author's name (GEL-98): its server's
     /// listing.
     ServerTag(Uuid),
-    /// A moderator's menu of one emoji's reactions, under its chip
-    /// (GEL-149).
-    Reactions(Uuid, String, Rect),
+    /// Who reacted with this emoji.
+    Reactions(Uuid, String),
     JumpTo(Uuid),
     /// "Anzeigen" on the folded reply quote of this message (GEL-316).
     ShowReply(Uuid),
@@ -887,7 +883,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
     if cx.files_above {
         let c = Theme::of(ui.ctx()).c;
         let count = gelabber_i18n::forums::card_files(msg.attachments.len() as u64);
-        let line = Block::single(ui, &count, crate::text::UI, c.muted);
+        let line = Block::single(ui, &count, text::UI, c.muted);
         let top = stack.add(0.0, line.height(), 0.0);
         out.files_above = Some((top, line));
     } else if let Some(media) = attachments::layout(
@@ -971,7 +967,7 @@ pub fn paint_avatar(
             rect.width() / 2.0,
             theme.tile(person_tone(id, name)),
         );
-        let style = TextStyle::new(font, 600.0, 1.5);
+        let style = text::glyph(font);
         let block = Block::single(ui, &initials(name), style, theme.c.text);
         block.paint(
             painter,
@@ -1192,7 +1188,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
-            tooltip: texts::menu_delete_hint().to_owned(),
+            tooltip: common::delete().to_owned(),
         });
     }
     out.push(BarButton::named(
@@ -1202,11 +1198,16 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     out
 }
 
+/// What the parts of a message's row are named after.
+pub fn row_id(message: Uuid) -> egui::Id {
+    egui::Id::unique(("gelabber-row", message))
+}
+
 /// The ids of the bar's buttons, drawn or not: the focus may be on one
 /// while the row is not hovered. Not "Löschen": it takes no keyboard focus,
 /// so pressing Shift never changes the focus order.
 pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
-    let id = egui::Id::unique(("gelabber-row", cx.msg.id));
+    let id = row_id(cx.msg.id);
     bar_buttons(cx)
         .iter()
         .filter(|b| b.item != BarItem::Delete)
@@ -1243,6 +1244,25 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         text.push('…'); // i18n-ok
     }
     (texts::row_article(&who, &when), text)
+}
+
+/// The mark of a saved message, `kept` of it filled from the bottom up.
+fn bookmark(painter: &egui::Painter, mark: Rect, color: Color32, kept: f32) {
+    let ink = color.gamma_multiply(kept);
+    icons::paint(painter, Icon::Bookmark, mark.min, mark.width(), ink);
+    let at = |x: f32, y: f32| mark.min + mark.size() * vec2(x, y) / 24.0;
+    let from = mark.bottom() - mark.height() * kept;
+    let painter = painter.with_clip_rect(painter.clip_rect().intersect(mark.with_min_y(from)));
+    // Two halves: the notch below makes it no convex shape as one.
+    for (outer, inner) in [(6.0, 12.0), (18.0, 12.0)] {
+        let half = vec![
+            at(outer, 4.0),
+            at(inner, 4.0),
+            at(inner, 17.0),
+            at(outer, 21.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(half, ink, Stroke::NONE));
+    }
 }
 
 /// How high the bar is.
@@ -1432,7 +1452,7 @@ pub fn paint(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let msg = cx.msg;
-    let id = egui::Id::unique(("gelabber-row", msg.id));
+    let id = row_id(msg.id);
     // `.lr-message-row:focus-within` looks hovered: the editor has the keyboard.
     let hovered = hovered || (edit.is_some() && ui.memory(|m| m.has_focus(editor_id(msg.id))));
     let mut actions = Vec::new();
@@ -1615,7 +1635,8 @@ pub fn paint(
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
         Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
     }
-    if cx.saved {
+    let kept = crate::widgets::motion::toggled(ui.ctx(), id.with("saved-mark"), cx.saved);
+    if kept > 0.0 {
         // In the row's margin, where it moves nothing.
         let head = layout.head.is_some() && !cx.compact();
         let down = if head { 9.0 } else { 7.0 };
@@ -1627,7 +1648,7 @@ pub fn paint(
             5.0
         };
         let mark = Rect::from_min_size(rect.min + vec2(left, down), Vec2::splat(12.0));
-        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.muted);
+        bookmark(ui.painter(), mark, c.muted, kept);
         let label = texts::bookmarks_title();
         let response = ui.interact(mark, id.with("saved"), Sense::hover());
         crate::widgets::announce(&response, egui::Role::Image, label);
@@ -1755,14 +1776,14 @@ pub fn paint(
                 (true, true) => reactions::Toggle::Any,
                 (true, false) => reactions::Toggle::Mine,
             },
-            cx.actions && cx.moderate_reactions,
+            cx.actions,
             &name_of,
         ) {
             Some(ChipAction::Toggle(emoji, add)) => {
                 actions.push(RowAction::React(msg.id, emoji, add));
             }
-            Some(ChipAction::Menu(emoji, at)) => {
-                actions.push(RowAction::Reactions(msg.id, emoji, at));
+            Some(ChipAction::Who(emoji)) => {
+                actions.push(RowAction::Reactions(msg.id, emoji));
             }
             None => {}
         }
@@ -2167,7 +2188,7 @@ fn paint_editor(
         Some(EditKey::Cancel) => actions.push(RowAction::CancelEdit),
         None => {}
     }
-    // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
+    // The two keys, the emoji, "Abbrechen" and "Speichern": the
     // actions line starts 6 below the field or the files; its text sits 4
     // below that.
     let mut line = rect.bottom() + 6.0;
@@ -2189,14 +2210,7 @@ fn paint_editor(
         line += EDIT_ERROR.line_px() + 6.0;
     }
     let y = line + 4.0;
-    let hint = Block::single(
-        ui,
-        texts::row_edit_hint(),
-        TextStyle::new(12.0, 400.0, 1.5),
-        c.muted,
-    );
-    hint.paint(ui.painter(), pos2(rect.left(), y));
-    let label = TextStyle::new(12.0, 600.0, 1.5);
+    let label = META.weight(600.0);
     let save = Block::single(ui, common::save(), label, c.accent_ink);
     let cancel = Block::single(ui, common::cancel(), label, c.text);
     let save_rect = Rect::from_min_size(
@@ -2212,11 +2226,17 @@ fn paint_editor(
         pos2(cancel_rect.left() - 6.0 - 36.0, line),
         vec2(36.0, 26.0),
     );
+    // Only where it fits beside the buttons.
+    let hint = Block::single(ui, texts::row_edit_hint(), META, c.muted);
+    if rect.left() + hint.width() + 12.0 <= emoji_rect.left() {
+        hint.paint(ui.painter(), pos2(rect.left(), y));
+    }
     let r_emoji = ui.interact(emoji_rect, edit_id.with("emoji"), Sense::click());
     let emoji = texts::composer_insert_emoji();
     r_emoji.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, emoji));
     if r_emoji.hovered() {
-        ui.painter().rect_filled(emoji_rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(emoji_rect, corner(theme.radius.xs), c.hover);
     }
     icons::paint_centered(
         ui.painter(),
@@ -2232,13 +2252,19 @@ fn paint_editor(
     let r_cancel = ui.interact(cancel_rect, edit_id.with("cancel"), Sense::click());
     r_cancel.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::cancel()));
     if r_cancel.hovered() {
-        ui.painter().rect_filled(cancel_rect, corner(5.0), c.hover);
+        ui.painter()
+            .rect_filled(cancel_rect, corner(theme.radius.xs), c.hover);
     }
     cancel.paint(ui.painter(), pos2(cancel_rect.left() + 10.0, y));
     // `disabled` while the draft cannot be saved.
     let alpha = if error.is_some() { 0.5 } else { 1.0 };
     let fill = theme.accent_fill().map(|c| c.gamma_multiply(alpha));
-    fill.paint(ui.painter(), save_rect, corner(5.0), Stroke::NONE);
+    fill.paint(
+        ui.painter(),
+        save_rect,
+        corner(theme.radius.xs),
+        Stroke::NONE,
+    );
     save.paint_tinted(
         ui.painter(),
         pos2(save_rect.left() + 10.0, y),
@@ -2300,7 +2326,6 @@ mod tests {
             can_edit: true,
             can_react: true,
             can_delete: true,
-            moderate_reactions: false,
             poll: None,
             can_end_poll: false,
             me,
@@ -2458,7 +2483,6 @@ mod tests {
                 can_edit: true,
                 can_react: true,
                 can_delete: true,
-                moderate_reactions: false,
                 poll: None,
                 can_end_poll: false,
                 me: self.me,
@@ -2629,7 +2653,6 @@ mod tests {
         let theirs = RowCx {
             mine: false,
             can_delete: true,
-            moderate_reactions: false,
             poll: None,
             can_end_poll: false,
             shift: true,
@@ -2754,7 +2777,6 @@ mod tests {
                     can_edit: true,
                     can_react: true,
                     can_delete: true,
-                    moderate_reactions: false,
                     poll: None,
                     can_end_poll: false,
                     me,
@@ -2876,7 +2898,6 @@ mod tests {
                         can_edit: true,
                         can_react: true,
                         can_delete: true,
-                        moderate_reactions: false,
                         poll: None,
                         can_end_poll: false,
                         me: ME,
@@ -3241,7 +3262,6 @@ mod tests {
                     can_edit: true,
                     can_react: true,
                     can_delete: true,
-                    moderate_reactions: false,
                     poll: None,
                     can_end_poll: false,
                     me,
@@ -3598,7 +3618,6 @@ mod tests {
                         can_edit: true,
                         can_react: true,
                         can_delete: true,
-                        moderate_reactions: false,
                         poll: None,
                         can_end_poll: false,
                         me,

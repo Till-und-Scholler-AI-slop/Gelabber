@@ -23,11 +23,13 @@ const ROW_GAP: f32 = 6.0;
 const ROW_MIN: f32 = 38.0;
 const ROW_PAD: Vec2 = vec2(10.0, 8.0);
 const CHECK: f32 = 14.0;
+/// How long a bar takes to its new length.
+const BAR_GROWS: f32 = 0.2;
 
-const QUESTION: TextStyle = TextStyle::new(15.0, 650.0, 1.4);
-const ANSWER: TextStyle = TextStyle::new(14.0, 400.0, 1.4);
-const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
-const TAG: TextStyle = NOTE.weight(650.0);
+const QUESTION: TextStyle = text::BODY.weight(600.0);
+const ANSWER: TextStyle = text::BODY;
+const NOTE: TextStyle = text::META;
+const TAG: TextStyle = NOTE.weight(600.0);
 
 /// `plainLine`: a poll or a line of the server's as one line of plain text;
 /// `None` for a message someone wrote.
@@ -161,7 +163,7 @@ pub fn layout(
             - ROW_PAD.x
             - if mine { CHECK + 6.0 } else { 0.0 }
             - tag.as_ref().map_or(0.0, |t| t.width() + 6.0);
-        let style = if won { ANSWER.weight(650.0) } else { ANSWER };
+        let style = if won { ANSWER.weight(600.0) } else { ANSWER };
         let text = Block::wrapped(ui, &answer.text, style, c.text, room.max(40.0));
         let height = (text.height() + 2.0 * ROW_PAD.y).round().max(ROW_MIN);
         let rect = Rect::from_min_size(pos2(PAD, y), vec2(inner, height));
@@ -332,7 +334,9 @@ impl Answer {
         let strong = self.mine || self.tag.is_some();
         let under = if hovered { c.hover } else { c.panel };
         let fill = mix(under, c.accent, if strong { 0.28 } else { 0.16 });
-        let bar = rect.with_max_x(rect.left() + rect.width() * self.share);
+        let share = Rect::from_min_size(Pos2::ZERO, vec2(self.share, 1.0));
+        let share = widgets::motion::moved_rect(ui.ctx(), row.id.with("bar"), share, BAR_GROWS);
+        let bar = rect.with_max_x(rect.left() + rect.width() * share.width());
         // Cut off straight at the share, round where the row is.
         painter
             .with_clip_rect(bar.intersect(painter.clip_rect()))

@@ -37,14 +37,11 @@ crate::strings! {
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     day_tomorrow = "Morgen" | "Tomorrow";
-    delete_title_own = "Nachricht löschen?" | "Delete message?";
+    delete_done = "Nachricht gelöscht." | "Message deleted.";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
     delete_skip_hint = "Mit Umschalt ohne Nachfrage." | "Shift skips this question.";
     // Pinned messages (GEL-116).
-    pins_question_title = "Nachricht anpinnen?" | "Pin message?";
-    pins_question = "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“."
-        | "Everyone in this conversation then finds it under “Pinned messages”.";
-    pins_pin = "Anpinnen" | "Pin";
+    pins_done = "Nachricht angepinnt." | "Message pinned.";
     pins_unpin = "Abpinnen" | "Unpin";
     pins_loading = "Angepinnte Nachrichten werden geladen…" | "Loading pinned messages…";
     pins_failed = "Angepinnte Nachrichten nicht geladen." | "Pinned messages not loaded.";
@@ -76,7 +73,7 @@ crate::strings! {
     row_edited = "(bearbeitet)" | "(edited)";
     row_copied = "Text kopiert." | "Text copied.";
     row_copy_failed = "Text nicht kopiert." | "Text not copied.";
-    row_edit_hint = "Esc bricht ab · Enter speichert" | "Esc cancels · Enter saves";
+    row_edit_hint = "Enter speichert, Esc bricht ab" | "Enter saves, Esc cancels";
     /// A file of the message being edited that goes once it is saved.
     row_file_removed = "Wird beim Speichern entfernt" | "Removed when you save";
     row_keep_file = "Anhang behalten" | "Keep attachment";
@@ -131,13 +128,19 @@ crate::strings! {
     error_bookmarks_full = "Höchstens 500 gespeichert. Entferne zuerst eine." | "500 saved at most. Remove one first.";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     /// Who reacted (GEL-100).
+    menu_copy_selection = "Auswahl kopieren" | "Copy selection";
+    menu_later = "Später" | "Later";
+    menu_in_an_hour = "1 Std" | "1 hr";
+    menu_tomorrow = "morgen" | "tomorrow";
+    menu_more = "Mehr" | "More";
     menu_view_reactions = "Reaktionen ansehen" | "View reactions";
-    menu_copy_text = "Text kopieren" | "Copy text";
-    menu_pin = "Nachricht anpinnen" | "Pin message";
-    menu_unpin = "Nachricht abpinnen" | "Unpin message";
+    /// "Kopieren" › the message's text or its own link.
+    menu_copy_text = "Text" | "Text";
+    menu_link = "Link" | "Link";
+    menu_pin = "Anpinnen" | "Pin";
     /// The read position goes to just before the message (GEL-225).
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
-    menu_report = "Nachricht melden" | "Report message";
+    menu_report = "An Betreiber melden" | "Report to operators";
     /// To the server's moderators, not the operator (GEL-136).
     menu_flag = "An Moderation melden" | "Flag to moderators";
     /// A moderator's ban of the author of a message who is no member any
@@ -151,7 +154,6 @@ crate::strings! {
     /// right-clicked (GEL-132).
     menu_copy_message_link = "Nachrichtenlink kopieren" | "Copy message link";
     menu_open_original = "Original öffnen" | "Open original";
-    menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // The question before a link to another site opens (GEL-161).
     leave_title = "Gelabber verlassen?" | "Leave Gelabber?";
@@ -169,7 +171,6 @@ crate::strings! {
     composer_notifies_edit = "Bearbeiten" | "Edit";
     /// The reply strip: `{name}` goes into the `<b>` piece.
     composer_reply_to = "Antwort an <b>{name}</b>" | "Replying to <b>{name}</b>";
-    composer_reply_hint = "· Esc bricht ab" | "· Esc cancels";
     composer_cancel_reply_label = "Antworten abbrechen" | "Cancel reply";
     composer_drop_hint = "Loslassen zum Anhängen" | "Drop to attach";
     composer_remove_file = "Anhang entfernen" | "Remove attachment";

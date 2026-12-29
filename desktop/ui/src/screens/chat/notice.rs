@@ -141,7 +141,7 @@ pub fn no_access(ui: &mut Ui) {
 pub fn inline_notice(ui: &mut Ui, rect: Rect, message: &str, action: &str) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = crate::text::META;
+    let style = text::META;
     ui.painter()
         .rect_filled(rect, corner(theme.radius.sm), c.panel);
     let block = Block::single(ui, message, style, c.muted);

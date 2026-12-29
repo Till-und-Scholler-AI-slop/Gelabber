@@ -32,21 +32,20 @@ use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
-/// `.lr-message-text`: 14.5px / 1.5.
-pub const BODY: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
-/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): 29px / 1.25.
-pub const JUMBO: TextStyle = TextStyle::new(29.0, 400.0, 1.25);
+/// What a message says.
+pub const BODY: TextStyle = text::BODY;
+/// A message of only emoji (web `.lr-md-jumbo`, GEL-177): twice as
+/// large.
+pub const JUMBO: TextStyle = text::glyph(28.0).weight(400.0).line_height(1.25);
 /// The same with a server's emoji in it, whose pictures make its lines taller.
-const JUMBO_PICTURES: TextStyle = TextStyle::new(29.0, 400.0, PICTURE);
+const JUMBO_PICTURES: TextStyle = JUMBO.line_height(PICTURE);
 /// `.lr-server-emoji`: 1.35em tall, 0.3em of it below the baseline.
 const PICTURE: f32 = 1.35;
 const PICTURE_BELOW: f32 = 0.3;
-/// `0.88em` of the body.
-const MONO_SIZE: f32 = 12.76;
+/// Code is 13 in a body of 14.
+const MONO: f32 = 13.0 / 14.0;
 /// `pre`: its strut × 1.45.
 const PRE_HEIGHT: f32 = 1.45;
-/// A search hit's text (`.lr-search-results`): 14px / 1.5.
-const HIT_BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 /// A hit's code line: the 21px strut plus the mono run hanging below it,
 /// as Blink measures it (1/64 px).
 const HIT_PRE_LINE: f32 = 1374.0 / 64.0;
@@ -429,7 +428,7 @@ impl Builder<'_> {
     fn style(&self, marks: Marks) -> TextStyle {
         let mut style = self.body;
         if marks.bold {
-            style = style.weight(700.0);
+            style = style.weight(600.0);
         }
         if marks.italic {
             style = style.italic();
@@ -775,13 +774,8 @@ pub fn body_color(theme: &Theme) -> Color32 {
     mix(theme.c.muted, theme.c.text, 0.9)
 }
 
-/// `0.88em` of the text.
 fn mono_size(body: TextStyle) -> f32 {
-    if body.size == BODY.size {
-        MONO_SIZE
-    } else {
-        body.size * 0.88
-    }
+    body.size * MONO
 }
 
 /// Beside a code block's lines, its border too.
@@ -996,7 +990,7 @@ fn layout_as(
     // A message of only emoji is large in the chat's rows only (GEL-177);
     // hits and the overview's cards keep their size.
     let body = if hit {
-        HIT_BODY
+        BODY
     } else {
         scaled(jumbo(blocks, mentions.own).unwrap_or(BODY), row.scale)
     };
@@ -1204,7 +1198,7 @@ fn layout_blocks(
             MdBlock::CodeBlock { lang, text: code } => {
                 let lang_block = lang
                     .as_deref()
-                    .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
+                    .map(|l| Block::single(ui, l, text::TIME, theme.c.muted));
                 let line = if hit { HIT_PRE_LINE } else { pre_line(scale) };
                 let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
@@ -1377,7 +1371,7 @@ fn list_inset(start: Option<u32>, items: usize) -> f32 {
 }
 
 fn push_edited(b: &mut Builder, theme: &Theme, at: DateTime<Utc>) {
-    let format = TextStyle::new(11.0, 400.0, 1.5).format(theme.c.muted);
+    let format = text::TIME.format(theme.c.muted);
     b.push(
         texts::row_edited(),
         format,
@@ -1898,7 +1892,7 @@ impl Laid {
                         Some(false) => (None, texts::content_copy_failed(), None),
                         None => (Some(Icon::Copy), common::copy(), None),
                     };
-                    let style = TextStyle::new(11.0, 400.0, 1.5);
+                    let style = text::TIME;
                     let label_block = Block::single(ui, label, style, c.muted);
                     let inner = label_block.width() + if icon.is_some() { 13.0 + 4.0 } else { 0.0 };
                     let button = Rect::from_min_size(
@@ -2600,7 +2594,7 @@ mod tests {
         );
         // Room for the widest number; a hit keeps its one size.
         assert_eq!(parts("999. a\n1. b", false), [(body, 42.0); 2]);
-        assert_eq!(parts("# a", true), [(HIT_BODY.line_px(), 0.0)]);
+        assert_eq!(parts("# a", true), [(BODY.line_px(), 0.0)]);
     }
 
     /// The empty line between a text and what follows it takes no room, as in
@@ -2642,15 +2636,15 @@ mod tests {
         assert_eq!(text(&format!("[a.example]({rules})")), "a.example");
     }
 
-    /// A message of only emoji (up to 27, with spaces) is drawn at 29px /
-    /// 1.25 in the chat (`.lr-md-jumbo`); one with anything else, and a
+    /// A message of only emoji (up to 27, with spaces) is drawn twice as large
+    /// in the chat (`.lr-md-jumbo`); one with anything else, and a
     /// search hit, stays at text size.
     #[test]
     fn a_message_of_only_emoji_is_drawn_large() {
         let height = |content: &str| with_laid(content, false, &[], false, |l| l.height);
-        // 29px and 14.5px at their line heights of 1.25 and 1.5.
-        assert_eq!(height("👍 🎉"), 36.25);
-        assert_eq!(height("👍"), 36.25);
+        // 28 and 14 at their line heights of 1.25 and 1.5.
+        assert_eq!(height("👍 🎉"), 35.0);
+        assert_eq!(height("👍"), 35.0);
         assert_eq!(height("👍 ok"), BODY.line_px());
         assert_eq!(height(&"👍".repeat(27)), JUMBO.line_px());
         assert_eq!(height(&"👍".repeat(28)), BODY.line_px());
@@ -2683,7 +2677,7 @@ mod tests {
             (l.height, rows)
         });
         assert_eq!(rows, [1]);
-        assert_eq!(height, 36.25);
+        assert_eq!(height, 35.0);
     }
 
     /// Emoji in plain text carry their name for the tooltip; code, links,

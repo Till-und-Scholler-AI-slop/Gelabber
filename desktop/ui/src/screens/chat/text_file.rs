@@ -36,7 +36,7 @@ const LINES: usize = 8;
 const LINES_EXPANDED: usize = 100;
 /// The characters a card shows of one line: a minified file is a single one.
 const LINE_CHARS: usize = 500;
-const PRE_STYLE: TextStyle = TextStyle::new(12.5, 400.0, 18.0 / 12.5);
+const PRE_STYLE: TextStyle = text::UI.weight(400.0);
 /// The card's text: padding 10 12.
 const PAD: Vec2 = vec2(12.0, 10.0);
 /// A row of words under it and the gap between two.
@@ -283,7 +283,7 @@ impl TextCard {
         }
         ui.painter().rect(
             rect,
-            corner(7.0),
+            corner(Theme::of(ui.ctx()).radius.lg),
             c.panel,
             Stroke::new(1.0, c.border),
             StrokeKind::Inside,
@@ -651,7 +651,7 @@ fn whole(ui: &mut Ui, images: &Images, view: &mut TextView) -> Option<String> {
     };
     ui.painter().rect(
         room,
-        corner(7.0),
+        corner(Theme::of(ui.ctx()).radius.lg),
         c.panel,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,

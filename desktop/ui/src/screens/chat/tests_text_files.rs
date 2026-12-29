@@ -223,5 +223,5 @@ fn a_right_click_on_a_text_file_offers_its_link_and_saving() {
     let head = format!("neu.txt {}", super::attachments::format_size(900));
     harness.get_by_label(&head).click_secondary();
     wait_for_label(&mut harness, "Speichern");
-    assert!(harness.query_by_label("Nachrichtenlink kopieren").is_some());
+    super::tests_menu::open_group(&mut harness, "Kopieren", "Nachrichtenlink");
 }

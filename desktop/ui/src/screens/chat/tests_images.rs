@@ -105,8 +105,7 @@ fn a_right_click_on_a_picture_copies_it_its_link_and_opens_the_original() {
         "Link kopieren",
         "Original öffnen",
         "Bild speichern",
-        "Text kopieren",
-        "Nachrichtenlink kopieren",
+        "Kopieren",
     ];
     assert!(entries.map(top).is_sorted(), "{:?}", entries.map(top));
 

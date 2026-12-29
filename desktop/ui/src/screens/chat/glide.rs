@@ -48,6 +48,8 @@ enum Change {
     Arrived(usize),
     /// The row that stood at this index is gone.
     Left(usize),
+    /// This row alone has another height: a reaction, an edit.
+    Resized(usize),
     /// Nothing, older pages, or another place altogether.
     Other,
 }
@@ -71,6 +73,12 @@ fn change(before: &[(Uuid, f32)], after: &[(Uuid, f32)]) -> Change {
     if after.len() + 1 == before.len() && rest() {
         return Change::Left(common);
     }
+    if common == before.len() {
+        let mut resized = (0..common).filter(|&i| (before[i].1 - after[i].1).abs() > 0.5);
+        if let (Some(one), None) = (resized.next(), resized.next()) {
+            return Change::Resized(one);
+        }
+    }
     Change::Other
 }
 
@@ -89,6 +97,8 @@ pub struct Laid<'a> {
     pub viewport: f32,
     /// The reader asked for the end, from this far above it.
     pub jumped: Option<f32>,
+    /// A message is being edited: its field follows the typing at once.
+    pub typed: bool,
 }
 
 #[derive(Default)]
@@ -102,7 +112,8 @@ pub struct Glide {
     /// The whole list, below its place.
     lag: Slide,
     /// The gap of a deleted row: from this index on the rows are below their
-    /// place, or in a list at its end, up to it above.
+    /// place, or in a list at its end, up to it above. Below 0 the row before
+    /// the index grew.
     gap: Option<(usize, bool, Slide)>,
     /// New rows by their index, fading in.
     fresh: Vec<(usize, Slide)>,
@@ -141,6 +152,15 @@ impl Glide {
                     let slide = Slide::new(ctx, height.min(laid.viewport), motion::SMALL);
                     self.gap = Some((index, pinned, slide));
                     self.fresh.clear();
+                }
+                Change::Resized(index) if pinned && !laid.typed => {
+                    let less = self.rows[index].1 - laid.rows[index].1;
+                    let slide = Slide::new(
+                        ctx,
+                        less.clamp(-laid.viewport, laid.viewport),
+                        motion::SMALL,
+                    );
+                    self.gap = Some((index + 1, true, slide));
                 }
                 Change::Other
                     if self.rows.first().map(|r| r.0) != laid.rows.first().map(|r| r.0) =>
@@ -183,6 +203,12 @@ impl Glide {
         self.lag.at(at) + gap
     }
 
+    /// The row that is growing: until it has, the next one covers its end.
+    pub fn growing(&self, ctx: &Context) -> Option<usize> {
+        let (index, _, slide) = self.gap.as_ref()?;
+        (slide.at(now(ctx)) < 0.0).then(|| index - 1)
+    }
+
     /// How opaque row `i` is.
     pub fn opacity(&self, ctx: &Context, i: usize) -> f32 {
         let slide = self.fresh.iter().rev().find(|(index, _)| *index == i);
@@ -212,5 +238,11 @@ mod tests {
         assert_eq!(is(&[], &[1]), Change::Other);
         assert_eq!(is(&[1, 2], &[1, 2, 3, 4, 5, 6]), Change::Other);
         assert_eq!(is(&[1, 2, 3], &[4, 5]), Change::Other);
+        let mut taller = rows(&[1, 2, 3]);
+        taller[1].1 += 32.0;
+        assert_eq!(change(&rows(&[1, 2, 3]), &taller), Change::Resized(1));
+        // All of them: the window took another width.
+        taller[0].1 += 18.0;
+        assert_eq!(change(&rows(&[1, 2, 3]), &taller), Change::Other);
     }
 }

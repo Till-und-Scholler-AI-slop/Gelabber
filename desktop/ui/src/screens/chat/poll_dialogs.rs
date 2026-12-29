@@ -460,7 +460,7 @@ fn person(ui: &mut Ui, client: &Client, images: &Images, channel: Uuid, voter: &
 /// "2 blockierte Personen · Anzeigen"; true when they are to be shown.
 fn fold(ui: &mut Ui, count: u64) -> bool {
     let c = Theme::of(ui.ctx()).c;
-    let style = crate::text::UI.weight(400.0);
+    let style = text::UI.weight(400.0);
     let said = format!("{} · ", texts::folded(count));
     let note = Block::single(ui, &said, style, c.muted);
     let label = gelabber_i18n::blocks::folded_show();

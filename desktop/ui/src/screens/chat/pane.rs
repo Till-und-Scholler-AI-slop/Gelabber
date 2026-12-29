@@ -309,9 +309,10 @@ pub struct PaneState {
     pub edit_error: Option<String>,
     pub saving: Option<Saving>,
     pub menu: Option<(Uuid, Rect)>,
-    /// A moderator's menu of one emoji's reactions (GEL-149): the message,
-    /// the emoji and its chip.
-    pub reaction_menu: Option<(Uuid, String, Rect)>,
+    /// The menu's group that is open beside it.
+    pub menu_open: Option<super::message_menu::Open>,
+    /// A reminder set from the menu, until the server has it.
+    pub reminding: Option<(Uuid, gelabber_client::Timestamp)>,
     /// The card of a role whose chip was clicked (GEL-107), under the chip.
     pub role_card: Option<(Uuid, Rect)>,
     /// What the right click that opened the menu was on.
@@ -322,8 +323,6 @@ pub struct PaneState {
     /// The reaction picker, and for which message.
     pub picker: Option<(Uuid, super::emoji::PickerState)>,
     pub confirm_delete: Option<Uuid>,
-    /// "Nachricht anpinnen?" is asked for this message (GEL-116).
-    pub confirm_pin: Option<Uuid>,
     /// The details, open over the history.
     pub panel: Option<super::details::DetailsState>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
@@ -769,7 +768,6 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_edit: input.can_edit,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
-        moderate_reactions: input.can_moderate,
         can_end_poll: mine || input.can_moderate,
         me: input.me,
         names: input.names,
@@ -1393,6 +1391,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             room: pill_space,
             viewport,
             jumped,
+            typed: pane.editing.is_some(),
         },
     );
     // Where each row is drawn; `starts` is where it belongs.
@@ -1481,6 +1480,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             continue;
         }
         child.set_opacity(came * pane.glide.opacity(ui.ctx(), i));
+        let mut clip = rect.intersect(ui.clip_rect());
+        if pane.glide.growing(ui.ctx()) == Some(i) && i + 1 < items.len() {
+            clip.max.y = clip.max.y.min(y0 + drawn_at[i + 1]);
+        }
+        child.set_clip_rect(clip);
         let mut y = y0 + top;
         if item.start {
             y += start_h;
@@ -1660,8 +1664,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             vec2(7.0, thumb_h),
         );
         let fill = ui.visuals().widgets.inactive.bg_fill;
-        ui.painter()
-            .rect_filled(thumb, corner(3.5), fill.gamma_multiply(shown));
+        ui.painter().rect_filled(
+            thumb,
+            corner(thumb.width() / 2.0),
+            fill.gamma_multiply(shown),
+        );
     }
     if scrolling {
         ui.ctx()
@@ -1844,7 +1851,7 @@ fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAct
     let fill = if response.hovered() { c.hover } else { c.panel };
     ui.painter().rect(
         button,
-        corner(7.0),
+        corner(theme.radius.sm),
         fill,
         Stroke::new(1.0, c.border),
         StrokeKind::Inside,
@@ -2408,7 +2415,7 @@ pub fn context_rows(
             let frame = outer.shrink2(vec2(4.0, 0.0));
             child.painter().rect(
                 frame,
-                corner(4.0),
+                corner(theme.radius.xs),
                 mix(c.bg, c.accent, 0.12),
                 Stroke::new(2.0, c.accent),
                 StrokeKind::Inside,

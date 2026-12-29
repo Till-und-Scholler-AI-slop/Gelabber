@@ -15,7 +15,7 @@ use super::{live_preview, session, summary};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::shell::common::{self, paint_mid};
-use crate::text::{self, Block, TextStyle};
+use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, IconButton, motion, tooltip};
 
@@ -157,8 +157,8 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let first = list.first()?;
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let badge_style = TextStyle::new(10.0, 700.0, 1.5).tracking(0.04);
-    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let badge_style = text::TIME.weight(600.0);
+    let style = text::META;
     let badge = Block::single(ui, "LIVE", badge_style, c.on_live);
     let more = list.len() - 1;
     let who = summary::name_list(&first.who);
@@ -176,7 +176,7 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let action_w = |b: &Block| 8.0 + b.width() + 20.0;
     // Without room for "Zum Live" the link alone opens the same page.
     let action = action_of(ui.ctx(), app, server, first, allowed, joined)
-        .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)))
+        .map(|a| (a, Block::single(ui, a.label(), style.weight(600.0), c.text)))
         .filter(|(a, b)| !matches!(a, Action::ToOwn) || bare + action_w(b) + LINK_MIN <= max_width);
     let mut fixed = bare + action.as_ref().map_or(0.0, |(_, b)| action_w(b));
     let picture = first.others.first().filter(|_| {
@@ -216,19 +216,19 @@ fn shows_again(ctx: &egui::Context, app: &AppCtx, entry: &Entry) -> bool {
 fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, mid: f32) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let style = text::META;
     let rect = Rect::from_min_size(pos2(x, mid - 15.0), vec2(pill.width, 30.0));
     let painter = ui.painter().clone();
     painter.rect(
         rect,
-        corner(15.0),
+        corner(rect.height() / 2.0),
         mix(c.bg, c.live, 0.10),
         Stroke::new(1.0, mix(c.border, c.live, 0.45)),
         StrokeKind::Inside,
     );
     let mut cx = rect.left() + 1.0 + 6.0;
     let b = Rect::from_min_size(pos2(cx, mid - 9.0), vec2(pill.badge.width() + 12.0, 18.0));
-    painter.rect_filled(b, corner(9.0), c.live);
+    painter.rect_filled(b, corner(b.height() / 2.0), c.live);
     paint_mid(&painter, &pill.badge, b.left() + 6.0, mid);
     cx = b.right() + 8.0;
     if let Some(picture) = &pill.picture {

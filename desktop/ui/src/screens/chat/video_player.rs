@@ -34,9 +34,9 @@ const MOST_WIDTH: f32 = 420.0;
 const MOST_HEIGHT: f32 = 240.0;
 /// The figure's gap over its caption, a line of 12px text.
 const CAPTION_GAP: f32 = 4.0;
-const CAPTION: TextStyle = crate::text::META;
+const CAPTION: TextStyle = text::META;
 const CAPTION_NAME: TextStyle = CAPTION.weight(600.0);
-const TIME: TextStyle = crate::text::META;
+const TIME: TextStyle = text::META;
 /// The bar of controls over the bottom of the picture.
 const BAR: f32 = 40.0;
 const BUTTON: f32 = 30.0;

@@ -114,7 +114,7 @@ fn takes_all(_: &[(String, Value)]) -> Option<Reply> {
 fn menu(h: &mut Harness<'_, Launcher>, message: &str) -> Vec<String> {
     h.get_by_label(message).click_secondary();
     wait_for(h, "the menu", |h| {
-        h.query_by_role_and_label(Role::MenuItem, "Link kopieren")
+        h.query_by_role_and_label(Role::MenuItem, "Kopieren")
             .is_some()
     });
     let items = h.query_all_by_role(Role::MenuItem);

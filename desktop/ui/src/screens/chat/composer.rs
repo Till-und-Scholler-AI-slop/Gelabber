@@ -37,7 +37,7 @@ use crate::widgets::{Button, Popover};
 
 /// `CONTENT_MAX` (messages/rules.ts).
 pub(crate) const CONTENT_MAX: i64 = 2000;
-const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
+const DRAFT: TextStyle = crate::text::BODY;
 /// The row's padding around the draft and its buttons.
 const ROW_PAD: f32 = 5.0 + 5.0;
 /// A row of the paperclip's menu: the popover's least width inside its
@@ -536,7 +536,7 @@ pub fn dropping(ctx: &egui::Context, input: &ComposerInput) -> bool {
 /// The bar with whom the message answers, 8 under the field's edge.
 const REPLY: f32 = 8.0 + 40.0;
 
-const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
+const NOTE: TextStyle = crate::text::META;
 /// The note's × (`.lr-composer-file-error button`).
 const NOTE_CLOSE: f32 = 28.0;
 /// The note goes by itself after this long (`FILE_NOTE_MS`), unless the
@@ -895,10 +895,11 @@ pub fn show(
             pos2(area.left() + 16.0, area.top()),
             pos2(area.right() - 16.0, area.bottom() - input.bottom),
         );
-        ui.painter().rect_filled(r, corner(7.0), c.panel);
+        ui.painter()
+            .rect_filled(r, corner(theme.radius.sm), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
         let note = read_only_note(input.held, input.only_roles, input.preview);
-        Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
+        Block::single(ui, &note, crate::text::UI.weight(400.0), c.muted)
             .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
         // The web's note is text a screen reader reads.
         let read = ui.interact(
@@ -925,7 +926,7 @@ pub fn show(
     if input.unsent > 0 {
         let r = Rect::from_min_max(pos2(left, y), pos2(right, y + 30.0));
         ui.painter()
-            .rect_filled(r, corner(5.0), mix(c.panel, c.danger_bg, 0.1));
+            .rect_filled(r, corner(theme.radius.xs), mix(c.panel, c.danger_bg, 0.1));
         ui.painter().rect_filled(
             Rect::from_min_size(r.min, vec2(3.0, r.height())),
             0.0,
@@ -939,7 +940,7 @@ pub fn show(
             c.danger,
         );
         let label = texts::composer_unsent(input.unsent as u64);
-        let style = TextStyle::new(13.0, 500.0, 1.35);
+        let style = crate::text::UI;
         Block::single(ui, &label, style, c.text)
             .paint(ui.painter(), pos2(r.left() + 32.0, r.top() + 6.0));
         let show = Block::single(
@@ -1072,7 +1073,7 @@ pub fn show(
         let note = Block::single(
             ui,
             texts::composer_drop_hint(),
-            TextStyle::new(13.0, 600.0, 1.5),
+            crate::text::UI.weight(600.0),
             c.accent_text,
         );
         let at = pos2(field.left() + 1.0 + 14.0, fy + 10.0);
@@ -1109,7 +1110,8 @@ pub fn show(
         }
         let ui = &mut bar;
         let r = whole.with_min_y(fy + 8.0);
-        ui.painter().rect_filled(r, corner(7.0), c.surface);
+        ui.painter()
+            .rect_filled(r, corner(theme.radius.sm), c.surface);
         icons::paint(
             ui.painter(),
             Icon::Reply,
@@ -1117,7 +1119,7 @@ pub fn show(
             14.0,
             c.muted,
         );
-        let style = TextStyle::new(13.0, 400.0, 1.5);
+        let style = crate::text::UI.weight(400.0);
         let close = Rect::from_min_size(
             pos2(r.right() - 8.0 - 28.0, r.center().y - 14.0),
             Vec2::splat(28.0),
@@ -1187,13 +1189,7 @@ pub fn show(
                 None => rich.push(piece.text, style, c.muted),
             };
         }
-        let text = rich
-            .push(
-                &format!(" {}", texts::composer_reply_hint()),
-                style,
-                c.muted,
-            )
-            .layout(ui);
+        let text = rich.layout(ui);
         text.paint(
             &ui.painter()
                 .with_clip_rect(Rect::from_min_max(r.min, pos2(text_right, r.bottom()))),
@@ -1201,7 +1197,8 @@ pub fn show(
         );
         let resp = ui.interact(close, edit_id.with("reply-close"), Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(close, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(close, corner(theme.radius.xs), c.hover);
         }
         icons::paint_centered(
             ui.painter(),
@@ -1547,12 +1544,13 @@ pub fn show(
         });
         let lit = on && resp.hovered();
         if lit {
-            ui.painter().rect_filled(r, corner(7.0), c.hover);
+            ui.painter()
+                .rect_filled(r, corner(theme.radius.sm), c.hover);
         }
         let label = Block::single(
             ui,
             "GIF",
-            TextStyle::new(11.0, 800.0, 1.5).tracking(0.04),
+            crate::text::TIME.weight(600.0),
             if lit {
                 c.text
             } else if on {
@@ -1613,7 +1611,7 @@ pub fn show(
         } else {
             send_rect
         };
-        fill.paint(ui.painter(), r, corner(7.0), Stroke::NONE);
+        fill.paint(ui.painter(), r, corner(theme.radius.sm), Stroke::NONE);
         icons::paint_centered(ui.painter(), Icon::Send, r, 17.0, c.accent_ink);
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
@@ -1708,7 +1706,7 @@ pub fn show(
                 c.muted,
             )
         };
-        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let style = crate::text::META;
         let block = Block::single(ui, &text, style, color);
         let at = pos2(right - 6.0 - block.width(), field.bottom() + 4.0);
         block.paint(ui.painter(), at);
@@ -1775,7 +1773,8 @@ pub fn show(
             )
         });
         if resp.hovered() {
-            ui.painter().rect_filled(close, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(close, corner(theme.radius.xs), c.hover);
         }
         icons::paint_centered(
             ui.painter(),
@@ -1914,12 +1913,13 @@ fn gif_chip(
 ) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let label = super::gif::label(&picked.gif);
-    let name = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), c.text);
+    let name = Block::single(ui, &label, crate::text::UI.weight(600.0), c.text);
     let w = (8.0 + 40.0 + 10.0 + name.width() + 4.0 + 26.0 + 12.0)
         .min(300.0)
         .min(width);
     let r = Rect::from_min_size(min, vec2(w, 56.0));
-    ui.painter().rect_filled(r, corner(7.0), c.surface);
+    ui.painter()
+        .rect_filled(r, corner(Theme::of(ui.ctx()).radius.sm), c.surface);
     let thumb = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(40.0));
     let playing = crate::theme::motion::autoplay(ui.ctx());
     super::gif::paint_picture(ui, images, &picked.gif, thumb, 5.0, playing, Color32::WHITE);
@@ -1965,15 +1965,21 @@ fn paint_thumb(ui: &Ui, file: &OutgoingFile, tile: Rect) {
         super::thumbs::Thumb::Picture(texture) => {
             let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
             ui.painter().add(
-                egui::epaint::RectShape::filled(tile, corner(5.0), Color32::WHITE)
-                    .with_texture(texture.id(), uv),
+                egui::epaint::RectShape::filled(
+                    tile,
+                    corner(Theme::of(ui.ctx()).radius.xs),
+                    Color32::WHITE,
+                )
+                .with_texture(texture.id(), uv),
             );
         }
         super::thumbs::Thumb::Pending => {
-            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(tile, corner(Theme::of(ui.ctx()).radius.xs), c.hover);
         }
         super::thumbs::Thumb::Icon(icon) => {
-            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+            ui.painter()
+                .rect_filled(tile, corner(Theme::of(ui.ctx()).radius.xs), c.hover);
             icons::paint_centered(ui.painter(), icon, tile, 18.0, c.muted);
         }
     }
@@ -2024,12 +2030,12 @@ pub(super) fn attached_chips(
         describe: None,
     };
     for (i, file) in files.iter().enumerate() {
-        let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
+        let name = Block::single(ui, &file.filename, crate::text::UI.weight(600.0), c.text);
         let mut note = format_size(file.data.len() as i64);
         if file.spoiler {
             note = format!("{note} · {}", texts::attachment_spoiler());
         }
-        let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
+        let size = Block::single(ui, &note, crate::text::TIME, c.muted);
         let w = (8.0
             + THUMB
             + 10.0
@@ -2045,7 +2051,8 @@ pub(super) fn attached_chips(
             out.rows += 1;
         }
         let r = Rect::from_min_size(pos2(x, top), vec2(w, 56.0));
-        ui.painter().rect_filled(r, corner(7.0), c.surface);
+        ui.painter()
+            .rect_filled(r, corner(Theme::of(ui.ctx()).radius.sm), c.surface);
         let close = Rect::from_min_size(
             pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
             Vec2::splat(26.0),
@@ -2194,7 +2201,8 @@ pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: eg
         Color32::TRANSPARENT,
         c.hover,
     );
-    ui.painter().rect_filled(rect, corner(7.0), fill);
+    ui.painter()
+        .rect_filled(rect, corner(theme.radius.sm), fill);
     icons::paint_centered(
         ui.painter(),
         icon,

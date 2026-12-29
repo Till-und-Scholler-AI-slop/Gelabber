@@ -2580,7 +2580,9 @@ fn shared_column(
                     }),
             );
             if covered {
-                attachments::paint_spoiler(ui, tile, attachments::RADIUS);
+                let label = gelabber_i18n::chat::attachment_spoiler();
+                let place = (tile, attachments::RADIUS);
+                attachments::paint_spoiler(ui, app.images, &f.attachment, place, label);
             } else {
                 picture(ui, app, theme, &f.attachment, tile, radius);
             }

@@ -148,6 +148,29 @@ pub const POST_ROOMY: f32 = 900.0;
 const POST_TIGHT: f32 = 600.0;
 const BACK: TextStyle = crate::text::BODY;
 
+/// The strip of a header at the top of `page`: its middle line.
+fn strip(ui: &Ui, page: Rect) -> f32 {
+    let c = Theme::of(ui.ctx()).c;
+    let rect = Rect::from_min_size(page.min, vec2(page.width(), HEIGHT));
+    let painter = ui.painter_at(rect);
+    crate::gradient::paint_page(&painter, rect);
+    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
+    rect.top() + (HEIGHT - 1.0) / 2.0
+}
+
+/// A channel's header with its name alone: nothing of the channel is there
+/// yet.
+pub fn plain(ui: &Ui, page: Rect, name: &str, kind: ChannelKind) {
+    let c = Theme::of(ui.ctx()).c;
+    let mid = strip(ui, page);
+    let left = page.left() + layout::HEADER_LEAD + 20.0;
+    let icon = channel_icon(kind);
+    icons::paint(ui.painter(), icon, pos2(left, mid - 9.0), 18.0, c.muted);
+    let left = left + 18.0 + 10.0;
+    let name = crate::text::line(ui, name, TITLE, c.text, page.right() - 12.0 - left);
+    name.paint(ui.painter(), pos2(left, mid - TITLE.line_px() / 2.0));
+}
+
 /// Draws the header at the top of `page`. A forum has no messages of its
 /// own, so nothing `sent`.
 #[allow(clippy::too_many_arguments)]
@@ -164,10 +187,7 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let rect = Rect::from_min_size(page.min, vec2(page.width(), HEIGHT));
-    let painter = ui.painter_at(rect);
-    crate::gradient::paint_page(&painter, rect);
-    crate::widgets::rule_h(&painter, c.border, rect.x_range(), rect.bottom() - 1.0);
-    let mid = rect.top() + (HEIGHT - 1.0) / 2.0;
+    let mid = strip(ui, page);
     let mut out = HeaderOut {
         search_changed: false,
         search_focused: false,

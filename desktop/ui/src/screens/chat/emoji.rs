@@ -307,6 +307,8 @@ pub enum PickerEvent {
 pub struct PickerState {
     /// The control that opened it.
     anchor: Option<Rect>,
+    /// What had the keyboard as it opened.
+    opener: Option<egui::Id>,
     /// Only a row of what this account reacts with, and "Mehr".
     short: bool,
     query: String,
@@ -1193,9 +1195,13 @@ pub fn show(
     marked: &[String],
     state: &mut PickerState,
 ) -> Option<PickerEvent> {
-    let anchor = *state
-        .anchor
-        .get_or_insert_with(|| crate::widgets::opener::place(ctx));
+    let anchor = *state.anchor.get_or_insert_with(|| {
+        // The keyboard comes back to where it was.
+        state.opener = ctx
+            .memory(|m| m.focused())
+            .filter(|_| crate::widgets::keyboard_focus(ctx));
+        crate::widgets::opener::place(ctx)
+    });
     // Its Esc closes the skin tones, not the picker.
     let tone_open = state.tone_open;
     let mut picked = None;
@@ -1205,6 +1211,9 @@ pub fn show(
         .max_width(PANEL.x + PANEL_EDGE)
         .show(ctx, |ui| {
             if state.short {
+                let panel = crate::widgets::popover::panel(ui.ctx());
+                let named = ui.interact(panel, ui.scope_id().with("name"), Sense::hover());
+                crate::widgets::announce(&named, egui::Role::Dialog, title);
                 picked = short_row(ui, me, own, marked, state);
                 return;
             }
@@ -1215,10 +1224,18 @@ pub fn show(
             let typed = Typed::default();
             picked = body(ui, id, area, ground, me, own, marked, typed, state);
         });
+    let closed = open.is_none() && !tone_open;
+    let done = match picked {
+        Some((_, keep_open)) => !keep_open,
+        None => closed && ctx.input(|i| i.key_pressed(egui::Key::Escape)),
+    };
+    if let Some(opener) = state.opener.filter(|_| done) {
+        ctx.memory_mut(|m| m.request_focus(opener));
+    }
     if let Some((emoji, keep_open)) = picked {
         return Some(PickerEvent::Picked { emoji, keep_open });
     }
-    (open.is_none() && !tone_open).then_some(PickerEvent::Closed)
+    closed.then_some(PickerEvent::Closed)
 }
 
 /// The reactions before anyone gave one, and the row's rest after few.
@@ -1280,9 +1297,12 @@ fn short_row(
     icons::paint_centered(ui.painter(), Icon::Plus, r, icons::MD, ink);
     ring(ui, r, &more);
     Tooltip::new(name).on_hover(&more, Side::Above);
+    // The key that opened it is not typed into it.
+    let opening = crate::widgets::popover::opening(ui.ctx());
     let typed: String = ui.input(|i| {
         i.events
             .iter()
+            .filter(|_| !opening)
             .filter_map(|event| match event {
                 egui::Event::Text(text) if !text.trim().is_empty() => Some(text.as_str()),
                 _ => None,
