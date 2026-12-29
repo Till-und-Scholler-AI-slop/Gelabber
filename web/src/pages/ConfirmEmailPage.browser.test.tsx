@@ -121,4 +121,25 @@ describe("the page of the confirmation link", () => {
       )
       .toBeVisible();
   });
+
+  it("names a server fault and tries again", async () => {
+    const answers = [
+      () =>
+        Promise.reject(
+          new ApiError("internal", 500, "", {}, null, {
+            error: "internal",
+            request_id: "0123456789abcdef",
+          }),
+        ),
+      () => Promise.resolve({ email: "neu@example.test" }),
+    ];
+    await open(() => answers.shift()!());
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+      );
+    await page.getByRole("button", { name: "Erneut versuchen" }).click();
+    await expect.element(heading("E-Mail-Adresse geändert")).toBeVisible();
+  });
 });
