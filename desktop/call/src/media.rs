@@ -5452,6 +5452,8 @@ async fn first_picture(source: &core::Source) -> Option<u32> {
 mod tests_live;
 #[cfg(test)]
 mod tests_rejoin;
+#[cfg(test)]
+mod tests_seat;
 
 #[cfg(test)]
 mod tests {
