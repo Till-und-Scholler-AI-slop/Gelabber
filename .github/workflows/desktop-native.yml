@@ -1024,10 +1024,9 @@ jobs:
         timeout-minutes: 30
         run: cargo test --release --locked --manifest-path desktop/Cargo.toml -p gelabber-ui -p gelabber-call --lib --no-run
 
-      # The core alone: with the app, features unify and the worker rebuilds.
-      # The empty core directory keeps the build scripts from compiling the C++ again.
-      - name: Clippy
-        if: ${{ !cancelled() && inputs.release_tag == '' && steps.toolchain.outcome == 'success' }}
+      # As the step above: Clippy runs in app-tests-windows, from this cache (GEL-791).
+      - name: Clippy (for the cache)
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.rust-cache.outputs.cache-hit != 'true' && steps.toolchain.outcome == 'success' }}
         timeout-minutes: 45
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -1037,7 +1036,8 @@ jobs:
 
   # The app's platform tests (tray, toasts, push-to-talk hook, paths) on the
   # system they are written for, beside core-windows: they need neither
-  # libwebrtc nor the core, and took that job 220 s (GEL-558).
+  # libwebrtc nor the core, and took that job 220 s (GEL-558). Clippy needs
+  # neither either: here it takes its 50 s off the longer job (GEL-791).
   app-tests-windows:
     name: Platform tests of the app (Windows x64)
     if: inputs.prebuilt_run == '' && inputs.release_tag == ''
@@ -1046,6 +1046,9 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      # As in core-windows: mediasoup-sys, which Clippy builds, runs "$PYTHON -m invoke".
+      PYTHON: python
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1067,8 +1070,9 @@ jobs:
           python-version: "3.12"
 
       - name: Rust toolchain
+        id: toolchain
         shell: bash
-        run: .github/workflows/scripts/rust-toolchain.sh
+        run: .github/workflows/scripts/rust-toolchain.sh clippy
 
       # As in core-windows, whose Rust cache this job reads.
       - name: MSVC v143 toolset
@@ -1090,6 +1094,14 @@ jobs:
           shared-key: 1-core-windows
           env-vars: MESON_ARGS
           save-if: false
+
+      # As in core-windows: Clippy builds the mediasoup worker the cache lacks.
+      - name: Python packages for the mediasoup worker
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          $requirements = Join-Path $env:RUNNER_TEMP invoke-requirements.txt
+          'invoke==3.0.3 --hash=sha256:f11327165e5cbb89b2ad1d88d3292b5113332c43b8553b494da435d6ec6f5053' | Set-Content $requirements
+          python -m pip install --require-hashes --only-binary=:all: -r $requirements
 
       - name: Install cargo-nextest
         shell: bash
@@ -1124,6 +1136,17 @@ jobs:
           path: desktop/target/nextest/ci/junit.xml
           if-no-files-found: ignore
           retention-days: 7
+
+      # The core alone: with the app, features unify and the worker rebuilds.
+      # The empty core directory keeps the build scripts from compiling the C++ again.
+      - name: Clippy
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        timeout-minutes: 45
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:GELABBER_MEDIA_LIB_DIR = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'no-core')).FullName
+          cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core --all-targets -- -D warnings
+          cargo clippy --release --locked --manifest-path desktop/Cargo.toml -p gelabber -p gelabber-ui -p gelabber-call -p gelabber-client -p gelabber-i18n --all-targets -- -D warnings
 
   # A release whose pull request packaged its apps (candidate, GEL-358): the
   # installer gets the release key's signature here, and nothing built runs.

@@ -121,9 +121,8 @@ STEPS = {
         'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
         'Address for the loopback call', 'Loopback call against mediasoup 0.36')},
     # Only the runs that save the Rust cache app-tests-windows reads.
-    ('core-windows', 'Platform tests of the app (build, for the cache)'): {
-        'push to v*', 'push to main', 'release merged to main'},
-    ('core-windows', 'Clippy'): CI,
+    **{('core-windows', step): {'push to v*', 'push to main', 'release merged to main'} for step in (
+        'Platform tests of the app (build, for the cache)', 'Clippy (for the cache)')},
 }
 
 
@@ -238,7 +237,7 @@ class Modes(unittest.TestCase):
         candidate, _ = inputs_from('release candidate')
         self.assertEqual(merged, candidate)
         # Except for what only a run that saves the Rust cache builds.
-        merged_runs = {job: [step for step in steps if step != 'Platform tests of the app (build, for the cache)']
+        merged_runs = {job: [step for step in steps if not step.endswith('for the cache)')]
                        for job, steps in self.runs['release merged to main'].items()}
         self.assertEqual(merged_runs, self.runs['release candidate'])
 

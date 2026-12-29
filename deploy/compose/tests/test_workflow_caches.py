@@ -157,6 +157,11 @@ class SharedRustCache(unittest.TestCase):
         self.assertTrue(tested, 'app-tests-windows runs no tests')
         built = builds('core-windows', 'cargo test', only_saving=True)
         self.assertLessEqual(tested, built, 'core-windows saves the cache without the build app-tests-windows tests')
+        # Clippy's checks of the dependencies are artifacts of their own (GEL-791).
+        linted = builds('app-tests-windows', 'cargo clippy', only_saving=False)
+        self.assertTrue(linted, 'app-tests-windows runs no Clippy')
+        self.assertLessEqual(linted, builds('core-windows', 'cargo clippy', only_saving=True),
+                             'core-windows saves the cache without what Clippy checks in app-tests-windows')
 
 
 class ReleaseCaches(unittest.TestCase):
