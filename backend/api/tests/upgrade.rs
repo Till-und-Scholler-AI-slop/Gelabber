@@ -878,6 +878,7 @@ pub(crate) fn up_to(last: i64) -> Migrator {
 /// The previous release's schema with [`ROWS`] in it: its tag, its highest
 /// migration and Ada's session token.
 async fn previous_release_with_rows(pool: &PgPool) -> (String, i64, String) {
+    common::without_schema(pool).await;
     let (tag, last) = boundary();
     let shipped = up_to(last);
     assert!(
