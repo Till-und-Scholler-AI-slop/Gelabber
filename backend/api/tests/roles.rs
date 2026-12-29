@@ -5,7 +5,7 @@ use crate::common;
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::servers::access;
-use gelabber_api::servers::permissions::Permission;
+use gelabber_api::servers::permissions::{Permission, Permissions};
 use gelabber_api::{AppState, EventKind, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -927,6 +927,235 @@ async fn holders_are_the_owner_and_members_granted_the_flag(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(held, vec![ada]);
+}
+
+/// Whom [`access::holders`] must name, decided member by member.
+async fn holders_one_by_one(pool: &PgPool, server: Uuid, any: Permissions) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
+         JOIN users u ON u.id = m.user_id AND u.kind = 'person' \
+         WHERE m.server_id = $1 AND s.blocked_at IS NULL \
+           AND (m.user_id = s.owner_id OR server_member_bits(m.server_id, m.user_id) & $2 <> 0) \
+         ORDER BY m.joined_at, m.user_id",
+    )
+    .bind(server)
+    .bind(any.bits())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn run(pool: &PgPool, sql: &'static str, server: Uuid, member: Uuid) {
+    sqlx::query(sql)
+        .bind(server)
+        .bind(member)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Every way to be granted a flag and every way to have it taken away: what
+/// `holders` narrows its question to must never leave a holder out.
+#[sqlx::test]
+async fn holders_leave_out_nobody_whom_the_base_role_or_a_role_grants_the_flag(pool: PgPool) {
+    let (owner, member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let ada: Uuid = owner.user_id().parse().unwrap();
+    let plain: Uuid = member.user_id().parse().unwrap();
+    let join = "INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)";
+    let mut others = Vec::new();
+    for name in ["Cara", "Dora", "Emil", "Finn", "Gina", "Hugo"] {
+        let client = user(&pool, &format!("{name}@example.com"), name).await;
+        let id: Uuid = client.user_id().parse().unwrap();
+        run(&pool, join, sid, id).await;
+        others.push(id);
+    }
+    let [granted, admin, timed_out, to_accept, two_roles, newcomer] = others[..] else {
+        unreachable!()
+    };
+    let bot: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (kind, bot_server_id, email, name, username) \
+         VALUES ('bot', $1, 'bot@bot.invalid', 'Uhr', 'uhr4711') RETURNING id",
+    )
+    .bind(sid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    run(&pool, join, sid, bot).await;
+
+    let role = insert_role(&pool, sid, "Rolle", 0, 0).await;
+    let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 1).await;
+    let empty = insert_role(&pool, sid, "Leer", 0, 2).await;
+    for holder in [granted, timed_out, to_accept, two_roles, bot] {
+        assign(&pool, sid, holder, role).await;
+    }
+    assign(&pool, sid, two_roles, empty).await;
+    assign(&pool, sid, admin, admins).await;
+    run(
+        &pool,
+        "INSERT INTO server_timeouts (server_id, user_id, until) \
+         VALUES ($1, $2, now() + interval '1 hour')",
+        sid,
+        timed_out,
+    )
+    .await;
+    // Everyone but `to_accept` has accepted the rules.
+    run(
+        &pool,
+        "WITH asked AS (UPDATE servers SET rules_text = 'Regeln', rules_required = true, \
+                               rules_version = 1 WHERE id = $1) \
+         UPDATE server_members SET rules_accepted_version = 1 \
+         WHERE server_id = $1 AND user_id <> $2",
+        sid,
+        to_accept,
+    )
+    .await;
+    // Whoever holds no role waits for a day after joining.
+    run(
+        &pool,
+        "WITH waits AS (INSERT INTO server_safety (server_id, wait_minutes) VALUES ($1, 1440) \
+                        ON CONFLICT (server_id) DO UPDATE SET wait_minutes = 1440) \
+         UPDATE server_members SET joined_at = now() - interval '2 days' \
+         WHERE server_id = $1 AND user_id <> $2",
+        sid,
+        newcomer,
+    )
+    .await;
+
+    let mut asked: Vec<Permissions> = Permission::ALL.map(Permissions::from).to_vec();
+    asked.push(Permissions::FLAG_MODERATION);
+    for any in asked {
+        let flags: Vec<Permission> = any.iter().collect();
+        // Nobody by a role, then by a role with one of the flags asked for.
+        for by_role in [None, flags.last()] {
+            let bits = by_role.map_or(0, |flag| *flag as i32);
+            run_bits(
+                &pool,
+                "UPDATE server_roles SET permissions = $2 WHERE id = $1",
+                role,
+                bits,
+            )
+            .await;
+            for by_base in [None, flags.first()] {
+                // The base role never holds it.
+                if by_base == Some(&Permission::Administrator) {
+                    continue;
+                }
+                let bits = by_base.map_or(0, |flag| *flag as i32);
+                run_bits(
+                    &pool,
+                    "UPDATE servers SET member_permissions = $2 WHERE id = $1",
+                    sid,
+                    bits,
+                )
+                .await;
+                let case = format!("{any}, role {by_role:?}, base role {by_base:?}");
+                let held = access::holders(&pool, sid, any).await.unwrap();
+                assert_eq!(held, holders_one_by_one(&pool, sid, any).await, "{case}");
+                assert!(held.contains(&ada) && held.contains(&admin), "{case}");
+                assert!(!held.contains(&bot), "{case}");
+                assert_eq!(held.contains(&plain), by_base.is_some(), "{case}");
+                let either = by_base.is_some() || by_role.is_some();
+                assert_eq!(held.contains(&granted), either, "{case}");
+                assert_eq!(held.contains(&two_roles), either, "{case}");
+                // Suspended members lose what the timeout mask covers.
+                let suspended = any.intersects(Permissions::TIMEOUT);
+                assert_eq!(held.contains(&timed_out), either && !suspended, "{case}");
+                assert_eq!(held.contains(&to_accept), either && !suspended, "{case}");
+                let waits = by_base.is_some() && !suspended;
+                assert_eq!(held.contains(&newcomer), waits, "{case}");
+            }
+        }
+    }
+
+    sqlx::query("UPDATE servers SET blocked_at = now() WHERE id = $1")
+        .bind(sid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let held = access::holders(&pool, sid, Permission::ViewChannels).await;
+    assert_eq!(held.unwrap(), Vec::<Uuid>::new(), "a blocked server");
+}
+
+async fn run_bits(pool: &PgPool, sql: &'static str, id: Uuid, bits: i32) {
+    sqlx::query(sql)
+        .bind(id)
+        .bind(bits)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Working out one member's flags is the expensive part, and a large server
+/// has thousands: it is done only for members someone granted the flag, and
+/// not at all for a member without invite links.
+#[sqlx::test]
+async fn holders_work_out_the_flags_of_nobody_without_a_grant(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let ada: Uuid = owner.user_id().parse().unwrap();
+    let bob: Uuid = member.user_id().parse().unwrap();
+    sqlx::raw_sql(
+        "CREATE SEQUENCE asked; \
+         ALTER FUNCTION server_member_bits(UUID, UUID) RENAME TO counted_member_bits; \
+         CREATE FUNCTION server_member_bits(p_server UUID, p_user UUID) RETURNS INTEGER \
+         LANGUAGE plpgsql STABLE AS $$ BEGIN \
+             PERFORM nextval('asked'); \
+             RETURN counted_member_bits(p_server, p_user); \
+         END $$; \
+         INSERT INTO users (email, name, username, password_hash) \
+         SELECT 'm' || n || '@example.com', 'M' || n, 'm' || n, 'x' FROM generate_series(1, 200) n;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO server_members (server_id, user_id) \
+         SELECT $1, id FROM users WHERE password_hash = 'x'",
+    )
+    .bind(sid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let asked = async || -> i64 {
+        let count = "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM asked";
+        let count = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        sqlx::query("SELECT setval('asked', 1, false)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        count
+    };
+    let mods = insert_role(&pool, sid, "Moderation", 256, 0).await;
+    assign(&pool, sid, bob, mods).await;
+    // With statistics Postgres plans as it does for a large server.
+    sqlx::query("ANALYZE").execute(&pool).await.unwrap();
+
+    asked().await;
+    let held = access::holders(&pool, sid, Permission::ModerateMembers).await;
+    assert_eq!(held.unwrap(), vec![ada, bob]);
+    let count = asked().await;
+    assert!(
+        (1..=2).contains(&count),
+        "asked about {count} of 202 members"
+    );
+
+    let own = format!("/api/servers/{sid}/invites/mine");
+    let res = member.send(Method::GET, &own, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!([]));
+    let without = asked().await;
+    let path = format!("/api/servers/{sid}/invites");
+    let res = member.send(Method::POST, &path, Some(json!({}))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    asked().await;
+    let res = member.send(Method::GET, &own, None).await;
+    assert_eq!(res.body[0]["admits_directly"], true, "{}", res.body);
+    assert!(without < asked().await, "no links, no question who admits");
+
+    let res = owner.send(Method::GET, &path, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body.as_array().unwrap().len(), 2);
 }
 
 /// The next `{"k": "a"}` server event, answering heartbeats on the way.
