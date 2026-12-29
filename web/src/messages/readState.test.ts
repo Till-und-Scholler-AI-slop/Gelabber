@@ -742,8 +742,9 @@ describe("the unread read after an event (GEL-795)", () => {
       onDm: on("dm"),
     } as unknown as Gateway;
     const stamp = takeStamp()!;
-    const observer = new QueryObserver(client, readStateOptions(stamp));
-    const unsubscribe = observer.subscribe(() => {});
+    const observe = () =>
+      new QueryObserver(client, readStateOptions(stamp)).subscribe(() => {});
+    let unsubscribe = observe();
     const detach = attachReadRecovery(client, stamp, gateway);
     close = () => {
       detach();
@@ -761,6 +762,10 @@ describe("the unread read after an event (GEL-795)", () => {
       event: (event: Partial<ChatEvent>) => listeners.event!(event),
       settle: (ms = 800) => vi.advanceTimersByTimeAsync(ms),
       rows: () => client.getQueryData<ReadState[]>(readKey(stamp)),
+      unobserve: () => unsubscribe(),
+      observe: () => {
+        unsubscribe = observe();
+      },
       /** Holds the next answer back, with the rows of now. */
       hold: () => {
         const answer = json(server.rows);
@@ -928,6 +933,35 @@ describe("the unread read after an event (GEL-795)", () => {
     await page.settle(0);
     expect(page.asked).toEqual(["all", "all"]);
     expect(page.rows()).toEqual([row("a", 6, 1)]);
+  });
+
+  it("does not let a channel's answer stand in for a snapshot that failed", async () => {
+    const page = await open([row("a", 5, 0), row("b", 5, 0)]);
+    // The events of "b" are lost in a gap, and the read after it fails.
+    page.server.rows = [row("a", 5, 0), row("b", 9, 4)];
+    page.server.instead = () => new Response("{}", { status: 500 });
+    page.listeners.gap!();
+    await page.settle();
+    expect(page.rows()).toEqual([row("a", 5, 0), row("b", 5, 0)]);
+    page.event({ t: "c", c: "a" });
+    await page.settle();
+    expect(page.asked).toEqual(["all", "all"]);
+    expect(page.rows()).toEqual(page.server.rows);
+  });
+
+  it("keeps a snapshot nobody observed owed until somebody does", async () => {
+    const page = await open([row("a", 5, 0), row("b", 5, 0)]);
+    page.server.rows = [row("a", 6, 1), row("b", 9, 4)];
+    page.unobserve();
+    page.listeners.gap!();
+    await page.settle();
+    page.event({ t: "c", c: "a" });
+    await page.settle();
+    expect(page.asked).toEqual([]);
+    page.observe();
+    await page.settle(0);
+    expect(page.asked).toEqual(["all"]);
+    expect(page.rows()).toEqual(page.server.rows);
   });
 
   it("asks for events during a request once it is answered", async () => {

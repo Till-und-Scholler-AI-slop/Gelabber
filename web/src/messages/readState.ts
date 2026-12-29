@@ -225,6 +225,14 @@ export function attachReadRecovery(
   const invalidateWorkflows = (channel?: string) => {
     for (const key of sideViewKeys(stamp, channel)) invalidate(key);
   };
+  // The newest request number when the whole state was last asked for. Until
+  // a later snapshot is in, however that request ends, one is owed: no
+  // answer about some channels may stand in for it.
+  let owed = -1;
+  const readAll = () => {
+    owed = snapshotRequests;
+    invalidate(readKey(stamp));
+  };
   // Conversations with events whose rows are still to be asked for, while
   // `counting` says that a request for others is on its way.
   const uncounted = new Set<string>();
@@ -247,10 +255,11 @@ export function attachReadRecovery(
       ids.size > CHANNELS_LIMIT ||
       [...ids].some((id) => !before.has(id)) ||
       performance.now() - snapshot.at >= SNAPSHOT_HOLDS_MS ||
+      snapshot.request <= owed ||
       // A snapshot on its way may be older than the event and would undo it.
       client.getQueryState(readKey(stamp))?.fetchStatus !== "idle"
     )
-      return invalidate(readKey(stamp));
+      return readAll();
     const asked = snapshotRequests;
     counting = true;
     const rows = await listChannelsReadState(ids).catch(() => []);
@@ -260,7 +269,7 @@ export function attachReadRecovery(
       // Gone, out of sight, or the request failed.
       if (rows.length < ids.size) {
         uncounted.clear();
-        return invalidate(readKey(stamp));
+        return readAll();
       }
       // A row that changed meanwhile, read here or marked unread, may be
       // newer than the answer: it is asked for again.
@@ -309,7 +318,7 @@ export function attachReadRecovery(
       // replay bursts without repeatedly aborting SQL or paginated searches.
       // A snapshot asked for after the latest of them already has them all.
       if (!covered) {
-        if (read === "all") invalidate(readKey(stamp));
+        if (read === "all") readAll();
         else {
           read.forEach((id) => uncounted.add(id));
           void recount();
