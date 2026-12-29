@@ -4,7 +4,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useLinkToken } from "../auth/mail.ts";
-import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
+import { errorText } from "../auth/errorText.ts";
+import { errorMessage } from "../auth/rules.ts";
 import { confirmEmailChange } from "../auth/session.ts";
 import { useSession } from "../auth/store.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -58,11 +59,7 @@ export function ConfirmEmailPage() {
           <Button onClick={() => mutation.mutate()}>{tc("tryAgain")}</Button>
         }
       >
-        <p role="alert">
-          {mutation.error instanceof ApiError
-            ? apiErrorMessage(mutation.error)
-            : errorMessage("internal")}
-        </p>
+        <p role="alert">{errorText(mutation.error)}</p>
       </Outcome>
     );
   }

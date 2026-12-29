@@ -619,6 +619,29 @@ describe("every setting on its own", () => {
       }
   });
 
+  it.each([
+    ["outputVolume", 9, MAX_PLAYBACK_VOLUME],
+    ["inputGain", -1, 0],
+    ["sourceAudioShare", "loud", "auto"],
+    ["sourceAudioVolume", 9, MAX_PLAYBACK_VOLUME],
+    ["quality", "best", "normal"],
+    ["processingMode", "best", "enhanced"],
+    ["cameraProfile", "8k", "balanced"],
+    ["screenProfile", "8k", "balanced"],
+    ["screenMode", "fast", "smooth"],
+    ["videoUploadLimit", -5, 0],
+    ["callSoundVolume", 9, 1],
+    ["pushKinds", ["voice", "gone"], ["voice"]],
+    ["voiceInput", "always", "activity"],
+    ["shortcuts", { gone: null }, {}],
+    ["pttReleaseDelay", 1e6, 1000],
+    ["gateThresholdDb", 12, GATE_THRESHOLD_MAX],
+  ])("keeps no %s it cannot use", (key, value, kept) => {
+    resetMediaSettingsForTests();
+    useMediaSettings.getState().patch({ [key]: value });
+    expect(useMediaSettings.getState()).toHaveProperty(key, kept);
+  });
+
   it("resets audio and video, and keeps devices, the camera background, push-to-talk, the shortcuts, the stage and notifications", () => {
     useMediaSettings.getState().patch(CHOSEN);
     resetAudioVideoSettings();

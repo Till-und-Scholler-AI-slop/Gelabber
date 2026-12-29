@@ -1,22 +1,12 @@
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
+
 const KEY = "gelabber.search.conversationOnly";
 
-function load(): boolean {
-  try {
-    return localStorage.getItem(KEY) !== "1";
-  } catch {
-    return true;
-  }
-}
-
-export const useSearchesWide = create<boolean>(() => load());
+export const useSearchesWide = create<boolean>(() => readStored(KEY) !== "1");
 
 export function rememberSearchesWide(wide: boolean): void {
   useSearchesWide.setState(wide, true);
-  try {
-    localStorage.setItem(KEY, wide ? "0" : "1");
-  } catch {
-    /* Storage can be blocked; the choice still holds for this tab. */
-  }
+  writeStored(KEY, wide ? "0" : "1");
 }

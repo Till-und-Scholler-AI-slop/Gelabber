@@ -5,6 +5,7 @@ import { VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { Badge } from "../messages/notifyLevel.ts";
 import type { Message } from "../messages/types.ts";
+import { isPendingId } from "./pendingId.ts";
 import type { Channel } from "./types.ts";
 
 /** A channel with a chat: a text channel, or a voice channel's beside its
@@ -76,7 +77,7 @@ export function missedCards(
   const all = channels
     .map((channel, index) => ({ channel, index }))
     .filter(({ channel }) => {
-      if (!hasChat(channel) || channel.id.startsWith("tmp:")) return false;
+      if (!hasChat(channel) || isPendingId(channel.id)) return false;
       const badge = badges.get(channel.id);
       return Boolean(badge && (badge.count > 0 || badge.dot));
     })

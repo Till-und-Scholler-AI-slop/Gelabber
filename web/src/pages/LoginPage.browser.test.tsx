@@ -412,7 +412,11 @@ describe("signing in with another device", () => {
       )
       .mockResolvedValueOnce(ticket("ABCD2345"));
     await openPanel();
-    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
+      );
     await userEvent.click(
       page.getByRole("button", { name: "Erneut versuchen" }),
     );

@@ -40,10 +40,7 @@ export function firstPicture(stream: MediaStream): Promise<void> {
 
 function switchFailed(error: unknown): void {
   logVoice("warn", "source-switch", {
-    detail:
-      error instanceof Error
-        ? `${error.name}: ${error.message}`
-        : String(error),
+    detail: String(error),
   });
   voice.deps?.onError?.(
     new Error(translate(texts, "video.sourceSwitchFailed")),

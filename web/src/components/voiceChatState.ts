@@ -7,6 +7,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { create } from "zustand";
 
+import { readStored, writeStored } from "../lib/storage.ts";
 import { dismissStageToasts } from "../messages/toasts.ts";
 import { pushToTalkTakes } from "../voice/shortcuts.ts";
 import { KEY_STEP } from "./sidebarLayout.ts";
@@ -61,25 +62,8 @@ type ChatState = {
   asked: string | null;
 };
 
-function load(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string, value: string | null): void {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    /* Storage can be blocked; the chat still opens for this tab. */
-  }
-}
-
 function loadWidth(): number | null {
-  const value = load(WIDTH_KEY);
+  const value = readStored(WIDTH_KEY);
   if (value === null) return null;
   const width = Number(value);
   return Number.isFinite(width) ? clampChatWidth(width) : null;
@@ -90,8 +74,8 @@ export function clampChatWidth(width: number, max = CHAT_MAX): number {
 }
 
 export const useVoiceChatState = create<ChatState>(() => ({
-  open: load(OPEN_KEY) === "1",
-  openInCalls: load(CALL_CLOSED_KEY) !== "1",
+  open: readStored(OPEN_KEY) === "1",
+  openInCalls: readStored(CALL_CLOSED_KEY) !== "1",
   width: loadWidth(),
   panel: null,
   kino: false,
@@ -144,12 +128,12 @@ export function setVoiceChatShown(
   }
   if (conversation) {
     useVoiceChatState.setState({ openInCalls: shown });
-    store(CALL_CLOSED_KEY, shown ? null : "1");
+    writeStored(CALL_CLOSED_KEY, shown ? null : "1");
     return;
   }
   if (useVoiceChatState.getState().open === shown) return;
   useVoiceChatState.setState({ open: shown });
-  store(OPEN_KEY, shown ? "1" : null);
+  writeStored(OPEN_KEY, shown ? "1" : null);
 }
 
 /** A width for the column; null goes back to the default. */
@@ -157,7 +141,7 @@ export function setVoiceChatWidth(width: number | null): void {
   const value = width === null ? null : clampChatWidth(width);
   if (useVoiceChatState.getState().width === value) return;
   useVoiceChatState.setState({ width: value });
-  store(WIDTH_KEY, value === null ? null : String(value));
+  writeStored(WIDTH_KEY, value === null ? null : String(value));
 }
 
 export function setVoiceChatKino(kino: boolean): void {

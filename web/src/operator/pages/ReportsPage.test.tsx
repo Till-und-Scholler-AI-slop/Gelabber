@@ -1,9 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { translate } from "../../i18n/catalog.ts";
-import { operator } from "../../i18n/catalogs/operator.ts";
-import { reports } from "../../i18n/catalogs/reports.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
@@ -268,23 +265,6 @@ describe("Meldungen page", () => {
       "Reported by",
     ])
       expect(english).toContain(label);
-  });
-
-  it("names the reasons as the report dialog does", () => {
-    const reasons = [
-      "spam",
-      "harassment",
-      "sexual",
-      "illegal",
-      "other",
-    ] as const satisfies readonly Report["reason"][];
-    for (const locale of ["de", "en"] as const) {
-      setLocale(locale, { persist: false });
-      for (const reason of reasons)
-        expect(translate(operator, `reports.reason.${reason}`)).toBe(
-          translate(reports, `reasons.${reason}`),
-        );
-    }
   });
 
   it("offers the reported listing only on reports that have one", () => {

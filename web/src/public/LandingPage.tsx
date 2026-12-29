@@ -28,12 +28,6 @@ import {
   otherLocale,
 } from "./urls.ts";
 
-const LEGAL_KEYS = {
-  imprint: KEY.imprint,
-  privacy: KEY.privacy,
-  terms: KEY.terms,
-} as const;
-
 /** Half a disc in a ring: light on one side, dark on the other. */
 function SchemeIcon() {
   return (
@@ -179,7 +173,7 @@ function Footer({ locale, text }: { locale: Locale; text: LandingTexts }) {
       <p>{text("footer.licence")}</p>
       <nav aria-label={text("footer.label")}>
         {LEGAL_PAGES.map((page) => (
-          <If key={page} when={LEGAL_KEYS[page]}>
+          <If key={page} when={KEY[page]}>
             <a href={legalUrl(locale, page)}>{legal(`legal.${page}`)}</a>
           </If>
         ))}

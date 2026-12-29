@@ -20,8 +20,6 @@ export const common = defineCatalog(
     loading: "Wird geladen…",
     "scope.account": "Für dein Konto",
     "scope.device": "Nur dieses Gerät",
-    online: "Online",
-    offline: "Offline",
     deletedPerson: "Gelöschtes Konto",
     apply: "Anwenden",
     // components/ImageCropDialog.tsx
@@ -52,8 +50,6 @@ export const common = defineCatalog(
     loading: "Loading…",
     "scope.account": "For your account",
     "scope.device": "This device only",
-    online: "Online",
-    offline: "Offline",
     deletedPerson: "Deleted user",
     apply: "Apply",
     "crop.title": "Crop image",

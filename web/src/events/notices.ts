@@ -19,18 +19,18 @@ import {
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import {
+  noticeCue,
+  showNoticeNotification,
+} from "../messages/accountNotices.ts";
+import {
   hidesContent,
   privacyKey,
   type NotificationPrivacy,
 } from "../messages/notificationPrivacy.ts";
 import { conversationPath, dmNoticeDecision } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
 import { formatSendAt } from "../scheduled/times.ts";
-import { playMessageSound } from "../voice/callSounds.ts";
-import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
@@ -134,12 +134,7 @@ function announce(
     ageMs: now - Date.parse(notice.at),
     announcedElsewhere: announcedElsewhere(notice.channelId) !== null,
   });
-  const cue = () => {
-    if (useInstallation.getState().mobile || useVoice.getState().deafened)
-      return;
-    void oneCue(stamp.userId, playMessageSound);
-  };
-  if (decision.sound && !notice.quiet) cue();
+  if (decision.sound && !notice.quiet) noticeCue(stamp.userId);
   const text = eventNoticeText(notice, new Date(now));
   if (decision.toast)
     useMessageToasts.getState().push({
@@ -162,7 +157,7 @@ function announce(
   const hide = hidesContent(
     client.getQueryState<NotificationPrivacy>(privacyKey(stamp)),
   );
-  void showMessageNotification(
+  showNoticeNotification(
     {
       ...(hide
         ? {
@@ -178,9 +173,7 @@ function announce(
       icon: null,
     },
     () => open(path),
-  ).then((shown) => {
-    if (shown === "worker" || shown === "page") cue();
-  });
+  );
 }
 
 /** Mounted once in the app shell. */

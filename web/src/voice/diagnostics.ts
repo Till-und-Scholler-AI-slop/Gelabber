@@ -891,14 +891,12 @@ function strainOf(layers: readonly Layer[]): PictureStrain {
 
 function pictureOf(layers: readonly FlowStats[]): PictureStats {
   const { width, height, fps, codec } = largestRunning(layers);
-  const rates = layers.flatMap((flow) => flow.measuredBitrateBps ?? []);
   return {
     width,
     height,
     fps,
     codec,
-    bitrateBps:
-      rates.length > 0 ? rates.reduce((sum, rate) => sum + rate, 0) : null,
+    bitrateBps: sumKnown(layers.map((flow) => flow.measuredBitrateBps)),
   };
 }
 
@@ -1530,11 +1528,21 @@ function steps(value: number | null, limits: readonly number[]): number {
   return over === -1 ? limits.length : over;
 }
 
-function worst(values: (number | null)[]): number | null {
-  const known = values.filter(
+const known = (values: readonly (number | null)[]): number[] =>
+  values.filter(
     (value): value is number => value !== null && Number.isFinite(value),
   );
-  return known.length > 0 ? Math.max(...known) : null;
+
+/** The sum of the values measured; null when there is none. */
+export function sumKnown(values: readonly (number | null)[]): number | null {
+  const numbers = known(values);
+  return numbers.length > 0 ? numbers.reduce((a, b) => a + b, 0) : null;
+}
+
+/** The highest of the values measured; null when there is none. */
+export function worst(values: readonly (number | null)[]): number | null {
+  const numbers = known(values);
+  return numbers.length > 0 ? Math.max(...numbers) : null;
 }
 
 /** How the call's own connection is doing, from its latest sample: round

@@ -10,7 +10,8 @@ import {
 import { useEffect } from "react";
 
 import { scopeGeneration, useUserId, type ScopeStamp } from "../auth/scope.ts";
-import { getGateway, type Gateway } from "../ws/client.ts";
+import { getGateway } from "../ws/client.ts";
+import { refreshOnFrame, type RefreshGateway } from "../ws/refreshOnFrame.ts";
 import { listScheduled, type Scheduled } from "./api.ts";
 
 export const scheduledKey = (stamp: ScopeStamp) =>
@@ -41,20 +42,9 @@ export function changeScheduled(
 export function attachScheduledRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
-  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+  gateway: RefreshGateway,
 ): () => void {
-  const refresh = () =>
-    void client.invalidateQueries({ queryKey: scheduledKey(stamp) });
-  const offAccount = gateway.onAccount((frame) => {
-    if (frame.op === "sc") refresh();
-  });
-  const offReady = gateway.onReady(refresh);
-  const offResync = gateway.onResync(refresh);
-  return () => {
-    offAccount();
-    offReady();
-    offResync();
-  };
+  return refreshOnFrame(client, scheduledKey(stamp), "sc", gateway);
 }
 
 /** Mounted once in the app shell. */

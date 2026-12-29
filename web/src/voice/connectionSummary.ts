@@ -9,6 +9,8 @@ import {
   CALL_QUALITY_LIMITS,
   SOURCE_LABEL,
   callQuality,
+  sumKnown,
+  worst,
   type ConnectionRole,
   type ConnectionSnapshot,
   type DiagnosticSample,
@@ -80,13 +82,6 @@ function flowName(role: ConnectionRole, flow: FlowStats): string {
   return translate(diagnostics, SOURCE_LABEL[flow.source]);
 }
 
-function worst(values: (number | null)[]): number | null {
-  const known = values.filter(
-    (value): value is number => value !== null && Number.isFinite(value),
-  );
-  return known.length > 0 ? Math.max(...known) : null;
-}
-
 function limitOf(flow: FlowStats): FlowGroup["limitedBy"] {
   const reason = flow.qualityLimitationReason;
   return reason === "cpu" || reason === "bandwidth" || reason === "other"
@@ -111,11 +106,6 @@ export function flowGroups(
     .map(([key, flows]): FlowGroup => {
       const first = flows[0]!;
       const codecs = new Set(flows.map((flow) => flow.codec));
-      const rates = flows
-        .map((flow) => flow.measuredBitrateBps)
-        .filter(
-          (value): value is number => value !== null && Number.isFinite(value),
-        );
       const largest = flows.reduce((best, flow) =>
         (flow.width ?? 0) * (flow.height ?? 0) >
         (best.width ?? 0) * (best.height ?? 0)
@@ -129,7 +119,7 @@ export function flowGroups(
         name: flowName(role, first),
         count: flows.length,
         codec: codecs.size === 1 ? first.codec : null,
-        bitrateBps: rates.length > 0 ? rates.reduce((a, b) => a + b, 0) : null,
+        bitrateBps: sumKnown(flows.map((flow) => flow.measuredBitrateBps)),
         loss: worst(flows.map((flow) => flow.packetLoss)),
         jitterMs: worst(flows.map((flow) => flow.jitterMs)),
         width: largest.width,
@@ -147,12 +137,10 @@ export function directionTotal(
   snapshots: readonly (ConnectionSnapshot | null)[],
   direction: "send" | "recv",
 ): number | null {
-  const rates = snapshots
-    .flatMap((snapshot) => snapshot?.flows ?? [])
-    .filter((flow) => flow.direction === direction)
-    .map((flow) => flow.measuredBitrateBps)
-    .filter(
-      (value): value is number => value !== null && Number.isFinite(value),
-    );
-  return rates.length > 0 ? rates.reduce((a, b) => a + b, 0) : null;
+  return sumKnown(
+    snapshots
+      .flatMap((snapshot) => snapshot?.flows ?? [])
+      .filter((flow) => flow.direction === direction)
+      .map((flow) => flow.measuredBitrateBps),
+  );
 }

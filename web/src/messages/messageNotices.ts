@@ -23,14 +23,11 @@ import {
 import { shownPerson } from "../people/displayName.ts";
 import { nicknamesOf } from "../people/nicknames.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { oneCue, showMessageNotification } from "../pwa/notifications.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { playMessageSound } from "../voice/callSounds.ts";
-import { useVoice } from "../voice/session.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { getGateway } from "../ws/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
+import { noticeCue, showNoticeNotification } from "./accountNotices.ts";
 import {
   hidesContent,
   privacyKey,
@@ -150,12 +147,7 @@ function announce<N extends MessageNotice>(
     now: serverNow(),
     announcedElsewhere: announcedElsewhere(notice.channel) !== null,
   });
-  const cue = () => {
-    if (useInstallation.getState().mobile || useVoice.getState().deafened)
-      return;
-    void oneCue(stamp.userId, playMessageSound);
-  };
-  if (decision.sound) cue();
+  if (decision.sound) noticeCue(stamp.userId);
   if (!decision.toast && !decision.desktop) return;
   const dm = notice.server === null;
   // A direct message's topic is its channel (`isDmTopic`).
@@ -189,7 +181,7 @@ function announce<N extends MessageNotice>(
   const hide = hidesContent(
     client.getQueryState<NotificationPrivacy>(privacyKey(stamp)),
   );
-  void showMessageNotification(
+  showNoticeNotification(
     {
       ...kind.text(notice, hide),
       ...kind.tag(notice),
@@ -205,11 +197,7 @@ function announce<N extends MessageNotice>(
       icon: picture,
     },
     () => context.open(voiceChat),
-  ).then((shown) => {
-    // A desktop shows it silently; this window showed it, so it plays the
-    // cue, as for a direct message.
-    if (shown === "worker" || shown === "page") cue();
-  });
+  );
 }
 
 /** Opens a conversation at one of its messages. */

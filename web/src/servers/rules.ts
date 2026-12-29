@@ -44,10 +44,14 @@ export const validEmojiName = (name: string): boolean =>
 export const REASON_MAX = 500;
 
 /** A kick's or ban's reason, as `audit::reason` checks it: optional,
- * trimmed, no control characters but line breaks and tabs. */
-export function validateReason(raw: string): FieldCode | null {
+ * trimmed, no control characters but line breaks and tabs. A report's
+ * details (reports/rules.ts) are checked alike, with a `max` of their own. */
+export function validateReason(
+  raw: string,
+  max = REASON_MAX,
+): FieldCode | null {
   const value = raw.trim();
-  if (chars(value) > REASON_MAX) return "too_long";
+  if (chars(value) > max) return "too_long";
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value))
     return "invalid";
