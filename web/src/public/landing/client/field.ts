@@ -4,6 +4,7 @@
 // the near ones more than the far. Once all are back in place the drawing
 // stops, so a still page costs nothing.
 
+import { phone } from "./phone.ts";
 import { noise } from "./streams/stream.ts";
 
 type Point = {
@@ -26,7 +27,6 @@ type Ring = { x: number; y: number; since: number; strength: number };
 /** The points' distance from each other, in px. A phone's page is mostly
  * text, so they lie further apart there. */
 const SPACING = { desk: 46, phone: 62 };
-const phone = matchMedia("(max-width: 759px)");
 /** How far the pointer reaches, in px. */
 const REACH = 190;
 const STIFF = 34;
