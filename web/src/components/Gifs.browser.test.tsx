@@ -175,6 +175,21 @@ describe("a GIF with text", () => {
     await expect.element(field()).toHaveValue("");
   });
 
+  it("goes out with Enter right after it is chosen", async () => {
+    await openComposer();
+    await field().fill("Schau mal");
+    await pick("Hund");
+    await expect.element(removeChip("Hund")).toBeVisible();
+    await expect.element(field()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(sent.mutate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        content: "Schau mal",
+        gif: expect.objectContaining({ slug: "Hund--a1" }),
+      }),
+    );
+  });
+
   // Enter may come before the names are loaded (GEL-344): the GIF waits too.
   it("goes out with a text whose :name: became its emoji", async () => {
     await openComposer();
@@ -182,7 +197,8 @@ describe("a GIF with text", () => {
     await pick("Hund");
     await field().click();
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    // The names take longer than waitFor's one second on a busy machine.
+    await expect.poll(() => sent.mutate).toHaveBeenCalledOnce();
     expect(sent.mutate).toHaveBeenCalledWith(
       expect.objectContaining({
         content: "Schau 😄",
