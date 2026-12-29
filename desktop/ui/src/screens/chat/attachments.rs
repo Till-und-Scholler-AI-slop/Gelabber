@@ -1701,7 +1701,7 @@ fn paint_failed(
     self::status(
         ui,
         Rect::from_min_size(pos2(inner.left(), y), status.size()),
-        &said,
+        said,
     );
     y += status.height() + 6.0;
     let mut action = None;

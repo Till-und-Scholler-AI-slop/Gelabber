@@ -131,10 +131,13 @@ impl Owner {
     }
 }
 
-/// What stands over the entries, `width` wide: the topic, in the menu of a
-/// conversation's name. Returns whether the menu closes.
+/// Draws something of the width it gets, and returns whether the menu closes.
+type Draw = dyn Fn(&mut Ui, f32) -> bool + Send + Sync;
+
+/// What stands over the entries: the topic, in the menu of a conversation's
+/// name.
 #[derive(Clone)]
-pub struct Above(pub Arc<dyn Fn(&mut Ui, f32) -> bool + Send + Sync>);
+pub struct Above(pub Arc<Draw>);
 
 impl std::fmt::Debug for Above {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
