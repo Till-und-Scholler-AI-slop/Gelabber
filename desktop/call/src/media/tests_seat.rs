@@ -92,7 +92,13 @@ fn a_live_unwatched_while_the_seat_asks_for_the_lives_stays_unwatched() {
             .expect("an engine");
         let session = session(&call);
         let lives = [Uuid::from_u128(2), Uuid::from_u128(3)];
-        session.st.lock().watching.extend(lives);
+        {
+            let mut st = session.st.lock();
+            // As in a reconnect: the gateway has yet to say who is in the
+            // room, so no gateway seat is no reason to end the call.
+            st.awaiting_join = true;
+            st.watching.extend(lives);
+        }
 
         let (tell, mut heard) = mpsc::unbounded_channel();
         let viewer = call.inner.clone();
