@@ -43,6 +43,10 @@ import {
   followLiveCauses,
   useLiveCauses,
 } from "./liveCauses.ts";
+import {
+  createMediaConnection,
+  setBrowserSdkImportForTests,
+} from "./mediasoupConnection.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
@@ -1844,6 +1848,21 @@ describe("voice session", () => {
     emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-cara" });
     expect(useVoice.getState().participants["u-cara"]).toBeDefined();
     expect(useVoice.getState().participants["u-bob"]).toBeUndefined();
+  });
+
+  it("fetches the media SDK while the ticket is still requested", async () => {
+    const sdk = vi.fn(() => new Promise<never>(() => {}));
+    setBrowserSdkImportForTests(sdk);
+    try {
+      const f = install({ gateTicket: () => new Promise<void>(() => {}) });
+      configureVoice({ createMediaConnection });
+      expect(sdk).not.toHaveBeenCalled();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(sdk).toHaveBeenCalledOnce();
+      expect(f.mediaSent).toEqual([]);
+    } finally {
+      setBrowserSdkImportForTests(undefined);
+    }
   });
 
   it("keeps the first start and its microphone when the chat socket is ready mid-join", async () => {
