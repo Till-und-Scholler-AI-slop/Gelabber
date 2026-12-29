@@ -313,6 +313,7 @@ describe("read eligibility and recovery", () => {
       onGap: () => () => {},
       onResync: () => () => {},
       onDm: () => () => {},
+      onAccount: () => () => {},
     } as unknown as Gateway;
     const stamp = takeStamp()!;
     const key = [
@@ -400,6 +401,7 @@ describe("read eligibility and recovery", () => {
       onGap: register("gap"),
       onResync: register("resync"),
       onDm: register("dm"),
+      onAccount: register("account"),
     } as unknown as Gateway;
     const cancel = vi.spyOn(client, "invalidateQueries");
     const cleanup = attachReadRecovery(client, takeStamp()!, gateway);
@@ -452,6 +454,7 @@ describe("read eligibility and recovery", () => {
       onGap: register("gap"),
       onResync: register("resync"),
       onDm: register("dm"),
+      onAccount: register("account"),
     } as unknown as Gateway;
     // Enough browser for the snapshot request itself to succeed.
     Object.assign(window, {
@@ -554,6 +557,7 @@ describe("focus refresh of the unread snapshot", () => {
       onGap: () => () => {},
       onResync: () => () => {},
       onDm: () => () => {},
+      onAccount: () => () => {},
     } as unknown as Gateway;
     const focus = () => window.dispatchEvent(new Event("focus"));
     return { document, gateway, focus };
@@ -678,10 +682,10 @@ describe("the unread read after an event (GEL-795)", () => {
   });
   /** A window with its first snapshot in, and a server with `rows`. Each
    * entry of `asked` is one unread request: its channels, or "all". */
-  const open = async (rows: ReadState[]) => {
+  const open = async (rows: ReadState[], { poll = true } = {}) => {
     vi.useFakeTimers();
     const window = Object.assign(new EventTarget(), {
-      setInterval,
+      setInterval: poll ? setInterval : () => 0,
       clearInterval,
       localStorage: {
         getItem: () => null,
@@ -701,6 +705,8 @@ describe("the unread read after an event (GEL-795)", () => {
     });
     const server = {
       rows,
+      /** Before the rows of an answer are read, and again before it is in. */
+      delay: undefined as (() => Promise<unknown>) | undefined,
       /** Before v0.34 the parameter is ignored. */
       old: false,
       /** What answers instead, once. */
@@ -709,24 +715,24 @@ describe("the unread read after an event (GEL-795)", () => {
     const asked: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn((input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(String(input), "http://test");
-        if (url.pathname !== "/api/messages/unread")
-          return Promise.resolve(json([]));
+        if (url.pathname !== "/api/messages/unread") return json([]);
         const channels = url.searchParams.get("channels");
         asked.push(channels ?? "all");
         const { instead } = server;
         server.instead = undefined;
-        if (instead) return Promise.resolve(instead());
-        return Promise.resolve(
-          json(
-            channels === null || server.old
-              ? server.rows
-              : server.rows.filter((r) =>
-                  channels.split(",").includes(r.channel_id),
-                ),
-          ),
+        if (instead) return instead();
+        await server.delay?.();
+        const answer = json(
+          channels === null || server.old
+            ? server.rows
+            : server.rows.filter((r) =>
+                channels.split(",").includes(r.channel_id),
+              ),
         );
+        await server.delay?.();
+        return answer;
       }),
     );
     const listeners: Record<string, (value?: unknown) => void> = {};
@@ -740,6 +746,7 @@ describe("the unread read after an event (GEL-795)", () => {
       onGap: on("gap"),
       onResync: on("resync"),
       onDm: on("dm"),
+      onAccount: on("account"),
     } as unknown as Gateway;
     const stamp = takeStamp()!;
     const observe = () =>
@@ -1004,4 +1011,131 @@ describe("the unread read after an event (GEL-795)", () => {
     expect(page.asked).toEqual(["a", "all"]);
     expect(page.rows()).toEqual(page.server.rows);
   });
+
+  it("reads everything once a row shows that the user left and came back", async () => {
+    const page = await open([row("a", 5, 2), row("b", 5, 2)]);
+    const membership_at = "2026-11-01T00:00:00Z";
+    page.server.rows = [
+      { ...row("a", 6, 1), membership_at },
+      { ...row("b", 5, 0), membership_at },
+    ];
+    page.event({ t: "c", c: "a" });
+    await page.settle();
+    expect(page.asked).toEqual(["a", "all"]);
+    expect(page.rows()).toEqual(page.server.rows);
+  });
+
+  it("keeps a read on another device that a snapshot on its way did not know", async () => {
+    const page = await open([row("a", 5, 2), row("b", 5, 0)]);
+    const answer = page.hold();
+    page.listeners.gap!();
+    await page.settle();
+    const read = row("a", 5, 0, 5);
+    page.server.rows = [read, row("b", 5, 0)];
+    page.listeners.account!({ op: "rd", d: [read] });
+    expect(page.rows()).toEqual(page.server.rows);
+    answer();
+    await page.settle(0);
+    expect(page.rows()![0]).toEqual(row("a", 5, 2));
+    await page.settle();
+    expect(page.asked).toEqual(["all", "a"]);
+    expect(page.rows()).toEqual(page.server.rows);
+  });
+
+  it("lets no snapshot somebody else asked for undo a channel's answer", async () => {
+    const page = await open([row("a", 5, 0), row("b", 5, 0)]);
+    const answer = page.hold();
+    void client.invalidateQueries({ queryKey: readKey(page.stamp) });
+    page.server.rows = [row("a", 6, 1), row("b", 5, 0)];
+    page.event({ t: "c", c: "a" });
+    await page.settle();
+    answer();
+    await page.settle();
+    expect(page.rows()).toEqual(page.server.rows);
+  });
+
+  // Whatever happens in whatever order: once it is quiet, the list is what a
+  // full read would answer. The seed of a failure is in its name.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
+    "ends at the server's state after any order of events, seed %i",
+    async (seed) => {
+      let state = Math.imul(seed, 2654435761) >>> 0;
+      const below = (n: number) => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return Math.floor((state / 2 ** 32) * n);
+      };
+      const ids = ["a", "b", "c", "d", "e"];
+      // The poll would repair what the events missed.
+      const page = await open(
+        ids.map((id) => row(id, 5, 0, 5)),
+        { poll: false },
+      );
+      const wait = (ms: number) =>
+        new Promise((resolve) => setTimeout(resolve, ms));
+      page.server.delay = () => wait(below(3) * 500);
+      let order = 5;
+      let connected = true;
+      const change = (id: string, next: (old: ReadState) => ReadState) => {
+        page.server.rows = page.server.rows.map((r) =>
+          r.channel_id === id ? next(r) : r,
+        );
+        return page.server.rows.find((r) => r.channel_id === id)!;
+      };
+      const tell = (event: Partial<ChatEvent>) => {
+        if (connected) page.event(event);
+      };
+      const steps = [
+        (id: string) => {
+          change(id, (r) => ({
+            ...r,
+            latest_order: ++order,
+            unread_count: r.unread_count + 1,
+          }));
+          tell({ t: "c", c: id });
+        },
+        (id: string) => {
+          change(id, (r) => ({
+            ...r,
+            unread_count: Math.max(0, r.unread_count - 1),
+          }));
+          tell({ t: "d", c: id });
+        },
+        (id: string) => {
+          const read = change(id, (r) => ({
+            ...r,
+            read_order: r.latest_order,
+            unread_count: 0,
+          }));
+          if (connected) page.listeners.account!({ op: "rd", d: [read] });
+        },
+        async (id: string) => {
+          const read = change(id, (r) => ({
+            ...r,
+            read_order: r.latest_order,
+            unread_count: 0,
+          }));
+          await wait(below(3) * 300);
+          await applyMarkedRead(client, page.stamp, id, read);
+        },
+        () => tell({ i: "someone", d: { k: "j" } }),
+        () => {
+          connected = !connected;
+          if (connected) page.listeners.ready!();
+        },
+      ];
+      for (let round = 0; round < 60; round++) {
+        for (let n = below(6); n >= 0; n--) {
+          void steps[below(steps.length)]!(ids[below(ids.length)]!);
+          await page.settle(below(4) * 400);
+        }
+        if (!connected) {
+          connected = true;
+          page.listeners.ready!();
+        }
+        await page.settle(8_000);
+        expect(page.rows(), `round ${round}`).toEqual(page.server.rows);
+      }
+      expect(page.asked.filter((asked) => asked !== "all")).not.toEqual([]);
+    },
+  );
 });

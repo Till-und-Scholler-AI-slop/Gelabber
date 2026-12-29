@@ -266,8 +266,15 @@ export function attachReadRecovery(
     counting = false;
     if (!active || !stampHolds(stamp)) return;
     if (latestSnapshot(stamp).request <= asked) {
-      // Gone, out of sight, or the request failed.
-      if (rows.length < ids.size) {
+      // Gone, out of sight, or the request failed; or the user left and
+      // came back, and every row of that server is from before.
+      if (
+        rows.length < ids.size ||
+        rows.some(
+          (row) =>
+            before.get(row.channel_id)?.membership_at !== row.membership_at,
+        )
+      ) {
         uncounted.clear();
         return readAll();
       }
@@ -362,6 +369,17 @@ export function attachReadRecovery(
     gateway.onGap(() => refresh()),
     gateway.onResync(() => refresh()),
     gateway.onDm(() => refresh()),
+    // Read on another device or tab (#244): the badge and the notification
+    // go here too, without waiting for the next snapshot. One on its way may
+    // be from before and put the old position back: these are asked again.
+    gateway.onAccount((frame) => {
+      if (frame.op !== "rd") return;
+      const rows = wholeSyncRows(frame.d);
+      const reading =
+        client.getQueryState(readKey(stamp))?.fetchStatus !== "idle";
+      applyReadSync(client, stamp, rows);
+      if (reading) rows.forEach((row) => refresh(row.channel_id));
+    }),
   ];
   window.addEventListener("focus", focus);
   document.addEventListener("visibilitychange", focus);
@@ -417,11 +435,7 @@ export function useReadBridge() {
     const stamp = { userId, generation };
     const gateway = getGateway();
     const stopRecovery = attachReadRecovery(client, stamp, gateway);
-    // Read on another device or tab (#244): the badge and the notification
-    // go here too, without waiting for the next snapshot.
     const stopSync = gateway.onAccount((frame) => {
-      if (frame.op === "rd")
-        applyReadSync(client, stamp, wholeSyncRows(frame.d));
       if (frame.op === "fp") void refreshReadState(client, stamp);
     });
     return () => {
