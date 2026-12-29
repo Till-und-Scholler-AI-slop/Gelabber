@@ -3455,7 +3455,7 @@ describe("voice session", () => {
       },
     );
     const hash =
-      "e66d0eaef35d3774e86377efa8b9897e5b226284fb53059f0c1444881888b71c";
+      "36b452c00605322d6e342a38097a592bf2542b96412815a7754d491524824cbd";
     const digest = vi
       .spyOn(globalThis.crypto.subtle, "digest")
       .mockImplementation(
