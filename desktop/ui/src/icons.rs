@@ -185,6 +185,42 @@ fn paint_as(
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// Like [`paint_turned`] for any part of a turn: `quarters` of 1.5 is 135°
+/// clockwise. A chevron on its way.
+pub fn paint_spun(
+    painter: &Painter,
+    icon: Icon,
+    min: Pos2,
+    size: f32,
+    color: Color32,
+    quarters: f32,
+) {
+    let whole = quarters.round();
+    let shape = painter.add(egui::Shape::Noop);
+    let start = shape.0 + 1;
+    paint_turned(painter, icon, min, size, color, whole.rem_euclid(4.0) as u8);
+    let rest = (quarters - whole) * std::f32::consts::FRAC_PI_2;
+    if rest.abs() < 0.001 {
+        return;
+    }
+    let turn = egui::emath::Rot2::from_angle(rest);
+    let center = min + Vec2::splat(size / 2.0);
+    painter.ctx().graphics_mut(|g| {
+        let list = g.entry(painter.layer_id());
+        let drawn: Vec<_> = list.all_entries().skip(start).cloned().collect();
+        for (i, mut entry) in drawn.into_iter().enumerate() {
+            if let egui::Shape::Mesh(mesh) = &mut entry.shape {
+                std::sync::Arc::make_mut(mesh).rotate(turn, center);
+            }
+            list.set(
+                egui::layers::ShapeIdx(start + i),
+                entry.clip_rect,
+                entry.shape,
+            );
+        }
+    });
+}
+
 /// Paints `icon` centred in `rect`.
 pub fn paint_centered(painter: &Painter, icon: Icon, rect: Rect, size: f32, color: Color32) {
     let min = rect.center() - Vec2::splat(size / 2.0);

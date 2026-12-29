@@ -429,6 +429,8 @@ pub fn keep_moving(ctx: &Context) {
 pub enum Entrance {
     /// It grows out of a corner: a menu at the control that opened it.
     From(Pos2),
+    /// It is there and gone at once: a menu the keyboard opened.
+    Still,
     /// It rises 8 points, over a backdrop of its own: a dialog. `quick` for
     /// one opened by a shortcut to type into.
     Rise { quick: bool },
@@ -440,6 +442,7 @@ impl Entrance {
     fn seconds(self) -> (f32, f32) {
         match self {
             Self::From(_) => (motion::SMALL, motion::SMALL_EXIT),
+            Self::Still => (0.0, 0.0),
             Self::Rise { quick: false } => (motion::PANEL, motion::PANEL_EXIT),
             Self::Rise { quick: true } => (motion::KEYBOARD, motion::KEYBOARD),
             Self::Fade => (motion::FEEDBACK, motion::KEYBOARD),
@@ -450,7 +453,7 @@ impl Entrance {
     /// the panel, after the place a dialog keeps for its backdrop.
     fn surface(self) -> usize {
         match self {
-            Self::From(_) => 2,
+            Self::From(_) | Self::Still => 2,
             Self::Rise { .. } => 3,
             Self::Fade => 0,
         }
@@ -467,7 +470,7 @@ impl Entrance {
                 TSTransform::new(corner.to_vec2() * (1.0 - scale), scale)
             }
             Self::Rise { .. } => TSTransform::from_translation(Vec2::new(0.0, 8.0 * (1.0 - share))),
-            Self::Fade => TSTransform::IDENTITY,
+            Self::Fade | Self::Still => TSTransform::IDENTITY,
         }
     }
 }

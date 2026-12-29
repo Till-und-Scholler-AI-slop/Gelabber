@@ -513,6 +513,14 @@ fn open(
     state::with(ctx, |s| s.dialog = Some(Dialog::Event(Box::new(dialog))));
 }
 
+/// "Event erstellen" on `server`, from its menu.
+pub(super) fn open_new(ctx: &egui::Context, app: &AppCtx, server: Uuid) {
+    let now = app.client.http().server_now();
+    if let Some(detail) = app.client.with_state(|s| s.detail(server).cloned()) {
+        open(ctx, &detail, None, now);
+    }
+}
+
 /// The codes of a form's wrong fields, by the server's names.
 type Problems = Vec<(&'static str, &'static str)>;
 

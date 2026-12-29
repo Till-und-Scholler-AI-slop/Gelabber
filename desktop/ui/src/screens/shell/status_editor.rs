@@ -1,7 +1,7 @@
-//! The status editor (GEL-111), as the account menu's status card has it:
-//! the emoji button left of the text, "Löschen nach" under them. The card in
-//! Settings › Profil has the same parts in place. The emoji comes from the reactions' picker without a
-//! server's own; picking the chosen one again removes it.
+//! The parts of a status with an emoji (GEL-111), as Settings › Profil has
+//! them in place: the emoji button left of the text and "Löschen nach". The
+//! emoji comes from the reactions' picker without a server's own; picking
+//! the chosen one again removes it.
 
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ use crate::widgets::field::layout_unit;
 /// `STATUS_TEXT_MAX` (auth/rules.ts).
 pub(crate) const TEXT_MAX: usize = 80;
 
-/// When a status ends ("Löschen nach"): today at midnight here, after one
+/// When a status ends ("Status entfernen"): today at midnight here, after one
 /// of the lengths a mute offers (GEL-199), never, or at the end the saved
 /// status has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,7 +90,7 @@ impl ClearAfter {
     }
 
     /// The saved status's end as a choice: "Heute" when it is the coming
-    /// midnight, "Nicht löschen" without one, else that end kept. `None`
+    /// midnight, "Nie" without one, else that end kept. `None`
     /// for no status.
     fn of_saved(user: &User, now: DateTime<Local>) -> Option<Self> {
         let has_status = user.status_text.as_deref().is_some_and(|t| !t.is_empty())
@@ -107,7 +107,7 @@ impl ClearAfter {
 }
 
 /// The status as typed: text, emoji ("" for none) and the end; `None`
-/// while a new status takes "Heute", the default, without it being picked.
+/// while a new status takes midnight, the default, without it being picked.
 /// A saved status starts with its own end ([`ClearAfter::of_saved`]), so
 /// editing its text or emoji keeps it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -164,7 +164,7 @@ impl StatusDraft {
         }
     }
 
-    /// The choices of "Löschen nach": the kept end first, if any.
+    /// The choices of "Status entfernen": the kept end first, if any.
     fn choices(&self) -> Vec<ClearAfter> {
         self.kept
             .map(ClearAfter::Kept)
@@ -200,92 +200,6 @@ impl StatusDraft {
         patch.status_emoji = Some(self.emoji.clone());
         patch.status_until = Some(until);
         patch.status_text = Some(text);
-    }
-}
-
-/// What the editor did this frame.
-pub(crate) struct Edited {
-    /// The draft changed.
-    pub changed: bool,
-    /// Enter in the text field.
-    pub submitted: bool,
-    /// The row of the emoji button and the text field.
-    pub row: Rect,
-}
-
-/// The editor for one draft; `field` names its text field.
-pub(crate) struct StatusEditor<'a> {
-    field: &'static str,
-    label: &'a str,
-    reserve: f32,
-}
-
-impl<'a> StatusEditor<'a> {
-    pub(crate) fn new(field: &'static str, label: &'a str) -> Self {
-        Self {
-            field,
-            label,
-            reserve: 0.0,
-        }
-    }
-
-    /// Leaves `width` free right of the text field (a button there).
-    pub(crate) fn reserve_right(mut self, width: f32) -> Self {
-        self.reserve = width;
-        self
-    }
-
-    /// Its height.
-    pub(crate) fn height() -> f32 {
-        let label = layout_unit(text::UI.line_px()) + 6.0;
-        label + 37.0 + 12.0 + label + 37.0
-    }
-
-    /// Draws it from the cursor down, as wide as `ui`; `me` and `images`
-    /// for the picker.
-    pub(crate) fn show(
-        self,
-        ui: &mut Ui,
-        me: Uuid,
-        images: &Images,
-        draft: &mut StatusDraft,
-    ) -> Edited {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
-        let width = ui.available_width();
-        let label_h = layout_unit(text::UI.line_px()) + 6.0;
-        let top = ui.cursor().min;
-        Block::single(ui, self.label, text::UI, c.text).paint(ui.painter(), top);
-        ui.add_space(label_h);
-
-        let row_top = ui.cursor().min;
-        let field_rect = Rect::from_min_max(
-            pos2(row_top.x + 37.0 + 8.0, row_top.y),
-            pos2(row_top.x + width - self.reserve, ui.max_rect().bottom()),
-        );
-        let mut field_ui = ui.new_child(UiBuilder::new().max_rect(field_rect));
-        let field = TextField::new(self.field, &mut draft.text)
-            .name(self.label)
-            .char_limit(TEXT_MAX)
-            .show(&mut field_ui);
-        let mut changed = field.response.changed();
-        let row = Rect::from_min_size(row_top, vec2(width, 37.0));
-        let button = Rect::from_min_size(row_top, vec2(37.0, 37.0));
-        let looks = EmojiButton::status(self.field, shell::status_emoji_pick());
-        changed |= emoji_field(ui, &looks, button, me, images, &mut draft.emoji);
-        let field_h = field_ui.min_rect().height().max(37.0);
-        ui.advance_cursor_after_rect(Rect::from_min_size(row_top, vec2(width, field_h)));
-
-        ui.add_space(12.0);
-        let at = ui.cursor().min;
-        Block::single(ui, shell::status_clear_after(), text::UI, c.text).paint(ui.painter(), at);
-        ui.add_space(label_h);
-        changed |= clear_select(ui, self.field, draft);
-        Edited {
-            changed,
-            submitted: field.submitted,
-            row,
-        }
     }
 }
 
@@ -478,7 +392,7 @@ mod tests {
     use super::*;
 
     /// GEL-111: "Heute" ends at the next midnight on this device; the
-    /// lengths count from now; "Nicht löschen" has no end.
+    /// lengths count from now; "Nie" has no end.
     #[test]
     fn clear_after_ends_as_it_says() {
         let now = Local::now();

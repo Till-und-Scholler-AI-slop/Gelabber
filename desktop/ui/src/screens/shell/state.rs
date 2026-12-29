@@ -296,7 +296,6 @@ pub struct ShellState {
     pub account: Option<Uuid>,
     pub memory: HashMap<Uuid, Memory>,
     pub dialog: Option<Dialog>,
-    pub server_menu: bool,
     /// channel → the overview card's messages.
     pub missed: HashMap<Uuid, Missed>,
     /// server → the overview's shared files.

@@ -55,23 +55,19 @@ crate::strings! {
     presence_mode_idle = "Abwesend" | "Away";
     presence_mode_dnd = "Nicht stören" | "Do not disturb";
     presence_mode_invisible = "Unsichtbar" | "Invisible";
-    presence_mode_hint_dnd = "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter."
-        | "No sounds, pop-ups or pushes. Unread messages still count.";
-    presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
-        | "Others see you offline. In a voice channel, everyone who can see it sees you.";
+    presence_mode_hint_invisible = "In Sprachkanälen bist du sichtbar."
+        | "You are visible in voice channels.";
     presence_mode_not_saved = "Anwesenheit nicht geändert." | "Presence not changed.";
-    user_panel_edit_profile = "Profil bearbeiten" | "Edit profile";
     user_panel_sign_out = "Abmelden" | "Sign out";
     user_panel_status = "Statustext" | "Status text";
-    user_panel_saving = "Speichert…" | "Saving…";
-    /// The status editor (GEL-111) of the account menu and Settings › Profil.
+    /// The status editor (GEL-111) of Settings › Profil.
     status_emoji_choose = "Status-Emoji wählen" | "Choose status emoji";
     status_emoji_change = "Status-Emoji ändern" | "Change status emoji";
     /// The emoji picker's title; picking the chosen emoji again removes it.
     status_emoji_pick = "Emoji für deinen Status" | "Emoji for your status";
-    status_clear_after = "Löschen nach" | "Clear after";
-    status_clear_today = "Heute" | "Today";
-    status_clear_never = "Nicht löschen" | "Don't clear";
+    status_clear_after = "Status entfernen" | "Remove status";
+    status_clear_today = "Heute um Mitternacht" | "Tonight at midnight";
+    status_clear_never = "Nie" | "Never";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Adresse wechseln …" | "Change address…";
 
@@ -96,24 +92,23 @@ crate::strings! {
     mark_everything_read = "Alles als gelesen markieren" | "Mark everything as read";
     row_menu_not_marked_read = "Nicht als gelesen markiert." | "Not marked as read.";
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
-    row_menu_mute = "Stummschalten" | "Mute";
     /// A channel muted through its server (GEL-199).
     row_menu_unmute_server = "Server-Stummschaltung aufheben" | "Unmute server";
     row_menu_unmute_category = "Stummschaltung der Kategorie aufheben" | "Unmute category";
-    /// The level submenu; its second line names the level that holds.
-    row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
-    row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
-    row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
-    row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
-    row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
+    row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    row_menu_mute_for = "Stumm für" | "Mute for";
+    /// A menu's submenu with what is needed less often.
+    row_menu_more = "Mehr" | "More";
+    /// Leaves a submenu that took its menu's place.
+    row_menu_back = "Zurück" | "Back";
+    row_menu_move = "Verschieben" | "Move";
+    row_menu_moderate = "Moderieren" | "Moderate";
+    row_menu_manage_channel = "Kanal verwalten" | "Manage channel";
+    row_menu_manage_category = "Kategorie verwalten" | "Manage category";
+    row_menu_edit = "Bearbeiten" | "Edit";
+    row_menu_duplicate = "Duplizieren" | "Duplicate";
+    row_menu_delete = "Löschen" | "Delete";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
-    row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
-    /// The channel menu's (GEL-182); the server is not asked.
-    row_menu_pin_channel = "Kanal anheften" | "Pin channel";
-    row_menu_unpin_channel = "Lösen" | "Unpin";
-    row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
-    row_menu_duplicate_channel = "Kanal duplizieren" | "Duplicate channel";
-    row_menu_join = "Beitreten" | "Join";
     row_menu_open_channel = "Kanal öffnen" | "Open channel";
 
     /// The inbox (GEL-221): the account's mentions and its unread
@@ -261,11 +256,16 @@ crate::strings! {
     server_menu_muted = "Stummgeschaltet" | "Muted";
     server_menu_invite = "Leute einladen" | "Invite people";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
-    server_menu_create_category = "Kategorie erstellen" | "Create category";
+    /// What can be made on a server, and its entries.
+    server_menu_new = "Neu" | "New";
+    server_menu_channel = "Kanal" | "Channel";
+    server_menu_category = "Kategorie" | "Category";
+    server_menu_event = "Event" | "Event";
+    /// How the channel list shows, for the user alone.
+    server_menu_view = "Ansicht" | "View";
     /// What each member arranges for themselves (GEL-182).
     server_menu_hide_muted = "Stumme Kanäle ausblenden" | "Hide muted channels";
-    server_menu_avatars_only = "Teilnehmer nur als Avatare"
-        | "Show people as avatars only";
+    server_menu_avatars_only = "Leute nur als Gesichter" | "Show people as faces only";
     /// The dialog for the name the user goes by in this server (GEL-91).
     server_menu_profile = "Serverprofil bearbeiten" | "Edit server profile";
     server_menu_settings = "Servereinstellungen" | "Server settings";
@@ -275,7 +275,7 @@ crate::strings! {
     server_menu_leave = "Server verlassen" | "Leave server";
     server_menu_report = "Server melden" | "Report server";
     /// For `manage_server` or `moderate_members` (GEL-157).
-    server_menu_pause_joins = "Beitritte pausieren…" | "Pause joins…";
+    server_menu_resume_joins = "Beitritte fortsetzen" | "Resume joins";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
@@ -397,28 +397,26 @@ crate::strings! {
     /// takes feedback (#542).
     user_panel_feedback = "Feedback geben" | "Give feedback";
     /// The help pages in the browser (GEL-206).
+    /// The instance's help pages, in the browser.
+    user_panel_help_pages = "Hilfeseiten" | "Help pages";
     user_panel_help = "Hilfe" | "Help";
+    /// The menu's entry to the saved and the planned messages.
+    user_panel_kept = "Gespeichert und geplant" | "Saved and scheduled";
+    /// Where a status is written, while there is none.
+    user_panel_write_status = "Status schreiben" | "Write a status";
+    user_panel_feedback_reply = "Neue Antwort" | "New reply";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
     preview_end = "Beenden" | "End";
 }
 
-/// "Bis 18:30": "Löschen nach" for the end a saved status keeps (web
+/// "Bis 18:30": "Status entfernen" for the end a saved status keeps (web
 /// `status.end.kept`, GEL-111); `when` is formatted already.
 pub fn status_clear_kept(when: &str) -> String {
     match get() {
         Locale::De => format!("Bis {when}"),
         Locale::En => format!("Until {when}"),
-    }
-}
-
-/// "Betrieb (3 offen)": the user menu's way to the operator area while
-/// `count` reports and feedback entries are open (GEL-172).
-pub fn user_panel_operator_open(count: i64) -> String {
-    match get() {
-        Locale::De => format!("Betrieb ({count} offen)"),
-        Locale::En => format!("Operations ({count} open)"),
     }
 }
 
@@ -990,11 +988,27 @@ pub fn rail_folder_with(name: &str) -> String {
     }
 }
 
+/// Who is in a voice channel, in its menu's head.
+pub fn row_menu_in_room(count: u64) -> String {
+    match get() {
+        Locale::De => format!("{count} im Raum"),
+        Locale::En => format!("{count} in the room"),
+    }
+}
+
 /// `serverMenu.joinRequests`: the way to their queue.
 pub fn server_menu_join_requests(count: u64) -> String {
     match get() {
-        Locale::De => format!("Beitrittsanfragen ({count})"),
-        Locale::En => format!("Join requests ({count})"),
+        Locale::De => plural(
+            count,
+            format!("{count} Person möchte beitreten"),
+            format!("{count} Leute möchten beitreten"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} person wants to join"),
+            format!("{count} people want to join"),
+        ),
     }
 }
 

@@ -202,6 +202,30 @@ pub fn eased_fill(ctx: &egui::Context, id: egui::Id, on: bool, from: Fill, to: F
     from.lerp(to, answered(ctx, id, on))
 }
 
+/// The fill of a row in a list (a channel, a member, a menu's entry): there
+/// under the pointer as [`eased`] says, a bit stronger while it is pressed.
+/// `chosen` stands without the pointer.
+pub fn row_fill(response: &egui::Response, chosen: bool) -> Color32 {
+    let ctx = &response.ctx;
+    let c = Theme::of(ctx).c;
+    if chosen {
+        return c.selected;
+    }
+    let hover = if response.is_pointer_button_down_on() {
+        lerp(c.hover, c.selected, 0.5)
+    } else {
+        c.hover
+    };
+    let on = response.hovered() || response.is_pointer_button_down_on();
+    eased(
+        ctx,
+        response.id.with("row-fill"),
+        on,
+        Color32::TRANSPARENT,
+        hover,
+    )
+}
+
 /// Per-channel lerp including alpha (premultiplied).
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     if t <= 0.0 {

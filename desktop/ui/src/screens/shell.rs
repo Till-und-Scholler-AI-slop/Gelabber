@@ -259,7 +259,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             rail_full.min,
             pos2(
                 rail_full.right(),
-                rail_full.bottom() - user_panel::rail_height(app.client),
+                rail_full.bottom() - crate::screens::layout::RAIL_PANEL_HEIGHT,
             ),
         )
     } else {
@@ -776,7 +776,6 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
         let first = s.effects_for.as_deref() != Some(href.as_str());
         s.effects_for = Some(href.clone());
         if first {
-            s.server_menu = false;
             s.row_menu = None;
         }
         first
