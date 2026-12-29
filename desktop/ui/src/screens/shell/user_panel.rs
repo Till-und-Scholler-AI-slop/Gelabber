@@ -325,7 +325,7 @@ pub fn update_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         rect.min + Vec2::new(space::S2, space::S1),
         Vec2::new(rect.width() - 1.0 - 2.0 * space::S2, control::SM),
     );
-    let response = common::click(&mut ui, row, Id::unique("user-panel-update"));
+    let response = common::click(&ui, row, Id::unique("user-panel-update"));
     crate::widgets::announce(&response, egui::Role::Button, &label);
     common::fill(
         ui.painter(),

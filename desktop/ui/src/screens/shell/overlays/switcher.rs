@@ -21,22 +21,13 @@ use crate::screens::shell::{channel_sidebar, common, state};
 use crate::theme::Theme;
 use crate::widgets::{Modal, ModalWidth};
 
+#[derive(Default)]
 pub struct Switcher {
     picker: PickerState,
     /// Server details were asked for once.
     loading: bool,
     /// The person picked: it stays open until their DM is there.
     waiting: Option<Uuid>,
-}
-
-impl Default for Switcher {
-    fn default() -> Self {
-        Self {
-            picker: PickerState::default(),
-            loading: false,
-            waiting: None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
