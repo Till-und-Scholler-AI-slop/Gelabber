@@ -852,7 +852,7 @@ async fn no_new_request_from_a_shared_server_while_requests_are_off(pool: PgPool
 
 /// Ada takes no message requests and opens a DM with Cara without writing:
 /// that does not let Cara start one (GEL-804).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_empty_request_is_not_turned_around_while_requests_are_off(pool: PgPool) {
     let (mut ada, _bob, mut cara, _) = club(pool).await;
     take_message_requests(&mut ada, false).await;
@@ -876,7 +876,7 @@ async fn an_empty_request_is_not_turned_around_while_requests_are_off(pool: PgPo
     assert_eq!(dm["request"]["incoming"], true, "{dm}");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_request_stays_writable_when_requests_go_off(pool: PgPool) {
     let (mut ada, _bob, mut cara, _) = club(pool).await;
     let (status, dm) = open_dm(&mut cara, ada.user_id()).await;

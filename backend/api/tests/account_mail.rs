@@ -496,7 +496,7 @@ async fn a_reset_finds_the_account_by_either_spelling(pool: PgPool) {
     assert!(sent[1].body.contains("/reset-password#token="));
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn accounts_from_before_mail_must_confirm_once_mail_is_on(pool: PgPool) {
     // Registered while the instance had no mail: signed in at once.
     let mut before = Client::new(pool.clone());

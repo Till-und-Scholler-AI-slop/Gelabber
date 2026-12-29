@@ -2549,7 +2549,7 @@ async fn members_report_a_server_once_while_it_is_open(pool: PgPool) {
     assert_eq!(count(pool).await, 0);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn operators_list_and_resolve_reports(pool: PgPool) {
     let state = operator_state(pool.clone());
     let mut lena = registered(&state, LENA, "Lena").await;

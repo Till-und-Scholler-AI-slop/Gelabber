@@ -2534,7 +2534,7 @@ async fn an_edit_dropping_a_token_keeps_whom_here_reached(pool: PgPool) {
 
 /// `@here` with nobody else online is kept as having reached nobody: an edit
 /// that keeps it does not reach a member who has come online since.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_edit_keeping_here_that_reached_nobody_still_reaches_nobody(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Here").await;

@@ -540,7 +540,7 @@ async fn messages_walked(pool: &PgPool) -> i64 {
 
 /// GEL-787: a jump walks what it shows, however many messages lie between
 /// the target and either end of the channel, or in other channels.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_jump_walks_only_the_messages_around_its_target(
     options: sqlx::postgres::PgPoolOptions,
     connect: sqlx::postgres::PgConnectOptions,
@@ -591,7 +591,7 @@ async fn a_jump_walks_only_the_messages_around_its_target(
 
 /// Messages of one moment are ordered by their id; the target's page starts
 /// and ends in the right place among them and at the ends of the channel.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_jump_keeps_the_order_among_messages_of_one_moment(pool: PgPool) {
     let (a, mut b, _, channel) = setup(pool.clone()).await;
     let channel_id: Uuid = channel.parse().unwrap();

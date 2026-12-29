@@ -419,7 +419,7 @@ fn no_session(res: &Response, status: StatusCode, error: &str) {
 
 /// Whoever holds a stolen session must not keep an approval of their own
 /// device past the owner's password change (GEL-799).
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approval_ends_with_a_password_change(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_up(&state, ADA).await;
@@ -435,7 +435,7 @@ async fn an_approval_ends_with_a_password_change(pool: PgPool) {
     no_session(&by_thief.poll().await, StatusCode::GONE, "token_invalid");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approval_ends_when_all_other_devices_are_signed_out(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_up(&state, ADA).await;
@@ -455,7 +455,7 @@ async fn an_approval_ends_when_all_other_devices_are_signed_out(pool: PgPool) {
     assert_eq!(by_bob.poll().await.body["user"]["email"], BOB);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approval_ends_with_the_session_that_gave_it(pool: PgPool) {
     let state = state(pool);
     let mut ada = signed_up(&state, ADA).await;
@@ -470,7 +470,7 @@ async fn an_approval_ends_with_the_session_that_gave_it(pool: PgPool) {
     assert_eq!(by_ada.poll().await.body["user"]["email"], ADA);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_approval_does_not_restore_a_deactivated_account(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;
@@ -495,7 +495,7 @@ async fn an_approval_does_not_restore_a_deactivated_account(pool: PgPool) {
 }
 
 /// The pickup checks the account itself, whatever became of the approval.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_closed_account_gets_no_session_from_an_approval(pool: PgPool) {
     let state = state(pool.clone());
     let mut ada = signed_up(&state, ADA).await;

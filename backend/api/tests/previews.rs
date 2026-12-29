@@ -1360,7 +1360,7 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
 
 /// GEL-884: when a message's stored cards cannot be read, its preview job
 /// leaves them alone instead of replacing them.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cards_stay_when_reading_them_fails(pool: PgPool) {
     let (site, policy) = serve_site().await;
     let previews = LinkPreviews::with_policy(policy);

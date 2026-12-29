@@ -30,7 +30,7 @@ async fn insert(pool: &PgPool, count: usize) -> Vec<Uuid> {
     channels
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn finite_scan_pass_revisits_old_heads_despite_continuous_new_channels(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let channels = insert(&pool, 65).await;

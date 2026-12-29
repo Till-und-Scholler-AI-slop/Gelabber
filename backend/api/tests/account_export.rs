@@ -1419,7 +1419,7 @@ async fn the_ready_mail_goes_out_only_with_mail_on(pool: PgPool) {
 
 /// GEL-811: the archive is uploaded, then the database fails: the archive
 /// must not stay in storage with nothing that knows it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_archive_whose_export_was_never_finished_is_deleted(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
@@ -1477,7 +1477,7 @@ async fn an_archive_whose_export_was_never_finished_is_deleted(pool: PgPool) {
     download(&mut ada).await;
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn an_account_under_deletion_is_not_built(pool: PgPool) {
     let state = without_worker(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;

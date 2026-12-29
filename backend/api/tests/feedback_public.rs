@@ -286,7 +286,7 @@ async fn a_full_text_with_line_breaks_or_of_any_script_is_taken(pool: PgPool) {
     assert_eq!(stored, [lines.replace("\r\n", "\n"), euros]);
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn cross_site_and_same_site_posts_are_refused(pool: PgPool) {
     let (state, mailer) = form_state(pool.clone());
     for site in ["cross-site", "same-site"] {

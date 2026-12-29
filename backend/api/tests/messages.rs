@@ -859,7 +859,7 @@ async fn preview_removal_publishes_an_edit_that_landed_before_its_lock(pool: PgP
 
 /// GEL-807: a reaction and a preview removal that waited while the author
 /// took a file off send the message out without it.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn changes_that_waited_for_a_file_removal_do_not_bring_the_file_back(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
@@ -941,7 +941,7 @@ async fn drain_outbox(state: &gelabber_api::AppState, pool: &PgPool, channel: Uu
     .expect("outbox delivered");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn foreign_channel_is_not_found(pool: PgPool) {
     let (mut owner, mut stranger) = two_users(pool).await;
     let server = create_server(&mut owner, "Secret").await;

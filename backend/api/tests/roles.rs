@@ -956,7 +956,7 @@ async fn run(pool: &PgPool, sql: &'static str, server: Uuid, member: Uuid) {
 
 /// Every way to be granted a flag and every way to have it taken away: what
 /// `holders` narrows its question to must never leave a holder out.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn holders_leave_out_nobody_whom_the_base_role_or_a_role_grants_the_flag(pool: PgPool) {
     let (owner, member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);
@@ -1089,7 +1089,7 @@ async fn run_bits(pool: &PgPool, sql: &'static str, id: Uuid, bits: i32) {
 /// Working out one member's flags is the expensive part, and a large server
 /// has thousands: it is done only for members someone granted the flag, and
 /// not at all for a member without invite links.
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn holders_work_out_the_flags_of_nobody_without_a_grant(pool: PgPool) {
     let (mut owner, mut member, server) = owner_and_member(&pool).await;
     let sid = uuid(&server["id"]);

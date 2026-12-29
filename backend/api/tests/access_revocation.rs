@@ -640,7 +640,7 @@ async fn ban_serializes_with_join_after_ban_check_before_insert(pool: PgPool) {
     assert!(!inconsistent, "ban and membership cannot coexist");
 }
 
-#[sqlx::test]
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn logout_stays_revoked_when_redis_cleanup_fails(pool: PgPool) {
     let state = common::ws_state(pool.clone());
     let owner = register(&state, "owner").await;
