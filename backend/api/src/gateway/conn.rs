@@ -251,6 +251,11 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     let mut close = None;
     let mut budget = FrameBudget::new(&state.limits, Instant::now());
     let mut held = None;
+    // Waiting client frames and queued events take turns (GEL-848): a client
+    // that subscribes to hundreds of topics at once gets events meanwhile.
+    // On the events' turn a due heartbeat waits too: with slow checks one is
+    // always due, and would keep both from their turn.
+    let mut events_turn = false;
     if person && greet(&state, user.id, &mut sink).await.is_err() {
         return detach(&state, conn, user.id).await;
     }
@@ -319,7 +324,8 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
             }
             // The budget comes before the session lock: a frame over it
             // costs no database or Redis work.
-            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics) => {
+            read = next_inbound(&mut stream, &mut held, &mut budget, &state.metrics), if !events_turn || rx.is_empty() => {
+                events_turn = true;
                 let incoming = match read {
                     Read::Frame(incoming) => incoming,
                     Read::Alive => {
@@ -423,7 +429,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                     crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
-            _ = beat.tick() => {
+            _ = beat.tick(), if !events_turn || rx.is_empty() => {
                 let mut session_guard = match session.lock_live_within(&state.gateway_db, SESSION_LOCK_WAIT).await {
                     Ok(Some(guard)) => guard,
                     Ok(None) => { close = Some(ended(&state, &session).await); break; }
@@ -459,6 +465,7 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 }
             }
             frame = rx.recv() => {
+                events_turn = false;
                 let Some(frame) = frame else { break };
                 let Ok(mut batch) = take_batch(frame, &mut rx, user.id, &mut blockers) else { break };
                 // Redis lost its state (GEL-164) or notices were lost: read
