@@ -26,6 +26,7 @@ import {
 } from "../messages/scrollPosition.ts";
 import {
   UNREAD_SEEK_PAGES,
+  UNREAD_SEEK_RETRIES,
   unreadAnchor,
   type ReadMark,
 } from "../messages/pages.ts";
@@ -140,7 +141,12 @@ export function useMessageScroll({
   // take older pages first. Until it settled it is not at the newest, so
   // nothing is marked read. `pending` waits for the read state.
   const opening = useRef<"pending" | "seek" | "done">("pending");
+  // Pages that arrived for it, and those cancelled on their way.
   const seekPages = useRef(0);
+  const seekLost = useRef(0);
+  // The first row when the page on its way was asked for.
+  const seekingFrom = useRef<string | null>(null);
+  const wasReading = useRef(reading);
   const seekBudget = useRef(UNREAD_SEEK_PAGES);
   const wasSaved = useRef(saved);
   const lastJump = useRef(unreadJump);
@@ -316,6 +322,19 @@ export function useMessageScroll({
       stickToBottom.current = true;
       lastRequest.current = latestRequest;
       opening.current = "done";
+    }
+    const readEnded = wasReading.current && !reading;
+    wasReading.current = reading;
+    if (seekingFrom.current !== null) {
+      const from = seekingFrom.current;
+      const arrived = items.findIndex((message) => message.id === from) > 0;
+      const lost = !arrived && readEnded;
+      if (lost) seekLost.current += 1;
+      // Without a limit, reads that keep being cancelled would never let
+      // the list open.
+      if (arrived || (lost && seekLost.current > UNREAD_SEEK_RETRIES))
+        seekPages.current += 1;
+      if (arrived || lost) seekingFrom.current = null;
     }
     if (unreadJump !== lastJump.current) {
       lastJump.current = unreadJump;
@@ -497,6 +516,7 @@ export function useMessageScroll({
     ready,
     saved,
     hasOlder,
+    reading,
     loadError,
     onOpened,
     rowLook,
@@ -516,7 +536,7 @@ export function useMessageScroll({
       unreadAnchor(items, newAfter ?? null, hasOlder).kind !== "older"
     )
       return;
-    seekPages.current += 1;
+    seekingFrom.current = items[0]?.id ?? "";
     onLoadOlder();
   }, [
     items,

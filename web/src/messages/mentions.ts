@@ -73,6 +73,21 @@ export function mentionRoles(
   }));
 }
 
+const indexes = new WeakMap<object, ReadonlyMap<string, unknown>>();
+
+/** `list` by id in lower case, made once per list and shared: every message
+ * row looks people up in the same thousands of members. A list is replaced
+ * when it changes, never changed in place. */
+export function byId<T extends { id: string }>(
+  list: readonly T[],
+): ReadonlyMap<string, T> {
+  const known = indexes.get(list) as ReadonlyMap<string, T> | undefined;
+  if (known) return known;
+  const index = new Map(list.map((one) => [one.id.toLowerCase(), one]));
+  indexes.set(list, index);
+  return index;
+}
+
 /** `<@id>` of a user, `<@&id>` of a role. */
 const TOKEN =
   /<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
@@ -148,8 +163,6 @@ export function splitMentions(
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
 ): TextPart[] {
-  const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
-  const roleNames = new Map(roles.map((r) => [r.id.toLowerCase(), r.name]));
   const parts: TextPart[] = [];
   const pushText = (text: string) => {
     if (!text) return;
@@ -175,8 +188,8 @@ export function splitMentions(
         const id = match[2].toLowerCase();
         parts.push(
           match[1]
-            ? { kind: "role", id, name: roleNames.get(id) ?? null }
-            : { kind: "user", id, name: names.get(id) ?? null },
+            ? { kind: "role", id, name: byId(roles).get(id)?.name ?? null }
+            : { kind: "user", id, name: byId(members).get(id)?.name ?? null },
         );
       } else {
         // The keyword alternative also matched the character before it.
@@ -233,18 +246,18 @@ function codeSegments(content: string): string[] {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What the composer shows for each token, by the token: `@Name` for
- * `<@id>` and `<@&id>`, `#name` for `<#id>`. */
-function tokenNames(
+/** What the composer shows for a token, by the `kind` and `id` that `NAMED`
+ * matches: `@Name` for `<@id>` and `<@&id>`, `#name` for `<#id>`. */
+function tokenName(
+  kind: string,
+  id: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[],
   channels: readonly LinkedChannel[],
-): Map<string, string> {
-  return new Map([
-    ...members.map((m) => [`<@${m.id.toLowerCase()}>`, `@${m.name}`] as const),
-    ...roles.map((r) => [`<@&${r.id.toLowerCase()}>`, `@${r.name}`] as const),
-    ...channels.map((c) => [`<#${c.id.toLowerCase()}>`, `#${c.name}`] as const),
-  ]);
+): string | undefined {
+  const list = kind === "#" ? channels : kind === "@&" ? roles : members;
+  const named = byId<{ id: string; name: string }>(list).get(id.toLowerCase());
+  return named && `${kind === "#" ? "#" : "@"}${named.name}`;
 }
 
 const emojiNames = (emoji: readonly ServerEmoji[]) =>
@@ -260,10 +273,13 @@ export function fromWire(
   channels: readonly LinkedChannel[] = [],
   emoji: readonly ServerEmoji[] = [],
 ): string {
-  const names = tokenNames(members, roles, channels);
   const codes = emojiNames(emoji);
   return content
-    .replace(NAMED, (token) => names.get(token.toLowerCase()) ?? token)
+    .replace(
+      NAMED,
+      (token, kind: string, id: string) =>
+        tokenName(kind, id, members, roles, channels) ?? token,
+    )
     .replace(EMOJI, (token, _, id: string, at: number, text: string) =>
       BLOCKS_EMOJI_CODE.test(text.slice(0, at))
         ? token
@@ -309,11 +325,10 @@ export function readableMentions(
   channels: readonly LinkedChannel[] = [],
   emoji: readonly ServerEmoji[] = [],
 ): string {
-  const names = tokenNames(members, roles, channels);
   return readableEmoji(content, emoji)
     .replace(TIME, (_, at: string) => formatMoment(Number(at), "f"))
-    .replace(NAMED, (token, kind: string) => {
-      const name = names.get(token.toLowerCase());
+    .replace(NAMED, (_, kind: string, id: string) => {
+      const name = tokenName(kind, id, members, roles, channels);
       if (name) return name;
       if (kind === "#") return translate(chat, "channel.unknown");
       return `@${translate(chat, kind === "@&" ? "mention.unknownRole" : "mention.unknown")}`;
@@ -329,10 +344,9 @@ export function namesIn(
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
 ): Map<string, string> {
-  const names = tokenNames(members, roles, channels);
   const picked = new Map<string, string>();
-  for (const [token, kind, id] of content.matchAll(NAMED)) {
-    const name = names.get(token.toLowerCase());
+  for (const [, kind, id] of content.matchAll(NAMED)) {
+    const name = tokenName(kind, id, members, roles, channels);
     if (name) picked.set(kind === "#" ? name : name.slice(1), id);
   }
   return picked;
@@ -401,6 +415,7 @@ function peopleIn(
   roles: readonly MentionMember[],
   picked: ReadonlyMap<string, string>,
 ): Named[] {
+  if (!text.includes("@")) return [];
   const named = [
     ...members.map((m) => ({ ...m, token: `<@${m.id}>` })),
     ...roles.map((r) => ({ ...r, token: `<@&${r.id}>` })),
@@ -408,7 +423,7 @@ function peopleIn(
     .filter((m) => m.name.trim())
     .filter((m) => !/^(everyone|here)$/i.test(m.name))
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("@")) return [];
+  if (!named.length) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_@-])@(${named.map((m) => escape(m.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
@@ -444,10 +459,11 @@ function channelsIn(
   channels: readonly LinkedChannel[],
   picked: ReadonlyMap<string, string>,
 ): Named[] {
+  if (!text.includes("#")) return [];
   const named = channels
     .filter((c) => c.name.trim())
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("#")) return [];
+  if (!named.length) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_#&/<-])#(${named.map((c) => escape(c.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",

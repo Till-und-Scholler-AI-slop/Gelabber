@@ -384,6 +384,7 @@ class Images(unittest.TestCase):
 
     def test_what_the_builds_read_beside_the_tests_builds(self):
         for path, image in (('web/scripts/public-pages/prerender.mjs', 'web'),
+                            ('web/scripts/compress-assets.mjs', 'web'),
                             ('web/src/voice/MicrophoneTest.tsx', 'web'), ('web/src/voice/testTiming.ts', 'web'),
                             ('web/vitest.config.ts', 'web'), ('web/package.json', 'web'),
                             ('backend/media/src/sfu/tests.rs', 'media'), ('backend/media/Cargo.toml', 'media')):
@@ -393,10 +394,10 @@ class Images(unittest.TestCase):
 
     def test_web_build_runs_the_prerender_and_type_checks_only_src(self):
         """What NOT_BUILT leaves out of the web image: `npm run build` runs
-        tsc over web/tsconfig.json's include, Vite and one script."""
+        tsc over web/tsconfig.json's include, Vite and two scripts."""
         scripts = json.loads((ROOT / 'web/package.json').read_text())['scripts']
         build = re.sub(r'npm run (\S+)', lambda run: scripts[run.group(1)], scripts['build'])
-        self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs'])
+        self.assertEqual(re.findall(r'node (scripts/\S+)', build), ['scripts/public-pages/prerender.mjs', 'scripts/compress-assets.mjs'])
         include = json.loads((ROOT / 'web/tsconfig.json').read_text())['include']
         self.assertFalse([path for path in include if path.startswith('scripts')])
 
@@ -462,6 +463,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(run_areas({'EVENT': 'push', 'BEFORE': '0' * 40}, ['docs/x.md'])[0], set(changes.AREAS))
         self.assertEqual(run_areas({'EVENT': 'push', 'REUSED_RUN': '42', 'BEFORE': before},
                                    ['backend/api/src/main.rs'])[0], set())
+
+    def test_a_push_leaves_out_what_the_pull_request_passed_but_no_image(self):
+        # GEL-771: the image caches and the desktop packages are the push's own work.
+        diff = ['backend/api/src/main.rs', 'web/src/main.tsx', 'desktop/ui/src/app.rs']
+        out = dict(line.split('=', 1) for line in subprocess.run(
+            [sys.executable, str(SCRIPT), '--passed', 'backend,web,deploy'], input='\n'.join(diff),
+            capture_output=True, text=True, check=True).stdout.splitlines())
+        self.assertEqual({area for area in changes.AREAS if out[area] == 'true'}, {'desktop'})
+        self.assertEqual([image['name'] for image in json.loads(out['images'])], ['api', 'web'])
 
     def test_a_release_candidate_runs_every_area_main_reuses(self):
         """A release pull request whose only change is its notes: main

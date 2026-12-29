@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   afterEach,
   beforeEach,
@@ -51,6 +55,7 @@ import {
   useDisplaySettings,
 } from "../messages/displaySettings.ts";
 import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
+import { mentionMembers } from "../messages/mentions.ts";
 import { replyTo, type Message } from "../messages/types.ts";
 import {
   resetPendingMessages,
@@ -69,10 +74,19 @@ import {
   FlagsToModerators,
   OpenProfile,
 } from "./messagePaneContext.ts";
+import { InServer } from "../people/InServer.tsx";
 import { PanePersonPlace } from "../people/panePlace.ts";
 import { ServerPeople } from "../people/shownPerson.ts";
 import { PLAIN_NAME, type NameStyle } from "../people/nameStyle.ts";
 import { closeListingCard, useListingCardTarget } from "../people/requests.ts";
+import {
+  applyMemberJoined,
+  applyMemberProfile,
+  applyMemberRemoved,
+  applyServerLook,
+  serverKeys,
+} from "../servers/queries.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { avatarFrames } from "./profileStyle.ts";
 import { typed } from "./shortcutSheet.testing.ts";
@@ -1756,6 +1770,111 @@ describe("the author's avatar frame (GEL-335)", () => {
     await screen.rerender(rowElement(message, () => {}));
     expect(avatar().closest(".gel-deco")).toBeNull();
     expect(avatar().getBoundingClientRect().width).toBe(framed);
+  });
+});
+
+describe("mentions of a server's members", () => {
+  const userId = (n: number) =>
+    `0190f7a2-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const mentioning = (n: number): Message => ({
+    ...message,
+    id: `m${n}`,
+    // Left the server: looked for among all members, found nowhere.
+    author: { id: userId(1000 + n), name: "Ada", avatar_url: null },
+    content: `Hallo <@${userId(1)}>, Nachricht ${n}`,
+  });
+  const context = (members: ReturnType<typeof mentionMembers>) => ({
+    members,
+    mentionable: members,
+    roles: [],
+    channels: [],
+    me: "u1",
+    keywords: false,
+  });
+
+  it("reads a big server's members once, however many messages show", async () => {
+    const SIZE = 300;
+    let reads = 0;
+    const members = Array.from({ length: SIZE }, (_, n) => ({
+      get id() {
+        reads++;
+        return userId(n);
+      },
+      name: `Mitglied ${n}`,
+    }));
+    const screen = await render(
+      <MentionContext.Provider value={context(members)}>
+        <BanAuthor.Provider value={vi.fn()}>
+          {Array.from({ length: 10 }, (_, n) => (
+            <div key={n}>
+              {rowElement(mentioning(n), () => {}, { mine: false })}
+            </div>
+          ))}
+        </BanAuthor.Provider>
+      </MentionContext.Provider>,
+    );
+    expect(
+      screen.getByText("@Mitglied 1", { exact: true }).elements(),
+    ).toHaveLength(10);
+    // Once for all, and a few of the one person whose name shows.
+    expect(reads).toBeLessThan(2 * SIZE);
+  });
+
+  it("follows a member's names, their leaving and coming back in a message already shown", async () => {
+    const client = new QueryClient();
+    const key = serverKeys.detail("u1", 1, "s1");
+    const bob = {
+      user_id: userId(1),
+      name: "Bob",
+      username: "bob",
+      role_ids: [],
+    } as unknown as Member;
+    client.setQueryData(key, { id: "s1", members: [bob] });
+    const shown = mentioning(2);
+    function Channel() {
+      const { data } = useQuery<ServerDetail>({
+        queryKey: key,
+        enabled: false,
+      });
+      const { members } = data!;
+      return (
+        <InServer server={{ members }}>
+          <MentionContext.Provider value={context(mentionMembers(members))}>
+            {rowElement(shown, () => {}, { mine: false })}
+          </MentionContext.Provider>
+        </InServer>
+      );
+    }
+    const screen = await render(
+      <QueryClientProvider client={client}>
+        <Channel />
+      </QueryClientProvider>,
+    );
+    const text = screen.getByText(/Nachricht 2$/).first();
+    const says = (name: string) =>
+      expect.element(text).toHaveTextContent(`Hallo @${name}, Nachricht 2`);
+    await says("Bob");
+    applyServerLook(client, "u1", 1, "s1", bob.user_id, { nickname: "Bobby" });
+    await says("Bobby");
+    applyServerLook(client, "u1", 1, "s1", bob.user_id, { nickname: null });
+    applyMemberProfile(client, "u1", 1, {
+      user_id: bob.user_id,
+      name: "Robert $& (Bob)",
+      username: "bob",
+      avatar_url: null,
+      status_text: null,
+      status_emoji: null,
+      accent_color: null,
+      avatar_decoration: null,
+      name_font: null,
+      name_color: null,
+      tag: null,
+    });
+    await says("Robert $& (Bob)");
+    applyMemberRemoved(client, "u1", 1, "s1", bob.user_id);
+    await says("Unbekannt");
+    applyMemberJoined(client, "u1", 1, "s1", bob);
+    await says("Bob");
   });
 });
 

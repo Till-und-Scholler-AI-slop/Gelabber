@@ -267,7 +267,9 @@ describe("production nginx config", () => {
   });
 
   it("serves hashed build output as immutable and never as the app shell", () => {
-    expect(location("/assets/")).toContain(MISSING_IS_404);
+    expect(location("/assets/")).toContain(
+      "try_files $gelabber_brotli$uri $uri =404",
+    );
     // Not `always`: a 404 for a removed chunk must not be cached for a year.
     expect(location("/assets/")).toContain(
       'add_header Cache-Control "public, max-age=31536000, immutable"',
@@ -363,6 +365,32 @@ describe("production nginx config", () => {
       ]),
     );
     expect(types).not.toContain("wasm");
+  });
+
+  it("sends the build's compressed copies of the hashed files (GEL-845)", () => {
+    const block = location("/assets/");
+    expect(block).toContain("gzip_static on");
+    // Else nginx gzips the brotli copy again: it does not know its encoding.
+    expect(block).toContain("gzip off");
+    const folder = (accepted) =>
+      lookup("map $http_accept_encoding $gelabber_brotli", accepted);
+    for (const accepted of ["gzip, deflate, br, zstd", "br", "gzip,BR"])
+      expect(folder(accepted), accepted).toBe("/br");
+    for (const accepted of ["", "gzip, deflate", "br;q=0, gzip", "gzip, brx"])
+      expect(folder(accepted), accepted).toBe("");
+    // The copy names its encoding, the file itself does not.
+    for (const [variable, value] of [
+      ["$gelabber_copy_encoding", "br"],
+      ["$gelabber_copy_vary", "Accept-Encoding"],
+    ]) {
+      expect(lookup(`map $uri ${variable}`, "/br/assets/a.js")).toBe(value);
+      expect(lookup(`map $uri ${variable}`, "/assets/a.js")).toBe("");
+    }
+    expect(block).toContain(
+      "add_header Content-Encoding $gelabber_copy_encoding",
+    );
+    expect(block).toContain("add_header Vary $gelabber_copy_vary");
+    expect(ownDirectives("^~ /br/")).toEqual(["return 404"]);
   });
 
   it("compresses DeepFilterNet3's module alone among the wasm files (GEL-28)", () => {

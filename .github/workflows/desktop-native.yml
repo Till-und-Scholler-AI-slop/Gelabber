@@ -578,7 +578,9 @@ jobs:
         run: desktop/packaging/native/tarball.sh "$CORE_LIB"
 
       # Launch the shipped binary beside its media core, without the build
-      # library path. Other checks reuse the debug build (GEL-586).
+      # library path. Other checks reuse the debug build (GEL-586), with the
+      # targets of the test run: `-p gelabber` alone resolves other features
+      # and compiles the dependencies a second time (GEL-775).
       - name: Native app smoke test
         timeout-minutes: 10
         env:
@@ -592,7 +594,7 @@ jobs:
             unset LD_LIBRARY_PATH
             binary="$unpacked/gelabber-native-linux-x64/gelabber"
           else
-            cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber
+            cargo build --locked --manifest-path desktop/Cargo.toml --workspace --bins --tests
             binary=desktop/target/debug/gelabber
           fi
           desktop/packaging/native/smoke.sh "$binary" 10
@@ -859,10 +861,21 @@ jobs:
           key: ${{ steps.core-key.outputs.key }}
 
       # The app (desktop/gelabber); its build script puts gelabber_media.dll
-      # next to the binary.
+      # next to the binary. Without packages nothing ships, and only the smoke
+      # test and the binary checks read it: then the app's own crates stay
+      # unoptimised, as in app-tests-windows. The dependencies keep the release
+      # profile of this job's cache (GEL-774).
       - name: Native app (gelabber.exe)
         id: native
-        run: cargo build --release --locked --manifest-path desktop/Cargo.toml -p gelabber
+        env:
+          PACKAGED: ${{ inputs.package }}
+        run: |
+          $unoptimised = @()
+          if ($env:PACKAGED -ne 'true') {
+            $unoptimised = 'gelabber', 'gelabber-ui', 'gelabber-call', 'gelabber-client', 'gelabber-i18n' |
+              ForEach-Object { '--config', "profile.release.package.$_.opt-level=0" }
+          }
+          cargo build --release @unoptimised --locked --manifest-path desktop/Cargo.toml -p gelabber
 
       # What the installer holds, in a folder of its own.
       - name: Stage the native installer

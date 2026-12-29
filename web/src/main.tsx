@@ -5,6 +5,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./index.css";
+import { applyStylesheet } from "./appStylesheet.ts";
 import { ensureSession, useSession } from "./auth/session.ts";
 import { followAccountLocale } from "./i18n/account.ts";
 import { queryClient } from "./queryClient.ts";
@@ -19,6 +20,7 @@ import { followShare } from "./share/follow.ts";
 import { watchLiveDucking } from "./voice/liveDucking.ts";
 import { watchSpeaking } from "./voice/speaking.ts";
 
+const styled = applyStylesheet();
 const stopInstallTracking = trackInstallation(window);
 if (import.meta.hot) import.meta.hot.dispose(stopInstallTracking);
 const stopSpeaking = watchSpeaking();
@@ -48,12 +50,14 @@ if (!root) {
   throw new Error("root element missing");
 }
 
-createRoot(root).render(
-  <StrictMode>
-    <ThemeController />
-    <InterfacePreferences />
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  </StrictMode>,
+void styled.then(() =>
+  createRoot(root).render(
+    <StrictMode>
+      <ThemeController />
+      <InterfacePreferences />
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </StrictMode>,
+  ),
 );
