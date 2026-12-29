@@ -470,6 +470,8 @@ class Workflow(unittest.TestCase):
         ran, commands = run_areas({}, ['web/src/main.tsx'])
         self.assertEqual(ran, {'web'})
         self.assertIn('-c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD', commands)
+        # An earlier run passed the same merge (GEL-772).
+        self.assertEqual(run_areas({'REUSED_RUN': '42'}, ['web/src/main.tsx'])[0], set())
 
     def test_only_a_push_builds_the_images_of_changed_sources(self):
         before = 'a' * 40
@@ -490,6 +492,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(run_areas({'EVENT': 'push', 'BEFORE': '0' * 40}, ['docs/x.md'])[0], set(changes.AREAS))
         self.assertEqual(run_areas({'EVENT': 'push', 'REUSED_RUN': '42', 'BEFORE': before},
                                    ['backend/api/src/main.rs'])[0], set())
+
+    def test_a_push_leaves_out_what_the_pull_request_passed_but_no_image(self):
+        # GEL-771: the image caches and the desktop packages are the push's own work.
+        diff = ['backend/api/src/main.rs', 'web/src/main.tsx', 'desktop/ui/src/app.rs']
+        out = dict(line.split('=', 1) for line in subprocess.run(
+            [sys.executable, str(SCRIPT), '--passed', 'backend,web,deploy'], input='\n'.join(diff),
+            capture_output=True, text=True, check=True).stdout.splitlines())
+        self.assertEqual({area for area in changes.AREAS if out[area] == 'true'}, {'desktop'})
+        self.assertEqual([image['name'] for image in json.loads(out['images'])], ['api', 'web'])
 
     def test_a_release_candidate_runs_every_area_main_reuses(self):
         """A release pull request whose only change is its notes: main
