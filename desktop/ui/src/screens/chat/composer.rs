@@ -681,11 +681,11 @@ fn plan(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> Pl
     commands::plan(&state.draft, command_context(input), &wire, attached)
 }
 
-/// The characters left in what is sent; a command that sends nothing has
-/// them all.
+/// The characters left in what is sent, without its blank ends, as
+/// `validate_text` counts; a command that sends nothing has them all.
 fn chars_left(plan: &Plan) -> i64 {
     match plan {
-        Plan::Send(wire) => CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64,
+        Plan::Send(wire) => CONTENT_MAX - wire.trim().replace("\r\n", "\n").chars().count() as i64,
         _ => CONTENT_MAX,
     }
 }
@@ -2506,6 +2506,21 @@ mod tests {
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].filename, "message.txt");
         assert_eq!(state.files[0].data.len(), 2001);
+    }
+
+    /// Blank ends are not sent, so they do not keep a full message back.
+    #[test]
+    fn blank_ends_do_not_count_against_the_limit() {
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: format!("{}\n ", "a".repeat(2000)),
+            ..ComposerState::default()
+        });
+        let mut harness = composer(&state, &[]);
+        harness.run_steps(2);
+        assert!(!is_disabled(&harness, "Senden"));
+        state.borrow_mut().draft.insert(0, 'a');
+        harness.run_steps(2);
+        assert!(is_disabled(&harness, "Senden"));
     }
 
     /// The file holds the names as the field shows them, and what the draft

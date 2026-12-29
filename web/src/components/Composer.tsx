@@ -54,6 +54,7 @@ import {
 } from "../messages/clipboard.ts";
 import {
   CONTENT_MAX,
+  normaliseContent,
   validateAttachment,
   validateAttachmentSet,
   validateContent,
@@ -385,7 +386,7 @@ export function Composer({
   const plan = planOf(draft);
   const wire = plan.kind === "send" ? plan.text : "";
   const error = errorOf(plan);
-  const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
+  const remaining = CONTENT_MAX - Array.from(normaliseContent(wire)).length;
   // One offer at a time: the paste just held back, else the draft.
   const offer =
     longPaste !== null
@@ -1283,10 +1284,6 @@ export function Composer({
       ) : null}
     </>
   );
-}
-
-function normalisedLength(raw: string): string {
-  return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
 /** The paperclip (#574): a small menu. On touch screens "Fotos & Videos"
