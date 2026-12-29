@@ -370,15 +370,21 @@ async fn process(state: &AppState, author_id: Uuid, job: Job) {
     };
     // An edit keeps the card a link already has: it is not fetched again,
     // and a slow site cannot take it away by spending the budget.
-    let existing: HashMap<String, Uuid> = sqlx::query_as(
+    let existing: Result<Vec<(String, Uuid)>, sqlx::Error> = sqlx::query_as(
         "SELECT lp.url, mp.preview_id FROM message_previews mp \
          JOIN link_previews lp ON lp.id = mp.preview_id WHERE mp.message_id = $1",
     )
     .bind(job.message_id)
     .fetch_all(&state.db)
-    .await
-    .map(|rows: Vec<(String, Uuid)>| rows.into_iter().collect())
-    .unwrap_or_default();
+    .await;
+    let existing: HashMap<String, Uuid> = match existing {
+        Ok(rows) => rows.into_iter().collect(),
+        // Going on without them would replace the cards that are stored.
+        Err(err) => {
+            warn!(error = %err, message_id = %job.message_id, "link previews left as they are");
+            return;
+        }
+    };
     let mut ids = Vec::new();
     let mut spent = false;
     for url in &job.urls {

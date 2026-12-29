@@ -47,21 +47,14 @@ fn thread_cpu_ms() -> f64 {
 /// User + system CPU seconds of this process, to show whether tract used
 /// more than one thread (wall time per hop alone would hide that).
 fn process_cpu_seconds() -> f64 {
-    let stat = fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let fields: Vec<&str> = stat
-        .rsplit(')')
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
-    // Fields after the command name: utime is the 12th, stime the 13th.
-    let ticks = |i: usize| {
-        fields
-            .get(i)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.)
+    // SAFETY: an all-zero rusage is valid, and the pointer to it is too.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
     };
-    (ticks(11) + ticks(12)) / 100.
+    let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+    seconds(usage.ru_utime) + seconds(usage.ru_stime)
 }
 
 fn stats(times: &mut [f64]) -> String {

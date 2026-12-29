@@ -1024,7 +1024,7 @@ async fn keep_receipts(
     channel: Uuid,
     sent: &[String],
 ) {
-    let _ = sqlx::query(
+    let kept = sqlx::query(
         "INSERT INTO push_receipts (message_id, endpoint, channel_id)
          SELECT $1, endpoint, $3 FROM push_subscriptions WHERE endpoint=ANY($2)
          ON CONFLICT DO NOTHING",
@@ -1034,6 +1034,9 @@ async fn keep_receipts(
     .bind(channel)
     .execute(&state.db)
     .await;
+    if let Err(err) = kept {
+        warn!(error = %err, message_id = %message, "push receipts not stored; a delete cannot recall it");
+    }
     push.prune_receipts(state).await;
 }
 
