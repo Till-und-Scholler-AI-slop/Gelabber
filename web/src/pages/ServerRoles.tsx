@@ -11,6 +11,7 @@ import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -74,7 +75,6 @@ import {
   duplicateRoleName,
   flagsOf,
   inheritedFromBase,
-  matchesQuery,
   moveRole,
   newRoleInput,
   outranksRole,

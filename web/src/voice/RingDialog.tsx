@@ -24,6 +24,7 @@ import { ringCandidates, ringMember } from "../servers/api.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
 import { EMPTY_OCCUPANCY, useVoiceRoster } from "./roster.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 
 type RingDialogProps = {
   server: ServerDetail;
@@ -108,14 +109,13 @@ function RingPicker({ server, channelId }: RingDialogProps) {
 
   const seated = new Set(inside.split(" "));
   const members = new Map(server.members.map((row) => [row.user_id, row]));
-  const wanted = query.trim().toLocaleLowerCase();
   const options = (candidates.data?.members ?? [])
     .flatMap((row): PickerOption<Member>[] => {
       const member = members.get(row.user_id);
       if (!member || seated.has(row.user_id)) return [];
       if (
         ![member.name, member.username].some((name) =>
-          name.toLocaleLowerCase().includes(wanted),
+          matchesQuery(name, query),
         )
       )
         return [];
@@ -154,7 +154,7 @@ function RingPicker({ server, channelId }: RingDialogProps) {
       empty={
         candidates.isPending
           ? tc("loading")
-          : wanted
+          : query.trim()
             ? t("ring.empty", { query: query.trim() })
             : t("ring.none")
       }

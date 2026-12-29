@@ -451,6 +451,29 @@ describe('"Leute holen" in the call (GEL-202)', () => {
     resetVoiceRoster();
   });
 
+  it("finds José for a search without the accent (GEL-961)", async () => {
+    ringing.ringCandidates.mockResolvedValue({
+      members: [{ user_id: "pepe" }, { user_id: "bob" }],
+    });
+    const jose = { ...member("pepe", "José"), username: "pepe" };
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VoiceRoom
+          server={{ ...lounge, members: [...lounge.members, jose] } as never}
+          channelId="sofa"
+          channelName="Sofa"
+        />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Leute holen" }));
+    const dialog = screen.getByRole("dialog", { name: "Leute holen" });
+    const options = dialog.getByRole("option");
+    await expect.poll(() => options.elements()).toHaveLength(2);
+    await userEvent.fill(dialog.getByRole("combobox"), "jose");
+    await expect.poll(() => options.elements()).toHaveLength(1);
+    await expect.element(options).toHaveTextContent("JJosé");
+  });
+
   it("lists whom the server names, and shows who was asked", async () => {
     // The server's list: Dora may not join. Who is rung waits.
     let rows: { user_id: string; retry_after?: number }[] = [

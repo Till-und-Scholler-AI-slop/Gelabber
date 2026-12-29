@@ -7,6 +7,7 @@ import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { formatList } from "../i18n/format.ts";
+import { matchesQuery } from "../people/nameSearch.ts";
 import {
   ALL_PERMISSIONS,
   can,
@@ -1016,17 +1017,6 @@ export const ROLE_SEARCH_FROM = 8;
 
 /** Members added to or taken from a role in one request, at most. */
 export const ROLE_MEMBERS_MAX = 50;
-
-/** A text as a search compares it: lower case, without accents. */
-function folded(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
-
-/** Whether a search finds the name: the query, trimmed, anywhere in it,
- * ignoring case and accents. An empty query finds everything. */
-export function matchesQuery(name: string, query: string): boolean {
-  return folded(name).includes(folded(query.trim()));
-}
 
 /** From this many custom roles on, the role editor has a filter field
  * (GEL-323). */

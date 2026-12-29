@@ -11,6 +11,7 @@ import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { memberPicture } from "../people/displayName.ts";
+import { folded } from "../people/nameSearch.ts";
 import type {
   Member,
   RoleColor,
@@ -512,15 +513,13 @@ export type Suggestion =
   | { kind: "everyone" | "here" };
 
 /** Names that start with the query first, then those that contain it. A
- * nickname and a username count as a name. */
+ * nickname and a username count as a name; case and accents do not. */
 export function matching<
   T extends { name: string; nickname?: string; username?: string },
 >(query: string, list: readonly T[]): T[] {
-  const q = query.toLocaleLowerCase();
+  const q = folded(query);
   const names = (m: T) =>
-    [m.name, m.nickname ?? "", m.username ?? ""].map((name) =>
-      name.toLocaleLowerCase(),
-    );
+    [m.name, m.nickname ?? "", m.username ?? ""].map(folded);
   const starts = list.filter((m) =>
     names(m).some((name) => name.startsWith(q)),
   );
