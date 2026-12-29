@@ -1198,18 +1198,31 @@ mod tests {
     const MINUTE: Duration = Duration::from_secs(60);
 
     /// `len` bytes, one every `every`, then the end or (`stall`) silence.
+    /// Moves the paused clock itself ([`hold_clock`]).
     fn trickle(len: usize, every: Duration, stall: bool) -> Body {
         let bytes = futures_util::stream::unfold(0, move |sent| async move {
-            if sent == len {
-                if stall {
-                    std::future::pending::<()>().await;
-                }
+            if sent == len && !stall {
                 return None;
             }
-            tokio::time::sleep(every).await;
-            Some((Ok::<_, std::io::Error>(vec![b'x']), sent + 1))
+            loop {
+                tokio::time::advance(every).await;
+                if sent < len {
+                    return Some((Ok::<_, std::io::Error>(vec![b'x']), sent + 1));
+                }
+            }
         });
         Body::from_stream(bytes)
+    }
+
+    /// Until the guard is dropped, a paused clock moves only through
+    /// [`tokio::time::advance`]. Otherwise it jumps to the next timer
+    /// whenever the runtime waits, also for a real socket: a connect then
+    /// runs into its timeout at once (GEL-887). Tokio never does that while
+    /// a blocking task runs.
+    fn hold_clock() -> std::sync::mpsc::Sender<()> {
+        let (guard, dropped) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || dropped.recv());
+        guard
     }
 
     /// A slow upload is cut only when it stops sending, or at the caller's
@@ -1217,6 +1230,7 @@ mod tests {
     /// is paused, so the gaps between bytes are as long as they say.
     #[tokio::test(start_paused = true)]
     async fn proxy_upload_is_bounded_by_idleness_and_the_deadline() {
+        let _clock = hold_clock();
         let (mut minio, seen) = fake_minio().await;
         let idle = Duration::from_millis(400);
         Arc::get_mut(&mut minio.inner).unwrap().upload_idle = idle;
