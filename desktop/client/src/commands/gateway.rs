@@ -202,8 +202,15 @@ impl Client {
                     self.tap(&event);
                 }
             }
-            GatewayEvent::Gap(_) => self.schedule_recovery(false),
+            GatewayEvent::Gap(topic) => {
+                // Before the events after it.
+                if topic.c.is_some() {
+                    self.write(|s| s.events_missed(topic.c));
+                }
+                self.schedule_recovery(false);
+            }
             GatewayEvent::Resync => {
+                self.write(|s| s.events_missed(None));
                 self.reopen_whiteboards();
                 self.schedule_recovery(false);
             }
@@ -660,7 +667,10 @@ impl Client {
             }
         });
         if let Some(channel) = visible
-            && self.with_state(|s| s.channels.get(&channel).is_some_and(|h| h.loaded))
+            && let Some(gaps) = self.with_state(|s| {
+                let history = s.channels.get(&channel).filter(|h| h.loaded);
+                history.map(|h| h.gaps)
+            })
         {
             match self
                 .http()
@@ -668,7 +678,7 @@ impl Client {
                 .await
             {
                 Ok(page) => {
-                    self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page));
+                    self.write_in(epoch, |s| s.channel_mut(channel).merge_latest(page, gaps));
                 }
                 Err(e) if e.is_gone() => {}
                 Err(_) => {

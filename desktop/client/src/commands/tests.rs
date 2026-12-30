@@ -2871,3 +2871,57 @@ fn a_member_permissions_write_is_pending_at_once() {
     let key = format!("member_permissions:{server}:7");
     assert!(client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))));
 }
+
+/// An older page on its way while the rows it belongs in front of give way
+/// to a page after missed messages: it would leave a hole behind it.
+#[test]
+fn an_older_page_goes_when_its_place_is_gone() {
+    use crate::models::{Message, MessagePage};
+    fn row(n: u128, secs: i64) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(n), "channel_id": Uuid::from_u128(5), "content": format!("m{n}"),
+            "author": {"id": Uuid::from_u128(2), "name": "Jonas", "avatar_url": null},
+            "created_at": chrono::DateTime::from_timestamp(secs, 0), "revision": 1,
+            "created_order": n as i64, "attachments": [], "reactions": [],
+        }))
+        .unwrap()
+    }
+    let page = |n: u128| -> MessagePage {
+        let rows = [row(n, n as i64)];
+        serde_json::from_value(serde_json::json!({"messages": rows, "has_more": true})).unwrap()
+    };
+    let (answer, held) = std::sync::mpsc::channel::<()>();
+    let held = parking_lot::Mutex::new(held);
+    let older = serde_json::json!({"messages": [row(10, 10)], "has_more": false}).to_string();
+    let (url, seen) = recorded(move |line| {
+        if !line.contains("before=") {
+            return unknown();
+        }
+        let _ = held.lock().recv();
+        ("200 OK", older.clone())
+    });
+    let client = Client::new(&url).unwrap();
+    let dm = Uuid::from_u128(5);
+    signed_in(&client, dm);
+    client.write(|s| s.channel_mut(dm).replace(page(20)));
+    client.load_older(dm);
+    wait("the request", || !seen.lock().is_empty());
+    client.on_gateway(GatewayEvent::Gap(crate::models::Topic::channel(
+        Uuid::from_u128(6),
+        dm,
+    )));
+    client.write(|s| {
+        let h = s.channel_mut(dm);
+        h.merge_latest(page(90), h.gaps);
+    });
+    answer.send(()).unwrap();
+    wait("the older page", || {
+        client.with_state(|s| !s.channels[&dm].loading_older)
+    });
+    client.with_state(|s| {
+        let h = &s.channels[&dm];
+        let shown: Vec<_> = h.messages.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(shown, ["m90"]);
+        assert!(h.has_more);
+    });
+}
