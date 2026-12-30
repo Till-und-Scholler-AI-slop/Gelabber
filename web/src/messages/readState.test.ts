@@ -86,7 +86,7 @@ function recoveryPage() {
   };
   const gateway = {
     onEvent: register("event"),
-    onReady: register("ready"),
+    onCaughtUp: register("ready"),
     onGap: register("gap"),
     onResync: register("resync"),
     onDm: register("dm"),
@@ -346,7 +346,7 @@ describe("read eligibility and recovery", () => {
         event = callback;
         return () => {};
       },
-      onReady: () => () => {},
+      onCaughtUp: () => () => {},
       onGap: () => () => {},
       onResync: () => () => {},
       onDm: () => () => {},
@@ -410,6 +410,21 @@ describe("read eligibility and recovery", () => {
     stopB();
     a.destroy();
     b.destroy();
+  });
+
+  it("reads events replayed after a reconnect with the rest, once every subscribe is answered (GEL-1026)", async () => {
+    const { callbacks, gateway } = recoveryPage();
+    const socket = Object.assign(gateway, { catchingUp: true });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const cleanup = attachReadRecovery(client, takeStamp()!, gateway);
+    callbacks.event({ c: "channel" } as never);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(invalidate).not.toHaveBeenCalled();
+    socket.catchingUp = false;
+    callbacks.ready();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(invalidate).toHaveBeenCalledTimes(3); // Search, context and private read snapshot.
+    cleanup();
   });
 
   it("coalesces events, reconnects and gaps; detaches on logout and hidden polling", async () => {
@@ -537,7 +552,7 @@ describe("focus refresh of the unread snapshot", () => {
     });
     const gateway = {
       onEvent: () => () => {},
-      onReady: () => () => {},
+      onCaughtUp: () => () => {},
       onGap: () => () => {},
       onResync: () => () => {},
       onDm: () => () => {},
@@ -737,7 +752,7 @@ describe("the unread read after an event (GEL-795)", () => {
       },
       follows: ({ s, c }: { s: string; c?: string }) => followed.has(c ?? s),
       onEvent: on("event"),
-      onReady: on("ready"),
+      onCaughtUp: on("ready"),
       onGap: on("gap"),
       onResync: on("resync"),
       onDm: on("dm"),

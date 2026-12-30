@@ -6,6 +6,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -254,7 +255,9 @@ function useNameTip(of?: RailTips, keys?: string) {
   return { bind, node, hide };
 }
 
-export function ServerRail({
+/** Drawn when its props or its own state change, not with every commit of the
+ * router: a channel switch makes about four (GEL-1040). */
+export const ServerRail = memo(function ServerRail({
   activeId,
   dmActive,
 }: {
@@ -307,7 +310,7 @@ export function ServerRail({
       </nav>
     </RailTipsContext>
   );
-}
+});
 
 /** The inbox (GEL-221), under the direct messages: Strg/⌘+I opens it too,
  * and its tooltip says so. */

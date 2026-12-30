@@ -101,7 +101,7 @@ Client (web) — `web/src/ws/client.ts:48-51`:
 |---|---|---|---|---|
 | S→C | `{"op":"h"}` | every 15 s | client **must reply** `{"op":"h"}` immediately | `client.ts:471-473` |
 | C→S | `{"op":"h"}` | every 15 s on its own timer, plus each reply | liveness only: refreshes presence TTL, does **not** reset idle, does **not** renew the session, never echoed by the server | `conn.rs:119-121,339-344` |
-| C→S | `{"op":"?"}` | web, when the browser reports `online`, or a phone another `navigator.connection.type`, while the socket looks open | unknown to every server, so answered `err` `bad_request` (§2) with no other effect: the sign of life `h` does not give. Nothing at all within 2.5 s: the socket is replaced. A server must keep answering unknown ops | `client.ts` (`probe`) |
+| C→S | `{"op":"?"}` | while the socket looks open. Web: the browser reports `online`, or a phone another `navigator.connection.type`. Native: the watchdog finds that the system would reach the server from another address or has a way there again, or that 10 s of wall clock passed between two looks (sleep) | unknown to every server, so answered `err` `bad_request` (§2) with no other effect: the sign of life `h` does not give. Nothing at all within 2.5 s: the socket is replaced. A server must keep answering unknown ops | `client.ts` (`probe`), `desktop/client/src/gateway.rs` (`Path`) |
 | any S→C frame | — | — | resets the client watchdog (`lastServerAt`) | `client.ts:431` |
 | WS Ping from client | — | optional | server answers Pong, counts as liveness | `conn.rs:150-155` |
 
@@ -153,7 +153,8 @@ On every (re)open (`client.ts:400-422`), in this order:
 1. Note the open time (for the backoff reset above), `lastServerAt = now`, status `open`, start heartbeat + watchdog.
 2. For every desired topic: send subscribe frame **with resume cursor** (`n`, `ep`) if one is known (§2.3).
 3. If the page/app is "in front": send `{"op":"f","on":true}`.
-4. Fire `ready` listeners (realtime recovery §6.4, voice re-join §7.4).
+4. Fire `ready` listeners (voice re-join §7.4).
+5. Web, from v0.34 (GEL-1026): after a reconnect, read again (realtime recovery §6.4, read state and the other lists) once every topic of step 2 got its `ok` or `err`, at the latest 5 s after the first reopened socket (`onCaughtUp`). Everyone reconnects at once to a restarted server; reads beside the subscribes hold back live messages. The first connection reads at once.
 
 Frames sent while no socket is open are dropped silently (`client.ts:284-290`);
 everything needed is re-sent on open.
@@ -964,7 +965,7 @@ and opens to the blocked notice instead of its channels.
 
 | Trigger | Effect |
 |---|---|
-| socket `ready` (every open) | schedule a round with `force`; wait `random(0, READY_SPREAD_MS=1000)` ms first |
+| socket `ready` (every open) | schedule a round with `force`; wait for the subscribes' answers (web, §1.4 step 5), then `random(0, READY_SPREAD_MS=1000)` ms |
 | `gap` | schedule a round (no spread wait if none running) |
 | `resync` | mark "rediscover" + force round |
 | `dm` (`c`) | add `c` to pending DMs, schedule round |
@@ -979,7 +980,7 @@ announced/listed DMs. On success, `completeGap` for each gap in the snapshot
 and `completeResync`. Bursts coalesce into one round; a reconnect during the
 spread wait joins the waiting round.
 
-Read state has its own recovery on ready (`messages/readState.ts:112-215`, `onReady` at :211):
+Read state has its own recovery on `onCaughtUp` (§1.4 step 5; `messages/readState.ts`):
 refresh read state and invalidate contexts.
 
 ### 6.5 Focus (`f`)
@@ -1332,7 +1333,7 @@ Voice connection states exposed to UI (`web/src/voice/voiceStore.ts:16-21`):
    - media: voice server `{s}` + voice channel `{s,c}` while joined.
    - Mounts `useLiveBridge` (presence/typing/sig → stores, 400 ms typing prune) and `useRealtimeBridge` (events, kick/ban, recovery).
    - `useReadBridge` (`rd`), `useNotificationSettingsBridge` (`ns`) and `useDisplaySettingsBridge` (`ds`).
-6. Socket opens → subscribes (§1.4) → per topic: replay/gap, `ok`, and with the first topic of each server its presence and voice snapshots (§2.2) → `ready` listeners → recovery round after 0–1000 ms random wait refetches visible histories and lists.
+6. Socket opens → subscribes (§1.4) → per topic: replay/gap, `ok`, and with the first topic of each server its presence and voice snapshots (§2.2) → recovery round after 0–1000 ms random wait refetches visible histories and lists.
 7. Voice module (`ensureBound`, `session.ts:194-215`) registers `onSig`, `onErr`, `onReady` once.
 
 ---

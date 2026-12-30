@@ -94,7 +94,7 @@ export function attachSharedRefresh(
   stamp: ScopeStamp,
   channelId: string,
   kind: SharedKind,
-  gateway: Pick<Gateway, "onEvent" | "onGap" | "onReady" | "onResync">,
+  gateway: Pick<Gateway, "onEvent" | "onGap" | "onCaughtUp" | "onResync">,
 ): () => void {
   const queryKey = sharedKey(stamp, channelId, kind);
   const refresh = () => void client.invalidateQueries({ queryKey });
@@ -112,7 +112,7 @@ export function attachSharedRefresh(
     gateway.onGap((gap) => {
       if (gap.c === channelId) refresh();
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

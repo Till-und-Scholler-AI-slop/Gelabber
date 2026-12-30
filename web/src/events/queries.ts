@@ -61,7 +61,7 @@ export function attachEventsRefresh(
   client: QueryClient,
   stamp: ScopeStamp,
   serverId: string,
-  gateway: Pick<Gateway, "onEvent" | "onGap" | "onReady" | "onResync">,
+  gateway: Pick<Gateway, "onEvent" | "onGap" | "onCaughtUp" | "onResync">,
 ): () => void {
   const refresh = () =>
     void client.invalidateQueries({ queryKey: eventsKey(stamp, serverId) });
@@ -75,7 +75,7 @@ export function attachEventsRefresh(
     gateway.onGap((gap) => {
       if (gap.s === serverId && !gap.c) refresh();
     }),
-    gateway.onReady(refresh),
+    gateway.onCaughtUp(refresh),
     gateway.onResync(refresh),
   ];
   return () => {

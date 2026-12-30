@@ -229,11 +229,20 @@ export function useMuteClock(): number {
   return useClockFor(data);
 }
 
-function useClockFor(
-  mutes:
-    readonly { muted?: boolean; muted_until?: string | null }[] | undefined,
-): number {
-  const timed = (mutes ?? []).some((row) => row.muted && row.muted_until);
+type Mutes = readonly { muted?: boolean; muted_until?: string | null }[];
+/** Whether one of the mutes has an end, once per snapshot: every badge asks
+ * on every draw. */
+const timedMutes = new WeakMap<Mutes, boolean>();
+function hasTimedMute(mutes: Mutes): boolean {
+  const known = timedMutes.get(mutes);
+  if (known !== undefined) return known;
+  const timed = mutes.some((row) => row.muted && row.muted_until);
+  timedMutes.set(mutes, timed);
+  return timed;
+}
+
+function useClockFor(mutes: Mutes | undefined): number {
+  const timed = mutes !== undefined && hasTimedMute(mutes);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!timed) return;

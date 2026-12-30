@@ -207,7 +207,7 @@ describe("account theme sync", () => {
       const on: Partial<Record<"ready" | "resync", () => void>> = {};
       const stop = followThemes({
         onAccount: () => () => {},
-        onReady: (listener) => ((on.ready = listener), () => {}),
+        onCaughtUp: (listener) => ((on.ready = listener), () => {}),
         onResync: (listener) => ((on.resync = listener), () => {}),
       });
       bindThemeAccount("a");

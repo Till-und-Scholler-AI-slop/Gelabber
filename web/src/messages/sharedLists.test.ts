@@ -10,7 +10,7 @@ import {
 } from "./sharedLists.ts";
 import type { Message } from "./types.ts";
 
-type On = Pick<Gateway, "onEvent" | "onGap" | "onReady" | "onResync">;
+type On = Pick<Gateway, "onEvent" | "onGap" | "onCaughtUp" | "onResync">;
 type Heard = { [K in keyof On]: Parameters<On[K]>[0] };
 
 const stamp = { userId: "u1", generation: 1 };
@@ -56,7 +56,7 @@ beforeEach(() => {
     attachSharedRefresh(client, stamp, "c1", kind, {
       onEvent: listen("onEvent"),
       onGap: listen("onGap"),
-      onReady: listen("onReady"),
+      onCaughtUp: listen("onCaughtUp"),
       onResync: listen("onResync"),
     });
   }
@@ -91,7 +91,7 @@ it.each<[string, SharedKind, () => void]>([
       event("links", "e", "m2", sent("m2", { content: "HTTPS://a.example" })),
   ],
   ["a gap", "media", () => heard.media!.onGap({ s: "s1", c: "c1" })],
-  ["a (re)connect", "media", () => heard.media!.onReady()],
+  ["a (re)connect", "media", () => heard.media!.onCaughtUp()],
   ["a resync", "media", () => heard.media!.onResync()],
 ])("reads the list again on %s", (_, kind, happen) => {
   happen();
