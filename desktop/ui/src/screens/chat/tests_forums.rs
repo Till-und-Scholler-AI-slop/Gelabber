@@ -1079,10 +1079,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
         ),
         (
             "the saved messages",
-            |h| {
-                let client = h.state_mut().app().unwrap().client().clone();
-                overlays::open_saved(&h.ctx.clone(), &client);
-            },
+            |h| overlays::open_saved(&h.ctx.clone()),
             "hilfe",
         ),
         (

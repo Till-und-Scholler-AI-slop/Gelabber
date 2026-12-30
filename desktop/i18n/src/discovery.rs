@@ -75,9 +75,9 @@ crate::strings! {
     report_title_message = "Nachricht melden" | "Report message";
     report_thanks = "Danke, der Betreiber sieht es sich an."
         | "Thanks, the operator will look at it.";
-    flag_title = "An Moderation melden" | "Flag to moderators";
-    flag_lead = "Geht an die Moderation, nicht an den Betreiber."
-        | "Goes to the moderators, not the operator.";
+    report_who = "Wer soll das sehen?" | "Who should see this?";
+    report_to_moderators = "Moderation dieses Servers" | "This server’s moderators";
+    report_to_operator = "Betreiber von Gelabber" | "The operator of Gelabber";
     flag_sent = "Danke, die Moderation sieht es sich an."
         | "Thanks, the moderators will look at it.";
     notices_title = "Hinweise" | "Notices";

@@ -142,9 +142,7 @@ crate::strings! {
     menu_pin = "Anpinnen" | "Pin";
     /// The read position goes to just before the message (GEL-225).
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
-    menu_report = "An Betreiber melden" | "Report to operators";
-    /// To the server's moderators, not the operator (GEL-136).
-    menu_flag = "An Moderation melden" | "Flag to moderators";
+    menu_report = "Melden" | "Report";
     /// A moderator's ban of the author of a message who is no member any
     /// more (GEL-121).
     menu_ban_account = "Konto sperren" | "Ban account";

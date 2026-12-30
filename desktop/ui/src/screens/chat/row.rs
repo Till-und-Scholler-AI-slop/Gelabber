@@ -1312,6 +1312,8 @@ pub struct Editing<'a> {
     pub autofocus: bool,
     pub ui: &'a mut EditUi,
     pub enter: Enter,
+    /// Without a box: what stands in its place while it is empty.
+    pub bare: Option<&'a str>,
 }
 
 /// What Enter does in an editor's field.
@@ -2058,6 +2060,7 @@ pub fn edit_field(
         autofocus,
         ui: state,
         enter,
+        bare,
     } = edit;
     let mut asked = None;
     // The list's keys before the editor's own.
@@ -2071,7 +2074,10 @@ pub fn edit_field(
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
-    crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
+    if bare.is_none() {
+        crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
+    }
+    let side = if bare.is_some() { 0 } else { 9 };
     // Enter saves only what may be saved; it never breaks the line.
     let saves = enter == Enter::Saves;
     if saves && focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
@@ -2105,9 +2111,16 @@ pub fn edit_field(
                         },
                     };
                     field.show(ui, draft, |edit| {
+                        let edit = match bare {
+                            Some(words) => edit.hint_text(egui::text::LayoutJob::single_section(
+                                words.to_owned(),
+                                EDIT.format(theme.c.subtle),
+                            )),
+                            None => edit,
+                        };
                         edit.frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                            left: 9,
-                            right: 9,
+                            left: side,
+                            right: side,
                             top: 7,
                             bottom: 7,
                         }))
@@ -2950,6 +2963,7 @@ mod tests {
                         autofocus: std::mem::take(&mut state.autofocus),
                         ui: &mut state.ui,
                         enter: Enter::Saves,
+                        bare: None,
                     };
                     let painted = paint(ui, &cx, &laid, rect, Look::default(), Some(editing));
                     state.height = laid.height;

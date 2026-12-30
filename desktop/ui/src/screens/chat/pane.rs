@@ -326,6 +326,8 @@ pub struct PaneState {
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
+    /// The answer the pointer rests on, and who voted for it.
+    pub poll_peek: Option<super::poll_dialogs::Peek>,
     /// "Reaktionen ansehen" (GEL-100): the message and the emoji whose
     /// people show.
     pub reactors: Option<(Uuid, String)>,
@@ -1595,6 +1597,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 autofocus,
                 ui: &mut pane.edit_ui,
                 enter: row::Enter::Saves,
+                bare: None,
             }),
         );
         if let (Some(d), Some((_, current))) = (draft, pane.editing.as_mut()) {

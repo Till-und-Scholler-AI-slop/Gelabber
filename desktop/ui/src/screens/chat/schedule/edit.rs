@@ -134,6 +134,7 @@ impl Edit {
                 autofocus: std::mem::take(&mut self.focus),
                 ui: &mut self.ui,
                 enter: Enter::Saves,
+                bare: None,
             },
             drawn,
         );

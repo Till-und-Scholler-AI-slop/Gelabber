@@ -415,19 +415,15 @@ pub enum ChatRequest {
     Profile { user: Uuid },
     /// Someone of a server who reacted (`MemberProfileDialog`, GEL-100).
     Member { server: Uuid, user: Uuid },
-    /// The message menu's "Nachricht melden" (GEL-131): `name` is the
-    /// author's.
+    /// The message menu's "Melden" (GEL-131): `name` is the author's,
+    /// `excerpt` the text in one line; `moderated`: it is in a server, whose
+    /// moderators can see it instead (GEL-136).
     Report {
         message: Uuid,
         author: Uuid,
         name: String,
-    },
-    /// The message menu's "An Moderation melden" (GEL-136): `name` is the
-    /// author's, `excerpt` the text in one line.
-    Flag {
-        message: Uuid,
-        name: String,
         excerpt: String,
+        moderated: bool,
     },
 }
 
@@ -1114,7 +1110,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let composer_input = ComposerInput {
         channel,
         placeholder: conv.placeholder(),
-        voice: room_chat,
+        hint: if room_chat {
+            Some(texts::composer_message())
+        } else {
+            conv.post.is_some().then(texts::row_reply)
+        },
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),

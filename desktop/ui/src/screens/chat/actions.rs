@@ -331,6 +331,9 @@ pub(super) fn row_action(
             PollAction::Voters(answer, text) => {
                 pane.poll_voters = Some(poll_dialogs::Voters::new(id, answer, text));
             }
+            PollAction::Peek(answer, at) => {
+                poll_dialogs::Peek::at(&mut pane.poll_peek, id, answer, at, ui.ctx());
+            }
             PollAction::End => pane.confirm_end_poll = Some(id),
         },
         RowAction::ShowReply(id) => {

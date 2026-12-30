@@ -475,7 +475,11 @@ pub fn show(
         Title::Channel { .. } | Title::VoiceChat { .. } | Title::Post { .. } => {}
     }
     if let Some(back) = &back {
-        out.back_clicked = back.show(ui, pos2(icon_left, mid), channel);
+        let titled = match title {
+            Title::Post { shown, .. } => shown,
+            _ => 1.0,
+        };
+        out.back_clicked = back.show(ui, pos2(icon_left, mid), channel, titled);
     }
     if let Some((name, _)) = name_shown {
         let end = out.title_right + CHEVRON;
@@ -567,7 +571,8 @@ impl Back {
     }
 
     /// From `left`, the middle of its left side; whether it was pressed.
-    fn show(&self, ui: &Ui, left: egui::Pos2, channel: Uuid) -> bool {
+    /// `titled`: how much of the title after it shows, and so of the "›".
+    fn show(&self, ui: &Ui, left: egui::Pos2, channel: Uuid, titled: f32) -> bool {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let rect = Rect::from_min_size(left, vec2(self.width(), 0.0))
@@ -592,7 +597,8 @@ impl Back {
             let at = pos2(left.x + Self::ICON + Self::PAD, top);
             name.paint_tinted(ui.painter(), at, Some(color));
             let after = pos2(left.x + self.width() + Self::PAD + 2.0, top);
-            self.divider.paint(ui.painter(), after);
+            let ink = c.muted.gamma_multiply(titled);
+            self.divider.paint_tinted(ui.painter(), after, Some(ink));
         }
         Tooltip::new(&self.label).on_hover(&response, Side::Below);
         response.clicked()

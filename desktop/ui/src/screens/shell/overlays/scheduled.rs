@@ -33,6 +33,8 @@ const GAP: f32 = space::S2;
 #[derive(Default)]
 pub(super) struct Tab {
     editing: Option<Edit>,
+    /// It just opened, or its height changed: all of it comes into view.
+    reveal: Option<f32>,
     /// The message getting another time.
     moving: Option<Move>,
 }
@@ -383,7 +385,15 @@ impl Tab {
         for row in &list {
             let id = row.id;
             if let Some(edit) = self.editing.as_mut().filter(|e| e.id == id) {
-                match show_edit(ui, app, row, edit) {
+                let top = ui.cursor().top();
+                let asked = show_edit(ui, app, row, edit);
+                let height = ui.cursor().top() - top;
+                if self.reveal.replace(height) != Some(height) {
+                    let rows = ui.available_rect_before_wrap().x_range();
+                    let drawn = Rect::from_x_y_ranges(rows, top..=top + height);
+                    ui.scroll_to_rect(drawn, None);
+                }
+                match asked {
                     Some(Asked::Save(text)) => {
                         app.client.change_scheduled(id, ScheduledChange::Text(text));
                     }
@@ -398,6 +408,7 @@ impl Tab {
                     app.client.clear_op(op_key(id));
                     let files = !row.files.is_empty();
                     self.editing = Some(Edit::new(id, &row.content, files, &row.names));
+                    self.reveal = None;
                 }
                 Some(Does::Move) => {
                     app.client.clear_op(op_key(id));

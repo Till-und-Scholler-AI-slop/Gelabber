@@ -959,7 +959,6 @@ fn menu_lines_follow_what_was_clicked() {
         reactions: true,
         text: true,
         report: true,
-        flag: true,
         ban: true,
         pinned: Some(false),
         saved: Some(Saved::No),
@@ -973,15 +972,7 @@ fn menu_lines_follow_what_was_clicked() {
             entry(Forward),
             copy(),
             Line::Later(Saved::No),
-            more(&[
-                Remind,
-                MarkUnread,
-                ViewReactions,
-                Pin,
-                Flag,
-                Report,
-                BanAccount
-            ])
+            more(&[Remind, MarkUnread, ViewReactions, Pin, Report, BanAccount])
         ]
     );
     // A pinned one with a reminder.

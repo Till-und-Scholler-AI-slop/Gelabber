@@ -368,24 +368,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 message,
                 author,
                 name,
+                excerpt,
+                moderated,
             } => open_report(
                 &ctx,
                 report::Target::Message {
                     id: message,
                     author,
                     name,
-                },
-            ),
-            ChatRequest::Flag {
-                message,
-                name,
-                excerpt,
-            } => open_report(
-                &ctx,
-                report::Target::Flag {
-                    id: message,
-                    name,
                     excerpt,
+                    moderated,
                 },
             ),
         }
