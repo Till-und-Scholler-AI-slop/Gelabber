@@ -209,7 +209,7 @@ impl Portal<'_> {
             Some((1, _)) => Err(texts::ptt_cancelled().into()),
             Some((code, _)) => {
                 tracing::warn!(method, code, "the portal refuses");
-                Err(texts::ptt_portal_refuses().into())
+                Err(texts::ptt_no_session().into())
             }
             None => Err("stopped".into()),
         }
