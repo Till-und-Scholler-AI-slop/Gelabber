@@ -321,6 +321,12 @@ it("searches at once on Enter, and only once", async () => {
     input.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...init }),
     );
+  // Not `fill`: Vitest moves the fake clock on while that is under way.
+  const type = (text: string) => {
+    input.focus();
+    input.select();
+    document.execCommand("insertText", false, text);
+  };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   /** Lets `ms` pass, and the page draw what came of it. */
@@ -331,7 +337,7 @@ it("searches at once on Enter, and only once", async () => {
   };
 
   enter();
-  await field.fill("karten");
+  type("karten");
   enter({ isComposing: true });
   await pass(200);
   expect(asked).toEqual([]);
@@ -345,7 +351,7 @@ it("searches at once on Enter, and only once", async () => {
   expect(asked).toEqual(["karten"]);
 
   // Typing on waits again, and does not go back to an older text.
-  await field.fill("karten fünf");
+  type("karten fünf");
   await pass(249);
   expect(asked).toEqual(["karten"]);
   await pass(1);

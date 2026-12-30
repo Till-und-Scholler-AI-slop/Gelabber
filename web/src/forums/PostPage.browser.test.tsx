@@ -1,6 +1,14 @@
 // A post of a forum (GEL-272): a chat under its title, on the real channel
 // page.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import { clearToasts, useToasts } from "../components/toasts.ts";
@@ -48,6 +56,22 @@ it("shows its title, tags and messages, and leads back to the forum", async () =
   await expect.element(composer).toBeVisible();
   await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
   await expect.poll(at).toBe("hilfe");
+});
+
+it("does not show the title twice before the browser says what is on screen", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  await world.open("frage");
+  await expect.element(page.getByText("Text von frage")).toBeVisible();
+  expect(page.getByRole("heading").getByRole("button").elements()).toHaveLength(
+    1,
+  );
 });
 
 describe("before the content warning of its forum is confirmed (GEL-264)", () => {

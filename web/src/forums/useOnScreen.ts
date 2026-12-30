@@ -12,6 +12,9 @@ export function useOnScreen(): [boolean, (node: Element | null) => void] {
       setShown(false);
       return;
     }
+    // The observer answers only after the first frame.
+    const { top, bottom } = node.getBoundingClientRect();
+    setShown(bottom > 0 && top < window.innerHeight);
     observer.current = new IntersectionObserver((entries) =>
       setShown(entries.at(-1)?.isIntersecting ?? false),
     );
