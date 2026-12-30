@@ -94,11 +94,11 @@ fn search(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>) {
 }
 
 fn search_for(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>, text: &str) {
-    wait_for_label(harness, "Nachschlagen");
+    wait_for_label(harness, "Suche");
     wait_until_idle(harness);
     match keys {
         Some(keys) => harness.key_press_modifiers(keys, Key::F),
-        None => click(harness, "Nachschlagen"),
+        None => click(harness, "Suche"),
     }
     wait_for(harness, "the field with the keyboard", |h| {
         focused_label(h).as_deref() == Some("Suchen")

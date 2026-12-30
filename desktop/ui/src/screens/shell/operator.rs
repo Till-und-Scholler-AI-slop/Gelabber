@@ -1,5 +1,5 @@
 //! `/operator` in the app (#517): the operator area is the web's only, so
-//! its address and the user menu's "Betrieb" open it in the system browser.
+//! its address and the user menu's "Betreiberbereich" open it in the system browser.
 //! What waits there (GEL-172) is counted here for the menu's dot:
 //! `GET /api/operator` is read when the account is first shown, every
 //! minute, when the window gets the focus back and on `oc`.
@@ -19,7 +19,7 @@ use crate::task::{Pending, poll};
 /// `OVERVIEW_REFETCH_MS` (web/src/operator/queries.ts).
 pub(super) const STALE: Duration = Duration::from_secs(60);
 
-/// Where `/operator` and the user menu's "Betrieb" lead
+/// Where `/operator` and the user menu's "Betreiberbereich" lead
 /// (`DEFAULT_OPERATOR_PAGE` in web/src/operator/areas.ts).
 pub const DEFAULT_PAGE: &str = "servers";
 

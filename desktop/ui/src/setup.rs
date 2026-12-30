@@ -1507,7 +1507,7 @@ mod tests {
         let mut harness = start_with(format!("http://127.0.0.1:{port}"));
         wait_for(&mut harness, "the retry page", |h| h.state().in_retry());
         let _failing = crate::platform::open_testing::Recording::failing();
-        let toast = "Der Browser ließ sich nicht öffnen.";
+        let toast = "Browser nicht geöffnet.";
         crate::platform::open_link(&harness.ctx, "https://example.com/release");
         wait_for(&mut harness, "the toast on the retry page", |h| {
             h.query_by_label_contains(toast).is_some()
@@ -1836,7 +1836,7 @@ mod tests {
         );
         harness.run();
         harness.get_by_label("Update wird geladen … 40 %");
-        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert…");
+        let busy = harness.get_by_role_and_label(Role::Button, "Wird installiert …");
         assert!(busy.accesskit_node().is_disabled());
     }
 

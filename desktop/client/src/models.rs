@@ -325,7 +325,7 @@ pub struct MutualServer {
 pub struct SessionResponse {
     pub user: Option<User>,
     pub csrf_token: String,
-    /// The account is an instance operator, who may open "Betrieb".
+    /// The account is an instance operator, who may open "Betreiberbereich".
     pub operator: bool,
 }
 
@@ -6154,7 +6154,7 @@ pub enum ClientFrame {
         /// The owner of the Live a `w` watches.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         o: Option<Uuid>,
-        /// On a join: "Hierher holen" (GEL-304), the account's other devices
+        /// On a join: "Auf dieses Gerät wechseln" (GEL-304), the account's other devices
         /// lose their seats. Only the one join the person asked for says it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         x: bool,

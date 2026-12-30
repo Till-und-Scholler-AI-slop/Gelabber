@@ -40,7 +40,7 @@ pub struct Card<'a> {
     pub avatar: Option<&'a str>,
     /// The server.
     pub place: &'a str,
-    /// "Mira holt dich in Sofa".
+    /// "Mira ruft dich in Sofa".
     pub words: &'a str,
 }
 

@@ -10,16 +10,14 @@ crate::strings! {
         | "Microphone inactive";
     value_unknown = "unbekannt"
         | "unknown";
+    /// Prevents: taking a number for the cause.
     export_note = "Messwerte sind Anhaltspunkte und keine bewiesene Fehlerursache."
         | "Measurements are clues, not a proven cause of a fault.";
     phase_voice_only = "nur Sprache"
         | "voice only";
-    phase_stream_on = "Stream an"
-        | "stream on";
-    phase_stream_off = "Stream aus"
-        | "stream off";
-    phase_watch = "Watch"
-        | "Watch";
+    phase_stream_on = "Live an" | "Live on";
+    phase_stream_off = "Live aus" | "Live off";
+    phase_watch = "Zuschauen" | "Watching";
     source_voice = "Sprache"
         | "Voice";
     source_camera = "Kamera"
@@ -154,14 +152,11 @@ crate::strings! {
         | "Resolution unknown";
     line_fps_unknown = "FPS unbekannt"
         | "FPS unknown";
-    event_stream_start = "Streamstart"
-        | "Stream start";
-    event_stream_stop = "Streamstopp"
-        | "Stream stop";
+    event_stream_start = "Live gestartet" | "Live started";
+    event_stream_stop = "Live beendet" | "Live ended";
     event_device_change = "Gerätewechsel"
         | "Device change";
-    event_recovery = "Recovery"
-        | "Recovery";
+    event_recovery = "Neu verbunden" | "Reconnected";
 
     // The desktop app's own.
     processing_desktop_browser = "WebRTC-Filter"
@@ -182,8 +177,7 @@ crate::strings! {
         | "Strong too slow, Standard is running";
     mic_strong = "Starker Filter (DeepFilterNet3)"
         | "Strong filter (DeepFilterNet3)";
-    mic_strong_waiting = "läuft; erste Messung nach einer Sekunde"
-        | "running; first reading after a second";
+    mic_strong_waiting = "läuft, erste Messung nach einer Sekunde" | "running, first reading after a second";
     mic_strong_loading = "lädt"
         | "loading";
     strong_reason_slow = "Gerät zu langsam"
@@ -290,11 +284,11 @@ pub fn mic_kilo_hertz(rate: &str) -> String {
     }
 }
 
-/// "{path} · RTT {rtt} · Bandbreite senden {up}, empfangen {down}".
+/// "{path}, RTT {rtt}, Bandbreite senden {up}, empfangen {down}".
 pub fn transport_line(path: &str, rtt: &str, up: &str, down: &str) -> String {
     match get() {
-        Locale::De => format!("{path} · RTT {rtt} · Bandbreite senden {up}, empfangen {down}"),
-        Locale::En => format!("{path} · RTT {rtt} · bandwidth send {up}, receive {down}"),
+        Locale::De => format!("{path}, RTT {rtt}, Bandbreite senden {up}, empfangen {down}"),
+        Locale::En => format!("{path}, RTT {rtt}, bandwidth send {up}, receive {down}"),
     }
 }
 
@@ -370,11 +364,11 @@ pub fn line_quality_limit(limit: &str) -> String {
     }
 }
 
-/// "{words}; Standardmikrofon": the chosen microphone did not open.
+/// "{words}, Standardmikrofon": the chosen microphone did not open.
 pub fn processing_default_mic(words: &str) -> String {
     match get() {
-        Locale::De => format!("{words}; Standardmikrofon"),
-        Locale::En => format!("{words}; default microphone"),
+        Locale::De => format!("{words}, Standardmikrofon"),
+        Locale::En => format!("{words}, default microphone"),
     }
 }
 

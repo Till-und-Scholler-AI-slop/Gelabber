@@ -8,6 +8,7 @@ use uuid::Uuid;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::shell::common;
+use crate::shortcuts::System;
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, space};
 use crate::widgets::field::{SEARCH, SEARCH_SIDE};
@@ -406,7 +407,7 @@ fn show_row(
     let c = &theme.c;
     let badge = row.badge;
     let count = badge.count.min(u32::MAX as i64) as u32;
-    let enter = (look.quick && active).then(gelabber_i18n::shell::keys_enter);
+    let enter = (look.quick && active).then(|| System::current().printed(egui::Key::Enter));
     let badge_width = match (count, badge.dot) {
         (0, false) => 0.0,
         (0, true) => 8.0,

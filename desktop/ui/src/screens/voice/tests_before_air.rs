@@ -111,7 +111,7 @@ fn the_microphone_test_plays_both_recordings_on_the_chosen_device() {
 #[test]
 fn the_call_bar_shows_the_mute_of_a_running_microphone_test() {
     let (mut h, call) = in_call();
-    let muted = "Solange der Test läuft, bist du im Anruf stummgeschaltet.";
+    let muted = "Während des Tests bist du im Anruf stumm.";
     let reason = "Stumm, solange der Mikrofontest läuft";
     let mic = |h: &H| {
         let mic = h.get_by_role_and_label(Role::Button, "Stummschalten");

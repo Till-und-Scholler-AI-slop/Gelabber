@@ -31,6 +31,7 @@ crate::strings! {
     image_invalid = "Bild geht nicht. Versuche ein anderes."
         | "That image doesn’t work. Try another one.";
     diagnostics_label = "Diagnose mitschicken" | "Send diagnostics";
+    /// Prevents: leaving it off for fear of private data.
     diagnostics_hint = "Ohne Adressen und Gerätenamen." | "Without addresses and device names.";
     diagnostics_show = "Inhalt ansehen" | "View content";
     diagnostics_refused = "Diagnose nicht angenommen. Sende ohne sie."
@@ -46,12 +47,12 @@ crate::strings! {
     context_unknown_system = "Unbekannt" | "Unknown";
     context_nothing_else = "Sonst nichts." | "Nothing else.";
     submit = "Senden" | "Send";
-    sending = "Wird gesendet…" | "Sending…";
+    sending = "Wird gesendet …" | "Sending…";
     toast_sent = "Danke! Dein Feedback ist angekommen." | "Thanks! Your feedback has arrived.";
     toast_view = "Ansehen" | "View";
     context_desktop_app = "Desktop-App" | "Desktop app";
     area_give = "Feedback geben" | "Give feedback";
-    area_load_failed = "Feedback konnte nicht geladen werden." | "Feedback could not be loaded.";
+    area_load_failed = "Feedback nicht geladen." | "Feedback not loaded.";
     area_empty = "Noch kein Feedback." | "No feedback yet.";
     area_more = "Mehr laden" | "Load more";
     status_open = "Offen" | "Open";
@@ -60,12 +61,13 @@ crate::strings! {
     thread_you = "Du" | "You";
     thread_operators = "Betreiber" | "Operators";
     thread_new = "Neu" | "New";
+    /// Prevents: writing a second entry.
     thread_done_note = "Erledigt. Eine Antwort öffnet es wieder." | "Done. A reply opens it again.";
     thread_reply = "Antworten" | "Reply";
     thread_reply_label = "Deine Antwort" | "Your reply";
     thread_reply_sent = "Antwort gesendet." | "Reply sent.";
     /// A reply refused with `text: too_many` (`thread.full`).
-    thread_full = "Dieser Verlauf ist voll (200 Nachrichten)." | "This thread is full (200 messages).";
+    thread_full = "Voll. Höchstens 200 Nachrichten." | "Full. At most 200 messages.";
     /// A reply to an entry the operators deleted meanwhile (the web's
     /// `toasts.feedbackGone` of the operator catalog).
     entry_gone = "Dieses Feedback gibt es nicht mehr." | "That feedback no longer exists.";

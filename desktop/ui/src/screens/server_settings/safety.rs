@@ -510,7 +510,7 @@ pub(super) fn labelled_select(
     changed
 }
 
-/// A waiting period the server takes by its label, "5 Minuten"; also
+/// A waiting period the server takes by its label, "5 Min."; also
 /// for the audit log.
 pub(super) fn wait_name(minutes: u16) -> Option<&'static str> {
     Some(match minutes {
@@ -522,7 +522,7 @@ pub(super) fn wait_name(minutes: u16) -> Option<&'static str> {
     })
 }
 
-/// An account age the server takes by its label, "7 Tage".
+/// An account age the server takes by its label, "1 Woche".
 pub(super) fn age_name(days: u16) -> Option<&'static str> {
     Some(match days {
         1 => texts::safety_1_day(),

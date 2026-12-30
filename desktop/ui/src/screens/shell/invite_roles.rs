@@ -108,7 +108,7 @@ mod tests {
         );
         wait_until_idle(&mut h);
         click(&mut h, "Link-Optionen ändern");
-        wait_for_label(&mut h, "1 Stunde");
+        wait_for_label(&mut h, "1 Std.");
         h
     }
 

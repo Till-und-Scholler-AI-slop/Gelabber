@@ -250,7 +250,7 @@ pub fn own(ui: &mut Ui, app: &AppCtx, at: At, guest: &Guest) -> bool {
     body.clicked()
 }
 
-/// "Holen": someone who is online and not here; true once pressed. While
+/// "Anrufen": someone who is online and not here; true once pressed. While
 /// they are asked the circle pulses.
 pub fn invite(ui: &mut Ui, app: &AppCtx, at: At, guest: &Guest) -> bool {
     let asked = guest.asked;
@@ -294,7 +294,7 @@ pub fn invite(ui: &mut Ui, app: &AppCtx, at: At, guest: &Guest) -> bool {
     body.clicked()
 }
 
-/// "Leute holen" after the last place; true once pressed.
+/// "Mitglieder anrufen" after the last place; true once pressed.
 pub fn plus(ui: &mut Ui, at: Rect, shown: f32) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let response = ui.interact(at, plus_id(), Sense::click());

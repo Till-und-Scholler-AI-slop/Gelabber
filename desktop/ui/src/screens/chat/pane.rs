@@ -45,7 +45,7 @@ pub(super) const PAGE_AHEAD: f32 = 400.0;
 const LOADING_ROW: f32 = 32.0;
 /// Under this width a row's bar has its three main buttons.
 const NARROW: f32 = 560.0;
-/// "Ältere Nachrichten konnten nicht geladen werden." with its button:
+/// "Ältere Nachrichten nicht geladen." with its button:
 /// 12 + a 19.5 line + 8 + the 31.5 button + 9.
 const OLDER_FAILED: f32 = LOADING_ROW + 48.0;
 const DAY_DIVIDER: f32 = 38.0;
@@ -2065,7 +2065,7 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
     );
 }
 
-/// "Noch keine Nachrichten. Schreib die erste." at the bottom of `rect`,
+/// "Noch keine Nachrichten." at the bottom of `rect`,
 /// the history start (`start_h` tall) above it. The start's button
 /// pressed.
 fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<ListAction> {

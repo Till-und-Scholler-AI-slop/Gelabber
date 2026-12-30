@@ -81,7 +81,7 @@ pub(in crate::screens::shell) fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Ed
                 possible = !chosen.is_empty();
             }
             crate::widgets::modal::footer(ui, |ui| {
-                let button = Button::new(submit_label).primary().disabled(!possible);
+                let button = Button::new(submit_label).primary().needs(possible);
                 submit |= ui.add(button).clicked();
                 done = ui
                     .add(Button::new(common_texts::cancel()).ghost())

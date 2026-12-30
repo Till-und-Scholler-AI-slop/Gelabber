@@ -31,7 +31,7 @@ use crate::screens::auth::sign_in_code::after_sign_in;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, FormError, Modal, StatusTone, TextField};
+use crate::widgets::{Button, FormError, Modal, StatusTone, TextField, filled};
 
 /// Where a provider flow started from Sicherheit comes back to.
 pub const SECURITY_PATH: &str = "/settings/security";
@@ -431,6 +431,7 @@ fn change_dialog(ui: &mut Ui, app: &mut AppCtx, row: &mut PasswordRow) {
                     ui,
                     Button::new(texts::security_change())
                         .primary()
+                        .needs(filled(&[&row.current, &row.password]) && row.code.there())
                         .pending(row.changing.then_some(texts::security_changing())),
                 );
                 (
@@ -507,6 +508,7 @@ fn set_dialog(
                     ui,
                     Button::new(texts::security_sign_in_password_set_submit())
                         .primary()
+                        .needs(filled(&[&row.password]) && row.code.there())
                         .pending(setting.then_some(texts::security_sign_in_password_setting())),
                 );
                 (cancel, clicked || new.submitted || code)
@@ -810,6 +812,7 @@ fn connect_dialog(
                     ui,
                     Button::new(&submit_label)
                         .primary()
+                        .needs(filled(&[&dialog.current]))
                         .pending(pending.as_deref()),
                 );
                 (cancel, clicked || current.submitted)

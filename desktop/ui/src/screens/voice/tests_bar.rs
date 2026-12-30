@@ -38,6 +38,32 @@ fn controls(h: &H, bar: Rect) -> Vec<(String, Rect)> {
         .collect()
 }
 
+/// The microphone says "Push-to-Talk" where the bar has words, and in a
+/// narrow bar what its button has room for.
+#[test]
+fn the_push_to_talk_word_stays_in_its_button() {
+    let _config = TempConfig::new("bar-push-to-talk-word");
+    let (client, call) = offline();
+    call.set_state(super::drawn::in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), whole_bar);
+    super::drawn::push_to_talk_key(&h.ctx, &call, "KeyA", "A");
+    for (width, word) in [(480.0, "PTT"), (1280.0, "Push-to-Talk")] {
+        h.set_size(vec2(width, 360.0));
+        h.run_steps(3);
+        let button = h.get_by_label("Stummschalten").rect();
+        let shapes = &h.output().shapes;
+        let words = shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == word => Some(t.visual_bounding_rect()),
+            _ => None,
+        });
+        let words = words.unwrap_or_else(|| panic!("no {word:?} at {width}"));
+        assert!(
+            button.contains_rect(words),
+            "{width}: {words:?} in {button:?}"
+        );
+    }
+}
+
 /// In every width a window can have, and in every state of the call, each
 /// control is in the bar, has a name, and shares its place with no other.
 #[test]

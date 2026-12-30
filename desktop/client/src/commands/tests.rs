@@ -317,7 +317,7 @@ fn mark_unread_moves_the_position_back() {
 }
 
 /// Waiting to retry a failed round is not `busy` (the sidebar's retry
-/// button would read "Wird geladen…") and does not keep the client alive.
+/// button would read "Wird geladen …") and does not keep the client alive.
 #[test]
 fn a_recovery_retry_waits_idle_and_lets_the_client_go() {
     let (url, seen) = broken_server();
@@ -1860,7 +1860,7 @@ fn a_microphone_test_mutes_the_seat_and_gives_it_back() {
     );
 }
 
-/// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
+/// GEL-304: "Auf dieses Gerät wechseln" says `x` on its own join frame only, not on
 /// the join a new socket sends again. A `vm` lets the seat go without
 /// a leave and says where the call is; outside a call it says nothing.
 #[test]

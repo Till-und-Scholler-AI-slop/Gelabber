@@ -11,6 +11,7 @@ use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::layout;
 use crate::screens::shell::common::channel_icon;
+use crate::screens::shell::overlays::shortcut_sheet;
 use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
@@ -684,7 +685,7 @@ fn lookup_button(ui: &mut Ui, rect: Rect, buttons: Buttons, id: egui::Id) -> egu
     } else {
         texts::details_title()
     };
-    let tip = format!("{label} ({})", texts::header_search_shortcut());
+    let tip = shortcut_sheet::tip(label, shortcut_sheet::Row::Search);
     let button = header_icon(ui, rect, Icon::Search, 18.0, buttons.lookup, &tip, id);
     if buttons.unseen_pins {
         // `.unread-dot`, 2 in from the corner, with a ring of the page's fill.

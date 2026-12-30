@@ -238,7 +238,7 @@ pub(crate) fn buttons(
             ui.add(
                 Button::new(submit)
                     .primary()
-                    .disabled(!ready)
+                    .needs(ready)
                     .pending(pending.then_some(sending)),
             )
             .clicked()
@@ -644,7 +644,7 @@ mod tests {
         super::super::person_card::testing::choose(&mut harness, "Melden");
         wait_for_label(
             &mut harness,
-            "Der Betreiber sieht das Profil, wie es jetzt ist.",
+            "Der Betreiber sieht das Profil im jetzigen Stand.",
         );
         assert!(!card(&harness));
         click_role(&mut harness, Role::RadioButton, "Belästigung");

@@ -876,7 +876,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_until_idle(&mut harness);
         open_card(&mut harness);
-        choose(&mut harness, "Besitz übertragen");
+        choose(&mut harness, "Server übergeben");
         wait_for_label(&mut harness, "Jonas @jonas");
         assert!(
             harness
@@ -954,7 +954,10 @@ mod tests {
         let mut shown: Vec<_> = h
             .query_all_by_role(Role::Image)
             .filter_map(|n| Some((n.rect().min.x, n.accesskit_node().label()?)))
-            .filter_map(|(x, label)| Some((x, label.split_once(": ")?.0.to_owned())))
+            .map(|(x, label)| (x, label.split(": ").next().unwrap_or_default().to_owned()))
+            .filter(|(_, name)| {
+                ["Betreiber", "Server-Inhaber"].contains(&name.as_str()) || name.ends_with(" dabei")
+            })
             .collect();
         shown.sort_by(|a, b| a.0.total_cmp(&b.0));
         shown.into_iter().map(|(_, name)| name).collect()

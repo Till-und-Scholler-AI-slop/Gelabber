@@ -5913,9 +5913,7 @@ mod tests {
         // The media server's no, not a sign-in error.
         assert_eq!(
             call.inner.read(|s| s.status.clone()),
-            CallStatus::Failed(
-                "Der Sprachserver hat dich nicht verbunden. Tritt noch einmal bei.".into()
-            )
+            CallStatus::Failed("Nicht verbunden. Tritt noch einmal bei.".into())
         );
     }
 
@@ -5985,7 +5983,7 @@ mod tests {
         assert!(session.stopped.load(Ordering::Acquire));
         assert_eq!(
             call.take_notices(),
-            ["Du hast in diesem Server eine Auszeit."]
+            ["Du hast auf diesem Server eine Auszeit."]
         );
     }
 

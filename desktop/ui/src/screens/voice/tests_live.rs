@@ -220,7 +220,7 @@ fn going_live_without_a_screen_picker_says_why() {
     join(&mut h);
     press(&mut h, "Live gehen");
     // The web's text, with the core's reason after it.
-    let failed = "Die Bildschirmaufnahme konnte nicht gestartet werden";
+    let failed = "Bildschirmaufnahme nicht gestartet";
     wait_for(&mut h, "the failure", |h| {
         h.query_all(egui_kittest::kittest::By::new()).any(|n| {
             let node = n.accesskit_node();

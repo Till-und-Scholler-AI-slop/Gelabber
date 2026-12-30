@@ -1374,7 +1374,7 @@ impl Call {
     }
 
     /// [`Self::join`], or with `mute` [`Self::join_muted`], that takes the
-    /// call from the account's other devices ("Hierher holen", GEL-304):
+    /// call from the account's other devices ("Auf dieses Gerät wechseln", GEL-304):
     /// the gateway drops their seats.
     pub fn move_here(&self, server: Uuid, channel: Uuid, mute: bool) {
         self.join_as(server, channel, mute, None, true, false);

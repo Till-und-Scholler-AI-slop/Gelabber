@@ -170,7 +170,7 @@ impl CreatePoll {
                 Some(&mut |ui: &mut Ui| {
                     let create = Button::new(texts::create())
                         .primary()
-                        .disabled(!ready)
+                        .needs(ready)
                         .pending(sending.then_some(texts::create()));
                     send |= ui.add(create).clicked() && !sending;
                     cancel |= ui.add(Button::new(common::cancel()).ghost()).clicked();

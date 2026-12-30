@@ -1324,7 +1324,7 @@ pub(super) mod tests {
     /// while people in voice would lose it, and counts them: Kai and Mia
     /// hold it through Moderation alone, Lena owns the server. Cancelling
     /// keeps the switch and sends nothing; once Mia keeps it through
-    /// Stammgäste, the question counts only Kai, and "Abschalten" sends.
+    /// Stammgäste, the question counts only Kai, and "Ausschalten" sends.
     #[test]
     fn switching_off_a_voice_right_asks_when_it_disconnects_people() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
@@ -1339,11 +1339,8 @@ pub(super) mod tests {
         assert_eq!(
             p.question(),
             Some((
-                "„Sprachkanälen beitreten“ für „Moderation“ abschalten?".to_owned(),
-                Some(
-                    "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."
-                        .to_owned()
-                )
+                "„Sprachkanälen beitreten“ für „Moderation“ ausschalten?".to_owned(),
+                Some("2 Personen im Sprachkanal werden sofort getrennt.".to_owned())
             ))
         );
         p.reply(false);
@@ -1359,7 +1356,7 @@ pub(super) mod tests {
         let (_, message) = p.question().expect("asked");
         assert_eq!(
             message.as_deref(),
-            Some("1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.")
+            Some("1 Person im Sprachkanal wird sofort getrennt.")
         );
         p.reply(true);
         assert!(!p.shows(moderation, Permission::JoinVoice));
@@ -1409,7 +1406,7 @@ pub(super) mod tests {
         p.r = Roles::default();
         p.flip(lena, &[KAI], Choice::Base, Permission::GoLive, false);
         let (title, _) = p.question().expect("Kai loses it");
-        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ abschalten?");
+        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ ausschalten?");
         p.reply(false);
         // On never asks.
         p.r = Roles::default();
@@ -1497,8 +1494,8 @@ pub(super) mod tests {
         assert_eq!(
             p.question(),
             Some((
-                "„Server verwalten“ an deiner eigenen Rolle abschalten?".to_owned(),
-                Some("Du verlierst das Recht, wenn keine andere Rolle es hat.".to_owned())
+                "„Server verwalten“ an deiner eigenen Rolle ausschalten?".to_owned(),
+                Some("Ohne andere Rolle verlierst du das Recht.".to_owned())
             ))
         );
         p.reply(false);

@@ -370,7 +370,7 @@ mod tests {
                 "Aktive Mitglieder, Woche ab 21.12.2026: 3",
                 "allgemein: 1.284 Nachrichten",
                 "spiele: weniger als 3 Nachrichten",
-                "Noch keine Gespräche.",
+                "Noch keine Anrufe.",
             ] {
                 wait_for_label(&mut h, said);
             }
@@ -406,9 +406,9 @@ mod tests {
         use gelabber_i18n::server_settings::{stats_active_last, stats_active_now};
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let said = stats_active_last(Some(43), Some(Some(41)));
-        assert!(said.contains("43") && said.ends_with("2 mehr als in der Woche davor"));
+        assert!(said.contains("43") && said.ends_with("2 mehr als in der Vorwoche"));
         let said = stats_active_last(Some(41), Some(Some(43)));
-        assert!(said.ends_with("2 weniger als in der Woche davor"), "{said}");
+        assert!(said.ends_with("2 weniger als in der Vorwoche"), "{said}");
         for before in [None, Some(None)] {
             let said = stats_active_last(Some(43), before);
             assert!(said.ends_with("letzte Woche aktiv"), "{said}");

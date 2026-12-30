@@ -153,13 +153,13 @@ fn the_menu_and_its_groups_fit_every_window() {
         assert!(more.bottom() <= delete.top(), "{size}: {more} {delete}");
         h.key_press(Key::ArrowRight);
         h.run_steps(20);
-        for label in ["Erinnern…", "Als ungelesen markieren", "Melden"] {
+        for label in ["Erinnern …", "Als ungelesen markieren", "Melden"] {
             shown(&h, label);
         }
         // Esc closes the group, then the menu.
         h.key_press(Key::Escape);
         h.run_steps(20);
-        assert!(h.query_by_label("Erinnern…").is_none());
+        assert!(h.query_by_label("Erinnern …").is_none());
         shown(&h, "Mehr");
         h.key_press(Key::Escape);
         wait_for(&mut h, "the menu to close", |h| {
@@ -193,7 +193,7 @@ fn a_group_follows_the_pointer() {
 fn a_reminder_is_one_click_away() {
     let (_config, asked, mut h) = open("menu-later", egui::vec2(1280.0, 720.0));
     menu(&mut h, "Wer kommt?");
-    click(&mut h, "In 1 Stunde");
+    click(&mut h, "In 1 Std.");
     wait_for(&mut h, "what was set", |h| {
         h.query_by_label_contains("Erinnerung: ").is_some()
     });
@@ -261,7 +261,8 @@ fn someone_elses_message_asks_first() {
     menu(&mut h, "Wer kommt?");
     let delete = h.get_by_role_and_label(Role::MenuItem, "Löschen");
     let key = delete.accesskit_node().description();
-    assert_eq!(key.as_deref(), Some("Umschalt"));
+    let shift = crate::shortcuts::System::current().shift();
+    assert_eq!(key.as_deref(), Some(shift));
     click(&mut h, "Löschen");
     wait_for_label(&mut h, "Nachricht von Mia löschen?");
     assert_eq!(deletes(&asked), 0);

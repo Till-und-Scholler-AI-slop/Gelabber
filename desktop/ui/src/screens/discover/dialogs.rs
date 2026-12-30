@@ -111,7 +111,7 @@ fn request(ctx: &egui::Context, app: &AppCtx, form: &mut RequestForm) -> bool {
                 ui,
                 texts::request_submit(),
                 texts::request_sending(),
-                true,
+                form.message.there(form.required),
                 pending,
                 cooldown,
             );

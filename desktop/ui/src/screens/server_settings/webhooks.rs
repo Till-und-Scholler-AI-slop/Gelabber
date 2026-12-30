@@ -779,10 +779,7 @@ mod tests {
         act(&mut harness, "CI", "Bearbeiten");
         wait_for_label(&mut harness, "Webhook bearbeiten");
         click_last(&mut harness, Role::Switch, "Erwähnungen erlauben");
-        wait_for_text(
-            &mut harness,
-            "Das kann nur einschalten, wer selbst alle erwähnen darf.",
-        );
+        wait_for_text(&mut harness, "Dafür musst du selbst alle erwähnen dürfen.");
         assert_eq!(sent_to(&sent, &one), Some(json!({"allow_mentions": true})));
         sent.lock().clear();
 

@@ -31,7 +31,7 @@ crate::strings! {
     page_bans = "Gesperrt" | "Banned";
     page_audit = "Verlauf" | "History";
     page_bots = "Bots und Webhooks" | "Bots and webhooks";
-    page_handover = "Weitergeben oder löschen" | "Hand over or delete";
+    page_handover = "Weitergeben oder löschen" | "Transfer or delete";
     nav_back = "Zurück zum Server" | "Back to the server";
     leave_title = "Änderungen speichern?" | "Save changes?";
     leave_stay = "Weiter bearbeiten" | "Keep editing";
@@ -48,7 +48,7 @@ crate::strings! {
     roles_more = "Weitere Aktionen für die Rolle" | "More actions for the role";
     roles_tab_look = "Aussehen" | "Look";
     roles_tab_channels = "Kanäle" | "Channels";
-    safety_pause = "Pausieren…" | "Pause…";
+    safety_pause = "Pausieren …" | "Pause…";
     safety_pause_title = "Beitritte pausieren" | "Pause joining";
 
     // The section anchors; the ids stay German.
@@ -58,17 +58,19 @@ crate::strings! {
     section_members = "Mitglieder" | "Members";
 
     general_name_label = "Servername" | "Server name";
-    general_saving = "Speichert…" | "Saving…";
+    general_saving = "Wird gespeichert …" | "Saving…";
+    /// Prevents: expecting it to overrule what members chose.
     general_notify_hint = "Für alle ohne eigene Einstellung."
         | "For everyone without a setting of their own.";
     adult_label = "18+-Server" | "18+ server";
+    /// Prevents: taking the server out of the directory by accident.
     adult_hint = "Fragt nach dem Alter. Nicht im Verzeichnis."
         | "Asks for the age. Not in the directory.";
     /// The accent colour the server suggests (GEL-232).
     accent_label = "Akzentfarbe" | "Accent colour";
-    afk_channel_label = "AFK-Kanal" | "AFK channel";
-    afk_hidden = "Ein Kanal, den du nicht siehst" | "A channel you can’t see";
-    afk_time_label = "Zeit bis AFK" | "Time until AFK";
+    afk_channel_label = "Kanal für Abwesende" | "AFK channel";
+    afk_hidden = "Kanal für dich unsichtbar" | "Channel hidden from you";
+    afk_time_label = "Abwesend nach" | "Time until AFK";
     /// The text on top of the overview (GEL-156).
     welcome_text_label = "Willkommenstext" | "Welcome text";
     /// Of the welcome text and the rules.
@@ -76,21 +78,22 @@ crate::strings! {
     /// "Regeln" (GEL-160): the text, whether members have to accept it, and
     /// for the owner "Alle erneut fragen".
     rules_required_label = "Regeln müssen akzeptiert werden" | "Members must accept the rules";
+    /// Prevents: expecting members to be asked again.
     rules_required_hint = "Gilt nur für neue Mitglieder." | "Applies to new members only.";
     rules_ask_again = "Alle erneut fragen" | "Ask everyone again";
     rules_ask_again_title = "Alle erneut fragen?" | "Ask everyone again?";
-    rules_ask_again_message = "Alle außer dir können erst danach wieder schreiben und sprechen."
-        | "Everyone but you can write and talk again only after that.";
+    rules_ask_again_message = "Alle außer dir können erst danach wieder schreiben." | "Everyone but you can write again only after that.";
     rules_asked_again = "Alle werden gefragt." | "Everyone will be asked.";
     /// The lines that say who joined (GEL-138).
     welcome_label = "Willkommensnachrichten" | "Welcome messages";
+    /// Prevents: expecting a direct message.
     welcome_hint = "Zeigt im Kanal, wer beitritt." | "Shows in the channel who joins.";
     welcome_no_channel = "Dafür braucht der Server einen Textkanal."
         | "The server needs a text channel for this.";
     welcome_channel_label = "Kanal für Willkommensnachrichten" | "Channel for welcome messages";
     welcome_limited = "Neue Mitglieder sehen diesen Kanal nicht."
         | "New members can’t see this channel.";
-    icon_uploading = "Lädt hoch…" | "Uploading…";
+    icon_uploading = "Wird hochgeladen …" | "Uploading…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
     banner_pick_label = "Banner auswählen" | "Choose banner";
 
@@ -98,13 +101,13 @@ crate::strings! {
     bots_title = "Bots" | "Bots";
     webhooks_title = "Webhooks" | "Webhooks";
     bots_docs = "Anleitung für Programme" | "Guide for programs";
-    bots_loading = "Bots werden geladen…" | "Loading bots…";
+    bots_loading = "Bots werden geladen …" | "Loading bots…";
     bots_load_failed = "Bots nicht geladen." | "Bots not loaded.";
     bots_empty = "Noch keine Bots." | "No bots yet.";
     /// At ten, the most a server may have.
     bots_full = "Höchstens 10 Bots." | "At most 10 bots.";
     bots_create = "Bot erstellen" | "Create bot";
-    bots_creating = "Wird erstellt…" | "Creating…";
+    bots_creating = "Wird erstellt …" | "Creating…";
     bots_name_label = "Name" | "Name";
     bots_unused = "Token noch nicht benutzt" | "Token not used yet";
     bots_edit = "Bot bearbeiten" | "Edit bot";
@@ -114,15 +117,15 @@ crate::strings! {
     bots_token_confirm = "Neues Token" | "New token";
     bots_token_refused = "Dieser Bot hat mehr Rechte als du."
         | "This bot has more permissions than you.";
-    bots_secret_lead = "Kopiere das Token jetzt, du siehst es nur hier."
-        | "Copy the token now, it is shown only here.";
+    /// Prevents: closing the dialog without the token.
+    bots_secret_lead = "Nur jetzt sichtbar. Kopiere das Token." | "Visible only now. Copy the token.";
     bots_secret_field = "Token" | "Token";
     bots_secret_copy = "Token kopieren" | "Copy token";
     secret_done = "Fertig" | "Done";
     bots_delete_message = "Seine Nachrichten bleiben." | "Its messages stay.";
     // Integrationen: addresses other services post to (GEL-337).
     webhooks_docs = "Anleitung für Dienste" | "Guide for services";
-    webhooks_loading = "Webhooks werden geladen…" | "Loading webhooks…";
+    webhooks_loading = "Webhooks werden geladen …" | "Loading webhooks…";
     webhooks_load_failed = "Webhooks nicht geladen." | "Webhooks not loaded.";
     webhooks_empty = "Noch keine Webhooks." | "No webhooks yet.";
     /// At ten, the most a channel may have, or fifty, a server's.
@@ -133,76 +136,88 @@ crate::strings! {
     webhooks_edit = "Webhook bearbeiten" | "Edit webhook";
     webhooks_picture_pick = "Bild für den Webhook auswählen" | "Choose a picture for the webhook";
     webhooks_mentions = "Erwähnungen erlauben" | "Allow mentions";
+    /// Prevents: letting a program notify everyone.
     webhooks_mentions_hint = "Darf @everyone, @here und Rollen erwähnen."
         | "May mention @everyone, @here and roles.";
-    webhooks_mentions_refused = "Das kann nur einschalten, wer selbst alle erwähnen darf."
-        | "Only someone who may mention everyone can turn this on.";
+    webhooks_mentions_refused = "Dafür musst du selbst alle erwähnen dürfen." | "You must be allowed to mention everyone yourself.";
     webhooks_token_message = "Die alte Adresse gilt dann nicht mehr."
         | "The old address stops working.";
     webhooks_token_confirm = "Neue Adresse" | "New address";
     webhooks_token_refused = "Dieser Webhook hat mehr Rechte als du."
         | "This webhook has more permissions than you.";
-    webhooks_secret_lead = "Kopiere die Adresse jetzt, du siehst sie nur hier."
-        | "Copy the address now, it is shown only here.";
+    /// Prevents: closing the dialog without the address.
+    webhooks_secret_lead = "Nur jetzt sichtbar. Kopiere die Adresse." | "Visible only now. Copy the address.";
     webhooks_secret_field = "Adresse" | "Address";
     webhooks_secret_copy = "Adresse kopieren" | "Copy address";
     webhooks_delete_message = "Seine Nachrichten bleiben." | "Its messages stay.";
     emoji_add = "Emoji hinzufügen" | "Add emoji";
     emoji_pick_label = "Bild für das Emoji auswählen" | "Choose a picture for the emoji";
     emoji_name_label = "Name" | "Name";
+    /// Prevents: a name that is refused.
     emoji_name_hint = "2 bis 32 Buchstaben, Ziffern oder Unterstriche."
         | "2 to 32 letters, digits or underscores.";
-    emoji_name_invalid = "Nur 2 bis 32 Buchstaben (a–z), Ziffern oder Unterstriche."
-        | "Only 2 to 32 letters (a–z), digits or underscores.";
+    emoji_name_invalid = "2 bis 32 Buchstaben (a–z), Ziffern oder Unterstriche." | "2 to 32 letters (a–z), digits or underscores.";
     emoji_name_taken = "Ein Emoji dieses Servers heißt schon so."
         | "An emoji of this server already has this name.";
     emoji_delete_message = "Reaktionen damit verschwinden." | "Reactions with it disappear.";
     emoji_submit = "Hinzufügen" | "Add";
-    emoji_adding = "Wird hinzugefügt…" | "Adding…";
+    emoji_adding = "Wird hinzugefügt …" | "Adding…";
     emoji_rename = "Emoji umbenennen" | "Rename emoji";
     emoji_too_large = "Das Bild darf höchstens 256 KiB groß sein."
         | "The picture can be 256 KiB at most.";
     emoji_animated = "Animierte Bilder gehen nicht." | "Animated pictures don’t work.";
 
     permission_administrator_label = "Administrator" | "Administrator";
+    /// Prevents: giving away more than intended.
     permission_administrator_hint = "Alle Rechte, alle Kanäle." | "All permissions, all channels.";
     permission_view_channels_label = "Kanäle sehen" | "View channels";
+    /// Prevents: locking the role out of everything.
     permission_view_channels_hint = "Ohne dieses Recht ist kein Kanal sichtbar."
         | "Without it, no channel is visible.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
+    /// Prevents: giving away more than intended.
     permission_manage_server_hint = "Name, Bild, Beschreibung, Einladungen und Rollen ändern."
         | "Change name, picture, description, invites and roles.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
-    permission_manage_channels_hint = "Anlegen, ändern, löschen, auf Rollen beschränken."
+    /// Prevents: giving away more than intended.
+    permission_manage_channels_hint = "Erstellen, ändern, löschen, auf Rollen beschränken."
         | "Create, change, delete, limit to roles.";
     permission_manage_messages_label = "Nachrichten löschen" | "Delete messages";
+    /// Prevents: taking it for deleting alone.
     permission_manage_messages_hint = "Auch Vorschauen entfernen und anpinnen."
         | "Also remove previews and pin.";
     permission_pin_messages_label = "Nachrichten anpinnen" | "Pin messages";
     permission_mention_everyone_label = "@everyone und @here" | "@everyone and @here";
+    /// Prevents: letting anyone notify the whole server.
     permission_mention_everyone_hint = "Alle auf einmal benachrichtigen."
         | "Notify everyone at once.";
     permission_send_messages_label = "Nachrichten schreiben" | "Send messages";
     permission_send_files_label = "Dateien senden" | "Send files";
     permission_add_reactions_label = "Reagieren" | "Add reactions";
     permission_embed_links_label = "Link-Vorschauen" | "Embed links";
+    /// Prevents: taking it for the right to send links.
     permission_embed_links_hint = "Eigene Links zeigen Titel und Bild."
         | "Own links show title and picture.";
-    permission_read_history_label = "Verlauf lesen" | "Read message history";
+    permission_read_history_label = "Ältere Nachrichten lesen" | "Read older messages";
+    /// Prevents: taking it for the right to read at all.
     permission_read_history_hint = "Nachrichten von vor dem Beitritt lesen."
         | "Read messages from before joining.";
     permission_join_voice_label = "Sprachkanälen beitreten" | "Join voice channels";
     permission_speak_label = "Sprechen" | "Speak";
     permission_camera_label = "Kamera" | "Camera";
-    permission_voice_activity_label = "Sprachaktivität" | "Voice activity";
+    permission_voice_activity_label = "Sprachaktivierung" | "Voice activity";
+    /// Prevents: muting members who have no key set.
     permission_voice_activity_hint = "Ohne dieses Recht nur Push-to-Talk."
         | "Without it, push-to-talk only.";
     permission_go_live_label = "Live gehen" | "Go Live";
+    /// Prevents: taking it for the camera.
     permission_go_live_hint = "Bildschirm oder Fenster zeigen." | "Show a screen or window.";
     permission_moderate_members_label = "Mitglieder moderieren" | "Moderate members";
+    /// Prevents: giving away more than intended.
     permission_moderate_members_hint = "Entfernen, sperren, Beitrittsanfragen beantworten."
         | "Remove, ban, answer join requests.";
     permission_create_invites_label = "Einladen" | "Create invites";
+    /// Prevents: taking it for inviting bots.
     permission_create_invites_hint = "Einladungslinks erstellen." | "Create invite links.";
 
     roles_new = "Neue Rolle" | "New role";
@@ -215,8 +230,10 @@ crate::strings! {
     /// The option that lets members give themselves the role (GEL-163).
     roles_self_assignable_label = "Mitglieder können sie selbst wählen"
         | "Members can choose it themselves";
+    /// Prevents: looking for where members choose.
     roles_self_assignable_hint = "Steht unter „Rollen wählen“ im Servermenü."
         | "Listed under “Choose roles” in the server menu.";
+    /// Prevents: looking for why the switch is off.
     roles_self_assignable_note = "Nur für Rollen ohne Rechte" | "Only for roles without permissions";
     /// Why such a role's permission switches are off.
     roles_self_assignable_lock = "Selbst wählbare Rollen haben keine Rechte."
@@ -242,7 +259,7 @@ crate::strings! {
     roles_color_none = "Keine Farbe" | "No colour";
     /// A role's names in one colour or as a gradient (GEL-82).
     roles_color_single = "Einfarbig" | "Single colour";
-    roles_color_gradient = "Verlauf" | "Gradient";
+    roles_color_gradient = "Farbverlauf" | "Gradient";
     roles_color2_label = "Zweite Farbe" | "Second colour";
     /// One standard emoji after its holders' names (GEL-82).
     roles_icon_label = "Rollensymbol" | "Role icon";
@@ -255,20 +272,17 @@ crate::strings! {
     roles_own_manage_server = "Du würdest dir „Server verwalten“ selbst wegnehmen."
         | "You would take “Manage server” away from yourself.";
     roles_owner_only = "Nur der Inhaber" | "Owner only";
-    roles_administrator_message = "Bekommt alle Rechte. Löschen und übergeben kann weiter nur der Inhaber."
-        | "Gets every permission. Only the owner can still delete it and hand it over.";
+    roles_administrator_message = "Bekommt alle Rechte, nur nicht Löschen und Übergeben." | "Gets every permission except deleting and transferring.";
     roles_administrator_confirm = "Administrator geben" | "Grant Administrator";
     roles_undo = "Rückgängig" | "Undo";
-    roles_voice_off_confirm = "Abschalten" | "Switch off";
+    roles_voice_off_confirm = "Ausschalten" | "Turn off";
     roles_view_off_title = "„Kanäle sehen“ ausschalten?" | "Turn off “View channels”?";
     roles_view_off_base_message = "Mitglieder ohne andere Rolle sehen dann keinen Kanal."
         | "Members without another role then see no channel.";
     roles_view_off_confirm = "Ausschalten" | "Turn off";
-    roles_own_manage_title = "„Server verwalten“ an deiner eigenen Rolle abschalten?"
-        | "Switch off “Manage server” on your own role?";
-    roles_own_manage_message = "Du verlierst das Recht, wenn keine andere Rolle es hat."
-        | "You lose the permission unless another role has it.";
-    roles_own_manage_confirm = "Abschalten" | "Switch off";
+    roles_own_manage_title = "„Server verwalten“ an deiner eigenen Rolle ausschalten?" | "Turn off “Manage server” on your own role?";
+    roles_own_manage_message = "Ohne andere Rolle verlierst du das Recht." | "Without another role you lose the permission.";
+    roles_own_manage_confirm = "Ausschalten" | "Turn off";
     roles_members_add = "Mitglieder hinzufügen" | "Add members";
     roles_members_search = "Mitglieder suchen" | "Search members";
     roles_members_empty = "Noch niemand." | "Nobody yet.";
@@ -279,7 +293,7 @@ crate::strings! {
     /// (GEL-110).
     roles_preview = "Als diese Rolle ansehen" | "View as this role";
     /// The channels a custom role adds to "Alle Mitglieder" (GEL-110).
-    roles_reach_unlocks = "Schaltet frei" | "Unlocks";
+    roles_reach_unlocks = "Sieht diese Kanäle" | "Sees these channels";
     /// The channels "Alle Mitglieder" sees (GEL-110).
     roles_reach_sees = "Sieht" | "Sees";
     roles_reach_writes = "Darf schreiben in" | "May write in";
@@ -288,10 +302,11 @@ crate::strings! {
 
     invites_create = "Neuen Link erstellen" | "Create new link";
     approval_label = "Beitritt nur mit Freigabe" | "Join only with approval";
+    /// Prevents: expecting every link to ask.
     approval_hint = "Links von Moderatoren lassen weiter direkt beitreten."
         | "Moderators’ links still let people join directly.";
     approval_admits_directly = "Direkter Beitritt" | "Joins directly";
-    invites_loading = "Lade Einladungen…" | "Loading invites…";
+    invites_loading = "Einladungen werden geladen …" | "Loading invites…";
     invites_load_failed = "Einladungen nicht geladen." | "Invites didn’t load.";
     invites_empty = "Keine aktiven Einladungen." | "No active invites.";
     invites_revoke_title = "Link widerrufen?" | "Revoke link?";
@@ -319,7 +334,7 @@ crate::strings! {
     members_role_none = "Keine Rolle" | "No role";
     members_invite = "Einladung" | "Invite";
     members_invite_all = "Alle Einladungen" | "All invites";
-    members_none_match = "Keine Mitglieder gefunden" | "No members match";
+    members_none_match = "Keine Mitglieder gefunden." | "No members found.";
     // How a member joined, for moderators (GEL-166).
     members_via_directory = "Verzeichnis" | "Directory";
     members_via_request = "Beitrittsanfrage" | "Join request";
@@ -327,6 +342,7 @@ crate::strings! {
     members_via_unknown = "Unbekannt" | "Unknown";
 
     /// What a ban does and does not stop (GEL-121).
+    /// Prevents: expecting a second account to be kept out.
     bans_hint = "Gilt für das Konto, nicht für das Gerät."
         | "Applies to the account, not the device.";
     /// Under the hint, for `manage_server` while someone is banned
@@ -335,8 +351,8 @@ crate::strings! {
     bans_revoke_all_title = "Alle aktiven Einladungslinks widerrufen?" | "Revoke all active invite links?";
     bans_revoke_all_message = "Mit diesen Links kann niemand mehr beitreten."
         | "Nobody can join with these links any more.";
-    bans_revoke_all_none = "Keine aktiven Einladungslinks" | "No active invite links";
-    bans_loading = "Lade Sperren…" | "Loading bans…";
+    bans_revoke_all_none = "Keine aktiven Einladungslinks." | "No active invite links.";
+    bans_loading = "Sperren werden geladen …" | "Loading bans…";
     bans_load_failed = "Sperren nicht geladen." | "Bans didn’t load.";
     bans_empty = "Niemand ist gesperrt." | "Nobody is banned.";
     bans_unban_message = "Kann mit einer Einladung wieder beitreten."
@@ -345,6 +361,7 @@ crate::strings! {
     /// [`bans_banned_by`] for a ban whose issuer's account is gone (GEL-118).
     bans_deleted_account = "Gesperrt von einem gelöschten Konto" | "Banned by a deleted account";
 
+    /// Prevents: deleting the server to leave it.
     danger_owner_hint = "Lässt sich nicht rückgängig machen." | "This can’t be undone.";
     danger_delete_message = "Löscht alle Kanäle und Nachrichten."
         | "Deletes all channels and messages.";
@@ -369,12 +386,13 @@ crate::strings! {
 
     // Handing the server on (web serverSettings transfer.*, #519).
     transfer_title = "Server übergeben" | "Transfer server";
+    /// Prevents: fearing to lose the server altogether.
     transfer_hint = "Du bleibst Mitglied." | "You stay a member.";
     transfer_no_member = "Lade zuerst jemanden ein." | "Invite someone first.";
-    transfer_open = "Übergeben…" | "Transfer…";
+    transfer_open = "Übergeben …" | "Transfer…";
     transfer_member = "Neuer Inhaber" | "New owner";
     transfer_submit = "Übergeben" | "Transfer";
-    transfer_pending = "Wird übergeben…" | "Transferring…";
+    transfer_pending = "Wird übergeben …" | "Transferring…";
     transfer_message = "Nur der neue Inhaber kann das rückgängig machen."
         | "Only the new owner can undo this.";
     transfer_search = "Neuen Inhaber suchen" | "Search for the new owner";
@@ -385,24 +403,23 @@ crate::strings! {
     // Inaktive Mitglieder entfernen (web serverSettings prune.*, GEL-126).
     prune_open = "Inaktive entfernen" | "Remove inactive";
     prune_title = "Inaktive Mitglieder entfernen" | "Remove inactive members";
+    /// Prevents: removing members who are only quiet.
     prune_hint = "Ohne Nachricht, Reaktion oder Anruf in dieser Zeit."
         | "No message, reaction or call in this time.";
     prune_days = "Zeitraum ohne Aktivität" | "Inactive for";
     prune_roles = "Mitglieder mit Rollen einbeziehen" | "Include members with roles";
-    prune_counting = "Wird gezählt…" | "Counting…";
+    prune_counting = "Wird gezählt …" | "Counting…";
     prune_count_failed = "Anzahl nicht geladen." | "Count didn’t load.";
     prune_submit = "Entfernen" | "Remove";
-    prune_pending = "Wird entfernt…" | "Removing…";
+    prune_pending = "Wird entfernt …" | "Removing…";
     prune_confirm_message = "Sie werden nicht gesperrt." | "They are not banned.";
 
     // Verzeichnis (web serverSettings directory.* and joinRequests.*, #520).
     section_directory = "Verzeichnis" | "Directory";
-    directory_off = "Das Verzeichnis ist auf dieser Instanz ausgeschaltet."
-        | "The directory is switched off on this instance.";
-    directory_loading = "Lade den Eintrag…" | "Loading the listing…";
+    directory_off = "Der Betreiber hat das Verzeichnis ausgeschaltet." | "The operator has switched the directory off.";
+    directory_loading = "Eintrag wird geladen …" | "Loading the listing…";
     directory_load_failed = "Eintrag nicht geladen." | "Listing didn’t load.";
-    directory_delisted = "Der Betreiber hat diesen Server aus dem Verzeichnis genommen."
-        | "The operator has removed this server from the directory.";
+    directory_delisted = "Vom Betreiber aus dem Verzeichnis genommen." | "Removed from the directory by the operator.";
     directory_adult = "18+-Server stehen nicht im Verzeichnis."
         | "18+ servers are not in the directory.";
     directory_listed = "Im Verzeichnis zeigen" | "Show in the directory";
@@ -415,10 +432,10 @@ crate::strings! {
         | "The description is too long.";
     directory_language = "Sprache" | "Language";
     directory_language_pick = "Sprache wählen" | "Choose a language";
-    directory_language_required = "Bitte eine Sprache wählen." | "Please choose a language.";
-    directory_topic = "Thema" | "Topic";
-    directory_topic_pick = "Thema wählen" | "Choose a topic";
-    directory_topic_required = "Bitte ein Thema wählen." | "Please choose a topic.";
+    directory_language_required = "Wähle eine Sprache." | "Choose a language.";
+    directory_topic = "Kategorie" | "Category";
+    directory_topic_pick = "Kategorie wählen" | "Choose a category";
+    directory_topic_required = "Wähle eine Kategorie." | "Choose a category.";
     directory_join_mode = "Beitritt" | "Joining";
     directory_join_open = "Offen" | "Open";
     directory_join_request = "Auf Anfrage" | "On request";
@@ -430,12 +447,13 @@ crate::strings! {
     directory_prompt_too_long = "Die Frage ist zu lang." | "The question is too long.";
     directory_message_required = "Nachricht erforderlich" | "Message required";
     directory_tag = "Server-Tag" | "Server tag";
+    /// Prevents: a tag that is refused.
     directory_tag_hint = "2 bis 4 Buchstaben oder Ziffern." | "2 to 4 letters or digits.";
     directory_tag_emoji = "Emoji für das Server-Tag" | "Emoji for the server tag";
     directory_tag_required = "2 bis 4 Buchstaben oder Ziffern." | "2 to 4 letters or digits.";
     directory_tag_invalid = "2 bis 4 Buchstaben oder Ziffern." | "2 to 4 letters or digits.";
     join_requests_title = "Beitrittsanfragen" | "Join requests";
-    join_requests_loading = "Lade Anfragen…" | "Loading requests…";
+    join_requests_loading = "Anfragen werden geladen …" | "Loading requests…";
     join_requests_load_failed = "Anfragen nicht geladen." | "Requests didn’t load.";
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
@@ -443,18 +461,16 @@ crate::strings! {
     join_requests_ask = "Rückfrage stellen" | "Ask a question";
     join_requests_via_invite = "über eine Einladung" | "via an invite";
     join_requests_open = "Offen" | "Open";
-    join_requests_history = "Verlauf" | "History";
+    join_requests_history = "Frühere Anfragen" | "Earlier requests";
     join_requests_decline_all = "Alle ablehnen" | "Decline all";
     join_requests_decline_all_message = "Erneut anfragen geht erst nach 7 Tagen."
         | "They can ask again only after 7 days.";
-    join_requests_history_loading = "Lade den Verlauf…" | "Loading the history…";
-    join_requests_history_failed = "Verlauf nicht geladen." | "History didn’t load.";
-    join_requests_history_empty = "Keine Anfragen in den letzten 30 Tagen."
-        | "No requests in the last 30 days.";
-    join_requests_history_more_failed = "Weitere Einträge konnten nicht geladen werden."
-        | "More entries couldn’t be loaded.";
+    join_requests_history_loading = "Anfragen werden geladen …" | "Loading requests…";
+    join_requests_history_failed = "Frühere Anfragen nicht geladen." | "Earlier requests not loaded.";
+    join_requests_history_empty = "In 30 Tagen keine Anfragen." | "No requests in 30 days.";
+    join_requests_history_more_failed = "Weitere Anfragen nicht geladen." | "More requests not loaded.";
     join_requests_more = "Mehr laden" | "Load more";
-    join_requests_loading_more = "Lädt…" | "Loading…";
+    join_requests_loading_more = "Wird geladen …" | "Loading…";
     join_requests_accepted = "Angenommen" | "Accepted";
     join_requests_declined = "Abgelehnt" | "Declined";
 
@@ -462,7 +478,7 @@ crate::strings! {
     // Vorlagen (GEL-142).
     // Statistik (GEL-288).
     section_stats = "Statistik" | "Statistics";
-    stats_loading = "Lade die Statistik…" | "Loading the statistics…";
+    stats_loading = "Statistik wird geladen …" | "Loading the statistics…";
     stats_load_failed = "Statistik nicht geladen." | "Statistics didn’t load.";
     stats_active = "Aktive Mitglieder" | "Active members";
     stats_joins = "Neue Mitglieder" | "New members";
@@ -473,7 +489,7 @@ crate::strings! {
     stats_voice_channels = "Aktivste Sprachkanäle, 4 Wochen"
         | "Most active voice channels, 4 weeks";
     stats_no_messages = "Noch keine Nachrichten." | "No messages yet.";
-    stats_no_voice = "Noch keine Gespräche." | "No calls yet.";
+    stats_no_voice = "Noch keine Anrufe." | "No calls yet.";
     stats_few_messages = "weniger als 3 Nachrichten" | "fewer than 3 messages";
     stats_few_minutes = "weniger als 3 Minuten" | "fewer than 3 minutes";
 
@@ -489,7 +505,7 @@ crate::strings! {
         | "Without messages, members and pictures.";
     template_limited = "Der Link verrät auch diese eingeschränkten Kanäle:"
         | "The link also reveals these limited channels:";
-    template_saving = "Speichern…" | "Saving…";
+    template_saving = "Wird gespeichert …" | "Saving…";
     template_created = "Vorlagenlink erstellt." | "Template link created.";
     template_synced = "Vorlagenlink abgeglichen." | "Template link synced.";
     template_delete = "Löschen" | "Delete";
@@ -497,10 +513,9 @@ crate::strings! {
     template_delete_message = "Server daraus bleiben." | "Servers made from it stay.";
     template_deleted = "Vorlagenlink gelöscht." | "Template link deleted.";
     template_delete_failed = "Vorlagenlink nicht gelöscht." | "Template link not deleted.";
-    template_copy_failed = "Kopieren fehlgeschlagen. Kopiere den Link manuell."
-        | "Copying failed. Copy the link manually.";
+    template_copy_failed = "Nicht kopiert. Kopiere den Link von Hand." | "Not copied. Copy the link by hand.";
     section_flags = "Gemeldete Nachrichten" | "Flagged messages";
-    flags_loading = "Meldungen werden geladen…" | "Loading flags…";
+    flags_loading = "Meldungen werden geladen …" | "Loading flags…";
     flags_load_failed = "Meldungen nicht geladen." | "Reports didn’t load.";
     flags_by_unnamed = "Gemeldet, ohne Namen" | "Flagged, name not shown";
     flags_empty = "Keine offenen Meldungen." | "No open flags.";
@@ -509,33 +524,36 @@ crate::strings! {
     flags_done = "Erledigt" | "Done";
     flags_delete = "Nachricht löschen" | "Delete message";
     safety_mention_label = "Erwähnungen pro Nachricht" | "Mentions per message";
+    /// Prevents: a number that is refused, or 0 for no limit.
     safety_mention_hint = "5 bis 100, leer heißt kein Limit." | "5 to 100, empty means no limit.";
     safety_words_label = "Gesperrte Wörter in Namen" | "Blocked words in names";
-    safety_words_hint = "Ein Wort pro Zeile. Zählt auch als Teil eines Namens."
-        | "One word per line. Also counts as part of a name.";
+    /// Prevents: separating the words with commas.
+    safety_words_hint = "Ein Wort pro Zeile, auch als Namensteil." | "One word per line, also as part of a name.";
     safety_mention_invalid = "5 bis 100 oder leer." | "5 to 100 or empty.";
     safety_words_too_many = "Höchstens 100 Wörter." | "At most 100 words.";
     safety_words_too_long = "Ein Wort darf höchstens 32 Zeichen haben."
         | "A word can have at most 32 characters.";
     safety_words_invalid = "Enthält nicht erlaubte Zeichen."
         | "Contains characters that aren’t allowed.";
-    safety_loading = "Lade die Einstellungen…" | "Loading the settings…";
+    safety_loading = "Einstellungen werden geladen …" | "Loading the settings…";
     safety_load_failed = "Einstellungen nicht geladen." | "Settings didn’t load.";
     /// The marker on a member whose name holds a blocked word.
     safety_flagged = "Name enthält ein gesperrtes Wort" | "Name contains a blocked word";
     /// Raid protection (GEL-157): how long new members wait, and how old
     /// an account must be, before they write, react or join voice.
     safety_wait_label = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
+    /// Prevents: expecting new members to be kept out.
     safety_wait_hint = "Neue Mitglieder können so lange nur lesen."
         | "New members can only read that long.";
     safety_age_label = "Konto muss älter sein als" | "Account must be older than";
+    /// Prevents: expecting younger accounts to be kept out.
     safety_age_hint = "Jüngere Konten können nur lesen." | "Newer accounts can only read.";
     safety_off = "Aus" | "Off";
-    safety_5_minutes = "5 Minuten" | "5 minutes";
-    safety_10_minutes = "10 Minuten" | "10 minutes";
-    safety_1_hour = "1 Stunde" | "1 hour";
+    safety_5_minutes = "5 Min." | "5 min";
+    safety_10_minutes = "10 Min." | "10 min";
+    safety_1_hour = "1 Std." | "1 h";
     safety_1_day = "1 Tag" | "1 day";
-    safety_7_days = "7 Tage" | "7 days";
+    safety_7_days = "1 Woche" | "1 week";
     // Audit-Log (GEL-140): who did what in the server, newest first.
     audit_filter_person = "Person" | "Person";
     audit_filter_kind = "Art" | "Kind";
@@ -547,13 +565,12 @@ crate::strings! {
     audit_kind_invite = "Einladungen" | "Invites";
     audit_kind_server = "Server" | "Server";
     audit_kind_message = "Nachrichten" | "Messages";
-    audit_loading = "Lade Audit-Log…" | "Loading the audit log…";
-    audit_load_failed = "Das Audit-Log konnte nicht geladen werden."
-        | "The audit log couldn’t be loaded.";
+    audit_loading = "Verlauf wird geladen …" | "Loading the history…";
+    audit_load_failed = "Verlauf nicht geladen." | "History not loaded.";
     audit_empty = "Noch keine Einträge." | "No entries yet.";
     audit_empty_filtered = "Keine Einträge für diese Filter." | "No entries match these filters.";
     audit_more = "Mehr laden" | "Load more";
-    audit_more_loading = "Lädt…" | "Loading…";
+    audit_more_loading = "Wird geladen …" | "Loading…";
     audit_deleted_account = "Gelöschtes Konto" | "Deleted account";
     audit_on = "an" | "on";
     audit_off = "aus" | "off";
@@ -702,7 +719,7 @@ crate::strings! {
     audit_field_color = "Farbe" | "Colour";
     audit_field_color2 = "Zweite Farbe" | "Second colour";
     audit_field_icon = "Rollensymbol" | "Role icon";
-    audit_field_permissions = "Berechtigungen" | "Permissions";
+    audit_field_permissions = "Rechte" | "Permissions";
     audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
     audit_field_mentionable = "Erwähnbar" | "Mentionable";
     audit_field_self_assignable = "Selbst wählbar" | "Members can pick it";
@@ -718,7 +735,7 @@ crate::strings! {
     audit_field_listed = "Im Verzeichnis" | "In the directory";
     audit_field_description = "Beschreibung" | "Description";
     audit_field_language = "Sprache" | "Language";
-    audit_field_topic = "Thema" | "Topic";
+    audit_field_topic = "Kategorie" | "Category";
     audit_field_join_mode = "Beitritt" | "Joining";
     audit_field_request_prompt = "Frage an Anfragende" | "Question for requesters";
     audit_field_message_required = "Nachricht erforderlich" | "Message required";
@@ -949,10 +966,10 @@ pub fn bans_reason(reason: &str) -> String {
     }
 }
 
-/// "{name} wieder zulassen?"
+/// "{name} entsperren?"
 pub fn bans_unban_title(name: &str) -> String {
     match get() {
-        Locale::De => format!("{name} wieder zulassen?"),
+        Locale::De => format!("{name} entsperren?"),
         Locale::En => format!("Let {name} back in?"),
     }
 }
@@ -976,12 +993,8 @@ pub fn danger_leave_title(name: &str) -> String {
 /// Since when the statistics count, and how to read them (GEL-288).
 pub fn stats_since(date: &str) -> String {
     match get() {
-        Locale::De => format!(
-            "Gezählt seit dem {date}. „<3“ steht für weniger als 3, damit niemand erkennbar ist."
-        ),
-        Locale::En => format!(
-            "Counted since {date}. “<3” stands for fewer than 3, so that nobody can be recognised."
-        ),
+        Locale::De => format!("Gezählt seit {date}. „<3“ heißt weniger als 3."),
+        Locale::En => format!("Counted since {date}. “<3” means fewer than 3."),
     }
 }
 
@@ -1006,7 +1019,7 @@ pub fn stats_active_now(count: Option<u64>) -> String {
     }
 }
 
-/// "43 waren letzte Woche aktiv, 2 mehr als in der Woche davor".
+/// "43 waren letzte Woche aktiv, 2 mehr als in der Vorwoche".
 pub fn stats_active_last(count: Option<u64>, before: Option<Option<u64>>) -> String {
     use std::cmp::Ordering::{Equal, Greater, Less};
     let active = active(count);
@@ -1018,9 +1031,9 @@ pub fn stats_active_last(count: Option<u64>, before: Option<Option<u64>>) -> Str
     if let (Some(now), Some(Some(before))) = (count, before) {
         let n = crate::intl::count(now.abs_diff(before));
         said += &match (get(), now.cmp(&before)) {
-            (Locale::De, Greater) => format!(", {n} mehr als in der Woche davor"),
-            (Locale::De, Less) => format!(", {n} weniger als in der Woche davor"),
-            (Locale::De, Equal) => ", so viele wie in der Woche davor".into(),
+            (Locale::De, Greater) => format!(", {n} mehr als in der Vorwoche"),
+            (Locale::De, Less) => format!(", {n} weniger als in der Vorwoche"),
+            (Locale::De, Equal) => ", wie in der Vorwoche".into(),
             (Locale::En, Greater) => format!(", {n} more than the week before"),
             (Locale::En, Less) => format!(", {n} fewer than the week before"),
             (Locale::En, Equal) => ", as many as the week before".into(),
@@ -1063,10 +1076,10 @@ pub fn template_updated(date: &str) -> String {
     }
 }
 
-/// "Kopieren ging nicht. Der Code ist {code}."
+/// "Nicht kopiert. Der Code ist {code}."
 pub fn invites_copy_failed(code: &str) -> String {
     match get() {
-        Locale::De => format!("Kopieren ging nicht. Der Code ist {code}."),
+        Locale::De => format!("Nicht kopiert. Der Code ist {code}."),
         Locale::En => format!("Couldn’t copy. The code is {code}."),
     }
 }
@@ -1197,12 +1210,12 @@ pub fn roles_move_down(name: &str) -> String {
     }
 }
 
-/// "„{permission}“ für „{role}“ abschalten?": switching off a voice
+/// "„{permission}“ für „{role}“ ausschalten?": switching off a voice
 /// right that disconnects people.
 pub fn roles_voice_off_title(permission: &str, role: &str) -> String {
     match get() {
-        Locale::De => format!("„{permission}“ für „{role}“ abschalten?"),
-        Locale::En => format!("Switch off “{permission}” for “{role}”?"),
+        Locale::De => format!("„{permission}“ für „{role}“ ausschalten?"),
+        Locale::En => format!("Turn off “{permission}” for “{role}”?"),
     }
 }
 
@@ -1213,16 +1226,13 @@ pub fn roles_voice_off_message(count: u64) -> String {
     match get() {
         Locale::De => plural(
             count,
-            "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.".to_owned(),
-            format!("{n} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."),
+            "1 Person im Sprachkanal wird sofort getrennt.".to_owned(),
+            format!("{n} Personen im Sprachkanal werden sofort getrennt."),
         ),
         Locale::En => plural(
             count,
-            "1 person in a voice channel loses the permission and is disconnected at once."
-                .to_owned(),
-            format!(
-                "{n} people in a voice channel lose the permission and are disconnected at once."
-            ),
+            "1 person in a voice channel is disconnected at once.".to_owned(),
+            format!("{n} people in a voice channel are disconnected at once."),
         ),
     }
 }
@@ -1304,6 +1314,7 @@ pub fn prune_confirm_title(count: u64) -> String {
 }
 
 /// The hint under `confirm_name_label`: the name as it has to be typed.
+/// Prevents: deleting the wrong server.
 pub fn confirm_name_hint(name: &str) -> String {
     match get() {
         Locale::De => format!("Gib „{name}“ ein, um zu bestätigen."),
@@ -1395,8 +1406,8 @@ pub fn join_requests_count(count: u64) -> String {
 /// A choice of "Zeit bis AFK" (GEL-198), always of several minutes.
 pub fn afk_minutes(minutes: u32) -> String {
     match get() {
-        Locale::De => format!("{minutes} Minuten"),
-        Locale::En => format!("{minutes} minutes"),
+        Locale::De => format!("{minutes} Min."),
+        Locale::En => format!("{minutes} min"),
     }
 }
 

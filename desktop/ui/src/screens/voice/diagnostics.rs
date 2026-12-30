@@ -1313,7 +1313,7 @@ mod tests {
         state.mic_input = Some(String::new());
         assert_eq!(
             processing_message(&state, "browser", "usb"),
-            "WebRTC-Filter; Standardmikrofon"
+            "WebRTC-Filter, Standardmikrofon"
         );
         assert_eq!(processing_message(&state, "enhanced", ""), "Standard");
         state.mic = MicStatus::Unavailable;
@@ -1511,7 +1511,7 @@ mod tests {
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es erneut."
+            "Statt „Stark“ läuft „Standard“. Der Filter ist ausgefallen. Versuche es noch einmal."
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Unavailable).text("strong"),
@@ -1519,16 +1519,16 @@ mod tests {
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("enhanced"),
-            "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes."
+            "„Standard“ läuft nicht. Der Rauschfilter ist aus. Dieses Mikrofon passt nicht dazu. Wähle ein anderes."
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
-            "“Standard” is running instead of “Strong”. The filter stopped working. Try again."
+            "“Standard” is running instead of “Strong”. The filter failed. Try again."
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("strong"),
-            "“Strong” isn’t running: no noise filter is on. This microphone does not run at 48 kHz. Choose another one."
+            "“Strong” isn’t running. The noise filter is off. This microphone doesn’t fit it. Choose another one."
         );
     }
 
@@ -1552,7 +1552,7 @@ mod tests {
         );
         assert_eq!(
             row(NoiseFilterUsed::Strong, StrongFilterState::Active, 0.0),
-            "läuft; erste Messung nach einer Sekunde"
+            "läuft, erste Messung nach einer Sekunde"
         );
         assert_eq!(
             row(NoiseFilterUsed::Standard, StrongFilterState::Loading, 0.0),

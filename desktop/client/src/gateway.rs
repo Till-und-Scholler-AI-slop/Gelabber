@@ -1902,7 +1902,7 @@ mod tests {
                 },
                 serde_json::json!({"op":"sig","t":"p","s":s,"c":c,"k":"sa"}),
             ),
-            // "Hierher holen" (GEL-304); a plain join says nothing of it.
+            // "Auf dieses Gerät wechseln" (GEL-304); a plain join says nothing of it.
             (
                 ClientFrame::Sig {
                     t: crate::models::SigKind::J,

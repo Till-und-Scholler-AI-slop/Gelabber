@@ -22,8 +22,8 @@ use crate::screens::voice::stage::{Kind, PicId};
 use crate::screens::voice::video::{self, Fit};
 use crate::screens::voice::{call_bar, tile, window};
 
-/// The end of the view's name, "Live von Jonas in der schwebenden Ansicht".
-const VIEW: &str = "in der schwebenden Ansicht";
+/// The end of the view's name, "Schwebendes Live von Jonas".
+const VIEW: &str = "Schwebendes Live von";
 const BACK: &str = "Zurück zu Sofa";
 const PLACE: &str = "Position";
 const SIZE: &str = "Größe";
@@ -333,7 +333,7 @@ fn the_watched_live_floats_off_the_calls_page() {
     stage.h.get_by_label(BACK);
     stage.h.get_by_label(PLACE);
     let hide = stage.h.get_by_label(HIDE).rect();
-    let picture = stage.h.get_by_label("Jonas — Live").rect();
+    let picture = stage.h.get_by_label("Live von Jonas").rect();
     assert!(view.contains_rect(picture), "{picture:?} in {view:?}");
     // One Live: nothing to step through.
     assert!(stage.h.query_by_label("Nächstes Live").is_none());
@@ -352,7 +352,7 @@ fn the_watched_live_floats_off_the_calls_page() {
     stage.set(|scene| scene.on_call_page = true);
     assert!(!stage.shown());
     assert!(stage.h.query_by_label(BACK).is_none());
-    assert!(stage.h.query_by_label("Jonas — Live").is_none());
+    assert!(stage.h.query_by_label("Live von Jonas").is_none());
 }
 
 /// The view asks for its Live alone. The overview's card of the same
@@ -381,7 +381,7 @@ fn the_view_beside_a_card_of_its_live_keeps_one_request() {
     let tall = Rect::from_min_max(pos2(288.0, 119.0), pos2(1280.0, 744.0));
     stage.pass(|scene| scene.composer = Some(tall));
     assert!(stage.shown());
-    assert!(stage.h.query_by_label("Jonas — Live").is_none());
+    assert!(stage.h.query_by_label("Live von Jonas").is_none());
     assert_eq!(stage.call.video_request(key), Some((352, 198, 15)));
 }
 
@@ -453,7 +453,7 @@ fn back_to_the_call_opens_the_calls_page() {
 fn a_press_on_the_picture_goes_back_to_the_call() {
     let (call, s) = jonas_live();
     let mut stage = stage("float-press", call, &s);
-    let picture = stage.h.get_by_label("Jonas — Live").rect();
+    let picture = stage.h.get_by_label("Live von Jonas").rect();
     stage.h.hover_at(picture.center());
     stage.h.run_steps(2);
     stage.h.drag_at(picture.center());
@@ -602,20 +602,20 @@ fn the_bar_steps_through_several_lives() {
     s.live.insert(SERVER, [(SOFA, vec![MIRA, JONAS])].into());
     let mut stage = stage("float-step", call.clone(), &s);
     stage.h.get_by_label("Live 1 von 2");
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     stage.click("Nächstes Live");
     stage.h.get_by_label("Live 2 von 2");
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
     stage.click("Nächstes Live");
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     stage.click("Vorheriges Live");
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
     // Jonas's Live ends: Mira's shows, and the step is gone.
     let mut ended = call.clone();
     ended.participants[1].live = None;
     ended.participants[1].watching = false;
     stage.set(|scene| scene.room = room(&ended, &s));
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     assert!(stage.h.query_by_label("Nächstes Live").is_none());
 }
 
@@ -832,7 +832,7 @@ fn the_own_live_does_not_float() {
     let (mut both, mut s) = jonas_live();
     own_live(&mut both, &mut s);
     stage.set(|scene| scene.room = room(&both, &s));
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
     // On the stage's wall, the own Live still does not float.
     stage.set(|scene| {
         scene.front = Some(PicId {
@@ -840,8 +840,8 @@ fn the_own_live_does_not_float() {
             kind: Kind::Live,
         });
     });
-    stage.h.get_by_label("Jonas — Live");
-    assert!(stage.h.query_by_label("Lena (du) — Live").is_none());
+    stage.h.get_by_label("Live von Jonas");
+    assert!(stage.h.query_by_label("Live von Lena (du)").is_none());
 }
 
 /// A Live in a window of its own is in view there: it does not float as
@@ -851,18 +851,18 @@ fn a_live_in_its_own_window_does_not_float() {
     let (mut call, mut s) = jonas_live();
     let mut stage = stage("float-window", call.clone(), &s);
     assert!(stage.shown());
-    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Jonas — Live");
+    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Live von Jonas");
     stage.set(|_| {});
     assert!(!stage.shown());
     call.participants[2].live = Some(VideoKey::live(MIRA));
     call.participants[2].watching = true;
     s.live.insert(SERVER, [(SOFA, vec![JONAS, MIRA])].into());
     stage.set(|scene| scene.room = room(&call, &s));
-    stage.h.get_by_label("Mira — Live");
+    stage.h.get_by_label("Live von Mira");
     // The window closed: the watched Live is back in the view.
-    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Jonas — Live");
+    window::toggle(&stage.h.ctx, VideoKey::live(JONAS), "Live von Jonas");
     stage.set(|_| {});
-    stage.h.get_by_label("Jonas — Live");
+    stage.h.get_by_label("Live von Jonas");
 }
 
 /// GEL-513: the view is named by whose Live it shows, and its way back by
@@ -872,10 +872,7 @@ fn a_live_in_its_own_window_does_not_float() {
 fn the_bar_says_whose_live_and_which_call() {
     let (call, s) = jonas_live();
     let stage = stage("float-names", call, &s);
-    let view = stage
-        .h
-        .get_by_label("Live von Jonas in der schwebenden Ansicht")
-        .rect();
+    let view = stage.h.get_by_label("Schwebendes Live von Jonas").rect();
     let back = stage.h.get_by_label("Zurück zu Sofa");
     assert_eq!(back.accesskit_node().role(), egui::accesskit::Role::Button);
     assert!(view.contains_rect(back.rect()));

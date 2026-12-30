@@ -291,7 +291,7 @@ mod tests {
         click_role(&mut harness, Role::ListBoxOption, "12 Stunden");
         wait_for_label(&mut harness, EXAMPLE_12);
         answer.store(true, Ordering::Relaxed);
-        wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+        wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
         assert!(harness.query_by_label(EXAMPLE_24).is_some());
         assert_eq!(intl::time_format(), TimeFormat::Auto);
     }
@@ -308,7 +308,7 @@ mod tests {
         // The fake server may answer within the click's frames, so the
         // switch itself is not asserted here (see the test above).
         wait_for(&mut harness, "the save", |_| api.saw("PUT /me/locale"));
-        wait_for_label(&mut harness, "Nicht gespeichert – erneut versuchen");
+        wait_for_label(&mut harness, "Nicht gespeichert. Versuche es noch einmal.");
         assert_eq!(gelabber_i18n::get(), Locale::De);
         assert!(harness.query_by_label("Sprache").is_some());
     }

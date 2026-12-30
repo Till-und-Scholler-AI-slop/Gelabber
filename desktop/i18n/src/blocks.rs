@@ -11,8 +11,7 @@ crate::strings! {
         | "You can no longer message each other. Your friendship ends.";
     block_failed = "Nicht blockiert." | "Not blocked.";
     unblock_failed = "Blockierung nicht aufgehoben." | "Not unblocked.";
-    area_empty = "Niemand blockiert. Blockieren kannst du im Profil einer Person."
-        | "Nobody blocked. You can block someone from their profile.";
+    area_empty = "Niemand blockiert." | "Nobody blocked.";
     area_load_failed = "Liste nicht geladen." | "List not loaded.";
     folded_show = "Anzeigen" | "Show";
     reply_folded = "Antwort auf eine blockierte Nachricht" | "Reply to a blocked message";

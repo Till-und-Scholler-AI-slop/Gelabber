@@ -34,7 +34,7 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, control, space};
 use crate::widgets::field::FieldOutput;
 use crate::widgets::modal::ModalWidth;
-use crate::widgets::{Button, IconButton, Modal, TextField, announce};
+use crate::widgets::{Button, IconButton, Modal, TextField, announce, filled};
 
 const FIELDS: [&str; 3] = ["title", "content", "tag_ids"];
 const TEXT_HEIGHT: f32 = 116.0;
@@ -266,6 +266,15 @@ impl Draft {
         answer == Some(Answer::Send)
     }
 
+    /// Whether nothing is missing that a post in `forum` needs.
+    fn complete(&self, forum: &Channel, text: &Shown) -> bool {
+        let gallery = is_gallery(forum);
+        let content = !self.files.attached.is_empty() || !gallery && !text.wire.is_empty();
+        content
+            && (gallery || filled(&[&self.title]))
+            && (!needs_tag(forum) || !self.tags.is_empty())
+    }
+
     /// Checks what is written and sends it; `confirmed` once the author
     /// said that it may notify so many people.
     fn submit(&mut self, app: &AppCtx, forum: &Channel, text: &Shown, confirmed: bool) {
@@ -435,7 +444,10 @@ pub fn dialog(ui: &mut Ui, app: &mut AppCtx, draft: &mut Draft) -> bool {
                         // The post would go out without them.
                         (!draft.files.loading.is_empty()).then_some(common::loading())
                     };
-                    let button = Button::new(texts::new_submit()).primary().pending(pending);
+                    let button = Button::new(texts::new_submit())
+                        .primary()
+                        .needs(draft.complete(&forum, &text))
+                        .pending(pending);
                     let pressed = ui.add(button).clicked();
                     if field.submitted && !pressed {
                         // Enter asks: "Senden" shows that Enter answers.

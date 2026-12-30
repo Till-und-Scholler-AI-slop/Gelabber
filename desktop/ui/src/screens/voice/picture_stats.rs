@@ -36,7 +36,7 @@ fn line_text(p: &Picture) -> String {
     let mut parts = frame_parts(p);
     parts.extend(p.codec.clone());
     parts.extend(p.bitrate_bps.map(|b| diagnostics::format_bps(Some(b))));
-    parts.join(" · ")
+    parts.join(", ")
 }
 
 fn watch_figures(ui: &Ui, call: &Call, key: VideoKey) -> Option<Picture> {
@@ -83,14 +83,14 @@ impl Line {
     }
 }
 
-/// "Sendet 1280×720 · 30 fps": what the own Live really
+/// "Sendet 1280×720, 30 fps": what the own Live really
 /// sends, as measured, or why there is nothing to name.
 pub fn sending(ui: &mut Ui, call: &Call, key: VideoKey, watchers: usize, width: f32) {
     let measured = watch_figures(ui, call, key);
     let rate = measured.as_ref().and_then(|p| p.bitrate_bps);
     let sent = measured
         .filter(|_| rate.is_some_and(|rate| rate > 0.0))
-        .map(|p| frame_parts(&p).join(" · "))
+        .map(|p| frame_parts(&p).join(", "))
         .filter(|sent| !sent.is_empty());
     let words = match (sent, watchers) {
         (Some(sent), 0) => texts::live_sending_to_nobody(&sent),
