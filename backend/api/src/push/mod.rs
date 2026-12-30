@@ -917,73 +917,66 @@ async fn deliver(
             .await
             .unwrap_or_default(),
     );
-    let results = futures_util::stream::iter(
-        targets
-            .into_iter()
-            .filter(|target| !in_front.contains(&target.user_id))
-            .filter_map(|target| {
-                let locale = target.locale;
-                let shown = Texts::of(
-                    locale,
-                    &author_name,
-                    &place,
-                    mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
-                    target.shown(|| preview(locale, target.time_format, message, &named)),
-                );
-                let payload = Payload {
-                    title: &shown.title,
-                    body: &shown.body,
-                    path: &path,
-                    user: target.user_id,
-                    channel: message.channel_id,
-                    message: message.id,
-                    // An edit's push is as new as the edit: a notification
-                    // of the channel stands for the newest message it
-                    // knows (`notOlder` in web/public/sw.js).
-                    at: if message.mentioned_now.is_empty() {
-                        message.created_at
-                    } else {
-                        message.edited_at.unwrap_or(message.created_at)
-                    },
-                    recall: None,
-                };
-                // Who wrote is said with the content hidden, so the picture
-                // stays; in front of an unconfirmed notice nobody is named.
-                let hidden = target.hides_text();
-                let extras = Extras {
-                    icon: icon.filter(|_| target.hide_content || !target.content_hidden),
-                    more: Some(if hidden {
-                        ""
-                    } else {
-                        i18n::new_messages(locale)
-                    }),
-                    many: shown.many.as_deref().filter(|_| hidden),
-                    many_title: shown.many.as_deref().filter(|_| !hidden),
-                    many_body: shown.many_body.as_deref(),
-                    read_action: Some(i18n::mark_as_read(locale)),
-                };
-                match payload.encode_with(link, locale, &extras) {
-                    Ok(raw) => Some((target, raw)),
-                    Err(err) => {
-                        warn!(error = %err, "push payload not encoded");
-                        None
-                    }
+    let pushes = targets
+        .into_iter()
+        .filter(|target| !in_front.contains(&target.user_id))
+        .filter_map(|target| {
+            let locale = target.locale;
+            let shown = Texts::of(
+                locale,
+                &author_name,
+                &place,
+                mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
+                target.shown(|| preview(locale, target.time_format, message, &named)),
+            );
+            let payload = Payload {
+                title: &shown.title,
+                body: &shown.body,
+                path: &path,
+                user: target.user_id,
+                channel: message.channel_id,
+                message: message.id,
+                // An edit's push is as new as the edit: a notification
+                // of the channel stands for the newest message it
+                // knows (`notOlder` in web/public/sw.js).
+                at: if message.mentioned_now.is_empty() {
+                    message.created_at
+                } else {
+                    message.edited_at.unwrap_or(message.created_at)
+                },
+                recall: None,
+            };
+            // Who wrote is said with the content hidden, so the picture
+            // stays; in front of an unconfirmed notice nobody is named.
+            let hidden = target.hides_text();
+            let extras = Extras {
+                icon: icon.filter(|_| target.hide_content || !target.content_hidden),
+                more: Some(if hidden {
+                    ""
+                } else {
+                    i18n::new_messages(locale)
+                }),
+                many: shown.many.as_deref().filter(|_| hidden),
+                many_title: shown.many.as_deref().filter(|_| !hidden),
+                many_body: shown.many_body.as_deref(),
+                read_action: Some(i18n::mark_as_read(locale)),
+            };
+            // A phone asleep is woken for what is meant for its owner; the
+            // rest may wait for its next look at the network.
+            let urgency = if target.addressed {
+                Urgency::High
+            } else {
+                Urgency::Normal
+            };
+            match payload.encode_with(link, locale, &extras) {
+                Ok(raw) => Some((target, raw, urgency, message.id)),
+                Err(err) => {
+                    warn!(error = %err, "push payload not encoded");
+                    None
                 }
-            })
-            .map(|(target, raw)| async move {
-                // A phone asleep is woken for what is meant for its owner;
-                // the rest may wait for its next look at the network.
-                let urgency = if target.addressed { "high" } else { "normal" };
-                (
-                    send(push, &target, &raw, urgency, message.id, TTL_SECS).await,
-                    target.endpoint,
-                )
-            }),
-    )
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await;
+            }
+        });
+    let sent = send_all(state, push, TTL_SECS, pushes).await;
     if !sent.is_empty() {
         keep_receipts(state, push, message.id, message.channel_id, &sent).await;
         // Deleted while its pushes were on their way: the delete found no
@@ -1038,6 +1031,68 @@ async fn keep_receipts(
         warn!(error = %err, message_id = %message, "push receipts not stored; a delete cannot recall it");
     }
     push.prune_receipts(state).await;
+}
+
+/// Runs `deliver` in the background with one of `deliveries`' slots; without
+/// a free one the push is dropped ([`MAX_DELIVERIES`]).
+fn in_background<F>(
+    state: &AppState,
+    deliveries: fn(&Push) -> &std::sync::Arc<tokio::sync::Semaphore>,
+    deliver: impl FnOnce(AppState, Push) -> F,
+) where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    let Ok(slot) = deliveries(&push).clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        return;
+    };
+    let delivery = deliver(state.clone(), push);
+    tokio::spawn(async move {
+        delivery.await;
+        drop(slot);
+    });
+}
+
+/// How soon a push has to reach a sleeping phone. No `&'static str`: with a
+/// reference in the items of [`send_all`], the compiler cannot show that the
+/// spawned delivery is `Send`.
+#[derive(Clone, Copy)]
+enum Urgency {
+    High,
+    Normal,
+}
+
+impl Urgency {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Normal => "normal",
+        }
+    }
+}
+
+/// Sends `pushes`, each an encoded payload with its urgency and topic
+/// ([`send`]), eight at a time; returns the endpoints that took theirs.
+async fn send_all(
+    state: &AppState,
+    push: &Push,
+    ttl: u64,
+    pushes: impl Iterator<Item = (Target, Vec<u8>, Urgency, Uuid)>,
+) -> Vec<String> {
+    let results = futures_util::stream::iter(pushes)
+        .map(|(target, raw, urgency, topic)| async move {
+            (
+                send(push, &target, &raw, urgency.as_str(), topic, ttl).await,
+                target.endpoint,
+            )
+        })
+        .buffer_unordered(8)
+        .collect()
+        .await;
+    settle(state, push, results).await
 }
 
 /// Records what the push services answered; returns the endpoints that took
@@ -1125,21 +1180,16 @@ pub enum Invite {
 /// page of the app is in front, and one about a DM not where `to` set that
 /// DM to "nothing" or muted it.
 pub fn invite(state: &AppState, to: Uuid, from: &str, kind: Invite) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
-    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
     let from = from.to_owned();
-    tokio::spawn(async move {
-        if let Err(err) = deliver_invite(&state, &push, to, &from, kind).await {
-            debug!(error = err.code(), "request push not sent");
-        }
-        drop(slot);
-    });
+    in_background(
+        state,
+        |push| &push.dm_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver_invite(&state, &push, to, &from, kind).await {
+                debug!(error = err.code(), "request push not sent");
+            }
+        },
+    );
 }
 
 async fn deliver_invite(
@@ -1188,7 +1238,7 @@ async fn deliver_invite(
     let at = chrono::Utc::now();
     let link = navigate(state, path);
     let link = link.as_str();
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let title = match kind {
             Invite::Friend => i18n::friend_request_from(target.locale, from),
             Invite::Message { .. } => i18n::message_request_from(target.locale, from),
@@ -1208,18 +1258,9 @@ async fn deliver_invite(
         payload
             .encode(link, target.locale)
             .ok()
-            .map(|raw| (target, raw))
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "normal", message, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    settle(state, push, results).await;
+            .map(|raw| (target, raw, Urgency::Normal, message))
+    });
+    send_all(state, push, TTL_SECS, pushes).await;
     Ok(())
 }
 
@@ -1228,21 +1269,16 @@ async fn deliver_invite(
 /// not while a page of the app is in front, not during do not disturb, and
 /// without the text for an account that hides it.
 pub fn operator_message(state: &AppState, to: Uuid, message: &Arrived) {
-    let Some(push) = state.push.clone() else {
-        return;
-    };
-    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
-        state.metrics.rate_limited("push_dropped");
-        return;
-    };
-    let state = state.clone();
     let message = message.clone();
-    tokio::spawn(async move {
-        if let Err(err) = deliver_operator_message(&state, &push, to, &message).await {
-            debug!(error = err.code(), "operator message push not sent");
-        }
-        drop(slot);
-    });
+    in_background(
+        state,
+        |push| &push.dm_deliveries,
+        |state, push| async move {
+            if let Err(err) = deliver_operator_message(&state, &push, to, &message).await {
+                debug!(error = err.code(), "operator message push not sent");
+            }
+        },
+    );
 }
 
 async fn deliver_operator_message(
@@ -1260,7 +1296,7 @@ async fn deliver_operator_message(
     let path = operator::messages::PATH;
     let link = navigate(state, path);
     let link = link.as_str();
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let body = if target.hide_content {
             i18n::new_operator_message(locale).to_owned()
@@ -1288,18 +1324,9 @@ async fn deliver_operator_message(
         payload
             .encode_with(link, locale, &extras)
             .ok()
-            .map(|raw| (target, raw))
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "high", message.id, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    settle(state, push, results).await;
+            .map(|raw| (target, raw, Urgency::High, message.id))
+    });
+    send_all(state, push, TTL_SECS, pushes).await;
     Ok(())
 }
 
@@ -1453,7 +1480,7 @@ async fn send_recall(
         }
         _ => Vec::new(),
     };
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         // Titled as the message's own push was.
         let title = Texts::of(
@@ -1480,23 +1507,14 @@ async fn send_recall(
             recall: Some(Recall::Deleted),
         };
         match payload.encode(link, locale) {
-            Ok(raw) => Some((target, raw)),
+            Ok(raw) => Some((target, raw, Urgency::Normal, message.id)),
             Err(err) => {
                 warn!(error = %err, "push payload not encoded");
                 None
             }
         }
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "normal", message.id, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+    });
+    let sent = send_all(state, push, TTL_SECS, pushes).await.len();
     debug!(message_id = %message.id, sent, "push recalled");
     Ok(())
 }
@@ -1633,7 +1651,7 @@ async fn close_shown(
 ) -> usize {
     let link = navigate(state, path);
     let link = link.as_str();
-    let results = futures_util::stream::iter(held.into_iter().filter_map(|held| {
+    let pushes = held.into_iter().filter_map(|held| {
         let locale = held.target.locale;
         let payload = Payload {
             title: i18n::read_elsewhere(locale),
@@ -1646,25 +1664,16 @@ async fn close_shown(
             recall: Some(Recall::Read),
         };
         match payload.encode(link, locale) {
-            Ok(raw) => Some((held, raw)),
+            // Under the topic of the newest push it covers: a push service
+            // still holding that one hands over this instead.
+            Ok(raw) => Some((held.target, raw, Urgency::Normal, held.message)),
             Err(err) => {
                 warn!(error = %err, "push payload not encoded");
                 None
             }
         }
-    }))
-    .map(|(held, raw)| async move {
-        // Under the topic of the newest push it covers: a push service
-        // still holding that one hands over this instead.
-        (
-            send(push, &held.target, &raw, "normal", held.message, TTL_SECS).await,
-            held.target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    settle(state, push, results).await.len()
+    });
+    send_all(state, push, TTL_SECS, pushes).await.len()
 }
 
 /// The users the message names who are still in the server and still see

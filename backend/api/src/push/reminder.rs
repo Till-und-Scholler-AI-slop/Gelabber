@@ -8,12 +8,12 @@
 //! Its tag is the notice's own id, so it neither replaces nor counts with
 //! the notifications of the conversation.
 
-use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
 use super::{
-    Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle, shown_author,
+    Extras, Payload, Push, TTL_SECS, Urgency, heading, navigate, own_targets, send_all,
+    shown_author,
 };
 use crate::{error::ApiError, gateway::protocol::ReminderNotice, i18n, state::AppState};
 
@@ -53,7 +53,7 @@ async fn deliver(
     let path = at_message(&conversation, notice.message);
     let link = navigate(state, &path);
     let link = link.as_str();
-    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+    let pushes = targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         let (title, body, icon) = if target.hide_content {
             (i18n::reminder_due(locale).to_owned(), "", None)
@@ -81,18 +81,9 @@ async fn deliver(
         payload
             .encode_with(link, locale, &extras)
             .ok()
-            .map(|raw| (target, raw))
-    }))
-    .map(|(target, raw)| async move {
-        (
-            send(push, &target, &raw, "high", notice.id, TTL_SECS).await,
-            target.endpoint,
-        )
-    })
-    .buffer_unordered(8)
-    .collect::<Vec<_>>()
-    .await;
-    let sent = settle(state, push, results).await.len();
+            .map(|raw| (target, raw, Urgency::High, notice.id))
+    });
+    let sent = send_all(state, push, TTL_SECS, pushes).await.len();
     debug!(message_id = %notice.message, sent, "reminder push delivered");
     Ok(())
 }
