@@ -149,8 +149,12 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
     });
     expect(codes).toEqual({ bio: "too_long", banner_color: "invalid" });
     expect(fieldMessage("bio", "too_long")).toBe("Über mich: zu lang.");
-    expect(fieldMessage("banner_color", "invalid")).toBe("Zum Beispiel #e3a13c.");
-    expect(fieldMessage("banner_url", "stale")).toContain("Öffne die Seite neu");
+    expect(fieldMessage("banner_color", "invalid")).toBe(
+      "Zum Beispiel #e3a13c.",
+    );
+    expect(fieldMessage("banner_url", "stale")).toContain(
+      "Öffne die Seite neu",
+    );
   });
 });
 

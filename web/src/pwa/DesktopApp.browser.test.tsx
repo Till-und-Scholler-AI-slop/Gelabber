@@ -22,7 +22,9 @@ afterEach(() => {
 describe("the desktop app's server step (GEL-274)", () => {
   it("copies this server's address and says Kopiert", async () => {
     await render(<DesktopApp />);
-    await userEvent.click(page.getByText("Desktop-App", { exact: false }).first());
+    await userEvent.click(
+      page.getByText("Desktop-App", { exact: false }).first(),
+    );
     await userEvent.click(page.getByRole("button", { name: "Kopieren" }));
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
       window.location.origin,

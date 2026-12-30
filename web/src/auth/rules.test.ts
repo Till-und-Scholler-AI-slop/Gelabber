@@ -506,9 +506,7 @@ describe("directory codes (#520)", () => {
     setLocale("en", { persist: false });
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: week }, now),
-    ).toBe(
-      "Not accepted. You can ask again from 18 November 2026.",
-    );
+    ).toBe("Not accepted. You can ask again from 18 November 2026.");
     expect(
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
     ).toBe("You are already a member of this server.");

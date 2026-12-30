@@ -76,9 +76,7 @@ describe("gif helpers", () => {
           request_id: "0123456789abcdef",
         }),
       ),
-    ).toBe(
-      "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
-    );
+    ).toBe("Etwas ist schiefgelaufen. Referenz: 0123456789abcdef");
   });
 
   it("loads media only through the relay", () => {

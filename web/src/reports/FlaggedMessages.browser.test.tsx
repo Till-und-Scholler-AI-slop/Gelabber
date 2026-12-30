@@ -80,9 +80,9 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
   it("lists a flag with who, why, the message and the way to it", async () => {
     await show(["moderate_members"]);
     const first = page.getByRole("listitem").first();
-    await expect.element(first).toMatchTextContent("Gemeldet von Ada · Spam");
+    await expect.element(first).toMatchTextContent("Gemeldet von Ada: Spam");
     await expect.element(first).toMatchTextContent("Schon die dritte heute.");
-    await expect.element(first).toMatchTextContent("Bea · #allgemein");
+    await expect.element(first).toMatchTextContent("Bea, #allgemein");
     await expect.element(first).toMatchTextContent("Kauft billige Uhren!");
     await expect
       .element(first.getByRole("link", { name: "Zur Nachricht" }))
@@ -116,7 +116,7 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
     const places = page.getByRole("figure").getByText(/^Bea/);
     await expect
       .poll(() => places.elements().map((place) => place.textContent))
-      .toEqual(["Bea · hilfe › Wer kommt?", "Bea · fotos"]);
+      .toEqual(["Bea, hilfe › Wer kommt?", "Bea, fotos"]);
   });
 
   it("Erledigt marks the flag done and takes it off the list", async () => {

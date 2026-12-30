@@ -16,7 +16,6 @@ import { Avatar } from "../components/Avatar.tsx";
 import { BotLabel } from "../components/BotLabel.tsx";
 import { placeholderColour } from "../components/imageBox.ts";
 import {
-  ArrowRightIcon,
   ChatIcon,
   CheckIcon,
   EyeIcon,
@@ -827,7 +826,6 @@ export function MoreChannels({
       onClick={() => showInbox({ tab: "unread", serverId })}
     >
       {t("overview.moreChannels", { count })}
-      <ArrowRightIcon size={14} />
     </button>
   );
 }
@@ -902,7 +900,6 @@ export function MissedChannel({
       </button>
       <Link {...to} className="overview-card__action">
         {t("overview.open")}
-        <ArrowRightIcon size={15} />
       </Link>
     </span>
   );
@@ -969,7 +966,6 @@ export function MissedChannel({
           {alone
             ? t("overview.older", { count: more })
             : t("overview.more", { count: more })}
-          <ArrowRightIcon size={14} />
         </Link>
       ) : null}
       {reply && !hidden && !hold && can(server, "send_messages") ? (
