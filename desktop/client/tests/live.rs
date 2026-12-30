@@ -267,7 +267,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     wait(&lena, "jonas typing", |s| {
         s.typers(text, Instant::now()) == vec![jonas_id]
     });
-    lena.with_state(|s| assert_eq!(s.typing_text(text, Instant::now()), "Jonas tippt…"));
+    lena.with_state(|s| assert_eq!(s.typing_text(text, Instant::now()), "Jonas tippt …"));
 
     // Jonas sends; Lena gets it over the socket, Jonas' pending row is
     // swapped for the server's message.
