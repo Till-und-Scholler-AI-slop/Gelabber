@@ -77,7 +77,6 @@ crate::strings! {
         | "Goes to the moderators, not the operator.";
     flag_sent = "Danke, die Moderation sieht es sich an."
         | "Thanks, the moderators will look at it.";
-    notices_title = "Hinweise" | "Notices";
     notices_dismiss = "Ausblenden" | "Dismiss";
     /// The account's own request to join was declined (GEL-150).
     decline_notice_title = "Deine Beitrittsanfrage wurde nicht angenommen"
