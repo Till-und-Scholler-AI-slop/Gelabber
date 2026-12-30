@@ -358,8 +358,8 @@ export const voice = defineCatalog(
     "live.youAreLiveWatchers": "Du bist live. {watchers}",
 
     "chat.title": "Chat",
-    "chat.show": "Chat öffnen",
-    "chat.hide": "Chat schließen",
+    "chat.show": "Chat öffnen ({key})",
+    "chat.hide": "Chat schließen ({key})",
     "chat.close": "Chat schließen",
     "chat.region": "Chat in {channel}",
     "chat.edgeLabel": "Breite des Chats",
@@ -723,8 +723,8 @@ export const voice = defineCatalog(
     "live.youAreLiveWatchers": "You’re live. {watchers}",
 
     "chat.title": "Chat",
-    "chat.show": "Open chat",
-    "chat.hide": "Close chat",
+    "chat.show": "Open chat ({key})",
+    "chat.hide": "Close chat ({key})",
     "chat.close": "Close chat",
     "chat.region": "Chat in {channel}",
     "chat.edgeLabel": "Chat width",

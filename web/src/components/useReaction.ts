@@ -121,6 +121,20 @@ export function useReaction(message: Message, canReact: boolean) {
     if (picking === null) pickedFrom.current = document.activeElement;
     setShownPicker(next);
   };
+  /** Once the picker closed and gave the focus to `button`, or lost it with
+   * that. */
+  const returnFocus = (button: HTMLElement | null) => {
+    const from = pickedFrom.current;
+    pickedFrom.current = null;
+    const now = document.activeElement;
+    if (
+      from instanceof HTMLElement &&
+      from !== document.body &&
+      from.isConnected &&
+      (now === button || now === document.body)
+    )
+      from.focus({ preventScroll: true });
+  };
   // So is "View reactions" (GEL-100): the emoji it shows the people of.
   const [viewing, setViewing] = useState<string | null>(null);
   if (viewing !== null && reactions.length === 0) setViewing(null);
@@ -134,7 +148,7 @@ export function useReaction(message: Message, canReact: boolean) {
     toggle,
     picking,
     setPicking,
-    pickedFrom,
+    returnFocus,
     viewing,
     setViewing,
     popped,

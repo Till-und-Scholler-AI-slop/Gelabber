@@ -158,7 +158,7 @@ function VoiceChatToggle({
       aria-label={t("chat.title")}
       aria-describedby={view.shown ? undefined : badgeId}
       aria-keyshortcuts="C"
-      title={`${view.shown ? t("chat.hide") : t("chat.show")} (C)`}
+      title={t(view.shown ? "chat.hide" : "chat.show", { key: "C" })}
       onClick={() => view.setShown(!view.shown)}
     >
       <ChatLinesIcon size={18} />

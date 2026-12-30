@@ -1,4 +1,5 @@
 import {
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -73,7 +74,7 @@ export function ReactionBar({
     toggle,
     picking,
     setPicking,
-    pickedFrom,
+    returnFocus,
     setViewing,
     popped,
     popDone,
@@ -85,20 +86,10 @@ export function ReactionBar({
   const chips = useDisplaySettings((state) => state.reactions) ? reactions : [];
   const bar = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  // After the picker gave the focus to its button, or lost it with that.
+  const closed = useEffectEvent(() => returnFocus(addButton.current));
   useLayoutEffect(() => {
-    const from = pickedFrom.current;
-    if (picking !== null || !from) return;
-    pickedFrom.current = null;
-    const now = document.activeElement;
-    if (
-      from instanceof HTMLElement &&
-      from !== document.body &&
-      from.isConnected &&
-      (now === addButton.current || now === document.body)
-    )
-      from.focus({ preventScroll: true });
-  }, [picking, pickedFrom]);
+    if (picking === null) closed();
+  }, [picking]);
   // The moderation menu of one chip, opened by a right click, a held
   // finger or the menu keys; the chip names its emoji. For everyone else a
   // held finger shows who reacted (GEL-100); a moderator's menu leads there.

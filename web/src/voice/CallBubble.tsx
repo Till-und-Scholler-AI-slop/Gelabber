@@ -2,13 +2,7 @@
 // hears, a sound the browser holds back. It takes no focus and no room in
 // the bar, which stays where it is.
 
-import {
-  useCallback,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { CheckIcon, CloseIcon, WarningIcon } from "../components/Icons.tsx";
@@ -38,13 +32,10 @@ export function CallBubble({
   onClose?: () => void;
 }) {
   const t = useT(texts);
-  const [element, setElement] = useState<HTMLElement | null>(null);
-  const attach = useCallback(
-    (next: HTMLElement | null) => setElement(next),
-    [],
-  );
+  const bubble = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const dock = bar.current;
+    const element = bubble.current;
     if (!element || !dock) return;
     const place = () => {
       const anchor = dock.querySelector(`[data-part="${part}"]`) ?? dock;
@@ -70,10 +61,10 @@ export function CallBubble({
       observer.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [bar, element, part, text]);
+  }, [bar, part, text]);
   return createPortal(
     <div
-      ref={attach}
+      ref={bubble}
       role="status"
       className={`ui-float voice-bubble${good ? " is-good" : ""}`}
     >

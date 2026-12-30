@@ -515,7 +515,7 @@ describe("editing a voice channel (GEL-158)", () => {
     await userEvent.selectOptions(quality(screen), "Musik");
     await expect
       .element(quality(screen))
-      .toHaveAccessibleDescription(/256 kbit\/s.*„Original \/ Musik“/);
+      .toHaveAccessibleDescription(/256 kbit\/s.*Rauschfilter/);
     await save(screen);
     await vi.waitFor(() =>
       expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("lounge", {
