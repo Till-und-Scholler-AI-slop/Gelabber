@@ -12,6 +12,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::deletion::owned_servers;
+use crate::auth::session;
 use crate::error::ApiError;
 
 /// In the caller's transaction, which commits it: marks the account
@@ -49,10 +50,5 @@ pub async fn mark_deactivated(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    Ok(
-        sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
-            .bind(user_id)
-            .fetch_all(&mut *tx)
-            .await?,
-    )
+    Ok(session::delete_all(tx, user_id).await?)
 }

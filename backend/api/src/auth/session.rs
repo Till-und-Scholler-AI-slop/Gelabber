@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -719,6 +719,18 @@ async fn close(state: &AppState, hashes: &[Vec<u8>], reason: EndReason) {
         state.gateway.revoke_session(&key, reason).await;
         crate::media::cleanup_session(state.redis.clone(), key).await;
     }
+}
+
+/// Deletes every session of the account in the caller's transaction and
+/// returns their hashes for [`end`].
+pub(crate) async fn delete_all(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> sqlx::Result<Vec<Vec<u8>>> {
+    sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
+        .bind(user_id)
+        .fetch_all(conn)
+        .await
 }
 
 /// Delete first, then notify only sockets/tickets bound to that session hash.

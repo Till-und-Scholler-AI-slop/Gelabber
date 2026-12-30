@@ -495,6 +495,12 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = $1")
+        .bind(ada_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0, "sessions end at once, not with the purge");
     purged(&state, ada_id).await;
     nothing_refers_to(&pool, ada_id).await;
 
