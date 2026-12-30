@@ -80,8 +80,6 @@ const SAVE_RESERVE: Duration = Duration::from_secs(1);
 /// Largest preview image in pixels; the bytes are capped by `net`.
 const IMAGE_MAX_EDGE: u32 = 4096;
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(3600);
-/// How long a stored image may wait for its row before cleanup removes it.
-const PENDING_SECS: f64 = 600.0;
 const YOUTUBE_OEMBED: &str = "https://www.youtube.com/oembed";
 const YOUTUBE_THUMBNAILS: &str = "https://i.ytimg.com";
 
@@ -928,19 +926,8 @@ async fn store_image(
         .await?;
     drop(db);
     let key = object_key(id, Uuid::new_v4());
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&state.db)
-    .await?;
-    state
-        .store
-        .put(&key, image.content_type, image.bytes.clone())
-        .await
-        .map_err(|err| ApiError::Internal(format!("object store: {err}")))?;
+    let object = (key.clone(), image.content_type, image.bytes.clone());
+    crate::avatars::put_pending(state, vec![object]).await?;
     Ok(Stored {
         key,
         bytes: image.bytes.len(),

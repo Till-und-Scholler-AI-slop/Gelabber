@@ -525,7 +525,7 @@ async fn further_images_stop_at_the_links_limits(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     let (site, policy) = serve_site().await;
-    let mut state = common::state(pool);
+    let mut state = common::state(pool.clone());
     state.previews = Some(LinkPreviews::with_policy(policy));
     // Nothing listens on port 1.
     state.store = ObjectStore::from_minio(Some(&MinioConfig {
@@ -551,6 +551,15 @@ async fn a_card_keeps_its_text_when_the_image_cannot_be_stored(pool: PgPool) {
     assert_eq!(card["title"], "Kaffee & Kuchen");
     assert_eq!(card["description"], "Alles über <b>Kuchen</b>.");
     assert!(card.get("image").is_none(), "{card}");
+    // The store may have kept the image after all: the cleanup worker
+    // still knows it.
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM storage_cleanup WHERE object_key LIKE 'previews/%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
 
     let text = metrics(&mut client).await;
     for line in [

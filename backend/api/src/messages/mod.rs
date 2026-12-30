@@ -750,7 +750,7 @@ async fn check_draft(
             "SELECT id FROM attachments WHERE id = ANY($1) AND content_type = ANY($2)",
         )
         .bind(&attachment_ids)
-        .bind(attachments::PICTURE_TYPES)
+        .bind(&attachments::validate::IMAGE_TYPES[..])
         .fetch_all(&state.db)
         .await?;
         if descriptions.iter().any(|(id, _)| !pictures.contains(id)) {
