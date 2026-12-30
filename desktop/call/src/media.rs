@@ -65,6 +65,9 @@ const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 const PICKER_POLL: Duration = Duration::from_millis(250);
 const FIRST_PICTURE: Duration = Duration::from_secs(5);
 const FIRST_PICTURE_POLL: Duration = Duration::from_millis(50);
+/// `consumerReady` and `consumerFailed` requests open at once: the socket and
+/// the media server refuse more than 64 of all kinds.
+const CONSUMER_REQUESTS: usize = 32;
 /// How often the quality bars are measured, on a speaking poll.
 const QUALITY_PERIOD: Duration = Duration::from_millis(crate::diagnostics::INTERVAL_MS);
 
@@ -1571,6 +1574,7 @@ impl Session {
             pending: Mutex::new(HashSet::new()),
             queued: Mutex::new(Vec::new()),
             consume_lock: tokio::sync::Mutex::new(()),
+            consumer_requests: tokio::sync::Semaphore::new(CONSUMER_REQUESTS),
             codecs: Mutex::new(None),
             states: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
@@ -4315,6 +4319,16 @@ impl Received {
     }
 }
 
+/// What came of a consumer the server announced.
+enum Made {
+    /// In `consumers`: the server may send.
+    Ready(Kind, Uuid),
+    /// The server hears of it.
+    Failed,
+    /// Closed or no longer wanted.
+    Dropped,
+}
+
 pub(crate) struct Seat {
     session: Weak<Session>,
     generation: u64,
@@ -4350,7 +4364,9 @@ pub(crate) struct Seat {
     pending: Mutex<HashSet<String>>,
     /// Events before the receive transport exists.
     queued: Mutex<Vec<Value>>,
+    /// The core takes consumers one by one; the server is told beside it.
     consume_lock: tokio::sync::Mutex<()>,
+    consumer_requests: tokio::sync::Semaphore,
     /// What every receiver decodes: codecs and revision.
     codecs: Mutex<Option<(Vec<String>, u64)>>,
     states: Mutex<HashMap<&'static str, String>>,
@@ -5130,8 +5146,17 @@ impl Seat {
             }
             let runtime = self.runtime.clone();
             runtime.spawn(async move {
-                let _turn = self.consume_lock.lock().await;
-                self.consume(&frame).await;
+                let made = {
+                    let _turn = self.consume_lock.lock().await;
+                    self.consume(&frame).await
+                };
+                match made {
+                    Made::Ready(k, owner) => {
+                        self.consumer_ready(&id, &generation, k, owner).await;
+                    }
+                    Made::Failed => self.consumer_failed(&id, &generation).await,
+                    Made::Dropped => {}
+                }
                 self.pending.lock().remove(&key);
             });
             return;
@@ -5159,7 +5184,8 @@ impl Seat {
         }
     }
 
-    async fn consume(self: &Arc<Self>, event: &Value) {
+    /// Makes a consumer and puts it in `consumers`.
+    async fn consume(self: &Arc<Self>, event: &Value) -> Made {
         let id = event["consumerId"].as_str().unwrap_or_default().to_owned();
         let generation = event["generation"].as_str().unwrap_or_default().to_owned();
         let key = consumer_key(&id, &generation);
@@ -5167,27 +5193,29 @@ impl Seat {
             || self.removed.lock().contains(&key)
             || self.consumers.lock().contains_key(&id)
         {
-            return;
+            return Made::Dropped;
         }
         let Some(session) = self.session.upgrade() else {
-            return;
+            return Made::Dropped;
         };
-        let Some(inner) = session.inner() else { return };
+        let Some(inner) = session.inner() else {
+            return Made::Dropped;
+        };
         let k = event["k"].as_str().and_then(Kind::parse);
         let owner = event["owner"].as_str().and_then(|o| o.parse::<Uuid>().ok());
         let media = event["kind"].as_str().unwrap_or_default();
         let (Some(k), Some(owner)) = (k, owner) else {
-            return self.consumer_failed(&id, &generation).await;
+            return Made::Failed;
         };
         if media != k.media() || (k == Kind::Sa && event["parent"].as_str().is_none()) {
-            return self.consumer_failed(&id, &generation).await;
+            return Made::Failed;
         }
         // A Live no longer watched: the server closes it after the `w`.
         if !self.wanted(k, owner) {
-            return;
+            return Made::Dropped;
         }
         let Some(recv) = self.recv.lock().clone() else {
-            return;
+            return Made::Dropped;
         };
         let params = json!({
             "id": id,
@@ -5202,10 +5230,11 @@ impl Seat {
                 if let Some(Err(e)) = other {
                     tracing::debug!("consume {id}: {}", logic::for_log(&e));
                 }
-                if logic::reports_consumer_failure(self.wanted(k, owner), None) {
-                    self.consumer_failed(&id, &generation).await;
-                }
-                return;
+                return if logic::reports_consumer_failure(self.wanted(k, owner), None) {
+                    Made::Failed
+                } else {
+                    Made::Dropped
+                };
             }
         };
         let settings = inner.settings();
@@ -5244,7 +5273,7 @@ impl Seat {
             || self.removed.lock().contains(&key);
         if gone {
             std::thread::spawn(move || drop(received));
-            return;
+            return Made::Dropped;
         }
         {
             let mut consumers = self.consumers.lock();
@@ -5257,25 +5286,40 @@ impl Seat {
             received.duck(&session.ducking.lock());
             consumers.insert(id.clone(), received);
         }
-        let ready = self
-            .sock
-            .request(
-                "consumerReady",
-                json!({ "consumerId": id, "generation": generation }),
-            )
-            .await;
+        Made::Ready(k, owner)
+    }
+
+    /// Tells the server that a consumer is made, which starts its media.
+    async fn consumer_ready(&self, id: &str, generation: &str, k: Kind, owner: Uuid) {
+        // Closed and announced again meanwhile, `id` is another consumer.
+        let held = || {
+            self.consumers
+                .lock()
+                .get(id)
+                .is_some_and(|r| r.generation == generation)
+        };
+        let ready = {
+            let _open = self.consumer_requests.acquire().await;
+            if !held() {
+                return;
+            }
+            self.sock
+                .request(
+                    "consumerReady",
+                    json!({ "consumerId": id, "generation": generation }),
+                )
+                .await
+        };
         if let Err(e) = ready {
             tracing::debug!("consumerReady {id}: {e}");
             // Dropped here meanwhile (a watch switched off) or closed by the
             // server: no failure of this client's to count.
-            let wanted = self.wanted(k, owner)
-                && self.consumers.lock().contains_key(&id)
-                && !self.removed.lock().contains(&key);
-            self.remove_consumer(&id);
-            if !self.closed.load(Ordering::Acquire)
-                && logic::reports_consumer_failure(wanted, Some(e.code()))
-            {
-                self.consumer_failed(&id, &generation).await;
+            if !held() {
+                return;
+            }
+            self.remove_consumer(id);
+            if logic::reports_consumer_failure(self.wanted(k, owner), Some(e.code())) {
+                self.consumer_failed(id, generation).await;
             }
         }
     }
@@ -5302,6 +5346,7 @@ impl Seat {
     }
 
     async fn consumer_failed(&self, id: &str, generation: &str) {
+        let _open = self.consumer_requests.acquire().await;
         if self.closed.load(Ordering::Acquire) {
             return;
         }
