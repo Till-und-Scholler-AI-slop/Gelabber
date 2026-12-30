@@ -1025,7 +1025,8 @@ mod tests {
         wait_for_label(&mut h, "Erwähnungen");
         h.run_steps(4);
         let tab = h.get_by_role_and_label(Role::Tab, "Erwähnungen");
-        assert_eq!(tab.accesskit_node().is_selected(), Some(true));
+        let on = Some(egui::accesskit::Toggled::True);
+        assert_eq!(tab.accesskit_node().toggled(), on);
         let tab = tab.rect();
         let fills: Vec<egui::Color32> = h
             .output()

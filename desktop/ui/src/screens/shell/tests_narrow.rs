@@ -119,6 +119,11 @@ fn a_narrow_window_gives_the_page_the_side_columns_room() {
     wait_until_idle(&mut h);
     assert!(shown(&h, &owner));
     assert!(!shown(&h, chat::header_members_hide()));
+    let back = rect(&h, "Zurück");
+    let texts = crate::app::testkit::painted_texts(&h);
+    let mut titles = texts.iter().filter(|(t, _)| t == members::panel_title());
+    let title = titles.next().expect("the list's title").1;
+    assert!(back.right() < title.left(), "{back:?} {title:?}");
     click(&mut h, "Zurück");
     h.run_steps(4);
     wait_until_idle(&mut h);

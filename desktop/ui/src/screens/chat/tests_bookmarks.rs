@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::small_row::testing;
 use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
-    wait_for_text, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, click_role, launcher, wait_for,
+    wait_for_label, wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
