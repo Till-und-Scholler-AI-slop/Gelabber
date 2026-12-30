@@ -42,6 +42,7 @@ import {
   useReadState,
 } from "../messages/readState.ts";
 import { useUnreadHeld } from "../messages/unreadHold.ts";
+import { opensInWindow, useUnreadWindow } from "../messages/unreadWindow.ts";
 import {
   onlineManager,
   useQueryClient,
@@ -64,6 +65,7 @@ import { useLocalDay } from "../lib/localDay.ts";
 import { arrivals, type Arrival } from "../messages/arrivals.ts";
 import {
   arrivedSince,
+  markKey,
   confirmedPendingIds,
   isContinued,
   readMarkOf,
@@ -161,14 +163,12 @@ import { usePaneSearch } from "./usePaneSearch.ts";
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_CHANNELS: readonly ChannelOption[] = [];
+const NO_ITEMS: Message[] = [];
 const NO_PLACES: readonly Place[] = [];
 const subscribeOnline = (changed: () => void) =>
   onlineManager.subscribe(changed);
 const isOnline = () => onlineManager.isOnline();
 /** Where "Neu" stands, to compare two marks. */
-const markKey = (mark: ReadMark | null) =>
-  mark === null ? null : "id" in mark ? mark.id : mark.since;
-
 export function MessagePane({
   title,
   notice,
@@ -452,12 +452,35 @@ export function MessagePane({
   const [newAfter, setNewAfter] = useState<ReadMark | null | undefined>(
     undefined,
   );
+  // Set while the list shows the stretch around the first unread message
+  // instead of the conversation's end (GEL-1045).
+  const [windowMark, setWindowMark] = useState<ReadMark | null>(null);
+  const history = saved ? undefined : query.data;
+  const stretch = useUnreadWindow(
+    channelId,
+    windowMark,
+    history,
+    !query.isFetching,
+  );
+  if (windowMark && stretch.over) setWindowMark(null);
+  // The read state came after the messages: their end is on screen, and stays
+  // there until the stretch is read.
+  const [readKnownFirst] = useState(readRows !== undefined);
+  const [endStays, setEndStays] = useState(false);
+  const opensAway = windowMark !== null && !stretch.over;
+  const awaited = opensAway && endStays && !stretch.items;
+  const windowed = opensAway && !awaited;
   // How many were unread then, for the bar; null once they are read.
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
   if (newAfter === undefined && (readRows || readStateFailed)) {
-    const mark = readMarkOf(readRow, readRow?.unread_count ?? 0);
+    const count = readRow?.unread_count ?? 0;
+    const mark = readMarkOf(readRow, count);
     setNewAfter(mark);
-    setUnreadCount(mark ? (readRow?.unread_count ?? null) : null);
+    setUnreadCount(mark ? count : null);
+    if (opensInWindow(history, mark, count)) {
+      setWindowMark(mark);
+      setEndStays(!readKnownFirst && query.data !== undefined);
+    }
   }
   if (unreadCount !== null && readRow?.unread_count === 0) setUnreadCount(null);
   // Marked unread here (GEL-225): "Neu" moves to where it is unread now.
@@ -473,14 +496,23 @@ export function MessagePane({
   const contextRemove = useDeleteMessage(channelId);
   const [atLatest, setAtLatest] = useState(false);
   const [atEnd, setAtEnd] = useState(false);
+  const trackEnd = useCallback(
+    (now: boolean) => {
+      // Scrolled away before the stretch came: the reader stays where they are.
+      if (awaited && atEnd && !now) setWindowMark(null);
+      setAtEnd(now);
+    },
+    [awaited, atEnd, setWindowMark],
+  );
   const [latestRequest, setLatestRequest] = useState(0);
   // To the newest message, out of a context too: nothing to go back to.
   const toLatest = useCallback(() => {
     if (lookUpCovers) closeLookUp(searchScope);
     setContextTarget(null);
+    setWindowMark(null);
     setBack({ scope: searchScope, places: [] });
     setLatestRequest((value) => value + 1);
-  }, [searchScope, lookUpCovers]);
+  }, [searchScope, lookUpCovers, setWindowMark]);
   const attempts = usePendingMessages((s) => s.attempts);
   const channelAttempts = useMemo(
     () =>
@@ -528,9 +560,20 @@ export function MessagePane({
     () => visibleMessages(query.data?.pages ?? [], pending),
     [query.data?.pages, pending],
   );
+  // What the list shows: `items` is the conversation's end all the while.
+  const shown = windowed ? (stretch.items ?? NO_ITEMS) : items;
   const listed = useCallback(
-    (id: string) => items.some((message) => message.id === id),
-    [items],
+    (id: string) =>
+      shown.some((message) => message.id === id) ||
+      items.some((message) => message.id === id),
+    [shown, items],
+  );
+  /** Before the list goes to a row only the conversation's end has. */
+  const leaveWindowFor = useCallback(
+    (id: string) => {
+      if (!shown.some((message) => message.id === id)) setWindowMark(null);
+    },
+    [shown, setWindowMark],
   );
   const goTo = useCallback(
     (id: string, focus = false) => {
@@ -539,6 +582,7 @@ export function MessagePane({
       if (lookUpCovers) closeLookUp(searchScope);
       if (listed(id)) {
         setContextTarget(null);
+        leaveWindowFor(id);
         setFocusRequest((previous) => ({
           id,
           n: (previous?.n ?? 0) + 1,
@@ -546,17 +590,21 @@ export function MessagePane({
         }));
       } else openContext(id);
     },
-    [listed, lookUpCovers, openContext, searchScope],
+    [leaveWindowFor, listed, lookUpCovers, openContext, searchScope],
   );
   // The list at this row, this far from the top: back from a jump, or
   // handed over by a context view that reached the newest message.
-  const showInList = useCallback((anchor: Anchor) => {
-    setContextTarget(null);
-    setRestoreRequest((previous) => ({
-      ...anchor,
-      n: (previous?.n ?? 0) + 1,
-    }));
-  }, []);
+  const showInList = useCallback(
+    (anchor: Anchor) => {
+      setContextTarget(null);
+      leaveWindowFor(anchor.id);
+      setRestoreRequest((previous) => ({
+        ...anchor,
+        n: (previous?.n ?? 0) + 1,
+      }));
+    },
+    [leaveWindowFor],
+  );
   // A jump the reader can go back from: a reply's original, a link. Where
   // the reader is now goes on the stack first.
   const jumpTo = useCallback(
@@ -590,6 +638,7 @@ export function MessagePane({
     const shown = restoreOf(popped.place, listed);
     if (shown.show === "latest") {
       setContextTarget(null);
+      setWindowMark(null);
       setLatestRequest((value) => value + 1);
     } else if (shown.show === "list") showInList(shown);
     else {
@@ -676,17 +725,26 @@ export function MessagePane({
     onReacted: toLatest,
   });
   // A saved copy ends where it was stored: nothing newer to go to.
-  const awayFromLatest = !atEnd && !saved && items.length > 0;
+  const awayFromLatest = opensAway || (!atEnd && !saved && items.length > 0);
   const overlay = showingContext || lookUpCovers;
   const pills =
     !lookUpCovers && (places.length > 0 || showingContext || awayFromLatest);
   // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
   // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
   // newest, as its pill does (GEL-213).
+  const toFirstUnread = () => {
+    if (
+      !windowed &&
+      opensInWindow(history, newAfter ?? null, unreadCount ?? 0)
+    ) {
+      setWindowMark(newAfter ?? null);
+      setEndStays(false);
+    }
+    setUnreadJump((value) => value + 1);
+  };
   const jumpByKey = useEffectEvent((jump: "firstUnread" | "latest") => {
     if (jump === "latest") toLatest();
-    else if (unreadCount !== null && !overlay)
-      setUnreadJump((value) => value + 1);
+    else if (unreadCount !== null && !overlay) toFirstUnread();
   });
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -732,19 +790,16 @@ export function MessagePane({
   if (atLatest && awayFrom !== null) setAwayFrom(null);
   else if (!atLatest && awayFrom === null && newestId) setAwayFrom(newestId);
   const arrived = awayFrom ? arrivedSince(items, awayFrom, user?.id) : 0;
-  const opensAt = unreadAnchor(
-    items,
-    newAfter ?? null,
-    Boolean(query.hasNextPage),
-  );
-  const firstUnread = opensAt.kind === "row" ? items[opensAt.index] : undefined;
+  const hasOlder = windowed ? stretch.hasOlder : Boolean(query.hasNextPage);
+  const opensAt = unreadAnchor(shown, newAfter ?? null, hasOlder);
+  const firstUnread = opensAt.kind === "row" ? shown[opensAt.index] : undefined;
 
   // Close the picture or text with its message when that is deleted. A result
   // of the search may not be in the loaded list: only "was there, now gone".
   if (viewer) {
     const { viewed } = viewer;
     const id = "file" in viewed ? viewed.file.attachment.id : viewed.image.id;
-    const listed = items.some((message) =>
+    const listed = shown.some((message) =>
       message.attachments.some((attachment) => attachment.id === id),
     );
     if (listed && !viewer.listed) setViewer({ ...viewer, listed });
@@ -885,9 +940,7 @@ export function MessagePane({
                               <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() =>
-                                  setUnreadJump((value) => value + 1)
-                                }
+                                onClick={toFirstUnread}
                               >
                                 {t("pane.jump")}
                               </Button>
@@ -919,14 +972,14 @@ export function MessagePane({
                               restoreRequest={restoreRequest}
                               placeRef={listPlace}
                               channelId={channelId}
-                              items={items}
+                              items={shown}
                               onAtLatest={setAtLatest}
-                              onAtEnd={setAtEnd}
+                              onAtEnd={trackEnd}
                               latestRequest={latestRequest}
                               underPills={pills}
                               pillSpace={places.length > 0}
                               meId={user?.id}
-                              newAfter={newAfter}
+                              newAfter={awaited ? undefined : newAfter}
                               unreadJump={unreadJump}
                               onOpened={setOpenedAtUnread}
                               attempts={attemptsById}
@@ -948,21 +1001,40 @@ export function MessagePane({
                               canSend={canSend}
                               canEdit={canEdit}
                               canReact={canReact}
-                              hasOlder={Boolean(hasNextPage)}
-                              loadingOlder={isFetchingNextPage}
-                              reading={reading}
-                              onLoadOlder={onLoadOlder}
-                              ready={!query.isPending}
-                              saved={saved}
+                              hasOlder={hasOlder}
+                              hasNewer={windowed}
+                              loadingOlder={
+                                windowed
+                                  ? stretch.loadingOlder
+                                  : isFetchingNextPage
+                              }
+                              reading={windowed ? stretch.fetching : reading}
+                              onLoadOlder={
+                                windowed ? stretch.loadOlder : onLoadOlder
+                              }
+                              onLoadNewer={
+                                stretch.canLoadNewer
+                                  ? stretch.loadNewer
+                                  : undefined
+                              }
+                              ready={
+                                windowed
+                                  ? stretch.items !== undefined
+                                  : !query.isPending
+                              }
+                              saved={saved && !windowed}
                               loadError={
-                                query.error
-                                  ? query.isFetchNextPageError
-                                    ? "paging"
-                                    : "history"
-                                  : null
+                                windowed
+                                  ? stretch.error
+                                  : query.error
+                                    ? query.isFetchNextPageError
+                                      ? "paging"
+                                      : "history"
+                                    : null
                               }
                               onRetry={() => {
-                                if (query.isFetchNextPageError)
+                                if (windowed) stretch.retry();
+                                else if (query.isFetchNextPageError)
                                   void fetchNextPage();
                                 else void query.refetch();
                               }}
@@ -1118,9 +1190,11 @@ export function MessageList({
   canEdit,
   canReact,
   hasOlder,
+  hasNewer = false,
   loadingOlder,
   reading,
   onLoadOlder,
+  onLoadNewer,
   ready,
   saved = false,
   loadError,
@@ -1153,14 +1227,18 @@ export function MessageList({
   canEdit?: boolean;
   canReact: boolean;
   hasOlder: boolean;
+  /** The last row is not the conversation's newest. */
+  hasNewer?: boolean;
   loadingOlder: boolean;
   /** A read of the history is in flight, an older page or not. */
   reading: boolean;
   onLoadOlder: () => void;
+  /** Reads on below the last row; absent while nothing is missing there. */
+  onLoadNewer?: () => void;
   ready: boolean;
   /** The rows are what this device kept, not read from the server yet. */
   saved?: boolean;
-  loadError: "history" | "paging" | null;
+  loadError: "history" | "paging" | "newer" | null;
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
   onAtEnd?: (value: boolean) => void;
@@ -1228,9 +1306,11 @@ export function MessageList({
     items,
     newAfter,
     hasOlder,
+    hasNewer,
     loadingOlder,
     reading,
     onLoadOlder,
+    onLoadNewer,
     ready,
     saved,
     loadError,
@@ -1311,10 +1391,11 @@ export function MessageList({
       className={[
         "relative flex min-h-0 flex-1 flex-col overflow-y-auto",
         underPills ? "lr-under-pills" : "",
-        pillSpace ? "lr-pill-space" : "",
+        // So the pills cover no button below the last row either.
+        pillSpace || loadError === "newer" ? "lr-pill-space" : "",
       ].join(" ")}
     >
-      {loadError ? (
+      {loadError && loadError !== "newer" ? (
         <div role="alert" className="lr-list-state">
           <p>
             {t(loadError === "paging" ? "list.olderFailed" : "list.failed")}
@@ -1413,6 +1494,19 @@ export function MessageList({
           );
         })}
       </div>
+      {loadError === "newer" ? (
+        <div role="alert" className="lr-list-state">
+          <p>{t("context.newerFailed")}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            disabled={reading}
+            className="lr-button-secondary"
+          >
+            {t("list.reload")}
+          </button>
+        </div>
+      ) : null}
       {/* Below the empty rows box, which pins them to the bottom. */}
       {!ready && !loadError ? (
         <SkeletonRows count={6} avatars className="lr-list-skeleton" />
