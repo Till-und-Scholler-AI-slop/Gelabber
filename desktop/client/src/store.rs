@@ -40,6 +40,7 @@ pub use whiteboard::{BoardCursor, CURSOR_KEPT, Whiteboard};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::{chat, dms, forums, friends, polls, servers, settings, shell};
@@ -484,6 +485,8 @@ pub(crate) type UploadedFile = (Arc<Vec<u8>>, Uuid);
 
 #[derive(Debug, Default)]
 pub struct State {
+    /// See [`Self::revision`].
+    revision: u64,
     pub session: Session,
     /// The last failed session check (network, 5xx): retry later.
     pub session_error: Option<ApiError>,
@@ -1008,10 +1011,18 @@ impl State {
         self.relens();
     }
 
-    /// Makes the running preview's detail afresh from the server's, after
-    /// every write; it ends when the server, one of its roles or the
-    /// account is gone.
+    /// Another number after every write, and never one of another client's:
+    /// what a screen worked out from the state holds while it is the same.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// After every write: a new [`Self::revision`], and the running
+    /// preview's detail made afresh from the server's; it ends when the
+    /// server, one of its roles or the account is gone.
     pub(crate) fn relens(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.revision = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let Some(preview) = self.preview.as_ref() else {
             return;
         };
