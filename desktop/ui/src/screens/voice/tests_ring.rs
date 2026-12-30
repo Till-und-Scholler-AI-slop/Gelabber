@@ -11,8 +11,8 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click_node, click_role, id_of, launcher, wait_for,
-    wait_for_label, wait_for_path, wait_until, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, add_members, click_node, click_role, id_of, launcher,
+    wait_for, wait_for_label, wait_for_path, wait_until, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -54,15 +54,7 @@ fn home() -> FakeApi {
         }
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
-            let members = reply.body["members"].as_array_mut()?;
-            for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira")] {
-                let mut member = members[0].clone();
-                member["user_id"] = json!(id);
-                member["name"] = json!(name);
-                member["username"] = json!(name.to_lowercase());
-                member["role"] = json!("member");
-                members.push(member);
-            }
+            add_members(&mut reply.body, [(JONAS, "Jonas"), (MIRA, "Mira")]);
         }
         Some(reply)
     })

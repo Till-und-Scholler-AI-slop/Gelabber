@@ -2549,19 +2549,11 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         use serde_json::json;
 
-        use crate::app::testkit::{
-            FakeApi, HOME, Reply, launcher, lena, member_workspace, wait_for_label,
-        };
+        use crate::app::testkit::{FakeApi, HOME, launcher, member_workspace, wait_for_label};
         use crate::platform::paths::testing::TempConfig;
 
         let _config = TempConfig::new("server-menu-invite");
         let api = FakeApi::start(true, move |method, path, _| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             let mut reply = member_workspace(method, path)?;
             match path {
                 "/servers" => reply.body[0]["permissions"] = json!([]),
@@ -2722,7 +2714,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         use serde_json::json;
 
-        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, lena, member_workspace};
+        use crate::app::testkit::{FakeApi, HOME, launcher, member_workspace, servers_of};
         use crate::platform::paths::testing::TempConfig;
 
         const WHY: &str = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.";
@@ -2735,18 +2727,8 @@ mod tests {
             let _config = TempConfig::new("sidebar-no-view");
             let empty = no_channels(member_workspace);
             let api = FakeApi::start(true, move |method, path, body| {
-                if (method, path) == ("GET", "/auth/session") {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": env!("CARGO_PKG_VERSION")
-                    })));
-                }
                 let mut reply = empty(method, path, body)?;
-                let servers = match reply.body.as_array_mut() {
-                    Some(list) => list.iter_mut().collect(),
-                    None => vec![&mut reply.body],
-                };
-                for server in servers {
+                for server in servers_of(&mut reply) {
                     if server.get("permissions").is_some() {
                         server["permissions"] = json!(flags);
                     }

@@ -77,7 +77,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, click, click_role, launcher, lena, wait_for, wait_for_label,
+        FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
         wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
@@ -88,12 +88,6 @@ mod tests {
         pause: Arc<Mutex<Value>>,
     ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
         move |method, path, _| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(json!({
-                    "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             let mut reply = workspace(method, path)?;
             match &mut reply.body {
                 Value::Array(servers) => {

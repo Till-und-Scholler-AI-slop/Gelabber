@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, MODERATION, Reply, click_last, click_role, launcher, wait_for,
+    FakeApi, HOME, LENA, MODERATION, Reply, click_last, click_role, launcher, servers_of, wait_for,
     wait_for_label, wait_until, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -37,12 +37,6 @@ const MODERATOR_DEAFENED: &str = "Von einem Moderator taub geschaltet";
 /// answer and write `METHOD path body` into `seen`.
 fn moderated(seen: Arc<Mutex<Vec<String>>>) -> FakeApi {
     FakeApi::with_gateway(true, move |method, path, body| {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
         if path.starts_with(&format!("/servers/{HOME}/voice/")) {
             seen.lock().push(format!("{method} {path} {body}"));
             return Some(match (method, path.contains("/destinations")) {
@@ -54,11 +48,7 @@ fn moderated(seen: Arc<Mutex<Vec<String>>>) -> FakeApi {
             });
         }
         let mut reply = workspace(method, path)?;
-        let servers = match reply.body.as_array_mut() {
-            Some(list) => list.iter_mut().collect(),
-            None => vec![&mut reply.body],
-        };
-        for server in servers {
+        for server in servers_of(&mut reply) {
             server["owner_id"] = json!(OLE);
             server["role"] = json!("member");
             server["permissions"] = json!(["join_voice", "speak", "moderate_members"]);

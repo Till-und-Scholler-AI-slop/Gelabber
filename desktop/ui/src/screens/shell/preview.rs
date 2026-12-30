@@ -81,7 +81,7 @@ mod tests {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, click, click_role, launcher, lena, wait_for,
+        ALLGEMEIN, FakeApi, HOME, MODERATION, Reply, click, click_role, launcher, wait_for,
         wait_for_label, wait_until, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
@@ -107,21 +107,10 @@ mod tests {
         h.state_mut().app().expect("the app").nav().route().path()
     }
 
-    /// [`workspace`] on a server of this version, which knows `create_invites`.
-    fn current(method: &str, path: &str, _: &str) -> Option<Reply> {
-        if (method, path) == ("GET", "/auth/session") {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            })));
-        }
-        workspace(method, path)
-    }
-
-    /// [`current`] where "Alle Mitglieder" also writes and joins voice
+    /// [`workspace`] where "Alle Mitglieder" also writes and joins voice
     /// channels, and #allgemein lets only Moderation write.
-    fn talking(method: &str, path: &str, body: &str) -> Option<Reply> {
-        let mut reply = current(method, path, body)?;
+    fn talking(method: &str, path: &str, _: &str) -> Option<Reply> {
+        let mut reply = workspace(method, path)?;
         let flags = json!([
             "view_channels",
             "create_invites",
@@ -156,7 +145,7 @@ mod tests {
     #[test]
     fn the_channel_list_shows_what_the_role_sees() {
         let _config = TempConfig::new("preview-sidebar");
-        let api = FakeApi::start(true, current);
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut h, "spiele");
         wait_until_idle(&mut h);
@@ -184,7 +173,7 @@ mod tests {
     #[test]
     fn the_banner_ends_the_preview_back_in_the_role_editor() {
         let _config = TempConfig::new("preview-banner");
-        let api = FakeApi::start(true, current);
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut h = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut h, "Rollen");
         click_role(&mut h, A11y::Link, "Rollen");
