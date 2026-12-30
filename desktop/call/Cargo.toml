@@ -15,6 +15,7 @@ media = ["dep:gelabber-media-core"]
 testing = []
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 gelabber-client = { path = "../client" }
 gelabber-i18n = { path = "../i18n" }
 gelabber-media-core = { path = "../core", optional = true }
