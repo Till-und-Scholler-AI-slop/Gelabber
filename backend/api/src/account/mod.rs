@@ -42,8 +42,6 @@ use crate::auth::session::{self, CurrentSession, CurrentUser, EndReason};
 use crate::auth::{self, LogoutResponse, Redacted, user, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
-use crate::limits::{self, Guesser};
-use crate::password;
 use crate::state::AppState;
 use crate::storage::{ObjectBody, StoreError};
 
@@ -189,18 +187,8 @@ async fn confirmed<'a>(
 ) -> Result<Transaction<'a, Postgres>, ApiError> {
     let user_id = current.user.id;
     let stored = user::password_hash_by_id(&state.db, user_id).await?;
-    if stored.is_some() {
-        if body.password.is_empty() {
-            return Err(field("password", "required"));
-        }
-        let key = validate::canonical(&current.user.email);
-        let guess = limits::login_attempt(state, &key, Guesser::Session)?;
-        let ok = body.password.chars().count() <= validate::PASSWORD_MAX
-            && password::verify(body.password, stored).await?;
-        if !ok {
-            return Err(field("password", "wrong"));
-        }
-        limits::login_succeeded(state, guess);
+    if let Some(stored) = stored {
+        auth::check_password(state, current, stored, body.password, "password").await?;
     } else {
         auth::recently_signed_in(current)?;
         let typed = body.email.trim();
