@@ -94,33 +94,36 @@ fn a_mute_of_all_lives_shows_on_each_picture() {
     assert_eq!(call.live_levels()[&JONAS], LiveLevel::default());
 }
 
-/// A small picture beside the wall has the sound in its menu only.
+/// The speaker on a large picture unfolds that Live's slider, also for the
+/// keyboard; a small one has neither: the mixer sets it.
 #[test]
-fn the_menu_sets_one_lives_volume_and_mute() {
-    let (mut h, call) = two_lives(tile::Place::Stage, 200.0);
-    assert_eq!(off(&h), [false; 0]);
-    h.query_all_by_label("Weitere Aktionen")
+fn the_speaker_unfolds_the_lives_slider() {
+    let (mut h, call) = two_lives(tile::Place::Stage, 640.0);
+    let slider = "Lautstärke dieses Lives";
+    assert!(h.query_by_label(slider).is_none());
+    h.query_all_by_role_and_label(Role::Button, OFF)
         .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .expect("the menu")
-        .click();
+        .expect("a speaker")
+        .focus();
+    h.run_steps(20);
+    let speaker = h
+        .query_all_by_role_and_label(Role::Button, OFF)
+        .map(|n| n.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .expect("the speaker");
+    let track = h.get_by_role_and_label(Role::Slider, slider);
+    assert!(track.rect().right() <= speaker.left());
+    track.focus();
     h.run_steps(4);
-    h.get_by_label("Bildqualität");
-    // The slider has the focus as the menu opens.
-    h.get_by_role_and_label(Role::Slider, "Lautstärke");
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(4);
     assert_eq!(
         call.live_levels(),
         HashMap::from([(JONAS, level(1.01, false))])
     );
-    h.get_by_role_and_label(Role::Switch, OFF).click();
-    h.run_steps(4);
-    assert_eq!(
-        call.live_levels(),
-        HashMap::from([(JONAS, level(1.01, true))])
-    );
-    let slider = h.get_by_role_and_label(Role::Slider, "Lautstärke");
-    assert!(slider.accesskit_node().is_disabled());
+
+    let (h, _) = two_lives(tile::Place::Stage, 200.0);
+    assert_eq!(off(&h), [false; 0]);
 }
 
 /// Over one Live the strip sets that Live; over the whole stage

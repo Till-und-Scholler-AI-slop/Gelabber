@@ -67,7 +67,6 @@ crate::strings! {
     channel_kind_voice = "Sprache" | "Voice";
     channel_name_in_use = "Es gibt schon einen Kanal mit diesem Namen" | "A channel with this name already exists";
     channel_topic_label = "Thema" | "Topic";
-    channel_topic_open = "Ganzes Thema anzeigen" | "Show the whole topic";
     channel_warning_label = "Inhaltswarnung" | "Content warning";
     channel_warning_none = "Keine" | "None";
     channel_warning_spoiler = "Spoiler" | "Spoiler";

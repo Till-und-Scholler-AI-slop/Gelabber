@@ -36,7 +36,10 @@ mod windows_settings;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
+pub use open::{
+    has_microphone_settings, open_file, open_folder, open_link, open_microphone_settings, open_url,
+    opens, show_in_folder,
+};
 
 /// What the launcher shows, for [`Platform::logic`].
 pub enum Page<'a> {
@@ -2133,8 +2136,8 @@ mod tests {
             &mut app,
             &[ptt::Event::Press(CallAction::Live)],
         );
-        assert!(!platform.hidden, "the window comes up for the Live menu");
-        assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
+        assert!(!platform.hidden, "the window comes up for the question");
+        assert!(crate::screens::voice::call_bar::live_asked(&ctx));
         assert_eq!(call.live_stops(), 0);
         drop(config);
     }

@@ -245,7 +245,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         crate::widgets::unfold::openness(ui.ctx(), slide, false);
         (cols.sidebar, cols.sidebar_open, cols.over) = (0.0, 0.0, false);
     }
-    let bar = bar_height(ui, app, screen, Some(cols));
+    let bar = bar_height(app);
     let content = Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - bar));
 
     let folded = layout::collapsed(ui.ctx()) || bare;
@@ -702,8 +702,8 @@ pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option
         return;
     }
     let left = bar_left(screen, cols);
-    let height = bar_height(ui, app, screen, cols);
-    let rect = Rect::from_min_max(pos2(left, screen.bottom() - height), screen.max);
+    let top = screen.bottom() - voice::call_bar::HEIGHT;
+    let rect = Rect::from_min_max(pos2(left, top), screen.max);
     crate::toasts::set_floor(ui.ctx(), rect.top());
     let mut bar = ui.new_child(UiBuilder::new().max_rect(rect));
     voice::call_bar::show(&mut bar, app, rect);
@@ -713,13 +713,13 @@ fn bar_left(screen: Rect, cols: Option<Columns>) -> f32 {
     cols.map_or(screen.left(), |c| c.page_left(screen))
 }
 
-/// The call bar's height (0 without one): taller with a notice in it, and
-/// the page above it ends there, as the web reserves the measured dock.
-pub(crate) fn bar_height(ui: &Ui, app: &AppCtx, screen: Rect, cols: Option<Columns>) -> f32 {
-    if !voice::call_bar::visible(app) {
-        return 0.0;
+/// The call bar's height (0 without one); the page above it ends there.
+pub(crate) fn bar_height(app: &AppCtx) -> f32 {
+    if voice::call_bar::visible(app) {
+        voice::call_bar::HEIGHT
+    } else {
+        0.0
     }
-    voice::call_bar::height(ui, app, screen.right() - bar_left(screen, cols))
 }
 
 /// Whether a shell dialog is open (shortcuts keep off then).

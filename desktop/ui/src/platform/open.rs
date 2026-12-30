@@ -57,6 +57,33 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
     }
 }
 
+/// Where the system lets an app at the microphone; `None` where it asks no
+/// one.
+const fn microphone_settings() -> Option<&'static str> {
+    if cfg!(windows) {
+        Some("ms-settings:privacy-microphone")
+    } else if cfg!(target_os = "macos") {
+        Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+    } else {
+        None
+    }
+}
+
+/// Whether the system has a page of its settings for the microphone.
+pub const fn has_microphone_settings() -> bool {
+    microphone_settings().is_some()
+}
+
+/// Opens that page.
+pub fn open_microphone_settings() {
+    let failed = |e: String| tracing::warn!("open microphone settings: {e}");
+    if let Some(page) = microphone_settings()
+        && let Err(e) = hand_over(page, failed)
+    {
+        failed(e);
+    }
+}
+
 /// Opens `folder` in the system's file manager; a toast names it where
 /// that fails.
 pub fn open_folder(ctx: &egui::Context, folder: &std::path::Path) {

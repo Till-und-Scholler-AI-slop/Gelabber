@@ -571,7 +571,7 @@ impl Window {
 }
 
 /// `shape` at a share of its opacity.
-pub(super) fn faded(mut shape: Shape, share: f32) -> Shape {
+pub fn faded(mut shape: Shape, share: f32) -> Shape {
     shape_transform::adjust_colors(&mut shape, move |color| {
         if *color != Color32::PLACEHOLDER {
             *color = color.gamma_multiply(share);

@@ -86,11 +86,12 @@ pub fn person(ui: &mut Ui, app: &mut AppCtx, server: Uuid, p: &Person, at: At, l
     let state = ui.interact(name, id.with("name"), Sense::hover());
     let said = texts::place_state(&shown_name(p), &p.status());
     widgets::announce(&state, egui::Role::Label, &said);
-    tile::avatar_button(ui, app, at.circle, tile::avatar_id(p.id), server, p);
+    let face = tile::avatar_button(ui, app, at.circle, tile::avatar_id(p.id), server, p);
     if p.member && !p.me {
         let min = pos2(at.place.right() - 28.0, at.place.top());
         let more = Rect::from_min_size(min, Vec2::splat(28.0));
-        tile::person_more(ui, p, more, &body, at.place);
+        let asked = body.secondary_clicked() || face.secondary_clicked();
+        tile::person_more(ui, p, more, at.place, asked);
     }
 }
 

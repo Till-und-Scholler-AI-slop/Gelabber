@@ -5,7 +5,7 @@
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
 use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
-use gelabber_i18n::{Text, settings as texts, voice_settings as voice_texts};
+use gelabber_i18n::{Text, settings as texts, voice, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
@@ -1344,6 +1344,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             let switch = switch_line(ui, "auto-watch-lives", hint, on, false);
             switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
         });
+        // Whether others see what it shows before they watch (GEL-222).
+        setting_row(ui, voice::live_preview(), |ui| {
+            let (name, on) = (voice::live_preview(), &mut p.live_preview);
+            let hint = voice::live_preview_hint();
+            let switch = switch_line(ui, "live-preview", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
+        });
         setting_row(ui, texts::media_live_share_sound(), |ui| {
             // `sharesSourceAudio` where "every application" leaves Gelabber
             // out: unchosen means on, so off is a choice to keep.
@@ -1522,7 +1529,16 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             "troubleshooting",
             texts::media_trouble_title(),
             &mut s.trouble_open,
-            |ui| troubleshooting(ui, app.call, &mut p.video),
+            |ui| {
+                setting_row(ui, voice::stats_label(), |ui| {
+                    let (name, on) = (voice::stats_label(), &mut p.picture_stats);
+                    let switch = switch_line(ui, "picture-stats", "", on, false);
+                    switch.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name)
+                    });
+                });
+                troubleshooting(ui, app.call, &mut p.video);
+            },
         );
     });
     if p != before {

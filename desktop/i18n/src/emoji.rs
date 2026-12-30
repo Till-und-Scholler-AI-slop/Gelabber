@@ -7,7 +7,6 @@ use crate::{Locale, get};
 
 crate::strings! {
     picker_search = "Emoji suchen" | "Search emoji";
-    picker_groups = "Kategorien" | "Categories";
     picker_tone = "Hautfarbe" | "Skin tone";
     picker_server = "Emojis dieses Servers" | "This server’s emoji";
     picker_frequent = "Häufig verwendet" | "Frequently used";

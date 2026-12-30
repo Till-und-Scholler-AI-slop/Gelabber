@@ -77,28 +77,7 @@ pub fn area(ui: &mut Ui, s: &mut State) {
         p.shortcuts.assign(action, shortcut);
     }
     if let Some(action) = s.recording {
-        let frame = ctx.cumulative_frame_nr();
-        ctx.data_mut(|d| d.insert_temp(recording_id(), frame));
-        let got = ctx.input_mut(|i| {
-            let held = Held {
-                super_key: crate::shortcuts::super_held(i),
-                alt_gr: i.key_down(egui::Key::AltRight),
-            };
-            let got = recorded(&i.events, held, &mut s.lone);
-            // The keys are the recorder's: a focused "Belegen" must not
-            // take Space or Enter as a click meanwhile.
-            i.events.retain(|e| {
-                !matches!(
-                    e,
-                    egui::Event::Key { .. }
-                        | egui::Event::Text(_)
-                        | egui::Event::Copy
-                        | egui::Event::Cut
-                        | egui::Event::Paste(_)
-                )
-            });
-            got
-        });
+        let got = listen(&ctx, &mut s.lone);
         take(&ctx, s, &mut p, action, got);
     }
     let global = crate::platform::global_shortcuts(&ctx);
@@ -177,6 +156,97 @@ fn keys_label(ui: &mut Ui, keys: &str, color: egui::Color32) {
     crate::widgets::announce(&response, egui::Role::Label, keys);
 }
 
+/// What the recorder makes of this frame. The keys are its own: a focused
+/// button must not take Space or Enter as a click meanwhile.
+fn listen(ctx: &egui::Context, lone: &mut Option<&'static str>) -> Recorded {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(recording_id(), frame));
+    ctx.input_mut(|i| {
+        let held = Held {
+            super_key: crate::shortcuts::super_held(i),
+            alt_gr: i.key_down(egui::Key::AltRight),
+        };
+        let got = recorded(&i.events, held, lone);
+        i.events.retain(|e| {
+            !matches!(
+                e,
+                egui::Event::Key { .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+                    | egui::Event::Paste(_)
+            )
+        });
+        got
+    })
+}
+
+/// The key a recorder got, or why `action` cannot have it.
+fn allowed(action: CallAction, shortcut: Shortcut, alt_gr: bool) -> Result<Shortcut, String> {
+    let alt_gr =
+        alt_gr || (cfg!(windows) && crate::shortcuts::alt_gr_on_windows(&shortcut.binding));
+    let refused = if alt_gr {
+        Some(Refusal::AltGr)
+    } else {
+        refusal(action, &shortcut)
+    };
+    match refused {
+        Some(why) => Err(why.text(&shortcut.text())),
+        None => Ok(shortcut),
+    }
+}
+
+/// "Taste drücken" in the call bar, while push-to-talk has no key: the
+/// next key is it, unless something else has that one.
+pub fn push_to_talk_key(ui: &mut Ui) {
+    use crate::screens::voice::menu;
+    let ctx = ui.ctx().clone();
+    let action = CallAction::PushToTalk;
+    let shortcuts = prefs::get(&ctx).shortcuts;
+    if shortcuts.effective(action).is_some() {
+        return;
+    }
+    let id = Id::unique("gelabber-ptt-quick-recorder");
+    let mut s: State = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    if crate::widgets::popover::opening(&ctx) {
+        s = State::default();
+    }
+    if s.recording.is_some() {
+        let got = listen(&ctx, &mut s.lone);
+        if got != Recorded::Nothing {
+            s.recording = None;
+        }
+        let key = match got {
+            Recorded::Nothing | Recorded::Cancel => None,
+            Recorded::Fixed(fixed, keys) => Some(Err(Refusal::Fixed(fixed).text(&keys.text()))),
+            Recorded::Key { shortcut, alt_gr } => {
+                let key = allowed(action, shortcut, alt_gr);
+                Some(key.and_then(|key| match shortcuts.holder(action, &key) {
+                    Some(other) => Err(texts::shortcuts_taken(&key.text(), other.label())),
+                    None => Ok(key),
+                }))
+            }
+        };
+        match key {
+            Some(Ok(key)) => prefs::update(&ctx, |p| p.shortcuts.assign(action, key)),
+            Some(Err(why)) => s.refused = Some((action, why)),
+            None => {}
+        }
+    }
+    if s.recording.is_some() {
+        menu::note(ui, texts::media_ptt_recording(), egui::Role::Status);
+    } else {
+        if let Some((_, why)) = &s.refused {
+            menu::note(ui, why, egui::Role::Status);
+        }
+        if menu::action(ui, crate::icons::Icon::Mic, texts::media_ptt_press(), false) {
+            s.recording = Some(action);
+            s.refused = None;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, s));
+}
+
 /// What the recorder got, taken: refused with the reason, asked about
 /// when another action has the key, else assigned.
 fn take(ctx: &egui::Context, s: &mut State, p: &mut Prefs, action: CallAction, got: Recorded) {
@@ -193,18 +263,13 @@ fn take(ctx: &egui::Context, s: &mut State, p: &mut Prefs, action: CallAction, g
         }
         Recorded::Key { shortcut, alt_gr } => {
             s.recording = None;
-            let alt_gr =
-                alt_gr || (cfg!(windows) && crate::shortcuts::alt_gr_on_windows(&shortcut.binding));
-            let refused = if alt_gr {
-                Some(Refusal::AltGr)
-            } else {
-                refusal(action, &shortcut)
-            };
-            if let Some(why) = refused {
-                s.refused = Some((action, why.text(&shortcut.text())));
-                return;
+            match allowed(action, shortcut, alt_gr) {
+                Ok(shortcut) => shortcut,
+                Err(why) => {
+                    s.refused = Some((action, why));
+                    return;
+                }
             }
-            shortcut
         }
     };
     s.refused = None;

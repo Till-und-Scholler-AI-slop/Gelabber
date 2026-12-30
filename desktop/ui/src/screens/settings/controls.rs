@@ -1053,6 +1053,7 @@ pub fn slider(
         value,
         (min, max, step),
         disabled,
+        None,
     )
 }
 
@@ -1065,7 +1066,55 @@ pub fn slider_named(
     (min, max, step): (f64, f64, f64),
     disabled: bool,
 ) -> bool {
-    range(ui, id, (label, None), value, (min, max, step), disabled)
+    range(
+        ui,
+        id,
+        (label, None),
+        value,
+        (min, max, step),
+        disabled,
+        None,
+    )
+}
+
+fn slider_id(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> Id {
+    scoped(ctx, Id::unique(("gelabber-slider", id)))
+}
+
+/// Whether the slider `id` has the focus.
+pub fn slider_focused(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+    let id = slider_id(ctx, id);
+    ctx.memory(|m| m.has_focus(id))
+}
+
+/// What a volume's slider has beyond [`slider`].
+#[derive(Clone, Copy, Debug)]
+pub struct Fader {
+    /// How loud it is there now, 0 to 1: drawn inside the filled part.
+    pub level: f32,
+    /// Where a double click puts it back to.
+    pub rest: f64,
+}
+
+/// [`slider`] for a volume.
+pub fn fader(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    (label, shown): (&str, &str),
+    value: &mut f64,
+    (min, max, step): (f64, f64, f64),
+    disabled: bool,
+    fader: Fader,
+) -> bool {
+    range(
+        ui,
+        id,
+        (label, Some(shown)),
+        value,
+        (min, max, step),
+        disabled,
+        Some(fader),
+    )
 }
 
 fn range(
@@ -1075,12 +1124,13 @@ fn range(
     value: &mut f64,
     (min, max, step): (f64, f64, f64),
     disabled: bool,
+    fader: Option<Fader>,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, 20.0));
-    let id = scoped(ui.ctx(), Id::unique(("gelabber-slider", id)));
+    let id = slider_id(ui.ctx(), id);
     let sense = if disabled {
         Sense::hover()
     } else {
@@ -1098,6 +1148,9 @@ fn range(
         let t = ((p.x - rect.left() - 7.0) / span).clamp(0.0, 1.0) as f64;
         let raw = min + t * (max - min);
         *value = ((raw - min) / step).round() * step + min;
+    }
+    if let Some(fader) = fader.filter(|_| response.double_clicked()) {
+        *value = fader.rest;
     }
     if response.has_focus() {
         // The arrows are the slider's, not egui's spatial focus moves: the
@@ -1136,7 +1189,17 @@ fn range(
     painter.rect_filled(track, corner(2.0), rest.gamma_multiply(alpha));
     // The fill follows `--lr-range-value` of the whole input width.
     let fill = Rect::from_min_max(track.min, pos2(track.left() + width * t, track.bottom()));
-    painter.rect_filled(fill, corner(2.0), c.text.gamma_multiply(alpha));
+    // The level is the bright part: the rest of the fill steps back.
+    let filled = if fader.is_some() {
+        mix(ui_bg(ui), c.text, 0.5)
+    } else {
+        c.text
+    };
+    painter.rect_filled(fill, corner(2.0), filled.gamma_multiply(alpha));
+    if let Some(fader) = fader.filter(|f| f.level > 0.0) {
+        let loud = fill.with_max_x(fill.left() + fill.width() * fader.level.min(1.0));
+        painter.rect_filled(loud, corner(2.0), c.speaking.gamma_multiply(alpha));
+    }
     let cx = rect.left() + 7.0 + span * t;
     let center = pos2(cx, rect.center().y);
     painter.circle_filled(

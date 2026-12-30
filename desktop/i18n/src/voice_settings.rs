@@ -5,23 +5,14 @@
 use crate::{Locale, get};
 
 crate::strings! {
-    /// The page under Settings → Sound & video (#570).
-    diagnostics_title = "Diagnose"
-        | "Diagnostics";
     input_microphone = "Mikrofon"
         | "Microphone";
-    input_test_microphone = "Mikrofon testen"
-        | "Test microphone";
-    input_gain = "Mikrofonverstärkung"
-        | "Microphone gain";
     output_speaker = "Lautsprecher"
         | "Speaker";
     output_calls = "Anrufe"
         | "Calls";
     output_live_sound = "Live-Ton"
         | "Live audio";
-    output_mute_live_sound = "Live-Ton stummschalten"
-        | "Mute Live audio";
     call_sounds_presence = "Kommen und Gehen" | "Joining and leaving";
     call_sounds_join_self = "Du trittst bei" | "You join";
     call_sounds_join_other = "Jemand tritt bei" | "Someone joins";
@@ -48,26 +39,10 @@ crate::strings! {
     call_sounds_ptt_off = "Taste losgelassen" | "Key released";
     camera_title = "Kamera"
         | "Camera";
-    ptt_mode_label = "Sprachübertragung"
-        | "Voice transmission";
     ptt_activity = "Sprachaktivierung"
         | "Voice activity";
     ptt_ptt = "Push-to-Talk"
         | "Push to talk";
-    ptt_ptt_hint = "Das Mikrofon sendet nur, solange du die Taste hältst."
-        | "Your microphone sends only while you hold the key.";
-    ptt_key = "Taste"
-        | "Key";
-    ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
-        | "Press a key or mouse button… (Esc cancels)";
-    ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
-        | "Without a key, your microphone stays muted in calls.";
-    ptt_key_hint = "Im Browser wirkt die Taste nur, solange Gelabber im Vordergrund ist. Die Desktop-App hört sie auch im Hintergrund."
-        | "In the browser, the key only works while Gelabber is in the foreground. The desktop app hears it in the background too.";
-    ptt_release_delay = "Nachlaufzeit"
-        | "Release delay";
-    ptt_release_delay_hint = "So lange sendet das Mikrofon nach dem Loslassen weiter."
-        | "How long your microphone keeps sending after you let go.";
     mic_test_title = "Mikrofon testen"
         | "Test microphone";
     mic_test_intro = "Prüfe dein Mikrofon und vergleiche die Rauschfilter."
@@ -100,26 +75,14 @@ crate::strings! {
         | "Switching the noise filter restarts the test and deletes the recordings.";
     quick_call_settings = "Anrufeinstellungen"
         | "Call settings";
-    quick_unmute_live_sound = "Live-Ton wieder einschalten"
-        | "Unmute Live audio";
-    quick_deafened = "Taubgeschaltet."
-        | "Deafened.";
     quick_no_key = "Keine Taste festgelegt. Das Mikrofon bleibt stumm."
         | "No key set. Your microphone stays muted.";
-    quick_ptt_only = "In diesem Server gilt nur Push-to-Talk. Deine Wahl gilt wieder in Servern, die Sprachaktivierung erlauben."
-        | "Only push-to-talk works in this server. Your choice applies again in servers that allow voice activity.";
-    quick_all_settings = "Alle Audioeinstellungen →"
-        | "All audio settings →";
+    quick_ptt_only = "Hier gilt nur Push-to-Talk."
+        | "Only push to talk works here.";
     quick_send_level = "Pegel, den die anderen hören"
         | "Level the others hear";
     quick_noise_filter = "Rauschfilter"
         | "Noise filter";
-    quick_filter_hint_enhanced = "Filtert Rauschen auf diesem Gerät (RNNoise)."
-        | "Filters noise on this device (RNNoise).";
-    quick_filter_hint_strong = "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung."
-        | "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.";
-    quick_filter_hint_original = "Kein Filter: Stereo, für Musik."
-        | "No filter: stereo, for music.";
     quick_no_signal = "Kein Signal von diesem Gerät."
         | "No signal from this device.";
     quick_no_other_mic = "Kein weiteres Mikrofon gefunden."
@@ -137,8 +100,6 @@ crate::strings! {
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
-    quick_filter_hint_browser = "Der Rauschfilter von WebRTC im nativen Kern."
-        | "WebRTC's own noise filter in the native core.";
     mic_test_muted_in_call = "Solange der Test läuft, bist du im Anruf stummgeschaltet."
         | "While the test runs, you are muted in the call.";
     /// The recording before the processing; the web's names the browser.
@@ -147,6 +108,8 @@ crate::strings! {
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
+    quick_audio_settings = "Audioeinstellungen"
+        | "Audio settings";
 }
 
 /// "Statt „{chosen}“ läuft „Standard“.": Strong chosen, Standard runs.

@@ -246,7 +246,7 @@ fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Jo
         } else {
             voice::call_blocked_inside()
         },
-        Some(voice::call_blocked_inside_hint()),
+        None,
         voice::call_join_anyway(),
         true,
         false,

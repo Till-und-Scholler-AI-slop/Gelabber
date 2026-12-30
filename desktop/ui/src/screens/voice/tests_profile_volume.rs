@@ -21,14 +21,14 @@ use crate::setup::Launcher;
 
 const PLACE: &str = "In Wohnzimmer";
 const PLACE_LIVE: &str = "Live in Wohnzimmer";
-const MUTE: &str = "Lokal stummschalten";
+const MUTE: &str = "Jonas: für dich stumm";
 
 fn api() -> FakeApi {
     home_with(true, Arc::new(AtomicBool::new(true)), |_, _| None)
 }
 
 fn slider(h: &Harness<'_, Launcher>) -> Option<egui::Rect> {
-    h.query_by_role_and_label(Role::Slider, "Lautstärke")
+    h.query_by_role_and_label(Role::Slider, "Jonas: Lautstärke")
         .map(|n| n.rect())
 }
 
@@ -40,8 +40,8 @@ fn open_profile(h: &mut Harness<'static, Launcher>, user: &str, place: &str) {
     wait_until_idle(h);
 }
 
-/// In Jonas's call his profile has the slider, the local mute and the reset
-/// under the line with the channel, which keeps the focus. Its values are
+/// In Jonas's call his profile has the slider and the local mute under the
+/// line with the channel, which keeps the focus. Its values are
 /// the voice card's; when he leaves, it goes and the dialog stays.
 #[test]
 fn the_profile_of_someone_in_the_own_call_has_their_volume() {
@@ -54,13 +54,12 @@ fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     let place = h.get_by_role_and_label(Role::Link, PLACE).rect();
     let track = slider(&h).expect("the volume slider");
     assert!(track.top() > place.bottom(), "under the channel's line");
-    assert!(track.width() > 300.0, "the dialog's width: {track:?}");
-    h.get_by_role_and_label(Role::CheckBox, MUTE);
-    h.get_by_role_and_label(Role::Button, "Zurücksetzen");
+    let mute = h.get_by_role_and_label(Role::Button, MUTE).rect();
+    assert!(track.right() < mute.left(), "one row: {track:?} {mute:?}");
     assert_eq!(focused_label(&h).as_deref(), Some(PLACE));
 
     click_now(&mut h, MUTE, |h| {
-        h.query_by_role_and_label(Role::CheckBox, MUTE)
+        h.query_by_role_and_label(Role::Button, MUTE)
             .map(|n| n.accesskit_node().locate().0)
     });
     wait_for(&mut h, "Jonas muted on this client", |h| {

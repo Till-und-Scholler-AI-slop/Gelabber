@@ -38,58 +38,32 @@ crate::strings! {
         | "bandwidth";
     limit_other = "sonstige"
         | "other";
-    quality_good = "gut"
-        | "good";
-    quality_fair = "ordentlich"
-        | "fair";
-    quality_weak = "schwach"
-        | "weak";
-    quality_poor = "schlecht"
-        | "poor";
-    quality_direct = "Direkt verbunden"
-        | "Connected directly";
-    quality_relay = "Über einen Relay-Server verbunden"
-        | "Connected through a relay server";
-    quality_low_loss = "kaum Verlust"
-        | "hardly any loss";
-    status_measuring = "Verbindung wird gemessen …"
-        | "Measuring the connection…";
-    status_not_measuring = "Keine laufende Messung"
-        | "Not measuring";
-    status_direct = "direkt verbunden"
-        | "connected directly";
-    status_relay = "über Relay"
-        | "via relay";
     status_ping = "Ping"
         | "Ping";
     status_packet_loss = "Paketverlust"
         | "Packet loss";
-    status_percent_unit = " %"
-        | "%";
     status_connected = "Verbunden"
         | "Connected";
     status_path_direct = "Direkt"
         | "Direct";
     status_path_relay = "Relay"
         | "Relay";
-    trace_now = "jetzt"
-        | "now";
-    ui_download_title = "Speichert die Messwerte als JSON-Datei, etwa für einen Fehlerbericht."
-        | "Saves the measurements as a JSON file, for example for a bug report.";
+    ui_download_title = "Als JSON-Datei speichern"
+        | "Save as a JSON file";
     ui_download = "Diagnose herunterladen"
         | "Download diagnostics";
-    tip_text = "Viel Verlust beim Senden? Der Sparmodus begrenzt deinen Upload."
-        | "Losing a lot when sending? Data saver limits your upload.";
+    tip_text = "Viel Verlust? Sparmodus einschalten."
+        | "Losing a lot? Turn on data saver.";
     tip_action = "Zum Sparmodus"
         | "Go to data saver";
     flows_title = "Übertragung"
         | "Transmission";
     flows_last_measurement = "letzte Messung"
         | "last measurement";
-    flows_waiting = "Noch nichts gemessen. Die ersten Werte kommen nach zwei Sekunden."
-        | "Nothing measured yet. The first values arrive after two seconds.";
-    flows_idle = "Keine laufende Messung. Werte gibt es, sobald du in einem Anruf bist."
-        | "Not measuring. Values appear once you’re in a call.";
+    flows_waiting = "Wird gemessen …"
+        | "Measuring…";
+    flows_idle = "Erst im Anruf verfügbar."
+        | "Only available in a call.";
     flows_track = "Spur"
         | "Track";
     flows_codec = "Codec"
@@ -136,10 +110,6 @@ crate::strings! {
         | "yes";
     value_no = "nein"
         | "no";
-    debug_title = "Für die Fehlersuche"
-        | "For troubleshooting";
-    debug_subtitle = "Codecs, Prioritäten, Verlauf, Ereignisse"
-        | "Codecs, priorities, history, events";
     debug_video = "Video auf diesem Gerät"
         | "Video on this device";
     debug_connections = "Verbindungen"
@@ -152,8 +122,6 @@ crate::strings! {
         | "Individual tracks";
     debug_no_rtp = "Keine RTP-Statistik."
         | "No RTP statistics.";
-    debug_hint = "Obergrenze meint die eingestellte Grenze, nicht die gemessene Bitrate. Prioritätswunsch: Audio hoch, Video normal. Browser und Netzwerk können diese Hinweise ignorieren; das garantiert keine Priorisierung auf dem SFU oder im Internet."
-        | "Limit means the configured cap, not the measured bitrate. Requested priority: audio high, video normal. Browsers and networks may ignore these hints; nothing guarantees priority on the SFU or the internet.";
     debug_history = "Verlauf"
         | "History";
     debug_no_history = "noch kein Verlauf"
@@ -196,22 +164,22 @@ crate::strings! {
         | "Recovery";
 
     // The desktop app's own.
-    processing_desktop_browser = "Desktop-App: WebRTC-Rauschfilter im nativen Kern"
-        | "Desktop app: WebRTC noise filter in the native core";
-    processing_desktop_original = "Desktop-App: Originalton (Stereo, ohne Filter)"
-        | "Desktop app: original sound (stereo, no filters)";
-    processing_desktop_enhanced = "Desktop-App: RNNoise im nativen Kern"
-        | "Desktop app: RNNoise in the native core";
-    processing_desktop_no_filter = "Desktop-App: kein Rauschfilter, das Mikrofon läuft nicht mit 48 kHz"
-        | "Desktop app: no noise filter, the microphone does not run at 48 kHz";
-    processing_desktop_strong = "Desktop-App: DeepFilterNet3 im nativen Kern"
-        | "Desktop app: DeepFilterNet3 in the native core";
-    processing_desktop_strong_loading = "Desktop-App: DeepFilterNet3 lädt, bis dahin RNNoise"
-        | "Desktop app: DeepFilterNet3 loading, RNNoise until then";
-    processing_desktop_strong_failed = "Desktop-App: DeepFilterNet3 nicht verfügbar, RNNoise als Ersatz"
-        | "Desktop app: DeepFilterNet3 unavailable, RNNoise instead";
-    processing_desktop_strong_slow = "Desktop-App: DeepFilterNet3 zu langsam für dieses Gerät, RNNoise als Ersatz"
-        | "Desktop app: DeepFilterNet3 too slow on this device, RNNoise instead";
+    processing_desktop_browser = "WebRTC-Filter"
+        | "WebRTC filter";
+    processing_desktop_original = "Aus"
+        | "Off";
+    processing_desktop_enhanced = "Standard"
+        | "Standard";
+    processing_desktop_no_filter = "Aus, Mikrofon ohne 48 kHz"
+        | "Off, microphone not at 48 kHz";
+    processing_desktop_strong = "Stark"
+        | "Strong";
+    processing_desktop_strong_loading = "Stark lädt, bis dahin Standard"
+        | "Strong is loading, Standard until then";
+    processing_desktop_strong_failed = "Stark nicht verfügbar, Standard läuft"
+        | "Strong unavailable, Standard is running";
+    processing_desktop_strong_slow = "Stark zu langsam, Standard läuft"
+        | "Strong too slow, Standard is running";
     mic_strong = "Starker Filter (DeepFilterNet3)"
         | "Strong filter (DeepFilterNet3)";
     mic_strong_waiting = "läuft; erste Messung nach einer Sekunde"
@@ -230,6 +198,20 @@ crate::strings! {
     mic_auto_gain_webrtc = "Auto-Gain (WebRTC)" | "Auto gain (WebRTC)";
     ui_save_title = "Diagnose speichern" | "Save diagnostics";
     debug_desktop_app = "Desktop-App" | "Desktop app";
+    verdict_good = "Verbindung gut"
+        | "Connection good";
+    verdict_loss = "Du verlierst Ton. Prüfe dein WLAN."
+        | "You are losing sound. Check your Wi-Fi.";
+    verdict_delay = "Ton kommt spät an. Prüfe dein WLAN."
+        | "Sound arrives late. Check your Wi-Fi.";
+    result_connection = "Verbindung"
+        | "Connection";
+    result_good = "Gut"
+        | "Good";
+    result_works = "Funktioniert"
+        | "Works";
+    result_no_speaker = "Kein Lautsprecher gefunden"
+        | "No speaker found";
 }
 
 /// "{percent} %".
@@ -237,96 +219,6 @@ pub fn percent(percent: &str) -> String {
     match get() {
         Locale::De => format!("{percent} %"),
         Locale::En => format!("{percent}%"),
-    }
-}
-
-/// "Verbindung: {label}".
-pub fn quality_summary(label: &str) -> String {
-    match get() {
-        Locale::De => format!("Verbindung: {label}"),
-        Locale::En => format!("Connection: {label}"),
-    }
-}
-
-/// "{percent} Verlust".
-pub fn quality_loss_summary(percent: &str) -> String {
-    match get() {
-        Locale::De => format!("{percent} Verlust"),
-        Locale::En => format!("{percent} loss"),
-    }
-}
-
-/// "etwas Verlust ({percent})".
-pub fn quality_some_loss(percent: &str) -> String {
-    match get() {
-        Locale::De => format!("etwas Verlust ({percent})"),
-        Locale::En => format!("some loss ({percent})"),
-    }
-}
-
-/// "hoher Verlust ({percent})".
-pub fn quality_high_loss(percent: &str) -> String {
-    match get() {
-        Locale::De => format!("hoher Verlust ({percent})"),
-        Locale::En => format!("high loss ({percent})"),
-    }
-}
-
-/// "hohe Verzögerung ({ms} ms)".
-pub fn quality_high_delay(ms: &str) -> String {
-    match get() {
-        Locale::De => format!("hohe Verzögerung ({ms} ms)"),
-        Locale::En => format!("high delay ({ms} ms)"),
-    }
-}
-
-/// "Verbindung {label}".
-pub fn status_verdict(label: &str) -> String {
-    match get() {
-        Locale::De => format!("Verbindung {label}"),
-        Locale::En => format!("Connection {label}"),
-    }
-}
-
-/// "misst alle {seconds} s".
-pub fn status_interval(seconds: &str) -> String {
-    match get() {
-        Locale::De => format!("misst alle {seconds} s"),
-        Locale::En => format!("measures every {seconds} s"),
-    }
-}
-
-/// "Ping der letzten {seconds} s".
-pub fn trace_caption(seconds: &str) -> String {
-    match get() {
-        Locale::De => format!("Ping der letzten {seconds} s"),
-        Locale::En => format!("Ping over the last {seconds} s"),
-    }
-}
-
-/// "Ping der letzten {seconds} Sekunden: {low} bis {high} Millisekunden".
-pub fn trace_label(seconds: &str, low: &str, high: &str) -> String {
-    match get() {
-        Locale::De => {
-            format!("Ping der letzten {seconds} Sekunden: {low} bis {high} Millisekunden")
-        }
-        Locale::En => format!("Ping over the last {seconds} seconds: {low} to {high} milliseconds"),
-    }
-}
-
-/// "Ping der letzten {seconds} Sekunden: noch nichts gemessen".
-pub fn trace_label_empty(seconds: &str) -> String {
-    match get() {
-        Locale::De => format!("Ping der letzten {seconds} Sekunden: noch nichts gemessen"),
-        Locale::En => format!("Ping over the last {seconds} seconds: nothing measured yet"),
-    }
-}
-
-/// "vor {seconds} s".
-pub fn trace_ago(seconds: &str) -> String {
-    match get() {
-        Locale::De => format!("vor {seconds} s"),
-        Locale::En => format!("{seconds} s ago"),
     }
 }
 
