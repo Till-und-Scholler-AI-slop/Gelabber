@@ -336,7 +336,7 @@ fn confirm_dialog(
                 let (cancel, clicked) = actions(
                     ui,
                     texts::security_two_factor_set_up_next(),
-                    filled(&[&s.current]),
+                    !has_password || filled(&[&s.current]),
                     pending.then_some(texts::security_two_factor_set_up_loading()),
                     &s.errors,
                 );
@@ -777,6 +777,7 @@ mod tests {
     /// The account as the stand-in keeps it.
     #[derive(Clone)]
     struct Account {
+        password: bool,
         available: bool,
         on: bool,
         left: u32,
@@ -784,7 +785,7 @@ mod tests {
 
     fn methods(account: &Account) -> Reply {
         Reply::json(json!({
-            "password": true, "providers": [],
+            "password": account.password, "providers": [],
             "two_factor": {
                 "available": account.available,
                 "since": account.on.then_some("2026-12-17T10:00:00Z"),
@@ -821,7 +822,9 @@ mod tests {
                 ("GET", "/auth/methods") => return Some(methods(&account)),
                 // Owning no server, she may delete the account.
                 ("GET", "/servers") => return Some(Reply::json(json!([]))),
-                ("POST", "/auth/totp/setup") if body["current_password"] != "parity-pass-123" => {
+                ("POST", "/auth/totp/setup")
+                    if account.password && body["current_password"] != "parity-pass-123" =>
+                {
                     refused(json!({"current_password": "wrong"}))
                 }
                 ("POST", "/auth/totp/setup") => Reply::json(json!({
@@ -879,11 +882,13 @@ mod tests {
     }
 
     const ON: Account = Account {
+        password: true,
         available: true,
         on: true,
         left: 3,
     };
     const OFF: Account = Account {
+        password: true,
         available: true,
         on: false,
         left: 0,
@@ -933,6 +938,24 @@ mod tests {
         click(&mut h, "Fertig");
         wait_for_text(&mut h, "Noch 10 Wiederherstellungscodes");
         assert!(h.query_by_label("Änderungen verwerfen?").is_none());
+    }
+
+    /// An account that signs in through a provider only has no password to
+    /// ask for: the first step needs nothing.
+    #[test]
+    fn setting_up_without_a_password_asks_for_none() {
+        let _config = TempConfig::new("two-factor-no-password");
+        let (api, bodies) = server(Account {
+            password: false,
+            ..OFF
+        });
+        let mut h = security(&api);
+        click_role(&mut h, Role::Button, "Einrichten");
+        wait_for_label(&mut h, "Weiter");
+        assert!(h.query_by_label("Aktuelles Passwort").is_none());
+        click(&mut h, "Weiter");
+        wait_for_label(&mut h, "JBSW Y3DP EHPK 3PXP");
+        assert!(bodies.lock()[0].1["current_password"].is_null());
     }
 
     /// The saved file names the account and holds every code.
