@@ -403,8 +403,6 @@ struct Builder<'a> {
     emoji: Vec<((usize, usize), String)>,
     pictures: Vec<Picture>,
     ctx: &'a egui::Context,
-    /// Holds a time counted from now.
-    relative: bool,
 }
 
 /// A server's emoji in the text: the character that keeps its room, what it
@@ -698,9 +696,14 @@ impl Builder<'_> {
                     }
                 }
                 Inline::Time { at, style } => {
-                    self.relative |= *style == TimeStyle::Relative;
                     let format = self.style(marks).format(self.color);
-                    let text = super::time::format_moment(*at, *style, chrono::Utc::now());
+                    let now = Utc::now();
+                    let text = match DateTime::from_timestamp(*at, 0) {
+                        Some(at) if *style == TimeStyle::Relative => {
+                            super::time::show_from_now(self.ctx, at, now)
+                        }
+                        _ => super::time::format_moment(*at, *style, now),
+                    };
                     self.push(&text, format, Span::Time(*at), marks);
                 }
                 Inline::Everyone | Inline::Here => {
@@ -1082,7 +1085,6 @@ fn layout_blocks(
             emoji: Vec::new(),
             pictures: Vec::new(),
             ctx: ui.ctx(),
-            relative: false,
         };
         match edited {
             Some(at) => {
@@ -1092,10 +1094,6 @@ fn layout_blocks(
             None => b.inline(&without_last_break(nodes), Marks::default()),
         }
         counts.spoilers.set(b.spoilers);
-        if b.relative {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(60));
-        }
         b.job.wrap.max_width = (width - inset).max(1.0);
         b.job.wrap.break_anywhere = false;
         let mut block = hide_unread(Block::new(ui, b.job, style), &b.sections);

@@ -260,6 +260,19 @@ impl Client {
         });
     }
 
+    /// How long until [`Self::refresh_if_stale`] or [`Self::load_server_names`]
+    /// may next have something to read: an idle interface draws again then.
+    pub fn next_refresh(&self) -> Option<Duration> {
+        self.with_state(|s| {
+            let fetched = s.servers_fetched.iter().chain(s.server_fetched.values());
+            fetched
+                .chain(s.server_names_asked.values())
+                .map(|at| SERVER_STALE.saturating_sub(at.elapsed()))
+                .filter(|left| !left.is_zero())
+                .min()
+        })
+    }
+
     /// Reads a server's detail without showing the server: the rail names
     /// the channel and the people of a call there (GEL-173). Nothing while
     /// the detail is there or on its way; a read that failed is tried

@@ -1283,6 +1283,15 @@ impl State {
         self.channels.entry(channel).or_default()
     }
 
+    /// Events of `channel` were missed, or of every one.
+    pub(crate) fn events_missed(&mut self, channel: Option<Uuid>) {
+        for (id, history) in &mut self.channels {
+            if channel.is_none_or(|c| c == *id) {
+                history.missed();
+            }
+        }
+    }
+
     /// A message from a REST answer or a create/edit event. Histories not
     /// loaded yet stay untouched: opening fetches them.
     pub fn apply_message(&mut self, message: Message) {

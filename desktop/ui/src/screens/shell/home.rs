@@ -281,9 +281,7 @@ mod tests {
         let mut harness = launcher(&api, "/");
         wait_for_label(&mut harness, "Server nicht geladen.");
         // Settled: the failure's toast and the window's first frames.
-        crate::app::testkit::wait_for(&mut harness, "the app to stop repainting", |h| {
-            !h.ctx.has_requested_repaint()
-        });
+        crate::app::testkit::wait_until_still(&mut harness);
     }
 
     /// GEL-252: while the lists load, the placeholders of the rail, the
@@ -291,7 +289,7 @@ mod tests {
     /// still, and the app does not draw frame after frame.
     #[test]
     fn placeholders_stand_still_under_reduced_motion() {
-        use crate::app::testkit::{HOME, workspace};
+        use crate::app::testkit::{HOME, draws_on, wait_until_still, workspace};
         use crate::screens::settings::prefs::{self, Motion};
         let _config = TempConfig::new("placeholders-still");
         let release = Release(Arc::new(AtomicBool::new(false)));
@@ -310,13 +308,11 @@ mod tests {
                 .is_some()
         });
         prefs::update(&harness.ctx, |p| p.motion = Motion::Reduce);
-        wait_for(&mut harness, "the app to stop repainting", |h| {
-            !h.ctx.has_requested_repaint()
-        });
+        wait_until_still(&mut harness);
         prefs::update(&harness.ctx, |p| p.motion = Motion::Full);
         for _ in 0..10 {
             harness.step();
-            assert!(harness.ctx.has_requested_repaint(), "they pulse again");
+            assert!(draws_on(&harness), "they pulse again");
         }
     }
 

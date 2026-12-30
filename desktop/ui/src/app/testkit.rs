@@ -1018,6 +1018,20 @@ pub fn wait_for(
     wait_until(harness, what, |h| done(h));
 }
 
+/// Whether the last frame asked for the next one soon, as whatever moves
+/// does: a pulse after 33 ms, a spinner at once. A read due again in a minute
+/// or a mute's end is no movement, though egui's `has_requested_repaint`
+/// counts it too.
+pub fn draws_on<S>(harness: &Harness<'_, S>) -> bool {
+    let window = &harness.output().viewport_output[&egui::ViewportId::ROOT];
+    window.repaint_delay < Duration::from_secs(1)
+}
+
+/// Steps until the app no longer draws frame after frame.
+pub fn wait_until_still(harness: &mut Harness<'_, Launcher>) {
+    wait_for(harness, "the app to stop repainting", |h| !draws_on(h));
+}
+
 /// Steps until nothing is labelled `label`.
 pub fn gone(harness: &mut Harness<'_, Launcher>, label: &str) {
     wait_for(harness, "it to go", |h| h.query_by_label(label).is_none());

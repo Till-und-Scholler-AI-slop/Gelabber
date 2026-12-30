@@ -233,9 +233,6 @@ pub(super) fn show(
             app.nav.navigate(&format!("/s/{server}/c/{post}"));
         }
     }
-    // The times of the last activity.
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(60));
     action
 }
 
