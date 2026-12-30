@@ -2,6 +2,9 @@
 //! receiver in a room can decode.
 use super::*;
 
+/// The router's video codecs, in its order.
+const ROUTER_VIDEO: [&str; 4] = ["video/vp8", "video/vp9", "video/h264", "video/av1"];
+
 impl Sfu {
     pub(super) fn announce_video_codecs(
         self: &Arc<Self>,
@@ -26,10 +29,7 @@ pub(super) fn validate_parameters(kind: SourceKind, rtp: &RtpParameters) -> Resu
     }
     let mime = rtp.codecs[0].mime_type().as_str().to_ascii_lowercase();
     if kind.is_video() {
-        if !matches!(
-            mime.as_str(),
-            "video/vp8" | "video/vp9" | "video/h264" | "video/av1"
-        ) {
+        if !ROUTER_VIDEO.contains(&mime.as_str()) {
             return Err(SfuError::UnsupportedCodec);
         }
         // Clients send VP9 and AV1 as one stream or SVC, never as simulcast
@@ -56,8 +56,7 @@ pub(super) fn validate_parameters(kind: SourceKind, rtp: &RtpParameters) -> Resu
 pub(super) fn common_video_codecs<'a>(
     receivers: impl Iterator<Item = &'a RtpCapabilities>,
 ) -> Vec<String> {
-    const ROUTER: [&str; 4] = ["video/vp8", "video/vp9", "video/h264", "video/av1"];
-    let mut common: Vec<&str> = ROUTER.to_vec();
+    let mut common: Vec<&str> = ROUTER_VIDEO.to_vec();
     for caps in receivers {
         let decodes: Vec<String> = caps
             .codecs
