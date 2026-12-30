@@ -1,17 +1,16 @@
-// The webhooks of a server's text channels (GEL-337): the server settings
-// section "Integrationen" lists all of them, "Kanal bearbeiten" those of its
+// The webhooks of a server's text channels (GEL-337): server settings
+// › Bots und Webhooks lists all of them, "Kanal bearbeiten" those of its
 // channel. An address shows once, in the dialog of the call that made it.
 
 import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { AVATAR_TARGET } from "../auth/avatarImage.ts";
-import { errorMessage } from "../auth/rules.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { BotLabel } from "../components/BotLabel.tsx";
 import { confirmAction } from "../components/confirm.ts";
-import { KeyIcon, PencilIcon, TrashIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { MoreButton } from "../components/MoreButton.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { NameForm } from "../components/NameForm.tsx";
 import { PictureActions } from "../components/PictureActions.tsx";
@@ -19,7 +18,6 @@ import { SecretDialog } from "../components/SecretDialog.tsx";
 import { notify, notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
-import { IconButton } from "../components/ui/IconButton.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -44,6 +42,7 @@ import type {
   Webhook,
 } from "../servers/types.ts";
 import { REPOSITORY_URL } from "./about.ts";
+import { ListHead } from "./ListHead.tsx";
 import "./settings.css";
 import "./serverWebhooks.css";
 
@@ -90,7 +89,11 @@ export function WebhookList({
   const edited = webhooks.find((webhook) => webhook.id === editing);
   return (
     <>
-      <div className="settings-actions">
+      <ListHead
+        title={t("webhooks.title")}
+        docs={t("webhooks.docs")}
+        href={DOCS_URL}
+      >
         <Button
           size="sm"
           onClick={() => setCreating(true)}
@@ -98,22 +101,15 @@ export function WebhookList({
         >
           {t("webhooks.create")}
         </Button>
-        <span className="settings-hint">
-          {full
-            ? errorMessage("webhooks_full")
-            : t("webhooks.count", { count: webhooks.length, max })}
-        </span>
-        <span className="settings-hint">
-          <a
-            href={DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="settings-link"
-          >
-            {t("webhooks.docs")}
-          </a>
-        </span>
-      </div>
+      </ListHead>
+      {full ? (
+        <p className="settings-hint">
+          {t("webhooks.full", {
+            channel: WEBHOOKS_PER_CHANNEL,
+            server: WEBHOOKS_PER_SERVER,
+          })}
+        </p>
+      ) : null}
       {webhooks.length === 0 ? (
         <p className="settings-hint">
           {t(channel ? "webhooks.emptyChannel" : "webhooks.empty")}
@@ -173,7 +169,7 @@ export function WebhookList({
   );
 }
 
-/** "Integrationen" at the end of "Kanal bearbeiten". */
+/** The webhooks at the end of "Kanal bearbeiten". */
 export function ChannelWebhooks({
   server,
   channel,
@@ -181,16 +177,8 @@ export function ChannelWebhooks({
   server: ServerDetail;
   channel: Channel;
 }) {
-  const t = useT(serverSettings);
   return (
-    <section
-      className="channel-webhooks"
-      aria-labelledby="channel-webhooks-title"
-    >
-      <h3 id="channel-webhooks-title" className="ui-label">
-        {t("section.integrations")}
-      </h3>
-      <p className="ui-hint">{t("webhooks.channelHint")}</p>
+    <section className="channel-webhooks">
       <WebhookList server={server} channel={channel} />
     </section>
   );
@@ -253,41 +241,44 @@ function WebhookRow({
           {name}
           <BotLabel of={{ webhook: true }} />
         </span>
-        <span className="settings-hint">
-          {[
-            showChannel && channel ? `#${channel.name}` : null,
-            t("webhooks.addressEnd", { end: webhook.token_end }),
+        <span
+          className="settings-hint"
+          title={`${t("webhooks.addressEnd", { end: webhook.token_end })}, ${
             creator
               ? t("bots.createdBy", { name: creator.name, date })
-              : t("bots.created", { date }),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+              : t("bots.created", { date })
+          }`}
+        >
+          {showChannel && channel
+            ? `#${channel.name}`
+            : t("webhooks.addressEnd", { end: webhook.token_end })}
         </span>
       </div>
-      <div className="server-settings-row__actions">
-        <IconButton
-          size="sm"
-          label={t("webhooks.editLabel", { name })}
-          icon={<PencilIcon size={16} />}
-          disabled={busy}
-          onClick={onEdit}
-        />
-        <IconButton
-          size="sm"
-          label={t("webhooks.tokenLabel", { name })}
-          icon={<KeyIcon size={16} />}
-          disabled={busy}
-          onClick={() => void askToken()}
-        />
-        <IconButton
-          size="sm"
-          label={t("webhooks.deleteLabel", { name })}
-          icon={<TrashIcon size={16} />}
-          disabled={busy}
-          onClick={() => void askDelete()}
-        />
-      </div>
+      <MoreButton
+        label={t("moreFor", { name })}
+        disabled={busy}
+        entries={[
+          {
+            kind: "item",
+            label: t("webhooks.edit"),
+            icon: "pencil",
+            onSelect: onEdit,
+          },
+          {
+            kind: "item",
+            label: t("webhooks.tokenConfirm"),
+            icon: "refresh",
+            onSelect: () => void askToken(),
+          },
+          { kind: "separator" },
+          {
+            kind: "item",
+            label: tc("delete"),
+            icon: "trash",
+            onSelect: () => void askDelete(),
+          },
+        ]}
+      />
     </li>
   );
 }

@@ -107,7 +107,7 @@ describe("an audit entry's text", () => {
     });
     expect(auditText(changed).changes).toEqual([
       "Regeln geändert",
-      "Mitglieder müssen die Regeln akzeptieren: an → aus",
+      "Regeln müssen akzeptiert werden: an → aus",
     ]);
     const asked = entry({ action: "server.rules_ask_again", changes: {} });
     expect(auditText(asked).sentence).toBe(
@@ -196,7 +196,7 @@ describe("an audit entry's text", () => {
         "Name: Moderation → Mods",
         "Farbe: Blau → Rot",
         "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
-        "Getrennt angezeigt: aus → an",
+        "Getrennt anzeigen: aus → an",
         "Selbst wählbar: aus → an",
         "Beschreibung: keine → Für Spieleabende",
       ],

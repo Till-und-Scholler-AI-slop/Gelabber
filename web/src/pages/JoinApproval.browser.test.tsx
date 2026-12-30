@@ -99,7 +99,7 @@ it("requests to join through the link, and withdraws", async () => {
   ]);
 });
 
-it("saves the approval with the question", async () => {
+it("takes the approval at once, and the question with the save bar", async () => {
   const server = {
     id: "s1",
     name: "Spieleabend",
@@ -109,33 +109,35 @@ it("saves the approval with the question", async () => {
     join_message_required: false,
   } as unknown as ServerDetail;
   remote.api.mockImplementation(async () => server);
-  await show(<JoinApprovalForm server={server} />);
+  const { unmount } = await show(<JoinApprovalForm server={server} />);
   const question = page.getByRole("textbox", { name: "Frage an Anfragende" });
-  await expect
-    .element(page.getByRole("switch", { name: /brauchen eine Freigabe/ }))
-    .not.toBeChecked();
+  const approval = page.getByRole("switch", {
+    name: "Beitritt nur mit Freigabe",
+  });
+  await expect.element(approval).not.toBeChecked();
   await expect.element(question).not.toBeInTheDocument();
+  await userEvent.click(approval);
+  await expect
+    .poll(sent)
+    .toEqual([["PATCH", "/servers/s1", { join_approval: true }]]);
+  await unmount();
 
-  await userEvent.click(
-    page.getByRole("switch", { name: /brauchen eine Freigabe/ }),
-  );
+  await show(<JoinApprovalForm server={{ ...server, join_approval: true }} />);
   await userEvent.fill(question, "x".repeat(201));
   const save = page.getByRole("button", { name: "Speichern" });
   await userEvent.click(save);
   await expect
     .element(question)
     .toHaveAccessibleDescription(/Die Frage ist zu lang/);
-  expect(sent()).toEqual([]);
+  expect(sent()).toHaveLength(1);
 
   await userEvent.fill(question, "Woher kennst du uns?");
   await userEvent.click(save);
   await expect
-    .poll(sent)
+    .poll(() => sent().at(-1))
     .toEqual([
-      [
-        "PATCH",
-        "/servers/s1",
-        { join_approval: true, join_request_prompt: "Woher kennst du uns?" },
-      ],
+      "PATCH",
+      "/servers/s1",
+      { join_request_prompt: "Woher kennst du uns?" },
     ]);
 });

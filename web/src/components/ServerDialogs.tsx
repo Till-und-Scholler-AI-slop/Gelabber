@@ -34,6 +34,7 @@ import {
   useStarterLayouts,
   useUpdateCategory,
   useUpdateChannel,
+  useUpdateServer,
 } from "../servers/queries.ts";
 import {
   parseUserLimit,
@@ -65,12 +66,8 @@ import { ownOrigin } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
-import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
-import {
-  ChannelAccessField,
-  ChannelAccessMembers,
-  ChannelSeenBy,
-} from "./ChannelAccessField.tsx";
+import { serverSettingsPages } from "../pages/serverSettingsPages.ts";
+import { ChannelAccessField, ChannelPrivate } from "./ChannelAccessField.tsx";
 import { CreateServerForm } from "./CreateServerForm.tsx";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
@@ -82,14 +79,17 @@ import {
   useWhenTextReady,
 } from "./MessageTextField.tsx";
 import { Modal } from "./Modal.tsx";
-import { requestClose } from "./modalClose.ts";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { Button, GhostButton } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
-import { ChoiceRow } from "./ui/ChoiceRow.tsx";
 import { Select } from "./ui/Select.tsx";
+import { Strip } from "./ui/Strip.tsx";
+import { Tabs } from "./ui/Tabs.tsx";
+import { SelectRow, SwitchRow } from "./SettingsRows.tsx";
+import { AFK_TIMES } from "../servers/api.ts";
+import { can } from "../servers/permissions.ts";
 import "./channelTopic.css";
 import "./invite.css";
 import { ChannelIcon } from "./ChannelIcon.tsx";
@@ -228,6 +228,52 @@ function useReportDirty(
 ) {
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   useEffect(() => () => onDirty?.(false), [onDirty]);
+}
+
+/** What a dialog's form tells the dialog around it. */
+type FormState = { dirty: boolean; named: boolean };
+
+function useFormState() {
+  const [state, setState] = useState<FormState>({ dirty: false, named: false });
+  return [state, setState] as const;
+}
+
+function useReportState(
+  onState: (state: FormState) => void,
+  { dirty, named }: FormState,
+) {
+  useEffect(() => onState({ dirty, named }), [onState, dirty, named]);
+  useEffect(() => () => onState({ dirty: false, named: false }), [onState]);
+}
+
+/** Under the scrolling form. Without a name the button is off; Enter still
+ * says what is missing. */
+function FormFooter({
+  form,
+  named,
+  editing,
+  onClose,
+}: {
+  form: string;
+  named: boolean;
+  editing: boolean;
+  onClose: () => void;
+}) {
+  const t = useT(servers);
+  const tc = useT(common);
+  return (
+    <>
+      <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
+      <SubmitButton
+        form={form}
+        pending={false}
+        pendingLabel=""
+        aria-disabled={!named || undefined}
+      >
+        {editing ? tc("save") : t("form.create")}
+      </SubmitButton>
+    </>
+  );
 }
 
 /** The code in the example under the join field. */
@@ -370,15 +416,30 @@ export function CategoryDialog({
     state?.mode === "edit"
       ? t("category.editTitle")
       : t("category.createTitle");
-  const [dirty, setDirty] = useState(false);
+  const [{ dirty, named }, setFormState] = useFormState();
+  const formId = useId();
   return (
-    <Modal open={state !== null} onClose={onClose} title={title} dirty={dirty}>
+    <Modal
+      open={state !== null}
+      onClose={onClose}
+      title={title}
+      dirty={dirty}
+      footer={
+        <FormFooter
+          form={formId}
+          named={named}
+          editing={state?.mode === "edit"}
+          onClose={onClose}
+        />
+      }
+    >
       {state ? (
         <CategoryForm
+          id={formId}
           server={server}
           state={state}
           onClose={onClose}
-          onDirty={setDirty}
+          onState={setFormState}
         />
       ) : null}
     </Modal>
@@ -386,18 +447,19 @@ export function CategoryDialog({
 }
 
 function CategoryForm({
+  id,
   server,
   state,
   onClose,
-  onDirty,
+  onState,
 }: {
+  id: string;
   server: ServerDetail;
   state: CategoryDialogState;
   onClose: () => void;
-  onDirty: (dirty: boolean) => void;
+  onState: (state: FormState) => void;
 }) {
   const t = useT(servers);
-  const tc = useT(common);
   const editing = state.mode === "edit" ? state.category : null;
   const [initialName] = useState(editing?.name ?? "");
   const [name, setName] = useState(initialName);
@@ -416,13 +478,14 @@ function CategoryForm({
       )
     : [];
   const applying = apply && differing.length > 0;
-  useReportDirty(
-    onDirty,
-    name !== initialName ||
+  useReportState(onState, {
+    dirty:
+      name !== initialName ||
       !sameAccess(access, initialAccess) ||
       !sameAccess(send, initialSend) ||
       applying,
-  );
+    named: name.trim() !== "",
+  });
   const { errors, clearField, setFields } = useFormErrors();
   const create = useCreateCategory(server.id);
   const update = useUpdateCategory(server.id);
@@ -458,7 +521,12 @@ function CategoryForm({
   };
 
   return (
-    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+    <form
+      id={id}
+      onSubmit={onSubmit}
+      noValidate
+      className="flex flex-col gap-5"
+    >
       <Field
         id="category-name"
         label={t("form.nameLabel")}
@@ -472,20 +540,20 @@ function CategoryForm({
         }}
         error={errors.fields.name}
       />
-      <ChannelAccessField
+      <ChannelPrivate
         server={server}
         of="category"
-        list="see"
         value={access}
         onChange={setAccess}
       />
-      <ChannelAccessField
-        server={server}
-        of="category"
-        list="write"
-        value={send}
-        onChange={setSend}
-      />
+      {editing ? (
+        <ChannelAccessField
+          server={server}
+          list="talk"
+          value={send}
+          onChange={setSend}
+        />
+      ) : null}
       {differing.length > 0 ? (
         <div>
           <Checkbox
@@ -505,12 +573,6 @@ function CategoryForm({
         </div>
       ) : null}
       <FormError message={errors.form} reference={errors.reference} />
-      <div className="flex justify-end gap-2">
-        <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <SubmitButton pending={false} pendingLabel="">
-          {editing ? tc("save") : t("form.create")}
-        </SubmitButton>
-      </div>
     </form>
   );
 }
@@ -538,16 +600,31 @@ export function ChannelDialog({
   const t = useT(servers);
   const title =
     state?.mode === "edit" ? t("channel.editTitle") : t("channel.createTitle");
-  const [dirty, setDirty] = useState(false);
+  const [{ dirty, named }, setFormState] = useFormState();
+  const formId = useId();
   return (
-    <Modal open={state !== null} onClose={onClose} title={title} dirty={dirty}>
+    <Modal
+      open={state !== null}
+      onClose={onClose}
+      title={title}
+      dirty={dirty}
+      footer={
+        <FormFooter
+          form={formId}
+          named={named}
+          editing={state?.mode === "edit"}
+          onClose={onClose}
+        />
+      }
+    >
       {state ? (
         <NamesInTopic server={server}>
           <ChannelForm
+            id={formId}
             server={server}
             state={state}
             onClose={onClose}
-            onDirty={setDirty}
+            onState={setFormState}
           />
         </NamesInTopic>
       ) : null}
@@ -596,19 +673,33 @@ const ChannelWebhooks = lazyPart(
   () => translate(servers, "channel.webhooksFailed"),
 ).Component;
 
+const KINDS = [
+  ["text", "channel.kindText"],
+  ["voice", "channel.kindVoice"],
+  ["forum", "channel.kindForum"],
+  ["media", "channel.kindMedia"],
+] as const satisfies readonly (readonly [ChannelKind, string])[];
+
+type ChannelTab = "overview" | "access" | "webhooks";
+
+/** A new channel asks for its name, its kind and whether it is private; the
+ * rest is there when it is edited. */
 function ChannelForm({
+  id,
   server,
   state,
   onClose,
-  onDirty,
+  onState,
 }: {
+  id: string;
   server: ServerDetail;
   state: ChannelDialogState;
   onClose: () => void;
-  onDirty: (dirty: boolean) => void;
+  onState: (state: FormState) => void;
 }) {
   const t = useT(servers);
-  const tc = useT(common);
+  const [tab, setTab] = useState<ChannelTab>("overview");
+  const tabsId = useId();
   const navigate = useNavigate();
   const editing = state.mode === "edit" ? state.channel : null;
   const copied = state.mode === "duplicate" ? state.channel : null;
@@ -678,43 +769,30 @@ function ChannelForm({
   const [warning, setWarning] = useState<ContentWarning | "">(savedWarning);
   const topicChanged = () => clearField("topic");
   const topic = useMessageText(savedTopic, TOPIC_MAX, topicChanged);
+  const [savedAway] = useState(
+    () => editing !== null && server.afk_channel_id === editing.id,
+  );
+  const [away, setAway] = useState(savedAway);
+  const [awayAfter, setAwayAfter] = useState(server.afk_timeout_s);
+  const awayChanged =
+    away !== savedAway || (away && awayAfter !== server.afk_timeout_s);
+  const updateServer = useUpdateServer(server.id);
   const dirty =
     name !== initialName ||
+    awayChanged ||
     topic.dirty ||
     warning !== savedWarning ||
     !sameAccess(access, baseline.access) ||
     !sameAccess(send, baseline.send) ||
     (posts && forum.dirty) ||
     (voice !== null && (limit !== voice.limit || quality !== voice.quality));
-  useReportDirty(onDirty, dirty);
-  // The roles are made in Server settings > Rollen (GEL-99): one click
-  // there for whoever sees that section, asking first about unsaved input.
-  const sections = serverSettingsSections(server, undefined);
-  const manageRoles = sections.includes("rollen")
-    ? () =>
-        void requestClose({ dirty, onClose }).then((closed) => {
-          if (closed)
-            void navigate({
-              to: "/s/$serverId/settings",
-              params: { serverId: server.id },
-              hash: "server-settings-rollen",
-            });
-        })
-    : undefined;
-
+  useReportState(onState, { dirty, named: name.trim() !== "" });
   const preview = kind === "voice" ? name.trim() : slugifyChannelName(name);
-  const nameHint = [
-    preview && preview !== name.trim()
-      ? t(posts ? "channel.savedAsForum" : "channel.savedAs", {
-          name: preview,
-        })
-      : null,
-    nameInUse(name, kind, server.channels, editing?.id)
-      ? t("channel.nameInUse")
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const nameHint = nameInUse(name, kind, server.channels, editing?.id)
+    ? t("channel.nameInUse")
+    : preview && preview !== name.trim()
+      ? t(posts ? "channel.savedAsForum" : "channel.savedAs", { name: preview })
+      : null;
 
   /** A new text channel or forum opens, a new voice channel is shown in the channel
    * list; neither once the user has gone elsewhere. */
@@ -734,6 +812,7 @@ function ChannelForm({
     const tagsWrong = posts && !forum.valid;
     setChecked(true);
     if (code || topic.code || userLimit === undefined || tagsWrong) {
+      setTab("overview");
       setFields({
         ...(code && { name: fieldMessage("name", code) }),
         ...(topic.code && { topic: fieldMessage("topic", topic.code) }),
@@ -770,6 +849,11 @@ function ChannelForm({
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
       if (posts) void forum.save(server.id, request.id);
+      if (awayChanged)
+        updateServer.mutate({
+          afk_channel_id: away ? request.id : "",
+          ...(away && { afk_timeout_s: awayAfter }),
+        });
     } else {
       const from = window.location.pathname;
       // The form is gone by the time the server answers. A failure shows
@@ -793,171 +877,208 @@ function ChannelForm({
     submit();
   };
 
+  const nameField = (
+    <Field
+      id="channel-name"
+      label={t("form.nameLabel")}
+      type="text"
+      autoFocus
+      maxLength={100}
+      value={name}
+      onChange={(event) => {
+        setName(event.target.value);
+        clearField("name");
+      }}
+      error={errors.fields.name}
+      hint={nameHint || undefined}
+    />
+  );
+  const privacy = (
+    <ChannelPrivate server={server} value={access} onChange={setAccess} />
+  );
+  if (!editing)
+    return (
+      <form
+        id={id}
+        onSubmit={onSubmit}
+        noValidate
+        className="flex flex-col gap-5"
+      >
+        {nameField}
+        <div className="flex flex-col gap-2">
+          <span className="ui-label">{t("channel.kindLegend")}</span>
+          <Strip
+            label={t("channel.kindLegend")}
+            className="channel-kinds"
+            options={KINDS.map(([value, label]) => ({
+              value,
+              label: (
+                <>
+                  <ChannelIcon kind={value} size={18} />
+                  {t(label)}
+                </>
+              ),
+            }))}
+            value={kind}
+            onChange={setKind}
+          />
+        </div>
+        {privacy}
+        <FormError message={errors.form} reference={errors.reference} />
+      </form>
+    );
+
+  const webhooks =
+    editing.kind === "text" &&
+    serverSettingsPages(server, undefined).includes("bots");
+  const awayBefore =
+    server.afk_channel_id && server.afk_channel_id !== editing.id
+      ? server.afk_channel_id
+      : null;
+  const awayName = server.channels.find((ch) => ch.id === awayBefore)?.name;
   return (
     <>
-      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
-        {!editing ? (
-          <fieldset className="flex flex-col gap-2">
-            <legend className="ui-label mb-2">{t("channel.kindLegend")}</legend>
-            <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
-              {(
-                [
-                  ["text", t("channel.kindText"), t("channel.kindTextHint")],
-                  ["voice", t("channel.kindVoice"), t("channel.kindVoiceHint")],
-                  ["forum", t("channel.kindForum"), t("channel.kindForumHint")],
-                  ["media", t("channel.kindMedia"), t("channel.kindMediaHint")],
-                ] as const
-              ).map(([value, label, hint]) => (
-                <ChoiceRow
-                  key={value}
-                  name="kind"
-                  value={value}
-                  checked={kind === value}
-                  onChange={() => setKind(value)}
-                  label={
-                    <span className="flex items-center gap-1.5">
-                      <ChannelIcon kind={value} size={14} />
-                      {label}
-                    </span>
-                  }
-                  description={hint}
-                />
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-        <Field
-          id="channel-name"
-          label={t("form.nameLabel")}
-          type="text"
-          autoFocus
-          maxLength={100}
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            clearField("name");
-          }}
-          error={errors.fields.name}
-          hint={nameHint || undefined}
-        />
-        <div className="channel-topic-field">
-          <MessageTextField
-            text={topic}
-            label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
-            hint={t(posts ? "channel.guidelineHint" : "channel.topicHint")}
-            error={
-              topic.code
-                ? fieldMessage("topic", topic.code)
-                : errors.fields.topic
-            }
-            rows={2}
-            onChange={topicChanged}
-          />
-        </div>
-        {posts ? <ForumTagsField fields={forum} checked={checked} /> : null}
-        <FormField id="channel-category" label={t("channel.categoryLabel")}>
-          <Select
-            id="channel-category"
-            value={parentId}
-            onChange={(event) => setCategoryId(event.target.value)}
-          >
-            <option value="">{t("channel.noCategory")}</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormField
-          id="channel-warning"
-          label={t("channel.warningLabel")}
-          hint={t("channel.warningHint")}
-        >
-          <Select
-            id="channel-warning"
-            aria-describedby="channel-warning-hint"
-            value={warning}
-            onChange={(event) =>
-              setWarning(event.target.value as ContentWarning | "")
-            }
-          >
-            <option value="">{t("channel.warning.none")}</option>
-            <option value="spoiler">{t("channel.warning.spoiler")}</option>
-            <option value="adult">{t("channel.warning.adult")}</option>
-          </Select>
-        </FormField>
-        {voice ? (
-          <>
-            <Field
-              id="channel-user-limit"
-              label={t("channel.userLimitLabel")}
-              hint={t("channel.userLimitHint")}
-              type="text"
-              inputMode="numeric"
-              placeholder={t("channel.userLimitNone")}
-              value={limit}
-              onChange={(event) => {
-                setLimit(event.target.value);
-                clearField("user_limit");
-              }}
-              error={errors.fields.user_limit}
+      <Tabs
+        id={tabsId}
+        label={t("channel.editTitle")}
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "overview", label: t("channel.tab.overview") },
+          { id: "access", label: t("channel.accessLabel") },
+          ...(webhooks
+            ? [{ id: "webhooks" as const, label: t("channel.tab.webhooks") }]
+            : []),
+        ]}
+      />
+      <form
+        id={id}
+        onSubmit={onSubmit}
+        noValidate
+        hidden={tab === "webhooks"}
+        {...(tab !== "webhooks" && {
+          role: "tabpanel",
+          "aria-labelledby": `${tabsId}-${tab}`,
+        })}
+      >
+        <div hidden={tab !== "overview"} className="channel-form">
+          {nameField}
+          <div className="channel-topic-field">
+            <MessageTextField
+              text={topic}
+              label={t(posts ? "channel.guidelineLabel" : "channel.topicLabel")}
+              error={
+                topic.code
+                  ? fieldMessage("topic", topic.code)
+                  : errors.fields.topic
+              }
+              rows={2}
             />
-            <FormField
-              id="channel-quality"
-              label={t("channel.qualityLabel")}
-              hint={t(`channel.qualityHint.${quality}`)}
+          </div>
+          {posts ? <ForumTagsField fields={forum} checked={checked} /> : null}
+          <FormField id="channel-category" label={t("channel.categoryLabel")}>
+            <Select
+              id="channel-category"
+              value={parentId}
+              onChange={(event) => setCategoryId(event.target.value)}
             >
-              <Select
-                id="channel-quality"
-                aria-describedby="channel-quality-hint"
-                value={quality}
-                onChange={(event) =>
-                  setQuality(event.target.value as ChannelAudioQuality)
+              <option value="">{t("channel.noCategory")}</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField id="channel-warning" label={t("channel.warningLabel")}>
+            <Select
+              id="channel-warning"
+              value={warning}
+              onChange={(event) =>
+                setWarning(event.target.value as ContentWarning | "")
+              }
+            >
+              <option value="">{t("channel.warning.none")}</option>
+              <option value="spoiler">{t("channel.warning.spoiler")}</option>
+              <option value="adult">{t("channel.warning.adult")}</option>
+            </Select>
+          </FormField>
+          {voice ? (
+            <>
+              <Field
+                id="channel-user-limit"
+                label={t("channel.userLimitLabel")}
+                type="text"
+                inputMode="numeric"
+                placeholder={t("channel.userLimitNone")}
+                value={limit}
+                onChange={(event) => {
+                  setLimit(event.target.value);
+                  clearField("user_limit");
+                }}
+                error={errors.fields.user_limit}
+              />
+              <FormField id="channel-quality" label={t("channel.qualityLabel")}>
+                <Select
+                  id="channel-quality"
+                  value={quality}
+                  onChange={(event) =>
+                    setQuality(event.target.value as ChannelAudioQuality)
+                  }
+                >
+                  {(["standard", "high", "music"] as const).map((value) => (
+                    <option key={value} value={value}>
+                      {t(`channel.quality.${value}`)}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            </>
+          ) : null}
+          {voice && can(server, "manage_server") ? (
+            <div>
+              <SwitchRow
+                label={t("channel.away")}
+                hint={
+                  !awayBefore
+                    ? undefined
+                    : awayName
+                      ? t("channel.awayReplaces", { name: awayName })
+                      : t("channel.awayReplacesHidden")
                 }
-              >
-                {(["standard", "high", "music"] as const).map((value) => (
-                  <option key={value} value={value}>
-                    {t(`channel.quality.${value}`)}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-          </>
-        ) : null}
-        <ChannelAccessField
-          server={server}
-          list="see"
-          value={access}
-          onChange={setAccess}
-          onManageRoles={manageRoles}
-        />
-        {access !== null ? (
-          <ChannelAccessMembers
-            server={server}
-            value={access}
-            onChange={setAccess}
-          />
-        ) : null}
-        <ChannelSeenBy server={server} value={access} />
-        <ChannelAccessField
-          server={server}
-          list={kind === "voice" ? "speak" : "write"}
-          value={send}
-          onChange={setSend}
-          onManageRoles={manageRoles}
-        />
-        <FormError message={errors.form} reference={errors.reference} />
-        <div className="flex justify-end gap-2">
-          <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-          <SubmitButton pending={false} pendingLabel="">
-            {editing ? tc("save") : t("form.create")}
-          </SubmitButton>
+                checked={away}
+                onChange={setAway}
+              />
+              {away ? (
+                <SelectRow
+                  label={t("channel.awayAfter")}
+                  options={AFK_TIMES.map((seconds) => ({
+                    value: String(seconds),
+                    label: t("channel.awayMinutes", { count: seconds / 60 }),
+                  }))}
+                  value={String(awayAfter)}
+                  onChange={(value) => setAwayAfter(Number(value))}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </div>
+        <div hidden={tab !== "access"} className="channel-form">
+          {privacy}
+          <ChannelAccessField
+            server={server}
+            list={kind === "voice" ? "speak" : "write"}
+            value={send}
+            onChange={setSend}
+          />
+        </div>
+        <FormError message={errors.form} reference={errors.reference} />
       </form>
       {topic.suggestions.dialog}
-      {editing?.kind === "text" && sections.includes("integrationen") ? (
-        <ChannelWebhooks server={server} channel={editing} />
+      {tab === "webhooks" ? (
+        <div role="tabpanel" aria-labelledby={`${tabsId}-webhooks`}>
+          <ChannelWebhooks server={server} channel={editing} />
+        </div>
       ) : null}
     </>
   );

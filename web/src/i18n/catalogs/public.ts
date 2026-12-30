@@ -76,11 +76,11 @@ const publicPages = defineCatalog(
     "help.invites": "Leute einladen",
     "help.keys.title": "Tastenkürzel",
     "help.keys.body":
-      "Klicke unten in der Seitenleiste auf deinen Namen und wähle „Tastenkürzel“. Dort stehen alle festen Tasten von Gelabber. Auf Handys und Tablets fehlt dieser Eintrag.",
+      "Klicke unten in der Seitenleiste auf deinen Namen und wähle unter „Hilfe und Feedback“ den Eintrag „Tastenkürzel“. Dort stehen alle festen Tasten von Gelabber. Auf Handys und Tablets fehlt dieser Eintrag.",
 
     "help.microphone.choose.title": "Mikrofon auswählen",
     "help.microphone.choose.body":
-      "Öffne „Einstellungen“ und dort „Audio“. Bei „Mikrofon“ wählst du das Gerät aus. Zeigt der Browser keine Gerätenamen, klicke auf „Gerätenamen anzeigen“ und erlaube den Zugriff.",
+      "Öffne „Einstellungen“ und dort „Ton & Video“. Bei „Mikrofon“ wählst du das Gerät aus. Zeigt der Browser keine Gerätenamen, klicke auf „Gerätenamen anzeigen“ und erlaube den Zugriff.",
     "help.microphone.test.title": "Mikrofon testen",
     "help.microphone.test.body":
       "Klicke darunter auf „Mikrofon testen“ und dann auf „Test starten“. Sprich: Der Pegel muss sich bewegen. Der Test läuft nur auf deinem Gerät, niemand hört mit.",
@@ -95,7 +95,7 @@ const publicPages = defineCatalog(
       "Prüfe den Stummschalter am Headset und ob ein anderes Programm das Mikrofon benutzt.",
     "help.microphone.noise.title": "Hintergrundgeräusche",
     "help.microphone.noise.body":
-      "Bei „Rauschfilter“ wählst du, wie viel gefiltert wird. „Stark“ entfernt auch mehr Tippen und Klicken, braucht aber mehr Rechenleistung. Für Musik wähle „Aus (Original / Musik)“.",
+      "Bei „Rauschfilter“ wählst du, wie viel gefiltert wird. „Stark“ entfernt auch mehr Tippen und Klicken, braucht aber mehr Rechenleistung. Für Musik wähle „Aus“.",
 
     "help.live.start.title": "Bildschirm zeigen",
     "help.live.start.join": "Tritt einem Sprachkanal bei.",
@@ -153,7 +153,7 @@ const publicPages = defineCatalog(
       "Ein Rahmen zeigt, welches Element du gerade ausgewählt hast.",
     "accessibility.shortcuts.title": "Tastenkürzel",
     "accessibility.shortcuts.open":
-      "Strg+Umschalt+7 öffnet eine Übersicht aller festen Tasten. Du kannst auch unten in der Seitenleiste auf deinen Namen klicken und „Tastenkürzel“ wählen. Auf Handys und Tablets fehlt dieser Eintrag.",
+      "Strg+Umschalt+7 öffnet eine Übersicht aller festen Tasten. Du kannst auch unten in der Seitenleiste auf deinen Namen klicken und unter „Hilfe und Feedback“ den Eintrag „Tastenkürzel“ wählen. Auf Handys und Tablets fehlt dieser Eintrag.",
     "accessibility.shortcuts.examples":
       "Strg+K öffnet einen Server, einen Kanal oder eine Unterhaltung. Strg+F sucht in der Unterhaltung. Auf dem Mac nimmst du ⌘ statt Strg.",
     "accessibility.shortcuts.own":
@@ -192,7 +192,7 @@ const publicPages = defineCatalog(
     "accessibility.gaps.whiteboard":
       "Auf dem Whiteboard kannst du nur mit Maus, Stift oder Finger zeichnen. Notizen gehen auch mit der Tastatur.",
     "accessibility.gaps.linuxMotion":
-      "Auf manchen Linux-Desktops kann die Desktop-App nicht lesen, ob weniger Bewegung eingestellt ist. Wähle dort bei „Bewegung reduzieren“ selbst „Reduzieren“.",
+      "Auf manchen Linux-Desktops kann die Desktop-App nicht lesen, ob weniger Bewegung eingestellt ist. Wähle dort bei „Bewegung reduzieren“ selbst „An“.",
     "accessibility.report.title": "Etwas geht nicht?",
     "accessibility.report.body":
       "Schreib den Betreibern dieser Instanz über das <link>Feedback-Formular</link>, was nicht geht und womit du Gelabber bedienst.",
@@ -261,11 +261,11 @@ const publicPages = defineCatalog(
     "help.invites": "Invite people",
     "help.keys.title": "Keyboard shortcuts",
     "help.keys.body":
-      "Click your name at the bottom of the sidebar and choose “Keyboard shortcuts”. It lists every fixed key of Gelabber. Phones and tablets do not have this entry.",
+      "Click your name at the bottom of the sidebar and choose “Keyboard shortcuts” under “Help and feedback”. It lists every fixed key of Gelabber. Phones and tablets do not have this entry.",
 
     "help.microphone.choose.title": "Choose a microphone",
     "help.microphone.choose.body":
-      "Open “Settings” and there “Audio”. Pick the device next to “Microphone”. If the browser shows no device names, click “Show device names” and allow access.",
+      "Open “Settings” and there “Sound & video”. Pick the device next to “Microphone”. If the browser shows no device names, click “Show device names” and allow access.",
     "help.microphone.test.title": "Test the microphone",
     "help.microphone.test.body":
       "Click “Test microphone” below it and then “Start test”. Speak: the level has to move. The test runs only on your device, nobody hears it.",
@@ -280,7 +280,7 @@ const publicPages = defineCatalog(
       "Check the mute switch on your headset, and whether another program is using the microphone.",
     "help.microphone.noise.title": "Background noise",
     "help.microphone.noise.body":
-      "“Noise filter” sets how much is filtered. “Strong” removes more typing and clicking too, but needs more computing power. For music, choose “Off (original / music)”.",
+      "“Noise filter” sets how much is filtered. “Strong” removes more typing and clicking too, but needs more computing power. For music, choose “Off”.",
 
     "help.live.start.title": "Show your screen",
     "help.live.start.join": "Join a voice channel.",
@@ -335,7 +335,7 @@ const publicPages = defineCatalog(
       "An outline shows which element you have selected.",
     "accessibility.shortcuts.title": "Keyboard shortcuts",
     "accessibility.shortcuts.open":
-      "Ctrl+/ opens an overview of every fixed key. You can also click your name at the bottom of the sidebar and choose “Keyboard shortcuts”. Phones and tablets do not have this entry.",
+      "Ctrl+/ opens an overview of every fixed key. You can also click your name at the bottom of the sidebar and choose “Keyboard shortcuts” under “Help and feedback”. Phones and tablets do not have this entry.",
     "accessibility.shortcuts.examples":
       "Ctrl+K opens a server, a channel or a conversation. Ctrl+F searches the conversation. On a Mac, use ⌘ instead of Ctrl.",
     "accessibility.shortcuts.own":
@@ -374,7 +374,7 @@ const publicPages = defineCatalog(
     "accessibility.gaps.whiteboard":
       "On the whiteboard you can draw only with a mouse, a pen or a finger. Notes also work with the keyboard.",
     "accessibility.gaps.linuxMotion":
-      "On some Linux desktops, the desktop app can’t read whether less motion is set. There, choose “Reduce” under “Reduce motion” yourself.",
+      "On some Linux desktops, the desktop app can’t read whether less motion is set. There, choose “On” under “Reduce motion” yourself.",
     "accessibility.report.title": "Something doesn’t work?",
     "accessibility.report.body":
       "Use the <link>feedback form</link> to tell the operators of this instance what doesn’t work and how you use Gelabber.",

@@ -89,8 +89,9 @@ const table = () =>
 
 it("has every weekly number in a table, and small ones only as fewer than 3", async () => {
   await show(STATS);
-  await page.getByText("Wochenzahlen als Tabelle").click();
-  await expect.element(page.getByRole("table")).toBeVisible();
+  await expect
+    .element(page.getByRole("table", { name: "Wochenzahlen als Tabelle" }))
+    .toBeInTheDocument();
   expect(table()).toEqual([
     [
       "Woche ab",
@@ -102,31 +103,28 @@ it("has every weekly number in a table, and small ones only as fewer than 3", as
     ["14.12.2026", "1.200", "4", "weniger als 3", "7"],
     ["21.12.2026", "3", "0", "0", "0"],
   ]);
+  await page.getByRole("button", { name: "Wie gezählt wird" }).click();
   await expect
-    .element(page.getByText(/^Gezählt wird seit dem 16\.12\.2026\./))
+    .element(page.getByText(/^Gezählt seit dem 16\.12\.2026\./))
     .toBeVisible();
 });
 
-it("draws a week's bar as tall as its number", async () => {
+it("draws the weeks of what is picked, each bar as tall as its number", async () => {
   await show(STATS);
-  await expect
-    .element(page.getByRole("heading", { name: "Aktive Mitglieder" }))
-    .toBeVisible();
-  const bars = [...document.querySelectorAll(".server-stats-chart")].map(
-    (chart) =>
-      [...chart.querySelectorAll(".server-stats-week__plot")].map(
-        (week) =>
-          week.querySelector(".server-stats-bar")?.getBoundingClientRect()
-            .height ?? 0,
-      ),
-  );
-  // 3 beside 1,200 still shows; a week without any has no bar.
-  expect(bars).toEqual([
-    [72, 2],
-    [72, 0],
-    [72, 0],
-    [72, 0],
-  ]);
+  const bars = () =>
+    [...document.querySelectorAll(".server-stats-week__plot")].map(
+      (week) =>
+        week.querySelector(".server-stats-bar")?.getBoundingClientRect()
+          .height ?? 0,
+    );
+  await expect.poll(bars).toHaveLength(2);
+  const [tall, small] = bars();
+  // 3 beside 1,200 still shows.
+  expect(small).toBe(2);
+  expect(tall).toBeGreaterThan(50);
+  await page.getByRole("radio", { name: "Neue Mitglieder" }).click();
+  // A week without any has no bar.
+  await expect.poll(bars).toEqual([tall, 0]);
 });
 
 it("ranks the busiest channels it knows, and says when there are none", async () => {
@@ -146,7 +144,7 @@ it("ranks the busiest channels it knows, and says when there are none", async ()
 it("leaves out the join requests of a server that takes none", async () => {
   await show({ ...STATS, takes_requests: false });
   await expect
-    .element(page.getByRole("heading", { name: "Neue Mitglieder" }))
+    .element(page.getByRole("radio", { name: "Neue Mitglieder" }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Beitrittsanfragen");
 });
@@ -154,7 +152,7 @@ it("leaves out the join requests of a server that takes none", async () => {
 it("says when the numbers could not load, and tries again", async () => {
   await show();
   await expect
-    .element(page.getByText("Die Statistik konnte nicht geladen werden."))
+    .element(page.getByText("Statistik nicht geladen."))
     .toBeVisible();
   answer = STATS;
   await page.getByRole("button", { name: "Erneut versuchen" }).click();

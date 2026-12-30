@@ -73,6 +73,9 @@
 .setting-row--wide > .setting-row__control {
   justify-content: flex-start;
 }
+.setting-row--wide > .setting-row__control > .ui-field {
+  width: 100%;
+}
 .setting-row .ui-switch:disabled {
   cursor: default;
 }
@@ -99,11 +102,6 @@
   100% {
     background: transparent;
     box-shadow: 0 0 0 8px transparent;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-setting].is-asked {
-    animation-timing-function: step-end;
   }
 }
 

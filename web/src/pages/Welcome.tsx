@@ -44,7 +44,7 @@ function Prompt({ serverId }: { serverId: string }) {
         void navigate({
           to: "/s/$serverId/settings",
           params: { serverId },
-          hash: "server-settings-allgemein",
+          hash: "server-settings-auftritt",
         })
       }
     >

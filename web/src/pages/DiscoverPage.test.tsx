@@ -178,8 +178,8 @@ describe("Entdecken", () => {
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
     expect(html.match(/class="discover-row"/g)).toHaveLength(2);
-    expect(htmlText(html)).toContain("Deutsch · Kunst · 48 Mitglieder");
-    expect(htmlText(html)).toContain("English · Lernen · 1 Mitglied");
+    expect(htmlText(html)).toContain("Deutsch, Kunst, 48 Mitglieder");
+    expect(htmlText(html)).toContain("English, Lernen, 1 Mitglied");
     expect(htmlText(html)).toContain("Mehr laden");
     fixture.listings.hasNextPage = false;
     expect(htmlText(renderToStaticMarkup(<DiscoverPage />))).not.toContain(
@@ -304,7 +304,7 @@ describe("Entdecken", () => {
     fixture.listings = { data: pages([listing({ join_mode: "request" })]) };
     const html = htmlText(renderToStaticMarkup(<DiscoverPage />));
     expect(html).toContain("Discover");
-    expect(html).toContain("Deutsch · Art · 48 members");
+    expect(html).toContain("Deutsch, Art, 48 members");
     expect(html).toContain("Request to join");
   });
 });
@@ -402,11 +402,11 @@ describe("the row menu", () => {
         onReport={vi.fn()}
       />,
     );
-    expect(html).toContain('aria-label="Mehr zu Filmclub"');
+    expect(html).toContain('aria-label="Weitere Aktionen für Filmclub"');
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
     expect(html.indexOf("Beitreten")).toBeLessThan(
-      html.indexOf("Mehr zu Filmclub"),
+      html.indexOf("Weitere Aktionen für Filmclub"),
     );
   });
 
@@ -415,8 +415,8 @@ describe("the row menu", () => {
       data: pages([listing(), listing({ server_id: "b", name: "B" })]),
     };
     const html = renderToStaticMarkup(<DiscoverPage />);
-    expect(html).toContain('aria-label="Mehr zu Filmclub"');
-    expect(html).toContain('aria-label="Mehr zu B"');
-    expect(row()).not.toContain("Mehr zu");
+    expect(html).toContain('aria-label="Weitere Aktionen für Filmclub"');
+    expect(html).toContain('aria-label="Weitere Aktionen für B"');
+    expect(row()).not.toContain("Weitere Aktionen");
   });
 });

@@ -137,5 +137,7 @@ declare module "@tanstack/history" {
     /** When a search led to a setting: the router does not move for the
      * address already open, and the setting shows again. */
     sectionAsked?: number;
+    /** The setting on a page of the server settings to go to. */
+    serverSetting?: string;
   }
 }

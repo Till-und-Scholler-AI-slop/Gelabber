@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { useUserId } from "../auth/scope.ts";
 import { useOpenJoinRequests } from "../discover/queries.ts";
 import { EventDialog } from "../events/EventDialog.tsx";
-import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
+import { serverSettingsHash } from "../pages/serverSettingsPages.ts";
 import { useFlagCount } from "../reports/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { activeJoinsPause, PauseJoinsDialog } from "../servers/JoinsPause.tsx";
@@ -226,8 +226,8 @@ export function ServerMenu({
           chooseRoles: ask("roles"),
           showRules: () => closeFirst(() => openRules(server.id)),
           openSettings: () => settings(),
-          openRequests: () => settings(JOIN_REQUESTS_FRAGMENT),
-          openFlags: () => settings("flags"),
+          openRequests: () => settings(serverSettingsHash("offen")),
+          openFlags: () => settings(serverSettingsHash("offen")),
           pauseJoins: ask("pause"),
           resumeJoins: () => resume.mutate(),
           report: () =>

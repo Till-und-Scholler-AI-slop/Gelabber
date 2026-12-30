@@ -12,7 +12,7 @@ import { useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { transferCandidates } from "../pages/serverSettingsSections.ts";
+import { transferCandidates } from "../pages/serverSettingsPages.ts";
 import { DeleteServerDialog } from "../servers/DeleteServerDialog.tsx";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { useDeleteServer, useServer } from "../servers/queries.ts";

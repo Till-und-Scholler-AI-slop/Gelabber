@@ -44,7 +44,7 @@ import { REASON_MAX, validateReason } from "../servers/rules.ts";
 import { useActiveTimeout } from "../servers/timeout.ts";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { Member, ServerDetail } from "../servers/types.ts";
-import { canReceive } from "../pages/serverSettingsSections.ts";
+import { canReceive } from "../pages/serverSettingsPages.ts";
 import {
   closeModeration,
   useModerationRequest,

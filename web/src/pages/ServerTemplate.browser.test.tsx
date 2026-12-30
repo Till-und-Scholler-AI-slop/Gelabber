@@ -64,7 +64,7 @@ const button = (name: string) =>
 const dialog = page.getByRole("dialog");
 const link = page.getByRole("textbox", { name: "Vorlagenlink" });
 const warned = dialog.getByRole("list", {
-  name: "Wer den Link hat, sieht auch Namen und Themen dieser eingeschränkten Kanäle und Kategorien:",
+  name: "Der Link verrät auch diese eingeschränkten Kanäle:",
 });
 
 it("names every limited channel before it makes the link", async () => {
@@ -127,7 +127,8 @@ it("syncs through the same dialog, and says when the server is too large", async
 it("deletes the link once that is confirmed", async () => {
   api.deleteTemplate.mockResolvedValue(null);
   await show({ template: LINK, layout: layout() });
-  await button("Löschen").click();
+  await button("Weitere Aktionen für Vorlagenlink").click();
+  await page.getByRole("menuitem", { name: "Löschen" }).click();
   expect(api.deleteTemplate).not.toHaveBeenCalled();
   await page
     .getByRole("alertdialog")

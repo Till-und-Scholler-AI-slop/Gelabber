@@ -86,7 +86,9 @@ afterEach(() => {
 /** A theme's tile, and what else its "…" offers. */
 const tile = (name: string) => page.getByRole("radio", { name, exact: true });
 async function choose(name: string, entry: string) {
-  await page.getByRole("button", { name: `Mehr zu „${name}“` }).click();
+  await page
+    .getByRole("button", { name: `Weitere Aktionen für „${name}“` })
+    .click();
   await page.getByRole("menuitem", { name: entry, exact: true }).click();
 }
 const edit = () => choose(mine.name, "Bearbeiten");

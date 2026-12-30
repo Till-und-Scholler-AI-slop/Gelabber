@@ -341,7 +341,7 @@ export function DiscoverRow({
           {/* The settings preview lacks both until they are chosen. */}
           {[language, topicName(listing.topic), members]
             .filter(Boolean)
-            .join(" · ")}
+            .join(", ")}
         </p>
       </div>
       <ListingButton

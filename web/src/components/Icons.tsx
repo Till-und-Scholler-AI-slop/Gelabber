@@ -236,6 +236,14 @@ export function ArrowRightIcon(props: IconProps) {
 }
 
 /** A file with a folded corner, for files that are not pictures. */
+export function FilterIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7h16M7 12h10M10 17h4" />
+    </svg>
+  );
+}
+
 export function FileIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

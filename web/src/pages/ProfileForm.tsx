@@ -67,6 +67,7 @@ import { BioField } from "../components/BioField.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
+import { PlacedField } from "../components/PlacedField.tsx";
 import {
   CloseIcon,
   ImageIcon,
@@ -337,7 +338,7 @@ export function ProfileForm({ user }: { user: User }) {
             </AvatarPicker>
           ),
           name: (
-            <Placed
+            <PlacedField
               id="name"
               setting="name"
               label={t("profile.name")}
@@ -350,7 +351,7 @@ export function ProfileForm({ user }: { user: User }) {
             />
           ),
           pronouns: (
-            <Placed
+            <PlacedField
               id="pronouns"
               setting="pronouns"
               label={t("card.pronouns")}
@@ -462,53 +463,6 @@ export function ProfileForm({ user }: { user: User }) {
   );
 }
 
-/** A field in its place on the card: text until it is pointed at. */
-function Placed({
-  id,
-  setting,
-  label,
-  className,
-  value,
-  onChange,
-  error,
-  ...input
-}: {
-  id: string;
-  setting: string;
-  label: string;
-  className?: string;
-  value: string;
-  onChange: (value: string) => void;
-  error: string | undefined;
-  placeholder?: string;
-  maxLength: number;
-  autoComplete?: string;
-}) {
-  return (
-    <div data-setting={setting}>
-      <Input
-        bare
-        id={id}
-        type="text"
-        aria-label={label}
-        className={["profile-editor__field", className]
-          .filter(Boolean)
-          .join(" ")}
-        value={value}
-        invalid={Boolean(error)}
-        aria-describedby={error ? `${id}-error` : undefined}
-        onChange={(event) => onChange(event.target.value)}
-        {...input}
-      />
-      {error ? (
-        <p id={`${id}-error`} className="ui-field-error">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 const IMAGE_TYPES = "image/png,image/jpeg,image/webp,image/gif";
 
 /** The hidden file chooser, and the way to open it. */
@@ -573,7 +527,7 @@ function BannerPicker({
         <IconButton
           ref={button}
           size="sm"
-          className="profile-editor__banner-menu"
+          className="picture-menu"
           label={t("card.banner.menu")}
           icon={<PencilIcon size={16} />}
           disabled={disabled}
@@ -584,7 +538,7 @@ function BannerPicker({
       ) : (
         <button
           type="button"
-          className="profile-editor__banner-add"
+          className="picture-add"
           disabled={disabled}
           onClick={open}
         >
@@ -725,7 +679,7 @@ function AvatarPicker({
       <button
         ref={button}
         type="button"
-        className={`profile-editor__avatar${drop.over ? " is-drop-target" : ""}`}
+        className={`picture-button${drop.over ? " is-drop-target" : ""}`}
         aria-label={t("profile.picture")}
         aria-haspopup="menu"
         aria-expanded={menu}
@@ -733,7 +687,7 @@ function AvatarPicker({
         onClick={() => setMenu(true)}
       >
         {children}
-        <span className="profile-editor__avatar-mark" aria-hidden="true">
+        <span className="picture-mark" aria-hidden="true">
           <PencilIcon size={18} />
         </span>
       </button>

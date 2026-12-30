@@ -349,7 +349,7 @@ function InviteServer({
       {server.description ? (
         <p className="invite-description">{server.description}</p>
       ) : null}
-      <p>{expiry ? `${people} · ${expiry}` : people}</p>
+      <p>{expiry ? `${people}, ${expiry}` : people}</p>
     </div>
   );
 }

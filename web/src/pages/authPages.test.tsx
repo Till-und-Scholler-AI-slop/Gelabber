@@ -189,7 +189,7 @@ describe("signing in with another device (GEL-266)", () => {
   });
 
   it("says why to sign in when the way leads on to approving a device", () => {
-    fixture.search = { redirect: "/settings/security#device=ABCD2345" };
+    fixture.search = { redirect: "/settings/devices#device=ABCD2345" };
     expect(render(<LoginPage />)).toContain(
       '<p role="status" class="auth-banner">Melde dich hier an. Danach kannst du das andere Gerät anmelden.</p>',
     );

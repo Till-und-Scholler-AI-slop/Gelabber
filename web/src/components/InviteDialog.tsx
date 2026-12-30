@@ -215,7 +215,7 @@ export function InviteLinkPanel({
     current && !current.made
       ? [inviteLine(current.invite, now), rolesNote(current.terms)]
           .filter(Boolean)
-          .join(" · ")
+          .join(", ")
       : termsSummary(current?.terms ?? terms);
 
   const copy = async (): Promise<boolean> => {

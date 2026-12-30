@@ -57,11 +57,7 @@ export const servers = defineCatalog(
     "category.createTitle": "Kategorie erstellen",
     "category.editTitle": "Kategorie bearbeiten",
     // GEL-95: the category's role lists, which new channels start with.
-    "category.accessHint":
-      "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl.",
     "category.talkLabel": "Schreiben und Sprechen",
-    "category.talkHint":
-      "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht.",
     "category.applyToChannels": {
       one: "Auch auf {count} Kanal übertragen",
       other: "Auch auf {count} Kanäle übertragen",
@@ -71,28 +67,20 @@ export const servers = defineCatalog(
     "channel.editTitle": "Kanal bearbeiten",
     "channel.kindLegend": "Kanaltyp",
     "channel.kindText": "Text",
-    "channel.kindTextHint": "Nachrichten, Dateien",
     "channel.kindVoice": "Sprache",
-    "channel.kindVoiceHint": "Reden, Kamera, Live",
     "channel.kindForum": "Forum",
-    "channel.kindForumHint": "Beiträge mit Titel, Tags und eigenen Antworten",
     "channel.kindMedia": "Medien",
-    "channel.kindMediaHint": "Bilder, Videos und Dateien als Galerie",
-    "channel.webhooksFailed": "Die Webhooks konnten nicht geladen werden.",
+    "channel.webhooksFailed": "Webhooks nicht geladen.",
     "channel.savedAs": "Wird gespeichert als #{name}",
     "channel.savedAsForum": "Wird gespeichert als {name}",
-    "channel.nameInUse": "Es gibt schon einen Kanal mit diesem Namen",
+    "channel.nameInUse": "Diesen Kanalnamen gibt es schon",
     // GEL-186: what a channel is for.
-    "channel.topicLabel": "Thema",
-    "channel.topicHint":
-      "Steht oben im Chat des Kanals. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten, benachrichtigt wird niemand.",
+    "channel.topicLabel": "Kanalthema",
     "channel.topicOpen": "Ganzes Thema anzeigen",
     // GEL-264: what a channel warns of, and the notice before a marked
     // channel or an 18+ server. "18 oder älter" is said by the user, never
     // checked.
     "channel.warningLabel": "Inhaltswarnung",
-    "channel.warningHint":
-      "Bevor jemand den Kanal zum ersten Mal öffnet, erscheint ein Hinweis.",
     "channel.warning.none": "Keine",
     "channel.warning.spoiler": "Spoiler",
     "channel.warning.adult": "18+",
@@ -105,55 +93,45 @@ export const servers = defineCatalog(
     // GEL-272: a forum's topic.
     "channel.guidelineLabel": "Leitfaden",
     "channel.guidelineOpen": "Ganzen Leitfaden anzeigen",
-    "channel.guidelineHint":
-      "Was hierher gehört. Steht oben im Kanal und im Fenster für neue Beiträge. Formatierung, Links, @Namen, #Kanäle und Emoji gehen wie in Nachrichten.",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
     // GEL-158: what a voice channel allows.
     "channel.userLimitLabel": "Benutzerlimit",
     "channel.userLimitNone": "Kein Limit",
-    "channel.userLimitHint":
-      "1 bis 99 Personen, leer für kein Limit. Wer Mitglieder moderieren darf, kommt immer hinein.",
-    "channel.userLimitInvalid":
-      "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer.",
+    "channel.userLimitInvalid": "1 bis 99 oder leer.",
     "channel.qualityLabel": "Audioqualität",
     "channel.quality.standard": "Standard",
     "channel.quality.high": "Hoch",
     "channel.quality.music": "Musik",
-    "channel.qualityHint.standard": "Sprache mit bis zu 128 kbit/s.",
-    "channel.qualityHint.high":
-      "Sprache mit bis zu 192 kbit/s. Braucht mehr Bandbreite.",
-    "channel.qualityHint.music":
-      "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer in den eigenen Spracheinstellungen „Original / Musik“ wählt.",
     "channel.accessLabel": "Zugriff",
-    "channel.accessHint":
-      "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
-    "channel.rolesInSettings": "Rollen legst du in den Servereinstellungen an.",
+    "channel.awayReplacesHidden": "Statt des bisherigen Kanals",
+    "channel.awayReplaces": "Statt „{name}“",
+    "channel.awayMinutes": "{count} Min.",
+    "channel.awayAfter": "Verschieben nach",
+    "channel.away": "Für Abwesende nutzen",
+    "channel.tab.webhooks": "Webhooks",
+    "channel.tab.overview": "Übersicht",
+    "channel.private": "Privat",
     "channel.roleSelfAssignable":
       "Jedes Mitglied kann diese Rolle selbst wählen.",
     "channel.membersLabel": "Einzelne Mitglieder",
     "channel.addMember": "Mitglied hinzufügen",
     "channel.searchMembers": "Mitglieder suchen",
-    "channel.noCandidates": "Niemand gefunden, der den Kanal noch nicht sieht.",
+    "channel.noCandidates": "Niemand gefunden.",
     "channel.removeMember": "{name} entfernen",
     "channel.membersMax": "Höchstens {max} einzelne Mitglieder.",
-    "channel.seenBy": "Sehen den Kanal",
-    "channel.seenByEveryone": {
-      one: "{count} Mitglied",
-      other: "Alle {count} Mitglieder",
+    "channel.seenCount": {
+      one: "{count} Person sieht den Kanal",
+      other: "{count} Personen sehen den Kanal",
     },
     "channel.seenByMore": "und {count} weitere",
     "channel.writeLabel": "Schreiben",
-    "channel.writeHint":
-      "Nur diese Rollen schreiben hier. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht.",
     "channel.speakLabel": "Sprechen",
-    "channel.speakHint":
-      "Nur diese Rollen sprechen hier, die anderen hören zu. Mit „Alle, die den Kanal sehen“ spricht jeder, der ihn sieht.",
 
     "invite.title": "Zu {server} einladen",
-    "invite.newLink": "Neuer Link · {terms}",
+    "invite.newLink": "Neuer Link, {terms}",
     "invite.making": "Link wird erstellt…",
-    "invite.copied": "Link kopiert · {terms}",
+    "invite.copied": "Link kopiert, {terms}",
     "invite.copyFailed": "Kopieren fehlgeschlagen. Kopiere den Link manuell.",
     "invite.createFailed":
       "Der Einladungslink konnte nicht erstellt werden. {reason}",
@@ -203,7 +181,9 @@ export const servers = defineCatalog(
     },
 
     // An invite in a list: "3/∞ benutzt · läuft in 6 Tagen ab".
-    "expiry.uses": "{uses}/{max} benutzt",
+    "expiry.unused": "Noch nicht benutzt",
+    "expiry.uses": { one: "{count}-mal benutzt", other: "{count}-mal benutzt" },
+    "expiry.usesOf": "{uses} von {max} benutzt",
     "expiry.in": "läuft {when} ab",
     "expiry.never": "läuft nie ab",
     "expiry.expired": "abgelaufen",
@@ -479,11 +459,7 @@ export const servers = defineCatalog(
 
     "category.createTitle": "Create category",
     "category.editTitle": "Edit category",
-    "category.accessHint":
-      "New channels in this category start with this selection.",
     "category.talkLabel": "Write and speak",
-    "category.talkHint":
-      "For new channels: who writes in text channels and speaks in voice channels.",
     "category.applyToChannels": {
       one: "Also apply to {count} channel",
       other: "Also apply to {count} channels",
@@ -493,24 +469,16 @@ export const servers = defineCatalog(
     "channel.editTitle": "Edit channel",
     "channel.kindLegend": "Channel type",
     "channel.kindText": "Text",
-    "channel.kindTextHint": "Messages, files",
     "channel.kindVoice": "Voice",
-    "channel.kindVoiceHint": "Talk, camera, Live",
     "channel.kindForum": "Forum",
-    "channel.kindForumHint": "Posts with a title, tags and their own replies",
     "channel.kindMedia": "Media",
-    "channel.kindMediaHint": "Pictures, videos and files as a gallery",
-    "channel.webhooksFailed": "The webhooks couldn’t be loaded.",
+    "channel.webhooksFailed": "Webhooks not loaded.",
     "channel.savedAs": "Will be saved as #{name}",
     "channel.savedAsForum": "Will be saved as {name}",
-    "channel.nameInUse": "A channel with this name already exists",
-    "channel.topicLabel": "Topic",
-    "channel.topicHint":
-      "Shown at the top of the channel’s chat. Formatting, links, @names, #channels and emoji work as in messages, and nobody is notified.",
+    "channel.nameInUse": "This channel name is taken",
+    "channel.topicLabel": "Channel topic",
     "channel.topicOpen": "Show the whole topic",
     "channel.warningLabel": "Content warning",
-    "channel.warningHint":
-      "People see a notice before they open the channel for the first time.",
     "channel.warning.none": "None",
     "channel.warning.spoiler": "Spoiler",
     "channel.warning.adult": "18+",
@@ -522,53 +490,43 @@ export const servers = defineCatalog(
     "error.contentNotConfirmed": "Confirmation not saved.",
     "channel.guidelineLabel": "Guidelines",
     "channel.guidelineOpen": "Show the whole guidelines",
-    "channel.guidelineHint":
-      "What belongs here. Shows at the top of the channel and in the window for new posts. Formatting, links, @names, #channels and emoji work as in messages.",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
     "channel.userLimitLabel": "User limit",
     "channel.userLimitNone": "No limit",
-    "channel.userLimitHint":
-      "1 to 99 people, empty for no limit. Whoever may moderate members always gets in.",
-    "channel.userLimitInvalid":
-      "Enter a number from 1 to 99 or leave the field empty.",
+    "channel.userLimitInvalid": "1 to 99 or empty.",
     "channel.qualityLabel": "Audio quality",
     "channel.quality.standard": "Standard",
     "channel.quality.high": "High",
     "channel.quality.music": "Music",
-    "channel.qualityHint.standard": "Voice at up to 128 kbit/s.",
-    "channel.qualityHint.high":
-      "Voice at up to 192 kbit/s. Needs more bandwidth.",
-    "channel.qualityHint.music":
-      "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who choose “Original / Music” in their own voice settings.",
     "channel.accessLabel": "Access",
-    "channel.accessHint":
-      "Only these roles see the channel. With “All members” everyone on the server sees it.",
-    "channel.rolesInSettings": "You create roles in the server settings.",
+    "channel.awayReplacesHidden": "Instead of the current channel",
+    "channel.awayReplaces": "Instead of “{name}”",
+    "channel.awayMinutes": "{count} min",
+    "channel.awayAfter": "Move after",
+    "channel.away": "Use as the AFK channel",
+    "channel.tab.webhooks": "Webhooks",
+    "channel.tab.overview": "Overview",
+    "channel.private": "Private",
     "channel.roleSelfAssignable": "Every member can pick this role.",
     "channel.membersLabel": "Individual members",
     "channel.addMember": "Add member",
     "channel.searchMembers": "Search members",
-    "channel.noCandidates": "No one found who doesn’t see the channel yet.",
+    "channel.noCandidates": "No one found.",
     "channel.removeMember": "Remove {name}",
     "channel.membersMax": "{max} individual members at most.",
-    "channel.seenBy": "Who sees the channel",
-    "channel.seenByEveryone": {
-      one: "{count} member",
-      other: "All {count} members",
+    "channel.seenCount": {
+      one: "{count} person sees the channel",
+      other: "{count} people see the channel",
     },
     "channel.seenByMore": "and {count} more",
     "channel.writeLabel": "Write",
-    "channel.writeHint":
-      "Only these roles write here. With “Everyone who sees the channel” everyone who sees it writes.",
     "channel.speakLabel": "Speak",
-    "channel.speakHint":
-      "Only these roles speak here, the others listen. With “Everyone who sees the channel” everyone who sees it speaks.",
 
     "invite.title": "Invite to {server}",
-    "invite.newLink": "New link · {terms}",
+    "invite.newLink": "New link, {terms}",
     "invite.making": "Creating link…",
-    "invite.copied": "Link copied · {terms}",
+    "invite.copied": "Link copied, {terms}",
     "invite.copyFailed": "Couldn’t copy. Copy the link by hand.",
     "invite.createFailed": "The invite link couldn’t be created. {reason}",
     "invite.linkLabel": "Invite link",
@@ -605,7 +563,9 @@ export const servers = defineCatalog(
     "terms.usesLimited": { one: "{count} use", other: "{count} uses" },
     "terms.roles": { one: "gives {count} role", other: "gives {count} roles" },
 
-    "expiry.uses": "{uses}/{max} used",
+    "expiry.unused": "Not used yet",
+    "expiry.uses": { one: "Used once", other: "Used {count} times" },
+    "expiry.usesOf": "{uses} of {max} used",
     "expiry.in": "expires {when}",
     "expiry.never": "never expires",
     "expiry.expired": "expired",

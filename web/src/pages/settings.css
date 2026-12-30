@@ -18,6 +18,11 @@
 .settings-sidebar-head svg {
   rotate: 90deg;
 }
+.settings-sidebar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The search stays while the list scrolls under it. */
 .settings-nav-search {
   position: sticky;
@@ -119,7 +124,7 @@
 .workspace-main:has(.settings-back) > .workspace-mobile-topbar {
   display: none;
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .workspace-main:has(.settings-back) .settings-header.lr-channel-header {
     padding-left: 8px;
   }
@@ -144,6 +149,9 @@
 }
 .settings-area--themes {
   max-width: 960px;
+}
+.settings-area[hidden] {
+  display: none;
 }
 
 /* Groups, rows and the bits inside them */
@@ -254,28 +262,6 @@
   gap: 20px;
   max-width: 560px;
 }
-/* Over the page, not in it: the list closes as the field loses the focus,
-   and "Speichern" would move away under the click that took it. */
-.server-text :is(.lr-mention-list, .lr-mention-note) {
-  position: absolute;
-  z-index: 1;
-  right: 0;
-  bottom: calc(100% + 6px);
-  left: 0;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-md);
-  background: var(--lr-surface);
-  box-shadow: var(--lr-shadow-1);
-}
-.server-text__preview {
-  display: grid;
-  gap: 6px;
-}
-.server-text__preview > .lr-message-text {
-  padding: 10px 12px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-md);
-}
 .settings-fieldset {
   min-width: 0;
   margin: 0;
@@ -287,12 +273,6 @@
 }
 .settings-fieldset > .deco-picker + p {
   margin-top: 8px;
-}
-.settings-radio-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 560px;
 }
 .settings-field-pair {
   display: grid;
@@ -332,19 +312,6 @@
   right: -6px;
   bottom: -6px;
   background: var(--lr-elevated);
-}
-.server-settings-icon {
-  width: 64px;
-  height: 64px;
-  font-size: 20px;
-}
-.server-settings-banner {
-  display: block;
-  width: 100%;
-  max-width: 480px;
-  aspect-ratio: 3 / 1;
-  border-radius: var(--lr-radius-md);
-  object-fit: cover;
 }
 .settings-avatar-actions {
   display: flex;
@@ -406,7 +373,7 @@
   inset: 0 0 auto;
   height: 96px;
 }
-.profile-editor__banner-add {
+.picture-add {
   display: grid;
   place-items: center;
   width: 100%;
@@ -414,7 +381,7 @@
   cursor: pointer;
 }
 /* Its own ground: the banner may have any colour. */
-.profile-editor__banner-add > span {
+.picture-add > span {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -424,34 +391,34 @@
   background: color-mix(in srgb, var(--lr-bg) 72%, transparent);
   font: var(--lr-type-ui);
 }
-.profile-editor__banner-add:hover > span {
+.picture-add:hover > span {
   background: var(--lr-bg);
 }
-.profile-editor__banner-add:focus-visible {
+.picture-add:focus-visible {
   outline: 2px solid var(--lr-focus);
   outline-offset: -4px;
 }
-.profile-editor__banner-menu {
+.picture-menu {
   position: absolute;
   top: 8px;
   right: 8px;
   background: color-mix(in srgb, var(--lr-bg) 72%, transparent);
 }
-.profile-editor .is-drop-target {
+:is(.profile-editor, .server-card) .is-drop-target {
   outline: 2px dashed var(--lr-text);
   outline-offset: -4px;
 }
-.profile-editor__avatar {
+.picture-button {
   position: relative;
   display: inline-flex;
   border-radius: 50%;
   cursor: pointer;
 }
-.profile-editor__avatar:focus-visible {
+.picture-button:focus-visible {
   outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
 }
-.profile-editor__avatar-mark {
+.picture-mark {
   position: absolute;
   inset: 0;
   display: grid;
@@ -461,12 +428,12 @@
   opacity: 0;
   transition: opacity var(--lr-dur-fast) var(--lr-ease-standard);
 }
-.profile-editor__avatar:is(:hover, :focus-visible, [aria-expanded="true"])
-  .profile-editor__avatar-mark {
+.picture-button:is(:hover, :focus-visible, [aria-expanded="true"])
+  .picture-mark {
   opacity: 1;
 }
 /* A field on the card is the text it holds, 8 px of ground around it. */
-.profile-editor__field,
+.placed-field,
 .profile-editor .bio-field--placed .ui-field {
   box-sizing: border-box;
   width: calc(100% + 18px);
@@ -477,17 +444,17 @@
   background: transparent;
   color: inherit;
 }
-.profile-editor__field:hover,
+.placed-field:hover,
 .profile-editor .bio-field--placed .ui-field:hover {
   background: var(--lr-hover);
 }
-.profile-editor__field:focus,
+.placed-field:focus,
 .profile-editor .bio-field--placed .ui-field:focus {
   border-color: var(--lr-focus);
   outline: none;
   background: var(--lr-surface);
 }
-.profile-editor__field[aria-invalid="true"] {
+.placed-field[aria-invalid="true"] {
   border-color: var(--lr-danger);
 }
 .profile-editor .styled-name,
@@ -521,7 +488,7 @@
 .profile-editor .status-editor--placed .status-editor__text > button {
   border-color: transparent;
 }
-.profile-editor ::placeholder {
+:is(.profile-editor, .server-card) ::placeholder {
   color: var(--lr-muted);
   opacity: 1;
 }
@@ -547,198 +514,10 @@
   right: 0;
 }
 
-/* Server settings: one page with an anchor row to its sections. */
-.settings-header-context {
-  color: var(--lr-muted);
-  font-weight: 500;
-}
-.server-settings-nav {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  display: flex;
-  gap: 4px;
-  padding: 8px 32px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--lr-border);
-  background: var(--lr-bg-image, var(--lr-bg)) fixed;
-  scrollbar-width: none;
-}
-.server-settings-nav a {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  min-height: var(--lr-control-sm);
-  padding: 0 12px;
-  border-radius: var(--lr-radius-full);
-  font: var(--lr-type-ui);
-  color: var(--lr-muted);
-}
-.server-settings-nav a:hover {
-  background: var(--lr-hover);
-  color: var(--lr-text);
-}
-/* The section in view (scroll-spy), styled like the open settings area. */
-.server-settings-nav a[aria-current="location"] {
-  background: var(--lr-selected);
-  color: var(--lr-text);
-}
-.server-settings {
-  display: flex;
-  flex-direction: column;
-  gap: 40px;
-}
-.server-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-width: 720px;
-}
-.server-settings-section__heading h2 {
-  font: var(--lr-type-title);
-  scroll-margin-top: 64px;
-}
-.server-settings-section__heading h2:focus {
-  outline: none;
-}
-.server-settings-section__heading p {
-  margin-top: 4px;
-  font: var(--lr-type-body);
-  color: var(--lr-muted);
-}
-.server-settings-list {
-  border-top: 1px solid var(--lr-border);
-}
-/* A big server's members (VirtualRows): behind the list, an element as high
-   as all rows. WebKit lays the page out while rows are exchanged, and a page
-   too short for a moment would lose its scroll position. */
-.server-settings-rows {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.server-settings-rows > * {
-  grid-area: 1 / 1;
-}
-.server-settings-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  min-height: 56px;
-  padding-block: 8px;
-  border-bottom: 1px solid var(--lr-border);
-}
-.server-settings-row__main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 12rem;
-}
-.server-settings-row__main > .role-chips {
-  justify-content: flex-start;
-  margin-top: 4px;
-}
-.server-settings-row__main > .ui-badge {
-  align-self: flex-start;
-  margin-top: 4px;
-}
-.server-settings-row__name {
-  flex: 1;
-  min-width: 6rem;
-  overflow: hidden;
-  font: var(--lr-type-ui);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A ban's reason keeps its line breaks and wraps a long word (GEL-118). */
-.server-settings-ban-reason {
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-.server-settings-row__actions {
-  display: flex;
-  gap: 8px;
-}
-.server-settings-emoji {
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  object-fit: contain;
-}
-.server-settings-emoji.is-large {
-  width: 64px;
-  height: 64px;
-}
-/* Audit-Log (GEL-140): the filters above the list; an entry's change
-   lines and reason under its sentence. */
-.server-audit-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 12px 16px;
-}
-.server-audit-row {
-  align-items: flex-start;
-}
-.server-audit-sentence {
-  font: var(--lr-type-ui);
-  overflow-wrap: anywhere;
-}
-.server-audit-changes,
-.server-audit-reason {
-  font: var(--lr-type-meta);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
-/* The width of a member row's "…" (a small IconButton), where it has none. */
-.server-settings-row__menu-slot {
-  flex-shrink: 0;
-  width: var(--lr-control-sm);
-}
-.server-settings-code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 13px;
-}
-/* Members (GEL-166): the search over the whole width, the selects beside
-   each other, two to a line on a phone. */
-.server-settings-members-tools {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 12px;
-}
-/* Its own row under the filters, so its label never wraps. */
-.server-settings-members-prune {
-  grid-column: 1 / -1;
-  justify-self: start;
-}
-.server-settings-search {
-  position: relative;
-  grid-column: 1 / -1;
-}
-.server-settings-search svg {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  translate: 0 -50%;
-  color: var(--lr-muted);
-  pointer-events: none;
-}
-.server-settings-search .ui-field {
-  width: 100%;
-  padding-left: 38px;
-}
-.server-settings-joined {
-  border-radius: var(--lr-radius-sm);
-}
-
 @container app (max-width: 640px) {
   .settings-area {
     min-height: calc(100% - 48px);
     padding: 16px 16px 32px;
-  }
-  .server-settings-nav {
-    padding-inline: 16px;
   }
   .settings-field-pair {
     grid-template-columns: minmax(0, 1fr);
@@ -860,27 +639,6 @@
   list-style: none;
   font: var(--lr-type-ui);
 }
-/* Members (GEL-121): a row's checkbox, and what the selection does. */
-.server-settings-row__check {
-  display: flex;
-  flex-shrink: 0;
-  width: 20px;
-}
-.server-settings-selection {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--lr-radius-md);
-  background: var(--lr-surface);
-}
-.server-settings-selection__count {
-  margin-right: auto;
-  font: var(--lr-type-ui);
-  font-weight: 600;
-}
-
 .settings-email-check {
   font-weight: 600;
   overflow-wrap: anywhere;

@@ -263,7 +263,7 @@ describe("invite page", () => {
     const inSixDays = new Date(Date.now() + 6 * 86_400_000 + 60_000);
     fixture.preview = loaded({ expires_at: inSixDays.toISOString() });
     expect(renderToStaticMarkup(<InvitePage />)).toContain(
-      "<p>3 Mitglieder · läuft in 6 Tagen ab</p>",
+      "<p>3 Mitglieder, läuft in 6 Tagen ab</p>",
     );
   });
 

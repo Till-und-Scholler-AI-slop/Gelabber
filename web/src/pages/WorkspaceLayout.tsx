@@ -51,6 +51,7 @@ import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
 import { listSettled } from "../saved/copy.ts";
 import { forgetServer, useServer, useServers } from "../servers/queries.ts";
+import type { ServerDetail } from "../servers/types.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
@@ -58,6 +59,10 @@ import { JoinStepHost } from "../servers/JoinStepHost.tsx";
 import { RulesBanner } from "../servers/Rules.tsx";
 import { useSuggestedAccent } from "../theme/serverAccent.ts";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
+import {
+  ServerSettingsSidebar,
+  useServerSettingsPages,
+} from "./ServerSettingsNav.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
@@ -416,7 +421,7 @@ function SelectedServer({
         sidebar={
           server ? (
             <InServer server={server}>
-              <ChannelSidebar server={server} activeChannelId={listedId} />
+              <ServerSidebar server={server} activeChannelId={listedId} />
             </InServer>
           ) : (
             <SidebarPlaceholder
@@ -435,6 +440,26 @@ function SelectedServer({
       />
       <JoinStepHost key={serverId} serverId={serverId} />
     </>
+  );
+}
+
+/** The channels, or while the settings are open their pages. A member who
+ * only has the list of members keeps the channels. */
+function ServerSidebar({
+  server,
+  activeChannelId,
+}: {
+  server: ServerDetail;
+  activeChannelId: string | undefined;
+}) {
+  const onSettings = useRouterState({
+    select: (s) => s.location.pathname === `/s/${server.id}/settings`,
+  });
+  const pages = useServerSettingsPages(server);
+  return onSettings && pages.length > 1 ? (
+    <ServerSettingsSidebar server={server} />
+  ) : (
+    <ChannelSidebar server={server} activeChannelId={activeChannelId} />
   );
 }
 

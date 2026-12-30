@@ -17,23 +17,6 @@ import { usePrunableCount, usePruneMembers } from "../servers/queries.ts";
 
 const DEFAULT_DAYS: PruneDays = 30;
 
-export function PruneMembersButton({ serverId }: { serverId: string }) {
-  const t = useT(serverSettings);
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="server-settings-members-prune">
-      <Button variant="danger-outline" size="sm" onClick={() => setOpen(true)}>
-        {t("prune.open")}
-      </Button>
-      <PruneMembersDialog
-        serverId={serverId}
-        open={open}
-        onClose={() => setOpen(false)}
-      />
-    </div>
-  );
-}
-
 export function PruneMembersDialog({
   serverId,
   open,
