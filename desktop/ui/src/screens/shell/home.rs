@@ -239,6 +239,15 @@ mod tests {
     use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label};
     use crate::platform::paths::testing::TempConfig;
 
+    /// Lets the held requests go at the end, also of a failed test.
+    struct Release(Arc<AtomicBool>);
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// The lists fail to load (500) until `fail` is cleared.
     fn failing(fail: Arc<AtomicBool>) -> FakeApi {
         FakeApi::start(true, move |method, path, _| {
@@ -284,13 +293,6 @@ mod tests {
     fn placeholders_stand_still_under_reduced_motion() {
         use crate::app::testkit::{HOME, workspace};
         use crate::screens::settings::prefs::{self, Motion};
-        /// Lets the held requests go at the end, also of a failed test.
-        struct Release(Arc<AtomicBool>);
-        impl Drop for Release {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         let _config = TempConfig::new("placeholders-still");
         let release = Release(Arc::new(AtomicBool::new(false)));
         let hold = release.0.clone();
@@ -469,13 +471,6 @@ mod tests {
             }
             workspace(method, path)
         });
-        /// Lets the held request go also when the test fails.
-        struct Release(Arc<AtomicBool>);
-        impl Drop for Release {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         let _release = Release(release.clone());
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "allgemein");
@@ -511,13 +506,6 @@ mod tests {
     #[test]
     fn loading_shows_skeletons() {
         let _config = TempConfig::new("home-loading");
-        /// Lets the held request go also when the test fails.
-        struct Release(Arc<AtomicBool>);
-        impl Drop for Release {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         let release = Release(Arc::new(AtomicBool::new(false)));
         let wait = release.0.clone();
         let api = FakeApi::start(true, move |method, path, _| {

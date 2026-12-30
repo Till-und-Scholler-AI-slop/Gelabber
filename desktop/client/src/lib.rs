@@ -567,6 +567,12 @@ mod tests {
         recorded(move |_| ("200 OK", body.to_owned()))
     }
 
+    /// How often `seen` has a read of the server `id`, or of a list of it.
+    fn server_loads(seen: &Mutex<Vec<String>>, id: uuid::Uuid) -> usize {
+        let read = format!("GET /api/servers/{id}");
+        seen.lock().iter().filter(|l| l.starts_with(&read)).count()
+    }
+
     /// A named operation is pending as soon as it was asked for, before
     /// its task runs, so a frame in between does not start it again.
     #[test]
@@ -645,11 +651,7 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let loads = seen
-            .lock()
-            .iter()
-            .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-            .count();
+        let loads = server_loads(&seen, id);
         assert_eq!(loads, 1);
         // Loaded: nothing more to ask.
         client.load_server_names(id, false);
@@ -665,12 +667,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let wait_for_loads = |n: usize| {
             let start = Instant::now();
             while loads() < n || client.busy() {
@@ -709,12 +706,7 @@ mod tests {
         let client = Client::new(&url).unwrap();
         let detail: ServerDetail = serde_json::from_str(body).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");
@@ -767,12 +759,7 @@ mod tests {
             let frame = serde_json::from_value(frame).unwrap();
             client.write(|s| s.apply_sig(&frame));
         };
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let settle = || {
             let start = Instant::now();
             while client.busy() {
@@ -801,12 +788,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         client.write(|s| {
             s.server_details.insert(id, detail);
             s.server_fetched.insert(id, Instant::now());

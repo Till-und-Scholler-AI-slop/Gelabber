@@ -2682,9 +2682,7 @@ mod tests {
     /// notification and the cue", and no cue deafened.
     #[test]
     fn a_new_live_notifies_with_the_cue_and_a_click_opens_its_channel() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, ada, server, lounge) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -2753,9 +2751,7 @@ mod tests {
     /// its click opens the chat, not only the stage.
     #[test]
     fn a_voice_chats_message_names_the_chat_and_a_click_opens_it() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, anna, server, lounge) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -2907,9 +2903,7 @@ mod tests {
     /// "Kanal", with its server, as the web titles it.
     #[test]
     fn an_unknown_channel_still_names_its_server() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, anna, server, fresh) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -3158,9 +3152,7 @@ mod tests {
     /// one it does not show is.
     #[test]
     fn a_conversation_shown_in_front_elsewhere_is_left_to_that_client() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, anna, server, channel, other) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -3186,9 +3178,7 @@ mod tests {
 
     #[test]
     fn mutes_hidden_content_and_direct_messages() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, anna, server, channel) = (
             Uuid::new_v4(),
             Uuid::new_v4(),
@@ -3262,9 +3252,7 @@ mod tests {
     /// text.
     #[test]
     fn a_direct_message_names_its_author_once() {
-        let fake = Arc::new(Fake::default());
-        let backend: Arc<dyn Backend> = fake.clone();
-        let mut notifier = Notifier::new(move |_| Some(backend), Arc::new(|| {}));
+        let (mut notifier, fake) = notifier();
         let (me, anna, dm) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let st = state(me);
         let tap = notifier.tap(Arc::new(|| {}));
