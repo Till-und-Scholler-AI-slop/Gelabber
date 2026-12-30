@@ -24,44 +24,32 @@ crate::strings! {
     style_terminal = "Terminal" | "Terminal";
     mode_light = "Hell" | "Light";
     mode_dark = "Dunkel" | "Dark";
-    filter_all = "Alle" | "All";
-    filter_light = "Hell" | "Light";
-    filter_dark = "Dunkel" | "Dark";
     filter_own = "Eigene" | "Custom";
 
     preset_dark = "Gelabber Dunkel" | "Gelabber Dark";
     preset_light = "Gelabber Hell" | "Gelabber Light";
-    preset_light_dark_sidebars = "Gelabber Hell mit dunklen Seitenleisten"
-        | "Gelabber Light with dark sidebars";
+    preset_light_dark_sidebars = "Gelabber Zweifarbig" | "Gelabber Two-tone";
     preset_high_contrast_light = "Hoher Kontrast hell" | "High contrast light";
     preset_high_contrast_dark = "Hoher Kontrast dunkel" | "High contrast dark";
 
     // Gradients in the editor (GEL-229).
-    gradient_background = "Verlauf im Hintergrund" | "Gradient in the background";
-    gradient_sidebar = "Verlauf in den Seitenleisten" | "Gradient in the sidebars";
-    gradient_accent = "Verlauf im Akzent" | "Gradient in the accent";
+    gradient_background = "Hintergrund" | "Background";
+    gradient_sidebar = "Seitenleisten" | "Sidebars";
+    gradient_accent = "Akzent" | "Accent";
     gradient_angle_0 = "Oben" | "Up";
     gradient_angle_45 = "Oben rechts" | "Up and right";
     gradient_angle_90 = "Rechts" | "Right";
     gradient_angle_135 = "Unten rechts" | "Down and right";
     gradient_angle_180 = "Unten" | "Down";
-    gradient_high_contrast = "Themes mit hohem Kontrast zeigen keine Verläufe."
-        | "High-contrast themes show no gradients.";
-    gradient_blocked = "Ein Theme mit Verlauf lässt sich erst speichern, wenn alles darauf gut lesbar ist."
-        | "A theme with a gradient can only be saved once everything on it is easy to read.";
+    gradient_high_contrast = "Bei hohem Kontrast ohne Verlauf." | "No gradient with high contrast.";
+    gradient_blocked = "Noch nicht lesbar genug zum Speichern." | "Not readable enough to save yet.";
 
     // The system asks for more contrast (GEL-248).
-    contrast_hint_text = "Dein Gerät ist auf mehr Kontrast eingestellt."
-        | "Your device is set to more contrast.";
+    contrast_hint_text = "Dein Gerät nutzt hohen Kontrast." | "Your device uses high contrast.";
     contrast_hint_dismiss = "Nicht jetzt" | "Not now";
 
-    gallery_empty = "Keine eigenen Themes." | "No custom themes.";
-    gallery_active = "Aktiv" | "Active";
+    gallery_empty = "Noch kein eigenes Theme" | "No theme of your own yet";
     system_name = "System" | "System";
-    system_hint = "Folgt dem Gerät" | "Follows your device";
-    system_title = "Wie dein Gerät" | "Same as your device";
-    system_pick_hint = "Welches Theme erscheint, wenn dein Gerät hell oder dunkel ist."
-        | "Which theme shows while your device is light and while it is dark.";
 
     /// The desktop's own colours as a theme, on this device only.
     desktop_name = "Farben deines Desktops" | "Your desktop’s colours";
@@ -70,16 +58,13 @@ crate::strings! {
     /// Its source: Gelabber's light or dark with the desktop's accent.
     system_source_accent = "Akzentfarbe des Geräts" | "Your device’s accent colour";
 
-    device_label = "Auf diesem Gerät ein anderes Theme verwenden"
-        | "Use a different theme on this device";
-    device_off = "Dieses Gerät zeigt das Theme deines Kontos."
-        | "This device shows your account’s theme.";
-    server_accents_label = "Akzentfarben von Servern verwenden" | "Use server accent colours";
-    server_accents_hint = "Hat ein Server eine eigene Akzentfarbe, ersetzt sie dort die deines Themes."
-        | "If a server has its own accent colour, it replaces the one of your theme there.";
+    device_label = "Eigenes Theme auf diesem Gerät" | "Separate theme on this device";
+    server_accents_label = "Akzentfarben von Servern" | "Server accent colours";
 
-    /// The toolbar's and the chosen theme's way to a copy of it.
-    action_copy = "Als eigenes Theme kopieren" | "Copy as custom theme";
+    /// A copy of the theme in use, open in the editor.
+    action_new = "Eigenes Theme erstellen" | "Create your own theme";
+    /// In a theme's menu: a copy of it, open in the editor.
+    action_copy = "Kopieren" | "Copy";
     action_import = "Importieren" | "Import";
     action_import_label = "Theme-Datei importieren" | "Import theme file";
     /// The desktop app's save dialog for an exported theme.
@@ -95,63 +80,54 @@ crate::strings! {
     send_title = "Theme senden an …" | "Send theme to…";
 
     notice_saved = "Theme gespeichert und angewendet." | "Theme saved and applied.";
-    notice_deleted = "Theme gelöscht." | "Theme deleted.";
-    sync_saving = "Wird mit deinem Konto synchronisiert …" | "Syncing with your account…";
     discard_pending_title = "Lokale Änderung verwerfen?" | "Discard local change?";
-    discard_pending_message = "Gelabber lädt dann wieder den Theme-Stand deines Kontos."
-        | "Gelabber then loads your account’s themes again.";
+    discard_pending_message = "Danach gilt wieder das Theme deines Kontos."
+        | "Your account’s theme applies again.";
 
-    workbench_draft = "Dein Entwurf" | "Your draft";
-    workbench_preview = "Vorschau" | "Preview";
     workbench_new_theme = "Neues Theme" | "New theme";
-    contrast_title = "Kontrast prüfen" | "Check contrast";
     contrast_fix = "Kontraste verbessern" | "Improve contrast";
+    editor_title = "Eigenes Theme" | "Your own theme";
+    editor_menu = "Weitere Aktionen" | "More actions";
+    editor_gradients = "Verläufe" | "Gradients";
+    gradient_second = "Zweite Farbe" | "Second colour";
+    gradient_direction = "Richtung" | "Direction";
     editor_name = "Name" | "Name";
     editor_mode = "Modus" | "Mode";
     editor_style = "Stil" | "Style";
-    editor_colors = "Farben" | "Colours";
-    editor_sidebars = "Eigene Textfarben für die Seitenleisten"
-        | "Separate text colours for the sidebars";
+    editor_colors = "Alle Farben" | "All colours";
+    editor_sidebars = "Eigene Textfarben für Seitenleisten" | "Separate text colours for sidebars";
     editor_save = "Speichern und anwenden" | "Save and apply";
     draft_discard_title = "Ungespeicherten Theme-Entwurf verwerfen?" | "Discard unsaved theme draft?";
     draft_discard_message = "Deine Änderungen an diesem Theme gehen verloren."
         | "Your changes to this theme will be lost.";
     draft_discard = "Verwerfen" | "Discard";
 
-    footnote_synced = "Mit deinem Konto synchronisiert." | "Synced with your account.";
-    footnote_account = "Deine Themes gehören zu deinem Konto." | "Your themes belong to your account.";
     footnote_credit = "Paletten nach <link>Omarchy</link>, für Gelabber angepasst."
         | "Palettes based on <link>Omarchy</link>, adapted for Gelabber.";
 
-    error_file_too_large = "Die Datei darf höchstens 64 KiB groß sein." | "The file can be 64 KiB at most.";
-    error_invalid_json = "Die Datei enthält kein gültiges JSON." | "The file does not contain valid JSON.";
-    error_invalid_format = "Das Theme-Format ist ungültig oder wird noch nicht unterstützt."
-        | "The theme format is invalid or not supported yet.";
+    error_file_too_large = "Höchstens 64 KiB." | "64 KiB at most.";
+    error_invalid_json = "Das ist keine Theme-Datei." | "This is not a theme file.";
+    error_invalid_format = "Diese Theme-Datei passt nicht zu dieser Version."
+        | "This theme file does not fit this version.";
     error_too_many = "Du kannst höchstens 50 eigene Themes speichern." | "You can save up to 50 custom themes.";
     error_unavailable = "Das ausgewählte Theme ist nicht mehr verfügbar."
         | "The selected theme is no longer available.";
     error_server_format = "Unbekanntes Theme-Format vom Server." | "Unknown theme format from the server.";
     error_load_failed = "Themes konnten nicht geladen werden. Bitte erneut versuchen."
         | "Themes could not be loaded. Please try again.";
-    error_conflict = "Auf einem anderen Gerät geändert. Deine Änderung bleibt erhalten. Erneut anwenden übernimmt sie auf den aktuellen Stand."
-        | "Changed on another device. Your change is kept. “Apply again” puts it on top of the current version.";
-    error_offline = "Noch nicht synchronisiert. Deine Änderung ist hier gespeichert."
-        | "Not synced yet. Your change is saved here.";
+    error_conflict = "Auf einem anderen Gerät geändert. Deine Änderung anwenden?"
+        | "Changed on another device. Apply your change?";
+    error_offline = "Hier gespeichert, noch nicht im Konto." | "Saved here, not in your account yet.";
 
     // The small picture of the app on every theme card.
-    preview_channels = "KANÄLE" | "CHANNELS";
-    preview_overview = "Übersicht" | "Overview";
+    preview_games = "spiele" | "games";
     preview_general = "allgemein" | "general";
     preview_living_room = "Wohnzimmer" | "Living room";
-    preview_topic = "Allgemeiner Chat" | "General chat";
     preview_question = "Wer ist heute Abend dabei?" | "Who’s in tonight?";
     preview_you = "Du" | "You";
-    preview_you_initials = "DU" | "YO";
+    preview_you_initials = "D" | "Y";
     preview_answer = "Bin im Wohnzimmer." | "I’m in the living room.";
     preview_composer = "Nachricht an #allgemein" | "Message #general";
-    preview_send = "Senden" | "Send";
-    preview_connected = "Verbunden · Wohnzimmer" | "Connected · Living room";
-    preview_mic_on = "Mikrofon an" | "Mic on";
 }
 
 /// A colour's picker: "{name} wählen".
@@ -211,16 +187,20 @@ pub fn copy_name(name: &str) -> String {
     }
 }
 
+/// The button that opens the menu of the theme `name`.
+pub fn menu_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Aktionen für „{name}“"),
+        Locale::En => format!("Actions for “{name}”"),
+    }
+}
+
 /// Under the switch for this device's own theme while it is on; `name`:
 /// the account's theme.
 pub fn device_on(name: &str) -> String {
     match get() {
-        Locale::De => {
-            format!("Was du hier wählst, gilt nur auf diesem Gerät. Dein Konto behält „{name}“.")
-        }
-        Locale::En => {
-            format!("What you pick here applies to this device only. Your account keeps “{name}”.")
-        }
+        Locale::De => format!("Dein Konto behält „{name}“."),
+        Locale::En => format!("Your account keeps “{name}”."),
     }
 }
 

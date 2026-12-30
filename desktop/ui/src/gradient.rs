@@ -131,6 +131,16 @@ impl Fill {
         self.gradient.is_none().then_some(self.from)
     }
 
+    /// `from`, running into `gradient` where there is one.
+    pub fn new(from: Color32, gradient: Option<Gradient>) -> Self {
+        Self { from, gradient }
+    }
+
+    /// What its colour runs into.
+    pub(crate) fn gradient(self) -> Option<Gradient> {
+        self.gradient
+    }
+
     /// Both colours through `f`: hover, fading.
     pub fn map(self, f: impl Fn(Color32) -> Color32) -> Self {
         Self {
@@ -220,22 +230,18 @@ fn along(angle: Angle, frame: Rect, at: Pos2) -> f32 {
 }
 
 impl Theme {
-    fn fill(from: Color32, gradient: Option<Gradient>) -> Fill {
-        Fill { from, gradient }
-    }
-
     pub fn page_fill(&self) -> Fill {
-        Self::fill(self.c.bg, self.gradients.background)
+        Fill::new(self.c.bg, self.gradients.background)
     }
 
     pub fn sidebar_fill(&self) -> Fill {
-        Self::fill(self.c.panel, self.gradients.sidebar)
+        Fill::new(self.c.panel, self.gradients.sidebar)
     }
 
     /// The fill under [`crate::theme::Colors::accent_ink`]. Marks, lines and
     /// dots stay in the plain accent.
     pub fn accent_fill(&self) -> Fill {
-        Self::fill(self.c.accent, self.gradients.accent)
+        Fill::new(self.c.accent, self.gradients.accent)
     }
 
     /// `color` at `share` over the page, as a row's background.

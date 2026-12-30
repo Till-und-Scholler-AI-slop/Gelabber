@@ -14,29 +14,11 @@ crate::strings! {
     output_live_sound = "Live-Ton"
         | "Live audio";
     call_sounds_presence = "Kommen und Gehen" | "Joining and leaving";
-    call_sounds_join_self = "Du trittst bei" | "You join";
-    call_sounds_join_other = "Jemand tritt bei" | "Someone joins";
-    call_sounds_leave_self = "Du gehst" | "You leave";
-    call_sounds_leave_other = "Jemand geht" | "Someone leaves";
     call_sounds_controls = "Eigene Schalter" | "Your own controls";
-    call_sounds_mute_self = "Stumm" | "Muted";
-    call_sounds_unmute_self = "Nicht mehr stumm" | "Unmuted";
-    call_sounds_deafen = "Taub" | "Deafened";
-    call_sounds_undeafen = "Nicht mehr taub" | "Undeafened";
-    call_sounds_camera_on = "Kamera an" | "Camera on";
-    call_sounds_camera_off = "Kamera aus" | "Camera off";
     call_sounds_other_mute = "Andere schalten stumm" | "Others mute";
-    call_sounds_mute_other = "Jemand ist stumm" | "Someone is muted";
-    call_sounds_unmute_other = "Jemand ist nicht mehr stumm" | "Someone is unmuted";
     call_sounds_live = "Live" | "Live";
-    call_sounds_live_start = "Live beginnt" | "Live starts";
-    call_sounds_live_end = "Live endet" | "Live ends";
     call_sounds_viewers = "Zuschauer" | "Viewers";
-    call_sounds_viewer_join = "Jemand schaut dir zu" | "Someone watches you";
-    call_sounds_viewer_leave = "Jemand schaut nicht mehr zu" | "Someone stops watching";
     call_sounds_ptt = "Push-to-Talk" | "Push to talk";
-    call_sounds_ptt_on = "Taste gedrückt" | "Key pressed";
-    call_sounds_ptt_off = "Taste losgelassen" | "Key released";
     camera_title = "Kamera"
         | "Camera";
     ptt_activity = "Sprachaktivierung"
@@ -45,42 +27,36 @@ crate::strings! {
         | "Push to talk";
     mic_test_title = "Mikrofon testen"
         | "Test microphone";
-    mic_test_intro = "Prüfe dein Mikrofon und vergleiche die Rauschfilter."
-        | "Check your microphone and compare the noise filters.";
-    mic_test_stopped = "Test beendet. Mikrofon und Aufnahmen wurden freigegeben."
-        | "Test ended. Microphone and recordings have been released.";
-    mic_test_local = "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht."
-        | "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.";
+    mic_test_stopped = "Test beendet."
+        | "Test ended.";
+    mic_test_local = "Niemand hört mit. Aufnahmen werden beim Schließen gelöscht."
+        | "Nobody is listening. Recordings are deleted when you close this.";
     mic_test_input_level = "Eingangspegel"
         | "Input level";
     mic_test_processed = "Nach dem Rauschfilter"
         | "After the noise filter";
     mic_test_processing = "Rauschfilter"
         | "Noise filter";
-    mic_test_clipping = "Übersteuerung erkannt. Verringere die Mikrofonverstärkung oder den Gerätepegel."
-        | "Clipping detected. Lower the microphone gain or the device level.";
+    mic_test_clipping = "Zu laut. Stell die Mikrofonverstärkung niedriger."
+        | "Too loud. Lower the microphone gain.";
     mic_test_stop = "Test beenden"
         | "Stop test";
     mic_test_start = "Test starten"
         | "Start test";
     mic_test_stop_recording = "Aufnahme beenden"
         | "Stop recording";
-    mic_test_start_recording = "A/B-Aufnahme starten"
-        | "Start A/B recording";
-    mic_test_recording = "Lokale Aufnahme läuft (maximal acht Sekunden)."
-        | "Recording locally (eight seconds at most).";
+    mic_test_start_recording = "Aufnahme starten"
+        | "Start recording";
+    mic_test_recording = "Aufnahme läuft, höchstens 8 Sekunden"
+        | "Recording, 8 seconds at most";
     mic_test_delete_clips = "Aufnahmen löschen"
         | "Delete recordings";
-    mic_test_switch_note = "Ein Wechsel des Rauschfilters startet den Test neu und löscht die Aufnahmen."
-        | "Switching the noise filter restarts the test and deletes the recordings.";
     quick_call_settings = "Anrufeinstellungen"
         | "Call settings";
-    quick_no_key = "Keine Taste festgelegt. Das Mikrofon bleibt stumm."
-        | "No key set. Your microphone stays muted.";
-    quick_ptt_only = "Hier gilt nur Push-to-Talk."
-        | "Only push to talk works here.";
-    quick_send_level = "Pegel, den die anderen hören"
-        | "Level the others hear";
+    quick_no_key = "Ohne Taste bleibst du stumm."
+        | "Without a key you stay muted.";
+    quick_ptt_only = "Dieser Server erlaubt nur Push-to-Talk."
+        | "This server only allows push-to-talk.";
     quick_noise_filter = "Rauschfilter"
         | "Noise filter";
     quick_no_signal = "Kein Signal von diesem Gerät."
@@ -89,14 +65,14 @@ crate::strings! {
         | "No other microphone found.";
     /// Why the chosen noise filter does not run, and what to do (GEL-233):
     /// after [`filter_mismatch_standard`] or [`filter_mismatch_none`].
-    filter_mismatch_slow = "Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut."
-        | "This device is too slow for it. Close other programs and try again.";
+    filter_mismatch_slow = "Dein Gerät ist gerade zu langsam dafür."
+        | "Your device is too slow for it right now.";
     filter_mismatch_failed = "Der Filter ist ausgefallen. Versuche es erneut."
         | "The filter stopped working. Try again.";
-    filter_mismatch_unavailable = "Diese Version der App enthält ihn nicht. Installiere die aktuelle Version."
-        | "This version of the app doesn’t include it. Install the current version.";
-    filter_mismatch_rate = "Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz."
-        | "The microphone doesn’t run at 48 kHz. Choose another microphone or set it to 48 kHz in your system’s sound settings.";
+    filter_mismatch_unavailable = "Dafür brauchst du die neueste Version."
+        | "You need the latest version for it.";
+    filter_mismatch_rate = "Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes."
+        | "This microphone does not run at 48 kHz. Choose another one.";
 
     // The desktop app's own.
     devices_system_default = "Systemstandard" | "System default";
@@ -106,6 +82,8 @@ crate::strings! {
     mic_test_raw_clip = "Eingang, unbearbeitet"
         | "Input, unprocessed";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
+    /// The chosen microphone did not open.
+    mic_test_default_device = "Getestet wird das Standardmikrofon." | "Testing the default microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
     quick_audio_settings = "Audioeinstellungen"

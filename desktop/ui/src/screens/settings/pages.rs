@@ -10,6 +10,8 @@ pub enum Page {
     Devices,
     Privacy,
     Notifications,
+    /// The sounds of a call.
+    Sounds,
     Media,
     Diagnostics,
     /// Where `/settings` leads, and the gear the first time.
@@ -41,12 +43,13 @@ pub(super) const GROUPS: [(Text, &[Page]); 2] = [
 ];
 
 impl Page {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Profile,
         Self::Security,
         Self::Devices,
         Self::Privacy,
         Self::Notifications,
+        Self::Sounds,
         Self::Media,
         Self::Diagnostics,
         Self::Appearance,
@@ -64,6 +67,7 @@ impl Page {
             Self::Devices => "devices",
             Self::Privacy => "privacy",
             Self::Notifications => "notifications",
+            Self::Sounds => "sounds",
             Self::Media => "media",
             Self::Diagnostics => "diagnostics",
             Self::Appearance => "appearance",
@@ -86,6 +90,7 @@ impl Page {
             Self::Devices => (texts::area_devices_label, keywords::security_devices),
             Self::Privacy => (texts::area_privacy_label, keywords::privacy),
             Self::Notifications => (texts::area_notifications_label, keywords::notifications),
+            Self::Sounds => (texts::area_sounds_label, keywords::audio_call_sounds),
             Self::Media => (texts::area_media_label, keywords::media),
             Self::Diagnostics => (texts::area_diagnostics_label, keywords::diagnostics),
             Self::Appearance => (texts::area_appearance_label, keywords::appearance),
@@ -104,6 +109,7 @@ impl Page {
     pub const fn parent(self) -> Option<Self> {
         match self {
             Self::Devices => Some(Self::Security),
+            Self::Sounds => Some(Self::Notifications),
             Self::Diagnostics => Some(Self::Media),
             Self::Themes => Some(Self::Appearance),
             Self::Feedback => Some(Self::App),
@@ -149,6 +155,7 @@ pub(super) fn place<'a>(id: &str, part: &'a str) -> Place<'a> {
         ("darstellung", _) => to(Page::Appearance),
         ("chat", _) => at(Page::Appearance, "messages"),
         ("audio" | "media", "diagnostics") => at(Page::Diagnostics, ""),
+        ("audio" | "media", "call-sounds") => at(Page::Sounds, ""),
         ("audio", _) => to(Page::Media),
         ("video", "") => at(Page::Media, "camera"),
         ("video", _) => to(Page::Media),
@@ -182,6 +189,8 @@ mod tests {
             ("audio", "media"),
             ("audio#output", "media#output"),
             ("audio#diagnostics", "diagnostics"),
+            ("audio#call-sounds", "sounds"),
+            ("media#call-sounds", "sounds"),
             ("video", "media#camera"),
             ("video#live", "media#live"),
             ("benachrichtigungen", "notifications"),

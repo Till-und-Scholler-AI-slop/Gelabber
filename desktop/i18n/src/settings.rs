@@ -18,6 +18,7 @@ crate::strings! {
     area_devices_label = "Geräte" | "Devices";
     area_appearance_label = "Darstellung" | "Appearance";
     area_themes_label = "Themes" | "Themes";
+    area_sounds_label = "Signaltöne" | "Call sounds";
     area_media_label = "Ton & Video" | "Sound & video";
     area_diagnostics_label = "Diagnose" | "Diagnostics";
     area_shortcuts_label = "Tastenkürzel" | "Shortcuts";
@@ -60,9 +61,9 @@ crate::strings! {
     appearance_mode_light = "Hell" | "Light";
     appearance_mode_dark = "Dunkel" | "Dark";
     appearance_mode_system = "System" | "System";
-    appearance_retry_apply = "Erneut anwenden" | "Apply again";
     appearance_more_themes = "Alle Themes" | "All themes";
-    appearance_view = "Ansicht" | "View";
+    appearance_reading = "Lesen" | "Reading";
+    appearance_lists = "Listen" | "Lists";
     appearance_text_size = "Textgröße" | "Text size";
     appearance_scale_75 = "75 %" | "75%";
     appearance_scale_90 = "90 %" | "90%";
@@ -90,11 +91,9 @@ crate::strings! {
     appearance_saturation_s50 = "50 %" | "50%";
     appearance_saturation_s0 = "0 % (Graustufen)" | "0% (greyscale)";
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
-    appearance_motion_system = "Dem System folgen" | "Follow system";
-    appearance_motion_reduce = "Reduzieren" | "Reduce";
-    appearance_motion_full = "Nicht reduzieren" | "Don’t reduce";
-    appearance_motion_system_unknown_hint = "Systemeinstellung nicht lesbar, Animationen laufen."
-        | "System setting not readable, animations run.";
+    appearance_motion_system = "System" | "System";
+    appearance_motion_reduce = "An" | "On";
+    appearance_motion_full = "Aus" | "Off";
     appearance_messages = "Nachrichten" | "Messages";
     appearance_autoplay_gifs = "GIFs automatisch abspielen" | "Play GIFs automatically";
     appearance_autoplay_gifs_hint = "Aus: GIFs spielen beim Darüberzeigen."
@@ -240,18 +239,18 @@ crate::strings! {
     card_bio_add = "Text hinzufügen" | "Add text";
 
     // Audio and video (web voiceSettings), as the desktop app words them.
-    media_input_title = "Eingabe" | "Input";
+    media_speaking_title = "Sprechen" | "Speaking";
     media_input_microphone = "Mikrofon" | "Microphone";
     media_input_test_microphone = "Mikrofon testen" | "Test microphone";
     media_input_gain = "Mikrofonverstärkung" | "Microphone gain";
     media_input_filter = "Rauschfilter" | "Noise filter";
-    media_output_title = "Ausgabe" | "Output";
+    media_volume_title = "Lautstärke" | "Volume";
     media_output_speaker = "Lautsprecher" | "Speaker";
     media_output_calls = "Anrufe" | "Calls";
     media_output_live_sound = "Live-Ton" | "Live audio";
-    media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
     media_output_ducking = "Live-Ton absenken, wenn jemand spricht"
         | "Lower Live audio when someone speaks";
+    media_output_ducking_off = "Aus" | "Off";
     media_output_ducking_light = "Leicht" | "Light";
     media_output_ducking_medium = "Mittel" | "Medium";
     media_output_ducking_strong = "Stark" | "Strong";
@@ -266,11 +265,9 @@ crate::strings! {
     media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
     media_output_live_float_hint = "Lives bleiben in einer Ecke sichtbar."
         | "Lives stay visible in a corner.";
-    media_output_call_sounds = "Signaltöne" | "Call sounds";
-    media_output_call_sound_volume = "Lautstärke der Signaltöne" | "Call sound volume";
-    /// The link to Settings › Notifications under the call sounds (GEL-247).
-    media_output_message_sound_link = "Ton für Nachrichten" | "Sound for messages";
-    media_advanced_title = "Echo und WebRTC-Filter" | "Echo and WebRTC filters";
+    media_output_call_sounds = "Töne im Anruf" | "Sounds in calls";
+    media_output_call_sound_volume = "Lautstärke" | "Volume";
+    media_advanced_title = "Weitere Filter" | "More filters";
     media_advanced_echo = "Echo" | "Echo";
     media_advanced_echo_hint = "Bei Lautsprechern anlassen." | "Leave on with speakers.";
     media_advanced_system_echo = "Echo von Spielen und Musik entfernen"
@@ -282,13 +279,13 @@ crate::strings! {
         | "Turns off the filters of Windows and the manufacturer.";
     media_advanced_raw_missing = "Für dieses Mikrofon nicht verfügbar." | "Not available for this microphone.";
     media_advanced_noise = "Rauschunterdrückung" | "Noise suppression";
-    media_advanced_auto_gain = "Auto-Gain" | "Auto gain";
+    media_advanced_auto_gain = "Lautstärke angleichen" | "Even out volume";
     media_advanced_auto_gain_hint = "Macht leise und laute Stimmen gleich laut."
         | "Makes quiet and loud voices equally loud.";
     media_camera_title = "Kamera" | "Camera";
-    media_camera_device = "Gerät" | "Device";
     media_camera_quality = "Kameraqualität" | "Camera quality";
-    media_camera_preview = "Vorschau" | "Preview";
+    media_camera_test = "Kamera testen" | "Test camera";
+    media_camera_test_stop = "Kameratest beenden" | "Stop camera test";
     media_camera_preview_hint = "Nur du siehst dieses Bild."
         | "Only you can see this picture.";
     /// What is behind one in the own camera's picture (GEL-184).
@@ -308,21 +305,23 @@ crate::strings! {
     media_quality_resolution_auto = "Auto (bis 1080p)" | "Auto (up to 1080p)";
     media_quality_frame_rate = "Bildrate" | "Frame rate";
     media_quality_frame_rate_auto = "Auto (bis 30 FPS)" | "Auto (up to 30 FPS)";
+    media_video_title = "Video" | "Video";
     media_live_title = "Live" | "Live";
     media_live_quality = "Live-Qualität" | "Live quality";
     media_live_quality_waits = "Gilt ab dem nächsten Live." | "Applies from your next Live.";
     media_live_auto_watch = "Neue Lives automatisch ansehen" | "Watch new Lives automatically";
     media_live_auto_watch_hint = "Höchstens vier zugleich." | "At most four at once.";
-    media_live_keep_sharp = "Text scharf halten" | "Keep text sharp";
-    media_live_keep_sharp_on = "Für Text und Office. Kann ruckeln."
-        | "For text and office work. May stutter.";
-    media_live_keep_sharp_off = "Für Spiele und Videos." | "For games and videos.";
+    media_live_keep_sharp = "Text scharf" | "Sharp text";
+    media_live_keep_smooth = "Bewegung flüssig" | "Smooth motion";
+    media_live_weak = "Bei schwacher Verbindung" | "On a weak connection";
     media_live_share_sound = "Ton mitsenden" | "Share sound";
     media_live_share_sound_hint = "Nie dein Mikrofon oder der Anruf."
         | "Never your microphone or the call.";
     media_live_sound_from = "Ton von" | "Sound from";
-    media_live_sound_all_apps = "Alle Anwendungen außer Gelabber" | "All applications except Gelabber";
-    media_upload_title = "Upload" | "Upload";
+    media_live_sound_all_apps = "Alle außer Gelabber" | "All except Gelabber";
+    media_quality_title = "Videoqualität" | "Video quality";
+    media_quality_automatic = "Automatisch" | "Automatic";
+    media_quality_adjusted = "Angepasst" | "Adjusted";
     media_upload_economy = "Sparmodus" | "Data saver";
     media_upload_economy_off = "Für langsames Internet." | "For slow internet.";
     media_upload_video_limit = "Video-Limit" | "Video limit";
@@ -339,7 +338,6 @@ crate::strings! {
     media_trouble_codec_auto = "Automatisch" | "Automatic";
     media_trouble_codec_hint = "Gilt ab dem nächsten Live, wenn alle ihn empfangen können."
         | "Applies from the next Live if everyone can receive it.";
-    media_trouble_settings = "Einstellungen" | "Settings";
     media_trouble_reset = "Auf Standard zurücksetzen" | "Reset to defaults";
     media_trouble_reset_hint = "Gewählte Geräte und Push-to-Talk bleiben."
         | "Chosen devices and push-to-talk stay.";
@@ -352,23 +350,24 @@ crate::strings! {
     media_mode_strong_hint = "Filtert auch Tippen und Klicken."
         | "Filters typing and clicking too.";
     media_mode_browser = "WebRTC-Filter" | "WebRTC filters";
-    media_mode_original = "Aus (Original / Musik)" | "Off (original / music)";
+    media_mode_browser_on = "Der WebRTC-Filter läuft." | "The WebRTC filter is running.";
+    media_mode_original = "Aus" | "Off";
     media_mode_original_hint = "Für Musik, in Stereo." | "For music, in stereo.";
     media_ptt_send = "Senden" | "Send";
     media_ptt_activity = "Sprachaktivierung" | "Voice activity";
     media_ptt_ptt = "Push-to-Talk" | "Push to talk";
-    media_ptt_ptt_hint = "Sendet, solange du die Taste hältst." | "Sends while you hold the key.";
+    media_ptt_key = "Taste" | "Key";
     media_ptt_only = "Dieser Server erlaubt nur Push-to-Talk."
         | "This server only allows push-to-talk.";
-    media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
-        | "Press a key or mouse button… (Esc cancels)";
+    media_ptt_recording = "Taste drücken" | "Press a key";
     media_ptt_no_key_hint = "Ohne Taste bleibst du stumm." | "Without a key you stay muted.";
     media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
     media_ptt_release_delay_hint = "So lange sendet das Mikrofon nach dem Loslassen."
         | "How long the microphone sends after you let go.";
     // Input sensitivity (GEL-27; web voiceSettings `gate.*`).
     media_gate_title = "Empfindlichkeit" | "Sensitivity";
-    media_gate_auto_hint = "Automatisch" | "Automatic";
+    media_gate_auto = "Automatisch" | "Automatic";
+    media_gate_own = "Eigene" | "Custom";
     media_gate_threshold = "Schwelle" | "Threshold";
     media_gate_threshold_hint = "Der Balken soll nur beim Sprechen über die Linie."
         | "Only speaking should take the bar past the line.";
@@ -378,8 +377,6 @@ crate::strings! {
     media_gate_stop_check = "Prüfen beenden" | "Stop checking";
     media_gate_check_failed = "Das Mikrofon lässt sich gerade nicht prüfen."
         | "The microphone cannot be checked right now.";
-    media_gate_ptt_off = "Bei Push-to-Talk aus." | "Off with push-to-talk.";
-    media_gate_original_off = "Ohne Rauschfilter aus." | "Off without a noise filter.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
@@ -392,18 +389,12 @@ crate::strings! {
     shortcuts_live = "Live gehen oder beenden" | "Go live or end Live";
     shortcuts_leave = "Anruf verlassen" | "Leave call";
     shortcuts_voice_input = "Sprachübertragung wechseln" | "Switch voice input";
-    shortcuts_assign = "Belegen" | "Assign";
-    shortcuts_clear = "Leeren" | "Clear";
     shortcuts_none = "Keine Taste" | "No key";
     shortcuts_move = "Verschieben" | "Move";
-    shortcuts_intro = "Gelten nur im Anruf, auch in anderen Programmen."
-        | "Only work in a call, also in other programs.";
+    shortcuts_in_call = "Im Anruf" | "In a call";
+    shortcuts_all = "Alle Kürzel ansehen" | "See all shortcuts";
     shortcuts_window_only = "Nur im Fenster" | "Only in the window";
-    shortcuts_everywhere = "Überall, auch in anderen Programmen"
-        | "Everywhere, also in other programs";
     shortcuts_refused_altgr = "Alt Gr geht nicht." | "Alt Gr does not work.";
-    shortcuts_refused_modifier = "Nimm Strg, Alt oder Super dazu, sonst löst Tippen sie aus."
-        | "Add Ctrl, Alt or Super, or typing sets it off.";
     shortcuts_fixed_overview = "Tastenkürzel-Übersicht" | "Shortcut overview";
     shortcuts_fixed_text_size = "Textgröße" | "Text size";
     shortcuts_fixed_copy = "Kopieren" | "Copy";
@@ -411,8 +402,6 @@ crate::strings! {
     shortcuts_fixed_cut = "Ausschneiden" | "Cut";
     shortcuts_fixed_undo = "Rückgängig" | "Undo";
     shortcuts_fixed_back = "Zurück oder vor" | "Back or forward";
-    /// Audio's way to the push-to-talk key, which moved to Tastenkürzel.
-    shortcuts_audio_link = "Taste ändern" | "Change key";
 
     // The desktop app's "App" area.
     app_updates_title = "Updates" | "Updates";
@@ -732,14 +721,6 @@ pub fn media_gate_db(db: i64) -> String {
     format!("{db} dB")
 }
 
-/// The automatic threshold as it stands: "automatisch {db} dB".
-pub fn media_gate_auto_at(db: i64) -> String {
-    match get() {
-        Locale::De => format!("automatisch {db} dB"),
-        Locale::En => format!("automatic {db} dB"),
-    }
-}
-
 /// "{percent} %" / "{percent}%".
 pub fn percent(percent: i64) -> String {
     match get() {
@@ -823,6 +804,22 @@ pub fn shortcuts_taken(keys: &str, action: &str) -> String {
     }
 }
 
+/// A key that types was recorded alone: what to hold with it.
+pub fn shortcuts_refused_modifier(ctrl: &str, alt: &str, meta: &str) -> String {
+    match get() {
+        Locale::De => format!("Nimm {ctrl}, {alt} oder {meta} dazu, sonst löst Tippen sie aus."),
+        Locale::En => format!("Add {ctrl}, {alt} or {meta}, or typing sets it off."),
+    }
+}
+
+/// The small cross in the field with the keys of `action`.
+pub fn shortcuts_clear(action: &str) -> String {
+    match get() {
+        Locale::De => format!("Taste für „{action}“ entfernen"),
+        Locale::En => format!("Remove the key for “{action}”"),
+    }
+}
+
 /// The key the desktop (Linux) reports for a global shortcut.
 pub fn shortcuts_desktop_key(trigger: &str) -> String {
     match get() {
@@ -860,14 +857,6 @@ pub fn media_upload_custom_limit_error(min: f64, max: f64, limit: &str) -> Strin
             format!("{min} bis {max} Mbit/s. Bis dahin gilt {limit}.")
         }
         Locale::En => format!("{min} to {max} Mbit/s. Until then, {limit} applies."),
-    }
-}
-
-/// The data saver's explicit limits, with the video limit.
-pub fn media_upload_economy_on(video: &str) -> String {
-    match get() {
-        Locale::De => format!("Sprache 64 kbit/s, Live-Ton 128 kbit/s, Video {video}."),
-        Locale::En => format!("Voice 64 kbit/s, Live audio 128 kbit/s, video {video}."),
     }
 }
 

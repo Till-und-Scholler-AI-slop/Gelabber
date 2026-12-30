@@ -180,7 +180,7 @@ fn the_smallest_window_keeps_the_chat_controls_whole() {
     assert!(shown(&h, "Leute einladen"));
 }
 
-/// Settings at 320 points: the cards stack, every control stays in the
+/// Settings at 320 points: every control stays in the
 /// window.
 #[test]
 fn the_smallest_window_keeps_the_settings_controls_whole() {
@@ -192,17 +192,16 @@ fn the_smallest_window_keeps_the_settings_controls_whole() {
     for (label, r) in &all {
         assert!(r.right() <= 320.0 + 0.5, "{label} {r:?} is cut off");
     }
-    // The density's chips take a second line, and the next row starts under
-    // it (GEL-236).
+    // The three steps of the density do not fit side by side: a list, under
+    // its name, and the next row starts under it (GEL-236).
     let control = |name: &str| {
         let found = all.iter().find(|(label, _)| label.starts_with(name));
         found.unwrap_or_else(|| panic!("{name} in {all:?}")).1
     };
-    let first = control(settings::appearance_density_compact());
-    let last = control(settings::appearance_density_spacious());
+    let list = control(settings::appearance_density());
     let next = control(settings::appearance_participant_names());
-    assert!(first.bottom() < last.top(), "{first:?} {last:?}");
-    assert!(last.bottom() < next.top(), "{last:?} {next:?}");
+    assert!(list.width() > 180.0, "{list:?}");
+    assert!(list.bottom() < next.top(), "{list:?} {next:?}");
 }
 
 /// A voice channel at 320 points: "Beitreten" and the buttons beside it fit

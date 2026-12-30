@@ -245,7 +245,7 @@ fn a_page_under_an_area_leads_back_to_it() {
         egui::vec2(480.0, 360.0),
     ] {
         h.set_size(size);
-        for page in [Page::Devices, Page::Themes, Page::Diagnostics] {
+        for page in [Page::Devices, Page::Themes, Page::Sounds, Page::Diagnostics] {
             go(&mut h, &page.href());
             wait_until_idle(&mut h);
             let back = h.get_by_role_and_label(Role::Button, "Zurück").rect();

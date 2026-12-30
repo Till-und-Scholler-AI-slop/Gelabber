@@ -331,7 +331,7 @@ fn send_level(ui: &mut Ui, app: &AppCtx, width: f32) {
     let level = me.and_then(|id| app.call.levels().get(&id).copied());
     let value = f64::from(super::mixer::metered(level) * 100.0).round();
     super::dialogs::meter(ui, value, width).widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::quick_send_level())
+        egui::WidgetInfo::labeled(egui::Role::Meter, true, texts::mic_test_input_level())
     });
     ui.ctx().request_repaint_after(logic::SPEAKING_POLL);
 }

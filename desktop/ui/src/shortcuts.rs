@@ -235,29 +235,16 @@ impl Shortcut {
                     .is_some_and(|c| other.character() == Some(c)))
     }
 
-    /// The keys as the settings and tooltips name them: "Strg+Umschalt+M".
+    /// The keys as the settings and tooltips name them: "Strg+Umschalt+M",
+    /// and "⇧⌘M" on a Mac.
     pub fn text(&self) -> String {
-        self.parts().join("+")
+        self.parts().join(System::current().joint())
     }
 
     /// Each key on its own, for the shortcut overview's key caps.
     pub fn parts(&self) -> Vec<String> {
-        let Mods {
-            ctrl,
-            alt,
-            shift,
-            meta,
-        } = self.binding.mods;
-        let mut out: Vec<String> = [
-            (ctrl, keys::keys_ctrl()),
-            (alt, keys::keys_alt()),
-            (shift, keys::keys_shift()),
-            (meta, keys::keys_super()),
-        ]
-        .into_iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, name)| name.to_owned())
-        .collect();
+        let held = held_names(self.binding.mods);
+        let mut out: Vec<String> = held.map(str::to_owned).collect();
         out.push(shown_key_label(&self.binding.code, &self.label));
         out
     }
@@ -429,7 +416,10 @@ impl Refusal {
         match self {
             Self::Reserved => texts::shortcuts_refused_reserved(keys),
             Self::AltGr => texts::shortcuts_refused_altgr().into(),
-            Self::NeedsModifier => texts::shortcuts_refused_modifier().into(),
+            Self::NeedsModifier => {
+                let [ctrl, alt, _, meta] = System::current().names();
+                texts::shortcuts_refused_modifier(ctrl, alt, meta)
+            }
             Self::Fixed(fixed) => texts::shortcuts_refused_fixed(keys, fixed.name()),
         }
     }
@@ -594,6 +584,59 @@ pub fn refusal(action: CallAction, shortcut: &Shortcut) -> Option<Refusal> {
 }
 
 // ------------------------------------------------------------- key names
+
+/// Whose names the held keys go by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum System {
+    Mac,
+    Windows,
+    Linux,
+}
+
+impl System {
+    fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+
+    /// Strg, Alt, Umschalt and Super as this system's keyboards show them.
+    fn names(self) -> [&'static str; 4] {
+        match self {
+            Self::Mac => ["⌃", "⌥", "⇧", "⌘"],
+            Self::Windows | Self::Linux => [
+                keys::keys_ctrl(),
+                keys::keys_alt(),
+                keys::keys_shift(),
+                if self == Self::Windows {
+                    "Windows"
+                } else {
+                    "Super"
+                },
+            ],
+        }
+    }
+
+    /// What stands between two keys written in a line.
+    fn joint(self) -> &'static str {
+        if self == Self::Mac { "" } else { "+" }
+    }
+
+    fn held(self, mods: Mods) -> impl Iterator<Item = &'static str> {
+        let on = [mods.ctrl, mods.alt, mods.shift, mods.meta];
+        let names = self.names().into_iter().zip(on);
+        names.filter_map(|(name, on)| on.then_some(name))
+    }
+}
+
+/// The names of the keys in `mods`, as this system calls them.
+pub fn held_names(mods: Mods) -> impl Iterator<Item = &'static str> {
+    System::current().held(mods)
+}
 
 /// How the window tells a main key (Maustaste 4/5 aside).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -930,10 +973,16 @@ mod tests {
             ),
             "Z",
         );
-        assert_eq!(s.text(), "Strg+Umschalt+Super+Z");
-        assert_eq!(s.parts(), ["Strg", "Umschalt", "Super", "Z"]);
+        let mods = s.binding.mods;
+        let named = |system: System| {
+            let parts: Vec<_> = system.held(mods).chain(["Z"]).collect();
+            parts.join(system.joint())
+        };
+        assert_eq!(named(System::Linux), "Strg+Umschalt+Super+Z");
+        assert_eq!(named(System::Windows), "Strg+Umschalt+Windows+Z");
+        assert_eq!(named(System::Mac), "⌃⇧⌘Z");
+        assert_eq!(s.text(), named(System::current()));
         assert_eq!(shortcut("Mouse4", "Maustaste 4").text(), "Maustaste 4");
-        assert_eq!(shortcut("Alt+F5", "F5").text(), "Alt+F5");
     }
 
     #[test]

@@ -147,8 +147,6 @@ crate::strings! {
     keys_ctrl = "Strg" | "Ctrl";
     keys_alt = "Alt" | "Alt";
     keys_shift = "Umschalt" | "Shift";
-    /// The Windows or Super key, in a shortcut (GEL-256).
-    keys_super = "Super" | "Super";
     keys_enter = "Eingabe" | "Enter";
     keys_home = "Pos1" | "Home";
     keys_end = "Ende" | "End";

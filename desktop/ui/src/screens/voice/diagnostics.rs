@@ -1507,7 +1507,7 @@ mod tests {
         // The words: what runs, then why and what to do.
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Slow).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut."
+            "Statt „Stark“ läuft „Standard“. Dein Gerät ist gerade zu langsam dafür."
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Failed).text("strong"),
@@ -1515,11 +1515,11 @@ mod tests {
         );
         assert_eq!(
             FilterMismatch::StandardForStrong(StrongFallback::Unavailable).text("strong"),
-            "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version."
+            "Statt „Stark“ läuft „Standard“. Dafür brauchst du die neueste Version."
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("enhanced"),
-            "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Das Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes Mikrofon oder stelle es in den Toneinstellungen des Systems auf 48 kHz."
+            "„Standard“ läuft nicht: Es ist gar kein Rauschfilter an. Dieses Mikrofon läuft nicht mit 48 kHz. Wähle ein anderes."
         );
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
@@ -1528,7 +1528,7 @@ mod tests {
         );
         assert_eq!(
             FilterMismatch::NoFilter.text("strong"),
-            "“Strong” isn’t running: no noise filter is on. The microphone doesn’t run at 48 kHz. Choose another microphone or set it to 48 kHz in your system’s sound settings."
+            "“Strong” isn’t running: no noise filter is on. This microphone does not run at 48 kHz. Choose another one."
         );
     }
 

@@ -775,13 +775,16 @@ fn the_microphone_test_speaks_as_the_desktop_app() {
     let mut h = harness(client, call.clone(), dialogs::show);
     dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(6);
-    assert_eq!(h.query_all_by_label("WebRTC-Filter").count(), 1);
-    assert!(h.query_by_label("Browserfilter").is_none());
+    // Three steps in plain words (GEL-911); WebRTC's filter is in the
+    // settings' "Fehlerbehebung".
+    for step in ["Aus", "Standard", "Stark"] {
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, step);
+    }
+    assert!(h.query_by_label("WebRTC-Filter").is_none());
 }
 
 /// GEL-515: a microphone that delivers nothing is said under the input
-/// level it explains, with the warning mark, while the line under the
-/// filters keeps saying which filter runs.
+/// level it explains, with the warning mark.
 #[test]
 fn the_microphone_test_says_silence_under_the_input_level() {
     use crate::screens::voice::dialogs;
@@ -797,16 +800,9 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     });
     h.run_steps(4);
     let silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
-    // Both say what they say as it comes; the one under the filters still
-    // names the filter that runs.
     assert_eq!(
         h.get_by_label(silent).accesskit_node().role(),
         egui::accesskit::Role::Status
-    );
-    assert_eq!(
-        h.query_all_by_role_and_label(egui::accesskit::Role::Status, "Standard")
-            .count(),
-        1
     );
     let line = h.get_by_label(silent).rect();
     let input = h.get_by_label("Eingangspegel").rect();
@@ -1028,7 +1024,7 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
     let on = shown.clone();
     let mut h = harness(client, call.clone(), move |ui, app| {
         if on.load(Ordering::Relaxed) {
-            crate::screens::settings::media::video(ui, app, &mut form);
+            crate::screens::settings::media::area(ui, app, &mut form);
         }
     });
     h.run_steps(3);
@@ -1830,9 +1826,7 @@ fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
     state.noise_filter = noise_filter(NoiseFilterUsed::Standard, StrongFilterState::Unavailable);
     call.set_state(state.clone());
     h.run_steps(4);
-    h.get_by_label(
-        "Statt „Stark“ läuft „Standard“. Diese Version der App enthält ihn nicht. Installiere die aktuelle Version.",
-    );
+    h.get_by_label("Statt „Stark“ läuft „Standard“. Dafür brauchst du die neueste Version.");
     assert!(h.query_by_label(retry).is_none());
 
     // While it loads it is on its way: the bar has no mark.
@@ -1849,7 +1843,7 @@ fn a_filter_not_running_as_chosen_is_marked_with_the_way_back() {
     h.run_steps(4);
     h.get_by_label("Noise filter isn’t running as chosen");
     h.get_by_label(
-        "“Standard” is running instead of “Strong”. This device is too slow for it. Close other programs and try again.",
+        "“Standard” is running instead of “Strong”. Your device is too slow for it right now.",
     );
     h.get_by_label("Try again");
 }
