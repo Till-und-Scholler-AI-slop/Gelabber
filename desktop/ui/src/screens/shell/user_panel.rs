@@ -1724,12 +1724,12 @@ mod tests {
                 ("Unsichtbar".to_owned(), false),
             ]
         );
-        assert!(!entries(&harness).iter().any(|e| e == "8 Stunden"));
+        assert!(!entries(&harness).iter().any(|e| e == "8 Std."));
         choose(&mut harness, &["Nicht stören"]);
         // The lengths and words of a mute (GEL-199), right below it.
-        wait_for_label(&mut harness, "Bis ich es wieder einschalte");
+        wait_for_label(&mut harness, "Immer");
         let shown = entries(&harness);
-        let from = shown.iter().position(|e| e == "15 Minuten");
+        let from = shown.iter().position(|e| e == "15 Min.");
         assert_eq!(
             shown[from.expect("the lengths")..],
             [
@@ -1830,10 +1830,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{}", crate::app::testkit::HOME));
         open_menu(&mut harness);
-        choose(
-            &mut harness,
-            &["Anwesenheit", "Abwesend", "Bis ich es wieder einschalte"],
-        );
+        choose(&mut harness, &["Anwesenheit", "Abwesend", "Immer"]);
         let client = harness.state_mut().app().unwrap().client().clone();
         wait_for(&mut harness, "the refusal", |_| {
             client.with_state(|s| {

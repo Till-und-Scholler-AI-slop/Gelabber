@@ -2630,7 +2630,8 @@ pub(super) mod tests {
     #[test]
     fn notifications_offer_levels_muting_and_the_rest() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        const MUTE: &str = "Stumm für ▾ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte";
+        const MUTE: &str =
+            "Stumm für ▾ 15 Min. | 1 Std. | 3 Std. | 8 Std. | 1 Tag | 3 Tage | Immer";
         let now = chrono::Utc::now();
         let server = Uuid::from_u128(1);
         let menu = |target: &Target, own, follows| {

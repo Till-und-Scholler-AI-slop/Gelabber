@@ -917,7 +917,9 @@ mod tests {
         click_role(&mut h, Role::Button, "Posteingang");
         wait_for_label(&mut h, "Erwähnungen");
         h.run_steps(4);
-        let tab = h.get_by_role_and_label(Role::Button, "Erwähnungen").rect();
+        let tab = h
+            .get_by_role_and_label(Role::RadioButton, "Erwähnungen")
+            .rect();
         let fills: Vec<egui::Color32> = h
             .output()
             .shapes

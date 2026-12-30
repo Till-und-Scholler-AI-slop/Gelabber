@@ -152,6 +152,7 @@ fn search(
 ) -> (Rect, bool) {
     let before = state.query.clone();
     let field = TextField::new(id, &mut state.query)
+        .name(label)
         .placeholder(placeholder)
         .search()
         .room(room)

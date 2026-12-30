@@ -765,7 +765,8 @@ pub fn picture(
         more: if live {
             !needs_watch && !(pic.own && small)
         } else {
-            !small || !pic.own
+            // Your own camera's menu would be empty.
+            !pic.own
         },
     };
     let left = buttons.show(ui, app, pic, person, &body, rect, &mut out);

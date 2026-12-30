@@ -1006,7 +1006,7 @@ mod tests {
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         open_channel(&mut harness);
-        mute(&mut harness, "15 Minuten");
+        mute(&mut harness, "15 Min.");
         wait_for_text(&mut harness, "Diese Stufe ist zu neu für deine Version.");
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
     }
