@@ -151,13 +151,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
         .map(|url| app.images.get(ui.ctx(), url));
     match icon {
         Some(ImageState::Ready(texture)) => {
-            ui.painter().add(
-                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-                    ),
-            );
+            crate::images::paint_cover(ui.painter(), tile, corner(theme.radius.lg), &texture);
         }
         _ => {
             ui.painter().rect_filled(

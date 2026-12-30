@@ -991,7 +991,7 @@ impl Http {
         seconds: u32,
         reason: Option<&str>,
     ) -> Result<TimeoutSet> {
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        let reason = given(reason);
         self.send(
             Method::PUT,
             &format!("/servers/{server}/members/{user}/timeout"),

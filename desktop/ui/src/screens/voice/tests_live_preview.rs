@@ -218,3 +218,63 @@ fn who_goes_live_chooses_whether_members_see_a_picture() {
     wait_for(&mut h, "no note", |h| h.query_by_label(VISIBLE).is_none());
     assert_eq!(server.asked(), 0, "the own Live has its local picture");
 }
+
+/// The person's card shows the picture of their Live.
+#[test]
+fn the_card_of_who_is_live_shows_the_picture() {
+    let _config = TempConfig::new("live-preview-person-card");
+    let server = server();
+    let (mut h, _call) = open(&server.api, JONAS, true);
+    let ctx = h.ctx.clone();
+    crate::screens::shell::overlays::open_member(&ctx, id(HOME), id(JONAS));
+    let width = |h: &Harness<'_, Launcher>| {
+        // The line under the header has it small.
+        let textures = h.ctx.tex_manager();
+        let textures = textures.read();
+        let shapes = h.output().shapes.iter();
+        shapes
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => {
+                    let of = textures.meta(r.brush.as_ref()?.fill_texture_id)?;
+                    (of.name == "live-preview").then_some(r.rect.width())
+                }
+                _ => None,
+            })
+            .fold(0.0, f32::max)
+    };
+    wait_for(&mut h, "the picture", |h| width(h) > 200.0);
+}
+
+/// The header of another voice channel names the Live with its picture.
+#[test]
+fn another_rooms_header_shows_the_picture() {
+    let _config = TempConfig::new("live-preview-header");
+    const SOFA: &str = "00000000-0000-4000-8000-0000000000c9";
+    let api = home_with(
+        true,
+        Arc::new(AtomicBool::new(true)),
+        |method, path| match (method, path) {
+            ("GET", p) if p == picture_path() => Some(
+                Reply::file(jpeg(BLUE))
+                    .header("content-type", "image/jpeg")
+                    .header("cache-control", "no-store"),
+            ),
+            ("GET", p) if p == format!("/servers/{HOME}") => {
+                let mut reply = crate::app::testkit::workspace(method, path)?;
+                let channels = reply.body["channels"].as_array_mut()?;
+                let mut sofa = channels.iter().find(|c| c["id"] == LOUNGE)?.clone();
+                sofa["id"] = json!(SOFA);
+                sofa["name"] = json!("Sofa");
+                channels.push(sofa);
+                Some(reply)
+            }
+            _ => None,
+        },
+    );
+    let (mut h, _call) = open(&api, JONAS, true);
+    go(&mut h, &format!("/s/{HOME}/c/{SOFA}"));
+    wait_for(&mut h, "the picture", |h| {
+        crate::images::tests::pictured(h, "live-preview")
+            .is_some_and(|at| at.size() == egui::vec2(36.0, 20.0))
+    });
+}

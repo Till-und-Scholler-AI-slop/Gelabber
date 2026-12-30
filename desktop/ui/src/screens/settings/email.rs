@@ -11,12 +11,12 @@ use gelabber_i18n::{auth, common, settings as texts};
 
 use super::controls::{self, RowButton};
 use super::sign_in::{
-    Request, confirm_flow, dialog_error, reauth_note, sign_in_provider, signed_in_afresh,
+    Request, confirm_flow, dialog_error, reauth_note, sign_in_provider, take_confirm,
 };
 use super::two_factor::{StepUpCode, actions, lead};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, validate_email};
-use crate::screens::auth::oidc::{self, Flow, poll_flow};
+use crate::screens::auth::oidc::Flow;
 use crate::task::{Pending, poll};
 use crate::text;
 use crate::theme::Theme;
@@ -183,17 +183,13 @@ fn show_dialog(
             }
         }
     }
-    if let Some(result) = poll_flow(&mut d.confirm) {
-        match result {
-            Ok(done) => {
-                if signed_in_afresh(app, done) {
-                    d.reauth = false;
-                    d.errors = FormErrors::default();
-                }
-            }
-            Err(error) => oidc::fail(&mut d.errors, &error, &["email"]),
-        }
-    }
+    take_confirm(
+        app,
+        &mut d.confirm,
+        &mut d.reauth,
+        &mut d.errors,
+        &["email"],
+    );
     // Until the methods are known, as most accounts are: with a password.
     let has_password = methods.is_none_or(|m| m.password);
     let provider = methods.and_then(sign_in_provider);

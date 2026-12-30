@@ -202,7 +202,7 @@ pub fn doing(ui: &mut Ui, app: &mut AppCtx, who: Who, facts: &Facts) -> bool {
         {
             let size = vec2(width, (width * 9.0 / 16.0).round());
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            live_preview::cover(ui.painter(), rect, theme.radius.sm, &picture);
+            crate::images::paint_cover(ui.painter(), rect, corner(theme.radius.sm), &picture);
         }
         let button = offer.map(|(way, word)| (way, Button::new(word).small()));
         let button_width = button

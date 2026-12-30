@@ -567,6 +567,12 @@ mod tests {
         recorded(move |_| ("200 OK", body.to_owned()))
     }
 
+    /// How often `seen` has a read of the server `id`, or of a list of it.
+    fn server_loads(seen: &Mutex<Vec<String>>, id: uuid::Uuid) -> usize {
+        let read = format!("GET /api/servers/{id}");
+        seen.lock().iter().filter(|l| l.starts_with(&read)).count()
+    }
+
     /// A named operation is pending as soon as it was asked for, before
     /// its task runs, so a frame in between does not start it again.
     #[test]
@@ -645,11 +651,7 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let loads = seen
-            .lock()
-            .iter()
-            .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-            .count();
+        let loads = server_loads(&seen, id);
         assert_eq!(loads, 1);
         // Loaded: nothing more to ask.
         client.load_server_names(id, false);
@@ -665,12 +667,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let wait_for_loads = |n: usize| {
             let start = Instant::now();
             while loads() < n || client.busy() {
@@ -709,12 +706,7 @@ mod tests {
         let client = Client::new(&url).unwrap();
         let detail: ServerDetail = serde_json::from_str(body).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let old = Instant::now()
             .checked_sub(std::time::Duration::from_secs(61))
             .expect("a monotonic clock older than 61 s: run it again in a minute");
@@ -767,12 +759,7 @@ mod tests {
             let frame = serde_json::from_value(frame).unwrap();
             client.write(|s| s.apply_sig(&frame));
         };
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         let settle = || {
             let start = Instant::now();
             while client.busy() {
@@ -801,12 +788,7 @@ mod tests {
         let detail: ServerDetail =
             serde_json::from_str(include_str!("../tests/fixtures/server_detail.json")).unwrap();
         let id = detail.server.id;
-        let loads = || {
-            seen.lock()
-                .iter()
-                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
-                .count()
-        };
+        let loads = || server_loads(&seen, id);
         client.write(|s| {
             s.server_details.insert(id, detail);
             s.server_fetched.insert(id, Instant::now());
@@ -1143,8 +1125,9 @@ mod tests {
         let arrived = || {
             client.with_state(|s| {
                 s.request_arrived
-                    .iter()
-                    .map(|a| (a.seq, a.event, a.kind, a.user.name.clone()))
+                    .since(&mut 0)
+                    .into_iter()
+                    .map(|a| (a.event, a.kind, a.user.name))
                     .collect::<Vec<_>>()
             })
         };
@@ -1159,13 +1142,11 @@ mod tests {
             arrived(),
             [
                 (
-                    1,
                     RequestEvent::Incoming,
                     store::RequestKind::Friend,
                     "Jonas".to_owned()
                 ),
                 (
-                    2,
                     RequestEvent::Accepted,
                     store::RequestKind::Message { channel: dm },
                     "Mira".to_owned()
@@ -1223,19 +1204,16 @@ mod tests {
         );
         assert_eq!(*seen.lock(), ["GET /api/me/operator-messages HTTP/1.1"]);
         client.with_state(|s| {
-            let arrived: Vec<_> = s
-                .operator_arrived
-                .iter()
-                .map(|a| (a.seq, a.message.id))
-                .collect();
-            assert_eq!(arrived, [(1, uuid::Uuid::from_u128(7))]);
+            let arrived = s.operator_arrived.since(&mut 0);
+            let ids: Vec<_> = arrived.iter().map(|m| m.id).collect();
+            assert_eq!(ids, [uuid::Uuid::from_u128(7)]);
             assert_eq!(s.operator_messages.as_ref().unwrap().unread, 1);
             assert_eq!(s.dms_badge(chrono::Utc::now(), &[]).count, 1);
         });
 
         frame(r#"{"op":"om"}"#);
         assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
-        assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
+        assert_eq!(client.with_state(|s| s.operator_arrived.newest()), 1);
     }
 
     /// `th` (GEL-220): themes another device changed are read again; a

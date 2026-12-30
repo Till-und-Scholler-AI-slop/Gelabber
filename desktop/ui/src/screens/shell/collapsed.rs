@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use egui::Id;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -15,29 +14,9 @@ static FILE: AccountFile = AccountFile::new("collapsed-categories.json");
 /// Each server's folded categories.
 type Folded = HashMap<Uuid, Vec<Uuid>>;
 
-/// One account's; loaded again whenever another account asks.
-#[derive(Clone, Default)]
-struct Store {
-    account: Option<Uuid>,
-    folded: Folded,
-}
-
-fn with_folded<R>(ctx: &egui::Context, account: Uuid, f: impl FnOnce(&mut Folded) -> R) -> R {
-    ctx.data_mut(|d| {
-        let store = d.get_temp_mut_or_default::<Store>(Id::unique("gelabber-collapsed-categories"));
-        if store.account != Some(account) {
-            *store = Store {
-                account: Some(account),
-                folded: serde_json::from_value(FILE.load(account)).unwrap_or_default(),
-            };
-        }
-        f(&mut store.folded)
-    })
-}
-
 /// `account`'s folded categories of `server`.
 pub fn of(ctx: &egui::Context, account: Uuid, server: Uuid) -> Vec<Uuid> {
-    with_folded(ctx, account, |folded| {
+    FILE.with(ctx, account, |folded: &mut Folded| {
         folded.get(&server).cloned().unwrap_or_default()
     })
 }
@@ -51,7 +30,7 @@ pub fn toggle(
     category: Uuid,
     existing: impl Iterator<Item = Uuid>,
 ) {
-    let value: Value = with_folded(ctx, account, |folded| {
+    let value: Value = FILE.with(ctx, account, |folded: &mut Folded| {
         let before = folded.remove(&server).unwrap_or_default();
         let after: Vec<Uuid> = existing
             .filter(|id| before.contains(id) != (*id == category))
@@ -86,5 +65,16 @@ mod tests {
         assert_eq!(of(&restarted, ada, home), [a, b]);
         toggle(&restarted, ada, home, b, [b].into_iter());
         assert!(of(&restarted, ada, home).is_empty());
+    }
+
+    #[test]
+    fn folding_right_after_the_start_keeps_the_categories_of_before() {
+        let _config = TempConfig::new("collapsed-categories-start");
+        let [ada, home, a, b] = std::array::from_fn(|n| Uuid::from_u128(n as u128 + 1));
+        let before = egui::Context::default();
+        toggle(&before, ada, home, a, [a, b].into_iter());
+        let restarted = egui::Context::default();
+        toggle(&restarted, ada, home, b, [a, b].into_iter());
+        assert_eq!(of(&restarted, ada, home), [a, b]);
     }
 }

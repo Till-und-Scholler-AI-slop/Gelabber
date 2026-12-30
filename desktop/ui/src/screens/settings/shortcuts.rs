@@ -157,7 +157,7 @@ pub(super) fn row(ui: &mut Ui, s: &mut State, p: &mut Prefs, action: CallAction,
 fn reach_mark(ui: &mut Ui, at: Rect, action: CallAction, icon: Icon, words: &str) {
     let color = Theme::of(ui.ctx()).c.muted;
     icons::paint_centered(ui.painter(), icon, at, icons::SM, color);
-    let id = controls::scoped(ui.ctx(), Id::unique(("gelabber-key-reach", action.id())));
+    let id = Id::unique(("gelabber-key-reach", action.id()));
     let response = ui.interact(at.expand(space::S1), id, Sense::hover());
     crate::widgets::announce(&response, egui::Role::Label, words);
     Tooltip::new(words).on_hover(&response, Side::Above);
@@ -177,7 +177,7 @@ fn key_field(
     let c = &theme.c;
     let recording = s.recording == Some(action);
     let keys = p.shortcuts.effective(action);
-    let id = controls::scoped(ui.ctx(), Id::unique(("gelabber-key-field", action.id())));
+    let id = Id::unique(("gelabber-key-field", action.id()));
     let response = ui
         .interact(rect, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);

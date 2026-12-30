@@ -2003,15 +2003,8 @@ fn paint_thumb(ui: &Ui, file: &OutgoingFile, tile: Rect) {
     let c = Theme::of(ui.ctx()).c;
     match super::thumbs::thumb(ui.ctx(), file) {
         super::thumbs::Thumb::Picture(texture) => {
-            let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
-            ui.painter().add(
-                egui::epaint::RectShape::filled(
-                    tile,
-                    corner(Theme::of(ui.ctx()).radius.xs),
-                    Color32::WHITE,
-                )
-                .with_texture(texture.id(), uv),
-            );
+            let round = corner(Theme::of(ui.ctx()).radius.xs);
+            crate::images::paint_cover(ui.painter(), tile, round, &texture);
         }
         super::thumbs::Thumb::Pending => {
             ui.painter()
@@ -2337,30 +2330,8 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
                 let input = ComposerInput {
-                    channel: Uuid::nil(),
-                    placeholder: "#allgemein".into(),
-                    hint: None,
-                    bottom: BOTTOM,
-                    can_send: true,
-                    only_roles: None,
-                    held: None,
-                    rules: false,
-                    preview: false,
                     can_send_files,
-                    polls: false,
-                    gifs: false,
-                    images: crate::images::tests::none(),
-                    members,
-                    me: None,
-                    keywords: false,
-                    online: None,
-                    unsent: 0,
-                    mentionable: members,
-                    page_height: 400.0,
-                    limits: Default::default(),
-                    schedules: None,
-                    recorder: None,
-                    in_call: false,
+                    ..input_for(members, 400.0)
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -2912,32 +2883,7 @@ mod tests {
             .build_ui(|ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
-                let input = ComposerInput {
-                    channel: Uuid::nil(),
-                    placeholder: "#allgemein".into(),
-                    hint: None,
-                    bottom: BOTTOM,
-                    can_send: true,
-                    only_roles: None,
-                    held: None,
-                    rules: false,
-                    preview: false,
-                    can_send_files: true,
-                    polls: false,
-                    gifs: false,
-                    images: crate::images::tests::none(),
-                    members: &members,
-                    me: None,
-                    keywords: false,
-                    online: None,
-                    unsent: 0,
-                    mentionable: &members,
-                    page_height: 300.0,
-                    limits: Default::default(),
-                    schedules: None,
-                    recorder: None,
-                    in_call: false,
-                };
+                let input = input_for(&members, 300.0);
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
                     if let ComposerAction::Send { text, .. } = action {

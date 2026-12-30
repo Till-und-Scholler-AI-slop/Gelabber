@@ -6,7 +6,6 @@
 
 use egui::{Align, Context, Event, Id, Rect, Response, Sense, Ui};
 
-use super::controls;
 use super::pages::Page;
 use super::search::{self, Setting};
 use crate::theme::{Theme, corner, motion, space};
@@ -170,7 +169,7 @@ fn light(ui: &Ui, rect: Rect, age: f64) {
 /// `tabindex="-1"`, Tab does not stop at it.
 pub(super) fn heading(ui: &Ui, rect: Rect, title: &str) {
     let ctx = ui.ctx();
-    let id = heading_id(ctx, title);
+    let id = heading_id(title);
     let takes = leads_to(ctx, title).is_some_and(|a| arrive(ui, a, rect));
     let focusable = takes || ctx.memory(|m| m.has_focus(id));
     let sense = if focusable {
@@ -187,8 +186,8 @@ pub(super) fn heading(ui: &Ui, rect: Rect, title: &str) {
 }
 
 /// Where the heading `title` has the focus.
-pub(super) fn heading_id(ctx: &Context, title: &str) -> Id {
-    controls::scoped(ctx, Id::unique(("gelabber-settings-heading", title)))
+pub(super) fn heading_id(title: &str) -> Id {
+    Id::unique(("gelabber-settings-heading", title))
 }
 
 /// The row of the setting `title` at `rect`, before it paints itself. While

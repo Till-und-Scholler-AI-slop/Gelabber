@@ -699,17 +699,16 @@ pub(super) mod tests {
             write
         }
 
-        /// Kai and Mia join Wohnzimmer; Mia holds `mia`.
-        pub(crate) fn with_kai_and_mia(mut self, mia: &[Uuid]) -> Self {
+        /// Kai and Mia join Wohnzimmer, holding `kai` and `mia`.
+        pub(crate) fn join(&mut self, kai: &[Uuid], mia: &[Uuid]) {
             let mut member = self.detail.members[0].clone();
             member.role = Role::Member;
-            for (user, name, roles) in [(KAI, "Kai", &[][..]), (MIA, "Mia", mia)] {
+            for (user, name, roles) in [(KAI, "Kai", kai), (MIA, "Mia", mia)] {
                 member.user_id = user;
                 member.name = name.into();
                 member.role_ids = roles.to_vec();
                 self.detail.members.push(member.clone());
             }
-            self
         }
 
         /// Whether `user` holds `role` as the panel shows it.
@@ -789,17 +788,6 @@ pub(super) mod tests {
                 run(ui, &mut app, r, detail);
             });
             output.textures_delta.clear();
-        }
-
-        /// Kai and Mia join Wohnzimmer, holding `kai` and `mia`.
-        fn join(&mut self, kai: &[Uuid], mia: &[Uuid]) {
-            let mut member = self.detail.members[0].clone();
-            member.role = gelabber_client::Role::Member;
-            for (user, roles) in [(KAI, kai), (MIA, mia)] {
-                member.user_id = user;
-                member.role_ids = roles.to_vec();
-                self.detail.members.push(member.clone());
-            }
         }
 
         /// The flags of `target` on the server.
@@ -903,7 +891,8 @@ pub(super) mod tests {
     #[test]
     fn added_members_show_ahead_until_the_detail_has_them() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let mut p = Panel::new().with_kai_and_mia(&[]);
+        let mut p = Panel::new();
+        p.join(&[], &[]);
         let role = p.role();
         let write = p.holders(role, &[KAI, MIA], &[]);
         assert!(p.holds(KAI, role) && p.holds(MIA, role));
@@ -928,7 +917,8 @@ pub(super) mod tests {
     fn a_refused_change_leaves_the_others_ahead() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for refused_first in [true, false] {
-            let mut p = Panel::new().with_kai_and_mia(&[]);
+            let mut p = Panel::new();
+            p.join(&[], &[]);
             let role = p.role();
             let kai = p.holders(role, &[KAI], &[]);
             let mia = p.holders(role, &[MIA], &[]);
@@ -957,7 +947,7 @@ pub(super) mod tests {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let mut p = Panel::new();
         let role = p.role();
-        p = p.with_kai_and_mia(&[role]);
+        p.join(&[], &[role]);
         let write = p.holders(role, &[], &[MIA]);
         assert!(!p.holds(MIA, role));
         p.settle(&write, Err(gelabber_client::ApiError::timeout("10 s")));

@@ -1531,10 +1531,7 @@ mod tests {
         shown(&mut harness, "zettel.txt");
         harness.get_by_label("zettel.txt").click();
         harness.run_steps(2);
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         assert_eq!(
             field.accesskit_node().value().as_deref(),
             Some(dir.join("zettel.txt").display().to_string().as_str())
@@ -1552,7 +1549,7 @@ mod tests {
     /// with a double click.
     #[test]
     fn a_typed_folder_is_entered_and_a_double_click_opens() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let dir = temp("browse-typed");
         std::fs::create_dir_all(dir.join("Fotos")).unwrap();
         std::fs::write(dir.join("Fotos").join("urlaub.png"), b"png").unwrap();
@@ -1584,15 +1581,11 @@ mod tests {
             });
         shown(&mut harness, "Fotos");
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(dir.join("Fotos").to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();
@@ -1613,7 +1606,7 @@ mod tests {
     /// The in-app field: it appears, takes a path and fills the slot.
     #[test]
     fn the_window_asks_for_a_path() {
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let file = std::env::temp_dir().join(format!("gelabber-pick-{}.png", std::process::id()));
         std::fs::write(&file, b"png").unwrap();
         let slot: Picked = Arc::default();
@@ -1636,16 +1629,11 @@ mod tests {
             harness.step();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let field = harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap();
+        let field = harness.get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad");
         field.focus();
         harness.step();
         harness
-            .query_all_by_label("Dateipfad")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
-            .unwrap()
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Dateipfad")
             .type_text(file.to_str().unwrap());
         harness.step();
         harness.get_by_label("Öffnen").click();

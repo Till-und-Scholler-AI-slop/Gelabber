@@ -33,6 +33,7 @@
 
 #include "app_audio.h"
 #include "local_video_source.h"
+#include "win_com.h"
 
 #include <api/make_ref_counted.h>
 #include <api/video/i420_buffer.h>
@@ -64,7 +65,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -95,13 +95,6 @@ namespace gelabber
 			return length == 1 && value[0] == L'1';
 		}
 
-		std::string Hex(int32_t code)
-		{
-			char text[16];
-			std::snprintf(text, sizeof text, "0x%08X", static_cast<unsigned>(code));
-			return text;
-		}
-
 		// `text` inside a JSON string: what Windows calls its errors and
 		// programs, where quotes and backslashes must not break it.
 		std::string Escaped(const std::string& text)
@@ -115,11 +108,6 @@ namespace gelabber
 					escaped += c;
 			}
 			return escaped;
-		}
-
-		std::string Describe(const winrt::hresult_error& error)
-		{
-			return winrt::to_string(error.message()) + " (" + Hex(error.code().value) + ")";
 		}
 
 		// A visible top-level window of this process without an owner.
@@ -204,21 +192,6 @@ namespace gelabber
 			winrt::check_hresult(access->GetInterface(winrt::guid_of<ID3D11Texture2D>(), texture.put_void()));
 			return texture;
 		}
-
-		// A Win32 event that outlives whoever waits for it: the picker's
-		// completion may come after the source stopped waiting.
-		struct Event
-		{
-			HANDLE handle{ CreateEventW(nullptr, TRUE, FALSE, nullptr) };
-			Event()                        = default;
-			Event(const Event&)            = delete;
-			Event& operator=(const Event&) = delete;
-			~Event()
-			{
-				if (handle)
-					CloseHandle(handle);
-			}
-		};
 
 		class WgcScreenSource : public LocalVideoSource
 		{
@@ -386,6 +359,8 @@ namespace gelabber
 				wgc::GraphicsCapturePicker picker;
 				winrt::check_hresult(picker.as<::IInitializeWithWindow>()->Initialize(owner));
 				auto operation = picker.PickSingleItemAsync();
+				// Outlives the wait: the picker's completion may come after the
+				// source stopped waiting.
 				auto done      = std::make_shared<Event>();
 				if (!done->handle)
 					throw std::runtime_error("screen capture: CreateEvent failed");
@@ -586,34 +561,18 @@ namespace gelabber
 				const int srcHeight = i420->height();
 				{
 					// Counts frames handed on, also while nothing consumes the
-					// track yet (AdaptFrame then drops them), as on Linux.
+					// track yet (Adapt then drops them), as on Linux.
 					std::lock_guard lock(mutex);
 					width  = srcWidth;
 					height = srcHeight;
 					++frames;
 				}
 				const int64_t nowUs = webrtc::TimeMicros();
-				int outWidth, outHeight, cropWidth, cropHeight, cropX, cropY;
-				if (!AdaptFrame(
-				      srcWidth,
-				      srcHeight,
-				      nowUs,
-				      &outWidth,
-				      &outHeight,
-				      &cropWidth,
-				      &cropHeight,
-				      &cropX,
-				      &cropY))
+				const auto adapted = Adapt(srcWidth, srcHeight, nowUs);
+				if (!adapted)
 					return;
-				webrtc::scoped_refptr<webrtc::VideoFrameBuffer> buffer = i420;
-				if (outWidth != srcWidth || outHeight != srcHeight)
-				{
-					auto scaled = webrtc::I420Buffer::Create(outWidth, outHeight);
-					scaled->CropAndScaleFrom(*i420, cropX, cropY, cropWidth, cropHeight);
-					buffer = scaled;
-				}
 				OnFrame(webrtc::VideoFrame::Builder()
-				          .set_video_frame_buffer(buffer)
+				          .set_video_frame_buffer(Scaled(i420, *adapted))
 				          .set_timestamp_us(nowUs)
 				          .set_rotation(webrtc::kVideoRotation_0)
 				          .build());

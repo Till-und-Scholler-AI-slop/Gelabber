@@ -221,21 +221,7 @@ namespace gelabber
 				running = false;
 				if (puller.joinable())
 					puller.join();
-				const auto& gst = Gst();
-				if (pipeline)
-					gst.element_set_state(pipeline, kStateNull);
-				for (GstElement** element : { &src, &encoder, &sink })
-				{
-					if (*element)
-						gst.object_unref(*element);
-					*element = nullptr;
-				}
-				if (bus)
-					gst.object_unref(bus);
-				bus = nullptr;
-				if (pipeline)
-					gst.object_unref(pipeline);
-				pipeline = nullptr;
+				Teardown(pipeline, bus, { &src, &encoder, &sink });
 				std::lock_guard lock(mutex);
 				pending.clear();
 				firstUs.reset();
@@ -603,14 +589,6 @@ namespace gelabber
 				return false;
 			}
 			return true;
-		}
-
-		std::string FirstElement(std::initializer_list<const char*> candidates)
-		{
-			for (const char* candidate : candidates)
-				if (HasElement(candidate))
-					return candidate;
-			return {};
 		}
 
 		const char* Override(SystemCodec codec)

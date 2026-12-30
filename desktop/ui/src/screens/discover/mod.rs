@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, DirectoryLanguage, DirectoryStatus, JoinMode, Listing, ListingPage, OpState,
     RequestState,
@@ -1079,13 +1079,7 @@ fn tile(ui: &Ui, app: &AppCtx, tile: Rect, server: Uuid, name: &str, icon: Optio
     });
     match texture {
         Some(texture) => {
-            painter.add(
-                egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
-                    .with_texture(
-                        texture.id(),
-                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
-                    ),
-            );
+            crate::images::paint_cover(painter, tile, corner(theme.radius.lg), &texture);
         }
         None => {
             let id = server.to_string();

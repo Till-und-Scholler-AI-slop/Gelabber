@@ -27,7 +27,6 @@ pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveSta
 pub(crate) use live_previews::LiveKey;
 pub use live_previews::{LivePicture, PREVIEW_KEPT};
 pub use mentions::{MentionRead, Mentions};
-pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads,
@@ -718,10 +717,10 @@ pub struct State {
     /// The official messages the gateway announced (`om` with `m`), oldest
     /// first, for the popup and the system notification; each consumer
     /// keeps the last `seq` it handled.
-    pub operator_arrived: Vec<OperatorArrival>,
+    pub operator_arrived: Arrivals<OperatorMessageArrived>,
     /// The friend and message requests the gateway announced (`fr`, `mr`
     /// with `n`, GEL-242), oldest first, as `operator_arrived`.
-    pub request_arrived: Vec<RequestArrival>,
+    pub request_arrived: Arrivals<RequestArrival>,
     /// The reactions to the account's messages the gateway announced
     /// (`rx`, GEL-231), oldest first, for the popup and the system
     /// notification; each consumer keeps the last `seq` it handled.

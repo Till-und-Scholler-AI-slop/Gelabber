@@ -26,6 +26,11 @@ pub fn fields<Tz: TimeZone>(at: DateTime<Tz>) -> intl::DateTime {
     }
 }
 
+/// [`fields`] in this device's time zone.
+pub fn local_fields(at: DateTime<Utc>) -> intl::DateTime {
+    fields(local(at))
+}
+
 /// The calendar day before `now`, which a clock change makes 23 or 25 hours
 /// long.
 fn is_yesterday(at: DateTime<Local>, now: DateTime<Local>) -> bool {
@@ -54,14 +59,7 @@ fn long_date(at: DateTime<Local>, year: bool) -> String {
 /// zone and is the same for every reader.
 pub fn page_day(day: &str) -> Option<String> {
     let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    let fields = intl::DateTime {
-        year: day.year(),
-        month: day.month(),
-        day: day.day(),
-        weekday: day.weekday().num_days_from_monday(),
-        hour: 0,
-        minute: 0,
-    };
+    let fields = super::calendar::date_fields(day);
     Some(intl::format_date(&fields, intl::DateStyle::Long))
 }
 
