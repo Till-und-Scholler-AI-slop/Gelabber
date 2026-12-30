@@ -2859,3 +2859,15 @@ fn a_created_server_is_listed_before_its_operation_is_done() {
     wait("the server", || done.lock().is_some());
     assert_eq!(*done.lock(), Some(true));
 }
+
+/// Each write of "Alle Mitglieder" is under way from the call on, under a
+/// key of its own.
+#[test]
+fn a_member_permissions_write_is_pending_at_once() {
+    let client = Client::new("http://127.0.0.1:9").unwrap();
+    let server = Uuid::from_u128(1);
+    let _held = HeldWorkers::hold(&client);
+    client.update_member_permissions(server, Vec::new(), 7);
+    let key = format!("member_permissions:{server}:7");
+    assert!(client.with_state(|s| matches!(s.op(&key), Some(OpState::Pending))));
+}

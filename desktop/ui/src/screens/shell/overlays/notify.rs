@@ -613,19 +613,6 @@ fn own_setting(s: &gelabber_client::State, target: Target) -> Option<OwnSetting>
     })
 }
 
-/// A reset from a server's dialog: the category or channel follows what is
-/// above it again.
-fn reset_body() -> NotificationSettingBody {
-    NotificationSettingBody {
-        level: None,
-        muted: false,
-        mute_minutes: None,
-        voice: None,
-        live: None,
-        suppress_everyone: None,
-    }
-}
-
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -750,7 +737,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let sent = choice
         .save
         .map(|body| (setting_target(target.scope, target.id), body))
-        .or_else(|| choice.reset.map(|to| (to, reset_body())));
+        // A reset follows what is above the category or channel again.
+        .or_else(|| {
+            choice
+                .reset
+                .map(|to| (to, NotificationSettingBody::default()))
+        });
     if let Some((to, body)) = sent {
         app.client.set_notifications(to, body);
         d.saving = Some((time, false));

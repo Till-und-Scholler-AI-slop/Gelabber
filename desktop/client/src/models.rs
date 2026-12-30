@@ -4533,7 +4533,7 @@ pub struct NotificationSetting {
 }
 
 /// `PUT …/notification-settings`; `level: None` + not muted = inherit.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationSettingBody {
     pub level: Option<NotificationLevel>,
     pub muted: bool,
