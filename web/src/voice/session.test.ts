@@ -137,7 +137,9 @@ class FakeConnection implements MediaConnection {
   ) {
     this.iceServers = options.iceServers;
   }
-  async start(): Promise<void> {
+  startedToSend: boolean | undefined;
+  async start(_capabilities: unknown, sends?: boolean): Promise<void> {
+    this.startedToSend = sends;
     if (this.holdStart) await this.holdStart;
     this.started = true;
   }
@@ -7234,6 +7236,21 @@ describe("what the call's server allows (GEL-84)", () => {
     // The choice for the next join stays the user's.
     expect(useMediaSettings.getState().joinMuted).toBe(false);
     expect(f.getUserMediaCalls()).toBe(0);
+  });
+
+  it("asks for a way to send along with the join, only for someone who may speak", async () => {
+    allow("join_voice", "camera", "voice_activity");
+    const listener = install();
+    joinVoice(LOUNGE);
+    await until(() => expect(listener.peers[0]?.started).toBe(true));
+    expect(listener.peers[0]!.startedToSend).toBe(false);
+    resetVoiceForTests();
+
+    allow(...ALL);
+    const speaker = install();
+    joinVoice(LOUNGE);
+    await until(() => expect(speaker.peers[0]?.started).toBe(true));
+    expect(speaker.peers[0]!.startedToSend).toBe(true);
   });
 
   it("drops the microphone when speak is taken mid-call, and captures it again muted", async () => {

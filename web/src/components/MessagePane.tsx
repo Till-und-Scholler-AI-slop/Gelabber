@@ -840,6 +840,7 @@ export function MessagePane({
               field={search.field}
               value={search.text}
               onChange={setSearchText}
+              onEnter={search.searchNow}
               people={search.people}
               onLeaveEmpty={search.onLeaveEmpty}
               label={t(

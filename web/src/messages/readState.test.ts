@@ -16,6 +16,7 @@ import {
 } from "./readState.ts";
 import { messageContext, searchMessages } from "./search.ts";
 import type { Message } from "./types.ts";
+import { serverKeys } from "../servers/keys.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
@@ -90,6 +91,7 @@ function recoveryPage() {
     onResync: register("resync"),
     onDm: register("dm"),
     onAccount: register("account"),
+    onFresh: register("fresh"),
   } as unknown as Gateway;
   return { window, document, callbacks, gateway };
 }
@@ -349,6 +351,7 @@ describe("read eligibility and recovery", () => {
       onResync: () => () => {},
       onDm: () => () => {},
       onAccount: () => () => {},
+      onFresh: () => () => {},
     } as unknown as Gateway;
     const stamp = takeStamp()!;
     const key = [
@@ -539,6 +542,7 @@ describe("focus refresh of the unread snapshot", () => {
       onResync: () => () => {},
       onDm: () => () => {},
       onAccount: () => () => {},
+      onFresh: () => () => {},
     } as unknown as Gateway;
     const focus = () => window.dispatchEvent(new Event("focus"));
     return { document, gateway, focus };
@@ -662,7 +666,8 @@ describe("the unread read after an event (GEL-795)", () => {
     content_hidden: false,
   });
   /** A window with its first snapshot in, and a server with `rows`. Each
-   * entry of `asked` is one unread request: its channels, or "all". */
+   * entry of `asked` is one unread request: its channels, "all", or "all but"
+   * a server. `followed` is what the socket gets the events of. */
   const open = async (rows: ReadState[], { poll = true } = {}) => {
     vi.useFakeTimers();
     const window = Object.assign(new EventTarget(), {
@@ -700,14 +705,17 @@ describe("the unread read after an event (GEL-795)", () => {
         const url = new URL(String(input), "http://test");
         if (url.pathname !== "/api/messages/unread") return json([]);
         const channels = url.searchParams.get("channels");
-        asked.push(channels ?? "all");
+        const except = url.searchParams.get("except_server");
+        asked.push(channels ?? (except ? `all but ${except}` : "all"));
         const { instead } = server;
         server.instead = undefined;
         if (instead) return instead();
         await server.delay?.();
         const answer = json(
           channels === null || server.old
-            ? server.rows
+            ? server.rows.filter(
+                (r) => server.old || !except || r.server_id !== except,
+              )
             : server.rows.filter((r) =>
                 channels.split(",").includes(r.channel_id),
               ),
@@ -721,13 +729,20 @@ describe("the unread read after an event (GEL-795)", () => {
       listeners[type] = callback;
       return () => {};
     };
+    const followed = new Set<string>();
+    const socket = { status: "open" };
     const gateway = {
+      get status() {
+        return socket.status;
+      },
+      follows: ({ s, c }: { s: string; c?: string }) => followed.has(c ?? s),
       onEvent: on("event"),
       onReady: on("ready"),
       onGap: on("gap"),
       onResync: on("resync"),
       onDm: on("dm"),
       onAccount: on("account"),
+      onFresh: on("fresh"),
     } as unknown as Gateway;
     const stamp = takeStamp()!;
     const observe = () =>
@@ -744,6 +759,8 @@ describe("the unread read after an event (GEL-795)", () => {
     return {
       server,
       asked,
+      followed,
+      socket,
       stamp,
       document,
       listeners,
@@ -1035,22 +1052,156 @@ describe("the unread read after an event (GEL-795)", () => {
     expect(page.rows()).toEqual(page.server.rows);
   });
 
+  const of = (server_id: string, state: ReadState): ReadState => ({
+    ...state,
+    server_id,
+  });
+  /** A tab on server `big`, whose events it gets, and a member of `small`,
+   * whose it does not; with a direct message. The first poll is done. */
+  const tab = async () => {
+    const page = await open([
+      of("big", row("a", 5, 0)),
+      of("big", row("b", 5, 0)),
+      of("small", row("x", 5, 0)),
+      row("dm", 5, 0),
+    ]);
+    for (const id of ["big", "a", "b", "small", "dm"]) page.followed.add(id);
+    // The subscribes were confirmed after the snapshot was asked for.
+    page.listeners.fresh!({ s: "big", c: "a" });
+    page.listeners.fresh!({ s: "big", c: "b" });
+    await page.settle(15_800);
+    expect(page.asked).toEqual(["all"]);
+    page.asked.length = 0;
+    return page;
+  };
+
+  it("polls the server whose events come here once a minute, the others every 15 s", async () => {
+    const page = await tab();
+    page.server.rows = page.server.rows.map((r) =>
+      r.channel_id === "a" ? r : { ...r, latest_order: 6, unread_count: 1 },
+    );
+    await page.settle(15_000);
+    expect(page.asked).toEqual(["all but big"]);
+    // Nobody told of b: a lost event, which the next whole read repairs.
+    expect(page.rows()).toEqual([
+      of("big", row("a", 5, 0)),
+      of("big", row("b", 5, 0)),
+      of("small", row("x", 6, 1)),
+      row("dm", 6, 1),
+    ]);
+    await page.settle(45_000);
+    expect(page.asked).toEqual([
+      "all but big",
+      "all but big",
+      "all but big",
+      "all",
+    ]);
+    expect(page.rows()).toEqual(page.server.rows);
+  });
+
+  it("polls everything while the socket is down or misses a channel", async () => {
+    const page = await tab();
+    page.socket.status = "reconnecting";
+    await page.settle(15_000);
+    page.socket.status = "open";
+    page.followed.delete("b");
+    await page.settle(15_000);
+    expect(page.asked).toEqual(["all", "all"]);
+  });
+
+  it("polls everything once after a channel was first subscribed", async () => {
+    const page = await tab();
+    page.listeners.fresh!({ s: "big", c: "b" });
+    await page.settle(30_000);
+    expect(page.asked).toEqual(["all", "all but big"]);
+  });
+
+  it("leaves out a server with a forum, which has no messages of its own", async () => {
+    const page = await tab();
+    page.followed.delete("b");
+    client.setQueryData(
+      serverKeys.detail(page.stamp.userId, page.stamp.generation, "big"),
+      { channels: [{ id: "b", kind: "forum" }] },
+    );
+    await page.settle(15_000);
+    expect(page.asked).toEqual(["all but big"]);
+  });
+
+  it("takes conversations that came and went from the poll, and keeps what changed meanwhile", async () => {
+    const page = await tab();
+    const read = row("dm", 6, 0, 6);
+    page.server.rows = [
+      of("big", row("a", 5, 0)),
+      of("big", row("b", 5, 0)),
+      row("dm", 6, 1),
+      row("new", 1, 1),
+    ];
+    const answer = page.hold();
+    await page.settle(15_000);
+    page.server.rows = [
+      ...page.server.rows.slice(0, 2),
+      read,
+      row("new", 1, 1),
+    ];
+    page.listeners.account!({ op: "rd", d: [read] });
+    answer();
+    await page.settle(0);
+    expect(page.rows()).toEqual(page.server.rows);
+    expect(page.asked).toEqual(["all but big", "dm"]);
+  });
+
+  it("reads everything when the poll fails, and copes with an older server", async () => {
+    const page = await tab();
+    page.server.instead = () => new Response("{}", { status: 500 });
+    await page.settle(15_000);
+    expect(page.asked).toEqual(["all but big", "all"]);
+    page.server.old = true;
+    page.server.rows = page.server.rows.map((r) => ({
+      ...r,
+      latest_order: 6,
+      unread_count: 1,
+    }));
+    await page.settle(15_000);
+    expect(page.rows()![0]).toEqual(of("big", row("a", 5, 0)));
+    expect(page.rows()!.slice(2)).toEqual(page.server.rows.slice(2));
+  });
+
+  it("reads everything on focus and after a block on any device", async () => {
+    const page = await tab();
+    await page.settle(12_000);
+    window.dispatchEvent(new Event("focus"));
+    await page.settle();
+    page.listeners.account!({ op: "bl" });
+    await page.settle();
+    expect(page.asked).toEqual(["all", "all"]);
+  });
+
   // Whatever happens in whatever order: once it is quiet, the list is what a
-  // full read would answer. The seed of a failure is in its name.
-  it.each([1, 2, 3, 4, 5, 6, 7, 8])(
-    "ends at the server's state after any order of events, seed %i",
-    async (seed) => {
+  // full read would answer. The seed of a failure is in its name. With the
+  // poll, two conversations are of a server that sends no events.
+  it.each(
+    [1, 2, 3, 4, 5, 6, 7, 8].flatMap((seed) => [
+      { seed, polls: false },
+      { seed, polls: true },
+    ]),
+  )(
+    "ends at the server's state after any order of events, seed $seed, polls: $polls",
+    async ({ seed, polls }) => {
       let state = Math.imul(seed, 2654435761) >>> 0;
       const below = (n: number) => {
         state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
         return Math.floor((state / 2 ** 32) * n);
       };
       const ids = ["a", "b", "c", "d", "e"];
-      // The poll would repair what the events missed.
+      const silent = polls ? ["d", "e"] : [];
+      // Without silent ones the poll would repair what the events missed.
       const page = await open(
-        ids.map((id) => row(id, 5, 0, 5)),
-        { poll: false },
+        ids.map((id) =>
+          of(silent.includes(id) ? "small" : "big", row(id, 5, 0, 5)),
+        ),
+        { poll: polls },
       );
+      for (const id of ["big", "small", "a", "b", "c"]) page.followed.add(id);
       const wait = (ms: number) =>
         new Promise((resolve) => setTimeout(resolve, ms));
       page.server.delay = () => wait(below(3) * 500);
@@ -1063,7 +1214,7 @@ describe("the unread read after an event (GEL-795)", () => {
         return page.server.rows.find((r) => r.channel_id === id)!;
       };
       const tell = (event: Partial<ChatEvent>) => {
-        if (connected) page.event(event);
+        if (connected && !silent.includes(event.c ?? "")) page.event(event);
       };
       const steps = [
         (id: string) => {
@@ -1101,6 +1252,7 @@ describe("the unread read after an event (GEL-795)", () => {
         () => tell({ i: "someone", d: { k: "j" } }),
         () => {
           connected = !connected;
+          page.socket.status = connected ? "open" : "reconnecting";
           if (connected) page.listeners.ready!();
         },
       ];
@@ -1111,12 +1263,15 @@ describe("the unread read after an event (GEL-795)", () => {
         }
         if (!connected) {
           connected = true;
+          page.socket.status = "open";
           page.listeners.ready!();
         }
-        await page.settle(8_000);
+        await page.settle(polls ? 22_000 : 8_000);
         expect(page.rows(), `round ${round}`).toEqual(page.server.rows);
       }
-      expect(page.asked.filter((asked) => asked !== "all")).not.toEqual([]);
+      expect(page.asked).toContainEqual(
+        expect.stringMatching(polls ? /^all but big$/ : /^[a-e]/),
+      );
     },
   );
 });
