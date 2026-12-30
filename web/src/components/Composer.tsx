@@ -820,6 +820,12 @@ export function Composer({
       event.preventDefault();
       return;
     }
+    // An emoji picked with Shift leaves the tray open and the keyboard here.
+    if (event.key === "Escape" && (emojiOpen || gifSearch !== null)) {
+      event.preventDefault();
+      closeTray();
+      return;
+    }
     // The note first, the reply with the next Escape.
     if (event.key === "Escape" && fileNote.text !== null) {
       event.preventDefault();

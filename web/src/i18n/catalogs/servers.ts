@@ -124,7 +124,7 @@ export const servers = defineCatalog(
     "channel.qualityHint.high":
       "Sprache mit bis zu 192 kbit/s. Braucht mehr Bandbreite.",
     "channel.qualityHint.music":
-      "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer in den eigenen Spracheinstellungen „Original / Musik“ wählt.",
+      "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer den Rauschfilter ausschaltet.",
     "channel.accessLabel": "Zugriff",
     "channel.accessHint":
       "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
@@ -545,7 +545,7 @@ export const servers = defineCatalog(
     "channel.qualityHint.high":
       "Voice at up to 192 kbit/s. Needs more bandwidth.",
     "channel.qualityHint.music":
-      "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who choose “Original / Music” in their own voice settings.",
+      "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who turn their noise filter off.",
     "channel.accessLabel": "Access",
     "channel.accessHint":
       "Only these roles see the channel. With “All members” everyone on the server sees it.",

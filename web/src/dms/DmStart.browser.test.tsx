@@ -87,8 +87,7 @@ function renderDm(dm: Partial<DirectMessage> = {}) {
   });
 }
 
-const start = () =>
-  page.getByText("Anfang der Unterhaltung.").element().parentElement!;
+const start = () => document.querySelector<HTMLElement>(".lr-history-start")!;
 const buttons = () =>
   [...start().querySelectorAll("button")].map((b) => b.textContent);
 const button = (name: string) => page.getByRole("button", { name });
@@ -239,11 +238,9 @@ describe("the relation", () => {
     await renderDm({
       peer: { id: "u2", name: "", avatar_url: null, deleted: true },
     });
-    await expect
-      .element(page.getByText("Anfang der Unterhaltung."))
-      .toBeVisible();
+    await expect.poll(start).not.toBeNull();
     expect(buttons()).toEqual([]);
-    expect(start().querySelectorAll("p")).toHaveLength(1);
+    expect(start().querySelectorAll("p")).toHaveLength(0);
   });
 });
 

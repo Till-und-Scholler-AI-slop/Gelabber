@@ -63,7 +63,7 @@ export const forums = defineCatalog(
     "new.tagsRequired": "Wähle mindestens einen Tag.",
     "new.textRequired": "Schreib einen Text oder hänge eine Datei an.",
     "new.fileRequired": "Hänge mindestens eine Datei an.",
-    "new.uploading": "Lädt hoch… {percent} %",
+    "new.uploading": "Wird hochgeladen … {percent} %",
     "new.submit": "Veröffentlichen",
     "new.submitting": "Wird veröffentlicht …",
     "tags.gone": "Ein gewählter Tag wurde inzwischen gelöscht.",

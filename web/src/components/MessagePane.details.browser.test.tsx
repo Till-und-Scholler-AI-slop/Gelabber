@@ -136,8 +136,8 @@ function show({ dm = false } = {}) {
   });
 }
 
-const toggle = () => page.getByRole("button", { name: "Details", exact: true });
-const panel = () => page.getByRole("region", { name: "Details" });
+const toggle = () => page.getByRole("button", { name: "Suche", exact: true });
+const panel = () => page.getByRole("complementary", { name: "Suche" });
 const tab = (name: string) => panel().getByRole("tab", { name });
 const highlighted = () =>
   page
@@ -161,6 +161,7 @@ describe("what a conversation shared", () => {
     lists.pins = [{ rows: [{ message, pinned_at: message.created_at }] }];
     await show();
     await toggle().click();
+    await tab("Medien").click();
     await expect
       .element(panel().getByRole("button", { name: "cat.png vergrößern" }))
       .toBeVisible();
@@ -179,24 +180,47 @@ describe("what a conversation shared", () => {
       .element(panel().getByRole("link", { name: "https://b.example/" }))
       .toBeVisible();
 
-    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Home}{ArrowRight}");
     await expect
       .element(tab("Angepinnt"))
       .toHaveAttribute("aria-selected", "true");
-    await expect.element(panel().getByText("the trip")).toBeVisible();
-
-    await panel().getByRole("button", { name: "Springen" }).click();
-    await expect.element(panel()).not.toBeInTheDocument();
+    await panel()
+      .getByRole("button", { name: /the trip/ })
+      .click();
     await expect.poll(highlighted).toBe(true);
+  });
 
-    // It opens where it was left.
-    await page.getByRole("button", { name: "eins" }).click();
-    await expect.element(tab("Angepinnt")).toHaveFocus();
+  it("shows some of everything first, each part with the way to all of it", async () => {
+    lists.media = [
+      {
+        rows: Array.from({ length: 7 }, (_, n) =>
+          file(`${n}.png`, "image/png", sent(`m${n}`, "Bea")),
+        ),
+      },
+    ];
+    lists.pins = [{ rows: [{ message, pinned_at: message.created_at }] }];
+    await show();
+    await toggle().click();
+    const media = panel().getByRole("region", { name: "Medien" });
+    await expect.element(media.getByRole("listitem")).toHaveLength(6);
+    await expect
+      .element(
+        panel()
+          .getByRole("region", { name: "Angepinnt" })
+          .getByRole("button", { name: /the trip/ }),
+      )
+      .toBeVisible();
+    expect(panel().getByRole("region", { name: "Links" }).query()).toBeNull();
+    await media.getByRole("button", { name: "Alle zeigen: Medien" }).click();
+    await expect
+      .element(tab("Medien"))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(panel().getByRole("tabpanel").getByRole("listitem"))
+      .toHaveLength(7);
     await userEvent.keyboard("{Escape}");
     await expect.element(panel()).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "eins" }))
-      .toHaveFocus();
+    await expect.element(toggle()).toHaveFocus();
   });
 
   it("opens the viewer, through the pictures of one message", async () => {
@@ -225,7 +249,7 @@ describe("what a conversation shared", () => {
     await viewer
       .getByRole("button", { name: "Zur Nachricht springen" })
       .click();
-    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(viewer).not.toBeInTheDocument();
     await expect.poll(highlighted).toBe(true);
   });
 
@@ -252,16 +276,13 @@ describe("what a conversation shared", () => {
     failing = true;
     await show();
     await toggle().click();
+    await tab("Medien").click();
     const alert = panel().getByRole("alert");
-    await expect
-      .element(alert.getByText("Liste nicht geladen."))
-      .toBeVisible();
+    await expect.element(alert.getByText("Liste nicht geladen.")).toBeVisible();
     failing = false;
     await alert.getByRole("button", { name: "Erneut laden" }).click();
     await expect
-      .element(
-        panel().getByText("Noch keine Bilder oder Videos."),
-      )
+      .element(panel().getByText("Noch keine Bilder oder Videos."))
       .toBeVisible();
   });
 
@@ -282,6 +303,7 @@ describe("what a conversation shared", () => {
     ];
     await show();
     await toggle().click();
+    await tab("Medien").click();
     const cover = panel().getByRole("button", { name: "Spoiler anzeigen" });
     const shown = panel().getByRole("button", { name: "end.png vergrößern" });
     await expect.element(cover).toBeVisible();
@@ -315,6 +337,7 @@ describe("what a conversation shared", () => {
     ];
     const screen = await show();
     await toggle().click();
+    await tab("Medien").click();
     const picture = panel().getByRole("button", { name: "a.png vergrößern" });
     await expect
       .element(panel().getByText("Blockierte Nachricht", { exact: true }))
@@ -325,22 +348,21 @@ describe("what a conversation shared", () => {
     await screen.unmount();
     await show({ dm: true });
     await toggle().click();
+    await tab("Medien").click();
     await expect.element(picture).toBeVisible();
   });
 
-  it("fills the screen of a phone, opened from the name", async () => {
+  it("fills the screen of a phone", async () => {
     await page.viewport(390, 700);
     onTestFinished(() => page.viewport(1280, 720));
     await show();
-    await expect.element(toggle()).not.toBeInTheDocument();
-    const name = page.getByRole("button", { name: "eins" });
-    await name.click();
-    await expect.element(tab("Medien")).toBeVisible();
+    await toggle().click();
+    await expect.element(tab("Alles")).toBeVisible();
     await expect.element(page.getByRole("banner")).not.toBeInTheDocument();
     await expect
       .element(page.getByRole("combobox", { name: "Nachricht an #eins" }))
       .not.toBeInTheDocument();
-    await panel().getByRole("button", { name: "Zurück zum Chat" }).click();
-    await expect.element(name).toHaveFocus();
+    await panel().getByRole("button", { name: "Zurück", exact: true }).click();
+    await expect.element(toggle()).toHaveFocus();
   });
 });

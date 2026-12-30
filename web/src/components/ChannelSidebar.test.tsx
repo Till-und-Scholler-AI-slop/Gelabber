@@ -391,10 +391,9 @@ describe("sidebar voice participant", () => {
     );
   };
 
-  it("shows speaking by bars as well as the ring", () => {
+  it("shows speaking by the ring", () => {
     const html = speaker({ muted: false });
     expect(html).toContain('class="sidebar-participant is-speaking"');
-    expect(html).toContain('<span class="speaking-bars" aria-hidden="true">');
   });
 
   // GEL-335

@@ -129,7 +129,7 @@ const top = (order: number) =>
 it("shows saved messages to read only until the server answers", async () => {
   await renderPane();
   await expect
-    .element(page.getByText(/^Gespeicherte Nachrichten\./))
+    .element(page.getByText(/^Gespeicherte Nachrichten,/))
     .toBeVisible();
   expect(field().elements()).toHaveLength(0);
   await userEvent.click(page.getByText("Nachricht 60."), { button: "right" });
@@ -154,7 +154,7 @@ it("says so offline, and keeps the draft for later", async () => {
   saveDraft("u1", "c1", { text: "Bis gleich", files: [] });
   await renderPane();
   await expect
-    .element(page.getByText(/^Offline – gespeicherte Nachrichten\./))
+    .element(page.getByText(/^Offline\. Das sind gespeicherte/))
     .toBeVisible();
   expect(field().elements()).toHaveLength(0);
 

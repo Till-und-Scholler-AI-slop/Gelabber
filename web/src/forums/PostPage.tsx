@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useBlockedIds } from "../blocks/queries.ts";
 import { BackIcon, LockIcon } from "../components/Icons.tsx";
@@ -16,7 +16,8 @@ import type { Channel, ServerDetail } from "../servers/types.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { getGateway } from "../ws/client.ts";
 import { PostMedia } from "./PostMedia.tsx";
-import { PostTitleMenu } from "./PostMenu.tsx";
+import { PostTagsDialog, PostTitleDialog } from "./PostDialogs.tsx";
+import { PostTitleMenu, type PostPart } from "./PostMenu.tsx";
 import { useOnScreen } from "./useOnScreen.ts";
 import { TagChips } from "./TagChips.tsx";
 import type { PostCard } from "./types.ts";
@@ -83,6 +84,7 @@ export function PostPage({
   const blocked = useBlockedIds().has(post.author.id);
   const staged = !blocked && Boolean(post.media?.length);
   const [headingShown, heading] = useOnScreen();
+  const [editing, setEditing] = useState<PostPart | null>(null);
   const titled = preview ? (
     name
   ) : (
@@ -91,6 +93,7 @@ export function PostPage({
       server={server}
       forum={forum}
       post={post}
+      onEdit={setEditing}
       onDeleted={leave}
     />
   );
@@ -120,41 +123,59 @@ export function PostPage({
     </>
   );
   return (
-    <TextChat
-      server={server}
-      channel={forum}
-      title={title}
-      notice={
-        <>
-          <LiveHint server={server} />
-          {staged ? <PostMedia post={post} /> : null}
-        </>
-      }
-      actions={<MemberPanelToggle />}
-      post={{
-        id: post.id,
-        title: name,
-        filesAbove: staged ? post.first_message_id : null,
-        following: post.following,
-        searchLabel: t("post.here"),
-        begin: (
-          <div className="lr-history-start">
-            <h2 ref={heading}>{titled}</h2>
-            <TagChips tags={tags} ids={post.tag_ids} />
-          </div>
-        ),
-        closed: post.closed ? (
-          <div className="post-closed">
-            <LockIcon size={16} />
-            <p>{t("post.closed")}</p>
-            {can(server, "manage_messages") && !preview ? (
-              <Button size="sm" onClick={() => void change({ closed: false })}>
-                {t("post.open")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null,
-      }}
-    />
+    <>
+      <TextChat
+        server={server}
+        channel={forum}
+        title={title}
+        notice={
+          <>
+            <LiveHint server={server} />
+            {staged ? <PostMedia post={post} /> : null}
+          </>
+        }
+        actions={<MemberPanelToggle />}
+        post={{
+          id: post.id,
+          title: name,
+          filesAbove: staged ? post.first_message_id : null,
+          following: post.following,
+          searchLabel: t("post.here"),
+          begin: (
+            <div className="lr-history-start">
+              <h2 ref={heading}>{titled}</h2>
+              <TagChips tags={tags} ids={post.tag_ids} />
+            </div>
+          ),
+          closed: post.closed ? (
+            <div className="post-closed">
+              <LockIcon size={16} />
+              <p>{t("post.closed")}</p>
+              {can(server, "manage_messages") && !preview ? (
+                <Button
+                  size="sm"
+                  onClick={() => void change({ closed: false })}
+                >
+                  {t("post.open")}
+                </Button>
+              ) : null}
+            </div>
+          ) : null,
+        }}
+      />
+      {/* Outside the title, which moves to the header while the page scrolls. */}
+      <PostTitleDialog
+        post={post}
+        forum={forum}
+        open={editing === "title"}
+        onClose={() => setEditing(null)}
+      />
+      <PostTagsDialog
+        post={post}
+        forum={forum}
+        open={editing === "tags"}
+        onClose={() => setEditing(null)}
+      />
+    </>
   );
 }

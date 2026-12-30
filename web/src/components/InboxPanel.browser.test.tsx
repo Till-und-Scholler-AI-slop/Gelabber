@@ -197,9 +197,9 @@ async function mount() {
 
 const dialog = () => page.getByRole("dialog", { name: "Posteingang" });
 const mentionLinks = () =>
-  [...document.querySelectorAll<HTMLAnchorElement>("a.inbox-mention")].map(
-    (link) => link.textContent,
-  );
+  [
+    ...document.querySelectorAll<HTMLAnchorElement>(".inbox a.lr-small-row"),
+  ].map((link) => link.textContent);
 
 beforeEach(() => {
   signIn(ME, "Lena", { created_at });
@@ -294,7 +294,7 @@ describe("the inbox's mentions", () => {
     await expect.poll(mentionLinks).toHaveLength(4);
     const [hidden, voice] = mentionLinks();
     expect(hidden).toBe(
-      "allgemeinWohnzimmerWird erst angezeigt, wenn du den Kanal öffnest.",
+      "#allgemein, WohnzimmerWird erst angezeigt, wenn du den Kanal öffnest.",
     );
     expect(voice).toContain("Film läuft");
   });
@@ -382,7 +382,7 @@ describe("the inbox's mentions", () => {
     showInbox({ tab: "mentions" });
     await expect.poll(mentionLinks).toHaveLength(4);
     const links = [
-      ...document.querySelectorAll<HTMLAnchorElement>("a.inbox-mention"),
+      ...document.querySelectorAll<HTMLAnchorElement>(".inbox a.lr-small-row"),
     ];
     // A voice channel's message opens in its chat; a direct one in the DM.
     expect(links[1]?.getAttribute("href")).toBe(
@@ -481,7 +481,7 @@ describe("the inbox's unread conversations", () => {
       .poll(headings)
       .toEqual(["Direktnachrichten", "Wohnzimmer", "Werkbank"]);
     expect(document.body.textContent).not.toContain("küche");
-    await expect.element(page.getByText("3 neu")).toBeVisible();
+    await expect.element(page.getByText("2 neu")).toBeVisible();
     await expect
       .element(page.getByRole("img", { name: "1 Erwähnung" }))
       .toBeVisible();

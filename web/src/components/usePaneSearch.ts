@@ -102,8 +102,7 @@ export function usePaneSearch({
   }, [wanted, open]);
   // A search asked for elsewhere (GEL-144): the pane opened with it, or is
   // open already. The focus follows once the dialog or menu it was asked
-  // from has closed, and only once the pane holds the text: focusing the
-  // empty field drops the scope.
+  // from has closed.
   const [taken, setTaken] = useState(() =>
     peekSearchRequest(channelId) === null ? 0 : 1,
   );
@@ -141,8 +140,11 @@ export function usePaneSearch({
     onLeaveEmpty: () => {
       if (!text) setAskedWide(null);
     },
-    /** Puts the caret into the field. */
-    focus: () => setWanted((n) => n + 1),
+    /** Puts the caret into the field of a look-up opened anew. */
+    focus: () => {
+      setAskedWide(null);
+      setWanted((n) => n + 1);
+    },
     write,
   };
 }

@@ -306,7 +306,6 @@ function NewPostForm({
             type="file"
             multiple
             hidden
-            aria-label={tChat("composer.attachFile")}
             onChange={(event) => {
               attach([...(event.target.files ?? [])]);
               event.target.value = "";

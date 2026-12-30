@@ -90,7 +90,7 @@ const link = { name: "Plan" };
 describe("a channel's topic", () => {
   it("shows its first line, cut before the name is", async () => {
     await page.viewport(1000, 700);
-    await show(900);
+    await show(900, 560);
     await expect
       .element(line())
       .toHaveTextContent(
@@ -108,7 +108,7 @@ describe("a channel's topic", () => {
 
   it("leaves out a line with no room for a word", async () => {
     await page.viewport(1000, 700);
-    await show(900, 420);
+    await show(900, 170);
     await expect
       .element(page.getByRole("heading", { name: "allgemein" }).first())
       .toBeVisible();
@@ -133,12 +133,12 @@ describe("a channel's topic", () => {
     await expect.element(line()).toHaveFocus();
   });
 
-  it("is in what the name opens on a phone, not in the header", async () => {
+  it("is in the look-up on a phone, not in the header", async () => {
     await page.viewport(390, 700);
     await show(390);
-    await page.getByRole("button", { name: "allgemein" }).click();
+    await page.getByRole("button", { name: "Suche", exact: true }).click();
     const topic = page
-      .getByRole("region", { name: "Details" })
+      .getByRole("complementary", { name: "Suche" })
       .getByRole("region", { name: "Thema" });
     await expect.element(topic.getByRole("link", link)).toBeVisible();
     await expect.element(line()).not.toBeVisible();

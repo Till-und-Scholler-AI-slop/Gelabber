@@ -304,11 +304,7 @@ describe("s/old/new", () => {
       "s/Helo/hallo",
       "Text steht nicht in deiner letzten Nachricht.",
     ],
-    [
-      "nothing would be left",
-      "s/helo/",
-      "Die Nachricht wäre danach leer.",
-    ],
+    ["nothing would be left", "s/helo/", "Die Nachricht wäre danach leer."],
   ])("keeps the draft and says so where %s", async (_, draft, notice) => {
     history = [message("m1", "u1", "helo")];
     const field = await pane();
@@ -322,11 +318,7 @@ describe("s/old/new", () => {
     history = [message("m1", "u2", "helo")];
     await pane();
     await userEvent.keyboard("s/helo/hallo{Enter}");
-    await expect
-      .poll(notices)
-      .toEqual([
-        "Keine eigene Nachricht gefunden.",
-      ]);
+    await expect.poll(notices).toEqual(["Keine eigene Nachricht gefunden."]);
     expect(requests).toEqual([]);
   });
 

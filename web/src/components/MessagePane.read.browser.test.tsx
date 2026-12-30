@@ -169,10 +169,10 @@ it("puts „Neu“ above the message marked unread", async () => {
   expect(document.querySelector("[data-unread-start]")).toBeNull();
 
   await userEvent.click(page.getByText("Zweite"), { button: "right" });
+  const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+  await userEvent.click(menu.getByRole("menuitem", { name: "Mehr" }));
   await userEvent.click(
-    page
-      .getByRole("menu", { name: "Nachricht von Bea" })
-      .getByRole("menuitem", { name: "Als ungelesen markieren" }),
+    menu.getByRole("menuitem", { name: "Als ungelesen markieren" }),
   );
   expect(sent("/api/channels/c1/unread")).toEqual([{ message_id: "m2" }]);
   await expect

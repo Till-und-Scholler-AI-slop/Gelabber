@@ -81,11 +81,11 @@ describe("appearance settings", () => {
       setLocale(locale, { persist: false });
       try {
         const html = renderToStaticMarkup(<AppearanceSettings />);
-        expect(html).toContain(`<span class="ui-choice-text">${deutsch}`);
-        expect(html).toContain(`<span class="ui-choice-text">${english}`);
+        expect(html).toContain(`<span class="ui-choice__text">${deutsch}`);
+        expect(html).toContain(`<span class="ui-choice__text">${english}`);
         expect(html).toMatch(
           new RegExp(
-            `name="ui-language" checked=""/><span class="ui-choice-text">${
+            `name="ui-language" checked=""/><span class="ui-choice__text">${
               locale === "de" ? "Deutsch" : "English"
             }`,
           ),

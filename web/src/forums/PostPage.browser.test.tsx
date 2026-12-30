@@ -22,14 +22,14 @@ beforeEach(() => {
 afterEach(() => world.stop());
 
 const composer = page.getByRole("combobox", { name: /^Nachricht/ });
-const openMenu = () =>
-  page.getByRole("button", { name: "Aktionen für den Beitrag" }).click();
+const openMenu = () => page.getByRole("heading").getByRole("button").click();
 const openMessageMenu = async () => {
   const text = page.getByText("Text von frage");
   await expect.element(text).toBeVisible();
   await text.click({ button: "right" });
 };
 const item = (name: string) => page.getByRole("menuitem", { name });
+const openRest = () => item("Mehr").click();
 /** The menu's entries under the ones everyone has. */
 const offered = () =>
   page
@@ -148,27 +148,26 @@ it("closes the search when the hit is the post that is open", async () => {
         }
       : undefined;
   const { at } = await world.open("frage");
+  await page.getByRole("button", { name: "Suche", exact: true }).click();
   const search = page.getByRole("searchbox");
   await search.fill("frage");
   await page
     .getByRole("region", { name: "Beiträge" })
     .getByRole("button", { name: /frage/ })
     .click();
-  await expect.element(search).toHaveValue("");
+  await expect.element(search).not.toBeInTheDocument();
   await expect.element(composer).toBeVisible();
   expect(at()).toBe("frage");
 });
 
 it("follows and stops following", async () => {
   await world.open("frage");
-  await page.getByRole("button", { name: "Folge ich" }).click();
-  await expect
-    .element(page.getByRole("button", { name: "Folgen", exact: true }))
-    .toBeVisible();
-  await page.getByRole("button", { name: "Folgen", exact: true }).click();
-  await expect
-    .element(page.getByRole("button", { name: "Folge ich" }))
-    .toBeVisible();
+  await openMenu();
+  await item("Nicht mehr folgen").click();
+  await openMenu();
+  await item("Folgen").click();
+  await openMenu();
+  await expect.element(item("Nicht mehr folgen")).toBeVisible();
   expect(world.writes.map(({ call }) => call)).toEqual([
     "DELETE /posts/frage/follow",
     "PUT /posts/frage/follow",
@@ -244,12 +243,12 @@ describe("a closed post", () => {
 it("is marked unread only by someone who follows it", async () => {
   await world.open("frage");
   await openMessageMenu();
+  await openRest();
   await expect.element(item("Als ungelesen markieren")).toBeVisible();
+  // From the entries behind "Mehr" back to the first, and out.
+  await userEvent.keyboard("{Escape}");
   await userEvent.keyboard("{Escape}");
   world.change("frage", { following: false });
-  await expect
-    .element(page.getByRole("button", { name: "Folgen", exact: true }))
-    .toBeVisible();
   await openMessageMenu();
   await expect.element(item("Link kopieren")).toBeVisible();
   await expect.element(item("Als ungelesen markieren")).not.toBeInTheDocument();
@@ -309,11 +308,14 @@ describe("the menu", () => {
 
     await item("Titel ändern").click();
     const title = page.getByRole("textbox", { name: "Titel" });
+    const save = page.getByRole("button", { name: "Speichern" });
     await title.fill(" ");
-    await page.getByRole("button", { name: "Speichern" }).click();
+    await expect.element(save).toHaveAttribute("aria-disabled", "true");
+    // Enter says what is missing.
+    await userEvent.keyboard("{Enter}");
     await expect.element(title).toHaveAttribute("aria-invalid", "true");
     await title.fill("Neue Frage");
-    await page.getByRole("button", { name: "Speichern" }).click();
+    await save.click();
     await expect
       .element(page.getByRole("heading", { level: 1, name: "Neue Frage" }))
       .toBeVisible();
@@ -413,7 +415,7 @@ describe("the menu", () => {
     await openMenu();
     await item("Beitrag anpinnen").click();
     await expect
-      .element(page.getByText(/schon 50 Beiträge angepinnt/))
+      .element(page.getByText("Höchstens 50 angepinnt. Pinne zuerst einen ab."))
       .toBeVisible();
   });
 });
@@ -438,7 +440,7 @@ describe("a post that goes away", () => {
     await openMenu();
     await item("Beitrag löschen").click();
     await expect
-      .element(page.getByText(/„frage“ und alle Antworten werden gelöscht/))
+      .element(page.getByText("Löscht auch alle Antworten."))
       .toBeVisible();
     expect(world.writes).toEqual([]);
     await page

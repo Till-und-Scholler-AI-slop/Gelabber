@@ -6,6 +6,7 @@ import { render } from "vitest-browser-react";
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useNavigate: () => vi.fn(),
+  useRouterState: () => false,
   Link: ({
     children,
     className,
@@ -94,72 +95,35 @@ afterEach(() => {
   useVoice.setState(IDLE_VOICE);
 });
 
-// GEL-515 (F9): the silent microphone's notice takes a row of its own in
-// the call bar; the user panel beside it grows along, so the two still
-// read as one strip.
 describe("the call bar and the user panel", () => {
   it("start on one line without a notice", async () => {
     await render(<Strip />);
     await expect.poll(() => top(bar())).toBe(top(panel()));
-  });
-
-  it("still start on one line with the silent microphone's notice", async () => {
-    await render(<Strip />);
-    const before = top(bar());
-    useSilentMic.setState({ silent: true });
-    await expect
-      .element(page.getByRole("button", { name: "Mikrofon wählen" }))
-      .toBeVisible();
-    // The bar grew with the notice's row.
-    await expect.poll(() => top(bar())).toBeLessThan(before - 20);
-    await expect.poll(() => top(panel())).toBe(top(bar()));
-    // The panel's own row stays beside the bar's controls (which move up
-    // 1.5px, as the bar no longer centres them in spare room).
     expect(Math.abs(middle(profile()) - middle(mute()))).toBeLessThanOrEqual(2);
   });
 
-  // GEL-515 (F4): "Mikrofon sendet wieder" takes the notice's place at its
-  // height, so the bar does not jump twice.
-  it("keep the notice's height while it says the microphone sends again", async () => {
-    await render(<Strip />);
-    const before = top(bar());
-    useSilentMic.setState({ silent: true });
-    await expect
-      .element(page.getByRole("button", { name: "Mikrofon wählen" }))
-      .toBeVisible();
-    await expect.poll(() => top(bar())).toBeLessThan(before - 20);
-    const withNotice = top(bar());
-    useSilentMic.setState({ silent: false, back: true });
-    await expect
-      .element(
-        page
-          .getByRole("region", { name: "Aktive Medien" })
-          .getByText("Mikrofon sendet wieder"),
-      )
-      .toBeVisible();
-    expect(
-      page.getByRole("button", { name: "Hinweis schließen" }).query(),
-    ).toBeNull();
-    await expect.poll(() => top(bar())).toBe(withNotice);
-    useSilentMic.setState({ back: false });
-    await expect.poll(() => top(bar())).toBe(before);
-  });
-
-  it("leave the folded panel at the rail's foot as it was", async () => {
-    await render(<Strip collapsed />);
-    await expect.poll(() => top(bar())).toBeGreaterThan(0);
-    const before = top(bar());
-    const height = panel().getBoundingClientRect().height;
-    useSilentMic.setState({ silent: true });
-    // Once the bar grew and its height was measured.
-    await expect.poll(() => top(bar())).toBeLessThan(before - 20);
-    await expect
-      .poll(() =>
-        getComputedStyle(document.documentElement).getPropertyValue(
-          "--lr-media-space",
-        ),
-      )
-      .toBe(`${Math.round(800 - top(bar()))}px`);
-    expect(panel().getBoundingClientRect().height).toBe(height);
-  });
+  it.each([false, true])(
+    "stay where they are when the silent microphone's notice comes and goes (folded: %s)",
+    async (collapsed) => {
+      await render(<Strip collapsed={collapsed} />);
+      await expect.poll(() => top(bar())).toBeGreaterThan(0);
+      const places = () =>
+        [bar(), panel()].map((part) => {
+          const { top, height } = part.getBoundingClientRect();
+          return [top, height];
+        });
+      const before = places();
+      const choose = page.getByRole("button", { name: "Mikrofon wählen" });
+      useSilentMic.setState({ silent: true });
+      await expect.element(choose).toBeVisible();
+      // Over the bar, not on it.
+      expect(
+        choose.element().getBoundingClientRect().bottom,
+      ).toBeLessThanOrEqual(top(bar()));
+      expect(places()).toEqual(before);
+      useSilentMic.setState({ silent: false, back: true });
+      await expect.element(choose).not.toBeInTheDocument();
+      expect(places()).toEqual(before);
+    },
+  );
 });

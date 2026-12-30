@@ -109,7 +109,9 @@ describe("voice policy in the AFK channel (GEL-198)", () => {
       channelTalk(server, "pause"),
     );
     expect(policy).toMatchObject({ speak: false, camera: true });
-    expect(speakLockHint(policy)).toBe("Im Kanal für Abwesende kann niemand sprechen.");
+    expect(speakLockHint(policy)).toBe(
+      "Im Kanal für Abwesende kann niemand sprechen.",
+    );
     expect(
       voicePolicy(server, "activity", channelTalk(server, "lounge")).speak,
     ).toBe(true);

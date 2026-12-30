@@ -1131,7 +1131,8 @@ function MessageRowContent({
                     return;
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    finishEditing();
+                    if (editEmoji) setEditEmoji(false);
+                    else finishEditing();
                   }
                   if (
                     event.key === "Enter" &&

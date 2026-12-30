@@ -129,6 +129,6 @@ describe("message toasts", () => {
       html.indexOf("Hallo"),
     );
     expect(html).toMatch(/<button[^>]*>Beitreten<\/button>/);
-    expect(html).toMatch(/<button[^>]*>Später<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Nicht jetzt<\/button>/);
   });
 });

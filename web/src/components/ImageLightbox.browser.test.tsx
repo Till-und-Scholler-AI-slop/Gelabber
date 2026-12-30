@@ -176,9 +176,7 @@ describe("image lightbox bar", () => {
     vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("no"));
     await open(file);
     await userEvent.click(button("Bild kopieren"));
-    await expect
-      .element(page.getByText("Bild nicht kopiert."))
-      .toBeVisible();
+    await expect.element(page.getByText("Bild nicht kopiert.")).toBeVisible();
   });
 
   it("offers only the link where the browser cannot copy pictures", async () => {
@@ -247,9 +245,7 @@ describe("image lightbox bar", () => {
       );
       await open(file);
       await userEvent.click(button("Teilen …"));
-      await expect
-        .element(page.getByText("Bild nicht geteilt."))
-        .toBeVisible();
+      await expect.element(page.getByText("Bild nicht geteilt.")).toBeVisible();
       expect(share).not.toHaveBeenCalled();
     });
 

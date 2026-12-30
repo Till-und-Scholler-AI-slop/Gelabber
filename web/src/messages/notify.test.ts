@@ -295,7 +295,7 @@ describe("message toast rules", () => {
     );
     expect(
       notificationPermissionText("denied", { ...browser, mobile: true }),
-    ).toContain("Website-Einstellungen");
+    ).toContain("App-Einstellungen");
     expect(notificationPermissionText("unsupported", browser)).toBe(
       "Dieser Browser zeigt keine Benachrichtigungen.",
     );

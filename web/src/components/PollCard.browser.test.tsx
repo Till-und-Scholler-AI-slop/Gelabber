@@ -152,9 +152,8 @@ describe("a poll", () => {
       "[x] Nein, 3 Stimmen, 75 %",
       "*Egal*, 0 Stimmen, 0 %",
     ]);
-    expect(shownText()).toContain("Wähle eine Antwort");
     expect(shownText()).toContain(
-      "4 Personen haben abgestimmt · Noch 3 Stunden",
+      "Noch 3 Stunden, 4 Personen haben abgestimmt",
     );
     // It is mine, but nothing of it can be edited.
     await userEvent.click(row, { button: "right", position: { x: 4, y: 4 } });
@@ -175,8 +174,7 @@ describe("a poll", () => {
       "Nein, 3 Stimmen, 75 %, Gewonnen",
       "*Egal*, 0 Stimmen, 0 %",
     ]);
-    expect(shownText()).toContain("4 Personen haben abgestimmt · Beendet");
-    expect(shownText()).not.toContain("Wähle eine Antwort");
+    expect(shownText()).toContain("Beendet, 4 Personen haben abgestimmt");
     (answerButton(/^Ja/).element() as HTMLElement).click();
     expect(calls()).toEqual([]);
     await won.unmount();

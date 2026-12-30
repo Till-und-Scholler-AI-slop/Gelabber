@@ -91,9 +91,7 @@ describe("gif picker status", () => {
           ...base,
           error: new ApiError("upstream_quota", 503, "x", {}, 61),
         }),
-      ).toBe(
-        "No GIFs left. Try again in 2 min.",
-      );
+      ).toBe("No GIFs left. Try again in 2 min.");
     } finally {
       setLocale("de", { persist: false });
     }

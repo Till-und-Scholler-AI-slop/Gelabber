@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import { useUserId } from "../auth/scope.ts";
 import { copyLink } from "../components/copyLink.ts";
 import { RowMenu } from "../components/RowMenu.tsx";
@@ -14,9 +12,11 @@ import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { can, mayPin } from "../servers/permissions.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useWriting } from "../servers/useWriting.ts";
-import { PostTagsDialog, PostTitleDialog } from "./PostDialogs.tsx";
 import type { PostCard } from "./types.ts";
 import { usePostChange } from "./usePostChange.ts";
+
+/** What of a post has a dialog. */
+export type PostPart = "title" | "tags";
 
 /** A post's title, which opens what the reader may do with it. */
 export function PostTitleMenu({
@@ -24,18 +24,20 @@ export function PostTitleMenu({
   server,
   forum,
   post,
+  onEdit,
   onDeleted,
 }: {
   name: string;
   server: ServerDetail;
   forum: Channel;
   post: PostCard;
+  /** Opens the dialog of this part. */
+  onEdit: (part: PostPart) => void;
   onDeleted: () => void;
 }) {
   const t = useT(forums);
   const tShell = useT(shell);
   const me = useUserId();
-  const [editing, setEditing] = useState<"title" | "tags" | null>(null);
   const { change, follow, remove } = usePostChange(post);
   const markManyRead = useMarkManyRead();
   const { data: rows } = useReadState();
@@ -78,14 +80,14 @@ export function PostTitleMenu({
       kind: "item",
       icon: "pencil",
       label: t("post.editTitle"),
-      onSelect: () => setEditing("title"),
+      onSelect: () => onEdit("title"),
     });
   if ((writes || moderates) && (forum.tags?.length ?? 0) > 0)
     edits.push({
       kind: "item",
       icon: "tag",
       label: t("post.editTags"),
-      onSelect: () => setEditing("tags"),
+      onSelect: () => onEdit("tags"),
     });
   if (mayPin(server))
     edits.push({
@@ -115,31 +117,17 @@ export function PostTitleMenu({
     );
   if (edits.length > 0) entries.push({ kind: "separator" }, ...edits);
   return (
-    <>
-      <NameButton
-        name={name}
-        menu={({ anchor, onClose }) => (
-          <RowMenu
-            open
-            onClose={onClose}
-            anchor={anchor}
-            label={t("post.menu")}
-            entries={entries}
-          />
-        )}
-      />
-      <PostTitleDialog
-        post={post}
-        forum={forum}
-        open={editing === "title"}
-        onClose={() => setEditing(null)}
-      />
-      <PostTagsDialog
-        post={post}
-        forum={forum}
-        open={editing === "tags"}
-        onClose={() => setEditing(null)}
-      />
-    </>
+    <NameButton
+      name={name}
+      menu={({ anchor, onClose }) => (
+        <RowMenu
+          open
+          onClose={onClose}
+          anchor={anchor}
+          label={t("post.menu")}
+          entries={entries}
+        />
+      )}
+    />
   );
 }

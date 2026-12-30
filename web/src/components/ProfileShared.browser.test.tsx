@@ -141,10 +141,10 @@ it("opens a shared friend's own profile in place of this one", async () => {
     profile("Bob").getByRole("button", { name: "Cara", exact: true }),
   );
   await expect.element(profile("Cara")).toBeVisible();
-  await expect.element(profile("Cara").getByText("Abwesend")).toBeVisible();
+  await expect
+    .element(profile("Cara").getByLabelText("Abwesend"))
+    .toBeInTheDocument();
   await expect.element(profile("Bob")).not.toBeInTheDocument();
-  await userEvent.click(
-    profile("Cara").getByRole("button", { name: "Schließen" }).last(),
-  );
+  await userEvent.keyboard("{Escape}");
   await expect.element(profile("Cara")).not.toBeInTheDocument();
 });

@@ -43,6 +43,13 @@ const fixture = vi.hoisted(() => ({
   card: undefined as PublicProfile | undefined,
 }));
 // Static markup reads a store's initial state: hand the dialog the user.
+/** "Mehr" with its entries, as when it is open. */
+vi.mock("./RowMenu.tsx", () => ({
+  RowMenu: ({ entries }: { entries: { label?: string }[] }) =>
+    entries.map(({ label }) =>
+      label ? <button key={label}>{label}</button> : null,
+    ),
+}));
 vi.mock("../auth/session.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/session.ts")>();
   return {

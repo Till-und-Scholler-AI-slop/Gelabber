@@ -466,20 +466,14 @@ try {
         204,
       );
       await contextRegion()
-        .getByText(
-          "Diese Nachricht gibt es nicht mehr.",
-          { exact: true },
-        )
+        .getByText("Diese Nachricht gibt es nicht mehr.", { exact: true })
         .waitFor();
       assert.equal(await contextRegion().locator("article").count(), 0);
       await contextRegion()
         .getByRole("button", { name: "Erneut laden" })
         .click();
       await contextRegion()
-        .getByText(
-          "Diese Nachricht gibt es nicht mehr.",
-          { exact: true },
-        )
+        .getByText("Diese Nachricht gibt es nicht mehr.", { exact: true })
         .waitFor();
       await contextRegion()
         .getByRole("button", { name: "Zurück zu den Treffern" })

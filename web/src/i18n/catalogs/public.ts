@@ -95,7 +95,7 @@ const publicPages = defineCatalog(
       "Prüfe den Stummschalter am Headset und ob ein anderes Programm das Mikrofon benutzt.",
     "help.microphone.noise.title": "Hintergrundgeräusche",
     "help.microphone.noise.body":
-      "Bei „Rauschfilter“ wählst du, wie viel gefiltert wird. „Stark“ entfernt auch mehr Tippen und Klicken, braucht aber mehr Rechenleistung. Für Musik wähle „Aus (Original / Musik)“.",
+      "Bei „Rauschfilter“ wählst du, wie viel gefiltert wird. „Stark“ entfernt auch mehr Tippen und Klicken, braucht aber mehr Rechenleistung. Für Musik wähle „Aus“.",
 
     "help.live.start.title": "Bildschirm zeigen",
     "help.live.start.join": "Tritt einem Sprachkanal bei.",
@@ -280,7 +280,7 @@ const publicPages = defineCatalog(
       "Check the mute switch on your headset, and whether another program is using the microphone.",
     "help.microphone.noise.title": "Background noise",
     "help.microphone.noise.body":
-      "“Noise filter” sets how much is filtered. “Strong” removes more typing and clicking too, but needs more computing power. For music, choose “Off (original / music)”.",
+      "“Noise filter” sets how much is filtered. “Strong” removes more typing and clicking too, but needs more computing power. For music, choose “Off”.",
 
     "help.live.start.title": "Show your screen",
     "help.live.start.join": "Join a voice channel.",

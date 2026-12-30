@@ -233,9 +233,7 @@ describe("a GIF with text", () => {
     await attach(new File(["Liste"], "liste.txt", { type: "text/plain" }));
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Entferne zuerst das GIF.",
-      );
+      .toHaveTextContent("Entferne zuerst das GIF.");
     await expect.element(page.getByText("liste.txt")).not.toBeInTheDocument();
     await removeChip("Hund").click();
     await attach(new File(["Liste"], "liste.txt", { type: "text/plain" }));

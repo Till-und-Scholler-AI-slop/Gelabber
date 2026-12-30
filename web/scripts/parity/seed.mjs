@@ -35,7 +35,9 @@ class Client {
   async call(method, path, body) {
     const headers = { Accept: "application/json" };
     if (this.cookies.size)
-      headers.Cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+      headers.Cookie = [...this.cookies]
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET" && this.csrf) headers["X-CSRF-Token"] = this.csrf;
     const res = await fetch(`${BASE}/api${path}`, {
@@ -52,7 +54,9 @@ class Client {
     const text = await res.text();
     const data = text ? JSON.parse(text) : null;
     if (!res.ok)
-      throw new Error(`${this.name}: ${method} ${path} → ${res.status} ${text}`);
+      throw new Error(
+        `${this.name}: ${method} ${path} → ${res.status} ${text}`,
+      );
     return data;
   }
 
@@ -66,7 +70,12 @@ class Client {
     await this.refreshCsrf();
     const email = `${handle}@example.test`;
     try {
-      await this.call("POST", "/auth/register", { email, password: PASSWORD, name, username: handle });
+      await this.call("POST", "/auth/register", {
+        email,
+        password: PASSWORD,
+        name,
+        username: handle,
+      });
     } catch (error) {
       // Seeded before: the address or the username is taken.
       if (!/ (409|422) /.test(String(error))) throw error;
@@ -116,7 +125,7 @@ const directory = await lena.call("GET", "/directory");
 if (!directory.enabled) {
   console.error(
     "error: the directory is off; run the parity stack's API with " +
-      "API_DIRECTORY=true (desktop/README.md \"Native app\") and recreate the database",
+      'API_DIRECTORY=true (desktop/README.md "Native app") and recreate the database',
   );
   process.exit(1);
 }
@@ -133,21 +142,31 @@ const homeDetail = await lena.call("GET", `/servers/${home.id}`);
 // The scenes show the same history on every run: without a line per join.
 await lena.call("PATCH", `/servers/${home.id}`, { system_channel_id: "" });
 const general = homeDetail.channels.find((c) => c.kind === "text");
-const textCat = await lena.call("POST", `/servers/${home.id}/categories`, { name: "Plaudern" });
+const textCat = await lena.call("POST", `/servers/${home.id}/categories`, {
+  name: "Plaudern",
+});
 // A new server comes with a "Sprachkanäle" category; Sofa and Kino join it
 // rather than a second category of the same name.
 const voiceCat = homeDetail.categories.find((c) => c.name === "Sprachkanäle");
 const games = await lena.call("POST", `/servers/${home.id}/channels`, {
-  name: "spiele", kind: "text", category_id: textCat.id,
+  name: "spiele",
+  kind: "text",
+  category_id: textCat.id,
 });
 const music = await lena.call("POST", `/servers/${home.id}/channels`, {
-  name: "musik", kind: "text", category_id: textCat.id,
+  name: "musik",
+  kind: "text",
+  category_id: textCat.id,
 });
 const sofa = await lena.call("POST", `/servers/${home.id}/channels`, {
-  name: "Sofa", kind: "voice", category_id: voiceCat.id,
+  name: "Sofa",
+  kind: "voice",
+  category_id: voiceCat.id,
 });
 const cinema = await lena.call("POST", `/servers/${home.id}/channels`, {
-  name: "Kino", kind: "voice", category_id: voiceCat.id,
+  name: "Kino",
+  kind: "voice",
+  category_id: voiceCat.id,
 });
 const invite = await lena.call("POST", `/servers/${home.id}/invites`, {});
 for (const p of [jonas, mira, tom, ada])
@@ -156,7 +175,11 @@ for (const p of [jonas, mira, tom, ada])
 // Spieleabend: Jonas' server, Lena and Tom join.
 const evening = await jonas.call("POST", "/servers", { name: "Spieleabend" });
 await jonas.call("PATCH", `/servers/${evening.id}`, { system_channel_id: "" });
-const eveningInvite = await jonas.call("POST", `/servers/${evening.id}/invites`, {});
+const eveningInvite = await jonas.call(
+  "POST",
+  `/servers/${evening.id}/invites`,
+  {},
+);
 for (const p of [lena, tom])
   await p.call("POST", `/invites/${eveningInvite.code}/join`);
 
@@ -166,16 +189,39 @@ const g = general.id;
 await say(jonas, g, "Hallo zusammen! 👋");
 await say(jonas, g, "Wer ist heute Abend dabei?");
 const plan = await say(mira, g, "Ich bin dabei. **Film oder Spiel?**");
-await say(tom, g, `Spiel! Ich hätte Lust auf *Brettspiele* oder etwas Kooperatives.`);
+await say(
+  tom,
+  g,
+  `Spiel! Ich hätte Lust auf *Brettspiele* oder etwas Kooperatives.`,
+);
 await say(lena, g, `Klingt gut, @Jonas bringst du die Snacks mit?`);
-await say(jonas, g, "Klar, ich bring Chips und Limo mit 🍿", { reply_to: plan.id });
-const rules = await say(ada, g, "Ich habe die Regeln schon mal rausgesucht:\n> Jede Runde zieht jede Person zwei Karten.\n> Wer zuerst zehn Punkte hat, gewinnt.");
-const code = await say(tom, g, "Für die Punkte habe ich ein kleines Skript:\n```\nfn punkte(karten: &[u8]) -> u32 {\n    karten.iter().map(|k| *k as u32).sum()\n}\n```");
+await say(jonas, g, "Klar, ich bring Chips und Limo mit 🍿", {
+  reply_to: plan.id,
+});
+const rules = await say(
+  ada,
+  g,
+  "Ich habe die Regeln schon mal rausgesucht:\n> Jede Runde zieht jede Person zwei Karten.\n> Wer zuerst zehn Punkte hat, gewinnt.",
+);
+const code = await say(
+  tom,
+  g,
+  "Für die Punkte habe ich ein kleines Skript:\n```\nfn punkte(karten: &[u8]) -> u32 {\n    karten.iter().map(|k| *k as u32).sum()\n}\n```",
+);
 await say(mira, g, "Perfekt, dann treffen wir uns um `20:00` im Sofa.");
 await say(lena, g, "Bis später! 🎲");
-await jonas.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`);
-await mira.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`);
-await lena.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("🎉")}`);
+await jonas.call(
+  "PUT",
+  `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`,
+);
+await mira.call(
+  "PUT",
+  `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`,
+);
+await lena.call(
+  "PUT",
+  `/messages/${code.id}/reactions/${encodeURIComponent("🎉")}`,
+);
 // Lena pins both, so her pin icon has no dot.
 for (const message of [code, rules])
   await lena.call("PUT", `/channels/${g}/pins/${message.id}`);
@@ -232,9 +278,15 @@ await jonas.call("PATCH", `/servers/${evening.id}`, {
   ].join("\n"),
 });
 // Two marked channels (v0.32) that Lena has not confirmed.
-for (const [name, content_warning] of [["krimi", "spoiler"], ["nachtschicht", "adult"]])
+for (const [name, content_warning] of [
+  ["krimi", "spoiler"],
+  ["nachtschicht", "adult"],
+])
   await jonas.call("POST", `/servers/${evening.id}/channels`, {
-    name, kind: "text", category_id: "", content_warning,
+    name,
+    kind: "text",
+    category_id: "",
+    content_warning,
   });
 const poll = (client, question, answers, multiple = false) =>
   client.call("POST", `/channels/${polls}/messages`, {
@@ -242,7 +294,11 @@ const poll = (client, question, answers, multiple = false) =>
   });
 const vote = (client, message, answer) =>
   client.call("PUT", `/messages/${message.id}/poll/votes/${answer}`);
-const day = await poll(lena, "An welchem Tag spielen wir?", ["Freitag", "Samstag", "Sonntag"]);
+const day = await poll(lena, "An welchem Tag spielen wir?", [
+  "Freitag",
+  "Samstag",
+  "Sonntag",
+]);
 await vote(lena, day, 0);
 await vote(jonas, day, 1);
 await vote(tom, day, 1);
@@ -258,7 +314,8 @@ await vote(tom, game, 0);
 await vote(tom, game, 2);
 await vote(lena, game, 0);
 await vote(lena, game, 3);
-for (const p of [lena, jonas, tom]) await p.call("PUT", `/channels/${polls}/read`, {});
+for (const p of [lena, jonas, tom])
+  await p.call("PUT", `/channels/${polls}/read`, {});
 
 // A forum (v0.32), below Spieleabend's allgemein: the pinned post is Jonas',
 // the closed one Tom's, and Lena follows Tom's other one, which she replied
@@ -270,7 +327,8 @@ const forum = await jonas.call("POST", `/servers/${evening.id}/channels`, {
   category_id: eveningDetail.channels.find((c) => c.id === polls).category_id,
 });
 await jonas.call("PATCH", `/channels/${forum.id}`, {
-  topic: "Fragen zu Spielen, Regeln und Technik. **Eine Frage je Beitrag**, und schreib dazu, was du schon probiert hast.",
+  topic:
+    "Fragen zu Spielen, Regeln und Technik. **Eine Frage je Beitrag**, und schreib dazu, was du schon probiert hast.",
 });
 const tag = async (name, emoji) =>
   (await jonas.call("POST", `/channels/${forum.id}/tags`, { name, emoji })).id;
@@ -278,18 +336,48 @@ const technik = await tag("Technik", "🎧");
 const regeln = await tag("Regeln", "📖");
 const mitspieler = await tag("Mitspieler", "🎲");
 const open = async (client, title, content, tag_ids) =>
-  (await client.call("POST", `/channels/${forum.id}/posts`, { title, content, tag_ids })).id;
+  (
+    await client.call("POST", `/channels/${forum.id}/posts`, {
+      title,
+      content,
+      tag_ids,
+    })
+  ).id;
 const posts = {
-  closed: await open(tom, "Wie viele Karten zieht man am Anfang?", "In der Anleitung steht fünf, im Video sind es sieben.", [regeln]),
-  pinned: await open(jonas, "So bekommst du schnell eine Antwort", "Schreib in den Titel, worum es geht, und wähl einen Tag. Ein Bild vom Tisch hilft oft mehr als drei Absätze.", []),
-  own: await open(lena, "Wer hat am Samstag Zeit für eine Runde?", "Mir fehlen noch zwei Leute, Vorkenntnisse braucht ihr keine.", [mitspieler]),
-  followed: await open(tom, "Mein Mikrofon knackt beim Beitreten", "Seit gestern knackt es in den ersten Sekunden, danach ist alles gut. Am Handy passiert es nicht.", [technik, mitspieler]),
+  closed: await open(
+    tom,
+    "Wie viele Karten zieht man am Anfang?",
+    "In der Anleitung steht fünf, im Video sind es sieben.",
+    [regeln],
+  ),
+  pinned: await open(
+    jonas,
+    "So bekommst du schnell eine Antwort",
+    "Schreib in den Titel, worum es geht, und wähl einen Tag. Ein Bild vom Tisch hilft oft mehr als drei Absätze.",
+    [],
+  ),
+  own: await open(
+    lena,
+    "Wer hat am Samstag Zeit für eine Runde?",
+    "Mir fehlen noch zwei Leute, Vorkenntnisse braucht ihr keine.",
+    [mitspieler],
+  ),
+  followed: await open(
+    tom,
+    "Mein Mikrofon knackt beim Beitreten",
+    "Seit gestern knackt es in den ersten Sekunden, danach ist alles gut. Am Handy passiert es nicht.",
+    [technik, mitspieler],
+  ),
 };
 await say(jonas, posts.closed, "Fünf, das Video zeigt eine ältere Auflage.");
 await say(tom, posts.closed, "Danke, dann passt es ja.");
 await say(lena, posts.followed, "Hast du die Rauschfilter an?");
 await say(tom, posts.followed, "Ja, auf **Stark**.");
-await say(jonas, posts.followed, "Stell sie mal auf *Standard*, bei mir war es dann weg.");
+await say(
+  jonas,
+  posts.followed,
+  "Stell sie mal auf *Standard*, bei mir war es dann weg.",
+);
 await jonas.call("PATCH", `/posts/${posts.closed}`, { closed: true });
 await jonas.call("PATCH", `/posts/${posts.pinned}`, { pinned: true });
 
@@ -311,8 +399,16 @@ const share = async (client, path, type, body = {}, spoiler = false) => {
 };
 const banner = "files/community-banner.png";
 const gallery = {
-  file: await share(jonas, "files/playlist.txt", "text/plain", { title: "Musik für den Freitag" }),
-  spoiler: await share(tom, banner, "image/png", { title: "So endet die Kampagne" }, true),
+  file: await share(jonas, "files/playlist.txt", "text/plain", {
+    title: "Musik für den Freitag",
+  }),
+  spoiler: await share(
+    tom,
+    banner,
+    "image/png",
+    { title: "So endet die Kampagne" },
+    true,
+  ),
   untitled: await share(tom, "files/party.png", "image/png"),
   picture: await share(jonas, banner, "image/png", {
     title: "Unser Wohnzimmer",
@@ -358,12 +454,41 @@ await lena.call("PATCH", `/channels/${music.id}`, {
 // The whiteboard (v0.32) of Wohnzimmer, by Lena and Mira: every kind of
 // element, in all seven colours.
 const wave = (x, y, length) =>
-  Array.from({ length }, (_, i) => [x + i * 6, Math.round(y + 24 * Math.sin(i / 4))]).flat();
+  Array.from({ length }, (_, i) => [
+    x + i * 6,
+    Math.round(y + 24 * Math.sin(i / 4)),
+  ]).flat();
 for (const [client, kind, data] of [
-  [lena, "rect", { color: "blue", size: "m", x: -420, y: -220, w: 340, h: 220 }],
-  [lena, "note", { color: "amber", x: -390, y: -190, text: "Freitag, 20 Uhr\nJonas bringt Snacks mit" }],
-  [mira, "note", { color: "green", x: 60, y: -200, text: "Karten mischen und die Spielfiguren nach Farben sortieren" }],
-  [mira, "arrow", { color: "text", size: "s", x: -60, y: -110, x2: 40, y2: -160 }],
+  [
+    lena,
+    "rect",
+    { color: "blue", size: "m", x: -420, y: -220, w: 340, h: 220 },
+  ],
+  [
+    lena,
+    "note",
+    {
+      color: "amber",
+      x: -390,
+      y: -190,
+      text: "Freitag, 20 Uhr\nJonas bringt Snacks mit",
+    },
+  ],
+  [
+    mira,
+    "note",
+    {
+      color: "green",
+      x: 60,
+      y: -200,
+      text: "Karten mischen und die Spielfiguren nach Farben sortieren",
+    },
+  ],
+  [
+    mira,
+    "arrow",
+    { color: "text", size: "s", x: -60, y: -110, x2: 40, y2: -160 },
+  ],
   [mira, "pen", { color: "red", size: "l", points: wave(-400, 90, 60) }],
   [lena, "pen", { color: "violet", size: "s", points: wave(60, 60, 40) }],
   [lena, "pen", { color: "accent", size: "l", points: [330, 100] }],
@@ -400,7 +525,8 @@ if (operator) {
   });
   await tom.call("POST", `/servers/${evening.id}/reports`, {
     reason: "spam",
-    details: "Im Kanal allgemein werden ständig Links zu einem Gewinnspiel gepostet.",
+    details:
+      "Im Kanal allgemein werden ständig Links zu einem Gewinnspiel gepostet.",
   });
 }
 
@@ -448,18 +574,57 @@ if (!feedbackStatus.enabled) {
 // deleting Kai's account asks only to confirm (settings-konto-delete).
 const listed = (client, server, description, language, topic, joinMode) =>
   client.call("PUT", `/servers/${server}/listing`, {
-    listed: true, description, language, topic, join_mode: joinMode,
+    listed: true,
+    description,
+    language,
+    topic,
+    join_mode: joinMode,
   });
 for (const [owner, name, description, language, topic, joinMode] of [
-  [ada, "Filmclub", "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.", "de", "art", "open"],
-  [mira, "Rust Study Hall", "Pair programming and code review in voice, beginners welcome.", "en", "study", "open"],
-  [tom, "Modellbau-Keller", "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.", "de", "other", "request"],
+  [
+    ada,
+    "Filmclub",
+    "Jeden Freitag ein Film im Kino-Kanal, danach wird gestritten.",
+    "de",
+    "art",
+    "open",
+  ],
+  [
+    mira,
+    "Rust Study Hall",
+    "Pair programming and code review in voice, beginners welcome.",
+    "en",
+    "study",
+    "open",
+  ],
+  [
+    tom,
+    "Modellbau-Keller",
+    "Bastelstreams und Fragen zu Farben, Kleber und Werkzeug.",
+    "de",
+    "other",
+    "request",
+  ],
 ]) {
   const server = await owner.call("POST", "/servers", { name });
   await listed(owner, server.id, description, language, topic, joinMode);
 }
-await listed(jonas, evening.id, "Koop-Spiele und Brettspiel-Simulatoren, meist abends.", "de", "gaming", "request");
-await listed(lena, home.id, "Gemütliche Abende mit Freunden.", "de", "community", "request");
+await listed(
+  jonas,
+  evening.id,
+  "Koop-Spiele und Brettspiel-Simulatoren, meist abends.",
+  "de",
+  "gaming",
+  "request",
+);
+await listed(
+  lena,
+  home.id,
+  "Gemütliche Abende mit Freunden.",
+  "de",
+  "community",
+  "request",
+);
 await kai.call("POST", `/directory/listings/${home.id}/request`, {
   message: "Hallo, ich würde gern mitmachen.",
 });
@@ -468,11 +633,30 @@ const fixture = {
   base: BASE,
   password: PASSWORD,
   users: Object.fromEntries(
-    Object.entries(people).map(([k, p]) => [k, { id: p.user.id, email: `${k}@example.test`, name: p.name }]),
+    Object.entries(people).map(([k, p]) => [
+      k,
+      { id: p.user.id, email: `${k}@example.test`, name: p.name },
+    ]),
   ),
   servers: {
-    home: { id: home.id, channels: { allgemein: g, spiele: games.id, musik: music.id, Sofa: sofa.id, Kino: cinema.id } },
-    evening: { id: evening.id, polls, poll: game.id, forum: forum.id, posts, gallery },
+    home: {
+      id: home.id,
+      channels: {
+        allgemein: g,
+        spiele: games.id,
+        musik: music.id,
+        Sofa: sofa.id,
+        Kino: cinema.id,
+      },
+    },
+    evening: {
+      id: evening.id,
+      polls,
+      poll: game.id,
+      forum: forum.id,
+      posts,
+      gallery,
+    },
   },
   dm: dm.id,
 };

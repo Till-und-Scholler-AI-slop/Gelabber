@@ -868,7 +868,7 @@ describe("the dialog Konto löschen", () => {
     );
     const choices = [
       ...html.matchAll(
-        /<input type="radio"[^>]*?( checked="")?\/><span class="ui-choice-text">([^<]+)/g,
+        /<input type="radio"[^>]*?( checked="")?\/><span class="ui-choice__text">([^<]+)/g,
       ),
     ].map((match) => [match[2], Boolean(match[1])]);
     expect(choices).toEqual([

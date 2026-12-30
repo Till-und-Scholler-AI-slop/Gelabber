@@ -135,7 +135,7 @@ describe("the shortcut sheet", () => {
       "Strg+Umschalt+D",
       "Strg+Umschalt+L",
       "Strg+Alt+V",
-      "K",
+      "F",
       "C",
       "M / Leertaste",
     ]);
@@ -162,7 +162,7 @@ describe("the shortcut sheet", () => {
       "Strg+Umschalt+L Live gehen oder Live beenden",
       "F9 Anruf verlassen",
       "Strg+Alt+V Zum Sprachkanal deines Anrufs",
-      "K Kino ein oder aus",
+      "F Anruf im Vollbild",
       "C Chat öffnen oder schließen",
       "M / Leertaste Im Vollbild: Stummschaltung ein oder aus",
     ]);

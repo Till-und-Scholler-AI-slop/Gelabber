@@ -12,7 +12,7 @@ import { ApiError } from "../api/client.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
-import { BellIcon, BellOffIcon } from "./Icons.tsx";
+import { BellOffIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button, GhostButton } from "./ui/Button.tsx";
 import { ChoiceRow } from "./ui/ChoiceRow.tsx";
@@ -37,7 +37,6 @@ import {
   type Inherited,
 } from "./notificationActions.ts";
 import {
-  openNotificationSettings,
   useNotificationTarget,
   type NotificationTarget,
 } from "./notificationTarget.ts";
@@ -422,29 +421,5 @@ function LevelOption({
       label={label}
       description={hint}
     />
-  );
-}
-
-/** The bell in a header: shows a mute, opens the dialog. */
-export function NotificationBell({
-  target,
-  muted,
-}: {
-  target: NotificationTarget;
-  muted: boolean;
-}) {
-  const t = useT(notifications);
-  return (
-    <button
-      type="button"
-      className="lr-header-icon notify-bell"
-      aria-label={t(muted ? "bell.labelMuted" : "bell.label", {
-        name: target.name,
-      })}
-      title={muted ? t("bell.titleMuted") : t("bell.title")}
-      onClick={() => openNotificationSettings(target)}
-    >
-      {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-    </button>
   );
 }

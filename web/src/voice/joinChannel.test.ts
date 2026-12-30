@@ -565,9 +565,7 @@ describe("a conversation's call", () => {
     );
     applyVoiceJoin("d9", "lena", "d9");
     joinCall(dm("d1"));
-    expect(asked()?.title).toBe(
-      "Anruf auf einem anderen Gerät: Mia",
-    );
+    expect(asked()?.title).toBe("Anruf auf einem anderen Gerät: Mia");
     await answer(true);
     expect(session.joinVoice.mock.calls).toEqual([
       [{ ...dm("d1"), takeOver: true }],

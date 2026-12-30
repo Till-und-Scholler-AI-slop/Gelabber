@@ -19,6 +19,8 @@ beforeEach(() => {
 afterEach(() => world.stop());
 
 const list = page.getByRole("list", { name: "Beiträge" });
+const openSearch = () =>
+  page.getByRole("button", { name: "Suche", exact: true }).click();
 /** The posts as listed, by their titles. */
 const listed = () =>
   list
@@ -50,7 +52,7 @@ it("says on a card who asked what, where it stands and what is unread", async ()
     pinned: true,
     following: true,
   });
-  world.posts = [post];
+  world.posts = [post, card("viele", 0, { reply_count: 1000 })];
   world.rows = [followed(post, 3)];
   await world.open("hilfe");
   const link = list.getByRole("link", { name: "Wie viele Karten?" });
@@ -58,12 +60,15 @@ it("says on a card who asked what, where it stands and what is unread", async ()
   await expect
     .element(link)
     .toHaveAccessibleDescription(
-      /^Angepinnt Geschlossen 3 ungelesene Antworten Tom.*999\+ Antworten/,
+      /^Angepinnt Geschlossen Tom: Es sind fünf .* 3 ungelesene Antworten$/,
     );
-  await expect.element(link.getByText("Es sind fünf")).toBeVisible();
+  await expect.element(link.getByText("Tom: Es sind fünf")).toBeVisible();
   await expect.element(link.getByText(/Technik/)).toBeVisible();
   for (const name of ["Angepinnt", "Geschlossen", "3 ungelesene Antworten"])
     await expect.element(link.getByRole("img", { name })).toBeVisible();
+  await expect
+    .element(list.getByRole("link", { name: "viele" }))
+    .toHaveAccessibleDescription(/ 999\+ Antworten$/);
 });
 
 it("opens a post with the keyboard", async () => {
@@ -83,11 +88,12 @@ it("sorts by the newest post and keeps that for the next visit", async () => {
   ];
   await world.open("hilfe");
   await expect.poll(listed).toEqual(["wieder", "neu"]);
-  await page.getByRole("radio", { name: "Neueste" }).click();
+  await page.getByRole("button", { name: /^Sortieren/ }).click();
+  await page.getByRole("menuitemradio", { name: "Neueste" }).click();
   await expect.poll(listed).toEqual(["neu", "wieder"]);
   await expect
-    .element(page.getByRole("radio", { name: "Neueste" }))
-    .toBeChecked();
+    .element(page.getByRole("button", { name: "Sortieren: Neueste" }))
+    .toBeVisible();
   expect(Object.values(localStorage).join()).toContain("newest");
 });
 
@@ -130,15 +136,15 @@ it("stands where it was left when a post leads back to it", async () => {
   const scroller = () => list.element().closest<HTMLElement>(".forum-list")!;
   await expect.poll(listed).toHaveLength(20);
   const style = document.createElement("style");
-  style.textContent = ".forum-list { height: 400px }";
+  style.textContent = ".forum-list { flex: none; height: 300px }";
   scroller().ownerDocument.body.append(style);
   onTestFinished(() => style.remove());
 
-  scroller().scrollTop = 600;
+  scroller().scrollTop = 400;
   await list.getByRole("link", { name: "p10", exact: true }).click();
   await page.getByRole("link", { name: "Zurück zu hilfe" }).click();
   await expect.poll(listed).toHaveLength(20);
-  expect(scroller().scrollTop).toBeGreaterThan(300);
+  expect(scroller().scrollTop).toBeGreaterThan(200);
 });
 
 it("says so when no post has the chosen tags", async () => {
@@ -211,9 +217,7 @@ it("says that the posts could not be loaded, and tries again", async () => {
   world.instead = ({ path }) =>
     path.endsWith("/hilfe/posts") ? "lost" : undefined;
   await world.open("hilfe");
-  await expect
-    .element(page.getByText("Beiträge nicht geladen."))
-    .toBeVisible();
+  await expect.element(page.getByText("Beiträge nicht geladen.")).toBeVisible();
   world.instead = () => undefined;
   await page.getByRole("button", { name: "Erneut versuchen" }).click();
   await expect.poll(listed).toEqual(["frage"]);
@@ -283,6 +287,7 @@ it("searches the forum: posts by their title, and messages with their post", asy
   world.posts = [card("frage", 1), card("karten", 2)];
   answerSearch(() => [world.posts[1]], "Wie viele?");
   const { at } = await world.open("hilfe");
+  await openSearch();
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
     .fill("karten");
@@ -307,6 +312,7 @@ it("finds no post by its title in a forum whose content warning is not confirmed
   ];
   answerSearch(() => found, "Wer stirbt?");
   await world.open("galerie");
+  await openSearch();
   await page
     .getByRole("searchbox", { name: "Auf diesem Server suchen" })
     .fill("karten");
@@ -348,8 +354,10 @@ it("searches again when a message or a post of the forum changes", async () => {
         }
       : undefined;
   await world.open("hilfe");
+  await openSearch();
   await page.getByRole("searchbox").fill("karten");
-  await page.getByRole("radio", { name: "Dieses Forum" }).click();
+  await page.getByRole("button", { name: /^Bereich/ }).click();
+  await page.getByRole("menuitemradio", { name: "Dieses Forum" }).click();
   const hit = (text: RegExp) => page.getByRole("button", { name: text });
   await expect.element(hit(/Fünf Karten/)).toBeVisible();
 
@@ -375,7 +383,9 @@ it("follows what others do: a new post, a reply, a pin, a deletion", async () =>
   };
   world.change("b", reply);
   await expect.poll(listed).toEqual(["b", "neu", "a"]);
-  await expect.element(list.getByText("1 Antwort")).toBeVisible();
+  await expect
+    .element(list.getByRole("img", { name: "1 Antwort" }))
+    .toBeVisible();
 
   world.change("a", { pinned: true });
   await expect.poll(listed).toEqual(["a", "b", "neu"]);
@@ -388,11 +398,11 @@ it("keeps a deleted account's post without its name and text", async () => {
   world.posts = [card("frage", 1, { reply_count: 2 })];
   await world.open("hilfe");
   const post = list.getByRole("link", { name: "frage" });
-  await expect.element(post.getByText("Text von frage")).toBeVisible();
+  await expect.element(post.getByText("Tom: Text von frage")).toBeVisible();
   world.says(accountDeleted("tom"));
   await expect.element(post.getByText("Gelöschtes Konto")).toBeVisible();
   await expect
-    .element(post.getByText("Text von frage"))
+    .element(post.getByText(/Text von frage/))
     .not.toBeInTheDocument();
 });
 

@@ -905,6 +905,12 @@ describe("the editor's emoji button (GEL-188)", () => {
     await pick("grinsendes Gesicht", true);
     await expect.element(editor).toHaveValue("Treffen😀 wir uns um acht?");
     await expect.element(picker).toBeVisible();
+    // Esc in the text closes the picker first, not the edit.
+    (editor.element() as HTMLTextAreaElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(editor).toBeVisible();
+    await openPicker();
     await pick("grinsendes Gesicht mit großen Augen", false);
     await expect.element(picker).not.toBeInTheDocument();
     await expect.element(editor).toHaveValue("Treffen😀😃 wir uns um acht?");

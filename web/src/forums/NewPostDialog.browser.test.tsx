@@ -18,6 +18,7 @@ const dialog = page.getByRole("dialog", { name: "Neuer Beitrag" });
 const title = dialog.getByRole("textbox", { name: "Titel" });
 const text = dialog.getByLabelText("Text", { exact: true });
 const publish = dialog.getByRole("button", { name: "Veröffentlichen" });
+const fileInput = () => dialog.element().querySelector("input[type=file]")!;
 
 async function open() {
   const forum = await world.open("hilfe");
@@ -54,7 +55,10 @@ it("shows the guideline and opens the post it made", async () => {
 
 it("needs a title and a text or a file", async () => {
   await open();
-  await publish.click();
+  await expect.element(publish).toHaveAttribute("aria-disabled", "true");
+  // Enter says what is missing.
+  await title.click();
+  await userEvent.keyboard("{Enter}");
   await expect.element(title).toHaveAttribute("aria-invalid", "true");
   await expect
     .element(dialog.getByText("Schreib einen Text oder hänge eine Datei an."))
@@ -71,7 +75,9 @@ it("needs a tag only where the forum asks for one", async () => {
     .toHaveAccessibleDescription("Wähle mindestens einen Tag.");
   await title.fill("Wer hat Zeit?");
   await text.fill("Am Samstag");
-  await publish.click();
+  await expect.element(publish).toHaveAttribute("aria-disabled", "true");
+  await title.click();
+  await userEvent.keyboard("{Enter}");
   await expect
     .element(dialog.getByText("Wähle mindestens einen Tag."))
     .toHaveClass("ui-field-error");
@@ -131,7 +137,7 @@ it("says so when the server refuses the files as a whole", async () => {
   await open();
   await title.fill("Eins");
   await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
+    fileInput(),
     new File(["Karten"], "karten.txt", { type: "text/plain" }),
   );
   world.instead = ({ path }) =>
@@ -160,7 +166,7 @@ it.each([
   await open();
   await title.fill("Eins");
   await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
+    fileInput(),
     new File(["Karten"], "karten.txt", { type: "text/plain" }),
   );
   world.instead = ({ path }) =>
@@ -245,10 +251,7 @@ it("asks before it drops what was written", async () => {
 
 it("turns a picture before it is published", async () => {
   await open();
-  await userEvent.upload(
-    dialog.getByLabelText("Datei anhängen"),
-    await noisePicture(80, 40),
-  );
+  await userEvent.upload(fileInput(), await noisePicture(80, 40));
   const picture = dialog.getByRole("button", {
     name: "Bild bearbeiten: foto.png",
   });

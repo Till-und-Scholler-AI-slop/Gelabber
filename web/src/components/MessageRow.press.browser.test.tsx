@@ -219,9 +219,7 @@ describe("a finger held on a picture", () => {
     const screen = await renderRow(withPicture);
     await hold(screen.getByRole("link").element());
     await userEvent.click(entry("Teilen …"));
-    await expect
-      .poll(toasts)
-      .toEqual(["Bild nicht geteilt."]);
+    await expect.poll(toasts).toEqual(["Bild nicht geteilt."]);
     expect(share).not.toHaveBeenCalled();
   });
 

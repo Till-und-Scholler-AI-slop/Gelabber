@@ -96,7 +96,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   useVoice.setState({ ...IDLE_VOICE }, true);
-  document.documentElement.removeAttribute("data-kino");
 });
 
 describe("the shell's keys", () => {
@@ -136,10 +135,6 @@ describe("the shell's keys", () => {
     await expect
       .element(page.getByRole("button", { name: "Umschalten" }))
       .toHaveFocus();
-    await userEvent.keyboard(typed("memberList"));
-    await expect.element(member).toBeVisible();
-    // Kino covers the panel.
-    document.documentElement.setAttribute("data-kino", "");
     await userEvent.keyboard(typed("memberList"));
     await expect.element(member).toBeVisible();
   });

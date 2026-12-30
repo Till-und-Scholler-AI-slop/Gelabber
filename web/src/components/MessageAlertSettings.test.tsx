@@ -88,7 +88,9 @@ describe("message alert settings", () => {
     expect(html).toContain(
       '<span class="settings-row-note__state"><span class="settings-row-note__dot" aria-hidden="true"></span>Vom Browser blockiert.</span>',
     );
-    expect(html).toContain("Klicke auf das Symbol links neben der Adresse");
+    expect(html).toContain(
+      "Erlaube Benachrichtigungen in den Website-Einstellungen.",
+    );
     // A browser without notifications here cannot be switched on either.
     const none = control(render("unsupported"), "desktop-notify");
     expect(none).not.toContain("checked");

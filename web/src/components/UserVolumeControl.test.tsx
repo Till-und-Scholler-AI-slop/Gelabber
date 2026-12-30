@@ -16,19 +16,17 @@ afterEach(() => {
 });
 
 describe("per-user volume control", () => {
-  it("starts at 100 % with nothing to reset", () => {
+  it("starts at 100 %", () => {
     const html = renderToStaticMarkup(
       <UserVolumeControl userId="u-bob" name="Bob" />,
     );
     expect(html).toContain('aria-label="Lautstärke von Bob"');
     // The visible label names the slider; the screen reader hears percent.
     expect(html).toContain('aria-valuetext="100 %"');
-    expect(html).toContain("Live-Ton bleibt unverändert");
     expect(html).toContain('max="200"');
     // 100 % sits in the middle; the right half goes on to 400 %.
     expect(html).toContain('value="100"');
     expect(html).toContain("100 %");
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Zurücksetzen/);
     expect(renderToStaticMarkup(<LocallyMutedIcon userId="u-bob" />)).toBe("");
   });
 
@@ -45,8 +43,9 @@ describe("per-user volume control", () => {
     expect(html).toContain('value="113"');
     expect(html).toContain('aria-valuetext="140 %"');
     expect(html).toContain("140 %");
-    expect(html).toMatch(/type="checkbox"[^>]*checked/);
-    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Zurücksetzen/);
+    expect(html).toMatch(
+      /<button[^>]*aria-label="Bob[^"]*"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*aria-label="[^"]*Bob/,
+    );
     expect(renderToStaticMarkup(<LocallyMutedMark />)).toContain(
       "Stumm für dich",
     );
@@ -63,7 +62,6 @@ describe("per-user volume control", () => {
     );
     expect(html).toContain('aria-label="Volume of Bob"');
     expect(html).toContain('aria-valuetext="140%"');
-    expect(html).toContain("Mute for me");
-    expect(html).toMatch(/<button[^>]*>Reset/);
+    expect(html).toMatch(/<button[^>]*aria-label="[^"]*Bob/);
   });
 });

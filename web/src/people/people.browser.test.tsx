@@ -348,7 +348,7 @@ describe("the profile's friend button", () => {
     await expect
       .element(dialog.getByText("Bea", { exact: true }))
       .toBeVisible();
-    await userEvent.click(dialog.getByRole("button", { name: "Befreundet" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Mehr" }));
     await userEvent.click(
       page.getByRole("menuitem", { name: "Freund entfernen" }),
     );

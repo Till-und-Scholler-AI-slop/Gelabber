@@ -126,7 +126,7 @@ describe("the dialog", () => {
     fixture.pending = true;
     const markup = html();
     expect(markup).toMatch(/<textarea[^>]* readOnly=""/);
-    expect(markup).toContain("Wird gesendet …");
+    expect(markup).toContain("Wird gesendet…");
     expect(markup).toMatch(/role="radio" aria-checked="true"[^>]*disabled=""/);
   });
 

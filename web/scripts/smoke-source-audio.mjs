@@ -1035,8 +1035,7 @@ try {
   await owner.page
     .getByRole("status")
     .filter({
-      hasText:
-        "Ohne Ton: Der Browser hat keinen freigegeben.",
+      hasText: "Ohne Ton: Der Browser hat keinen freigegeben.",
     })
     .waitFor();
   const silentCapture = (await snapshot(owner)).capture;

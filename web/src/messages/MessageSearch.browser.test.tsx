@@ -158,11 +158,26 @@ function renderPane(
   });
 }
 
+const openSearch = () =>
+  page.getByRole("button", { name: "Suche", exact: true }).click();
+/** A choice under the field, such as "Bereich": its word says what holds. */
+const choice = (label: string) =>
+  page.getByRole("button", { name: new RegExp(`^${label}: `) });
+const choose = async (label: string, name: string) => {
+  await choice(label).click();
+  await page.getByRole("menuitemradio", { name }).click();
+};
+
+/** A filter that stands in the field, by the button that drops it. */
+const markOf = (filter: string) =>
+  page.getByRole("button", { name: `Filter „${filter}“ entfernen` });
+
 const hitOf = (message: Message) =>
   page.getByRole("button", {
     name: `Zur Nachricht von ${message.author.name} in #${message.channel_id}: ${message.content}`,
   });
-const scopeOf = (name: string) => page.getByRole("radio", { name });
+const scopeIs = (name: string) =>
+  expect.element(choice("Bereich")).toHaveTextContent(name);
 
 describe("search across conversations", () => {
   // GEL-264
@@ -171,16 +186,15 @@ describe("search across conversations", () => {
       { in: "server", serverId: "s1" },
       (message) => message.channel_id === "c2",
     );
+    await openSearch();
     await page
       .getByRole("searchbox", { name: "Auf diesem Server suchen" })
       .fill("snacks");
     await expect.element(hitOf(here)).toBeVisible();
-    const hidden = page.getByRole("button", { name: /^#c2/ }).last();
-    await expect
-      .element(
-        hidden.getByText("Wird erst angezeigt, wenn du den Kanal öffnest."),
-      )
-      .toBeVisible();
+    const hidden = page.getByRole("button", {
+      name: "Zur Nachricht von Cem in #c2: Wird erst angezeigt, wenn du den Kanal öffnest.",
+    });
+    await expect.element(hidden).toBeVisible();
     expect(document.body.textContent).not.toContain(there.content);
     await hidden.click();
     expect(open).toHaveBeenCalledExactlyOnceWith(there);
@@ -188,6 +202,7 @@ describe("search across conversations", () => {
 
   it("covers the server first, names each hit's channel and pages on", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await page
       .getByRole("searchbox", { name: "Auf diesem Server suchen" })
       .fill("snacks");
@@ -195,7 +210,7 @@ describe("search across conversations", () => {
     await expect
       .element(hitOf(there).getByText("#c2", { exact: true }))
       .toBeVisible();
-    await expect.element(scopeOf("Dieser Server")).toBeChecked();
+    await scopeIs("Dieser Server");
     await page.getByRole("button", { name: "Ältere Treffer" }).click();
     await expect.element(hitOf(older)).toBeVisible();
     expect(searches).toEqual([
@@ -206,6 +221,7 @@ describe("search across conversations", () => {
 
   it("opens a hit of another channel there", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await page.getByRole("searchbox").fill("snacks");
     await hitOf(there).click();
     expect(open).toHaveBeenCalledExactlyOnceWith(
@@ -215,13 +231,15 @@ describe("search across conversations", () => {
 
   it("switches to the open channel and remembers it", async () => {
     const screen = await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await page.getByRole("searchbox").fill("snacks");
     await expect.element(hitOf(there)).toBeVisible();
-    await scopeOf("Dieser Kanal").click();
+    await choose("Bereich", "Dieser Kanal");
     await expect.element(hitOf(there)).not.toBeInTheDocument();
     await expect.element(hitOf(here)).toBeVisible();
     await screen.unmount();
     await renderPane({ in: "server", serverId: "s2" });
+    await openSearch();
     await expect
       .element(
         page.getByRole("searchbox", { name: "In dieser Unterhaltung suchen" }),
@@ -231,6 +249,7 @@ describe("search across conversations", () => {
 
   it("folds what a blocked person wrote until it is asked for", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await page.getByRole("searchbox").fill("snacks");
     await expect.element(page.getByText("Blockierte Nachricht")).toBeVisible();
     await expect.element(hitOf(folded)).not.toBeInTheDocument();
@@ -252,9 +271,9 @@ describe("search across conversations", () => {
     await expect.element(all).toHaveFocus();
     await all.fill("snacks");
     await expect.element(hitOf(there)).toBeVisible();
-    await expect.element(scopeOf("Alle Direktnachrichten")).toBeChecked();
+    await scopeIs("Alle Direktnachrichten");
     await userEvent.keyboard("{Control>}f{/Control}");
-    await expect.element(scopeOf("Diese Unterhaltung")).toBeChecked();
+    await scopeIs("Diese Unterhaltung");
     await expect
       .poll(() => searches)
       .toEqual([
@@ -272,6 +291,8 @@ describe("search across conversations", () => {
       )
       .toHaveFocus();
     await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("searchbox")).not.toBeInTheDocument();
+    await openSearch();
     await expect
       .element(
         page.getByRole("searchbox", { name: "Auf diesem Server suchen" }),
@@ -281,6 +302,7 @@ describe("search across conversations", () => {
 
   it("stays in the channel where nothing wider can be searched", async () => {
     await renderPane(null);
+    await openSearch();
     await page.getByRole("searchbox").fill("snacks");
     await expect
       .element(
@@ -289,9 +311,7 @@ describe("search across conversations", () => {
         }),
       )
       .toBeVisible();
-    expect(
-      page.getByRole("radiogroup", { name: "Bereich" }).elements(),
-    ).toHaveLength(0);
+    expect(choice("Bereich").elements()).toHaveLength(0);
     expect(searches).toEqual(["/api/channels/c1/messages/search"]);
   });
 });
@@ -301,7 +321,8 @@ describe("a member's messages (GEL-144)", () => {
     name: "Auf diesem Server suchen",
   });
   const shown = async () => {
-    await expect.element(ofServer).toHaveValue("from:bea ");
+    await expect.element(markOf("Von Bea")).toBeVisible();
+    await expect.element(ofServer).toHaveValue("");
     await expect.element(ofServer).toHaveFocus();
     await expect.element(page.getByText("4 Treffer")).toBeVisible();
     // Never limited to the channel, whatever this device remembers.
@@ -344,17 +365,26 @@ describe("a member's messages (GEL-144)", () => {
   it("leaves a search asked for in another channel alone", async () => {
     requestSearch("c2", "from:bea ");
     await renderPane({ in: "server", serverId: "s1" });
+    await expect.element(ofServer).not.toBeInTheDocument();
+    await openSearch();
     await expect.element(ofServer).toHaveValue("");
+    expect(page.getByRole("button", { name: /entfernen$/ }).elements()).toEqual(
+      [],
+    );
   });
 });
 
 describe("search filters", () => {
   const field = page.getByRole("searchbox");
   const option = (name: string) => page.getByRole("option", { name });
-  const filters = page.getByRole("group", { name: "Filter" });
+  const addFilter = async (name: string) => {
+    await page.getByRole("button", { name: "Filter", exact: true }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
 
   it("marks the word forms the server found, and counts", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.fill("snack");
     await expect.element(page.getByText("4 Treffer")).toBeVisible();
     await expect
@@ -364,8 +394,8 @@ describe("search filters", () => {
 
   it("suggests filters and people while typing", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.click();
-    await expect.element(option("Enthält has:")).toBeVisible();
     await userEvent.keyboard("vo");
     await expect.element(option("Von from:")).toBeVisible();
     // A word is a word: only an arrow key takes the suggestion.
@@ -377,19 +407,18 @@ describe("search filters", () => {
     await expect.element(option("Bea @bea")).toBeVisible();
     expect(page.getByRole("option").elements()).toHaveLength(2);
     await userEvent.keyboard("{ArrowDown}{Enter}snack");
-    await expect.element(field).toHaveValue("from:ben.b snack");
+    await expect.element(markOf("Von Ben Berg")).toBeVisible();
+    await expect.element(field).toHaveValue("snack");
     // The hits of "vo" stay until the search for the finished text answers.
     await expect
       .poll(() => asked.at(-1))
       .toEqual({ sort: "newest", q: "snack", author: "p-ben" });
     await expect.element(hitOf(there)).toBeVisible();
-    await expect
-      .element(filters.getByRole("button", { name: "Von: Ben Berg" }))
-      .toBeVisible();
   });
 
   it("searches by a filter alone and shows what the hits carry", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.fill("has:image");
     await expect
       .element(page.getByRole("img", { name: "pizza.png" }))
@@ -403,29 +432,33 @@ describe("search filters", () => {
 
   it("sets and drops filters in the row above the hits", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.fill("snack");
-    await filters.getByRole("button", { name: "Erwähnt" }).click();
+    await addFilter("Erwähnt");
     await expect.element(field).toHaveFocus();
     await expect.element(field).toHaveValue("snack mentions:");
     await option("Cem @cem").click();
     await expect
       .poll(() => asked.at(-1))
       .toEqual({ sort: "newest", q: "snack", mentions: "p-cem" });
-    await page
-      .getByRole("button", { name: "Filter „Erwähnt“ entfernen" })
-      .click();
-    await expect.element(field).toHaveValue("snack");
+    await markOf("Erwähnt Cem").click();
+    await expect.element(field).toHaveValue("snack ");
+    await expect
+      .poll(() => asked.at(-1))
+      .toEqual({ sort: "newest", q: "snack" });
   });
 
   it("takes a day as the reader's own", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.fill("snack");
-    await filters.getByRole("button", { name: "Datum" }).click();
+    await addFilter("Datum");
     await page.getByRole("radio", { name: "Nach" }).click();
     await expect.element(field).toHaveValue("snack after:");
     await page.getByLabelText("Tag", { exact: true }).fill("2026-03-28");
-    await page.getByRole("button", { name: "Übernehmen" }).click();
-    await expect.element(field).toHaveValue("snack after:2026-03-28 ");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(markOf("Nach 28.03.2026")).toBeVisible();
+    await expect.element(field).toHaveValue("snack ");
     await expect
       .poll(() => asked.at(-1))
       .toEqual({
@@ -434,19 +467,20 @@ describe("search filters", () => {
         since: new Date(2026, 2, 29).toISOString(),
       });
     // The other end of the range is asked for next.
-    await filters.getByRole("button", { name: /^Datum: Nach/ }).click();
-    await expect.element(field).toHaveValue("snack after:2026-03-28 before:");
+    await addFilter("Datum");
+    await expect.element(field).toHaveValue("snack before:");
     await userEvent.keyboard("{Escape}");
     await expect
       .element(page.getByLabelText("Tag", { exact: true }))
       .not.toBeInTheDocument();
-    await expect.element(field).toHaveValue("snack after:2026-03-28 before:");
+    await expect.element(field).toHaveValue("snack before:");
   });
 
   it("goes on from the oldest hit, and says when there are too many to count", async () => {
     await renderPane({ in: "server", serverId: "s1" });
+    await openSearch();
     await field.fill("snack");
-    await page.getByRole("radio", { name: "Älteste" }).click();
+    await choose("Reihenfolge", "Älteste");
     await expect.element(page.getByText("1000+ Treffer")).toBeVisible();
     await page.getByRole("button", { name: "Neuere Treffer" }).click();
     await expect.element(hitOf(there)).toBeVisible();

@@ -93,8 +93,7 @@ afterEach(() => {
 });
 
 async function open(
-  action:
-    "Vom Server entfernen" | "Sperren" | "Auszeit …" | "Server übergeben",
+  action: "Vom Server entfernen" | "Sperren" | "Auszeit …" | "Server übergeben",
 ) {
   await render(
     <QueryClientProvider client={new QueryClient()}>
@@ -196,14 +195,7 @@ it("gives a timeout of the length picked, with the reason typed", async () => {
       .getByRole("radio")
       .elements()
       .map((chip) => chip.textContent),
-  ).toEqual([
-    "1 Min.",
-    "5 Min.",
-    "10 Min.",
-    "1 Std.",
-    "1 Tag",
-    "1 Woche",
-  ]);
+  ).toEqual(["1 Min.", "5 Min.", "10 Min.", "1 Std.", "1 Tag", "1 Woche"]);
   await lengths.getByRole("radio", { name: "1 Std." }).click();
   await dialog
     .getByRole("textbox", { name: "Grund (optional)" })

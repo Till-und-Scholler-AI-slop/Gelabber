@@ -52,7 +52,7 @@ export function SearchField({
   /** Whom `from:` and `mentions:` can name. */
   people: readonly MentionMember[];
   label: string;
-  /** The empty field got or lost the focus. */
+  /** The empty field lost the focus. */
   onLeaveEmpty: () => void;
 }) {
   const t = useT(chat);
@@ -253,7 +253,6 @@ export function SearchField({
           if (head.length + (event.currentTarget.selectionStart ?? 0) !== at)
             track(event.currentTarget);
         }}
-        onFocus={onLeaveEmpty}
         onBlur={onLeaveEmpty}
         onKeyDown={onKeyDown}
         placeholder={t("pane.searchPlaceholder")}
