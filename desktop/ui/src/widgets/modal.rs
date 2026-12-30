@@ -110,6 +110,12 @@ impl<'a> Modal<'a> {
         self
     }
 
+    /// Its body starts with [tabs](super::tabs::tabs), right under its head.
+    pub fn tabs(mut self) -> Self {
+        self.padding.top = 2;
+        self
+    }
+
     /// Its body starts with the search over a list
     /// ([`TextField::search`](super::TextField::search)).
     pub fn search(mut self) -> Self {

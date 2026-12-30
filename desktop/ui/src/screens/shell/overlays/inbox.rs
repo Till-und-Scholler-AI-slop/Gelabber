@@ -469,6 +469,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     let mut act = None;
     let output = Modal::new("inbox", shell::inbox_title())
         .width(ModalWidth::Large)
+        .tabs()
         .dirty(dirty)
         .covered(asking)
         .show(

@@ -349,6 +349,7 @@ pub(super) fn channel(ui: &mut Ui, app: &mut AppCtx, form: &mut ChannelForm) -> 
         })
         .dirty(dirty)
         .covered(form.topic.text.takes_esc() || form.tags.picking(&ctx) || webhooks_open);
+    let modal = if edited { modal.tabs() } else { modal };
     let pressed = Pressed::default();
     let mut done = false;
     let submit = match edited {
@@ -897,61 +898,61 @@ pub(super) fn category(ui: &mut Ui, app: &mut AppCtx, form: &mut CategoryForm) -
             .collect()
     });
     let id = Id::unique(("category-access", form.server));
-    let output = Modal::new(("category-dialog", form.opening), title)
-        .dirty(dirty)
-        .show(
-            &ctx,
-            |ui| {
-                ui.spacing_mut().item_spacing.y = space::S4;
-                if edited {
-                    let labels = [
-                        servers::channel_tab_overview(),
-                        servers::channel_access_label(),
-                    ];
-                    if let Some(tab) = tabs(ui, "category", &labels, form.tab) {
-                        form.tab = tab;
-                    }
+    let modal = Modal::new(("category-dialog", form.opening), title).dirty(dirty);
+    let modal = if edited { modal.tabs() } else { modal };
+    let output = modal.show(
+        &ctx,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = space::S4;
+            if edited {
+                let labels = [
+                    servers::channel_tab_overview(),
+                    servers::channel_access_label(),
+                ];
+                if let Some(tab) = tabs(ui, "category", &labels, form.tab) {
+                    form.tab = tab;
                 }
-                if form.tab == 0 {
-                    let field = TextField::new("category-name", &mut form.name)
-                        .label(servers::form_name_label())
-                        .autofocus(true)
-                        .char_limit(100)
-                        .error(form.error.as_deref())
-                        .show(ui);
-                    if field.response.changed() {
-                        form.error = None;
-                    }
-                    if field.submitted {
-                        pressed.submit.set(true);
-                    }
+            }
+            if form.tab == 0 {
+                let field = TextField::new("category-name", &mut form.name)
+                    .label(servers::form_name_label())
+                    .autofocus(true)
+                    .char_limit(100)
+                    .error(form.error.as_deref())
+                    .show(ui);
+                if field.response.changed() {
+                    form.error = None;
                 }
-                let mut table = Table {
-                    id,
-                    talk: None,
-                    people: false,
-                    roles_href: None,
-                };
-                if !edited {
-                    private_switch(ui, &mut form.access);
-                    let private = form.access.is_some();
-                    unfold(ui, id.with("private"), private, |ui| {
-                        let lists = (&mut form.access, &mut form.talk);
-                        access::table(ui, app, table, &detail, lists, &mut form.query);
-                    });
-                } else if form.tab == 1 {
-                    let c = Theme::of(ui.ctx()).c;
-                    text::label(ui, servers::category_access_hint(), text::META, c.muted);
-                    table.talk = Some(List::Talk);
+                if field.submitted {
+                    pressed.submit.set(true);
+                }
+            }
+            let mut table = Table {
+                id,
+                talk: None,
+                people: false,
+                roles_href: None,
+            };
+            if !edited {
+                private_switch(ui, &mut form.access);
+                let private = form.access.is_some();
+                unfold(ui, id.with("private"), private, |ui| {
                     let lists = (&mut form.access, &mut form.talk);
                     access::table(ui, app, table, &detail, lists, &mut form.query);
-                    if !differing.is_empty() {
-                        apply_offer(ui, &mut form.apply, &differing);
-                    }
+                });
+            } else if form.tab == 1 {
+                let c = Theme::of(ui.ctx()).c;
+                text::label(ui, servers::category_access_hint(), text::META, c.muted);
+                table.talk = Some(List::Talk);
+                let lists = (&mut form.access, &mut form.talk);
+                access::table(ui, app, table, &detail, lists, &mut form.query);
+                if !differing.is_empty() {
+                    apply_offer(ui, &mut form.apply, &differing);
                 }
-            },
-            Some(&mut footer),
-        );
+            }
+        },
+        Some(&mut footer),
+    );
     if pressed.submit.get() && !done {
         done = save_category(app, &detail, form, &differing);
     }

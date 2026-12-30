@@ -212,23 +212,27 @@ pub fn section(ui: &mut Ui, label: &str) -> Response {
     shown
 }
 
-/// A few muted words over the entries of a menu.
+/// A few muted words over the [`tall`](Row::tall) rows of a list.
 pub fn intro(ui: &mut Ui, words: &str) -> Response {
-    note(ui, words, Role::Label)
+    words_from(ui, words, Role::Label, SIDE)
 }
 
 /// What a menu says that is not to press, [`Role::Status`] where it comes
 /// while one looks.
 pub fn note(ui: &mut Ui, words: &str, role: Role) -> Response {
+    words_from(ui, words, role, ROW_SIDE)
+}
+
+fn words_from(ui: &mut Ui, words: &str, role: Role, side: f32) -> Response {
     let muted = Theme::of(ui.ctx()).c.muted;
     let start = ui.cursor().min;
     let room = span(ui, Rect::from_min_size(start, Vec2::ZERO)).width();
-    let most = room.max(widest(ui)).min(280.0) - 2.0 * ROW_SIDE;
+    let most = room.max(widest(ui)).min(280.0) - 2.0 * side;
     let block = Block::wrapped(ui, words, text::META, muted, most);
-    let size = Vec2::new(block.width() + 2.0 * ROW_SIDE, block.height() + 8.0);
+    let size = Vec2::new(block.width() + 2.0 * side, block.height() + 8.0);
     let (rect, response) = ui.allocate_exact_size(size.ceil(), Sense::hover());
     super::announce(&response, role, words);
-    block.paint(ui.painter(), rect.min + Vec2::new(ROW_SIDE, 4.0));
+    block.paint(ui.painter(), rect.min + Vec2::new(side, 4.0));
     response
 }
 
@@ -758,13 +762,21 @@ pub fn strip_of(
     options: &[(Option<Icon>, &str)],
     chosen: Option<usize>,
 ) -> Option<usize> {
-    cells_of(
-        ui,
-        Id::unique(("gelabber-strip", id)),
-        options,
-        chosen,
-        false,
-    )
+    let on = |i| chosen == Some(i);
+    let id = Id::unique(("gelabber-strip", id));
+    cells_of(ui, id, options, &on, Cells::One)
+}
+
+/// A [`strip`] of which any number can be on; returns the one to turn over.
+pub fn several(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    labels: &[&str],
+    on: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
+    let cells: Vec<_> = labels.iter().map(|label| (None, *label)).collect();
+    let id = Id::unique(("gelabber-several", id));
+    cells_of(ui, id, &cells, on, Cells::Several)
 }
 
 /// Buttons joined like a [`strip`]: each does what it says at once. Returns
@@ -778,18 +790,30 @@ pub fn actions(
     let cells: Vec<_> = labels.iter().map(|label| (None, *label)).collect();
     let pressed = ui
         .add_enabled_ui(!disabled, |ui| {
-            cells_of(ui, Id::unique(("gelabber-actions", id)), &cells, None, true)
+            let id = Id::unique(("gelabber-actions", id));
+            cells_of(ui, id, &cells, &|_| false, Cells::Act)
         })
         .inner;
     pressed.filter(|_| !disabled)
+}
+
+/// What the cells of a strip are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cells {
+    /// One of them is chosen: one Tab stop, the arrows move the choice.
+    One,
+    /// Each is on or off.
+    Several,
+    /// Each does what it says.
+    Act,
 }
 
 fn cells_of(
     ui: &mut Ui,
     id: Id,
     options: &[(Option<Icon>, &str)],
-    chosen: Option<usize>,
-    acts: bool,
+    chosen: &dyn Fn(usize) -> bool,
+    kind: Cells,
 ) -> Option<usize> {
     const ICON_GAP: f32 = 6.0;
     let theme = Theme::of(ui.ctx());
@@ -812,6 +836,7 @@ fn cells_of(
     let mut picked = None;
     let mut focused = None;
     let mut ring = None;
+    let none = !(0..options.len()).any(chosen);
     let mut x = outer.left();
     for (i, ((icon, label), block)) in options.iter().zip(&blocks).enumerate() {
         if i % per == 0 {
@@ -829,16 +854,16 @@ fn cells_of(
             Rect::from_min_max(pos2(x, top), pos2(end, top + STRIP)),
         );
         x = end;
-        let on = chosen == Some(i);
-        // One Tab stop for the strip; the arrows move in it.
+        let on = chosen(i);
         let stop =
-            acts || on || chosen.is_none() && i == 0 || ui.memory(|m| m.has_focus(id.with(i)));
+            kind != Cells::One || on || none && i == 0 || ui.memory(|m| m.has_focus(id.with(i)));
         let sense = if stop { Sense::click() } else { Sense::CLICK };
         let response = ui.interact(cell, id.with(i), sense);
         super::popover::focus_first(&response);
-        response.widget_info(|| match acts {
-            true => egui::WidgetInfo::labeled(Role::Button, ui.is_enabled(), *label),
-            false => egui::WidgetInfo::selected(Role::RadioButton, true, on, *label),
+        response.widget_info(|| match kind {
+            Cells::One => egui::WidgetInfo::selected(Role::RadioButton, true, on, *label),
+            Cells::Several => egui::WidgetInfo::selected(Role::Button, true, on, *label),
+            Cells::Act => egui::WidgetInfo::labeled(Role::Button, ui.is_enabled(), *label),
         });
         if response.clicked() {
             picked = Some(i);
@@ -895,14 +920,14 @@ fn cells_of(
     if let Some(cell) = ring {
         focus_ring_inset(ui.painter(), cell.expand(2.0), radius, &theme);
     }
-    if let Some(i) = focused.filter(|_| !acts) {
+    if let Some(i) = focused.filter(|_| kind == Cells::One) {
         let step = arrowed(ui, id.with(i), i, options.len());
         if let Some(next) = step {
             ui.memory_mut(|m| m.request_focus(id.with(next)));
             picked = Some(next);
         }
     }
-    picked.filter(|i| chosen != Some(*i))
+    picked.filter(|i| kind != Cells::One || !chosen(*i))
 }
 
 #[cfg(test)]
