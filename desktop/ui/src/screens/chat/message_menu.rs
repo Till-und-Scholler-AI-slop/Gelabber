@@ -278,13 +278,13 @@ pub(super) fn show(
                 let names = message.attachments.iter().map(|f| f.shown_name());
                 names.collect::<Vec<_>>().join(", ")
             } else {
-                written(&message, conv)
+                super::markdown::plain_lines(&written(&message, conv)).join(" ")
             };
             chat.requests.push(super::ChatRequest::Report {
                 message: id,
                 author: message.author.id,
                 name: message.author.shown_name().to_owned(),
-                excerpt: gelabber_client::store::excerpt(&text),
+                excerpt: gelabber_client::store::plain_excerpt(&text),
                 moderated: conv.server.is_some(),
             });
         }

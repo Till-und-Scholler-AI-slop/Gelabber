@@ -390,7 +390,9 @@ impl Tab {
                 let height = ui.cursor().top() - top;
                 if self.reveal.replace(height) != Some(height) {
                     let rows = ui.available_rect_before_wrap().x_range();
-                    let drawn = Rect::from_x_y_ranges(rows, top..=top + height);
+                    // Clear of the shade over what scrolls on.
+                    let below = ui.spacing().scroll.fade.size;
+                    let drawn = Rect::from_x_y_ranges(rows, top..=top + height + below);
                     ui.scroll_to_rect(drawn, None);
                 }
                 match asked {

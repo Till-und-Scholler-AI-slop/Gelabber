@@ -15,7 +15,7 @@ use crate::app::testkit::{
     wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
-use crate::screens::shell::overlays;
+use crate::screens::shell::overlays::{self, person_card::testing::whole};
 use crate::screens::voice::volume;
 use crate::setup::Launcher;
 
@@ -40,7 +40,7 @@ fn open_profile(h: &mut Harness<'static, Launcher>, user: &str, place: &str) {
     wait_until_idle(h);
 }
 
-/// In Jonas's call his profile has the slider, the local mute and the reset
+/// In Jonas's call his card has the slider and the local mute in one line
 /// under the line with the channel; the main button has the focus. Its
 /// values are the call's; when he leaves, it goes and the card stays.
 #[test]
@@ -54,11 +54,13 @@ fn the_profile_of_someone_in_the_own_call_has_their_volume() {
     let place = h.get_by_role_and_label(Role::Link, PLACE).rect();
     let track = slider(&h).expect("the volume slider");
     assert!(track.top() > place.bottom(), "under the channel's line");
-    assert!(track.width() > 200.0, "the card's width: {track:?}");
-    h.get_by_role_and_label(Role::CheckBox, MUTE);
-    h.get_by_role_and_label(Role::Button, "Zurücksetzen");
+    let mute = h.get_by_role_and_label(Role::Button, MUTE).rect();
+    assert!(mute.right() < track.left(), "one line: {track:?}");
     assert_eq!(focused_label(&h).as_deref(), Some("Nachricht"));
 
+    // The whole profile has it at length, with the way back to 100 %.
+    whole(&mut h);
+    h.get_by_role_and_label(Role::Button, "Zurücksetzen");
     click_now(&mut h, MUTE, |h| {
         h.query_by_role_and_label(Role::CheckBox, MUTE)
             .map(|n| n.accesskit_node().locate().0)

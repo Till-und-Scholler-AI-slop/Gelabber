@@ -288,16 +288,6 @@ fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     }
 }
 
-/// How loud they are here, while they are in this device's call.
-pub fn own_volume(ui: &mut Ui, app: &AppCtx, who: Who, facts: &Facts) {
-    if facts.volume {
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            volume::control(ui, app.call, who.user);
-        });
-    }
-}
-
 /// What the card and the whole profile say of someone.
 pub struct Facts {
     pub person: CardPerson,
@@ -317,7 +307,7 @@ pub struct Facts {
     roles: Vec<(String, RoleColor)>,
     shared: Option<Shared>,
     /// Someone else in this device's call: their volume.
-    volume: bool,
+    pub volume: bool,
     /// The profile did not load: what is known stands there.
     failed: bool,
 }
@@ -671,7 +661,12 @@ fn body(ui: &mut Ui, app: &mut AppCtx, who: Who, facts: &Facts, whole: &mut Whol
     {
         app.client.load_profile(who.user, who.server);
     }
-    own_volume(ui, app, who, facts);
+    if facts.volume {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            volume::control(ui, app.call, who.user);
+        });
+    }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 12.0;
         let rows = [

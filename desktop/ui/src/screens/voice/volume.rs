@@ -11,10 +11,11 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::levels::{self, Kept};
+use crate::icons::Icon;
 use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
-use crate::theme::Theme;
-use crate::widgets::Checkbox;
+use crate::theme::{Theme, control, space};
+use crate::widgets::{Checkbox, IconButton};
 
 /// `MAX_PLAYBACK_VOLUME`.
 pub const MAX_PLAYBACK: f64 = 4.0;
@@ -93,6 +94,73 @@ impl Kept for Level {
 
 pub fn level(ctx: &egui::Context, user: Uuid) -> Level {
     levels::level(ctx, user)
+}
+
+/// The same in one line, for the small card: mute, the slider and the
+/// percentage.
+pub fn line(ui: &mut Ui, call: &Call, user: Uuid) {
+    let c = Theme::of(ui.ctx()).c;
+    let before = level(ui.ctx(), user);
+    let mut now = before;
+    let size = vec2(ui.available_width(), control::SM);
+    let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+    let icon = if now.muted {
+        Icon::SpeakerOff
+    } else {
+        Icon::Speaker
+    };
+    let mute = IconButton::new(icon, texts::user_volume_mute_locally())
+        .at(egui::Rect::from_min_size(
+            row.min,
+            vec2(row.height(), row.height()),
+        ))
+        .id(Id::unique(("user-volume-line-mute", user)))
+        .pressed(now.muted);
+    if ui.add(mute).clicked() {
+        now.muted = !now.muted;
+    }
+    let percent = |volume: f64| {
+        let volume = (volume * 100.0).round() as i64;
+        Block::single(
+            ui,
+            &texts::percent(&volume.to_string()),
+            text::META,
+            c.muted,
+        )
+    };
+    let shown = percent(now.volume);
+    // The widest number keeps the slider's end where it is.
+    let slider = egui::Rect::from_min_max(
+        egui::pos2(row.left() + row.height() + space::S2, row.center().y - 10.0),
+        egui::pos2(
+            row.right() - percent(MAX_PLAYBACK).width() - space::S2,
+            row.center().y + 10.0,
+        ),
+    );
+    shown.paint(
+        ui.painter(),
+        egui::pos2(
+            row.right() - shown.width(),
+            row.center().y - shown.height() / 2.0,
+        ),
+    );
+    let mut at = position(now.volume);
+    let moved = controls::place(ui, UiBuilder::new().max_rect(slider), |ui| {
+        controls::slider_named(
+            ui,
+            ("user-volume-line", user),
+            texts::user_volume_volume(),
+            &mut at,
+            (0.0, 200.0, 1.0),
+            now.muted,
+        )
+    });
+    if moved {
+        now.volume = volume(at);
+    }
+    if now != before {
+        levels::set(ui.ctx(), call, user, now);
+    }
 }
 
 /// `UserVolumeControl`: "Lautstärke" and the percentage, the slider,

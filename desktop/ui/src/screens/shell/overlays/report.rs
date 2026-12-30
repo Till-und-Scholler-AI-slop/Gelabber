@@ -529,7 +529,7 @@ mod tests {
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
                     Some(Reply::json(json!({
                         "messages": [
-                            message(HIS, JONAS, "Jonas", "Kauft billige Uhren!", 1),
+                            message(HIS, JONAS, "Jonas", "Kauft **billige** Uhren!", 1),
                             message(MINE, LENA, "Lena", "Bitte nicht.", 2),
                         ],
                         "has_more": false
