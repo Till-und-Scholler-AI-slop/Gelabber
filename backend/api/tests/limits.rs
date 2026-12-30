@@ -2,11 +2,14 @@
 
 use crate::common::{self, text_channel_id};
 
+use std::time::Duration;
+
 use axum::http::header::RETRY_AFTER;
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use common::Client;
 
@@ -538,4 +541,49 @@ async fn a_refused_request_costs_no_session_lookup(pool: PgPool) {
         "{}",
         denied.body
     );
+}
+
+/// New groups and bulk reads each have a limit of their own per account: the
+/// last one allowed passes, the next is refused until the window ends, and
+/// nobody else's allowance shrinks.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn group_changes_and_bulk_reads_are_limited_per_account(pool: PgPool) {
+    let state = state_with(pool, &[]);
+    let mut ada = Client::from_state(state.clone());
+    let mut bob = Client::from_state(state.clone());
+    for (client, email) in [(&mut ada, "ada@example.com"), (&mut bob, "bob@example.com")] {
+        client.bootstrap().await;
+        let res = client.register(email, "test-pass-123", "Someone").await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let group = json!({ "user_ids": [Uuid::new_v4(), Uuid::new_v4()] });
+    for (bucket, max, window, method, path, body) in [
+        ("group", 20, 3600, Method::POST, "/api/dms/groups", group),
+        (
+            "read_bulk",
+            20,
+            60,
+            Method::PUT,
+            "/api/messages/read-all",
+            json!({}),
+        ),
+    ] {
+        for _ in 1..max {
+            state
+                .limiter
+                .hit(bucket, ada.user_id(), max, Duration::from_secs(window))
+                .unwrap();
+        }
+        let res = ada.send(method.clone(), path, Some(body.clone())).await;
+        assert_ne!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        let res = ada.send(method.clone(), path, Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        assert_eq!(res.body["error"], "rate_limited");
+        let left = res.body["retry_after"].as_u64().unwrap();
+        assert!((window - 30..=window).contains(&left), "{bucket}: {left}");
+        let res = bob.send(method, path, Some(body)).await;
+        assert_ne!(res.status, StatusCode::TOO_MANY_REQUESTS, "{bucket}");
+        let counted = format!("gelabber_rate_limited_total{{bucket=\"{bucket}\"}} 1");
+        assert!(state.metrics.render().contains(&counted), "{counted}");
+    }
 }
