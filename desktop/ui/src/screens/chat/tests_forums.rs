@@ -1024,7 +1024,7 @@ fn a_post_is_named_elsewhere_only_after_its_forums_notice() {
     wait_for_painted(&mut harness, "Weitergeleitet, hilfe");
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE, "p": true,
         "d": message(63, &post, json!({"mentions": [LENA], "created_at": Utc::now()})),
     }));
     wait_for_painted(&mut harness, "Neue Nachricht");
@@ -1112,7 +1112,7 @@ fn a_reply_from_mp_pops_up_where_only_mentions_do() {
     });
     wait_until_idle(&mut harness);
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": CARDS,
+        "op": "mp", "s": HOME, "c": HILFE, "t": CARDS, "p": true,
         "d": {
             "id": first_message(70), "channel_id": post_id(2),
             "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},
@@ -1136,7 +1136,7 @@ fn a_reply_in_a_followed_post_pops_up_as_a_reply() {
     wait_until_idle(&mut harness);
     // The first after a quiet time comes as `mp` to who follows the post.
     api.gateway.push(json!({
-        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE,
+        "op": "mp", "s": HOME, "c": HILFE, "t": MICROPHONE, "p": false,
         "d": {
             "id": first_message(71), "channel_id": post_id(1),
             "author": {"id": JONAS, "name": "Jonas", "avatar_url": null},

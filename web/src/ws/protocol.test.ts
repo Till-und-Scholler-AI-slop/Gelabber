@@ -266,7 +266,14 @@ describe("ws protocol", () => {
       { op: "po", s: "s1", c: "f1", p: "p1" },
       { op: "po", s: "s1", c: "f1", p: "p1", x: true },
       { op: "fp" },
-      { op: "mp", s: "s1", c: "f1", t: "Wie viele Karten?", d: { id: "m1" } },
+      {
+        op: "mp",
+        s: "s1",
+        c: "f1",
+        t: "Wie viele Karten?",
+        d: { id: "m1" },
+        p: true,
+      },
     ])
       expect(decode(JSON.stringify(frame))).toEqual(frame);
   });
