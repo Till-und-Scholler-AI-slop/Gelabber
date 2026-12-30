@@ -1533,10 +1533,7 @@ mod tests {
             operator: Some(3),
             ..Default::default()
         });
-        assert_eq!(
-            operator.last().map(String::as_str),
-            Some("Betreiberbereich")
-        );
+        assert_eq!(operator.last().map(String::as_str), Some("Betrieb"));
     }
 
     /// GEL-206: "Tastenkürzel" opens the sheet Strg+/ opens, and closing it
@@ -1891,7 +1888,7 @@ mod tests {
         assert_eq!(call.state().status, gelabber_call::CallStatus::Connected);
     }
 
-    /// "Betreiberbereich" is in the menu for operators only and opens the servers page in the browser (see `operator::web_path`);
+    /// "Betrieb" is in the menu for operators only and opens the servers page in the browser (see `operator::web_path`);
     /// the app stays where it was.
     #[test]
     fn betrieb_shows_for_operators_and_opens_the_browser() {
@@ -1901,7 +1898,7 @@ mod tests {
         let api = operator_api(false);
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         open_menu(&mut harness);
-        assert!(harness.query_by_label("Betreiberbereich").is_none());
+        assert!(harness.query_by_label("Betrieb").is_none());
 
         let api = operator_api(true);
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
@@ -1914,11 +1911,11 @@ mod tests {
                 .description()
         };
         assert_eq!(
-            description(&harness, "Betreiberbereich").as_deref(),
+            description(&harness, "Betrieb").as_deref(),
             Some("Öffnet im Browser")
         );
         assert_eq!(description(&harness, "Einstellungen"), None);
-        click_role(&mut harness, Role::MenuItem, "Betreiberbereich");
+        click_role(&mut harness, Role::MenuItem, "Betrieb");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
             opened.opened(),
