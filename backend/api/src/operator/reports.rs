@@ -548,7 +548,7 @@ async fn submit(
     Ok((status, Json(Filed { id, created_at })))
 }
 
-/// Someone named on a report.
+/// Someone named on a report or an invitation.
 #[derive(Debug, Serialize)]
 pub struct Person {
     pub id: Uuid,
@@ -620,7 +620,7 @@ struct ReportRow {
     snapshot: Option<serde_json::Value>,
 }
 
-fn person(id: Option<Uuid>, name: Option<String>) -> Option<Person> {
+pub(super) fn person(id: Option<Uuid>, name: Option<String>) -> Option<Person> {
     Some(Person {
         id: id?,
         name: name?,
