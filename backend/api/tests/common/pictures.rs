@@ -5,6 +5,9 @@ use image::codecs::gif::{GifEncoder, Repeat};
 use image::codecs::webp::WebPEncoder;
 use image::{Delay, ExtendedColorType, Frame, Rgba, RgbaImage};
 
+/// The header of a 64×64 PNG, all that the check of an upload reads.
+pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
+
 pub fn colour(frame: usize) -> Rgba<u8> {
     Rgba([(frame * 60 % 256) as u8, 200, 40, 255])
 }

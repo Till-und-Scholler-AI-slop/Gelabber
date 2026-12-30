@@ -6,7 +6,7 @@
 //! device the account did not use before is marked new and mailed to its
 //! owner (GEL-254).
 
-use crate::common;
+use crate::common::{self, assert_near};
 
 use axum::http::request::Builder;
 use axum::http::{Method, StatusCode};
@@ -590,11 +590,6 @@ async fn age(pool: &PgPool, used_ago: i64, expires_in: i64) {
     .execute(pool)
     .await
     .unwrap();
-}
-
-fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
-    let off = (actual - expected).num_seconds().abs();
-    assert!(off <= 5, "expected about {expected}, got {actual}");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

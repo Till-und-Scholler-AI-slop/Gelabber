@@ -2,7 +2,8 @@
 //! `/api/operator/feedback`, their audit rows, and the open count of the
 //! area bootstrap.
 
-use crate::common;
+use crate::common::{self, create_server, mails, moved, registered};
+use crate::feedback::context;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -13,14 +14,13 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use gelabber_api::AppState;
 use gelabber_api::image_size::fixtures;
-use gelabber_api::mail::{Mailer, Sent};
+use gelabber_api::mail::Mailer;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 
 fn state_with(pool: PgPool, operators: bool) -> AppState {
@@ -31,26 +31,8 @@ fn state_with(pool: PgPool, operators: bool) -> AppState {
     state
 }
 
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 fn uid(client: &Client) -> Uuid {
     client.user_id().parse().unwrap()
-}
-
-fn context() -> Value {
-    json!({
-        "client": "web",
-        "os": "linux",
-        "app_version": "0.10.0",
-        "locale": "de",
-        "page": "/settings/appearance",
-    })
 }
 
 /// An entry of `user` written straight to the table (no rate limit), with
@@ -903,23 +885,6 @@ async fn pending_entries_are_invisible(pool: PgPool) {
     assert_eq!(actions, vec!["feedback.list", "feedback.list"]);
 }
 
-/// `client`'s session, against another state of the same database.
-fn moved(client: &Client, state: &AppState) -> Client {
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
-}
-
-/// Mails go out in the background: once every mail task has ended,
-/// exactly `count` went out.
-async fn mails(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
-}
-
 /// The `mail_state` of a message once it left `pending`.
 async fn settled_mail_state(pool: &PgPool, message: &str) -> String {
     let id: Uuid = message.parse().unwrap();
@@ -1123,18 +1088,15 @@ async fn without_mail_a_reply_to_a_visitor_fails_at_once(pool: PgPool) {
 
 /// A new server of `client`: its id and its text channel's id and name.
 async fn server_of(client: &mut Client, name: &str) -> (Uuid, Uuid, String) {
-    let res = client
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let text = res.body["channels"]
+    let res = create_server(client, name).await;
+    let text = res["channels"]
         .as_array()
         .unwrap()
         .iter()
         .find(|channel| channel["kind"] == "text")
         .unwrap();
     (
-        res.body["id"].as_str().unwrap().parse().unwrap(),
+        res["id"].as_str().unwrap().parse().unwrap(),
         text["id"].as_str().unwrap().parse().unwrap(),
         text["name"].as_str().unwrap().to_owned(),
     )

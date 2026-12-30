@@ -2,7 +2,7 @@
 //! gets one, what a nickname may be, that it outlives the friendship until
 //! removed, and that only the owner's sockets hear of a change.
 
-use crate::common;
+use crate::common::{self, registered as person};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -11,14 +11,6 @@ use sqlx::PgPool;
 
 use common::ws::{self, connect, until, until_skipping};
 use common::{Client, Response};
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
 
 /// Ada and Bob, who are friends.
 async fn friends(state: &AppState) -> (Client, Client) {

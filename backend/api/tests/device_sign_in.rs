@@ -1,7 +1,7 @@
 //! GEL-266: a new device shows a code, a signed-in device of the account
 //! approves it, and the new device's next poll gets the session.
 
-use crate::common;
+use crate::common::{self, PASSWORD, registered};
 
 use axum::http::request::Builder;
 use axum::http::{Method, StatusCode};
@@ -16,7 +16,7 @@ use common::{Client, Response, SESSION};
 
 const ADA: &str = "ada@example.com";
 const BOB: &str = "bob@example.com";
-const PASSWORD: &str = "correct horse";
+
 const CREATE: &str = "/api/auth/device-sign-in";
 const POLL: &str = "/api/auth/device-sign-in/poll";
 const LOOKUP: &str = "/api/auth/device-sign-in/lookup";
@@ -33,11 +33,7 @@ fn state(pool: PgPool) -> AppState {
 }
 
 async fn signed_up(state: &AppState, email: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(state, email, "Ada").await
 }
 
 async fn post(client: &mut Client, path: &str, body: Value) -> Response {
