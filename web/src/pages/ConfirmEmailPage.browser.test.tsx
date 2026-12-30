@@ -87,7 +87,9 @@ describe("the page of the confirmation link", () => {
     // A signed-in tab asks for its account again, with the new address.
     expect(api).toHaveBeenCalledWith("/auth/session");
     await expect
-      .element(page.getByRole("link", { name: "Sicherheit öffnen" }))
+      .element(
+        page.getByRole("link", { name: "Anmeldung & Sicherheit öffnen" }),
+      )
       .toBeVisible();
   });
 
@@ -116,7 +118,7 @@ describe("the page of the confirmation link", () => {
     await expect
       .element(
         page.getByText(
-          "Diese Adresse gehört inzwischen zu einem anderen Konto. Deine bisherige Adresse bleibt.",
+          "Diese Adresse gehört zu einem anderen Konto. Deine bisherige bleibt.",
         ),
       )
       .toBeVisible();
@@ -137,7 +139,7 @@ describe("the page of the confirmation link", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+        "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
       );
     await page.getByRole("button", { name: "Erneut versuchen" }).click();
     await expect.element(heading("E-Mail-Adresse geändert")).toBeVisible();

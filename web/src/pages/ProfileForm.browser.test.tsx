@@ -213,7 +213,7 @@ describe("profile settings", () => {
     await expect
       .element(username)
       .toHaveAccessibleDescription(
-        /schon zweimal in 7 Tagen geändert\. Wieder möglich in 3 Tagen\./,
+        /Nur zweimal in 7 Tagen änderbar\. Wieder möglich in 3 Tagen\./,
       );
     expect(session.patches).toEqual([
       { username: "ada.l" },
@@ -664,7 +664,7 @@ describe("profile settings", () => {
       await save();
       await expect
         .element(page.getByRole("alert"))
-        .toMatchTextContent(/^Da ist etwas schiefgelaufen\./);
+        .toMatchTextContent(/^Etwas ist schiefgelaufen\./);
     });
   });
 

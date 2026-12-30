@@ -199,7 +199,7 @@ function AccountMenu({
   const standalone = useInstallation((state) => state.standalone);
   const desktop = useInstallation((state) => state.desktop);
   const ends = usePresenceMode((state) => state.until);
-  const accounts = useAccounts().data;
+  const accounts = useAccounts({ enabled: open }).data;
   const locale = useCurrentLocale();
   const touchOnly = useMediaQuery("(hover: none) and (pointer: coarse)");
   const navigate = useNavigate();

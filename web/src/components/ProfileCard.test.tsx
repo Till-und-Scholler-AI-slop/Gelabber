@@ -105,7 +105,7 @@ describe("profile card", () => {
       { kind: "age", years: 2 },
     ];
     expect(badges(all)).toEqual([
-      "Betreiber: Betreibt diese Instanz.",
+      "Betreiber: Betreibt Gelabber.",
       "Server-Inhaber: Inhaber dieses Servers.",
       "2 Jahre dabei: Das Konto ist mindestens 2 Jahre alt.",
     ]);
@@ -114,7 +114,7 @@ describe("profile card", () => {
     ]);
     setLocale("en", { persist: false });
     expect(badges(all)).toEqual([
-      "Operator: Runs this instance.",
+      "Operator: Runs Gelabber.",
       "Server owner: Owner of this server.",
       "2-year account: The account is at least 2 years old.",
     ]);

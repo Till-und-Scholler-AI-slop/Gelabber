@@ -217,7 +217,7 @@ describe("empty channel list", () => {
   it("tells a member there is nothing for them, without the button", async () => {
     const { screen } = await renderEmpty(false);
     await expect
-      .element(screen.getByText("Für dich gibt es hier noch keine Kanäle."))
+      .element(screen.getByText("Noch keine Kanäle für dich."))
       .toBeInTheDocument();
     expect(screen.getByRole("button").query()).toBeNull();
   });

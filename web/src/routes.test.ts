@@ -79,7 +79,7 @@ describe("router", () => {
     expect(pending).toBeDefined();
     const html = renderToStaticMarkup(createElement(pending!));
     expect(html).toContain("<strong>Gelabber</strong>");
-    expect(html).toContain('<span role="status">Verbinde…</span>');
+    expect(html).toContain('<span role="status">Verbinde …</span>');
   });
 
   it("shows a German error with a reload when a page throws", () => {
@@ -612,15 +612,13 @@ describe("the directory route", () => {
 });
 
 describe("the friends page", () => {
-  it("opens the tab its address names, and none for any other", () => {
+  it('opens "Freund hinzufügen" for ?tab=add, and no dialog for any other', () => {
     const tabOf = (search: string) =>
       router.matchRoutes("/d/friends", { tab: search }).at(-1)?.search;
-    expect(tabOf("online")).toEqual({ tab: "online" });
-    expect(tabOf("all")).toEqual({ tab: "all" });
     expect(tabOf("add")).toEqual({ tab: "add" });
-    expect(tabOf("pending")).toEqual({ tab: "pending" });
-    // The page then picks Online or Alle itself.
-    expect(tabOf("blocked")).toEqual({ tab: undefined });
+    // The tabs an older link names.
+    expect(tabOf("online")).toEqual({});
+    expect(tabOf("pending")).toEqual({});
   });
 
   it("keeps a friend code from the address only in its stored shape", () => {

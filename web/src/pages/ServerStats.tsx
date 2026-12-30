@@ -61,7 +61,7 @@ export function lastWeekSaid(weeks: readonly StatsWeek[]): string {
   const count = last.active_members;
   const active = said(count);
   const earlier = before?.active_members ?? null;
-  if (count === null || earlier === null)
+  if ((!count && !earlier) || count === null || earlier === null)
     return translate(serverSettings, "stats.saidLast", { active });
   if (count === earlier)
     return translate(serverSettings, "stats.saidSame", { active });

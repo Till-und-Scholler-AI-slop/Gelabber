@@ -427,7 +427,7 @@ describe("the servers in the way of Konto löschen", () => {
     await dialogWithServers();
     // Nobody to hand Werkstatt to: it can only be deleted.
     await expect
-      .element(row("Werkstatt").getByRole("button", { name: "Übergeben…" }))
+      .element(row("Werkstatt").getByRole("button", { name: "Übergeben …" }))
       .toBeDisabled();
     await userEvent.click(
       row("Werkstatt").getByRole("button", { name: "Server löschen" }),
@@ -444,7 +444,7 @@ describe("the servers in the way of Konto löschen", () => {
     );
 
     await userEvent.click(
-      row("Wohnzimmer").getByRole("button", { name: "Übergeben…" }),
+      row("Wohnzimmer").getByRole("button", { name: "Übergeben …" }),
     );
     const transfer = page.getByRole("dialog", { name: "Server übergeben" });
     await userEvent.click(transfer.getByRole("option", { name: /Jonas/ }));

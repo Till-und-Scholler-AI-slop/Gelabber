@@ -1,45 +1,35 @@
 // `/invite/$code`: what an invite link opens. Signed out it shows the server
-// and leads through register/login and back here (GEL-123); signed in, one
-// click joins and lands in the server. On Windows and Linux the desktop app
+// and leads through register/login and back here (GEL-123); signed in the link
+// opens "Server beitreten" over the open page (`routes.tsx`). On Windows and Linux the desktop app
 // can open the same invite (GEL-312).
 
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import type { CSSProperties, ReactNode } from "react";
+import { Link, useParams } from "@tanstack/react-router";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { errorText } from "../auth/errorText.ts";
-import { errorMessage, shownReference } from "../auth/rules.ts";
 import { useSession, useSessionProblems } from "../auth/session.ts";
-import { FormError } from "../components/FormError.tsx";
-import { initials, tileTint } from "../components/initials.ts";
-import { RequestJoinForm } from "../components/RequestJoinForm.tsx";
+import { tileInitials, tileTint } from "../components/initials.ts";
+import { Redirect } from "../components/Redirect.tsx";
 import {
   ServerBannerImage,
   ServerIconFace,
 } from "../components/ServerIcon.tsx";
-import { SubmitButton } from "../components/SubmitButton.tsx";
-import { notifyError } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import {
   buttonClass,
   type ButtonVariant,
 } from "../components/ui/buttonClass.ts";
 import { SkeletonCard } from "../components/ui/Skeleton.tsx";
-import { useRequestInvite, useWithdrawRequest } from "../discover/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
-import { discovery } from "../i18n/catalogs/discovery.ts";
-import { formatDate } from "../i18n/format.ts";
 import { desktopAppLink } from "../pwa/desktopApp.ts";
 import { useInstallation } from "../pwa/install.ts";
-import { bannedReason, inviteExpiry } from "../servers/inviteCode.ts";
-import {
-  useInvitePreview,
-  useJoinInvite,
-  usePublicInvitePreview,
-} from "../servers/queries.ts";
-import type { InviteApproval, InvitePreview } from "../servers/types.ts";
+import { inviteExpiry } from "../servers/inviteCode.ts";
+import { openJoinDialog } from "../servers/joinDialog.ts";
+import { usePublicInvitePreview } from "../servers/queries.ts";
+import type { InvitePreview } from "../servers/types.ts";
 import { AppPlaceholder } from "./AuthLayout.tsx";
 
 /** Answers that say the link itself is no good, not that loading failed. */
@@ -57,7 +47,7 @@ export function InvitePage() {
   const { code } = useParams({ from: "/auth/invite/$code" });
   const status = useSession((state) => state.status);
   const checkFailed = useSessionProblems((state) => state.bootstrap !== null);
-  if (status === "authenticated") return <JoinInvite code={code} />;
+  if (status === "authenticated") return <SignedInInvite code={code} />;
   if (status === "anonymous") return <SignedOutInvite code={code} />;
   // A failed check is shown by SessionRecoveryNotice instead.
   return checkFailed ? null : <AppPlaceholder />;
@@ -132,165 +122,11 @@ function SignedOutInvite({ code }: { code: string }) {
   );
 }
 
-function JoinInvite({ code }: { code: string }) {
-  const t = useT(auth);
-  const tc = useT(common);
-  const navigate = useNavigate();
-  const preview = useInvitePreview(code);
-  const join = useJoinInvite();
-  const joinFailure = join.error ? errorCode(join.error) : null;
-
-  if (preview.isPending) {
-    return <SkeletonCard className="invite-skeleton" />;
-  }
-
-  // A failed background refetch keeps the invite that is shown.
-  if (!preview.data || (joinFailure && DEAD_INVITE.includes(joinFailure))) {
-    const failure = joinFailure ?? errorCode(preview.error);
-    return DEAD_INVITE.includes(failure) ? (
-      <DeadInvite
-        code={failure}
-        text={
-          failure === "not_found" ? t("invite.notFound") : errorMessage(failure)
-        }
-        reason={bannedReason(join.error) ?? bannedReason(preview.error)}
-        wayOut={
-          <Link to="/" className={buttonClass({ size: "lg" })}>
-            {t("invite.toServers")}
-          </Link>
-        }
-      />
-    ) : (
-      <InviteNotLoaded
-        error={join.error ?? preview.error}
-        pending={preview.isFetching}
-        onRetry={() => void preview.refetch()}
-        wayOut={
-          <Link
-            to="/"
-            className={buttonClass({ variant: "ghost", size: "lg" })}
-          >
-            {t("invite.toServers")}
-          </Link>
-        }
-      />
-    );
-  }
-
-  const { server, member, expires_at, approval } = preview.data;
-
-  return (
-    <section className="lr-auth-card" aria-labelledby="invite-server-name">
-      <InviteServer
-        server={server}
-        tone={server.id}
-        lead={member ? t("invite.alreadyMember") : t("invite.invitedTo")}
-        expiry={member ? null : inviteExpiry(expires_at)}
-      />
-      <div className="auth-actions">
-        {member ? (
-          <Link
-            to="/s/$serverId"
-            params={{ serverId: server.id }}
-            className={buttonClass({ variant: "primary", size: "lg" })}
-          >
-            {t("invite.toServer")}
-          </Link>
-        ) : approval ? (
-          <JoinRequest code={code} serverId={server.id} approval={approval} />
-        ) : (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              join.mutate(code, {
-                onSuccess: (server) =>
-                  void navigate({
-                    to: "/s/$serverId",
-                    params: { serverId: server.id },
-                    replace: true,
-                  }),
-              });
-            }}
-            className="flex flex-col gap-3"
-          >
-            <FormError
-              message={join.error ? errorText(join.error) : null}
-              reference={
-                join.error instanceof ApiError
-                  ? shownReference(join.error)
-                  : null
-              }
-            />
-            <SubmitButton
-              size="lg"
-              pending={join.isPending}
-              pendingLabel={t("invite.joining")}
-            >
-              {t("invite.join")}
-            </SubmitButton>
-          </form>
-        )}
-        <OpenInDesktopApp code={code} />
-        <Link to="/" className={buttonClass({ variant: "ghost", size: "lg" })}>
-          {approval?.request ? t("invite.toServers") : tc("cancel")}
-        </Link>
-      </div>
-    </section>
-  );
-}
-
-/** The link leads to a request to join (GEL-153): the form, or how the one
- * sent before stands. */
-function JoinRequest({
-  code,
-  serverId,
-  approval,
-}: {
-  code: string;
-  serverId: string;
-  approval: InviteApproval;
-}) {
-  const t = useT(auth);
-  const td = useT(discovery);
-  const request = useRequestInvite(code);
-  const withdraw = useWithdrawRequest();
-  return (
-    <>
-      {/* Mounted all along, so that screen readers hear it change. */}
-      <div role="status">
-        {approval.request === "pending" ? (
-          <p>{t("invite.requested")}</p>
-        ) : approval.request === "declined" ? (
-          <p>
-            {td("actions.declined")}
-            {approval.retry_at
-              ? `. ${td("actions.declinedUntil", { date: formatDate(approval.retry_at) })}`
-              : null}
-          </p>
-        ) : null}
-      </div>
-      {approval.request === "pending" ? (
-        <Button
-          size="lg"
-          pending={withdraw.isPending}
-          pendingLabel={td("actions.withdraw")}
-          onClick={() =>
-            withdraw.mutate(serverId, {
-              onError: (error) => notifyError(error),
-            })
-          }
-        >
-          {td("actions.withdraw")}
-        </Button>
-      ) : approval.request === null ? (
-        <RequestJoinForm
-          asks={approval}
-          request={request}
-          lead={<p>{t("invite.needsApproval")}</p>}
-        />
-      ) : null}
-    </>
-  );
+/** Signed in while the page was open: the same dialog the link opens for
+ * whoever was before. */
+function SignedInInvite({ code }: { code: string }) {
+  useEffect(() => openJoinDialog(code), [code]);
+  return <Redirect to="/" replace />;
 }
 
 /** The app joins only after its own click on "Beitreten". */
@@ -341,7 +177,7 @@ function InviteServer({
       >
         <ServerIconFace
           url={server.icon_url}
-          fallback={initials(server.name)}
+          fallback={tileInitials(server.name)}
         />
       </span>
       <p>{lead}</p>
@@ -394,37 +230,14 @@ function InviteNotLoaded({
   );
 }
 
-function DeadInvite({
-  code,
-  text,
-  reason = null,
-  wayOut,
-}: {
-  /** The answer, where it says which kind of dead. */
-  code?: ApiErrorCode;
-  text: string;
-  /** Why the visitor is banned, if the moderator said. */
-  reason?: string | null;
-  wayOut: ReactNode;
-}) {
+function DeadInvite({ text, wayOut }: { text: string; wayOut: ReactNode }) {
   const t = useT(auth);
   return (
     <section className="lr-auth-card">
-      <h1>
-        {code === "banned" ? t("invite.bannedTitle") : t("invite.deadTitle")}
-      </h1>
+      <h1>{t("invite.deadTitle")}</h1>
       <div role="alert" className="auth-result">
         <p>{text}</p>
-        {/* A new link to a server you may not enter, or one the operator
-            blocked, would not help either. */}
-        {code === "banned" ? (
-          <>
-            {reason ? <p>{t("invite.bannedReason", { reason })}</p> : null}
-            <p className="auth-quiet">{t("invite.bannedLift")}</p>
-          </>
-        ) : code === "server_blocked" ? null : (
-          <p className="auth-quiet">{t("invite.askForNew")}</p>
-        )}
+        <p className="auth-quiet">{t("invite.askForNew")}</p>
       </div>
       <div className="auth-actions">{wayOut}</div>
     </section>

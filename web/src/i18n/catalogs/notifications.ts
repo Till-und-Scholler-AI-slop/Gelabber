@@ -26,32 +26,21 @@ export const notifications = defineCatalog(
     "alerts.soundBlocked": "Klicke irgendwo, um Töne zu erlauben",
 
     "offer.region": "Benachrichtigungen",
-    "offer.text":
-      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
-    "offer.textAllowed":
-      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?",
+    "offer.text": "Benachrichtigungen, wenn der Tab im Hintergrund ist?",
     "offer.accept": "Einschalten",
-    "offer.waiting": "Warte auf den Browser…",
+    "offer.waiting": "Warte auf den Browser …",
     "offer.dismiss": "Nicht jetzt",
-    "offer.on":
-      "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
-    "offer.blocked":
-      "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.",
-    "offer.failed":
-      "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
-    "permission.pushNotSetUp":
-      "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet.",
-    "permission.pushAfterAllow":
-      "Danach kommen Benachrichtigungen auch bei geschlossener App an, sofern der Server das unterstützt.",
-    "permission.whileRunning":
-      "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft.",
+    "offer.on": "Benachrichtigungen sind an.",
+    "offer.blocked": "Dein Browser blockiert Benachrichtigungen.",
+    "offer.failed": "Keine Antwort vom Browser. Versuche es noch einmal.",
+    "permission.pushNotSetUp": "Nur solange Gelabber geöffnet ist.",
+    "permission.pushAfterAllow": "Danach auch bei geschlossenem Gelabber.",
+    "permission.whileRunning": "Nur solange Gelabber im Hintergrund läuft.",
     "permission.allow": "Benachrichtigungen erlauben",
     "push.device": "Auch bei geschlossenem Gelabber",
     "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
-    "push.failed":
-      "Push konnte gerade nicht eingerichtet werden. Öffne die Einstellungen später noch einmal.",
-    "permission.failed":
-      "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
+    "push.failed": "Nicht eingerichtet. Versuche es später.",
+    "permission.failed": "Keine Antwort vom Browser. Versuche es noch einmal.",
 
     "privacy.title": "Meldungen",
     "privacy.hideContent": "Inhalt in Benachrichtigungen verbergen",
@@ -156,30 +145,21 @@ export const notifications = defineCatalog(
     "alerts.soundBlocked": "Click anywhere to allow sounds",
 
     "offer.region": "Notifications",
-    "offer.text":
-      "Want Gelabber to tell you about messages while this tab is in the background? Your browser will ask for permission next.",
-    "offer.textAllowed":
-      "Want Gelabber to tell you about messages while this tab is in the background?",
+    "offer.text": "Notifications while the tab is in the background?",
     "offer.accept": "Turn on",
     "offer.waiting": "Waiting for the browser…",
     "offer.dismiss": "Not now",
-    "offer.on":
-      "Notifications are on. You can change this under Settings → Notifications.",
-    "offer.blocked":
-      "Your browser blocks notifications. Settings → Notifications explains how to allow them.",
-    "offer.failed": "Could not ask for permission. Try again.",
-    "permission.pushNotSetUp":
-      "Notifications when Gelabber is closed are not set up on this instance.",
-    "permission.pushAfterAllow":
-      "Then notifications arrive even when the app is closed, if the server supports it.",
-    "permission.whileRunning":
-      "On this device, notifications only arrive while Gelabber runs in the background.",
+    "offer.on": "Notifications are on.",
+    "offer.blocked": "Your browser blocks notifications.",
+    "offer.failed": "No answer from the browser. Try again.",
+    "permission.pushNotSetUp": "Only while Gelabber is open.",
+    "permission.pushAfterAllow": "Then also while Gelabber is closed.",
+    "permission.whileRunning": "Only while Gelabber runs in the background.",
     "permission.allow": "Allow notifications",
     "push.device": "Also while Gelabber is closed",
     "push.unavailable": "This browser gets no push here.",
-    "push.failed":
-      "Push could not be set up right now. Open the settings again later.",
-    "permission.failed": "Could not ask for permission. Try again.",
+    "push.failed": "Not set up. Try again later.",
+    "permission.failed": "No answer from the browser. Try again.",
 
     "privacy.title": "Notifications",
     "privacy.hideContent": "Hide content in notifications",

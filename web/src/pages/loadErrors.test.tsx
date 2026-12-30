@@ -17,7 +17,9 @@ vi.mock("@tanstack/react-router", () => ({
     <a href={to}>{children}</a>
   ),
 }));
-vi.mock("../servers/queries.ts", () => ({
+vi.mock("../servers/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
+  useCreateServer: () => ({ mutate: () => {}, isPending: false }),
   useServer: () => fixture.server,
   useServers: () => fixture.servers,
 }));
@@ -58,9 +60,8 @@ vi.mock("../components/TypingBar.tsx", () => ({ TypingBar: () => null }));
 vi.mock("../voice/VoiceRoom.tsx", () => ({ VoiceRoom: () => null }));
 vi.mock("../voice/LiveHint.tsx", () => ({ LiveHint: () => null }));
 vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
-vi.mock("../components/ServerDialogs.tsx", () => ({
-  CreateServerDialog: () => null,
-  JoinServerForm: () => <form aria-label="Einladung" />,
+vi.mock("../discover/queries.ts", () => ({
+  useDirectoryStatus: () => ({ data: undefined }),
 }));
 
 import { ChannelPage } from "./ChannelPage.tsx";
@@ -82,9 +83,7 @@ describe("channel page load error", () => {
       refetch,
     };
     const html = renderToStaticMarkup(<ChannelPage />);
-    expect(html).toContain(
-      '<div role="alert">Dieser Kanal konnte nicht geladen werden.</div>',
-    );
+    expect(html).toContain('<div role="alert">Kanal nicht geladen.</div>');
     fixture.retry?.();
     expect(refetch).toHaveBeenCalledOnce();
   });
@@ -112,41 +111,29 @@ describe("workspace start page load error", () => {
     refetch: vi.fn(),
   };
 
-  it("mounts the failure as its own alert with a retry", () => {
-    fixture.servers = { ...base, isPending: true, isError: true };
+  it("offers a retry that asks for the servers again", () => {
+    const refetch = vi.fn(() => Promise.resolve());
+    fixture.servers = { ...base, isPending: true, isError: true, refetch };
     const html = renderToStaticMarkup(<WorkspaceIndexPage />);
-    expect(html).toMatch(
-      /<p role="alert"[^>]*>Die Server konnten nicht geladen werden\.<\/p>/,
-    );
-    expect(html).toContain('<button type="button" class=');
-    expect(html).toContain(">Erneut versuchen</button>");
+    expect(html).toContain('<div role="alert">Server nicht geladen.</div>');
+    expect(html).not.toContain("<form");
+    fixture.retry?.();
+    expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("disables the retry while it runs", () => {
-    fixture.servers = { ...base, isError: true, isFetching: true };
-    const html = renderToStaticMarkup(<WorkspaceIndexPage />);
-    expect(html).toMatch(
-      /<button[^>]*disabled=""[^>]*>Wird geladen…<\/button>/,
-    );
-  });
-
-  it("welcomes someone without a server with both ways in", () => {
+  it("asks someone without a server for the name of their own", () => {
     fixture.servers = { ...base, data: [] };
     const html = renderToStaticMarkup(<WorkspaceIndexPage />);
-    expect(html).toContain("Willkommen, Rafi");
-    expect(html).toContain("<h2>Eigenen Server erstellen</h2>");
-    expect(html).toMatch(/ui-button--primary[^>]*>Server erstellen<\/button>/);
-    expect(html).toContain("<h2>Server beitreten</h2>");
-    expect(html).toContain('<form aria-label="Einladung">');
+    expect(html).toContain("Wie heißt dein Server?</h1>");
+    expect(html).toContain('value="Rafis Runde"');
+    expect(html).toContain("Ich habe eine Einladung</button>");
     expect(html).not.toContain('role="alert"');
-    expect(html).not.toContain("Erneut versuchen");
   });
 
-  it("holds the place of the welcome while the list loads", () => {
+  it("holds the place of the page while the list loads", () => {
     fixture.servers = { ...base, isPending: true };
     const html = renderToStaticMarkup(<WorkspaceIndexPage />);
     expect(html).toContain("ui-main-skeleton--overview");
-    expect(html).toContain("Wird geladen…");
-    expect(html).not.toContain("Willkommen");
+    expect(html).not.toContain("Wie heißt");
   });
 });

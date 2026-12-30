@@ -107,7 +107,7 @@ it("says a member's username on hover (GEL-269)", async () => {
   await show([member("Ada")], []);
   await expect
     .element(page.getByRole("button", { name: "Profil von Ada, Inhaber" }))
-    .toHaveAttribute("title", "Profil von Ada, Inhaber · @ada");
+    .toHaveAttribute("title", "Profil von Ada, Inhaber, @ada");
 });
 
 // GEL-98: the tag is part of the row's name; a click on it opens the

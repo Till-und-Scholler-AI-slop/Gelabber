@@ -360,11 +360,7 @@ describe("Sicherheit → Passkeys", () => {
     await expect.element(remove).toHaveAttribute("aria-disabled", "true");
     await userEvent.hover(remove);
     await expect
-      .element(
-        page.getByText(
-          "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
-        ),
-      )
+      .element(page.getByText("Lege zuerst ein Passwort fest."))
       .toBeVisible();
     // Playwright waits for an aria-disabled button to be enabled.
     await userEvent.click(remove, { force: true });

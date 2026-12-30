@@ -7,7 +7,7 @@ import { feedback } from "../i18n/catalogs/feedback.ts";
 import { language } from "../i18n/catalogs/language.ts";
 import type { FeedbackContext, FeedbackEntry } from "./types.ts";
 
-/** "Web-App · Linux · 0.10.0 · Deutsch · /s/…": what went along, in a line. */
+/** "Web-App, Linux, 0.10.0, Deutsch, /s/…": what went along, in a line. */
 export function sentAlongLine(context: FeedbackContext): string {
   return [
     translate(
@@ -20,7 +20,7 @@ export function sentAlongLine(context: FeedbackContext): string {
     context.app_version,
     translate(language, `option.${context.locale}`),
     context.page,
-  ].join(" · ");
+  ].join(", ");
 }
 
 /** `marks` with the new messages of `entries` added; the same set when

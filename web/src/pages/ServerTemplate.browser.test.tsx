@@ -111,9 +111,7 @@ it("syncs through the same dialog, and says when the server is too large", async
   await sync.click();
   await expect
     .element(dialog.getByRole("alert"))
-    .toHaveTextContent(
-      "Der Server hat zu viele Kanäle und Kategorien für eine Vorlage, höchstens 500 gehen.",
-    );
+    .toHaveTextContent("Zu viele Kanäle, höchstens 500.");
 
   api.syncTemplate.mockResolvedValue({
     ...LINK,

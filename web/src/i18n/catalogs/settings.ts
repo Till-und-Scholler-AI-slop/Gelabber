@@ -15,7 +15,7 @@ export const settings = defineCatalog(
     "search.label": "Suchen",
     "search.results": "Treffer",
     "search.nothing": "Nichts gefunden",
-    "areaPart.failed": "Dieser Bereich konnte nicht geladen werden.",
+    "areaPart.failed": "Bereich nicht geladen.",
 
     "group.account": "Konto",
     "group.app": "App",
@@ -114,14 +114,14 @@ export const settings = defineCatalog(
     "chat.spoilers.always": "Immer",
 
     "profile.upload": "Bild hochladen",
-    "profile.uploading": "Lädt hoch…",
+    "profile.uploading": "Wird hochgeladen …",
     "profile.pickLabel": "Avatar-Bild auswählen",
     "profile.name": "Name",
     "profile.address": "Von Webadresse",
     "profile.address.label": "Webadresse des Bildes",
     "profile.address.hint": "Andere laden das Bild direkt von dieser Seite.",
     "profile.address.use": "Übernehmen",
-    "profile.saving": "Speichern…",
+    "profile.saving": "Wird gespeichert …",
     "profile.formLabel": "Profil bearbeiten",
     "profile.usernameHint": "Zweimal in 7 Tagen änderbar.",
     "profile.picture": "Profilbild",
@@ -143,7 +143,7 @@ export const settings = defineCatalog(
     "profile.tag.hint":
       "Es steht in Nachrichten, in der Mitgliederliste und in deinem Profil. Alle, die deinen Namen dort sehen, sehen damit auch, dass du zu diesem Server gehörst.",
     "profile.tag.none": "Kein Tag",
-    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.option": "{tag}, {server}",
     "profile.tag.hidden": "Zurzeit nicht sichtbar",
     "profile.tag.hiddenHint":
       "Der Server deines Tags steht gerade nicht im Verzeichnis oder hat kein Tag mehr. Das Tag erscheint wieder, sobald sich das ändert.",
@@ -169,7 +169,7 @@ export const settings = defineCatalog(
     "security.newPassword": "Neues Passwort",
     "security.newPasswordHint": "Andere Geräte werden dabei abgemeldet.",
     "security.change": "Passwort ändern",
-    "security.changing": "Ändern…",
+    "security.changing": "Ändern …",
     "security.changed": "Geändert. Andere Geräte sind abgemeldet.",
     "security.signIn.title": "Anmeldung",
     "security.data": "Deine Daten",
@@ -181,7 +181,7 @@ export const settings = defineCatalog(
     "security.signIn.password.set": "Festlegen",
     "security.signIn.password.setTitle": "Passwort festlegen",
     "security.signIn.password.setSubmit": "Passwort festlegen",
-    "security.signIn.password.setting": "Festlegen…",
+    "security.signIn.password.setting": "Festlegen …",
     "security.signIn.password.setDone":
       "Festgelegt. Andere Geräte sind abgemeldet.",
     "security.signIn.reauth": "Mit {provider} bestätigen",
@@ -194,7 +194,7 @@ export const settings = defineCatalog(
     "security.signIn.provider.notConnected": "Nicht verbunden.",
     "security.signIn.provider.connect": "Verbinden",
     "security.signIn.provider.disconnect": "Trennen",
-    "security.signIn.provider.disconnecting": "Trennen…",
+    "security.signIn.provider.disconnecting": "Trennen …",
     "security.signIn.provider.justConnected": "{provider} ist jetzt verbunden.",
     "security.signIn.provider.disconnected": "Getrennt.",
     "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
@@ -202,7 +202,7 @@ export const settings = defineCatalog(
     "security.passkeys": "Passkeys",
     "security.passkeys.lead": "Anmelden ohne Passwort, etwa mit Fingerabdruck.",
     "security.passkeys.add": "Passkey hinzufügen",
-    "security.passkeys.adding": "Warte auf den Passkey…",
+    "security.passkeys.adding": "Warte auf den Passkey …",
     "security.passkeys.addLead":
       "Danach fragt dein Browser nach Fingerabdruck, Gesicht, Bildschirmsperre oder Sicherheitsschlüssel.",
     "security.passkeys.nameHint": "Zum Beispiel „MacBook“ oder „YubiKey“.",
@@ -215,7 +215,7 @@ export const settings = defineCatalog(
       "Hinzugefügt am {added}. Zuletzt verwendet am {used}.",
     "security.passkeys.unused": "Hinzugefügt am {added}. Noch nicht verwendet.",
     "security.passkeys.remove": "Entfernen",
-    "security.passkeys.removing": "Entfernen…",
+    "security.passkeys.removing": "Entfernen …",
     "security.passkeys.removeTitle": "Passkey „{name}“ entfernen?",
     "security.passkeys.removeLead":
       "Mit diesem Passkey kannst du dich danach nicht mehr anmelden.",
@@ -236,7 +236,7 @@ export const settings = defineCatalog(
     "security.twoFactor.setUp.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "security.twoFactor.setUp.next": "Weiter",
-    "security.twoFactor.setUp.loading": "Lädt…",
+    "security.twoFactor.setUp.loading": "Lädt …",
     "security.twoFactor.setUp.scan":
       "Scanne den Code oder gib den Schlüssel ein.",
     "security.twoFactor.setUp.qr": "QR-Code für die Authenticator-App",
@@ -244,7 +244,7 @@ export const settings = defineCatalog(
     "security.twoFactor.setUp.copySecret": "Schlüssel kopieren",
     "security.twoFactor.setUp.code": "Code aus der App",
     "security.twoFactor.setUp.submit": "Einrichten",
-    "security.twoFactor.setUp.submitting": "Einrichten…",
+    "security.twoFactor.setUp.submitting": "Einrichten …",
     "security.twoFactor.code": "Code aus der Authenticator-App",
     "security.twoFactor.codeHint":
       "Ohne die App geht auch ein Wiederherstellungscode.",
@@ -261,11 +261,11 @@ export const settings = defineCatalog(
     "security.twoFactor.newCodes.lead":
       "Die alten Codes gehen danach nicht mehr.",
     "security.twoFactor.newCodes.submit": "Codes erstellen",
-    "security.twoFactor.newCodes.submitting": "Codes werden erstellt…",
+    "security.twoFactor.newCodes.submitting": "Codes werden erstellt …",
     "security.twoFactor.turnOff.title": "Authenticator-App abschalten",
     "security.twoFactor.turnOff.lead":
       "Beim Anmelden reicht dann dein Passwort.",
-    "security.twoFactor.turnOff.submitting": "Abschalten…",
+    "security.twoFactor.turnOff.submitting": "Abschalten …",
     "security.signIn.connect.title": "{provider} verbinden",
     "security.signIn.connect.lead": "Bestätige mit deinem Passwort.",
     "security.signIn.connect.submit": "Weiter zu {provider}",
@@ -348,9 +348,9 @@ export const settings = defineCatalog(
     "about.legal.imprint": "Impressum",
     "about.legal.privacy": "Datenschutz",
     "about.legal.terms": "Nutzungsbedingungen",
-    "about.legal.none":
-      "Diese Instanz hat kein Impressum, keine Datenschutzerklärung und keine Nutzungsbedingungen veröffentlicht.",
+    "about.legal.none": "Nichts veröffentlicht.",
     "about.licences.title": "Lizenzen Dritter",
+    "about.licences.emoji": "Emoji",
 
     "privacy.requests.title": "Wer dich erreicht",
     "privacy.requests.messages": "Nachrichtenanfragen von Servermitgliedern",
@@ -383,7 +383,7 @@ export const settings = defineCatalog(
     "search.label": "Search",
     "search.results": "Results",
     "search.nothing": "Nothing found",
-    "areaPart.failed": "This area could not be loaded.",
+    "areaPart.failed": "Area not loaded.",
 
     "group.account": "Account",
     "group.app": "App",
@@ -507,7 +507,7 @@ export const settings = defineCatalog(
     "profile.tag.hint":
       "It shows in messages, in the member list and on your profile. Everyone who sees your name there also sees that you belong to this server.",
     "profile.tag.none": "No tag",
-    "profile.tag.option": "{tag} · {server}",
+    "profile.tag.option": "{tag}, {server}",
     "profile.tag.hidden": "Not visible at the moment",
     "profile.tag.hiddenHint":
       "The server of your tag is not in the directory at the moment or no longer has a tag. Your tag shows again once that changes.",
@@ -706,9 +706,9 @@ export const settings = defineCatalog(
     "about.legal.imprint": "Imprint",
     "about.legal.privacy": "Privacy",
     "about.legal.terms": "Terms",
-    "about.legal.none":
-      "This instance has published no imprint, privacy policy or terms.",
+    "about.legal.none": "Nothing published.",
     "about.licences.title": "Third-party licences",
+    "about.licences.emoji": "Emoji",
 
     "privacy.requests.title": "Who can reach you",
     "privacy.requests.messages": "Message requests from server members",

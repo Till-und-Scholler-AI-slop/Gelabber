@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import { auditText } from "./auditText.ts";
+import { auditGroups, auditText } from "./auditText.ts";
 import type { AuditEntry } from "./types.ts";
 
 const ada = { id: "ada", name: "Ada", avatar_url: null };
@@ -22,6 +22,42 @@ const entry = (overrides: Partial<AuditEntry>): AuditEntry => ({
 afterEach(() => {
   vi.useRealTimers();
   setLocale("de", { persist: false });
+});
+
+describe("entries that say the same", () => {
+  const given = (id: number, user: AuditEntry["user"], role = "Moderation") =>
+    entry({
+      id,
+      action: "member.role_add",
+      user,
+      target: { id: "r1", name: role },
+    });
+  const cem = { id: "cem", name: "Cem", avatar_url: null };
+  const shown = (entries: AuditEntry[]) =>
+    auditGroups(entries).map(({ entry, users }) => [
+      entry.id,
+      users.map((user) => user?.name),
+    ]);
+
+  it("are one, with everyone it was done to, while they follow each other", () => {
+    expect(shown([given(5, bob), given(4, cem), given(3, bob)])).toEqual([
+      [5, ["Bob", "Cem"]],
+    ]);
+    expect(
+      shown([given(5, bob), given(4, cem, "Technik"), given(3, cem)]),
+    ).toEqual([
+      [5, ["Bob"]],
+      [4, ["Cem"]],
+      [3, ["Cem"]],
+    ]);
+  });
+
+  it("stay apart when they name no one, such as two channels' changes", () => {
+    const renamed = { target: { id: "c1", name: "chat" } };
+    expect(
+      auditGroups([entry({ id: 2, ...renamed }), entry({ id: 1, ...renamed })]),
+    ).toHaveLength(2);
+  });
 });
 
 describe("an audit entry's text", () => {

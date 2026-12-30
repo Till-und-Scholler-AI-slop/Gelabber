@@ -31,21 +31,19 @@ import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
-import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { KeyIcon, QrCodeIcon } from "../components/Icons.tsx";
+import { KeyIcon } from "../components/Icons.tsx";
 import { formatDate } from "../i18n/format.ts";
 import { DesktopAppDisclosure } from "../pwa/DesktopApp.tsx";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
-import { InviteContextBanner } from "./AuthLayout.tsx";
 import { ConfirmationHelp } from "./ConfirmationHelp.tsx";
 import { DeviceSignInPanel } from "./DeviceSignInPanel.tsx";
 import { RestoreAccountDialog } from "./RestoreAccountDialog.tsx";
 
-/** The banner for each way a session ends (GEL-83). */
+/** The line for each way a session ends (GEL-83). */
 const REASON_TEXT = {
   expired: "login.sessionExpired",
   signed_out: "login.signedOut",
@@ -93,7 +91,6 @@ export function LoginPage() {
   const [withDevice, setWithDevice] = useState(false);
   const installHint = useInstallation(installHintUseful);
   const accountMail = useAccountMailStatus();
-  const invited = isInviteRedirect(redirect);
   // Why this page's last sign-in was refused, for the confirmation help.
   const [refusal, setRefusal] = useState<ApiErrorCode | null>(null);
   // Why, until when and whom to ask, when it was a disabled account.
@@ -198,6 +195,16 @@ export function LoginPage() {
   };
 
   const typedEmail = email.trim();
+  // One line under the heading: why the visitor is here.
+  const notice = reason
+    ? reason === "deleted" && until
+      ? t("notice.deletionScheduled", { date: formatDate(until) })
+      : t(REASON_TEXT[reason])
+    : approvesDevice(redirect)
+      ? t("login.approveDevice")
+      : isInviteRedirect(redirect)
+        ? t("layout.inviteBanner")
+        : null;
 
   if (withDevice)
     return (
@@ -215,33 +222,14 @@ export function LoginPage() {
 
   return (
     <section className="lr-auth-card">
-      {invited ? <InviteContextBanner /> : null}
-      {reason ? (
-        <p role="status" className="auth-banner">
-          {reason === "deleted" && until
-            ? t("notice.deletionScheduled", { date: formatDate(until) })
-            : t(REASON_TEXT[reason])}
-        </p>
-      ) : null}
-      {approvesDevice(redirect) ? (
-        <p role="status" className="auth-banner">
-          {t("login.approveDevice")}
-        </p>
-      ) : null}
       <h1>{t("login.title")}</h1>
-      <SignedInAccounts redirect={redirect} />
-      {invited ? (
-        <>
-          <p className="auth-lead">{t("login.newHere")}</p>
-          <Link
-            to="/register"
-            search={{ redirect }}
-            className={buttonClass({ size: "lg", className: "mt-3" })}
-          >
-            {t("login.createAccount")}
-          </Link>
-        </>
-      ) : (
+      {notice ? (
+        <p role="status" className="auth-lead">
+          {notice}
+        </p>
+      ) : null}
+      {/* Whoever was signed in here has an account. */}
+      {reason ? null : (
         <p className="auth-lead">
           {t("login.noAccount")}{" "}
           <Link
@@ -253,6 +241,7 @@ export function LoginPage() {
           </Link>
         </p>
       )}
+      <SignedInAccounts redirect={redirect} />
       <ProviderSignIn
         action="sign_in"
         redirect={redirect}
@@ -338,27 +327,22 @@ export function LoginPage() {
           {t("login.submit")}
         </SubmitButton>
         <p className="auth-recovery">
-          {accountMail === true ? (
-            <Link
-              to="/forgot-password"
-              search={typedEmail ? { email: typedEmail } : {}}
-              className="auth-link"
-            >
-              {t("page.forgotPassword")}
-            </Link>
-          ) : accountMail === false ? (
-            t("login.forgotPasswordNoMail")
-          ) : null}
+          <Link
+            to="/forgot-password"
+            search={typedEmail ? { email: typedEmail } : {}}
+            className="auth-link"
+          >
+            {t("page.forgotPassword")}
+          </Link>
+          <button
+            type="button"
+            className="auth-link"
+            onClick={() => setWithDevice(true)}
+          >
+            {t("deviceSignIn.open")}
+          </button>
         </p>
       </form>
-      <Button
-        size="lg"
-        className="auth-device-sign-in"
-        icon={<QrCodeIcon size={20} />}
-        onClick={() => setWithDevice(true)}
-      >
-        {t("deviceSignIn.open")}
-      </Button>
       {installHint && <InstallDisclosure />}
       <DesktopAppDisclosure />
       <RestoreAccountDialog

@@ -48,7 +48,7 @@ describe("invite input", () => {
       },
     });
     expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
-      "Dieser Link gehört zu einem anderen Gelabber-Server.",
+      "Dieser Link gehört zu einer anderen Adresse.",
     );
   });
 
@@ -143,7 +143,7 @@ describe("invite input and expiry in English", () => {
   it("says what is wrong and when a link runs out", () => {
     setLocale("en", { persist: false });
     expect(inviteInputMessage({ error: "foreign", invite: null })).toBe(
-      "This link belongs to another Gelabber server.",
+      "This link belongs to another address.",
     );
     expect(inviteExpiry(at(86_400_000), now)).toBe("expires tomorrow");
     expect(inviteExpiry(at(3 * 3_600_000), now)).toBe("expires in 3 hours");

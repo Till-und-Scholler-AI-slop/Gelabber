@@ -1,4 +1,4 @@
-// GEL-196: "Springen zu …" in the header of the channel list and of the
+// GEL-196: "Suche" in the header of the channel list and of the
 // direct messages opens the quick switcher, also from the phone's drawer.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -21,7 +21,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../friends/queries.ts", () => ({
-  usePendingRequests: () => ({ friends: 0, messages: 0 }),
+  usePendingRequestCount: () => 0,
 }));
 vi.mock("../operatorMessages/OperatorConversation.tsx", () => ({
   OperatorConversationEntry: () => null,

@@ -126,8 +126,7 @@ export const voiceSettings = defineCatalog(
     "upload.customLimitError":
       "Erlaubt sind {min} bis {max} Mbit/s. Bis dahin gilt weiter {limit}.",
     "mode.enhanced": "Standard",
-    "mode.enhancedHint":
-      "Lokale Rauschunterdrückung (RNNoise) und Auto-Gain; Browserfilter als Ersatz",
+    "mode.enhancedHint": "Filtert Rauschen auf diesem Gerät.",
     "mode.strong": "Stark",
     "mode.strongHint": "Filtert auch Tippen und Klicken.",
     "mode.browser": "Browserfilter",
@@ -221,37 +220,28 @@ export const voiceSettings = defineCatalog(
     "micTest.inputClip": "Eingang, unbearbeitet",
     "micTest.deleteClips": "Aufnahmen löschen",
     "micTest.error.notAllowed":
-      "Der Mikrofonzugriff wurde nicht erlaubt. Du kannst die Berechtigung in den Browser-Einstellungen ändern und es erneut versuchen.",
-    "micTest.error.notFound":
-      "Es wurde kein Mikrofon gefunden. Schließe ein Mikrofon an und versuche es erneut.",
+      "Kein Zugriff auf das Mikrofon. Erlaube ihn im Browser.",
+    "micTest.error.notFound": "Kein Mikrofon gefunden. Schließ eins an.",
     "micTest.error.notReadable":
-      "Das Mikrofon ist gerade nicht verfügbar. Prüfe, ob eine andere Anwendung darauf zugreift.",
-    "micTest.error.security":
-      "Der Browser erlaubt hier keinen Mikrofonzugriff. Der Test benötigt eine sichere Verbindung oder localhost.",
-    "micTest.error.unsupported":
-      "Dein Browser unterstützt hier keinen Mikrofonzugriff. Nutze einen aktuellen Browser mit HTTPS oder localhost.",
-    "micTest.error.ended":
-      "Die Mikrofonverbindung wurde beendet. Du kannst den Test erneut starten.",
-    "micTest.error.failed":
-      "Der Mikrofontest konnte nicht gestartet werden. Prüfe dein Audiogerät und versuche es erneut.",
-    "micTest.allowBrowser":
-      "Bitte erlaube den lokalen Mikrofonzugriff im Browser.",
+      "Mikrofon nicht verfügbar. Nutzt es eine andere App?",
+    "micTest.error.security": "Mikrofone gehen nur über https://.",
+    "micTest.error.unsupported": "Dieser Browser kann kein Mikrofon nutzen.",
+    "micTest.error.ended": "Mikrofon getrennt. Starte den Test noch einmal.",
+    "micTest.error.failed": "Test nicht gestartet. Prüfe dein Mikrofon.",
+    "micTest.allowBrowser": "Erlaube das Mikrofon im Browser.",
     "micTest.speak": "Sprich, um den Pegel zu prüfen.",
-    "micTest.silent":
-      "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.",
-    "micTest.allow": "Bitte erlaube den lokalen Mikrofonzugriff.",
+    "micTest.silent": "Dein Mikrofon ist still. Wähle ein anderes.",
+    "micTest.allow": "Erlaube das Mikrofon.",
     "micTest.error.noiseFilter":
-      "Rauschfilter ausgefallen. Beende den Test und starte ihn erneut.",
+      "Rauschfilter ausgefallen. Starte den Test noch einmal.",
     "micTest.error.connectionEnded":
-      "Mikrofonverbindung beendet. Starte den Test erneut.",
+      "Mikrofon getrennt. Starte den Test noch einmal.",
     "micTest.error.denied":
-      "Mikrofonzugriff nicht erlaubt. Prüfe die Browserberechtigung.",
-    "micTest.error.startFailed":
-      "Mikrofontest konnte nicht starten. Prüfe Gerät und Berechtigung.",
+      "Kein Zugriff auf das Mikrofon. Erlaube ihn im Browser.",
+    "micTest.error.startFailed": "Test nicht gestartet. Prüfe dein Mikrofon.",
     "micTest.recordingUnsupported":
       "Dieser Browser unterstützt keine lokale Aufnahme.",
-    "micTest.recordingFailed":
-      "Aufnahme fehlgeschlagen; Mikrofontest läuft weiter.",
+    "micTest.recordingFailed": "Nicht aufgenommen. Der Test läuft weiter.",
     "micTest.recordingUnsupportedHere":
       "Lokale Aufnahme wird hier nicht unterstützt.",
     "quick.callSettings": "Anrufeinstellungen",
@@ -263,12 +253,12 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "Ohne Taste bleibst du stumm.",
     "ptt.onlyHere":
       "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
-    "quick.allSettings": "Alle Audioeinstellungen →",
+    "quick.allSettings": "Alle Audioeinstellungen",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
     "quick.noSignal": "Kein Signal von diesem Gerät.",
     "quick.noOtherMic": "Kein weiteres Mikrofon gefunden.",
-    "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät (RNNoise).",
+    "quick.filterHint.enhanced": "Filtert Rauschen auf diesem Gerät.",
     "quick.filterHint.strong":
       "Filtert auch Tippen und Klicken. Braucht mehr Rechenleistung, 10 ms mehr Verzögerung.",
     "quick.filterHint.browser": "Der Rauschfilter deines Browsers.",
@@ -279,12 +269,11 @@ export const voiceSettings = defineCatalog(
     "fallback.running.none":
       "„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an.",
     "fallback.reason.slow":
-      "Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.",
+      "Dieses Gerät ist zu langsam. Schließe andere Programme.",
     "fallback.reason.underrun":
-      "Der Filter kam mit dem Ton nicht hinterher. Schließe andere Programme und versuche es erneut.",
-    "fallback.reason.error": "Der Filter ist ausgefallen. Versuche es erneut.",
-    "fallback.reason.load":
-      "Der Filter konnte nicht geladen werden. Prüfe deine Internetverbindung und versuche es erneut.",
+      "Der Filter kam nicht hinterher. Schließe andere Programme.",
+    "fallback.reason.error": "Der Filter ist ausgefallen.",
+    "fallback.reason.load": "Filter nicht geladen.",
     "fallback.reason.unsupported":
       "Dieser Browser kann ihn nicht ausführen. Nimm einen aktuellen Browser oder die Desktop-App.",
     "fallback.retry": "Erneut versuchen",
@@ -411,8 +400,7 @@ export const voiceSettings = defineCatalog(
     "upload.customLimitError":
       "Enter {min} to {max} Mbit/s. Until then, {limit} still applies.",
     "mode.enhanced": "Standard",
-    "mode.enhancedHint":
-      "Local noise suppression (RNNoise) and auto gain; browser filters as a fallback",
+    "mode.enhancedHint": "Filters noise on this device.",
     "mode.strong": "Strong",
     "mode.strongHint": "Filters typing and clicking too.",
     "mode.browser": "Browser filters",
@@ -503,37 +491,27 @@ export const voiceSettings = defineCatalog(
     "micTest.inputClip": "Input, unprocessed",
     "micTest.deleteClips": "Delete recordings",
     "micTest.error.notAllowed":
-      "Microphone access was not allowed. You can change the permission in your browser settings and try again.",
-    "micTest.error.notFound":
-      "No microphone was found. Connect a microphone and try again.",
+      "No access to the microphone. Allow it in the browser.",
+    "micTest.error.notFound": "No microphone found. Connect one.",
     "micTest.error.notReadable":
-      "The microphone isn’t available right now. Check whether another app is using it.",
-    "micTest.error.security":
-      "Your browser doesn’t allow microphone access here. The test needs a secure connection or localhost.",
-    "micTest.error.unsupported":
-      "Your browser doesn’t support microphone access here. Use a current browser with HTTPS or localhost.",
-    "micTest.error.ended":
-      "The microphone connection ended. You can start the test again.",
-    "micTest.error.failed":
-      "The microphone test could not start. Check your audio device and try again.",
-    "micTest.allowBrowser":
-      "Please allow local microphone access in your browser.",
+      "Microphone not available. Is another app using it?",
+    "micTest.error.security": "Microphones only work over https://.",
+    "micTest.error.unsupported": "This browser can’t use a microphone.",
+    "micTest.error.ended": "Microphone disconnected. Start the test again.",
+    "micTest.error.failed": "Test not started. Check your microphone.",
+    "micTest.allowBrowser": "Allow the microphone in the browser.",
     "micTest.speak": "Speak to check the level.",
-    "micTest.silent":
-      "Your microphone isn’t picking up any sound. Check the device or choose another one.",
-    "micTest.allow": "Please allow local microphone access.",
-    "micTest.error.noiseFilter":
-      "Noise filter failed. Stop the test and start it again.",
+    "micTest.silent": "Your microphone is silent. Choose another one.",
+    "micTest.allow": "Allow the microphone.",
+    "micTest.error.noiseFilter": "Noise filter failed. Start the test again.",
     "micTest.error.connectionEnded":
-      "Microphone connection ended. Start the test again.",
+      "Microphone disconnected. Start the test again.",
     "micTest.error.denied":
-      "Microphone access not allowed. Check the browser permission.",
-    "micTest.error.startFailed":
-      "The microphone test couldn’t start. Check the device and permission.",
+      "No access to the microphone. Allow it in the browser.",
+    "micTest.error.startFailed": "Test not started. Check your microphone.",
     "micTest.recordingUnsupported":
       "This browser doesn’t support local recording.",
-    "micTest.recordingFailed":
-      "Recording failed; the microphone test keeps running.",
+    "micTest.recordingFailed": "Not recorded. The test keeps running.",
     "micTest.recordingUnsupportedHere": "Local recording isn’t supported here.",
     "quick.callSettings": "Call settings",
     "quick.unmuteLiveSound": "Unmute Live audio",
@@ -544,12 +522,12 @@ export const voiceSettings = defineCatalog(
     "quick.noKey": "Without a key you stay muted.",
     "ptt.onlyHere":
       "This server doesn’t allow voice activity, so only push to talk works here. Your choice applies again on other servers.",
-    "quick.allSettings": "All audio settings →",
+    "quick.allSettings": "All audio settings",
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",
     "quick.noSignal": "No signal from this device.",
     "quick.noOtherMic": "No other microphone found.",
-    "quick.filterHint.enhanced": "Filters noise on this device (RNNoise).",
+    "quick.filterHint.enhanced": "Filters noise on this device.",
     "quick.filterHint.strong":
       "Also filters typing and clicks. Needs more computing power and adds 10 ms of delay.",
     "quick.filterHint.browser": "Your browser's own noise filter.",
@@ -558,13 +536,11 @@ export const voiceSettings = defineCatalog(
     "fallback.running.browser":
       "Your browser’s noise filters are running instead of “{chosen}”.",
     "fallback.running.none": "“{chosen}” isn’t running: no noise filter is on.",
-    "fallback.reason.slow":
-      "This device is too slow for it. Close other programs and try again.",
+    "fallback.reason.slow": "This device is too slow. Close other programs.",
     "fallback.reason.underrun":
-      "The filter couldn’t keep up with the audio. Close other programs and try again.",
-    "fallback.reason.error": "The filter stopped working. Try again.",
-    "fallback.reason.load":
-      "The filter couldn’t be loaded. Check your internet connection and try again.",
+      "The filter couldn’t keep up. Close other programs.",
+    "fallback.reason.error": "The filter stopped working.",
+    "fallback.reason.load": "Filter not loaded.",
     "fallback.reason.unsupported":
       "This browser can’t run it. Use a current browser or the desktop app.",
     "fallback.retry": "Try again",

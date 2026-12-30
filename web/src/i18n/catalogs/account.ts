@@ -24,7 +24,7 @@ export const account = defineCatalog(
       other: "vor {count} Tagen",
     },
     "devices.signOut": "Abmelden",
-    "devices.signingOut": "Abmelden…",
+    "devices.signingOut": "Abmelden …",
     "devices.others": "Alle anderen Geräte",
     "devices.unknownHint": "Unbekanntes Gerät? Abmelden und Passwort ändern.",
     "devices.others.title": "Alle anderen Geräte abmelden?",
@@ -46,15 +46,15 @@ export const account = defineCatalog(
     "approve.cameraFailed":
       "Die Kamera lässt sich nicht verwenden. Gib den Code ein.",
     "approve.lookup": "Weiter",
-    "approve.lookingUp": "Wird gesucht…",
+    "approve.lookingUp": "Wird gesucht …",
     "approve.device": "{device}, {when}",
     "approve.question": "Dieses Gerät anmelden?",
     "approve.warning":
       "Melde nur Geräte an, die du gerade selbst benutzt. Gib nie einen Code ein, den dir jemand geschickt hat.",
     "approve.submit": "Anmelden",
-    "approve.submitting": "Anmelden…",
+    "approve.submitting": "Anmelden …",
     "approve.passkey": "Passkey verwenden",
-    "approve.passkeyWaiting": "Warte auf den Passkey…",
+    "approve.passkeyWaiting": "Warte auf den Passkey …",
     "approve.passkeyCancelled":
       "Die Bestätigung mit dem Passkey wurde abgebrochen.",
     "approve.done": "Das Gerät ist angemeldet.",
@@ -75,7 +75,7 @@ export const account = defineCatalog(
       "Das Archiv wäre größer als {size}. Wähle weniger aus und versuche es erneut.",
     "export.request": "Export anfordern",
     "export.ask": "Anfordern",
-    "export.building": "Wird erstellt…",
+    "export.building": "Wird erstellt …",
     "export.download": "Herunterladen",
     "export.retry": "Erneut anfordern",
     "export.new": "Neuer Export",
@@ -95,7 +95,7 @@ export const account = defineCatalog(
     "deactivate.confirm.lead":
       "Du wirst überall abgemeldet. Beim nächsten Anmelden ist alles wieder da.",
     "deactivate.submit": "Deaktivieren",
-    "deactivate.deactivating": "Deaktivieren…",
+    "deactivate.deactivating": "Deaktivieren …",
 
     "delete.title": "Konto löschen",
     "delete.hint": "Lässt sich nicht rückgängig machen.",
@@ -127,7 +127,7 @@ export const account = defineCatalog(
     "delete.emailWrong": "Das ist nicht die Adresse deines Kontos.",
     "delete.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
-    "delete.deleting": "Löschen…",
+    "delete.deleting": "Löschen …",
   },
   {
     "devices.loadFailed": "Devices not loaded.",

@@ -197,7 +197,7 @@ describe("E-Mail ändern", () => {
     await expect
       .element(dialog().getByLabelText("Neue E-Mail-Adresse"))
       .toHaveAccessibleDescription(
-        "Diese E-Mail-Adresse ist schon registriert.",
+        "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
       );
     expect(useSession.getState().user?.email).toBe(lena.email);
   });

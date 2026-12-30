@@ -148,96 +148,95 @@
   }
 }
 
-/* AddServerDialog: two big choices. */
+/* AddServerDialog: the two ways to a server, as rows. */
 .add-server-choices {
   display: grid;
-  gap: var(--lr-space-2);
+  gap: 2px;
 }
 .add-server-choice {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--lr-space-3);
-  min-height: 64px;
-  padding: var(--lr-space-3) var(--lr-space-4);
-  border: 1px solid var(--lr-border-strong);
-  border-radius: var(--lr-radius-md);
-  background: var(--lr-panel);
+  min-height: 44px;
+  margin-inline: calc(-1 * var(--lr-space-3));
+  padding: 0 var(--lr-space-3);
+  border-radius: var(--lr-radius-sm);
   color: var(--lr-text);
+  font: var(--lr-type-ui);
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color var(--lr-dur-fast) var(--lr-ease),
-    border-color var(--lr-dur-fast) var(--lr-ease);
+  transition: background-color var(--lr-dur-fast) var(--lr-ease);
 }
 .add-server-choice:hover {
-  border-color: var(--lr-accent);
   background: var(--lr-hover);
 }
 .add-server-choice > svg {
   flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--lr-accent-text);
-}
-.add-server-choice > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.add-server-choice strong {
-  font: var(--lr-type-title-sm);
-  font-size: 14px;
-}
-.add-server-choice small {
   color: var(--lr-muted);
-  font: var(--lr-type-meta);
-}
-
-.create-server-picture {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
 }
 
 /* JoinServerForm */
 .join-server {
   display: flex;
   flex-direction: column;
-  gap: var(--lr-space-5);
+  gap: var(--lr-space-4);
 }
-/* The example's link breaks rather than overflows. */
-.join-server .ui-hint {
-  overflow-wrap: anywhere;
-}
-.join-server__foreign {
+.join-server__foreign,
+.join-server__discover {
   align-self: flex-start;
 }
 .join-server__discover {
-  align-self: flex-start;
   color: var(--lr-accent-text);
   font: var(--lr-type-ui);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* The server a code leads to. */
+.join-server__preview {
+  display: flex;
+  align-items: center;
+  gap: var(--lr-space-3);
+  animation: join-preview-in 160ms ease-out;
+}
+@keyframes join-preview-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+html[data-reduced-motion="true"] .join-server__preview {
+  animation: none;
+}
+.join-server__tile {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--lr-radius-lg);
+  background: var(--server-tile, var(--lr-surface));
+  color: var(--lr-text);
+  font: 600 18px / 1 var(--lr-font);
+}
+.join-server__about {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font: var(--lr-type-ui);
+  overflow-wrap: anywhere;
+}
+.join-server__about strong {
+  font-weight: 600;
+}
+.join-server__about small {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
 }
 @media (pointer: coarse) {
   .join-server__discover {
     padding-block: 12px;
     margin-block: -12px;
   }
-}
-/* Inline, the button sits beside the input; the label and the line under
-   the input take the whole width. */
-.join-server__inline {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--lr-space-1_5) var(--lr-space-2);
-}
-.join-server__inline > .ui-form-field {
-  display: contents;
-}
-.join-server__inline :is(.ui-label, .ui-hint, .ui-field-error) {
-  grid-column: 1 / -1;
-}
-.join-server__inline > .ui-button {
-  grid-area: 2 / 2;
 }

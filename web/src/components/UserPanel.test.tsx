@@ -161,7 +161,7 @@ describe("logging out", () => {
   });
 
   it("names a message that is not sent yet", async () => {
-    const unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+    const unsent = "Ungesendete Nachrichten gehen verloren.";
     saveAttempt(queued());
     const pending = await asked();
     expect(pending?.message).toBe(unsent);
@@ -212,7 +212,7 @@ describe("user panel subtitle", () => {
     expect(panelSubtitle(presenceLine("o", auto), null)).toBe("Online");
     expect(panelSubtitle(presenceLine("i", auto), "")).toBe("Abwesend");
     expect(panelSubtitle(presenceLine("o", auto), "Zocke gerade")).toBe(
-      "Online · Zocke gerade",
+      "Online, Zocke gerade",
     );
   });
 
@@ -222,7 +222,7 @@ describe("user panel subtitle", () => {
     const dnd = { mode: "dnd" as const, until: "2026-11-15T17:30:00Z" };
     expect(presenceLine("d", dnd, now)).toMatch(/^Nicht stören bis \d\d:\d\d$/);
     expect(panelSubtitle(presenceLine("d", dnd, now), "Zocke")).toMatch(
-      /^Nicht stören bis \d\d:\d\d · Zocke$/,
+      /^Nicht stören bis \d\d:\d\d, Zocke$/,
     );
     const later = { mode: "dnd" as const, until: "2026-11-18T17:30:00Z" };
     expect(presenceLine("d", later, now)).toMatch(

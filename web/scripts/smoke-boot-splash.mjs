@@ -167,7 +167,7 @@ try {
       await route.fulfill({ status: 404, body: "gone" });
       return true;
     });
-    await page.getByText("Gelabber konnte nicht geladen werden.").waitFor();
+    await page.getByText("Gelabber nicht geladen.").waitFor();
     assert.equal(await page.locator("input").count(), 0);
     await context.close();
     console.log("PASS: a missing stylesheet shows the failure text");

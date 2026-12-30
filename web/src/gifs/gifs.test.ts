@@ -77,7 +77,7 @@ describe("gif helpers", () => {
         }),
       ),
     ).toBe(
-      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+      "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
     );
   });
 

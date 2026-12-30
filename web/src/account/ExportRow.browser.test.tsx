@@ -82,7 +82,7 @@ describe("requesting an export", () => {
     expect(requests()).toEqual([
       ["/me/export", { ...EVERYTHING, files: false }],
     ]);
-    await expect.element(button("Wird erstellt…")).toHaveFocus();
+    await expect.element(button("Wird erstellt …")).toHaveFocus();
   });
 
   it("sends nothing while nothing is ticked", async () => {

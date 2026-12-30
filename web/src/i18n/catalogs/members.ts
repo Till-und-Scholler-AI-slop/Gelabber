@@ -38,7 +38,7 @@ export const members = defineCatalog(
     // card, and in the settings how one gets it.
     "badge.title": "Abzeichen",
     "badge.operator": "Betreiber",
-    "badge.operator.meaning": "Betreibt diese Instanz.",
+    "badge.operator.meaning": "Betreibt Gelabber.",
     "badge.owner": "Server-Inhaber",
     "badge.owner.meaning": "Inhaber dieses Servers.",
     "badge.age": { one: "{count} Jahr dabei", other: "{count} Jahre dabei" },
@@ -65,7 +65,7 @@ export const members = defineCatalog(
     "profile.liveIn": "Live in {channel}",
     "profile.edit": "Profil bearbeiten",
     "profile.message": "Nachricht senden",
-    "profile.opening": "Unterhaltung wird geöffnet…",
+    "profile.opening": "Unterhaltung wird geöffnet …",
     // For moderators: the server's search for what the member wrote (GEL-144).
     "profile.messages": "Nachrichten von {name}",
 
@@ -138,7 +138,7 @@ export const members = defineCatalog(
 
     "badge.title": "Badges",
     "badge.operator": "Operator",
-    "badge.operator.meaning": "Runs this instance.",
+    "badge.operator.meaning": "Runs Gelabber.",
     "badge.owner": "Server owner",
     "badge.owner.meaning": "Owner of this server.",
     "badge.age": {
@@ -177,7 +177,7 @@ export const members = defineCatalog(
     "moderation.title": "Moderation",
     "moderation.kick": "Remove from server",
     "moderation.ban": "Ban",
-    "moderation.timeout": "Timeout …",
+    "moderation.timeout": "Timeout…",
     "moderation.timeoutLift": "Lift timeout",
     "moderation.nicknameReset": "Reset nickname",
     "moderation.transfer": "Transfer ownership",

@@ -45,8 +45,7 @@ const { MicrophoneTest } = await import("./MicrophoneTest.tsx");
 const { useMediaSettings } = await import("./settings.ts");
 const { IDLE_VOICE, useVoice } = await import("./voiceStore.ts");
 
-const SILENT =
-  "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
+const SILENT = "Dein Mikrofon ist still. Wähle ein anderes.";
 const levels = (silent: boolean): MicrophoneLevels => ({
   before: 0,
   after: 0,

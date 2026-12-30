@@ -8,11 +8,11 @@ export const REPOSITORY_URL =
 
 export const RELEASES_URL = `${REPOSITORY_URL}/releases`;
 
-/** `Web · Windows`, or just `web` (the catalog's word) when the system is
+/** `Web, Windows`, or just `web` (the catalog's word) when the system is
  * unknown. */
 export function webPlatform(agent: string, web: string): string {
   const os = osFromUserAgent(agent);
-  return os === "other" ? web : `${web} · ${OS_NAMES[os]}`;
+  return os === "other" ? web : `${web}, ${OS_NAMES[os]}`;
 }
 
 /** What support asks for, one fact a line. */

@@ -125,7 +125,7 @@ describe("the code step of two-factor sign-in", () => {
     await enter("123456");
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent("Zu viele Versuche. Bitte 15 Minuten warten.");
+      .toHaveTextContent("Zu viele Versuche. Warte 15 Minuten.");
   });
 
   it("starts over once the ticket has expired, and keeps the target", async () => {

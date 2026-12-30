@@ -285,7 +285,7 @@ it("gets a new folder from a server's menu, with a name and servers", async () =
   await choose(
     tile("Spieleabend")!,
     "Mehr",
-    "Zu Ordner hinzufügen…",
+    "Zu Ordner hinzufügen …",
     "Neuer Ordner",
   );
   const dialog = () =>
@@ -310,7 +310,7 @@ it("puts a server into a closed folder from its menu and keeps the focus on the 
   useClosedFolders.setState({ byUser: { me: ["f-1"] } });
   await mountRail(foldered);
   tile("Wohnzimmer")!.focus();
-  await choose(tile("Wohnzimmer")!, "Mehr", "Zu Ordner hinzufügen…", "Spiele");
+  await choose(tile("Wohnzimmer")!, "Mehr", "Zu Ordner hinzufügen …", "Spiele");
   await expect.poll(names).toEqual(["Spiele"]);
   await expect.poll(() => document.activeElement).toBe(folderTile());
 });

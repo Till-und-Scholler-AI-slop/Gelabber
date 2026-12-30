@@ -170,9 +170,7 @@ function EventRow({
               })}
             </ul>
             <span>
-              {rest > 0
-                ? `${t("overview.callMore", { count: rest })} · `
-                : null}
+              {rest > 0 ? `${t("overview.callMore", { count: rest })}, ` : null}
               {t("events.goingCount", { count: event.going_count })}
             </span>
           </div>

@@ -154,7 +154,7 @@ describe("what reaches this device", () => {
     [
       "the server could not be asked, which may pass",
       new ApiError("network", 0, "Network error."),
-      "Push konnte gerade nicht eingerichtet werden. Öffne die Einstellungen später noch einmal.",
+      "Nicht eingerichtet. Versuche es später.",
     ],
     [
       "the browser refuses the subscription",
@@ -177,9 +177,7 @@ describe("what reaches this device", () => {
     await expect.element(closed).not.toBeChecked();
     await expect
       .element(closed)
-      .toHaveAccessibleDescription(
-        "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet.",
-      );
+      .toHaveAccessibleDescription("Nur solange Gelabber geöffnet ist.");
     (closed.element() as HTMLElement).click();
     expect(stored().pushEnabled).toBe(true);
     expect(push.resync).not.toHaveBeenCalled();

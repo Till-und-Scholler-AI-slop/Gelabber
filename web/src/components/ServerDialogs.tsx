@@ -15,16 +15,10 @@ import {
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
-import { useDirectoryStatus, useOwnJoinRequests } from "../discover/queries.ts";
+import { useOwnJoinRequests } from "../discover/queries.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import {
-  inviteInputMessage,
-  openForeignInvite,
-  parseInvite,
-  type InviteInputError,
-} from "../servers/inviteCode.ts";
 import { copyName, nameInUse, showInList } from "../servers/newChannel.ts";
 import { useNewServer } from "../servers/newServer.ts";
 import {
@@ -62,7 +56,6 @@ import type {
   ContentWarning,
   ServerDetail,
 } from "../servers/types.ts";
-import { ownOrigin } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionMembers, mentionRoles } from "../messages/mentions.ts";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
@@ -71,17 +64,18 @@ import { ChannelAccessField, ChannelPrivate } from "./ChannelAccessField.tsx";
 import { CreateServerForm } from "./CreateServerForm.tsx";
 import { Field } from "./Field.tsx";
 import { FormError } from "./FormError.tsx";
-import { ExternalIcon, LinkIcon, PlusIcon } from "./Icons.tsx";
+import { LinkIcon, PlusIcon } from "./Icons.tsx";
 import { MentionContext } from "./mentionContext.ts";
 import {
   MessageTextField,
   useMessageText,
   useWhenTextReady,
 } from "./MessageTextField.tsx";
+import { JoinServerForm } from "./JoinServerForm.tsx";
 import { Modal } from "./Modal.tsx";
 import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
-import { Button, GhostButton } from "./ui/Button.tsx";
+import { GhostButton } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
 import { FormField } from "./ui/FormField.tsx";
 import { Select } from "./ui/Select.tsx";
@@ -112,7 +106,6 @@ export function AddServerDialog({
   const [step, setStep] = useState<"choose" | "create" | "join">("choose");
   // After "Zurück", focus returns to the choice that was taken.
   const [from, setFrom] = useState<"create" | "join" | null>(null);
-  const [dirty, setDirty] = useState(false);
   const draft = useNewServer();
   const { data: requests } = useOwnJoinRequests(open);
   // Read ahead, so the create step opens with them.
@@ -134,21 +127,11 @@ export function AddServerDialog({
         ? t("join.title")
         : t("add.title");
   return (
-    <Modal
-      open={open}
-      onClose={close}
-      title={title}
-      dirty={dirty || draft.dirty}
-    >
+    <Modal open={open} onClose={close} title={title} dirty={draft.dirty}>
       {!open ? null : step === "create" ? (
         <CreateServerForm draft={draft} onClose={close} onBack={back} />
       ) : step === "join" ? (
-        <JoinServerForm
-          autoFocus
-          onLeave={close}
-          onBack={back}
-          onDirty={setDirty}
-        />
+        <JoinServerForm onLeave={close} onBack={back} />
       ) : (
         <div className="add-server-choices">
           <button
@@ -158,10 +141,7 @@ export function AddServerDialog({
             onClick={() => setStep("create")}
           >
             <PlusIcon size={20} />
-            <span>
-              <strong>{t("create.title")}</strong>
-              <small>{t("create.hint")}</small>
-            </span>
+            {t("create.title")}
           </button>
           <button
             type="button"
@@ -170,10 +150,7 @@ export function AddServerDialog({
             onClick={() => setStep("join")}
           >
             <LinkIcon size={20} />
-            <span>
-              <strong>{t("join.title")}</strong>
-              <small>{t("join.hint")}</small>
-            </span>
+            {t("join.title")}
           </button>
           {requests?.length ? (
             <Link
@@ -220,16 +197,6 @@ export function CreateServerDialog({
   );
 }
 
-/** Tells the dialog around a form whether closing it would lose typed
- *  text: the backdrop then leaves it open, and Esc asks first. */
-function useReportDirty(
-  onDirty: ((dirty: boolean) => void) | undefined,
-  dirty: boolean,
-) {
-  useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
-  useEffect(() => () => onDirty?.(false), [onDirty]);
-}
-
 /** What a dialog's form tells the dialog around it. */
 type FormState = { dirty: boolean; named: boolean };
 
@@ -273,127 +240,6 @@ function FormFooter({
         {editing ? tc("save") : t("form.create")}
       </SubmitButton>
     </>
-  );
-}
-
-/** The code in the example under the join field. */
-const EXAMPLE_CODE = "abcd2345efgh";
-
-/**
- * "Einladungslink oder Code": takes whatever was pasted and opens the
- * invite page, which shows the server before anyone joins, or the page of a
- * template link (GEL-142). The desktop app and an installed PWA have no
- * address bar, so this is their way in. A link of another instance opens in
- * the browser, on a click of its own.
- */
-export function JoinServerForm({
-  autoFocus,
-  onLeave,
-  onBack,
-  onDirty,
-  inline = false,
-}: {
-  autoFocus?: boolean;
-  /** The form leads to another page. */
-  onLeave?: () => void;
-  onBack?: () => void;
-  onDirty?: (dirty: boolean) => void;
-  /** Field and button side by side, without a dialog's button row. */
-  inline?: boolean;
-}) {
-  const t = useT(servers);
-  const tc = useT(common);
-  const navigate = useNavigate();
-  const [value, setValue] = useState("");
-  useReportDirty(onDirty, value !== "");
-  const [error, setError] = useState<InviteInputError | null>(null);
-  const { data: directory } = useDirectoryStatus();
-  const origin = ownOrigin() ?? "";
-
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsed = parseInvite(value, origin);
-    if ("error" in parsed) {
-      setError(parsed);
-      event.currentTarget.querySelector<HTMLInputElement>("input")?.focus();
-      return;
-    }
-    onLeave?.();
-    void ("template" in parsed
-      ? navigate({ to: "/template/$code", params: { code: parsed.template } })
-      : navigate({ to: "/invite/$code", params: { code: parsed.code } }));
-  };
-
-  const field = (
-    <Field
-      id={inline ? "join-invite-inline" : "join-invite"}
-      label={t("join.inputLabel")}
-      type="text"
-      autoComplete="off"
-      autoCapitalize="off"
-      spellCheck={false}
-      autoFocus={autoFocus}
-      placeholder={t("join.inputPlaceholder")}
-      value={value}
-      onChange={(event) => {
-        setValue(event.target.value);
-        setError(null);
-      }}
-      hint={t("join.example", {
-        link: `${origin}/invite/${EXAMPLE_CODE}`,
-        code: EXAMPLE_CODE,
-      })}
-      error={error ? inviteInputMessage(error) : undefined}
-    />
-  );
-  const foreign = error?.error === "foreign" ? error.invite : null;
-  const elsewhere = (
-    <>
-      {foreign ? (
-        <Button
-          className="join-server__foreign"
-          onClick={() => openForeignInvite(foreign)}
-        >
-          {t("join.openForeign", { host: foreign.host })}
-          <ExternalIcon size={14} aria-hidden="true" />
-        </Button>
-      ) : null}
-      {directory?.enabled ? (
-        <Link
-          to="/discover"
-          onClick={onLeave}
-          className="join-server__discover"
-        >
-          {t("join.discover")}
-        </Link>
-      ) : null}
-    </>
-  );
-
-  if (inline) {
-    return (
-      <form onSubmit={onSubmit} noValidate className="join-server">
-        <div className="join-server__inline">
-          {field}
-          <Button type="submit">{t("join.submit")}</Button>
-        </div>
-        {elsewhere}
-      </form>
-    );
-  }
-  return (
-    <form onSubmit={onSubmit} noValidate className="join-server">
-      {field}
-      {elsewhere}
-      <div className="flex justify-end gap-2">
-        {onBack ? (
-          <GhostButton onClick={onBack}>{tc("back")}</GhostButton>
-        ) : null}
-        <Button type="submit" variant="primary">
-          {tc("next")}
-        </Button>
-      </div>
-    </form>
   );
 }
 

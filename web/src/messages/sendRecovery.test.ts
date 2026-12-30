@@ -334,7 +334,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
         status: "failed",
         stage: "presign",
         // The answer names no limit, so the text invents none (GEL-614).
-        error: "Die Datei ist größer, als dieser Server erlaubt.",
+        error: "Die Datei ist größer als erlaubt.",
         retry: false,
       },
     ]);

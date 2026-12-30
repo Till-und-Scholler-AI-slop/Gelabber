@@ -34,13 +34,8 @@ for (const engine of [chromium, firefox]) {
         await import('/src/index.css');
         const { default: React } = await import('/node_modules/.vite/deps/react.js');
         const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js');
-        const { MediaSettingsForm } = await import('/src/voice/VoiceSettings.tsx');
-        // The form links to the notification settings (GEL-247), so it renders in a router, as in the app,
-        // with the router module the link imports.
-        const linkSource = await fetch('/src/voice/CallSoundSettings.tsx').then((response) => response.text());
-        const router = await import(linkSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
-        const routes = router.createRootRoute({ component: () => React.createElement(MediaSettingsForm, { section: 'audio' }) });
-        createRoot(document.querySelector('#settings')).render(React.createElement(router.RouterProvider, { router: router.createRouter({ routeTree: routes, history: router.createMemoryHistory() }) }));
+        const { CallSoundSettings } = await import('/src/voice/CallSoundSettings.tsx');
+        createRoot(document.querySelector('#settings')).render(React.createElement(CallSoundSettings));
         document.body.style.padding = '16px';
         window.ready = true;
       </script></body></html>`,
@@ -123,12 +118,15 @@ for (const engine of [chromium, firefox]) {
     probe = await page.evaluate(() => window.probe);
     assert.equal(probe.plays[1].volume, 0.1);
     assert.deepEqual(probe.errors, []);
+    // A group's sounds play one after the other, here two.
     const listen = page.getByRole("button", {
-      name: "„Jemand schaut dir zu“ abspielen",
+      name: "„Zuschauer“ abspielen",
     });
     await listen.click();
-    await page.waitForFunction(() => window.probe.ended === 3);
-    const others = page.getByLabel("Andere schalten stumm");
+    await page.waitForFunction(() => window.probe.ended === 4);
+    const others = page.getByRole("switch", {
+      name: "Andere schalten stumm",
+    });
     await others.uncheck();
     assert.equal(
       await page.evaluate(
@@ -137,11 +135,11 @@ for (const engine of [chromium, firefox]) {
       false,
     );
     await others.check();
-    await page.getByLabel("Signaltöne", { exact: true }).uncheck();
+    await page.getByLabel("Töne im Anruf", { exact: true }).uncheck();
     assert.equal(await others.isDisabled(), true);
     // A sound can be heard before it is switched on.
     await listen.click();
-    await page.waitForFunction(() => window.probe.ended === 4);
+    await page.waitForFunction(() => window.probe.ended === 6);
     results.push({
       engine: engine.name(),
       version: browser.version(),

@@ -2221,7 +2221,7 @@
           "click": "Anrufeinstellungen"
         },
         {
-          "clicktext": "Alle Audioeinstellungen →"
+          "clicktext": "Alle Audioeinstellungen"
         }
       ]
     },
@@ -2833,7 +2833,7 @@
           "click": "Call settings"
         },
         {
-          "clicktext": "All audio settings →"
+          "clicktext": "All audio settings"
         }
       ]
     },
@@ -3428,7 +3428,7 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Nach Name oder Beschreibung suchen"
+          "placeholder": "Server suchen"
         },
         {
           "type": "rust"
@@ -3546,7 +3546,7 @@
           "wait": 300
         },
         {
-          "click": "Übergeben…"
+          "click": "Übergeben …"
         }
       ]
     },

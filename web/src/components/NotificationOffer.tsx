@@ -20,7 +20,6 @@ import {
   useNotificationOffer,
   type OfferPhase,
 } from "../pwa/notificationOffer.ts";
-import { useNotificationPermission } from "../pwa/permission.ts";
 import { useVoice } from "../voice/voiceStore.ts";
 import { Button } from "./ui/Button.tsx";
 import { useLastOpen, usePresence } from "./ui/usePresence.ts";
@@ -30,7 +29,6 @@ export function NotificationOffer({ userId }: { userId: string }) {
   const mine = useNotificationOffer((offer) => offer.userId === userId);
   const phase = useNotificationOffer((offer) => offer.phase);
   const inCall = useVoice((voice) => voice.status === "joined");
-  const permission = useNotificationPermission();
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   // Answered in another tab of this browser: it goes here too.
@@ -47,7 +45,6 @@ export function NotificationOffer({ userId }: { userId: string }) {
       show={mine && !inCall}
       phase={phase}
       // Already allowed, only the switch is off: no prompt follows.
-      prompts={permission !== "granted"}
       pending={pending}
       failed={failed}
       onAccept={() => {
@@ -67,7 +64,6 @@ export function NotificationOffer({ userId }: { userId: string }) {
 export function NotificationOfferView({
   show,
   phase = "offer",
-  prompts = true,
   pending = false,
   failed = false,
   onAccept,
@@ -76,8 +72,6 @@ export function NotificationOfferView({
 }: {
   show: boolean;
   phase?: OfferPhase;
-  /** The browser asks next: the text says so. */
-  prompts?: boolean;
   pending?: boolean;
   failed?: boolean;
   onAccept: () => void;
@@ -101,7 +95,7 @@ export function NotificationOfferView({
       ? t("offer.on")
       : phase === "blocked"
         ? t("offer.blocked")
-        : t(prompts ? "offer.text" : "offer.textAllowed"),
+        : t("offer.text"),
   ] as const);
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;

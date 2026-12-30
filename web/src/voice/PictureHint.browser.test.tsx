@@ -93,7 +93,9 @@ it("opens the Live's quality and changes nothing by itself", async () => {
   cause(OWN_LIVE, "upload");
   await userEvent.click(button("Qualität senken"));
   const choice = page.getByRole("dialog");
-  await expect.element(choice.getByRole("combobox", { name: "Auflösung" })).toBeVisible();
+  await expect
+    .element(choice.getByRole("combobox", { name: "Auflösung" }))
+    .toBeVisible();
   expect(useMediaSettings.getState().screenProfile).toBe(before);
   await userEvent.keyboard("{Escape}");
 

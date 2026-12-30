@@ -14,18 +14,6 @@
   overflow-wrap: anywhere;
 }
 
-/* On a starter layout's card. */
-.layout-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.layout-summary__channels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-}
-
 /* Behind a template link. A long one scrolls in its own box. */
 .layout-preview {
   max-height: 320px;

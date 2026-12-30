@@ -65,11 +65,11 @@ export function requestNotice(frame: AccountFrame): RequestNotice | null {
   return { kind: "message", event: k, user, channelId: c };
 }
 
-/** Where "View" leads: the friend list, the message requests, or the
- * accepted direct message. The server's push leads to the same place. */
+/** Where "View" leads: the page of the requests, or the accepted
+ * direct message. The server's push leads to the same place. */
 export function requestPath(notice: RequestNotice): string {
   if (notice.kind === "friend") return "/d/friends";
-  return notice.event === "incoming" ? "/d/requests" : `/d/${notice.channelId}`;
+  return notice.event === "incoming" ? "/d/friends" : `/d/${notice.channelId}`;
 }
 
 /** "{name} sent you a friend request" and its kin. */

@@ -89,7 +89,7 @@ it("wears no tag until one is chosen, and says who sees the membership", async (
     .element(page.getByText(/sehen damit auch, dass du zu diesem Server/))
     .toBeVisible();
 
-  await userEvent.selectOptions(choice(), "🎬 FILM · Filmclub");
+  await userEvent.selectOptions(choice(), "🎬 FILM, Filmclub");
   await expect.element(choice()).toHaveValue("s-film");
   expect(picks).toHaveBeenLastCalledWith("s-film");
 

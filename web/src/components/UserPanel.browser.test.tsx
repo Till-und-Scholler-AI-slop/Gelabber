@@ -204,7 +204,7 @@ describe("the keyboard shortcuts", () => {
     await profile().click();
     await help().click();
     await expect
-      .element(page.getByRole("menuitem", { name: "Hilfeseiten" }))
+      .element(page.getByRole("menuitem", { name: "Hilfe" }))
       .toBeVisible();
     await expect.element(entry()).not.toBeInTheDocument();
   });
@@ -218,7 +218,7 @@ describe("signing out", () => {
     question().getByRole("button", { name, exact: true });
   const dontAsk = () =>
     question().getByRole("checkbox", {
-      name: "Auf diesem Gerät nicht mehr fragen",
+      name: "Nicht mehr fragen",
     });
   const choose = async () => {
     await profile().click();
@@ -339,7 +339,7 @@ describe("the status dialog", () => {
     ]);
     await expect
       .poll(() => profile().element().textContent)
-      .toContain("Online · 😀 Im Zug");
+      .toContain("Online, 😀 Im Zug");
   });
 
   it("closes the emoji picker on Esc and stays open", async () => {

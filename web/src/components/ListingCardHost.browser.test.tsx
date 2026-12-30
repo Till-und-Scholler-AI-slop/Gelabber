@@ -134,7 +134,7 @@ it("shows the server in place of the profile, with Entdecken's buttons", async (
     .element(card().getByText("Jeden Freitag ein Film."))
     .toBeVisible();
   await expect
-    .element(card().getByText("Deutsch · Gaming · 12 Mitglieder"))
+    .element(card().getByText("Deutsch, Gaming, 12 Mitglieder"))
     .toBeVisible();
 
   await userEvent.click(

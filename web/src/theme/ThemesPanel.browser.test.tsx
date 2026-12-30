@@ -97,8 +97,8 @@ const unfoldColors = () =>
 
 describe("themes panel", () => {
   it.each([
-    ["en", "Gelabber Dark", "Gelabber Light", "Gelabber Dark – Custom"],
-    ["de", "Gelabber Dunkel", "Gelabber Hell", "Gelabber Dunkel – Eigene"],
+    ["en", "Gelabber Dark", "Gelabber Light", "Gelabber Dark (custom)"],
+    ["de", "Gelabber Dunkel", "Gelabber Hell", "Gelabber Dunkel (eigen)"],
   ] as const)(
     "names the Gelabber presets in %s, and copies one under a name of its own",
     async (locale, dark, light, copied) => {

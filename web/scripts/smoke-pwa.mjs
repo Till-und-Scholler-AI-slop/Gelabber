@@ -855,7 +855,7 @@ async function installPanelPlacement() {
   assert.equal(await appArea.count(), 1);
   await appArea.click();
   await standalonePage
-    .getByText("Gelabber ist bereits als App geöffnet oder installiert.", {
+    .getByText("Gelabber ist schon installiert.", {
       exact: true,
     })
     .waitFor();

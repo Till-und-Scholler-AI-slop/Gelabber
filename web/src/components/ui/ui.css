@@ -1709,4 +1709,32 @@
   .ui-more[open] > summary > svg {
     transform: rotate(180deg);
   }
+
+  /* EmptyPage: a page with nothing on it. */
+  .ui-empty-page {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--lr-space-4);
+    padding: var(--lr-space-6);
+    text-align: center;
+  }
+  .ui-empty-page > :first-child {
+    max-width: 36ch;
+    color: var(--lr-text);
+    font: var(--lr-type-title);
+    text-wrap: balance;
+  }
+  .ui-empty-page > p:first-child {
+    color: var(--lr-muted);
+    font: var(--lr-type-body);
+  }
+  .ui-empty-page__do {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--lr-space-2);
+  }
 }

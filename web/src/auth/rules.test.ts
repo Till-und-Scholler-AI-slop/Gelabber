@@ -117,8 +117,8 @@ describe("copy", () => {
     expect(fieldMessage("age_confirmed", "required")).toBe(
       "Bestätige dein Alter, um ein Konto anzulegen.",
     );
-    expect(fieldMessage("email", "taken")).toMatch(/schon registriert/);
-    expect(fieldMessage("avatar_url", "invalid")).toMatch(/https-URL/);
+    expect(fieldMessage("email", "taken")).toMatch(/gibt es schon ein Konto/);
+    expect(fieldMessage("avatar_url", "invalid")).toMatch(/mit https/);
     expect(fieldMessage("current_password", "wrong")).toBe(
       "Das Passwort stimmt nicht.",
     );
@@ -135,7 +135,7 @@ describe("copy", () => {
       "Ein Server hat höchstens 50 Rollen.",
     );
     expect(fieldMessage("role_ids", "invalid")).toBe(
-      "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
+      "Eine Rolle wurde gelöscht. Prüfe die Auswahl.",
     );
     expect(fieldMessage("color", "invalid")).toBe("Farbe: ungültige Angabe.");
     expect(fieldMessage("permissions", "invalid")).toBe(
@@ -147,13 +147,13 @@ describe("copy", () => {
   // The server's bind turns down an image too large in pixels by its place.
   it("names an image with too many pixels", () => {
     expect(fieldMessage("attachment_ids.1", "too_long")).toBe(
-      "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).",
+      "Bild zu groß, höchstens 64 Megapixel.",
     );
   });
 
   it("maps server field codes to messages", () => {
     expect(fieldMessages({ email: "taken", name: "required" })).toEqual({
-      email: "Diese E-Mail-Adresse ist schon registriert.",
+      email: "Mit dieser E-Mail-Adresse gibt es schon ein Konto.",
       name: "Name: Angabe fehlt.",
     });
   });
@@ -301,7 +301,7 @@ describe("copy in English", () => {
       "The request was not valid.",
     );
     expect(fieldMessage("role_ids", "invalid")).toBe(
-      "A role was deleted in the meantime. Check the selection and save again.",
+      "A role was deleted. Check the selection.",
     );
     expect(errorMessage("invalid_credentials")).toBe(
       "Wrong email or password.",
@@ -319,7 +319,7 @@ describe("copy in English", () => {
       "Alle Dateien zusammen sind zu groß (max. 400 MB).",
     );
     expect(fieldMessage("size", "too_long")).toBe(
-      "Die Datei ist größer, als dieser Server erlaubt.",
+      "Die Datei ist größer als erlaubt.",
     );
     setLocale("en", { persist: false });
     expect(fieldMessage("size", "too_long", limits)).toBe(
@@ -339,7 +339,7 @@ describe("admission and operator codes (#517)", () => {
 
   it("has German and English text for the new form-level codes", () => {
     expect(errorMessage("invitation_required")).toBe(
-      "Zum Registrieren brauchst du eine Einladung.",
+      "Ohne Einladung kannst du kein Konto anlegen.",
     );
     expect(errorMessage("invitation_invalid")).toBe(
       "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt.",
@@ -350,7 +350,7 @@ describe("admission and operator codes (#517)", () => {
     );
     setLocale("en", { persist: false });
     expect(errorMessage("invitation_required")).toBe(
-      "You need an invitation to register.",
+      "You can’t create an account without an invitation.",
     );
     expect(errorMessage("invitation_invalid")).toBe(
       "This invitation is unknown, expired or already used.",
@@ -393,7 +393,7 @@ describe("admission and operator codes (#517)", () => {
       "Anna kann nicht hinzugefügt werden.",
     );
     expect(apiErrorMessage(new ApiError("group_full", 409, "Full."))).toBe(
-      "Die Gruppe ist voll: höchstens 10 Mitglieder.",
+      "Eine Gruppe hat höchstens zehn Mitglieder.",
     );
   });
 
@@ -408,7 +408,7 @@ describe("admission and operator codes (#517)", () => {
   it("puts the API's invitation field codes at the invitation field", () => {
     expect(fieldMessages({ invitation: "required", email: "invalid" })).toEqual(
       {
-        invitation: "Zum Registrieren brauchst du eine Einladung.",
+        invitation: "Ohne Einladung kannst du kein Konto anlegen.",
         email: fieldMessage("email", "invalid"),
       },
     );
@@ -476,10 +476,10 @@ describe("directory codes (#520)", () => {
       "Diesem Server trittst du nur auf Anfrage bei.",
     );
     expect(errorMessage("join_request_declined")).toBe(
-      "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen.",
+      "Nicht angenommen. Frag in ein paar Tagen wieder.",
     );
     expect(errorMessage("join_requests_full")).toBe(
-      "Gerade sind zu viele Anfragen offen. Bitte später noch einmal versuchen.",
+      "Zu viele offene Anfragen. Versuche es später.",
     );
     expect(errorMessage("already_member")).toBe(
       "Du bist schon Mitglied dieses Servers.",
@@ -498,7 +498,7 @@ describe("directory codes (#520)", () => {
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: week }, now),
     ).toBe(
-      "Deine Anfrage wurde nicht angenommen. Du kannst ab dem 18. November 2026 wieder anfragen.",
+      "Nicht angenommen. Du kannst ab dem 18. November 2026 wieder anfragen.",
     );
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: null }, now),
@@ -507,7 +507,7 @@ describe("directory codes (#520)", () => {
     expect(
       apiErrorMessage({ code: "join_request_declined", retryAfter: week }, now),
     ).toBe(
-      "Your request was not accepted. You can ask again from 18 November 2026.",
+      "Not accepted. You can ask again from 18 November 2026.",
     );
     expect(
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
@@ -517,15 +517,14 @@ describe("directory codes (#520)", () => {
   it("says when a username changed too often may change again", () => {
     const limited = (retryAfter: number | null) =>
       apiErrorMessage({ code: "username_change_limit", retryAfter });
-    const start =
-      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.";
+    const start = "Nur zweimal in 7 Tagen änderbar.";
     expect(limited(4 * 86_400 - 5)).toBe(`${start} Wieder möglich in 4 Tagen.`);
     expect(limited(5 * 3600)).toBe(`${start} Wieder möglich in 5 Stunden.`);
     expect(limited(90)).toBe(`${start} Wieder möglich in 2 Minuten.`);
     expect(limited(null)).toBe(start);
     setLocale("en", { persist: false });
     expect(limited(86_400)).toBe(
-      "You changed your username twice in 7 days. Possible again in 1 day.",
+      "Can change only twice in 7 days. Possible again in 1 day.",
     );
   });
   // GEL-265: minutes within the hour, else the time of day.
@@ -555,11 +554,11 @@ describe("directory codes (#520)", () => {
 
   it("says at the field that a friend code belongs to no one", () => {
     expect(fieldMessage("code", "unknown")).toBe(
-      "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
+      "Diesen Freundescode gibt es nicht.",
     );
     setLocale("en", { persist: false });
     expect(fieldMessage("code", "unknown")).toBe(
-      "No account has this code. Check that it is right.",
+      "This friend code doesn’t exist.",
     );
   });
 });
@@ -580,11 +579,11 @@ describe("a server fault's reference (GEL-216)", () => {
     });
     expect(error.reference).toBe("0123456789abcdef");
     expect(apiErrorMessage(error)).toBe(
-      "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+      "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
     );
     setLocale("en", { persist: false });
     expect(apiErrorMessage(error)).toBe(
-      "Something went wrong on the server. Reference: 0123456789abcdef",
+      "Something went wrong. Reference: 0123456789abcdef",
     );
   });
 
@@ -636,11 +635,11 @@ describe("field messages without API names (GEL-216)", () => {
       fieldMessage("page", "invalid"),
     ];
     expect(de).toEqual([
-      "Diese Liste konnte nicht geladen werden.",
-      "Diese Liste konnte nicht geladen werden.",
-      "Diese Liste konnte nicht geladen werden.",
-      "Diese Liste konnte nicht geladen werden.",
-      "Diese Liste konnte nicht geladen werden.",
+      "Liste nicht geladen.",
+      "Liste nicht geladen.",
+      "Liste nicht geladen.",
+      "Liste nicht geladen.",
+      "Liste nicht geladen.",
       "Diese Person wurde nicht gefunden.",
       "Die Anfrage war ungültig.",
       "Die Anfrage war ungültig.",
@@ -654,9 +653,9 @@ describe("field messages without API names (GEL-216)", () => {
       fieldMessage("nonsense", "invalid"),
     ];
     expect(en).toEqual([
-      "This list could not be loaded.",
-      "This list could not be loaded.",
-      "This person could not be found.",
+      "List not loaded.",
+      "List not loaded.",
+      "Person not found.",
       "The request was not valid.",
     ]);
     for (const text of [...de, ...en]) expect(text).not.toMatch(internalWords);
@@ -723,10 +722,10 @@ describe("role hierarchy refusals (GEL-317)", () => {
 
   it("says what the server refused, in German and English", () => {
     expect(errorMessage("role_hierarchy")).toBe(
-      "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+      "Geht nur unter deiner höchsten Rolle.",
     );
     expect(errorMessage("permission_not_held")).toBe(
-      "Du kannst nur Rechte vergeben, die du selbst hast.",
+      "Du kannst nur deine eigenen Rechte vergeben.",
     );
     expect(errorMessage("own_manage_server")).toBe(
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
@@ -736,10 +735,10 @@ describe("role hierarchy refusals (GEL-317)", () => {
     );
     setLocale("en", { persist: false });
     expect(errorMessage("role_hierarchy")).toBe(
-      "You can only do this for roles and members ranked below your highest role.",
+      "Only works below your highest role.",
     );
     expect(errorMessage("permission_not_held")).toBe(
-      "You can only grant permissions you hold yourself.",
+      "You can only grant permissions you have.",
     );
     expect(errorMessage("own_manage_server")).toBe(
       "You cannot take “Manage server” away from yourself.",

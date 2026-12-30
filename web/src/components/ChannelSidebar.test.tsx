@@ -230,7 +230,7 @@ describe("an empty channel list (GEL-103)", () => {
   it("keeps the old line for who may see channels but has none", () => {
     for (const permissions of [["view_channels"], ["administrator"]] as const) {
       const html = list({ of: empty([...permissions]) });
-      expect(html).toContain("Für dich gibt es hier noch keine Kanäle.");
+      expect(html).toContain("Noch keine Kanäle für dich.");
       expect(html).not.toContain("Keine deiner Rollen");
     }
     const owned = { ...empty([]), role: "owner" as const };
@@ -265,7 +265,7 @@ describe("channel row", () => {
   it("marks the own call's channel, Live or not", () => {
     const quiet = row({ coarse: false, voice: true, inVoice: true });
     expect(quiet).toContain("channel-row is-in-voice");
-    expect(quiet).toContain('title="termine · verbunden"');
+    expect(quiet).toContain('title="termine, verbunden"');
     // A Live there keeps both: the badge and the green speaker.
     const live = row({
       coarse: false,
@@ -384,10 +384,10 @@ describe("sidebar voice participant", () => {
     );
   };
 
-  it("shows speaking by bars as well as the ring", () => {
+  it("shows speaking by the ring, and in words", () => {
     const html = speaker({ muted: false });
     expect(html).toContain('class="sidebar-participant is-speaking"');
-    expect(html).toContain('<span class="speaking-bars" aria-hidden="true">');
+    expect(html).toContain('<span class="sr-only">spricht</span>');
   });
 
   // GEL-335
@@ -413,7 +413,7 @@ describe("sidebar voice participant", () => {
   it("shows nobody speaking who is muted or deafened", () => {
     for (const flags of [{ muted: true }, { muted: false, deafened: true }]) {
       const html = speaker(flags);
-      expect(html).not.toContain("speaking-bars");
+      expect(html).not.toContain(">spricht<");
       expect(html).not.toContain("is-speaking");
     }
   });

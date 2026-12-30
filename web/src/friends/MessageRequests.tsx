@@ -1,66 +1,29 @@
-// `/d/requests` (#563): message requests from people on the user's servers.
-// Each row shows what there is to decide on (GEL-318): the start of the
-// first message, its time and the servers both are on. The whole row opens
-// the conversation, with "Annehmen" / "Ablehnen" in place of the composer.
+// Message requests from people on the user's servers (#563): their rows on
+// the page "Leute", and the bar in a conversation that is one. A row shows
+// what there is to decide on (GEL-318): the start of the first message, its
+// time and the servers both are on. The whole row opens the conversation,
+// with "Annehmen" / "Ablehnen" in place of the composer.
 
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { Link, useNavigate } from "@tanstack/react-router";
 
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
-import { LoadError } from "../components/LoadError.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { personName } from "../components/personName.ts";
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
-import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { lastMessageTime, previewLine } from "../dms/preview.ts";
 import type { MessageRequest } from "../dms/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { formatList } from "../i18n/format.ts";
-import {
-  useAcceptDmRequest,
-  useDeclineDmRequest,
-  useDmRequests,
-} from "./queries.ts";
+import { useAcceptDmRequest, useDeclineDmRequest } from "./queries.ts";
 import "./friends.css";
 
-export function RequestsPage() {
-  const t = useT(friendsCatalog);
-  const { data, isPending, isError, isFetching, refetch } = useDmRequests();
-  return (
-    <div className="friends-page">
-      <header className="friends-page__header">
-        <h1>{t("requests.title")}</h1>
-      </header>
-      <div className="friends-page__body">
-        <p className="friends-hint">{t("requests.hint")}</p>
-        {isPending && !isError ? (
-          <MainSkeleton kind="list" />
-        ) : isError || !data ? (
-          <LoadError
-            message={t("requests.loadFailed")}
-            pending={isFetching}
-            onRetry={() => void refetch()}
-          />
-        ) : data.length === 0 ? (
-          <p className="friends-empty">{t("requests.empty")}</p>
-        ) : (
-          <ul className="friend-list" aria-label={t("requests.title")}>
-            {data.map((request) => (
-              <RequestRow key={request.id} request={request} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function RequestRow({ request }: { request: MessageRequest }) {
+export function RequestRow({ request }: { request: MessageRequest }) {
   const t = useT(friendsCatalog);
   const navigate = useNavigate();
   const accept = useAcceptDmRequest();
@@ -124,7 +87,6 @@ function RequestRow({ request }: { request: MessageRequest }) {
         </Link>
         <Button
           size="sm"
-          variant="primary"
           disabled={accept.isPending}
           onClick={() =>
             accept.mutate(request.id, {
@@ -154,7 +116,7 @@ function RequestRow({ request }: { request: MessageRequest }) {
 /**
  * In a conversation that is a message request: the answer bar for the
  * recipient, or the sender's note on what may still go. Declining leaves
- * the conversation for the list (GEL-318).
+ * the conversation for "Leute" (GEL-318).
  */
 export function RequestBar({
   channelId,
@@ -197,7 +159,7 @@ export function RequestBar({
             decline.mutate(channelId, {
               onSuccess: () => {
                 notify(t("requests.declined"));
-                void navigate({ to: "/d/requests" });
+                void navigate({ to: "/d/friends" });
               },
             })
           }

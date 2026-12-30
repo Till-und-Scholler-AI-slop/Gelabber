@@ -184,7 +184,6 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
     ([field]) => !["text", "image", "diagnostics"].includes(field),
   )?.[1];
   const counterId = "feedback-text-counter";
-  const imageHint = t("image.hint");
 
   return (
     <form
@@ -300,9 +299,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
             size="sm"
             icon={<PaperclipIcon size={16} />}
             disabled={pending}
-            aria-describedby={
-              imageError ? "feedback-image-error" : "feedback-image-hint"
-            }
+            aria-describedby={imageError ? "feedback-image-error" : undefined}
             onClick={() => fileInput.current?.click()}
           >
             {t("image.attach")}
@@ -312,11 +309,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
           <p id="feedback-image-error" className="ui-field-error">
             {imageError}
           </p>
-        ) : (
-          <p id="feedback-image-hint" className="ui-hint">
-            {imageHint}
-          </p>
-        )}
+        ) : null}
         <p className="sr-only" role="status">
           {imageNote}
         </p>
@@ -356,6 +349,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
         <SubmitButton
           pending={pending}
           pendingLabel={t("sending")}
+          aria-disabled={!draft.text.trim() || undefined}
           cooldown={cooldown}
         >
           {t("submit")}
@@ -365,7 +359,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
   );
 }
 
-/** "Wird mitgeschickt": exactly the values that go along. */
+/** What goes along, folded: exactly the values. */
 function SentAlong({
   context,
   diagnostics,
@@ -376,7 +370,7 @@ function SentAlong({
   const t = useT(feedback);
   const tl = useT(language);
   return (
-    <details open className="feedback-context">
+    <details className="feedback-context">
       <summary>{t("context.title")}</summary>
       <dl>
         <dt>{t("context.app")}</dt>

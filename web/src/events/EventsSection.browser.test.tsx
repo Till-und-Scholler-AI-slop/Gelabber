@@ -315,11 +315,7 @@ describe("the event dialog", () => {
       .element(form.getByLabelText("Titel"))
       .toHaveAttribute("aria-invalid", "true");
     await expect
-      .element(
-        form.getByText(
-          "Das Ende muss nach dem Beginn und in der Zukunft liegen.",
-        ),
-      )
+      .element(form.getByText("Das Ende muss nach dem Beginn liegen."))
       .toBeVisible();
     expect(sent).toEqual([]);
   });

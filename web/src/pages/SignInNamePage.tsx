@@ -136,7 +136,6 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
             clearField("name");
           }}
           error={errors.fields.name}
-          hint={t("register.nameHint")}
         />
         <UsernameField
           value={username}
@@ -145,7 +144,6 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
             clearField("username");
           }}
           error={errors.fields.username}
-          hint={t("register.usernameHint")}
         />
         <RegistrationConsent
           consent={consent}

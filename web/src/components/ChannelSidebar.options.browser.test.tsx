@@ -333,7 +333,7 @@ describe("voice participants as avatars only", () => {
     seat();
     await show(server);
     expect(names()).toEqual(people);
-    await choose("Leute nur als Gesichter");
+    await choose("Nur Profilbilder");
     const row = page.getByRole("button", { name: "2 Personen: Ada, Bob" });
     await expect.element(row).toBeVisible();
     expect(names()).toEqual([]);

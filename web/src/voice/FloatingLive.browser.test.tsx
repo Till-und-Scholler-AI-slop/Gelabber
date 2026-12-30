@@ -181,11 +181,7 @@ function Shell({
                   style={{ flex: "none", height: 360, overflowY: "auto" }}
                 >
                   <div style={{ height: saveBar === "long" ? 2000 : 80 }} />
-                  <div
-                    className="save-bar"
-                    data-open
-                    data-testid="save-bar"
-                  >
+                  <div className="save-bar" data-open data-testid="save-bar">
                     <div style={{ height: 36 }} />
                   </div>
                 </div>

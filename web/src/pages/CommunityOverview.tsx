@@ -191,19 +191,18 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
 /** "Springen zu …": the quick switcher, as Strg/⌘+K opens it. */
 function JumpField() {
   const t = useT(shell);
-  const { mod } = keyNames(isMac());
+  const mac = isMac();
+  const { mod } = keyNames(mac);
   return (
     <button
       type="button"
       className="overview-jump"
       onClick={openSwitcher}
-      aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
+      aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
     >
       <SearchIcon size={15} />
       <span className="overview-jump__label">{t("switcher.open")}</span>
-      <kbd>
-        {mod} K{/* i18n-ok */}
-      </kbd>
+      <kbd>{mac ? `${mod}K` : `${mod}+K`}</kbd>
     </button>
   );
 }

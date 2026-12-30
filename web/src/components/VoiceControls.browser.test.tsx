@@ -135,7 +135,7 @@ describe("the call settings from the call bar", () => {
 
   it("say under the noise filter what runs", async () => {
     const fellBack =
-      "Statt „Stark“ läuft „Standard“. Dieses Gerät ist dafür zu langsam. Schließe andere Programme und versuche es erneut.";
+      "Statt „Stark“ läuft „Standard“. Dieses Gerät ist zu langsam. Schließe andere Programme.";
     useMediaSettings.getState().patch({ processingMode: "strong" });
     useAudioProcessing.setState({
       requested: "strong",
@@ -169,7 +169,7 @@ describe("the call settings from the call bar", () => {
 
     // Another choice: the capture is made again, which takes a moment.
     await userEvent.selectOptions(filter, "Browserfilter");
-    await expect.poll(status).toBe("Wird geladen…");
+    await expect.poll(status).toBe("Wird geladen …");
     useAudioProcessing.setState({
       requested: "browser",
       actual: "browser",
@@ -206,7 +206,7 @@ describe("the call settings from the call bar", () => {
     await expect
       .element(
         input().getByText(
-          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen. Versuche es erneut.",
+          "Statt „Standard“ laufen die Rauschfilter des Browsers. Der Filter ist ausgefallen.",
         ),
       )
       .toBeVisible();

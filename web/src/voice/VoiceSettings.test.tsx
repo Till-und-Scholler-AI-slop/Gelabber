@@ -117,7 +117,7 @@ describe("quick call settings", () => {
     expect(html).toContain(">Anrufe</label>");
     expect(html).toContain(">Live-Ton</label>");
     expect(html).toContain('role="radiogroup" aria-label="Sprachübertragung"');
-    expect(html).toContain("Alle Audioeinstellungen →");
+    expect(html).toContain("Alle Audioeinstellungen");
     // A browser that has named no device yet is asked on request only.
     expect(html).toContain("Gerätenamen anzeigen");
     // No meter outside a call: there is nothing being sent.
@@ -163,6 +163,6 @@ describe("in English", () => {
       <QuickCallSettings onMore={() => undefined} />,
     );
     expect(quick).toContain(">Calls</label>");
-    expect(quick).toContain("All audio settings →");
+    expect(quick).toContain("All audio settings");
   });
 });

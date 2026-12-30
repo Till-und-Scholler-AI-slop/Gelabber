@@ -158,7 +158,7 @@ describe("skeletons", () => {
       renderToStaticMarkup(<SkeletonRows count={2} avatars />),
       renderToStaticMarkup(<MainSkeleton kind="overview" />),
     ]) {
-      expect(html).toContain('<span class="sr-only">Wird geladen…</span>');
+      expect(html).toContain('<span class="sr-only">Wird geladen …</span>');
       expect(html).toContain('aria-hidden="true"');
     }
   });

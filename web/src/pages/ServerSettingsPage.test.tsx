@@ -500,11 +500,8 @@ describe("members", () => {
 const pickerRows = (html: string, name: string) =>
   [
     ...html
-      .match(
-        new RegExp(
-          `<div role="dialog" aria-label="Rollen für ${name}">(.*?)</div></li>`,
-        ),
-      )![1]!
+      .split(`<div role="dialog" aria-label="Rollen für ${name}">`)[1]!
+      .split("role-picker__divider")[0]!
       .matchAll(
         /<label class="ui-choice-row role-picker__row"><input type="checkbox"([^>]*)>.*?<\/span>([^<]+)<\/span>/g,
       ),
@@ -929,7 +926,7 @@ describe("Weitergeben oder löschen", () => {
     fixture.user = { id: "lena" };
   });
   const transfer = (html: string) =>
-    /<button([^>]*)>Übergeben…<\/button>/.exec(html)?.[1];
+    /<button([^>]*)>Übergeben …<\/button>/.exec(html)?.[1];
 
   it("hands the server on above deleting it", () => {
     const html = page("weitergeben", [], { role: "owner", members: MEMBERS });

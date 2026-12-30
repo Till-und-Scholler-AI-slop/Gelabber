@@ -122,7 +122,7 @@ it("asks only those who may write it for a missing text", async () => {
   expect(navigate).toHaveBeenCalledWith({
     to: "/s/$serverId/settings",
     params: { serverId: "s1" },
-    hash: "server-settings-allgemein",
+    hash: "server-settings-auftritt",
   });
 });
 

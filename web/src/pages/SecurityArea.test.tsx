@@ -196,7 +196,7 @@ describe("Sicherheit → Anmeldung", () => {
     fixture.search = { oidc_error: "identity_taken" };
     const html = section({ password: true, providers: [OPEN] });
     expect(row(html, "Google")).toMatch(
-      /ui-inline-status--error">.*Dieses Konto beim Anbieter ist schon mit einem anderen Gelabber-Konto verbunden\./,
+      /ui-inline-status--error">.*Gehört schon zu einem anderen Gelabber-Konto\./,
     );
     expect(row(html, "Passwort")).not.toContain("ui-inline-status--error");
   });
@@ -555,9 +555,7 @@ describe("the dialog that signs out other devices", () => {
       "others",
       true,
     );
-    expect(html).toContain(
-      "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
-    );
+    expect(html).toContain("Melde dich zur Bestätigung noch einmal an.");
     expect(html).toMatch(/<button type="button"[^>]*>Mit Google bestätigen/);
   });
 });
@@ -647,7 +645,7 @@ describe("the account's data and leaving it", () => {
       data({ ...exported({ state: "running" }), mail: false }),
     );
     expect(html).toContain("Wird erstellt. Das kann eine Weile dauern.");
-    expect(button(html)).toEqual({ label: "Wird erstellt…", disabled: true });
+    expect(button(html)).toEqual({ label: "Wird erstellt …", disabled: true });
     // Focusable, so the button that asked keeps focus once it reads this.
     expect(html).not.toMatch(/<button[^>]* disabled=""/);
   });
@@ -851,7 +849,7 @@ describe("the dialog Konto löschen", () => {
     expect(html).toContain("Übergib oder lösche zuerst diese Server:");
     const owned = row(html, "Wohnzimmer");
     expect(owned).not.toContain("Mitglied");
-    expect(owned).toMatch(/<button[^>]*>Übergeben…<\/button>/);
+    expect(owned).toMatch(/<button[^>]*>Übergeben …<\/button>/);
     expect(owned).toMatch(
       /<button[^>]*ui-button--danger-outline[^>]*>Server löschen<\/button>/,
     );

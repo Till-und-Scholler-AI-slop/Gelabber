@@ -228,7 +228,7 @@ describe("a server's menu", () => {
     expect(outline(menu)).toEqual([
       "Leute einladen",
       "—",
-      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Leute nur als Gesichter",
+      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Nur Profilbilder",
       "Serverprofil bearbeiten",
       "—",
       "Mitglieder",
@@ -253,7 +253,7 @@ describe("a server's menu", () => {
       "Leute einladen",
       "Neu ▸ Kanal | Kategorie | Event",
       "—",
-      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Leute nur als Gesichter",
+      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Nur Profilbilder",
       "Serverprofil bearbeiten",
       "—",
       "Servereinstellungen",
@@ -288,7 +288,7 @@ describe("a server's menu", () => {
 
   it("changes nothing in a preview as a role (GEL-110)", () => {
     expect(outline(entries({ preview: true }))).toEqual([
-      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Leute nur als Gesichter",
+      "Ansicht ▸ [ ] Stumme Kanäle ausblenden | [x] Nur Profilbilder",
       "—",
       "Mitglieder",
     ]);
@@ -317,16 +317,16 @@ describe("a server's menu", () => {
     const moves = { up: null, down: null };
     const menu = (choices: FolderChoices) =>
       entries({}, acts(), { moves, folders: choices });
-    choose(menu(folders), "Mehr", "Zu Ordner hinzufügen…", "Spiele");
+    choose(menu(folders), "Mehr", "Zu Ordner hinzufügen …", "Spiele");
     expect(folders.add).toHaveBeenCalledExactlyOnceWith("f2");
-    choose(menu(folders), "Mehr", "Zu Ordner hinzufügen…", "Neuer Ordner");
+    choose(menu(folders), "Mehr", "Zu Ordner hinzufügen …", "Neuer Ordner");
     expect(folders.create).toHaveBeenCalledOnce();
     choose(menu(folders), "Mehr", "Aus Ordner entfernen");
     expect(folders.remove).toHaveBeenCalledOnce();
     // In no folder, with none there: only a new one.
     const alone = menu({ ...folders, others: [], remove: null });
     expect(outline(alone).join()).toContain(
-      "Zu Ordner hinzufügen… ▸ Neuer Ordner | — | Server melden",
+      "Zu Ordner hinzufügen … ▸ Neuer Ordner | — | Server melden",
     );
   });
 });

@@ -571,6 +571,18 @@ describe("editing a voice channel (GEL-158)", () => {
     expect(fixture.updateChannel).not.toHaveBeenCalled();
   });
 
+  it("goes back to the page with the mistake when it is saved from another", async () => {
+    const { screen } = await edit(lounge());
+    await userEvent.fill(limit(screen), "0");
+    await userEvent.click(screen.getByRole("tab", { name: "Zugriff" }));
+    await expect.element(limit(screen)).not.toBeVisible();
+    await save(screen);
+    await expect
+      .element(screen.getByRole("tab", { name: "Übersicht" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.element(screen.getByText("1 bis 99 oder leer.")).toBeVisible();
+  });
+
   it("offers neither on a text channel", async () => {
     const { screen } = await edit(channel("chat", null, null));
     await expect.element(screen.getByLabelText("Kategorie")).toBeVisible();

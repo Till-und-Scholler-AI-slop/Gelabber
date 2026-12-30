@@ -11,7 +11,9 @@ const mac = isMac();
 const mod = mac ? "Meta" : "Control";
 const row = (name: string) => page.getByRole("group", { name, exact: true });
 const assign = (name: string) =>
-  userEvent.click(row(name).getByRole("button", { name: `${name}: ` }));
+  userEvent.click(
+    row(name).getByRole("button", { name: new RegExp(`^${name}: `) }),
+  );
 const stored = () => useMediaSettings.getState().shortcuts;
 /** The row shows this text, as its keys, "Keine Taste" or that it records. */
 const shows = (name: string, text: string) =>
@@ -30,11 +32,8 @@ afterEach(() => resetMediaSettingsForTests());
 
 it("lists the seven call actions with their keys and where they work", async () => {
   await renderPage();
-  const rows = page.getByRole("group").elements();
-  expect(
-    rows.map((group) => group.querySelector(".setting-row__text")?.textContent),
-  ).toEqual([
-    undefined,
+  const names = [...document.querySelectorAll(".setting-row__text")];
+  expect(names.map((name) => name.textContent)).toEqual([
     "Push-to-Talk",
     "Stummschalten",
     "Taub schalten",
@@ -43,7 +42,7 @@ it("lists the seven call actions with their keys and where they work", async () 
     "Anruf verlassen",
     "Sprachübertragung wechseln",
   ]);
-  await shows("Stummschalten", mac ? "⌘⇧M" : "Strg+Umschalt+M");
+  await shows("Stummschalten", mac ? "⇧⌘M" : "Strg+Umschalt+M");
   await shows("Kamera", "Keine Taste");
   await expect
     .element(page.getByText("Nur solange Gelabber den Fokus hat"))
@@ -94,9 +93,7 @@ it("refuses a key that would fire while writing, and says why", async () => {
   await userEvent.keyboard(`{${mod}>}{k}{/${mod}}`);
   await expect
     .element(row("Kamera").getByRole("status"))
-    .toHaveTextContent(
-      "Diese Tasten nutzt Gelabber schon: Server, Kanal oder Unterhaltung öffnen.",
-    );
+    .toHaveTextContent("Diese Tasten nutzt Gelabber schon: Schnell wechseln.");
   expect(stored().camera).toBeUndefined();
 });
 
@@ -109,7 +106,7 @@ it("moves keys another action has, after asking", async () => {
   await expect
     .element(question)
     .toHaveAccessibleDescription(
-      `${mac ? "⌘⇧M" : "Strg+Umschalt+M"} gehört schon zu „Stummschalten“. Hierher verschieben?`,
+      `${mac ? "⇧⌘M" : "Strg+Umschalt+M"} gehört schon zu „Stummschalten“. Hierher verschieben?`,
     );
   await userEvent.click(question.getByRole("button", { name: "Abbrechen" }));
   await expect.element(question).not.toBeInTheDocument();
@@ -118,7 +115,7 @@ it("moves keys another action has, after asking", async () => {
   await assign("Kamera");
   await userEvent.keyboard(muteKeys);
   await userEvent.click(question.getByRole("button", { name: "Verschieben" }));
-  await shows("Kamera", mac ? "⌘⇧M" : "Strg+Umschalt+M");
+  await shows("Kamera", mac ? "⇧⌘M" : "Strg+Umschalt+M");
   await shows("Stummschalten", "Keine Taste");
   expect(stored()).toEqual({
     camera: { key: `${mac ? "Shift+Meta" : "Control+Shift"}+KeyM`, label: "M" },

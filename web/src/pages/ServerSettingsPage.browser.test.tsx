@@ -1326,7 +1326,7 @@ it("hands the server to the member searched for, once its name is typed", async 
     path.endsWith("/transfer") ? [204, null] : undefined,
   );
   await open(owned(), "weitergeben");
-  await page.getByRole("button", { name: "Übergeben…" }).click();
+  await page.getByRole("button", { name: "Übergeben …" }).click();
   const dialog = page.getByRole("dialog", { name: "Server übergeben" });
   const submit = dialog.getByRole("button", { name: "Übergeben" });
   // The name alone does not do: nobody is chosen yet.

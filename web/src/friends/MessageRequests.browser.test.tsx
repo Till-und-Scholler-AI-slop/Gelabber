@@ -1,6 +1,6 @@
 // GEL-318: a message request shows what there is to decide on, the whole
 // row opens it, "Annehmen" leads into the conversation and "Ablehnen" in
-// the conversation back to the list.
+// the conversation to "Leute".
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -26,7 +26,8 @@ vi.mock("../dms/api.ts", async (importOriginal) => ({
   declineRequest: vi.fn(),
 }));
 
-import { RequestBar, RequestsPage } from "./RequestsPage.tsx";
+import { RequestBar, RequestRow } from "./MessageRequests.tsx";
+import { useDmRequests } from "./queries.ts";
 import { signIn } from "../auth/session.testing.ts";
 
 const ada = { id: "ada", name: "Ada", avatar_url: null };
@@ -71,13 +72,25 @@ function Conversation() {
   );
 }
 
-/** The requests list and the conversation, routed as in the app. */
+/** The rows as "Leute" lists them. */
+function Requests() {
+  const { data } = useDmRequests();
+  return (
+    <ul className="friend-list">
+      {data?.map((request) => (
+        <RequestRow key={request.id} request={request} />
+      ))}
+    </ul>
+  );
+}
+
+/** The requests and the conversation, routed as in the app. */
 async function renderAt(address: string) {
   const root = createRootRoute();
   const list = createRoute({
     getParentRoute: () => root,
-    path: "/d/requests",
-    component: RequestsPage,
+    path: "/d/friends",
+    component: Requests,
   });
   const conversation = createRoute({
     getParentRoute: () => root,
@@ -118,7 +131,7 @@ async function rowText(index = 0): Promise<string> {
 
 describe("a request in the list", () => {
   it("shows the start of the first message, its time and the shared servers", async () => {
-    await renderAt("/d/requests");
+    await renderAt("/d/friends");
     const text = await rowText();
     expect(text).toContain("Ada");
     expect(text).toContain("Hallo Lena, kennst du mich noch?");
@@ -136,7 +149,7 @@ describe("a request in the list", () => {
         shared_server_count: 1,
       }),
     ]);
-    await renderAt("/d/requests");
+    await renderAt("/d/friends");
     expect(await rowText(0)).toContain("über Atelier, Club und einen weiteren");
     const alone = await rowText(1);
     expect(alone).toContain("über Atelier");
@@ -151,13 +164,13 @@ describe("a request in the list", () => {
         shared_server_count: 0,
       }),
     ]);
-    await renderAt("/d/requests");
+    await renderAt("/d/friends");
     expect(await rowText()).toBe("AAdaAnsehenAnnehmenAblehnen");
     expect(row().element().querySelector("time")).toBeNull();
   });
 
   it("opens the conversation wherever the row is clicked, and with Ansehen", async () => {
-    const router = await renderAt("/d/requests");
+    const router = await renderAt("/d/friends");
     // Over the message's text: the link's area takes the click there.
     await expect.element(row()).toBeVisible();
     const text = page.getByText("Hallo Lena", { exact: false }).element();
@@ -168,7 +181,7 @@ describe("a request in the list", () => {
     });
     await expect.poll(() => router.state.location.pathname).toBe("/d/d1");
 
-    await router.navigate({ to: "/d/requests" });
+    await router.navigate({ to: "/d/friends" });
     await page.getByRole("link", { name: "Ansehen: Ada" }).click();
     await expect.poll(() => router.state.location.pathname).toBe("/d/d1");
   });
@@ -176,10 +189,10 @@ describe("a request in the list", () => {
   it("opens the conversation once accepted, and stays when that fails", async () => {
     const accepted: DirectMessage = { ...request(), request: undefined };
     vi.mocked(acceptRequest).mockRejectedValueOnce(new Error("offline"));
-    const router = await renderAt("/d/requests");
+    const router = await renderAt("/d/friends");
     await page.getByRole("button", { name: "Annehmen" }).click();
     await expect.poll(() => useToasts.getState().toasts.length).toBe(1);
-    expect(router.state.location.pathname).toBe("/d/requests");
+    expect(router.state.location.pathname).toBe("/d/friends");
 
     vi.mocked(acceptRequest).mockResolvedValueOnce(accepted);
     await page.getByRole("button", { name: "Annehmen" }).click();
@@ -188,17 +201,14 @@ describe("a request in the list", () => {
 });
 
 describe("declining in the conversation", () => {
-  it("goes back to the list and says so", async () => {
+  it("goes to Leute and says so", async () => {
     vi.mocked(declineRequest).mockResolvedValueOnce(undefined);
     vi.mocked(listRequests).mockResolvedValue([]);
     const router = await renderAt("/d/d1");
     await page.getByRole("button", { name: "Ablehnen" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/d/requests");
+    await expect.poll(() => router.state.location.pathname).toBe("/d/friends");
     expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
       "Anfrage abgelehnt.",
     ]);
-    await expect
-      .element(page.getByText("Keine Nachrichtenanfragen."))
-      .toBeVisible();
   });
 });
