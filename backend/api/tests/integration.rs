@@ -102,6 +102,7 @@ mod shared_profile;
 mod signal;
 mod status;
 mod storage_lifecycle;
+mod subscribe_batches;
 mod subscribe_snapshots;
 mod themes;
 mod two_factor;

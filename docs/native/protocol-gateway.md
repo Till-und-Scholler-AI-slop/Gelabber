@@ -279,7 +279,9 @@ them. Servers before v0.34 send them with every subscribe.
 A client that sends many subscribes at once gets live frames between their
 answers from v0.34 (GEL-848), and not only after the last one: waiting client
 frames and queued live frames take turns. The sequence above stays in one
-piece, so live events of a new topic never come before its `ok`. A `resync`
+piece, so live events of a new topic never come before its `ok`. Subscribes
+of one server that have all arrived (at most 16) share one access check from
+v0.34 (GEL-999); each still gets its own answer or `err`, in order. A `resync`
 still waits for the answers of the subscribes sent before it, except those
 the frame budget holds back.
 
