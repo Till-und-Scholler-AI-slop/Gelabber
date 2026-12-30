@@ -153,7 +153,7 @@ class ReadQueueTest(unittest.TestCase):
                     ("GET", "/ready"),
                     ("POST", "/api/channels/1/messages"),
                     ("PUT", "/api/attachments/1/upload"),
-                    ("GET", "/api/attachments/1"),
+                    ("GET", "/api/attachments/1?size=400"),
                     ("GET", "/api/avatars/1/a.webp"),
                     ("GET", "/api/server-icons/1/a.webp"),
                     ("GET", "/api/channels/1/live-preview/1"),
