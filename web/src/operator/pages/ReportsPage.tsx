@@ -18,7 +18,7 @@ import { Avatar } from "../../components/Avatar.tsx";
 import { CloseIcon } from "../../components/Icons.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
 import { Badge } from "../../components/ui/Badge.tsx";
-import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { Strip } from "../../components/ui/Strip.tsx";
 import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { topicName } from "../../discover/topics.ts";
@@ -138,7 +138,7 @@ export function ReportsPage({ server }: { server?: string }) {
     <OperatorPageFrame page="reports">
       <ReportMailSwitch />
       <div className="operator-toolbar">
-        <ChipGroup
+        <Strip
           label={t("reports.filterLabel")}
           options={REPORT_FILTERS.map((value) => ({
             value,
@@ -584,7 +584,7 @@ function Resolution({
         {report.resolved_by?.name ?? t("reports.resolverGone")}
         {report.resolved_at ? (
           <>
-            {" · "}
+            {", "}
             <time
               dateTime={report.resolved_at}
               title={formatDateTime(report.resolved_at)}

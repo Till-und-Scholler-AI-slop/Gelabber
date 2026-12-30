@@ -8,14 +8,17 @@ import "./ui.css";
  * A line with an `action` ends in its button ("Rückgängig").
  */
 export function InlineStatus({
+  id,
   status,
   className,
 }: {
+  id?: string;
   status: InlineStatusValue;
   className?: string;
 }) {
   return (
     <span
+      id={id}
       role="status"
       className={[
         "ui-inline-status",

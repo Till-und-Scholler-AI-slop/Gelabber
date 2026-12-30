@@ -9,10 +9,10 @@ import {
 const DEVICE = "00000000-0000-0000-0000-0000000000a2";
 
 describe("coming back to a device sign-out after a fresh sign-in", () => {
-  it("returns to Sicherheit with the sign-out to open again", () => {
-    expect(signOutReturn("others")).toBe("/settings/security?sign_out=others");
+  it("returns to the devices with the sign-out to open again", () => {
+    expect(signOutReturn("others")).toBe("/settings/devices?sign_out=others");
     expect(signOutReturn({ id: DEVICE })).toBe(
-      `/settings/security?sign_out=${DEVICE}`,
+      `/settings/devices?sign_out=${DEVICE}`,
     );
   });
 

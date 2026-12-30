@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium, firefox } from "playwright";
 import { api } from "./e2e/harness.mjs";
+import { register } from "./page-flows.mjs";
 
 const target = new URL(
   process.env.GELABBER_SOURCE_AUDIO_URL ?? "http://127.0.0.1:5173",
@@ -503,18 +504,12 @@ async function participant(name) {
   actors.push(actor);
   actor.page.setDefaultTimeout(15_000);
   await actor.page.goto(`${base}/register`);
-  await actor.page.getByLabel("Name", { exact: true }).fill(name);
-  await actor.page
-    .getByLabel("Benutzername")
-    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
-  await actor.page
-    .getByLabel("E-Mail-Adresse")
-    .fill(`source-audio-${suffix}-${actors.length}@example.test`);
-  await actor.page.getByLabel("Passwort", { exact: true }).fill(password);
-  await actor.page
-    .getByRole("button", { name: "Registrieren", exact: true })
-    .click();
-  await actor.page.waitForURL((url) => !url.pathname.includes("register"));
+  await register(actor.page, {
+    name,
+    username: `user.${crypto.randomUUID().slice(0, 8)}`,
+    email: `source-audio-${suffix}-${actors.length}@example.test`,
+    password,
+  });
   actor.id = (await api(actor, "/auth/session")).body?.user?.id;
   assert.ok(actor.id, "Registration must create an authenticated account");
   return actor;
@@ -935,7 +930,7 @@ try {
     "four concurrent sources: a/v/s/sa actual RTP and two rendered videos",
   );
   stage = "device and DSP changes with four sources";
-  // The call's settings are Settings → Audio (#570), where the gear leads
+  // The call's settings are Settings → Ton & Video (#570), where the gear leads
   // in a call. The call goes on meanwhile.
   await owner.page
     .locator(".user-panel")
@@ -1003,11 +998,12 @@ try {
   };
   await changeMic(() => input.selectOption(device));
   await changeMic(
-    () => owner.page.getByRole("radio", { name: /Original \/ Musik/ }).check(),
+    () => owner.page.getByRole("radio", { name: "Aus", exact: true }).check(),
     true,
   );
   await changeMic(
-    () => owner.page.getByRole("radio", { name: /^Standard/ }).check(),
+    () =>
+      owner.page.getByRole("radio", { name: "Standard", exact: true }).check(),
     true,
   );
   // Back to the voice room.

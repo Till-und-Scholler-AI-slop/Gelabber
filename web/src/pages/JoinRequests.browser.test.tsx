@@ -113,7 +113,7 @@ it("opens the profile of who asked, with how old the account is", async () => {
     created_at: "2026-03-04T10:00:00Z",
   };
   await show();
-  await page.getByRole("button", { name: /^Kai .*Hallo von Kai$/ }).click();
+  await page.getByRole("button", { name: /^Kai.*Hallo von Kai$/ }).click();
   const profile = page.getByRole("dialog");
   await expect.element(profile.getByText("Konto erstellt")).toBeVisible();
   await expect.element(profile.getByText("04.03.2026")).toBeVisible();
@@ -146,17 +146,23 @@ it("asks back in a direct message", async () => {
     peer: { id: "kai", name: "Kai", avatar_url: null },
   };
   const router = await show();
-  await page.getByRole("button", { name: "Rückfrage stellen" }).first().click();
+  await page.getByRole("button", { name: "Weitere Aktionen für Kai" }).click();
+  await page.getByRole("menuitem", { name: "Rückfrage stellen" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/d/dm-1");
   expect(posts()).toEqual([{ path: "/api/dms", body: { user_id: "kai" } }]);
 });
 
 it("declines the requests on screen, once confirmed", async () => {
-  answers["POST /api/servers/s1/join-requests/decline-all"] = { declined: 2 };
+  answers["POST /api/servers/s1/join-requests/decline-all"] = { declined: 3 };
+  answers["GET /api/servers/s1/join-requests"] = [
+    kai,
+    lena,
+    request("uwe", "Uwe"),
+  ];
   await show();
   await page.getByRole("button", { name: "Alle ablehnen" }).click();
   const question = page.getByRole("alertdialog", {
-    name: "2 Anfragen ablehnen?",
+    name: "3 Anfragen ablehnen?",
   });
   await question.getByRole("button", { name: "Abbrechen" }).click();
   await expect.element(question).not.toBeInTheDocument();
@@ -173,7 +179,7 @@ it("declines the requests on screen, once confirmed", async () => {
   expect(posts()).toEqual([
     {
       path: "/api/servers/s1/join-requests/decline-all",
-      body: { user_ids: ["kai", "lena"] },
+      body: { user_ids: ["kai", "lena", "uwe"] },
     },
   ]);
 });
@@ -196,14 +202,14 @@ it("shows who decided in the history, page by page", async () => {
     next: null,
   };
   await show();
-  await page.getByRole("radio", { name: "Verlauf" }).click();
+  await page.getByRole("radio", { name: "Frühere Anfragen" }).click();
   const row = (name: string, outcome: RegExp) =>
     page.getByRole("listitem").filter({ hasText: name }).getByText(outcome);
-  await expect.element(row("Mira", /^Angenommen von Ada · /)).toBeVisible();
-  await expect.element(row("Uwe", /^Abgelehnt von Ada · /)).toBeVisible();
+  await expect.element(row("Mira", /^Angenommen von Ada vor/)).toBeVisible();
+  await expect.element(row("Uwe", /^Abgelehnt von Ada vor/)).toBeVisible();
   await page.getByRole("button", { name: "Mehr laden" }).click();
   // Who decided is gone.
-  await expect.element(row("Tom", /^Abgelehnt · /)).toBeVisible();
+  await expect.element(row("Tom", /^Abgelehnt vor/)).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Mehr laden" }))
     .not.toBeInTheDocument();

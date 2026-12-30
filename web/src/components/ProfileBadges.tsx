@@ -1,15 +1,13 @@
-import { useId } from "react";
-
 import { useT } from "../i18n/catalog.ts";
 import { members } from "../i18n/catalogs/members.ts";
-import { ALL_BADGES, type ProfileBadge } from "../profile/badges.ts";
+import type { ProfileBadge } from "../profile/badges.ts";
 import { CrownIcon, ShieldIcon, StarIcon } from "./Icons.tsx";
 import { useTooltip } from "./ui/Tooltip.tsx";
 import "./profileBadges.css";
 
 const ICONS = { operator: ShieldIcon, owner: CrownIcon, age: StarIcon };
 
-/** What a badge is called, what it means on a card, and how one gets it. */
+/** What a badge is called, and what it means. */
 function useBadgeTexts(badge: ProfileBadge) {
   const t = useT(members);
   switch (badge.kind) {
@@ -17,20 +15,17 @@ function useBadgeTexts(badge: ProfileBadge) {
       return {
         name: t("badge.operator"),
         meaning: t("badge.operator.meaning"),
-        how: t("badge.operator.how"),
       };
     case "owner":
       return {
         name: t("badge.owner"),
         meaning: t("badge.owner.meaning"),
-        how: t("badge.owner.how"),
       };
     case "age": {
       const count = { count: badge.years };
       return {
         name: t("badge.age", count),
         meaning: t("badge.age.meaning", count),
-        how: t("badge.age.how", count),
       };
     }
   }
@@ -78,41 +73,5 @@ function CardBadge({ badge }: { badge: ProfileBadge }) {
       </span>
       {tooltip}
     </>
-  );
-}
-
-/** "Abzeichen" at the end of the settings area "Profil": every badge there
- * is, also those the person does not have. */
-export function BadgeOverview() {
-  const t = useT(members);
-  const titleId = useId();
-  return (
-    <section className="badge-overview" aria-labelledby={titleId}>
-      <h2 id={titleId}>{t("badge.title")}</h2>
-      <p className="badge-overview__hint">{t("badge.hint")}</p>
-      <ul aria-labelledby={titleId}>
-        {ALL_BADGES.map((badge) => (
-          <OverviewRow
-            key={badge.kind === "age" ? badge.years : badge.kind}
-            badge={badge}
-          />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function OverviewRow({ badge }: { badge: ProfileBadge }) {
-  const { name, how } = useBadgeTexts(badge);
-  return (
-    <li>
-      <span className={`profile-badge is-${badge.kind}`} aria-hidden="true">
-        <BadgeMark badge={badge} />
-      </span>
-      <div>
-        <strong>{name}</strong>
-        <p>{how}</p>
-      </div>
-    </li>
   );
 }

@@ -838,13 +838,14 @@ impl Client {
     }
 
     /// Revokes an invite link in the background (one a dialog made and
-    /// nobody got). Op key `revoke:<code>`.
-    pub fn revoke_invite(&self, code: &str) {
+    /// nobody got), unless someone joined through it. Op key
+    /// `revoke:<code>`.
+    pub fn revoke_unused_invite(&self, server: Uuid, code: &str) {
         let http = self.http().clone();
         let code = code.to_owned();
         self.run(
             format!("revoke:{code}"),
-            async move { http.revoke_invite(&code).await },
+            async move { http.revoke_unused_invite(server, &code).await },
             |_, ()| {},
         );
     }

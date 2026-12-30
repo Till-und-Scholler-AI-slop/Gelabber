@@ -63,19 +63,19 @@ describe("decorative avatar", () => {
         <Avatar id={ADA} name="Ada" url={url} decorative />,
       );
       expect(html).toContain('aria-hidden="true"');
-      expect(html).not.toContain("Avatar von Ada");
+      expect(html).not.toContain("Profilbild von Ada");
     }
   });
 
   it("keeps its name when it stands alone", () => {
     expect(
       renderToStaticMarkup(<Avatar id={ADA} name="Ada" url={UPLOADED} />),
-    ).toContain('alt="Avatar von Ada"');
+    ).toContain('alt="Profilbild von Ada"');
     const link = renderToStaticMarkup(
       <Avatar id={ADA} name="Ada" url={LINK} />,
     );
     expect(link).toContain('role="img"');
-    expect(link).toContain('aria-label="Avatar von Ada"');
+    expect(link).toContain('aria-label="Profilbild von Ada"');
     expect(link).not.toContain("aria-hidden");
   });
 });

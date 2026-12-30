@@ -73,6 +73,8 @@ export const AUDIO_PROCESSING = {
   AudioProcessingMode,
   { label: VoiceSettingsKey; hint: VoiceSettingsKey }
 >;
+/** The filters to choose from. The browser's own is for troubleshooting. */
+export const FILTER_STRIP = ["original", "enhanced", "strong"] as const;
 /** Anything unknown is Standard, as an older client reads "strong". */
 export function asProcessingMode(value: unknown): AudioProcessingMode {
   return value === "strong" || value === "browser" || value === "original"
@@ -99,9 +101,10 @@ export const SOURCE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 2,
 };
 
-/** What the server may push to this device (GEL-235), as
- * `POST /push/subscriptions` names it: server messages, direct messages,
- * friend and message requests, calls and Lives. */
+/** What is announced on this device, each with a notice and a sound of its
+ * own: server messages, direct messages, friend and message requests, calls
+ * and Lives. The server pushes by the same kinds (GEL-235,
+ * `POST /push/subscriptions`). */
 export const PUSH_KINDS = ["server", "dm", "request", "voice"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 /** Known kinds only, each once, in their order; anything but a list: every
@@ -258,9 +261,9 @@ export type MediaSettings = {
    * for a moment (GEL-211). */
   voiceChatPreview: boolean;
   desktopNotify: boolean;
-  /** A short cue with a message notification on a desktop (issue #247),
-   * and with the popup of a direct message or a mention (GEL-201). */
-  messageSound: boolean;
+  /** What has a short cue: with its notification on a desktop (issue
+   * #247), a direct message or a mention also with its popup (GEL-201). */
+  soundKinds: PushKind[];
   /** The cue also for the conversation being read (GEL-201). */
   openConversationSound: boolean;
   /** The tab's title and icon also mark unread messages that nothing
@@ -269,7 +272,8 @@ export type MediaSettings = {
   /** Web Push to this device (GEL-235). Off keeps the browser's permission
    * and the subscription; the server sends nothing there. */
   pushEnabled: boolean;
-  /** What is pushed here while `pushEnabled`. */
+  /** What the browser announces here while `desktopNotify`, and what is
+   * pushed while `pushEnabled`. */
   pushKinds: PushKind[];
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
@@ -340,7 +344,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   messageToasts: true,
   voiceChatPreview: true,
   desktopNotify: false,
-  messageSound: true,
+  soundKinds: [...PUSH_KINDS],
   openConversationSound: false,
   unreadDot: true,
   pushEnabled: true,
@@ -529,6 +533,7 @@ const CLEAN: {
   videoUploadLimit: clampVideoUploadLimit,
   callSoundVolume: clampVolume,
   pushKinds: asPushKinds,
+  soundKinds: asPushKinds,
   voiceInput: asVoiceInputMode,
   shortcuts: asCallShortcuts,
   pttReleaseDelay: clampReleaseDelay,
@@ -615,10 +620,12 @@ export const useMediaSettings = create<MediaSettingsState>()(
             typeof stored.callSounds === "boolean" ? stored.callSounds : true,
           callSoundVolume: clampVolume(stored.callSoundVolume ?? 0.35),
           callSoundGroups: storedCallSoundGroups(stored),
-          messageSound:
-            typeof stored.messageSound === "boolean"
-              ? stored.messageSound
-              : current.messageSound,
+          // One switch for every kind until v0.34; remove in v0.36.
+          soundKinds:
+            !("soundKinds" in stored) &&
+            (stored as { messageSound?: unknown }).messageSound === false
+              ? []
+              : asPushKinds(stored.soundKinds),
           openConversationSound: flag(
             stored.openConversationSound,
             current.openConversationSound,
@@ -762,7 +769,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   messageToasts: false,
   voiceChatPreview: false,
   desktopNotify: false,
-  messageSound: false,
+  soundKinds: false,
   openConversationSound: false,
   unreadDot: false,
   pushEnabled: false,
@@ -1006,4 +1013,11 @@ export function usePushToTalkKeyName(): string | null {
       ? (shortcutKeys("pushToTalk", s.shortcuts)?.text ?? null)
       : null,
   );
+}
+
+/** Whether the browser announces something of this kind here; a reminder has
+ * none, as for a push (backend/api/src/push/reminder.rs). */
+export function announces(kind: PushKind | null): boolean {
+  const { desktopNotify, pushKinds } = useMediaSettings.getState();
+  return desktopNotify && (kind === null || pushKinds.includes(kind));
 }

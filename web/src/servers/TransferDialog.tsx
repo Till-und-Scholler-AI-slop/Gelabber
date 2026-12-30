@@ -13,7 +13,7 @@ import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { transferCandidates } from "../pages/serverSettingsSections.ts";
+import { transferCandidates } from "../pages/serverSettingsPages.ts";
 import {
   displayName,
   memberPicture,

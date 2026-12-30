@@ -96,7 +96,6 @@ describe("a conversation the API calls gone", () => {
     ]) {
       fixture.dms = dms;
       const html = renderToStaticMarkup(<DmChannelPage />);
-      expect(html).toContain("<h1>Kein Zugriff</h1>");
       expect(html).toContain(
         "Du hast keinen Zugriff auf diesen Kanal oder diese Unterhaltung.",
       );
@@ -178,18 +177,14 @@ describe("one's own message request", () => {
     expect(html).toContain('data-can-send="true"');
     expect(html).toContain('data-text-only="true"');
     expect(html).toContain("<textarea");
-    expect(html).toContain(
-      "Bis Bea annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
-    );
+    expect(html).toContain("Bis Bea annimmt: noch 1 Nachricht, nur Text.");
   });
 
   it("waits for the answer after the last message", () => {
     const html = render(0);
     expect(html).toContain('data-can-send="false"');
     expect(html).not.toContain("<textarea");
-    expect(html).toContain(
-      "Nachrichtenanfrage: Warte, bis Bea annimmt. Mehr Nachrichten gehen erst danach.",
-    );
+    expect(html).toContain("Warte, bis Bea annimmt.");
     // Said once, in the composer's place.
     expect(html.split("Warte, bis Bea annimmt").length).toBe(2);
   });

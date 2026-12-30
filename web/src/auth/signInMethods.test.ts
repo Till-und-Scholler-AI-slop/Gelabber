@@ -187,8 +187,7 @@ describe("the question before Trennen", () => {
   it("names the provider, in the interface's language", () => {
     expect(disconnectConfirm("Google")).toEqual({
       title: "Google trennen?",
-      message:
-        "Du meldest dich dann nicht mehr mit Google an. Verbinden kannst du es jederzeit wieder.",
+      message: "Du kannst Google später wieder verbinden.",
       confirmLabel: "Trennen",
     });
     setLocale("en", { persist: false });

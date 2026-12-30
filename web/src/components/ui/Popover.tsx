@@ -14,7 +14,6 @@ import { backdropClicks, focusLeftWith, outsideBox } from "../modalClose.ts";
 import { useMediaQuery } from "../useMediaQuery.ts";
 import {
   POPOVER_SHEET_QUERY,
-  popoverOrigin,
   popoverPosition,
   type PopoverPlacement,
 } from "./popoverPosition.ts";
@@ -163,7 +162,6 @@ function AnchoredPopover({
       );
       element.style.top = `${position.top}px`;
       element.style.left = `${position.left}px`;
-      element.style.transformOrigin = popoverOrigin(box, position, size, zoom);
     };
     place();
     focusInside(element);
@@ -219,6 +217,7 @@ function AnchoredPopover({
               aria-label={label}
               tabIndex={-1}
               data-state={state}
+              data-placement={placement}
               inert={!open}
               className={["ui-popover", className].filter(Boolean).join(" ")}
             >

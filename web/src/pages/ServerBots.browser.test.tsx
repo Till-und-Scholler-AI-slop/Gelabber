@@ -102,12 +102,16 @@ const show = (members: Member[] = [ada]) =>
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
 
+/** Picks `item` in the menu of the row of `name`. */
+const fromMenu = async (name: string, item: string) => {
+  await button(`Weitere Aktionen für ${name}`).click();
+  await page.getByRole("menuitem", { name: item }).click();
+};
+
 describe("the bots of a server (GEL-292)", () => {
   it("creates a bot and shows its token this once", async () => {
     await show();
-    await expect
-      .element(page.getByText("Dieser Server hat noch keine Bots."))
-      .toBeVisible();
+    await expect.element(page.getByText("Noch keine Bots.")).toBeVisible();
     await button("Bot erstellen").click();
     const dialog = page.getByRole("dialog", { name: "Bot erstellen" });
     await dialog.getByRole("textbox", { name: "Name" }).fill(" Wetter ");
@@ -123,7 +127,7 @@ describe("the bots of a server (GEL-292)", () => {
     await expect.element(token).not.toBeInTheDocument();
 
     await expect
-      .element(page.getByText(/Erstellt von Ada .*Token noch nicht benutzt/))
+      .element(page.getByText("Token noch nicht benutzt"))
       .toBeVisible();
     expect(document.body.innerHTML).not.toContain(TOKEN);
   });
@@ -152,22 +156,20 @@ describe("the bots of a server (GEL-292)", () => {
   it("renames a bot, gives it a new token and deletes it", async () => {
     bots = [bot("b1", "Wetter")];
     await show([ada, member("b1", "Wetter", { bot: true })]);
-    await button("Wetter bearbeiten").click();
+    await fromMenu("Wetter", "Bot bearbeiten");
     await page.getByRole("textbox", { name: "Name" }).fill("Frosch");
     await button("Speichern").click();
-    await expect.element(button("Frosch bearbeiten")).toBeVisible();
+    await expect.element(button("Weitere Aktionen für Frosch")).toBeVisible();
 
-    await button("Neues Token für Frosch").click();
+    await fromMenu("Frosch", "Neues Token");
     await button("Neues Token").click();
     const token = page.getByRole("dialog", { name: "Token von Frosch" });
     await token.getByRole("button", { name: "Token kopieren" }).click();
     await token.getByRole("button", { name: "Fertig" }).click();
 
-    await button("Frosch löschen").click();
+    await fromMenu("Frosch", "Löschen");
     await button("Löschen").click();
-    await expect
-      .element(page.getByText("Dieser Server hat noch keine Bots."))
-      .toBeVisible();
+    await expect.element(page.getByText("Noch keine Bots.")).toBeVisible();
   });
 
   it("says when a bot's token was last used", async () => {
@@ -195,23 +197,23 @@ describe("the bots of a server (GEL-292)", () => {
         }),
       ),
     ]);
-    await expect.element(button("Bot 1 löschen")).toBeVisible();
-    await expect.element(button("Bot 0 löschen")).not.toBeInTheDocument();
-    await expect.element(button("Bot erstellen")).toBeDisabled();
+    await expect.element(button("Weitere Aktionen für Bot 1")).toBeVisible();
     await expect
-      .element(page.getByText(/Dieser Server hat schon 10 Bots/))
-      .toBeVisible();
+      .element(button("Weitere Aktionen für Bot 0"))
+      .not.toBeInTheDocument();
+    await expect.element(button("Bot erstellen")).toBeDisabled();
+    await expect.element(page.getByText("Höchstens 10 Bots.")).toBeVisible();
   });
 
   it("says why a token is refused", async () => {
     bots = [bot("b1", "Wetter")];
     await show([ada, member("b1", "Wetter", { bot: true })]);
-    await expect.element(button("Neues Token für Wetter")).toBeVisible();
+    await expect.element(button("Weitere Aktionen für Wetter")).toBeVisible();
     sent.api.mockRejectedValue(new ApiError("permission_not_held", 403, ""));
-    await button("Neues Token für Wetter").click();
+    await fromMenu("Wetter", "Neues Token");
     await button("Neues Token").click();
     await expect
-      .element(page.getByText(/Dieser Bot darf mehr als du/))
+      .element(page.getByText("Dieser Bot hat mehr Rechte als du."))
       .toBeVisible();
   });
 });

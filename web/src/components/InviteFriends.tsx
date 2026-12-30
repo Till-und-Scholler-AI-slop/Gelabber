@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { takeStamp } from "../auth/scope.ts";
-import { friendsShown } from "../friends/list.ts";
+import { friendsMatching } from "../friends/list.ts";
 import { useFriends } from "../friends/queries.ts";
 import type { Friend } from "../friends/types.ts";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -77,7 +77,7 @@ export function InviteFriends({
 
   const members = new Set(server.data?.members.map((m) => m.user_id));
   const searchable = listed.length > SEARCH_ABOVE;
-  const rows = searchable ? friendsShown(listed, "all", query) : listed;
+  const rows = searchable ? friendsMatching(listed, query) : listed;
 
   const send = async ({ user }: Friend) => {
     if (link === null) return;

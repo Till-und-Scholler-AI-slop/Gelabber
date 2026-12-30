@@ -4,7 +4,7 @@
 // to Server settings › Rollen on that role.
 import { useRouterState } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
@@ -83,18 +83,21 @@ describe("a role preview in the workspace", () => {
     expect(channelLink("team").query()).toBeNull();
 
     // The server menu: a member's, with nothing to manage or leave.
-    // Opened as its summary opens it; the narrow test page lays the list
-    // over the summary.
-    document.querySelector<HTMLDetailsElement>(".server-sidebar-menu")!.open =
-      true;
-    const menu = page.getByRole("navigation", { name: "Menü für Wohnzimmer" });
+    // The narrow test page lays the list over its button.
+    const name = page.getByRole("button", { name: "Wohnzimmer", exact: true });
+    (name.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const menu = page.getByRole("menu", { name: "Wohnzimmer" });
     await expect
-      .element(menu.getByRole("link", { name: "Mitglieder" }))
+      .element(menu.getByRole("menuitem", { name: "Mitglieder" }))
       .toBeVisible();
-    expect(menu.getByText("Kanal erstellen").query()).toBeNull();
-    expect(menu.getByText("Leute einladen").query()).toBeNull();
-    expect(menu.getByText("Servereinstellungen").query()).toBeNull();
-    expect(menu.getByText("Server verlassen").query()).toBeNull();
+    for (const entry of [
+      "Neu",
+      "Leute einladen",
+      "Servereinstellungen",
+      "Server verlassen",
+    ])
+      expect(menu.getByText(entry, { exact: true }).query()).toBeNull();
   });
 
   it("names the role, and „Beenden“ goes back to it in the settings", async () => {

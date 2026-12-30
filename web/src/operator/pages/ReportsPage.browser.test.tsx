@@ -102,7 +102,7 @@ describe("the report mail", () => {
   it("is turned off for this operator with one click", async () => {
     await show();
     const mail = page.getByRole("switch", {
-      name: /Mich per Mail über neue Meldungen informieren/,
+      name: /Mich per E-Mail über neue Meldungen informieren/,
     });
     await expect.element(mail).toBeChecked();
     await userEvent.click(mail);

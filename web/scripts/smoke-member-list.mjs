@@ -227,7 +227,7 @@ async function open(count, viewport = { width: 1280, height: 800 }) {
     await page.getByRole("button", { name: /^Mitglieder \(/ }).click();
   // Everyone online, and the observer too.
   await page
-    .locator(".member-group-heading", { hasText: `— ${count + 1}` })
+    .locator(".member-group-heading", { hasText: ` ${count + 1}` })
     .waitFor()
     .catch((error) => {
       // An answer missing above usually breaks the page: say what it said.
@@ -373,7 +373,7 @@ try {
         name: `Profil von Mitglied ${String(count - 1).padStart(5, "0")}`,
       })
       .waitFor();
-    await page.locator(".member-group-heading", { hasText: "— 1" }).waitFor();
+    await page.locator(".member-group-heading", { hasText: " 1" }).waitFor();
     const end = await page.evaluate(() => {
       const list = document.querySelector(".member-panel-list");
       const rows = [...list.querySelectorAll("[data-index]")];

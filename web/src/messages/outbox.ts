@@ -2,7 +2,7 @@
 // (GEL-306). One key per send: two tabs of one account never overwrite each
 // other's. Files cannot be kept; only their names are.
 
-import { accountsHere } from "../auth/accountsHere.ts";
+import { waitingAccounts } from "../auth/accountsHere.ts";
 import type { GifPick } from "../gifs/api.ts";
 import type { SendStage, SendStatus } from "./pending.ts";
 import { asGif, asReply, type Reply } from "./types.ts";
@@ -141,7 +141,7 @@ export function bindOutboxAccount(next: string | null): void {
   const target = storage();
   const retain = next === account ? next : account === null ? next : null;
   // The accounts still signed in here keep theirs (GEL-281).
-  const kept = [...accountsHere(), ...(retain ? [retain] : [])].map(
+  const kept = [...waitingAccounts(), ...(retain ? [retain] : [])].map(
     accountPrefix,
   );
   try {

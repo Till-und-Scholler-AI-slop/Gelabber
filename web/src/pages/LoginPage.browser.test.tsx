@@ -56,8 +56,7 @@ vi.mock("../auth/accounts.ts", () => ({
 import { ApiError } from "../api/client.ts";
 import { LoginPage } from "./LoginPage.tsx";
 
-const REVIEW =
-  "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.";
+const REVIEW = "Einspruch: Antworte auf die E-Mail dazu.";
 
 const disabled = (body: Record<string, unknown>) =>
   new ApiError("account_disabled", 403, "disabled", {}, null, {
@@ -205,11 +204,7 @@ describe("signing in to a deactivated account", () => {
     await submit();
     await expect.element(restoreDialog()).toBeVisible();
     await expect
-      .element(
-        restoreDialog().getByText(
-          "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher.",
-        ),
-      )
+      .element(restoreDialog().getByText("Danach ist alles wie vorher."))
       .toBeVisible();
     fixture.login.mockResolvedValue({ id: "u1" });
 
@@ -290,9 +285,7 @@ describe("signing in to a deactivated account", () => {
     await showLogin();
     await expect
       .element(page.getByRole("status").first())
-      .toHaveTextContent(
-        "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
-      );
+      .toHaveTextContent("Konto deaktiviert. Anmelden stellt es wieder her.");
     await expect.element(restoreDialog()).not.toBeInTheDocument();
   });
 });
@@ -302,8 +295,7 @@ describe("signing in to a deactivated account", () => {
 describe("signing in to an account scheduled for deletion", () => {
   const deletionDialog = () =>
     page.getByRole("dialog", { name: "Dein Konto wird gelöscht" });
-  const LEAD =
-    "Am 1. Januar 2027 wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.";
+  const LEAD = "Am 1. Januar 2027 wird es endgültig gelöscht.";
 
   it("names the date and restores it with the same password sign-in", async () => {
     fixture.refusal = new ApiError(
@@ -380,7 +372,9 @@ describe("signing in with another device", () => {
     await openPanel();
     await expect.element(page.getByText("ABCD-2345")).toBeVisible();
     await expect
-      .element(page.getByRole("img", { name: "QR-Code mit dem Code" }))
+      .element(
+        page.getByRole("img", { name: "QR-Code zum Anmelden dieses Geräts" }),
+      )
       .toBeVisible();
     expect(fixture.navigate).not.toHaveBeenCalled();
 
@@ -414,9 +408,7 @@ describe("signing in with another device", () => {
     await openPanel();
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.",
-      );
+      .toHaveTextContent("Zu viele Anfragen. Warte kurz.");
     await userEvent.click(
       page.getByRole("button", { name: "Erneut versuchen" }),
     );

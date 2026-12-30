@@ -20,8 +20,7 @@ import { fakeUser } from "../auth/user.testing.ts";
 import { AddFriendsDialog, GroupDialog } from "./GroupDialogs.tsx";
 import type { Group } from "./types.ts";
 
-const FAULT =
-  "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef";
+const FAULT = "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef";
 const noop = () => {};
 const group: Group = {
   id: "g1",
@@ -95,7 +94,7 @@ it("says at the field why the group kept its name", async () => {
       onProfile={noop}
     />,
   );
-  await page.getByLabelText("Gruppenname").fill("Kochabend");
+  await page.getByLabelText("Gruppenname (optional)").fill("Kochabend");
   await page.getByRole("button", { name: "Speichern" }).click();
   await expect
     .element(page.getByText(`Name nicht gespeichert. ${FAULT}`))

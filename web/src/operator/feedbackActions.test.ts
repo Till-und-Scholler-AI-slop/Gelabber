@@ -140,22 +140,22 @@ describe("the reply note", () => {
   it("tells where an account reads the reply, and the mail when it is on", () => {
     expect(replyNote({ sender: account }, false)).toEqual({
       form: true,
-      note: "Tom sieht die Antwort unter Einstellungen → Feedback.",
+      note: "Tom sieht die Antwort unter Einstellungen › Feedback.",
     });
     expect(replyNote({ sender: account }, true)).toEqual({
       form: true,
-      note: "Tom sieht die Antwort unter Einstellungen → Feedback und bekommt eine Mail, dass es eine Antwort gibt.",
+      note: "Tom sieht die Antwort unter Einstellungen › Feedback und bekommt eine E-Mail, dass es eine Antwort gibt.",
     });
   });
 
   it("mails a visitor, and offers no form without account mail", () => {
     expect(replyNote({ sender: visitor }, true)).toEqual({
       form: true,
-      note: "Geht per Mail an ada@example.org, mit deinem Text als Zitat. Antworten per Mail sind nicht möglich.",
+      note: "Geht per E-Mail an ada@example.org, mit deinem Text als Zitat. Antworten per E-Mail sind nicht möglich.",
     });
     expect(replyNote({ sender: visitor }, false)).toEqual({
       form: false,
-      note: "Ohne Account-Mail erreicht eine Antwort diese Person nicht.",
+      note: "Ohne E-Mail des Kontos erreicht eine Antwort diese Person nicht.",
     });
   });
 
@@ -166,7 +166,7 @@ describe("the reply note", () => {
     });
     setLocale("en", { persist: false });
     expect(replyNote({ sender: account }, true).note).toBe(
-      "Tom sees the reply under Settings → Feedback and gets an email that there is one.",
+      "Tom sees the reply under Settings › Feedback and gets an email that there is one.",
     );
     expect(replyNote({ sender: visitor }, true).note).toBe(
       "Goes by email to ada@example.org, quoting your text. They cannot reply by email.",
@@ -297,7 +297,7 @@ describe("feedback actions", () => {
     const refresh = vi.fn();
     const entries = feedbackMenuEntries({ delete: vi.fn() });
     expect(entries).toMatchObject([
-      { kind: "item", label: "Löschen…", danger: true },
+      { kind: "item", label: "Löschen …", danger: true },
     ]);
 
     fixture.confirm.mockResolvedValueOnce(false);

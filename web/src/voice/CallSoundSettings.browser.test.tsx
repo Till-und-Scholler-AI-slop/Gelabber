@@ -6,12 +6,10 @@ import { ALL_CALL_SOUND_GROUPS } from "./callSoundGroups.ts";
 import { CallSoundSettings } from "./CallSoundSettings.tsx";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 
-// Outside a router; the link is VoiceSettings.test.tsx's.
-vi.mock("@tanstack/react-router", () => ({ Link: () => null }));
 const preview = vi.hoisted(() => vi.fn());
 vi.mock("./callSounds.ts", async (original) => ({
   ...(await original<typeof import("./callSounds.ts")>()),
-  previewCallSound: preview,
+  previewCallSoundGroup: preview,
 }));
 
 const toggle = (name: string) =>
@@ -50,36 +48,17 @@ describe("call sounds (GEL-175)", () => {
       await expect.element(toggle(name)).toBeDisabled();
   });
 
-  it("plays each sound, also while the sounds are off, but not at volume 0", async () => {
+  it("plays the sounds of each group, also while the sounds are off, but not at volume 0", async () => {
     useMediaSettings.getState().patch({
       callSounds: false,
       callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, presence: false },
     });
     await expect.element(toggle("Live")).toBeDisabled();
     for (const button of plays().all()) await userEvent.click(button);
-    expect(preview.mock.calls.map(([sound]) => sound)).toEqual([
-      "joinSelf",
-      "joinOther",
-      "leaveSelf",
-      "leaveOther",
-      "muteSelf",
-      "unmuteSelf",
-      "deafen",
-      "undeafen",
-      "cameraOn",
-      "cameraOff",
-      "muteOther",
-      "unmuteOther",
-      "liveStart",
-      "liveEnd",
-      "viewerJoin",
-      "viewerLeave",
-      "pttOn",
-      "pttOff",
-    ]);
+    expect(preview.mock.calls.map(([group]) => group)).toEqual(
+      Object.values(GROUPS),
+    );
     useMediaSettings.getState().patch({ callSoundVolume: 0 });
-    await expect
-      .element(page.getByRole("button", { name: "„Du trittst bei“ abspielen" }))
-      .toBeDisabled();
+    await expect.element(plays().first()).toBeDisabled();
   });
 });

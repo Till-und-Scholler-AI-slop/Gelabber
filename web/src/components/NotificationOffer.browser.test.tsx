@@ -10,14 +10,17 @@ import {
   useNotificationOffer,
 } from "../pwa/notificationOffer.ts";
 import { refreshNotificationPermission } from "../pwa/permission.ts";
+import { DeviceAlerts } from "../pages/NotificationSettings.tsx";
 import { useMediaSettings } from "../voice/settings.ts";
 import { useVoice } from "../voice/voiceStore.ts";
-import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
 
 vi.mock("@tanstack/react-router", () => import("./settingsLink.testing.tsx"));
 // No push service in a test browser.
-vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
+vi.mock("../pwa/push.ts", () => ({
+  syncPush: async () => "off",
+  resyncPush: async () => undefined,
+}));
 vi.mock("../auth/scope.ts", async (original) => ({
   ...(await original<typeof import("../auth/scope.ts")>()),
   useUserId: () => "ada",
@@ -69,22 +72,12 @@ describe("the offer to turn notifications on", () => {
     expect(offer().query()).toBeNull();
     offerNotifications(ADA);
     await expect
-      .element(
-        said(
-          "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
-        ),
-      )
+      .element(said("Benachrichtigungen, wenn der Tab im Hintergrund ist?"))
       .toBeVisible();
 
     await userEvent.click(accept());
     // The card stays for a moment and says where to change it.
-    await expect
-      .element(
-        said(
-          "Benachrichtigungen sind an. Ändern kannst du das unter Einstellungen → Benachrichtigungen.",
-        ),
-      )
-      .toBeVisible();
+    await expect.element(said("Benachrichtigungen sind an.")).toBeVisible();
     expect(offer().element().querySelector("button")).toBeNull();
     // The focus stays in the card, not on the page behind it.
     expect(document.activeElement).toBe(offer().element());
@@ -101,11 +94,7 @@ describe("the offer to turn notifications on", () => {
     offerNotifications(ADA);
     await userEvent.click(accept());
     await expect
-      .element(
-        said(
-          "Dein Browser blockiert Benachrichtigungen. Wie du sie erlaubst, steht unter Einstellungen → Benachrichtigungen.",
-        ),
-      )
+      .element(said("Dein Browser blockiert Benachrichtigungen."))
       .toBeVisible();
     expect(accept().query()).toBeNull();
     await userEvent.click(page.getByRole("button", { name: "Schließen" }));
@@ -121,27 +110,9 @@ describe("the offer to turn notifications on", () => {
     await userEvent.click(accept());
     await expect.element(accept()).toBeEnabled();
     await expect
-      .element(
-        said(
-          "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
-        ),
-      )
+      .element(said("Benachrichtigungen, wenn der Tab im Hintergrund ist?"))
       .toBeVisible();
     expect(notificationsAsked(ADA)).toBe(false);
-  });
-
-  it("does not promise a browser prompt where they are allowed already", async () => {
-    browser("granted");
-    await render(<NotificationOffer userId={ADA} />);
-    offerNotifications(ADA);
-    await expect
-      .element(
-        said(
-          "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist?",
-        ),
-      )
-      .toBeVisible();
-    expect(offer().element().textContent).not.toContain("Dein Browser fragt");
   });
 
   it("waits while a call is joined and shows when it ends", async () => {
@@ -179,7 +150,7 @@ describe("the offer to turn notifications on", () => {
     await expect.element(offer()).toBeVisible();
     // Only the sentence is announced, not the buttons with it.
     expect(page.getByRole("status").element().textContent).toBe(
-      "Soll Gelabber dir Bescheid geben, wenn der Tab im Hintergrund ist? Dein Browser fragt gleich um Erlaubnis.",
+      "Benachrichtigungen, wenn der Tab im Hintergrund ist?",
     );
     await userEvent.tab();
     expect(document.activeElement).toBe(notNow().element());
@@ -216,7 +187,7 @@ describe("the offer to turn notifications on", () => {
     offerNotifications(ADA);
     await userEvent.click(accept());
     const waiting = page.getByRole("button", {
-      name: "Warte auf den Browser…",
+      name: "Warte auf den Browser …",
     });
     await expect.element(waiting).toHaveAttribute("aria-busy", "true");
     expect(accept().query()).toBeNull();
@@ -244,9 +215,7 @@ describe("the offer to turn notifications on", () => {
     await userEvent.click(accept());
     await expect
       .element(page.getByRole("alert"))
-      .toHaveTextContent(
-        "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
-      );
+      .toHaveTextContent("Keine Antwort vom Browser. Versuche es noch einmal.");
     await expect.element(offer()).toBeVisible();
     await expect.element(accept()).toBeEnabled();
     expect(enabled()).toBe(false);
@@ -273,14 +242,14 @@ describe("the offer to turn notifications on", () => {
     await render(
       <>
         <NotificationOffer userId={ADA} />
-        <MessageAlertSettings />
+        <DeviceAlerts />
       </>,
     );
     offerNotifications(ADA);
     await expect.element(offer()).toBeVisible();
     await userEvent.click(
       page.getByRole("switch", {
-        name: "Browser-Benachrichtigung, wenn der Tab nicht im Vordergrund ist",
+        name: "Benachrichtigungen vom Browser",
       }),
     );
     await expect.element(offer()).not.toBeInTheDocument();

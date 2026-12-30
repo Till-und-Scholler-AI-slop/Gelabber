@@ -6,7 +6,7 @@
 
 import { api, ApiError, serverNow } from "../api/client.ts";
 import type { DeviceClient, DeviceOs } from "./devices.ts";
-import { SECURITY_PATH } from "./signInMethods.ts";
+import { DEVICES_PATH } from "./signInMethods.ts";
 import type { AssertionJSON, RequestOptionsJSON } from "./passkeys.ts";
 import type { User } from "./types.ts";
 
@@ -207,14 +207,14 @@ export function deviceCodeRefused(error: unknown): boolean {
 
 // ---------------------------------------------------------------------------
 // The way from a scanned QR code to the approval: `/approve-device#{code}`
-// opens Sicherheit with the dialog, through the sign-in when signed out.
+// opens the devices with the dialog, through the sign-in when signed out.
 
 const APPROVE_FRAGMENT = "device";
 
-/** Sicherheit with the approval dialog open for `code`; the code stays in
+/** The devices with the approval dialog open for `code`; the code stays in
  * the fragment, which reaches no log. */
 export function approvalTarget(code: DeviceCode | null): string {
-  return code ? `${SECURITY_PATH}#${APPROVE_FRAGMENT}=${code}` : SECURITY_PATH;
+  return code ? `${DEVICES_PATH}#${APPROVE_FRAGMENT}=${code}` : DEVICES_PATH;
 }
 
 /** The code of `approvalTarget`'s fragment, if it holds one. */
@@ -227,5 +227,5 @@ export function approvalCodeOf(hash: string): DeviceCode | null {
 
 /** Whether a sign-in continues to an approval, for the page to say so. */
 export function approvesDevice(target: string | undefined): boolean {
-  return target?.startsWith(`${SECURITY_PATH}#${APPROVE_FRAGMENT}=`) ?? false;
+  return target?.startsWith(`${DEVICES_PATH}#${APPROVE_FRAGMENT}=`) ?? false;
 }

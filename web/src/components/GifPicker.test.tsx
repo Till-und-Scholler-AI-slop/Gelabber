@@ -123,7 +123,7 @@ describe("gif picker status", () => {
       "Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte in 45 s noch einmal versuchen.",
     );
     expect(quota(61)).toContain("in 2 Min. noch einmal");
-    expect(quota(null)).toContain("später noch einmal");
+    expect(quota(null)).toContain("Versuche es später.");
   });
 
   it("names a provider outage and other failures apart", () => {
@@ -132,7 +132,7 @@ describe("gif picker status", () => {
         ...base,
         error: new ApiError("upstream_unavailable", 502, "x"),
       }),
-    ).toContain("GIF-Dienst");
+    ).toBe("GIFs gehen gerade nicht. Versuche es später.");
     expect(gifFeedStatus({ ...base, error: new Error("boom") })).toBe(
       "GIFs konnten nicht geladen werden.",
     );

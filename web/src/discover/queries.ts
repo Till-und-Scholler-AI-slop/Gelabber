@@ -332,13 +332,13 @@ export function useWithdrawRequest() {
 }
 
 /** A server's own listing form (any member may read it). */
-export function useListingSettings(serverId: string) {
+export function useListingSettings(serverId: string, enabled = true) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: directoryKeys.settings(userId, generation, serverId),
     queryFn: ({ signal }) => remote.getListingSettings(serverId, signal),
-    enabled: userId.length > 0,
+    enabled: enabled && userId.length > 0,
     staleTime: STALE_MS,
   });
 }

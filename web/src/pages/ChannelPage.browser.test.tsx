@@ -352,7 +352,7 @@ describe("a channel's topic (GEL-186)", () => {
     served.channels[1]!.topic = "Was **ansteht**\nund wann";
     socket.frame({ op: "e", t: "e", s: "s1", n: 1, d: { k: "a" } });
     await expect.poll(() => line().query()?.textContent).toBe("Was ansteht");
-    const details = page.getByRole("region", { name: "Thema" });
+    const details = page.getByRole("region", { name: "Kanalthema" });
     expect(details.element().textContent).toContain("und wann");
 
     served = server(["allgemein", "zweiter"]);
@@ -698,7 +698,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kai wurde gesperrt");
+      .toHaveTextContent("Kai gesperrt");
     const bans = vi
       .mocked(fetch)
       .mock.calls.filter(([input]) => String(input).endsWith("/s1/ban"))

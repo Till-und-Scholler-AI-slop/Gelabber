@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import { auditText } from "./auditText.ts";
+import { auditGroups, auditText } from "./auditText.ts";
 import type { AuditEntry } from "./types.ts";
 
 const ada = { id: "ada", name: "Ada", avatar_url: null };
@@ -22,6 +22,42 @@ const entry = (overrides: Partial<AuditEntry>): AuditEntry => ({
 afterEach(() => {
   vi.useRealTimers();
   setLocale("de", { persist: false });
+});
+
+describe("entries that say the same", () => {
+  const given = (id: number, user: AuditEntry["user"], role = "Moderation") =>
+    entry({
+      id,
+      action: "member.role_add",
+      user,
+      target: { id: "r1", name: role },
+    });
+  const cem = { id: "cem", name: "Cem", avatar_url: null };
+  const shown = (entries: AuditEntry[]) =>
+    auditGroups(entries).map(({ entry, users }) => [
+      entry.id,
+      users.map((user) => user?.name),
+    ]);
+
+  it("are one, with everyone it was done to, while they follow each other", () => {
+    expect(shown([given(5, bob), given(4, cem), given(3, bob)])).toEqual([
+      [5, ["Bob", "Cem"]],
+    ]);
+    expect(
+      shown([given(5, bob), given(4, cem, "Technik"), given(3, cem)]),
+    ).toEqual([
+      [5, ["Bob"]],
+      [4, ["Cem"]],
+      [3, ["Cem"]],
+    ]);
+  });
+
+  it("stay apart when they name no one, such as two channels' changes", () => {
+    const renamed = { target: { id: "c1", name: "chat" } };
+    expect(
+      auditGroups([entry({ id: 2, ...renamed }), entry({ id: 1, ...renamed })]),
+    ).toHaveLength(2);
+  });
 });
 
 describe("an audit entry's text", () => {
@@ -107,7 +143,7 @@ describe("an audit entry's text", () => {
     });
     expect(auditText(changed).changes).toEqual([
       "Regeln geändert",
-      "Mitglieder müssen die Regeln akzeptieren: an → aus",
+      "Regeln müssen akzeptiert werden: an → aus",
     ]);
     const asked = entry({ action: "server.rules_ask_again", changes: {} });
     expect(auditText(asked).sentence).toBe(
@@ -195,8 +231,8 @@ describe("an audit entry's text", () => {
       changes: [
         "Name: Moderation → Mods",
         "Farbe: Blau → Rot",
-        "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
-        "Getrennt angezeigt: aus → an",
+        "Rechte: +Kanäle verwalten, −Mitglieder moderieren",
+        "Getrennt anzeigen: aus → an",
         "Selbst wählbar: aus → an",
         "Beschreibung: keine → Für Spieleabende",
       ],
@@ -229,7 +265,7 @@ describe("an audit entry's text", () => {
     );
     expect(changed).toEqual({
       sentence: "Ada hat den Server geändert",
-      changes: ["Berechtigungen von „Alle Mitglieder“: +Sprechen"],
+      changes: ["Rechte von „Alle Mitglieder“: +Sprechen"],
     });
   });
 
@@ -372,8 +408,8 @@ describe("an audit entry's text", () => {
       },
     });
     expect(auditText(changed).changes).toEqual([
-      "Wartezeit für neue Mitglieder: keine → 1 Stunde",
-      "Mindestalter des Kontos: 1 Tag → 7 Tage",
+      "Wartezeit für neue Mitglieder: keine → 1 Std.",
+      "Mindestalter des Kontos: 1 Tag → 1 Woche",
     ]);
   });
 
@@ -400,8 +436,8 @@ describe("an audit entry's text", () => {
       },
     });
     expect(auditText(changed).changes).toEqual([
-      "AFK-Kanal: keine → Pause",
-      "Zeit bis AFK: 15 Minuten → 30 Minuten",
+      "Kanal für Abwesende: keine → Pause",
+      "Abwesend nach: 15 Min. → 30 Min.",
     ]);
   });
 
@@ -512,7 +548,7 @@ describe("an audit entry's text", () => {
           changes: { topic: { old: "other", new: "music" } },
         }),
       ).changes,
-    ).toEqual(["Thema: Sonstiges → Musik"]);
+    ).toEqual(["Kategorie: Sonstiges → Musik"]);
     expect(
       auditText(
         entry({

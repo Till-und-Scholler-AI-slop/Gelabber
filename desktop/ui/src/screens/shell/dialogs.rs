@@ -494,7 +494,7 @@ fn retarget(s: &InviteState) -> Retarget {
 /// The dialog goes away: revokes what [`InviteState::leave`] names.
 pub fn close_invite(client: &Client, s: &InviteState) {
     if let Some(code) = s.leave() {
-        client.revoke_invite(&code);
+        client.revoke_unused_invite(s.server, &code);
     }
 }
 
@@ -571,12 +571,12 @@ pub fn serve_invite(app: &AppCtx, s: &mut InviteState) {
         && s.error.is_none()
         && let Some(code) = want(app, s, s.terms.clone())
     {
-        app.client.revoke_invite(&code);
+        app.client.revoke_unused_invite(s.server, &code);
     }
     if let Some((terms, result)) = crate::task::poll(&mut s.creating)
         && let Some(code) = settle(s, terms, result)
     {
-        app.client.revoke_invite(&code);
+        app.client.revoke_unused_invite(s.server, &code);
     }
 }
 
@@ -751,7 +751,7 @@ pub fn invite_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut InviteState) -> bool
                         }
                         Retarget::Want => {
                             if let Some(code) = want(app, s, s.terms.clone()) {
-                                app.client.revoke_invite(&code);
+                                app.client.revoke_unused_invite(s.server, &code);
                             }
                         }
                     }
@@ -1254,6 +1254,9 @@ mod tests {
                     "creator_name": "Lena", "creator_avatar_url": null, "role_ids": [], "admits_directly": false
                 })));
             }
+            if method == "GET" && path == format!("/servers/{HOME}/invites/mine") {
+                return Some(Reply::json(serde_json::json!([])));
+            }
             if method == "DELETE" && path.starts_with("/invites/") {
                 return Some(Reply::json(serde_json::Value::Null));
             }
@@ -1619,6 +1622,43 @@ mod tests {
         wait_for(&mut harness, "the revoke", |_| {
             api.saw("DELETE /invites/siebentage22")
         });
+    }
+
+    #[test]
+    fn a_link_someone_joined_through_stays() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, wait_for, wait_until_idle, workspace};
+        let _config = crate::platform::paths::testing::TempConfig::new("invite-used");
+        let joined = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let used = joined.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut link = week_from_before();
+            link["uses"] = serde_json::json!(1);
+            if method == "GET" && path == format!("/servers/{HOME}/invites/mine") {
+                return Some(Reply::json(if used.load(Ordering::SeqCst) {
+                    serde_json::json!([link])
+                } else {
+                    serde_json::json!([])
+                }));
+            }
+            if method == "POST" && path == format!("/servers/{HOME}/invites") {
+                link["uses"] = serde_json::json!(0);
+                return Some(Reply::json(link));
+            }
+            workspace(method, path)
+        });
+        let mut harness = open_on_home(&api);
+        wait_for(&mut harness, "the new link", |_| {
+            api.saw(&format!("POST /servers/{HOME}/invites"))
+        });
+        wait_until_idle(&mut harness);
+        joined.store(true, Ordering::SeqCst);
+        api.seen.lock().clear();
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the second look", |_| {
+            api.saw(&format!("GET /servers/{HOME}/invites/mine"))
+        });
+        wait_until_idle(&mut harness);
+        assert!(!deleted_any(&api));
     }
 
     #[test]

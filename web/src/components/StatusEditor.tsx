@@ -1,4 +1,4 @@
-// The status editor of the account menu and of Settings › Profil (GEL-111):
+// The status editor of the status dialog and of Settings › Profil (GEL-111):
 // one emoji from the standard set, the text, and when it is cleared.
 
 import { useState, type ReactNode } from "react";
@@ -35,17 +35,21 @@ export type StatusErrors = {
 export function StatusEditor({
   id,
   label,
+  hideLabel = false,
   hint,
   value,
   onChange,
   savedUntil,
   errors,
   autoFocus,
+  placeholder,
   action,
 }: {
   /** The text field's; the others' derive from it. */
   id: string;
   label: string;
+  /** The label is only read out: a dialog's title says it. */
+  hideLabel?: boolean;
   hint?: string | undefined;
   value: StatusDraft;
   onChange: (draft: StatusDraft) => void;
@@ -54,6 +58,9 @@ export function StatusEditor({
   errors: StatusErrors;
   /** Focus starts in the text field, not on the emoji button before it. */
   autoFocus?: boolean;
+  /** In place on the profile card: what an empty text is for, and "Clear
+   * after" only once there is a status. */
+  placeholder?: string;
   /** Next to "Clear after", such as a save button. */
   action?: ReactNode;
 }) {
@@ -79,8 +86,12 @@ export function StatusEditor({
   const ends: readonly StatusEnd[] = kept ? ["kept", ...ENDS] : ENDS;
 
   return (
-    <div className="status-editor">
-      <label htmlFor={id} className="ui-label">
+    <div
+      className={
+        placeholder ? "status-editor status-editor--placed" : "status-editor"
+      }
+    >
+      <label htmlFor={id} className={hideLabel ? "sr-only" : "ui-label"}>
         {label}
       </label>
       <div className="status-editor__text">
@@ -93,6 +104,7 @@ export function StatusEditor({
           id={id}
           autoFocus={autoFocus}
           value={value.text}
+          placeholder={placeholder}
           maxLength={STATUS_TEXT_MAX}
           invalid={Boolean(textError)}
           aria-describedby={fieldDescription(id, { error: textError, hint })}
@@ -108,27 +120,33 @@ export function StatusEditor({
           {hint}
         </p>
       ) : null}
-      <label htmlFor={endId} className="ui-label">
-        {t("status.end")}
-      </label>
-      <div className="status-editor__end">
-        <Select
-          id={endId}
-          value={value.end}
-          invalid={Boolean(errors.status_until)}
-          aria-describedby={errors.status_until ? `${endId}-error` : undefined}
-          onChange={(event) =>
-            onChange({ ...value, end: event.target.value as StatusEnd })
-          }
-        >
-          {ends.map((end) => (
-            <option key={end} value={end}>
-              {endLabel(end)}
-            </option>
-          ))}
-        </Select>
-        {action}
-      </div>
+      {placeholder && !value.text && !value.emoji ? null : (
+        <>
+          <label htmlFor={endId} className="ui-label">
+            {t("status.end")}
+          </label>
+          <div className="status-editor__end">
+            <Select
+              id={endId}
+              value={value.end}
+              invalid={Boolean(errors.status_until)}
+              aria-describedby={
+                errors.status_until ? `${endId}-error` : undefined
+              }
+              onChange={(event) =>
+                onChange({ ...value, end: event.target.value as StatusEnd })
+              }
+            >
+              {ends.map((end) => (
+                <option key={end} value={end}>
+                  {endLabel(end)}
+                </option>
+              ))}
+            </Select>
+            {action}
+          </div>
+        </>
+      )}
       {errors.status_until ? (
         <p id={`${endId}-error`} className="ui-field-error">
           {errors.status_until}

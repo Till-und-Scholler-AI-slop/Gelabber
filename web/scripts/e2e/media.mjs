@@ -12,6 +12,7 @@ import {
   until,
   observe,
 } from "./harness.mjs";
+import { openNewChannel } from "../page-flows.mjs";
 
 export const activePeers = (s) =>
   s.peers.filter((p) => p.connection !== "closed");
@@ -826,13 +827,8 @@ export async function mediaScenarios(h, f) {
           );
         }
         // Scroll to the owner's controls, including on short landscape drawers.
-        await page.locator("summary.server-sidebar-menu-button").click();
-        await page
-          .getByRole("button", { name: "Kanal erstellen", exact: true })
-          .click();
-        await page
-          .getByRole("dialog", { name: "Kanal erstellen", exact: true })
-          .waitFor();
+        const newChannel = await openNewChannel(page);
+        await newChannel.waitFor();
         // The drawer makes way for a dialog opened from it; it closes before
         // the dialog opens and is drawn until its exit animation ends.
         if (viewport.width <= 800) {

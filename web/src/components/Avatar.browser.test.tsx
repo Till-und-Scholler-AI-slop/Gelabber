@@ -13,7 +13,7 @@ const ADA = "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60";
 // has addresses of its own, so the browser's image cache never answers.
 let run = 0;
 const GIF = [...testGif({ frames: 3 })];
-const picture = page.getByRole("img", { name: "Avatar von Ada" });
+const picture = page.getByRole("img", { name: "Profilbild von Ada" });
 const src = () => picture.element().getAttribute("src");
 const requested = async () =>
   (await commands.servedImages()).map((request) => request.url);

@@ -41,7 +41,7 @@ async function security() {
 const dialog = () => page.getByRole("dialog", { name: "Gerät anmelden" });
 
 async function enter(code: string) {
-  await userEvent.click(page.getByRole("button", { name: "Gerät anmelden" }));
+  await userEvent.click(page.getByRole("button", { name: "Anmelden" }));
   await userEvent.fill(dialog().getByLabelText("Code", { exact: true }), code);
   await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
 }
@@ -123,17 +123,13 @@ it("says when a code is wrong or expired, and how long to wait after too many", 
   await security();
   await enter("ABCD-2345");
   await expect
-    .element(
-      dialog().getByText(
-        "Diesen Code gibt es nicht oder er ist abgelaufen. Sieh auf dem anderen Gerät nach.",
-      ),
-    )
+    .element(dialog().getByText("Dieser Code ist falsch oder abgelaufen."))
     .toBeVisible();
 
   await userEvent.click(dialog().getByRole("button", { name: "Weiter" }));
   await expect
     .element(dialog().getByRole("alert"))
-    .toHaveTextContent("Zu viele Versuche. Bitte 15 Minuten warten.");
+    .toHaveTextContent("Zu viele Versuche. Warte 15 Minuten.");
 });
 
 it("checks what was typed before asking", async () => {
@@ -141,7 +137,7 @@ it("checks what was typed before asking", async () => {
   await enter("ABCD-0000");
   await expect
     .element(
-      dialog().getByText("Gib die 8 Zeichen ein, die das andere Gerät zeigt."),
+      dialog().getByText("Ein Code hat 8 Zeichen, zum Beispiel ABCD-2345."),
     )
     .toBeVisible();
   expect(api.lookup).not.toHaveBeenCalled();
@@ -175,7 +171,7 @@ it("leaves the camera off when a typed code comes back", async () => {
   api.lookup.mockResolvedValue(FIREFOX);
   api.approve.mockRejectedValueOnce(refused({ device_code: "wrong" }));
   await security();
-  await userEvent.click(page.getByRole("button", { name: "Gerät anmelden" }));
+  await userEvent.click(page.getByRole("button", { name: "Anmelden" }));
   await userEvent.click(
     dialog().getByRole("button", { name: "Mit der Kamera scannen" }),
   );

@@ -18,7 +18,7 @@ import { dmNoticeDecision } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { announcedElsewhere } from "../pwa/notifiers.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { announces, useMediaSettings } from "../voice/settings.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import type { FriendPerson } from "./types.ts";
 
@@ -65,11 +65,11 @@ export function requestNotice(frame: AccountFrame): RequestNotice | null {
   return { kind: "message", event: k, user, channelId: c };
 }
 
-/** Where "View" leads: the friend list, the message requests, or the
- * accepted direct message. The server's push leads to the same place. */
+/** Where "View" leads: the page of the requests, or the accepted
+ * direct message. The server's push leads to the same place. */
 export function requestPath(notice: RequestNotice): string {
   if (notice.kind === "friend") return "/d/friends";
-  return notice.event === "incoming" ? "/d/requests" : `/d/${notice.channelId}`;
+  return notice.event === "incoming" ? "/d/friends" : `/d/${notice.channelId}`;
 }
 
 /** "{name} sent you a friend request" and its kin. */
@@ -104,7 +104,7 @@ export function announceRequest(
   const settings = useMediaSettings.getState();
   const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
-    desktop: settings.desktopNotify,
+    desktop: announces("request"),
     openConversationSound: settings.openConversationSound,
     hidden: document.hidden,
     focused: document.hasFocus(),
@@ -114,7 +114,7 @@ export function announceRequest(
     announcedElsewhere: announcedElsewhere(channelId) !== null,
   });
   const text = requestText(notice);
-  if (decision.sound) noticeCue(stamp.userId);
+  if (decision.sound) noticeCue(stamp.userId, "request");
   if (decision.toast)
     useMessageToasts.getState().push({
       channelId: `${notice.kind}-request:${notice.user.id}`,
@@ -143,6 +143,7 @@ export function announceRequest(
       icon: notice.user.avatar_url,
     },
     () => context.open(path),
+    "request",
   );
 }
 

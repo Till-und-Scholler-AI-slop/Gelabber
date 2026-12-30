@@ -1,5 +1,4 @@
-// A link to the join requests (GEL-146) for the owner of a listed server,
-// whose settings show the listing form above them.
+// A link to the join requests (GEL-146) for the owner of a listed server.
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -10,7 +9,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
@@ -19,6 +18,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { JOIN_REQUESTS_FRAGMENT } from "../messages/notify.ts";
 import { serverKeys } from "../servers/queries.ts";
+import { serverSettingsHash } from "./serverSettingsPages.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { fakeServerDetail } from "../servers/fixtures.testing.ts";
 
@@ -67,16 +67,8 @@ const ANSWERS: Record<string, unknown> = {
   },
 };
 
-/** Requests to these paths wait until `answer` is called with them. */
-let held: Map<string, () => void>;
-const answer = async (path: string) => {
-  await expect.poll(() => held.has(path)).toBe(true);
-  held.get(path)?.();
-};
-
 beforeEach(async () => {
   await page.viewport(1280, 800);
-  held = new Map();
   useSession.setState({
     status: "authenticated",
     user: { id: "u1", name: "Lena", email: "lena@example.test" } as never,
@@ -84,17 +76,16 @@ beforeEach(async () => {
 });
 afterEach(() => {
   useSession.setState({ status: "anonymous", user: null });
-  history.replaceState(null, "", location.pathname + location.search);
   vi.unstubAllGlobals();
 });
 
-async function open(hold: readonly string[] = []) {
+/** The settings at `hash`; requests to the paths of `hold` stay open. */
+async function open(hold: readonly string[] = [], hash = "") {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname;
-      if (hold.includes(path))
-        await new Promise<void>((resolve) => held.set(path, resolve));
+      if (hold.includes(path)) await new Promise(() => undefined);
       return Response.json(ANSWERS[path] ?? []);
     }),
   );
@@ -117,7 +108,9 @@ async function open(hold: readonly string[] = []) {
         }),
       ]),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/s/s1/settings"] }),
+    history: createMemoryHistory({
+      initialEntries: [`/s/s1/settings${hash && `#${hash}`}`],
+    }),
   });
   await render(
     <QueryClientProvider client={client}>
@@ -131,13 +124,9 @@ async function open(hold: readonly string[] = []) {
 }
 
 const accept = () => page.getByRole("button", { name: "Annehmen" }).first();
-const form = () => page.getByRole("switch", { name: "Im Verzeichnis zeigen" });
 
-it("shows the requests, not the form above them, on the open page", async () => {
+it("shows the requests, each time it is followed", async () => {
   const router = await open();
-  await expect.element(form()).toBeInTheDocument();
-  await expect.element(accept()).not.toBeInViewport();
-  // Twice: the reader may have scrolled on in between.
   for (let time = 0; time < 2; time += 1) {
     await router.navigate({
       to: "/s/$serverId/settings",
@@ -146,31 +135,24 @@ it("shows the requests, not the form above them, on the open page", async () => 
     });
     await expect.element(accept()).toBeInViewport({ ratio: 1 });
     await expect
-      .element(page.getByRole("heading", { name: "Beitrittsanfragen" }))
+      .element(page.getByRole("heading", { name: "Offen", level: 1 }))
       .toHaveFocus();
-    // They are a part of Verzeichnis, which the anchor row marks.
-    await expect
-      .element(page.getByRole("link", { name: /^Verzeichnis/ }))
-      .toHaveAttribute("aria-current", "location");
-    await userEvent.click(page.getByRole("link", { name: "Allgemein" }));
-    await expect.element(accept()).not.toBeInViewport();
+    await router.navigate({
+      to: "/s/$serverId/settings",
+      params: { serverId: "s1" },
+      hash: serverSettingsHash("statistik"),
+    });
+    await expect.element(accept()).not.toBeInTheDocument();
   }
 });
 
-it("stays with the requests while what is above them loads", async () => {
-  history.replaceState(null, "", `#${JOIN_REQUESTS_FRAGMENT}`);
-  // From a push: nothing is loaded, not even whether there is a directory.
-  await open(["/api/directory", "/api/servers/s1/listing"]);
-  await answer("/api/directory");
-  await expect.element(accept()).toBeInViewport({ ratio: 1 });
-  await expect.element(form()).not.toBeInTheDocument();
-  await answer("/api/servers/s1/listing");
-  await expect.element(form()).toBeInTheDocument();
+it("shows them from a push, before it is known whether there is a directory", async () => {
+  await open(["/api/directory"], JOIN_REQUESTS_FRAGMENT);
   await expect.element(accept()).toBeInViewport({ ratio: 1 });
 });
 
 it("keeps what is unsaved on the page, without a question", async () => {
-  const router = await open();
+  const router = await open([], serverSettingsHash("auftritt"));
   const name = page.getByRole("textbox", { name: "Servername" });
   await name.fill("Modellbau am See");
   await router.navigate({
@@ -180,5 +162,10 @@ it("keeps what is unsaved on the page, without a question", async () => {
   });
   await expect.element(accept()).toBeInViewport({ ratio: 1 });
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await router.navigate({
+    to: "/s/$serverId/settings",
+    params: { serverId: "s1" },
+    hash: serverSettingsHash("auftritt"),
+  });
   await expect.element(name).toHaveValue("Modellbau am See");
 });

@@ -16,7 +16,7 @@ import { notify } from "../components/toasts.ts";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { ChoiceRow } from "../components/ui/ChoiceRow.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -214,7 +214,7 @@ function ReportForm({
       >
         <legend className="ui-label mb-2">{t("reason")}</legend>
         {REPORT_REASONS.map((value) => (
-          <RadioCard
+          <ChoiceRow
             key={value}
             name={reasonName}
             value={value}

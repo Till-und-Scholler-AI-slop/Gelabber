@@ -17,7 +17,7 @@ export const pwa = defineCatalog(
     "desktop.perk.tray":
       "Ein Symbol im Infobereich, mit einem Punkt für ungelesene Nachrichten.",
     "desktop.other": "Für {platform}",
-    "desktop.server": "Beim ersten Start fragt die App nach dem Server:",
+    "desktop.server": "Beim ersten Start fragt die App nach der Adresse:",
     "windows.download": "Für Windows herunterladen",
     "windows.run":
       "Starte die heruntergeladene Datei. Zeigt Windows „Der Computer wurde durch Windows geschützt“, wähle „Weitere Informationen“ und dann „Trotzdem ausführen“.",
@@ -28,7 +28,7 @@ export const pwa = defineCatalog(
       "Das richtet die Paketquelle von Gelabber ein und installiert die App. Updates kommen mit <code>sudo pacman -Syu</code> (oder <code>yay -Syu</code>) zusammen mit dem Rest des Systems.",
     "linux.title": "Andere Distributionen",
     "linux.body":
-      "<link>gelabber-native-linux-x64.tar.gz</link> herunterladen, entpacken und darin <code>./gelabber</code> starten. Neue Versionen meldet die App; entpacke sie dann über die alte.",
+      "<link>gelabber-native-linux-x64.tar.gz</link> entpacken und darin <code>./gelabber</code> starten.",
     "offer.text": "Gelabber gibt es auch als Desktop-App für {platform}.",
     "offer.view": "Ansehen",
 
@@ -37,16 +37,14 @@ export const pwa = defineCatalog(
     "install.title": "Gelabber als App",
     "install.mobile": "Direkt vom Startbildschirm öffnen.",
     "install.desktop": "In einem eigenen Fenster öffnen.",
-    "install.installed":
-      "Gelabber ist bereits als App geöffnet oder installiert.",
-    "install.insecure":
-      "Zum Installieren braucht es HTTPS. Bitte die Person, die diese Instanz betreibt, das einzurichten.",
+    "install.installed": "Gelabber ist schon installiert.",
+    "install.insecure": "Dafür muss dein Betreiber HTTPS einrichten.",
     "install.button": "App installieren",
-    "install.opening": "Installation öffnen…",
+    "install.opening": "Installation öffnen …",
     "install.accepted":
       "Installation bestätigt. Dein Browser richtet die App ein.",
     "install.failed":
-      "Die Installation konnte nicht geöffnet werden. Nutze das Menü deines Browsers oder versuche es später erneut.",
+      "Installation nicht geöffnet. Nutze das Menü deines Browsers.",
     "ios.safari": "Öffne Gelabber in Safari.",
     "ios.share": "Tippe auf „Teilen“, dann auf „Zum Home-Bildschirm“.",
     "ios.add":
@@ -55,8 +53,7 @@ export const pwa = defineCatalog(
       "Du kannst auch im Browsermenü „App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.",
     "mobile.menu":
       "Wähle im Browsermenü „App installieren“ oder „Zum Startbildschirm hinzufügen“. Bietet dein Browser das nicht an, öffne Gelabber in Chrome.",
-    "desktopBrowser.where":
-      "Die Installation findest du in der Adressleiste oder im Browsermenü, z. B. in Chrome oder Edge.",
+    "desktopBrowser.where": "In der Adressleiste oder im Browsermenü.",
     "desktopBrowser.chromium":
       "Klicke rechts in der Adressleiste auf das Symbol zum Installieren.",
     "desktopBrowser.safari":
@@ -74,12 +71,11 @@ export const pwa = defineCatalog(
     "share.files": "Geteilte Dateien",
     "share.search": "Unterhaltung suchen",
     "share.searchPlaceholder": "Kanal oder Person",
-    "share.hint": "Du siehst die Nachricht noch einmal, bevor du sie sendest.",
-    "share.loading": "Unterhaltungen werden geladen…",
+    "share.loading": "Unterhaltungen werden geladen …",
     "share.empty": "Keine Unterhaltung für „{query}“ gefunden.",
     "share.none": "Es gibt keine Unterhaltung, in die du das senden kannst.",
     "share.failed":
-      "Das Geteilte konnte nicht übernommen werden. Vielleicht hat dein Gerät nicht genug Speicherplatz.",
+      "Nicht übernommen. Vielleicht fehlt Speicherplatz auf deinem Gerät.",
     "share.gone":
       "Es liegt nichts Geteiltes mehr bereit. Teile es noch einmal.",
   },
@@ -92,7 +88,7 @@ export const pwa = defineCatalog(
       "A video in a window of its own, for example on a second screen.",
     "desktop.perk.tray": "An icon in the tray, with a dot for unread messages.",
     "desktop.other": "For {platform}",
-    "desktop.server": "On first start, the app asks for the server:",
+    "desktop.server": "On its first start the app asks for the address:",
     "windows.download": "Download for Windows",
     "windows.run":
       "Run the downloaded file. If Windows shows “Windows protected your PC”, choose “More info” and then “Run anyway”.",
@@ -103,7 +99,7 @@ export const pwa = defineCatalog(
       "This sets up Gelabber’s package repository and installs the app. Updates come with <code>sudo pacman -Syu</code> (or <code>yay -Syu</code>) along with the rest of the system.",
     "linux.title": "Other distributions",
     "linux.body":
-      "Download <link>gelabber-native-linux-x64.tar.gz</link>, unpack it and run <code>./gelabber</code> inside. The app tells you about new versions; unpack them over the old one.",
+      "Unpack <link>gelabber-native-linux-x64.tar.gz</link> and run <code>./gelabber</code> inside.",
     "offer.text": "Gelabber is also available as a desktop app for {platform}.",
     "offer.view": "View",
 
@@ -112,15 +108,13 @@ export const pwa = defineCatalog(
     "install.title": "Gelabber as an app",
     "install.mobile": "Open it straight from your home screen.",
     "install.desktop": "Open it in a window of its own.",
-    "install.installed": "Gelabber is already open or installed as an app.",
-    "install.insecure":
-      "Installing needs HTTPS. Ask the person who runs this instance to set it up.",
+    "install.installed": "Gelabber is already installed.",
+    "install.insecure": "Your operator must set up HTTPS for this.",
     "install.button": "Install app",
     "install.opening": "Opening installation…",
     "install.accepted":
       "Installation confirmed. Your browser is setting up the app.",
-    "install.failed":
-      "The installation could not be opened. Use your browser’s menu or try again later.",
+    "install.failed": "Installation not opened. Use your browser’s menu.",
     "ios.safari": "Open Gelabber in Safari.",
     "ios.share": "Tap “Share”, then “Add to Home Screen”.",
     "ios.add": "Turn on “Open as Web App” if shown, and tap “Add”.",
@@ -128,8 +122,7 @@ export const pwa = defineCatalog(
       "You can also choose “Install app” or “Add to Home screen” in the browser menu.",
     "mobile.menu":
       "Choose “Install app” or “Add to Home screen” in the browser menu. If your browser doesn’t offer that, open Gelabber in Chrome.",
-    "desktopBrowser.where":
-      "You’ll find the installation in the address bar or the browser menu, e.g. in Chrome or Edge.",
+    "desktopBrowser.where": "In the address bar or the browser menu.",
     "desktopBrowser.chromium":
       "Click the install icon at the right of the address bar.",
     "desktopBrowser.safari": "In Safari, choose File › Add to Dock.",
@@ -145,12 +138,10 @@ export const pwa = defineCatalog(
     "share.files": "Shared files",
     "share.search": "Search conversations",
     "share.searchPlaceholder": "Channel or person",
-    "share.hint": "You’ll see the message once more before you send it.",
     "share.loading": "Loading conversations…",
     "share.empty": "No conversation found for “{query}”.",
     "share.none": "There is no conversation you can send this to.",
-    "share.failed":
-      "What you shared could not be taken over. Your device may be out of storage space.",
+    "share.failed": "Not taken over. Your device may be out of storage space.",
     "share.gone": "There is nothing shared here any more. Share it again.",
   },
 );

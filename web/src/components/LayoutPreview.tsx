@@ -1,5 +1,5 @@
-// What a server made from a layout has (GEL-142): the short list on a
-// starter layout's card, and the whole structure behind a template link.
+// What a server made from a template link has (GEL-142): every channel and
+// role of its layout.
 
 import { useT } from "../i18n/catalog.ts";
 import { roles as roleTexts } from "../i18n/catalogs/roles.ts";
@@ -22,29 +22,6 @@ function ChannelName({ channel }: { channel: Layout["channels"][number] }) {
         {starterName(channel.name, channel.starter_key)}
       </span>
     </>
-  );
-}
-
-/** Its channels and the names of its roles, in a line or two. */
-export function LayoutSummary({ layout }: { layout: Layout }) {
-  const t = useT(servers);
-  return (
-    <span className="layout-summary">
-      <span className="layout-summary__channels">
-        {layout.channels.map((channel, index) => (
-          <span key={index} className="layout-channel">
-            <ChannelName channel={channel} />
-          </span>
-        ))}
-      </span>
-      {layout.roles.length > 0 ? (
-        <span>
-          {t("layout.roleNames", {
-            names: layout.roles.map((role) => role.name).join(", "),
-          })}
-        </span>
-      ) : null}
-    </span>
   );
 }
 

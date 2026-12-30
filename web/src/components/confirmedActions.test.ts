@@ -13,7 +13,6 @@ function actions(
     unread: true,
     own: { level: "mentions", muted: false, muted_until: null },
     inherited: { level: "all", from: "server" },
-    isLevel: () => false,
     markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
@@ -76,7 +75,7 @@ describe("a menu's notification change (GEL-195)", () => {
     await confirmed.unmute();
     await confirmed.setLevel(null);
     expect(shown().map((toast) => toast.message)).toEqual([
-      "#spiele für 1 Stunde stummgeschaltet",
+      "#spiele für 1 Std. stummgeschaltet",
       "#spiele stummgeschaltet, bis du es aufhebst",
       "Stummschaltung für #spiele aufgehoben",
       "Benachrichtigungen für #spiele: Wie der Server (Alle Nachrichten)",

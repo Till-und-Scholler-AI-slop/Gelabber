@@ -23,6 +23,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 }));
 
 import type { Message } from "../messages/types.ts";
+import { closeJoinDialog, useJoinDialog } from "../servers/joinDialog.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { signIn } from "../auth/session.testing.ts";
 
@@ -90,7 +91,7 @@ describe("an invite in a message", () => {
     expect(remote.previewInvite.mock.calls[0]?.[0]).toBe(CODE);
   });
 
-  it("leads to the request where new members need approval (GEL-153)", async () => {
+  it("opens the request where new members need approval (GEL-153)", async () => {
     for (const [request, label] of [
       [null, "Beitritt anfragen"],
       ["pending", "Angefragt"],
@@ -111,9 +112,11 @@ describe("an invite in a message", () => {
       });
       const screen = await renderRow();
       await userEvent.click(screen.getByRole("button", { name: label }));
-      expect(remote.navigate.mock.calls).toEqual([
-        [{ to: "/invite/$code", params: { code: CODE } }],
-      ]);
+      expect(useJoinDialog.getState()).toMatchObject({
+        open: true,
+        code: CODE,
+      });
+      closeJoinDialog();
       await screen.unmount();
     }
     expect(remote.joinInvite).not.toHaveBeenCalled();
@@ -163,22 +166,14 @@ describe("an invite in a message", () => {
     await expect.element(screen.getByText("Kein Zutritt")).toBeVisible();
     await expect.element(screen.getByText("Grund: Spam im Chat")).toBeVisible();
     await expect
-      .element(
-        screen.getByText(
-          "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
-        ),
-      )
+      .element(screen.getByText("Nur Moderatoren können dich entsperren."))
       .toBeVisible();
     await screen.unmount();
 
     remote.previewInvite.mockRejectedValue(new ApiError("banned", 403, "x"));
     screen = await renderRow();
     await expect
-      .element(
-        screen.getByText(
-          "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
-        ),
-      )
+      .element(screen.getByText("Nur Moderatoren können dich entsperren."))
       .toBeVisible();
     expect(screen.container.textContent).not.toContain("Grund:");
   });

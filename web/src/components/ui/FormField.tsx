@@ -16,6 +16,7 @@ export function FormField({
   children,
 }: {
   id: string;
+  /** `null` where the control names itself. */
   label: ReactNode;
   hint?: ReactNode;
   error?: string | null | undefined;
@@ -23,9 +24,11 @@ export function FormField({
 }) {
   return (
     <div className="ui-form-field">
-      <label htmlFor={id} className="ui-label">
-        {label}
-      </label>
+      {label === null ? null : (
+        <label htmlFor={id} className="ui-label">
+          {label}
+        </label>
+      )}
       {children}
       {error ? (
         <p id={`${id}-error`} className="ui-field-error">

@@ -37,7 +37,7 @@ describe("a form's error line (GEL-216)", () => {
     await expect
       .element(page.getByRole("alert"))
       .toHaveTextContent(
-        "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
+        "Etwas ist schiefgelaufen. Referenz: 0123456789abcdef",
       );
     await userEvent.click(
       page.getByRole("button", { name: "Referenz kopieren" }),

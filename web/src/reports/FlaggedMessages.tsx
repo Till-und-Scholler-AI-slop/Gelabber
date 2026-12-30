@@ -1,4 +1,4 @@
-// The server settings section "Gemeldete Nachrichten" (GEL-136): the open
+// "Gemeldete Nachrichten" under server settings › Offen (GEL-136): the open
 // flags, oldest first, for the server's flag moderators. Each shows the
 // message as it was when flagged, who flagged it and why, and is marked
 // done; with `manage_messages` the message can be deleted on the way.
@@ -102,9 +102,8 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                 {flag.reporter
                   ? t("flags.by", { name: flag.reporter.name })
                   : t("flags.byUnnamed")}
-                {" · "}
-                {t(`reasons.${flag.reason}`)}
-                {" · "}
+                {": "}
+                {t(`reasons.${flag.reason}`)}{" "}
                 <time dateTime={flag.created_at}>
                   {formatFromNow(
                     Math.min(Date.parse(flag.created_at), now),
@@ -119,9 +118,9 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                 <figcaption>
                   {snapshot.author.name}
                   {channel.forum_name !== undefined
-                    ? ` · ${postName(channel.forum_name, channel.name ?? "")}`
+                    ? `, ${postName(channel.forum_name, channel.name ?? "")}`
                     : channel.name
-                      ? ` · #${channel.name}`
+                      ? `, #${channel.name}`
                       : ""}
                 </figcaption>
                 {snapshot.content ? (
@@ -160,7 +159,6 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                 {mayDelete && flag.message_exists ? (
                   <Button
                     size="sm"
-                    variant="danger-outline"
                     aria-describedby={labelId}
                     disabled={settle.isPending}
                     pending={busy(flag, true)}

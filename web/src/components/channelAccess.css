@@ -1,5 +1,39 @@
-/* "Zugriff" in the channel dialog (v0.10 roles): a button drawn like the
-   "Kategorie" select, and its checklist. */
+/* "Privat" in the channel and the category dialog, its roles and members. */
+.channel-private {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.channel-private [role="group"] > .channel-access__row {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  min-height: 36px;
+  padding-inline: 0;
+}
+/* The kinds of a new channel: the icon over the word. */
+.ui-strip.channel-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+}
+.ui-strip.channel-kinds > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 60px;
+  padding: 8px 4px;
+}
+.channel-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.channel-form[hidden] {
+  display: none;
+}
+/* Who writes or speaks: a button drawn like a select, and its checklist. */
 .channel-access-trigger {
   display: flex;
   align-items: center;
@@ -28,18 +62,6 @@
   align-items: center;
   gap: 10px;
 }
-.channel-access__roles-hint {
-  margin-top: 4px;
-  padding: 4px;
-  font: var(--lr-type-meta);
-  color: var(--lr-muted);
-}
-.channel-access__roles-hint a {
-  color: var(--lr-accent-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 /* "Einzelne Mitglieder" (GEL-99): the members added apart from the roles,
    each with a remove button, and "Mitglied hinzufügen" with its search. */
 .channel-members {
@@ -105,11 +127,27 @@
   background: var(--lr-hover);
 }
 
-/* "Sehen den Kanal": who sees it with the choice so far. */
-.channel-seen-by {
+/* Who sees it with the choice so far. */
+.channel-seen-by > summary {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 32px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+  cursor: pointer;
+  list-style: none;
+}
+.channel-seen-by > summary::-webkit-details-marker {
+  display: none;
+}
+.channel-seen-by > summary:hover {
+  color: var(--lr-text);
+}
+.channel-seen-by[open] > summary > svg {
+  rotate: 180deg;
 }
 .channel-seen-by__list {
   max-height: 200px;
@@ -136,11 +174,10 @@
 }
 .channel-seen-by__owner {
   display: inline-flex;
-  color: var(--lr-accent-text);
+  color: var(--lr-muted);
 }
 .channel-seen-by__mark,
-.channel-seen-by__more,
-.channel-seen-by__everyone {
+.channel-seen-by__more {
   font: var(--lr-type-meta);
   color: var(--lr-muted);
 }

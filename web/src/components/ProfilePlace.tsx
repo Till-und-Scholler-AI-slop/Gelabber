@@ -44,7 +44,7 @@ export function ProfilePlace({
         onClick={onLeave}
       >
         {live ? <LiveIcon size={20} /> : <SpeakerIcon size={20} />}
-        {named ? `${where} · ${server.name}` : where}
+        {named ? `${where}, ${server.name}` : where}
       </Link>
       {offer ? (
         <Button

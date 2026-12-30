@@ -40,7 +40,7 @@ pub struct Session {
     check: Option<Pending<Result<Value, ApiError>>>,
     failures: usize,
     retry_at: Option<f64>,
-    /// `SessionResponse.operator`: the account may open "Betreiberbereich".
+    /// `SessionResponse.operator`: the account may open "Betrieb".
     operator: bool,
 }
 

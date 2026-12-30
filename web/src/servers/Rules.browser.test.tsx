@@ -163,7 +163,6 @@ it("shows the newer rules when the owner asked again meanwhile", async () => {
   };
   await accept.click();
   await expect.element(dialog.getByText("Seid leise")).toBeVisible();
-  await expect.element(page.getByText(/Die Regeln gelten neu\./)).toBeVisible();
   await accept.click();
   await expect.element(dialog).not.toBeInTheDocument();
   expect(accepted).toEqual([1, 2]);

@@ -53,10 +53,10 @@ for (const engine of engines) {
       const dependency=(name)=>import(formSource.match(new RegExp('from "(/src/voice/'+name+'\\\\.ts[^"]*)"'))[1]);
       const {MediaSettingsForm}=await import('/src/voice/VoiceSettings.tsx');const settings=await dependency('settings');const processing=await dependency('audioProcessing');
       window.settings=settings;window.processing=processing;
-      // The call sounds link to the notification settings (GEL-247), so the form renders in a router, as in the app.
-      const linkSource=await fetch('/src/voice/CallSoundSettings.tsx').then(response=>response.text());
+      // The form leads to the diagnostics, so it renders in a router, as in the app.
+      const linkSource=await fetch('/src/components/SettingsRows.tsx').then(response=>response.text());
       const router=await import(linkSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
-      const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm,{section:'all'})});
+      const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm)});
       window.settingsRoot=createRoot(document.querySelector('#settings'));
       window.settingsRoot.render(React.createElement(router.RouterProvider,{router:router.createRouter({routeTree:routes,history:router.createMemoryHistory()})}));
       document.querySelector('#probe').onclick=async()=>{try{const result=await processing.captureMicrophone(c=>navigator.mediaDevices.getUserMedia(c), settings.useMediaSettings.getState());window.captured=result;window.audioProbe=result.processor.info;}catch(e){window.audioProbe={error:e.message};}};
@@ -88,27 +88,26 @@ for (const engine of engines) {
         revoke(clip);
       };
     });
-    // Legacy phone economy remains accurately displayed instead of claiming 64 kbit/s.
+    // "Videoqualität" says at a glance whether anything is limited.
+    const adjusted = page.getByText("Angepasst", { exact: true });
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: true, quality: "phone" }),
     );
-    await page.getByText(/Sprache 24 kbit\/s/).waitFor();
+    await adjusted.waitFor();
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ economyMode: false, videoUploadLimit: 12_000_000 }),
     );
-    // The upload group's badge names the video limit (settings rework,
-    // 2026-11-15); the audio has no limit of Gelabber's then.
-    await page.getByText("12 Mbit/s", { exact: true }).waitFor();
+    await adjusted.waitFor();
     await page.evaluate(() =>
       window.settings.useMediaSettings
         .getState()
         .patch({ videoUploadLimit: 0 }),
     );
-    await page.getByText("ohne Limit", { exact: true }).waitFor();
+    await adjusted.waitFor({ state: "detached" });
     await page.click("#probe");
     await page.waitForFunction(() => window.audioProbe);
     const enhanced = await page.evaluate(() => window.audioProbe);
@@ -174,9 +173,9 @@ for (const engine of engines) {
       .getByRole("button", { name: "Test starten", exact: true })
       .click();
     await page.waitForFunction(() =>
-      document.body.textContent.includes("Lokale Rauschunterdrückung aktiv"),
+      document.body.textContent.includes("Lokaler Rauschfilter aktiv"),
     );
-    await page.getByRole("button", { name: "A/B-Aufnahme starten" }).click();
+    await page.getByRole("button", { name: "Aufnahme starten" }).click();
     await page.waitForTimeout(1200);
     await page
       .getByRole("button", { name: "Aufnahme beenden", exact: true })

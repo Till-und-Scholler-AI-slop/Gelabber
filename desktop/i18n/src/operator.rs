@@ -4,5 +4,5 @@
 
 crate::strings! {
     /// The desktop app's own: `/operator` in the app.
-    handoff_title = "Betreiberbereich öffnet im Browser." | "The operator area opens in the browser.";
+    handoff_title = "Der Betrieb öffnet im Browser." | "The operator area opens in the browser.";
 }
