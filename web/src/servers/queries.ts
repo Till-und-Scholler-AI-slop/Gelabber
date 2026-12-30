@@ -35,7 +35,7 @@ import type { PublicProfile } from "../auth/types.ts";
 import type { ListingSettings } from "../discover/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { profileKeys } from "../profile/queries.ts";
-import { randomUuid } from "../lib/uuid.ts";
+import { isUuid, randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
 import { withChannelLast, withMove, type ListMove } from "./channelMoves.ts";
 import { isPendingId, pendingId } from "./pendingId.ts";
@@ -80,6 +80,18 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "list"] as const,
   detail: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "detail", id] as const,
+  /** The detail a channel is shown with until `detail` is there; without
+   * `channelId`, that of every channel. */
+  first: (userId: string, generation: number, id: string, channelId?: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "servers",
+      "first",
+      id,
+      ...(channelId === undefined ? [] : [channelId]),
+    ] as const,
   invites: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "invites", id] as const,
   bans: (userId: string, generation: number, id: string) =>
@@ -152,29 +164,115 @@ export function useRawServer(id: string | undefined) {
   return useServerQuery(id, undefined);
 }
 
+/** Whether the detail came from the server with every member. */
+const isWhole = (detail: ServerDetail | undefined): boolean =>
+  detail !== undefined && !detail.saved;
+
+/**
+ * The server a page shows a channel of. A very large server is there before
+ * its member list: until then `members` holds only the people the channel
+ * names (`members_left_out`), and what needs the others has to wait. Every
+ * other reader of the server sees it only with the whole list.
+ */
+export function useOpenServer(
+  id: string | undefined,
+  channelId: string | undefined,
+  { raw = false }: { raw?: boolean } = {},
+) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  const lens = usePreviewLens();
+  const select = raw ? undefined : lens;
+  const whole = useServerQuery(id, select);
+  const first = useQuery({
+    queryKey: serverKeys.first(userId, generation, id ?? "", channelId ?? ""),
+    queryFn: ({ signal }) =>
+      remote.getServerFor(id ?? "", channelId ?? "", signal),
+    enabled:
+      userId.length > 0 &&
+      id !== undefined &&
+      channelId !== undefined &&
+      isUuid(channelId) &&
+      !isWhole(whole.data),
+    staleTime: STALE_MS,
+    retry: false,
+    // `detail` takes over; a reconnect must not read this one again.
+    gcTime: 0,
+    select,
+    // Another channel of the server: the page stays while its people load.
+    placeholderData: (previous) => (previous?.id === id ? previous : undefined),
+  });
+  return isWhole(whole.data) || !first.data
+    ? whole
+    : { ...whole, data: first.data };
+}
+
+/** The first detail a page asks for in place of this server's, if any. */
+function firstDetail(client: QueryClient, detailKey: readonly unknown[]) {
+  const [, userId, generation, , , id] = detailKey as [
+    string,
+    string,
+    number,
+    string,
+    string,
+    string,
+  ];
+  return client.getQueryCache().find<ServerDetail>({
+    queryKey: serverKeys.first(userId, generation, id),
+    exact: false,
+    type: "active",
+  });
+}
+
+/** Whether the server said that the account does not get this server. */
+const isRefusal = (error: unknown): boolean =>
+  error instanceof Error &&
+  "code" in error &&
+  (error.code === "not_found" ||
+    error.code === "forbidden" ||
+    error.code === "server_blocked");
+
+/** Reads the detail with every member. A page that opens at a channel asks
+ * for its first detail at the same moment: a server that is not very large
+ * has answered with everything there, in one request. */
+async function readDetail(
+  client: QueryClient,
+  id: string,
+  queryKey: readonly unknown[],
+  signal: AbortSignal,
+): Promise<ServerDetail> {
+  // The queries of one commit start one after the other.
+  await Promise.resolve();
+  if (!isWhole(client.getQueryData(queryKey))) {
+    const first = firstDetail(client, queryKey);
+    const detail = await first?.promise?.catch((error: unknown) => {
+      if (isRefusal(error)) throw error;
+      // Anything else: the plain read has its own try.
+      return undefined;
+    });
+    signal.throwIfAborted();
+    if (detail && !detail.members_left_out) return detail;
+  }
+  return remote.getServer(id, signal);
+}
+
 function useServerQuery(
   id: string | undefined,
   select: ((detail: ServerDetail) => ServerDetail) | undefined,
 ) {
+  const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: serverKeys.detail(userId, generation, id ?? ""),
     select,
-    queryFn: ({ signal }) => remote.getServer(id ?? "", signal),
+    queryFn: ({ queryKey, signal }) =>
+      readDetail(client, id ?? "", queryKey, signal),
     enabled: userId.length > 0 && id !== undefined,
     staleTime: STALE_MS,
     // A server that vanished (deleted, kicked) should not be retried three
     // times before the page reacts.
-    retry: (count, error) =>
-      count < 2 &&
-      !(
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "not_found" ||
-          error.code === "forbidden" ||
-          error.code === "server_blocked")
-      ),
+    retry: (count, error) => count < 2 && !isRefusal(error),
   });
 }
 
@@ -486,6 +584,9 @@ function removeServer(
   if (!options.keepDetail) {
     client.removeQueries({
       queryKey: serverKeys.detail(userId, generation, serverId),
+    });
+    client.removeQueries({
+      queryKey: serverKeys.first(userId, generation, serverId),
     });
   }
   client.removeQueries({
@@ -2517,9 +2618,10 @@ function refetchServer(
   generation: number,
   serverId: string,
 ): void {
-  void client.invalidateQueries({
-    queryKey: serverKeys.detail(userId, generation, serverId),
-  });
+  for (const key of [serverKeys.first, serverKeys.detail])
+    void client.invalidateQueries({
+      queryKey: key(userId, generation, serverId),
+    });
   void client.invalidateQueries({
     queryKey: serverKeys.list(userId, generation),
   });

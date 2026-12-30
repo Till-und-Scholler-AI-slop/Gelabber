@@ -103,6 +103,7 @@ export function MemberPanel({
   const hidden = useMemberPanelHidden();
   const serverId = server.id;
   const limited = channel?.limited ? channel : null;
+  const incomplete = server.saved || server.members_left_out;
   const members = useMemo(
     () => (limited ? membersWhoSee(server, limited) : server.members),
     [server, limited],
@@ -168,7 +169,7 @@ export function MemberPanel({
         type="button"
         className="member-drawer-trigger"
         aria-label={
-          server.saved
+          incomplete
             ? t("panel.title")
             : t("panel.countLabel", { count: members.length })
         }
@@ -178,7 +179,7 @@ export function MemberPanel({
       >
         <UsersIcon size={18} />
         <span className="member-drawer-trigger-label">{t("panel.title")}</span>
-        {server.saved ? null : (
+        {incomplete ? null : (
           <span className="member-drawer-trigger-count">{members.length}</span>
         )}
       </button>
@@ -199,17 +200,19 @@ export function MemberPanel({
         <aside className="member-panel" aria-label={t("panel.title")}>
           <header className="member-panel-heading">
             <h2>{t("panel.title")}</h2>
-            {server.saved ? null : <p>{members.length}</p>}
+            {incomplete ? null : <p>{members.length}</p>}
           </header>
-          {limited ? (
+          {limited && !server.members_left_out ? (
             <p className="member-panel-access">
               {t("panel.access", {
                 summary: roleListSummary("see", accessOf(limited), server),
               })}
             </p>
           ) : null}
-          {server.saved ? (
-            <SkeletonRows count={6} avatars />
+          {incomplete ? (
+            <div className="p-4">
+              <SkeletonRows count={6} avatars />
+            </div>
           ) : (
             <MemberList
               groups={groups}

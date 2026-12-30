@@ -43,6 +43,19 @@ const audience = (c: Channel) => channelStart(server([]), c, false).audience;
 afterEach(() => setLocale("de"));
 
 describe("channelStart (GEL-103)", () => {
+  it("claims nothing about people while members are on their way (GEL-1013)", () => {
+    const partial: ServerDetail = {
+      ...server(["create_invites"], [member("lena", "Lena")]),
+      members_left_out: true,
+    };
+    const forJonas = channel({ limited: true, member_ids: ["jonas"] });
+    expect(channelStart(partial, forJonas, true)).toEqual({
+      audience: null,
+      edit: false,
+      invite: false,
+    });
+  });
+
   it("names the roles in position order, then the single members", () => {
     expect(
       audience(

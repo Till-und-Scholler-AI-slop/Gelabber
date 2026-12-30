@@ -29,6 +29,24 @@ const moderation = (name = "Moderation"): MentionRole => ({
   holders: [BOB],
 });
 
+it("says nobody is unknown while members are on their way (GEL-1013)", () => {
+  const chip = (partial: boolean) =>
+    renderToStaticMarkup(
+      <MessageContent
+        content={`<@${GONE}>`}
+        interactive
+        renderMention={mentionRenderer(
+          Object.assign([...MEMBERS], { partial }),
+          [],
+          ADA,
+          `<@${GONE}>`,
+        )}
+      />,
+    );
+  expect(chip(false)).toContain("@Unbekannt");
+  expect(chip(true)).toContain("@…");
+});
+
 function render(
   content: string,
   ping: Omit<MessagePing, "roles"> & { roles?: string[] },
