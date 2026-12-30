@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useDisplaySettings } from "../messages/displaySettings.ts";
+import { unnamed } from "../messages/mentions.ts";
 import { reactorNames } from "../messages/reactions.ts";
 import { useMentions } from "./mentionContext.ts";
 import type { Reacting, ShownReaction } from "./useReaction.ts";
@@ -148,7 +149,7 @@ export function ReactionBar({
     ...userIds.map((id): MenuEntry => ({
       kind: "item",
       label:
-        nameOf(id) ?? t(id === userId ? "reactions.you" : "mention.unknown"),
+        nameOf(id) ?? (id === userId ? t("reactions.you") : unnamed(members)),
       action: t("reactions.remove"),
       onSelect: () => remove(emoji, id),
     })),

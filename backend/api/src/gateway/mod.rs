@@ -40,6 +40,7 @@ use crate::auth::session::CurrentSession;
 use crate::error::ApiError;
 use crate::state::AppState;
 
+pub(crate) use conn::roster_seen_by;
 pub use hub::{ConnId, ConnTable, EventLog, Gateway, Recheck, VoiceRoster};
 pub use leases::{ROOM_SEATS, SEAT_CHANGES, STATUS_CHANGES, SeatChange, StatusChange, VoiceJoin};
 pub use live::{ModeCheck, Present};

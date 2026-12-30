@@ -147,7 +147,7 @@ function Sidebar() {
   );
 }
 
-async function mount() {
+async function mount(client = new QueryClient()) {
   const root = createRootRoute({
     component: () => (
       <div className="workspace" style={{ height: "100vh" }}>
@@ -167,7 +167,7 @@ async function mount() {
     history: createMemoryHistory({ initialEntries: ["/s/s1"] }),
   });
   await render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -264,4 +264,19 @@ it("offers duplicating to who manages channels only", async () => {
   expect(
     page.getByRole("menuitem", { name: "Kanal verwalten" }).query(),
   ).toBeNull();
+});
+
+it("opens the dialog once all members are there, whose access it may save (GEL-1013)", async () => {
+  detail = { ...detail, members_left_out: true };
+  const client = new QueryClient();
+  await mount(client);
+  await row("plan").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Kanal verwalten" }).click();
+  await page.getByRole("menuitem", { name: "Duplizieren" }).click();
+  await expect.element(page.getByRole("menuitem")).not.toBeInTheDocument();
+  expect(dialog.query()).toBeNull();
+  delete detail.members_left_out;
+  detail = { ...detail };
+  await client.invalidateQueries();
+  await expect.element(dialog).toBeVisible();
 });

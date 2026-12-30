@@ -606,15 +606,17 @@ export function Composer({
     if (keepKeyboard.current) event.preventDefault();
   };
 
-  const submitReady = useWhenReady(
-    emojiCodes.ready,
-    `${channelId} ${draft}`,
-    () => submit(plan),
+  // A name typed while members are on their way may be anyone's: the message
+  // waits for them.
+  const readyToSend =
+    emojiCodes.ready && !(members.partial && draft.includes("@"));
+  const submitReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
+    submit(plan),
   );
   /** Enter on a command of the list. */
   const runCommand = (text: string): boolean => {
     const plan = planOf(text);
-    if (!emojiCodes.ready || blocked(plan)) return false;
+    if (!readyToSend || blocked(plan)) return false;
     submit(plan);
     return true;
   };
@@ -649,10 +651,8 @@ export function Composer({
       requestAnimationFrame(() => composerInput.current?.focus());
     keepKeyboard.current = false;
   };
-  const scheduleReady = useWhenReady(
-    emojiCodes.ready,
-    `${channelId} ${draft}`,
-    () => schedule(),
+  const scheduleReady = useWhenReady(readyToSend, `${channelId} ${draft}`, () =>
+    schedule(),
   );
 
   const scheduleFor = (sendAt: Date) => {

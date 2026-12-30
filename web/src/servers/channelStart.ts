@@ -20,14 +20,21 @@ export type ChannelStart = {
 };
 
 export function channelStart(
-  server: Pick<ServerDetail, "role" | "permissions" | "members" | "roles">,
+  server: Pick<
+    ServerDetail,
+    "role" | "permissions" | "members" | "members_left_out" | "roles"
+  >,
   channel: Pick<Channel, "limited" | "role_ids" | "member_ids">,
   empty: boolean,
 ): ChannelStart {
   return {
-    audience: audienceOf(server, channel),
+    audience: server.members_left_out ? null : audienceOf(server, channel),
     edit: can(server, "manage_channels"),
-    invite: empty && peopleCount(server) === 1 && can(server, "create_invites"),
+    invite:
+      empty &&
+      !server.members_left_out &&
+      peopleCount(server) === 1 &&
+      can(server, "create_invites"),
   };
 }
 

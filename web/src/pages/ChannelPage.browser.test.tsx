@@ -276,6 +276,95 @@ describe("a start at a channel, on a slow network", () => {
   });
 });
 
+describe("a very large server, whose member list takes long (GEL-1013)", () => {
+  const CHANNEL = "11111111-1111-4111-8111-111111111111";
+  const people = ["lena", "jonas"].map((id) => fakeMember(id, id));
+  const whole = (kind: Channel["kind"] = "text"): ServerDetail => ({
+    ...server([CHANNEL]),
+    channels: [fakeChannel(CHANNEL, { kind })],
+    permissions: ["send_messages", "moderate_members"],
+    members: [...people, fakeMember("mia", "Mia")],
+  });
+  const asked = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.map(([input]) => new URL(String(input), location.href))
+      .filter(({ pathname }) => pathname === "/api/servers/s1")
+      .map(({ search }) => search);
+  /** `first` answers the page's own read, `served` the one for everybody,
+   * once the test sends it. */
+  function holdList(first: ServerDetail) {
+    let send = () => {};
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname, search } = new URL(String(input), location.href);
+      if (pathname !== "/api/servers/s1") return answer(input, init);
+      if (search) return Promise.resolve(Response.json(first));
+      return new Promise((resolve) => {
+        send = () => resolve(Response.json(served));
+      });
+    });
+    return () => send();
+  }
+  const ban = page.getByRole("button", { name: "Konto sperren" });
+
+  it("shows a text channel before it, and what needs everybody after it", async () => {
+    served = whole();
+    const sendList = holdList({
+      ...served,
+      members: people,
+      members_left_out: true,
+    });
+    await open(CHANNEL);
+    await expect.element(page.getByText(`Kanal ${CHANNEL}`)).toBeVisible();
+    await expect.element(page.getByLabelText("Nachricht")).toBeVisible();
+    // An author who is not in the list has not left the server.
+    expect(ban.query()).toBeNull();
+    await expect.poll(asked).toEqual([`?people_of=${CHANNEL}`, ""]);
+    sendList();
+    await expect.element(ban).toBeVisible();
+  });
+
+  it("waits for everybody with a forum", async () => {
+    served = whole("forum");
+    const sendList = holdList({
+      ...served,
+      members: people,
+      members_left_out: true,
+    });
+    await open(CHANNEL);
+    await expect.poll(asked).toContain("");
+    expect(page.getByRole("heading", { name: CHANNEL }).query()).toBeNull();
+    sendList();
+    await expect
+      .element(page.getByText(CHANNEL, { exact: true }).first())
+      .toBeVisible();
+  });
+
+  it("reads the server as before when the first answer fails", async () => {
+    served = whole();
+    const sendList = holdList(served);
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input).includes("people_of")
+        ? Promise.resolve(Response.json({ error: "internal" }, { status: 500 }))
+        : answer(input, init),
+    );
+    await open(CHANNEL);
+    await expect.poll(asked).toContain("");
+    sendList();
+    await expect.element(ban).toBeVisible();
+  });
+
+  it("asks once where the first answer has everybody", async () => {
+    served = whole();
+    holdList(served);
+    await open(CHANNEL);
+    await expect.element(ban).toBeVisible();
+    expect(asked()).toEqual([`?people_of=${CHANNEL}`]);
+  });
+});
+
 describe("a channel that goes away while it is open", () => {
   it("says it was deleted and opens the first channel", async () => {
     const { router } = await mount("weg");

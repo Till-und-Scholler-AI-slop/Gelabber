@@ -7,6 +7,18 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "list"] as const,
   detail: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "detail", id] as const,
+  /** The detail a channel is shown with until `detail` is there; without
+   * `channelId`, that of every channel. */
+  first: (userId: string, generation: number, id: string, channelId?: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "servers",
+      "first",
+      id,
+      ...(channelId === undefined ? [] : [channelId]),
+    ] as const,
   invites: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "invites", id] as const,
   bans: (userId: string, generation: number, id: string) =>

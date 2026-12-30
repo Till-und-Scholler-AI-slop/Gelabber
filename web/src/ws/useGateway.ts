@@ -18,7 +18,7 @@ import { useDms } from "../dms/queries.ts";
 import type { Conversation } from "../dms/types.ts";
 import { isDmTopic } from "../messages/notify.ts";
 import { useReadState, type ReadState } from "../messages/readState.ts";
-import { useRawServer, useServers } from "../servers/queries.ts";
+import { useOpenServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
 import { resumeCall, useVoice } from "../voice/session.ts";
@@ -227,7 +227,11 @@ export function useAuthenticatedSubscriptions(): void {
   const { data: dms } = useDms();
   const { data: servers } = useServers();
   const { data: reads } = useReadState();
-  const { data: server, error: serverError } = useRawServer(effectiveServerId);
+  const { data: server, error: serverError } = useOpenServer(
+    effectiveServerId,
+    routeChannelId,
+    { raw: true },
+  );
 
   const serverGone =
     serverError instanceof ApiError &&
