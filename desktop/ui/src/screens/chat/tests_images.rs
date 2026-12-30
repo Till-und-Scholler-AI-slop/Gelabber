@@ -105,8 +105,7 @@ fn a_right_click_on_a_picture_copies_it_its_link_and_opens_the_original() {
         "Link kopieren",
         "Original öffnen",
         "Bild speichern",
-        "Text kopieren",
-        "Nachrichtenlink kopieren",
+        "Kopieren",
     ];
     assert!(entries.map(top).is_sorted(), "{:?}", entries.map(top));
 
@@ -163,7 +162,7 @@ fn the_viewer_names_the_sender_copies_and_jumps_to_the_message() {
     });
 
     click_role(&mut harness, Role::Button, "Bild kopieren");
-    wait_for_label(&mut harness, "Das Bild konnte nicht kopiert werden.");
+    wait_for_label(&mut harness, "Bild nicht kopiert.");
     CLIPBOARD.store(true, Ordering::SeqCst);
     click_role(&mut harness, Role::Button, "Bild kopieren");
     wait_for_label(&mut harness, "Bild kopiert.");

@@ -352,6 +352,20 @@ impl Block {
         }
     }
 
+    /// Paints in `color`, `scale` as large around its middle, as something
+    /// that pops does on its way.
+    pub fn paint_scaled(&self, painter: &Painter, top_left: Pos2, color: Color32, scale: f32) {
+        if scale == 1.0 {
+            return self.paint_tinted(painter, top_left, Some(color));
+        }
+        let (pos, galley) = self.placed(painter.ctx(), top_left);
+        let middle = (top_left + self.size() / 2.0).to_vec2();
+        let text = egui::epaint::TextShape::new(pos, galley, color).with_override_text_color(color);
+        let mut shape = egui::Shape::from(text);
+        shape.transform(egui::emath::TSTransform::new(middle * (1.0 - scale), scale));
+        painter.add(shape);
+    }
+
     /// Senses the block's box at `top_left` for selecting its text, like
     /// selectable text in the browser: press, drag and click, never the
     /// keyboard focus. Sense it before the links and buttons over the
@@ -668,28 +682,6 @@ mod tests {
     /// moves one of them to the scale takes it off; nothing is added.
     const NOT_YET: &[&str] = &[
         "platform/update.rs",
-        "screens/chat/attachments.rs",
-        "screens/chat/composer.rs",
-        "screens/chat/content.rs",
-        "screens/chat/context.rs",
-        "screens/chat/delete_question.rs",
-        "screens/chat/details.rs",
-        "screens/chat/emoji.rs",
-        "screens/chat/forum/card.rs",
-        "screens/chat/forum/grid.rs",
-        "screens/chat/forum/mod.rs",
-        "screens/chat/header.rs",
-        "screens/chat/mod.rs",
-        "screens/chat/overlays.rs",
-        "screens/chat/pane.rs",
-        "screens/chat/pins.rs",
-        "screens/chat/poll.rs",
-        "screens/chat/reactions.rs",
-        "screens/chat/row.rs",
-        "screens/chat/search.rs",
-        "screens/chat/suggest.rs",
-        "screens/chat/text_file.rs",
-        "screens/chat/topic.rs",
         "screens/settings/appearance.rs",
         "screens/settings/themes.rs",
         "screens/shell/channel_sidebar.rs",

@@ -32,7 +32,7 @@ use crate::theme::Theme;
 use crate::widgets::{Button, announce, skeleton};
 
 const COLUMN: f32 = 860.0;
-const HEADING: TextStyle = TextStyle::new(16.0, 650.0, 1.5);
+const HEADING: TextStyle = text::TITLE_SM;
 const SORTS: [PostSort; 2] = [PostSort::Activity, PostSort::Newest];
 
 /// How this device sorts every forum.

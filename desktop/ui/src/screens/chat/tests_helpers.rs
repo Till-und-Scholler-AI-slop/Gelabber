@@ -323,14 +323,8 @@ fn a_replacement_without_a_match_says_so_and_stays() {
     );
     let mut harness = open(&api);
     for (text, why) in [
-        (
-            "s/Moin/Hi",
-            "Nichts geändert: Dieser Text steht nicht in deiner letzten Nachricht.",
-        ),
-        (
-            "s/Hallo/",
-            "Nichts geändert: Die Nachricht wäre danach leer.",
-        ),
+        ("s/Moin/Hi", "Text steht nicht in deiner letzten Nachricht."),
+        ("s/Hallo/", "Die Nachricht wäre danach leer."),
     ] {
         write(&mut harness, text);
         press(&mut harness, Key::Enter);

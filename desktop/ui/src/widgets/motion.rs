@@ -38,7 +38,7 @@ pub fn ease_in(t: f32) -> f32 {
 
 /// The moment a frame is shown: half a frame on, so the first one of a
 /// movement has already left its start.
-fn now(ctx: &Context) -> f64 {
+pub fn now(ctx: &Context) -> f64 {
     ctx.input(|i| i.time + f64::from(i.predicted_dt) * 0.5)
 }
 

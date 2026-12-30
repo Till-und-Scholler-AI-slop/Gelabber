@@ -248,24 +248,7 @@ pub fn open_listing(ctx: &egui::Context, server: Uuid) {
 
 /// `openNotificationSettings`.
 pub fn open_notifications(ctx: &egui::Context, target: Target) {
-    open(
-        ctx,
-        Overlay::Notify(notify::NotifyDialog::new(target, None)),
-    );
-}
-
-/// The same as a menu at the bell drawn in `bell`; a second press on the
-/// bell closes it.
-fn toggle_bell(ctx: &egui::Context, target: Target, bell: egui::Rect) {
-    let shared = shared(ctx);
-    let mut s = shared.lock();
-    if matches!(&s.overlay, Some(Overlay::Notify(n)) if n.bell.is_some() && n.target == target) {
-        s.overlay = None;
-        return;
-    }
-    drop(s);
-    let menu = notify::NotifyDialog::new(target, Some(bell));
-    open(ctx, Overlay::Notify(menu));
+    open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
 }
 
 /// The report dialog for `target`, in place of the overlay it opens from
@@ -385,22 +368,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     follow_route(&ctx, app.client, app.nav.route());
     for request in chat::take_requests(&ctx) {
         match request {
-            ChatRequest::Notifications {
-                channel,
-                server,
-                name,
-                bell,
-            } => toggle_bell(
-                &ctx,
-                match server {
-                    Some(server) => Target {
-                        forum: app.client.with_state(|s| s.forum(channel).is_some()),
-                        ..Target::channel(channel, server, name)
-                    },
-                    None => Target::dm(channel, name),
-                },
-                bell,
-            ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
             ChatRequest::Member { server, user } => open_member(&ctx, server, user),
             ChatRequest::Report {

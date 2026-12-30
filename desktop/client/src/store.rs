@@ -334,6 +334,10 @@ pub enum Undo {
     /// A DM closed (GEL-282): its peer, with whom `POST /api/dms` opens it
     /// again.
     ClosedDm { peer: Uuid },
+    /// An own message deleted (GEL-913), until its delete leaves.
+    Deleted(Uuid),
+    /// A message pinned (GEL-913).
+    Pinned { channel: Uuid, message: Uuid },
     /// A request declined in the list: it goes out once the notice is gone.
     Declined(Declined),
 }
@@ -1297,6 +1301,29 @@ impl State {
             return;
         }
         channel.upsert(message);
+    }
+
+    /// Whether "Rückgängig" still brings back the deleted message `id`.
+    pub fn can_undo_delete(&self, id: Uuid) -> bool {
+        self.undoable_deletes().any(|held| held == id)
+    }
+
+    pub(crate) fn undoable_deletes(&self) -> impl Iterator<Item = Uuid> + '_ {
+        self.channels.values().flat_map(|c| c.undoable())
+    }
+
+    pub(crate) fn withhold(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.withhold(id))
+    }
+
+    pub(crate) fn give_back(&mut self, id: Uuid) -> bool {
+        self.channels.values_mut().any(|c| c.give_back(id))
+    }
+
+    /// The delete of `id` leaves now: its channel, unless it was taken back.
+    pub(crate) fn send_delete(&mut self, id: Uuid) -> Option<Uuid> {
+        let mut channels = self.channels.iter_mut();
+        channels.find_map(|(channel, c)| c.send_delete(id).then_some(*channel))
     }
 
     pub fn apply_delete(&mut self, channel: Uuid, id: Uuid) {

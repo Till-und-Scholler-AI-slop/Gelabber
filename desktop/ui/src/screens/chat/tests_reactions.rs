@@ -9,6 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
+use super::tests_menu::open_group;
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher, lena,
     painted_texts, wait_for, wait_for_label, workspace,
@@ -126,6 +127,7 @@ fn open(
 /// "Reaktionen ansehen" from the message's menu.
 fn view(h: &mut Harness<'_, Launcher>) {
     h.get_by_label("Hallo").click_secondary();
+    open_group(h, "Mehr", "Reaktionen ansehen");
     click(h, "Reaktionen ansehen");
     wait_for(h, "the dialog", |h| {
         h.query_by_role_and_label(Role::Heading, "Reaktionen")
@@ -234,7 +236,7 @@ fn a_deleted_account_has_no_profile() {
 fn a_message_without_reactions_has_no_entry_for_them() {
     let (_config, _api, mut h) = open("reactors-none", ALLGEMEIN, &[], json!([]));
     h.get_by_label("Hallo").click_secondary();
-    wait_for_label(&mut h, "Text kopieren");
+    open_group(&mut h, "Mehr", "An Moderation melden");
     assert!(h.query_by_label("Reaktionen ansehen").is_none());
 }
 

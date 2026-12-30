@@ -6,7 +6,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use super::tests_forums::{
-    Board, HILFE, Harness, card, facts, first_message, page_of, post_id, wrote,
+    Board, HILFE, Harness, card, facts, first_message, open_menu, page_of, post_id, wrote,
 };
 use super::tests_new_post::{open, sent};
 use super::tests_uploads::Dropped;
@@ -201,7 +201,7 @@ fn a_posts_title_can_be_taken_away() {
     let (board, _api, mut harness) = board.open(&page_of(1));
     wait_for_label(&mut harness, "1 / 3");
     wait_until_idle(&mut harness);
-    click(&mut harness, "Aktionen für den Beitrag");
+    open_menu(&mut harness);
     wait_for_label(&mut harness, "Titel ändern");
     click(&mut harness, "Titel ändern");
     wait_for_label(&mut harness, "Titel (optional)");

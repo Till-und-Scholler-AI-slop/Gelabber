@@ -393,7 +393,7 @@ fn hold_preview(ctx: &egui::Context, held: bool, now: f64) {
     }
 }
 
-/// "Jonas · 2 neu" for a burst, as a toast counts it.
+/// "Jonas, 2 neu" for a burst, as a toast counts it.
 fn preview_who(preview: &Preview, count: u32) -> String {
     if count > 1 {
         chat_texts::toast_new_count(&preview.author, u64::from(count))
