@@ -2,7 +2,7 @@
 //! throw-away database per test from `DATABASE_URL` and applies
 //! `api/migrations`). Requests are driven in-process via `common::Client`.
 
-use crate::common;
+use crate::common::{self, create_server};
 
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, StatusCode};
@@ -599,9 +599,9 @@ async fn server_invite(founder: &mut Client, server: &str, body: Value) -> Strin
     res.body["code"].as_str().unwrap().to_owned()
 }
 
-async fn register_with(client: &mut Client, email: &str, codes: Value) -> common::Response {
+async fn register_with(client: &mut Client, email: &str, extra: Value) -> common::Response {
     let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
-    for (key, value) in codes.as_object().unwrap() {
+    for (key, value) in extra.as_object().unwrap() {
         body[key] = value.clone();
     }
     client
@@ -834,15 +834,8 @@ async fn a_server_invite_admits_unless_its_server_is_blocked(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let res = founder
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Runde" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(&mut founder, "Runde").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     let open = server_invite(&mut founder, &server, json!({})).await;
     let single = server_invite(&mut founder, &server, json!({ "max_uses": 1 })).await;
     sqlx::query("UPDATE invites SET uses = 1 WHERE code = $1")
@@ -960,23 +953,13 @@ async fn consent_of(pool: &PgPool, email: &str) -> (bool, bool) {
     .unwrap()
 }
 
-async fn register_agreeing(client: &mut Client, email: &str, agreed: Value) -> common::Response {
-    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
-    for (key, value) in agreed.as_object().unwrap() {
-        body[key] = value.clone();
-    }
-    client
-        .send(Method::POST, "/api/auth/register", Some(body))
-        .await
-}
-
 /// GEL-251: the account stores when it accepted the published terms; a
 /// client that showed no such line records nothing.
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
-    let res = register_agreeing(
+    let res = register_with(
         &mut client,
         "ada@example.com",
         json!({ "accept_terms": true, "age_confirmed": false }),
@@ -991,7 +974,7 @@ async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
     ] {
         let mut client = Client::new(pool.clone());
         client.bootstrap().await;
-        let res = register_agreeing(&mut client, email, agreed).await;
+        let res = register_with(&mut client, email, agreed).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(consent_of(&pool, email).await, (false, false), "{email}");
     }
@@ -1012,12 +995,12 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
         json!({ "accept_terms": true, "age_confirmed": false }),
         json!({}),
     ] {
-        let res = register_agreeing(&mut client, "ada@example.com", unconfirmed).await;
+        let res = register_with(&mut client, "ada@example.com", unconfirmed).await;
         assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
         assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
     }
 
-    let res = register_agreeing(
+    let res = register_with(
         &mut client,
         "ada@example.com",
         json!({ "accept_terms": true, "age_confirmed": true }),

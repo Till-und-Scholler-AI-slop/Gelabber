@@ -1,60 +1,15 @@
 //! Pinned messages (GEL-116): who pins where, how many, what each person
 //! reads of the list and what goes out.
 
-use crate::common;
+use crate::common::{self, World, post_for_id as post, registered as person, world};
 
 use axum::http::{Method, StatusCode};
 use common::ws::{connect, send, until};
 use common::{Client, Response};
-use gelabber_api::AppState;
+
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
-
-async fn person(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-struct World {
-    /// Owns the server.
-    ada: Client,
-    /// An ordinary member.
-    bob: Client,
-    server: String,
-    channel: String,
-}
-
-async fn world(state: &AppState) -> World {
-    let mut ada = person(state, "ada@example.com", "Ada").await;
-    let mut bob = person(state, "bob@example.com", "Bob").await;
-    let made = call(
-        &mut ada,
-        Method::POST,
-        "/api/servers",
-        json!({ "name": "Club" }),
-    )
-    .await;
-    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
-    let server = text(&made.body["id"]);
-    let channel = made.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .map(|c| text(&c["id"]))
-        .unwrap();
-    join(&mut ada, &server, &mut bob).await;
-    World {
-        ada,
-        bob,
-        server,
-        channel,
-    }
-}
 
 fn text(value: &Value) -> String {
     value.as_str().expect("a string").to_owned()
@@ -68,10 +23,7 @@ async fn join(owner: &mut Client, server: &str, guest: &mut Client) {
     let invites = format!("/api/servers/{server}/invites");
     let invite = call(owner, Method::POST, &invites, json!({})).await;
     let code = text(&invite.body["code"]);
-    let joined = guest
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    common::join_by_code(guest, &code).await;
 }
 
 /// Gives `user` a new role with this permission alone.
@@ -104,13 +56,6 @@ async fn block(client: &mut Client, method: Method, user: &str) {
     let path = format!("/api/users/me/blocks/{user}");
     let done = client.send(method, &path, None).await;
     assert_eq!(done.status, StatusCode::NO_CONTENT, "{}", done.body);
-}
-
-async fn post(client: &mut Client, channel: &str, content: &str) -> String {
-    let path = format!("/api/channels/{channel}/messages");
-    let sent = call(client, Method::POST, &path, json!({ "content": content })).await;
-    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
-    text(&sent.body["id"])
 }
 
 async fn pin(client: &mut Client, channel: &str, message: &str) -> Response {

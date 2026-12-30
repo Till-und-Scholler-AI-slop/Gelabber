@@ -5,17 +5,18 @@
 //! through the gateway; heartbeats do not count. A voice seat holds the
 //! session past either end until the call is left.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, assert_near, create_server, registered};
 
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, Config};
 use serde_json::json;
 use sqlx::PgPool;
 
-use common::ws::{self, Ws};
+use common::ws::{self, Ws, connect};
 use common::{Client, SESSION};
 
 /// 4 hours absolute, 1 hour idle: renewals are written in 5-minute steps.
@@ -46,13 +47,7 @@ fn lifetime_state_with(pool: PgPool, ttl_hours: Option<&str>, idle_hours: &str) 
 }
 
 async fn signed_in(state: AppState) -> Client {
-    let mut client = Client::with_state(state);
-    client.bootstrap().await;
-    let res = client
-        .register("ada@example.com", "test-pass-123", "Ada")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    registered(&state, "ada@example.com", "Ada").await
 }
 
 async fn row(pool: &PgPool) -> (DateTime<Utc>, DateTime<Utc>) {
@@ -72,11 +67,6 @@ async fn set_row(pool: &PgPool, created_ago_secs: i64, expires_in_secs: i64) {
     .execute(pool)
     .await
     .unwrap();
-}
-
-fn assert_near(actual: DateTime<Utc>, expected: DateTime<Utc>) {
-    let off = (actual - expected).num_seconds().abs();
-    assert!(off <= 5, "expected about {expected}, got {actual}");
 }
 
 /// 400 days, the longest a browser keeps a cookie: the row decides.
@@ -165,7 +155,6 @@ async fn a_request_slides_the_expiry(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn fetching_an_avatar_is_no_use_of_the_session(pool: PgPool) {
     // A 64×64 PNG header (signature + IHDR): enough for the size check.
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
     let mut client = signed_in(idle_only_state(pool.clone(), "1")).await;
     let (status, body) = client
         .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
@@ -321,24 +310,7 @@ async fn an_idle_session_ends_and_stays_ended(pool: PgPool) {
 }
 
 async fn serve(state: AppState) -> std::net::SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind test listener");
-    let addr = listener.local_addr().expect("local addr");
-    let router = app(state.clone());
-    tokio::spawn(async move {
-        axum::serve(listener, router).await.expect("serve");
-    });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .expect("redis pub/sub");
-    addr
-}
-
-async fn connect(addr: std::net::SocketAddr, client: &Client) -> Ws {
-    ws::connect(addr, client).await
+    common::serve_ws_state(state).await
 }
 
 /// Answers server heartbeats for `span`; fails if the socket closes.
@@ -415,15 +387,8 @@ async fn the_close_frame_says_the_session_expired(pool: PgPool) {
 }
 
 async fn create_voice(client: &mut Client) -> (String, String) {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Call" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
+    let res = create_server(client, "Call").await;
+    let server = res["id"].as_str().unwrap().to_owned();
     let res = client
         .send(
             Method::POST,

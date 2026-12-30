@@ -251,12 +251,6 @@ fn a_timeout_is_given_and_lifted_from_the_menu() {
     let api = FakeApi::start(true, move |method, path, body| {
         let timeout = format!("/servers/{HOME}/members/{JONAS}/timeout");
         match (method, path) {
-            ("GET", "/auth/session") => {
-                return Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                })));
-            }
             ("PUT", p) if p == timeout => {
                 log.lock().push((method.to_owned(), body.to_owned()));
                 let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();

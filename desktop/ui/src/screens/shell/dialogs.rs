@@ -1511,7 +1511,7 @@ mod tests {
         wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
-    /// Decision 7: a link from before states what is left of it, a link
+    /// A link from before states what is left of it, a link
     /// made here its terms.
     #[test]
     fn a_link_from_before_says_what_is_left() {

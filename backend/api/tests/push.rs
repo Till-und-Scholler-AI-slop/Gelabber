@@ -1,6 +1,9 @@
 //! Web Push (#243): subscriptions, who gets a push and what it carries. A
 //! fake push service on loopback plays the browser vendor.
-use crate::common;
+use crate::common::{
+    self, create_server, join, new_channel, post_message as post, registered as user,
+    text_channel_id,
+};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -13,7 +16,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use common::Client;
 use common::ws::{self, Ws};
 use gelabber_api::push::webpush::{Vapid, decrypt};
-use gelabber_api::{AppState, Config, app};
+use gelabber_api::{AppState, Config};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
@@ -166,14 +169,6 @@ struct World {
     vapid_public: String,
 }
 
-async fn user(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let r = client.register(email, "test-pass-123", name).await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    client
-}
-
 async fn setup(pool: PgPool) -> World {
     setup_at(pool, None).await
 }
@@ -203,27 +198,8 @@ async fn setup_for(pool: PgPool, public_url: Option<&str>, ttl_hours: Option<u64
         .send(Method::POST, "/api/servers", Some(json!({"name":"Chat"})))
         .await;
     let sid = server.body["id"].as_str().unwrap().to_owned();
-    let cid = server.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = b
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let cid = text_channel_id(&server.body);
+    join(&mut a, &mut b, &sid).await;
     a.befriend(b.user_id()).await;
     let dm = a
         .send(
@@ -255,18 +231,6 @@ async fn subscribe(client: &mut Client, browser: &Browser) {
         )
         .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
-}
-
-async fn post(client: &mut Client, channel: &str, text: &str) -> Value {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({"content": text})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body
 }
 
 async fn next(hits: &mut mpsc::UnboundedReceiver<Hit>) -> Hit {
@@ -659,18 +623,6 @@ async fn level(client: &mut Client, scope: &str, id: &str, level: Value) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 }
 
-async fn channel(client: &mut Client, server: &str, name: &str) -> String {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({ "name": name })),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body["id"].as_str().unwrap().to_owned()
-}
-
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn a_push_declares_its_notification(pool: PgPool) {
     let World {
@@ -781,18 +733,7 @@ async fn a_line_that_someone_joined_pushes_to_nobody(pool: PgPool) {
         .await;
     assert_eq!(lines.status, StatusCode::OK, "{}", lines.body);
     let mut cara = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut cara, &server).await;
     let page = a
         .send(
             Method::GET,
@@ -839,7 +780,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 
     // At "mentions" it does not. The DM after it is the next to arrive.
-    let second = self::channel(&mut a, &server, "zwei").await;
+    let second = new_channel(&mut a, &server, "zwei", "text").await;
     level(&mut b, "servers", &server, json!("mentions")).await;
     post(&mut a, &second, "plain").await;
     settled(&state).await;
@@ -848,7 +789,7 @@ async fn in_a_server_the_level_decides_what_pushes(pool: PgPool) {
     assert_eq!(hit.headers["urgency"], "high");
     assert_eq!(browser.open(&hit)["body"], "marker 1");
     // A channel's own "all" wins over its server's "mentions".
-    let third = self::channel(&mut a, &server, "drei").await;
+    let third = new_channel(&mut a, &server, "drei", "text").await;
     level(&mut b, "channels", &third, json!("all")).await;
     post(&mut a, &third, "hier schon").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "hier schon");
@@ -1463,7 +1404,7 @@ async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "gross");
 
     default_level(&mut a, &server, "mentions").await;
-    let second = self::channel(&mut a, &server, "zwei").await;
+    let second = new_channel(&mut a, &server, "zwei", "text").await;
     post(&mut a, &second, "leise").await;
     settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
@@ -1478,10 +1419,10 @@ async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     // Bob's own "all" for the server brings them back, but not into a
     // channel he set to "mentions".
     level(&mut b, "servers", &server, json!("all")).await;
-    let third = self::channel(&mut a, &server, "drei").await;
+    let third = new_channel(&mut a, &server, "drei", "text").await;
     post(&mut a, &third, "gewollt").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "gewollt");
-    let fourth = self::channel(&mut a, &server, "vier").await;
+    let fourth = new_channel(&mut a, &server, "vier", "text").await;
     level(&mut b, "channels", &fourth, json!("mentions")).await;
     post(&mut a, &fourth, "nicht hier").await;
     settled(&state).await;
@@ -1489,7 +1430,7 @@ async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
     // An "all" on one channel alone is enough for that channel.
     level(&mut b, "servers", &server, Value::Null).await;
-    let fifth = self::channel(&mut a, &server, "fuenf").await;
+    let fifth = new_channel(&mut a, &server, "fuenf", "text").await;
     level(&mut b, "channels", &fifth, json!("all")).await;
     post(&mut a, &fifth, "nur hier").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "nur hier");
@@ -1534,15 +1475,7 @@ async fn a_page_in_front_holds_pushes_back(pool: PgPool) {
     } = setup(pool).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
 
     let mut ws = ws::connect(addr, &b).await;
     ws::send(&mut ws, json!({"op":"f","on":true})).await;
@@ -1986,9 +1919,9 @@ async fn a_push_names_a_linked_channel_only_if_everyone_sees_it(pool: PgPool) {
     } = setup(pool.clone()).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
-    let open = channel(&mut a, &server, "plaene").await;
-    let hidden = channel(&mut a, &server, "vorstand").await;
-    let place = channel(&mut a, &server, "treff").await;
+    let open = new_channel(&mut a, &server, "plaene", "text").await;
+    let hidden = new_channel(&mut a, &server, "vorstand", "text").await;
+    let place = new_channel(&mut a, &server, "treff", "text").await;
     sqlx::query("UPDATE channels SET limited=true WHERE id=$1::uuid")
         .bind(&hidden)
         .execute(&pool)
@@ -2088,18 +2021,7 @@ async fn requests_ring_once(pool: PgPool) {
         ..
     } = setup(pool).await;
     let mut cara = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut cara, &server).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
     let bob = b.user_id().to_owned();
@@ -2451,18 +2373,7 @@ async fn nothing_pushes_from_someone_blocked(pool: PgPool) {
         ..
     } = setup(pool).await;
     let mut c = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap().to_owned();
-    let joined = c
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut c, &server).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
     let bob = b.user_id().to_owned();
@@ -2578,15 +2489,7 @@ async fn here_pushes_to_an_invisible_member(pool: PgPool) {
     subscribe(&mut b, &browser).await;
     // Only what names Bob pushes, not every message of the server.
     level(&mut b, "servers", &server, json!("mentions")).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let r = b
         .send(
             Method::PUT,
@@ -2630,18 +2533,7 @@ async fn do_not_disturb_holds_back_requests(pool: PgPool) {
         ..
     } = setup(pool).await;
     let mut cara = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut cara, &server).await;
     subscribe(&mut b, &Browser::new(&service, "sub/bob")).await;
     let ada_browser = Browser::new(&service, "sub/ada");
     subscribe(&mut a, &ada_browser).await;
@@ -2934,15 +2826,7 @@ async fn a_last_call_round_ends_while_the_push_service_is_down(pool: PgPool) {
 }
 
 async fn voice(client: &mut Client, server: &str, name: &str) -> String {
-    let r = client
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/channels"),
-            Some(json!({"name": name, "kind": "voice"})),
-        )
-        .await;
-    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
-    r.body["id"].as_str().unwrap().to_owned()
+    new_channel(client, server, name, "voice").await
 }
 
 /// A voice channel's chat (GEL-211) pushes like a text channel: a message
@@ -3057,15 +2941,7 @@ async fn a_voice_chat_spares_the_push_only_while_it_is_open(pool: PgPool) {
     subscribe(&mut b, &browser).await;
     let bob = b.user_id().to_owned();
     let lounge = voice(&mut a, &server, "Lounge").await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
 
     // The page follows both channels of the server, as the clients do.
     let mut ws = ws::connect(addr, &b).await;
@@ -3152,16 +3028,7 @@ fn live_cooldown_over(state: &AppState, server: &str, streamer: &str) {
 
 /// Serves the app on loopback for sockets, once the gateway is ready.
 async fn serve(state: &AppState) -> std::net::SocketAddr {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
-    addr
+    common::serve_ws_state(state.clone()).await
 }
 
 /// A Live reaches the closed apps as the pages announce it (#616): at the
@@ -3182,15 +3049,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     subscribe(&mut b, &browser).await;
     subscribe(&mut a, &Browser::new(&service, "sub/ada")).await;
     let lounge = voice(&mut a, &server, "Lounge").await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = ws::connect(addr, &a).await;
 
     go_live(&mut ada, &server, &lounge).await;
@@ -3265,15 +3124,7 @@ async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
     } = setup(pool.clone()).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = ws::connect(addr, &a).await;
     default_level(&mut a, &server, "mentions").await;
 
@@ -3310,15 +3161,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     } = setup(pool.clone()).await;
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = ws::connect(addr, &a).await;
 
     // "Nothing" on the voice channel: its Live stays quiet although the
@@ -3673,27 +3516,9 @@ async fn a_streamer_pushes_one_live_per_server_in_half_an_hour(pool: PgPool) {
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 
-    let other = a
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name": "Andere"})),
-        )
-        .await;
-    assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
-    let other = other.body["id"].as_str().unwrap().to_owned();
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{other}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = b
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let other = create_server(&mut a, "Andere").await;
+    let other = other["id"].as_str().unwrap().to_owned();
+    join(&mut a, &mut b, &other).await;
     let elsewhere = voice(&mut a, &other, "Dort").await;
     go_live(&mut ada, &other, &elsewhere).await;
     assert_eq!(
@@ -3721,15 +3546,7 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
     subscribe(&mut b, &browser).await;
     subscribe(&mut a, &Browser::new(&service, "sub/ada")).await;
     let lounge = voice(&mut a, &server, "Lounge").await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = ws::connect(addr, &a).await;
     let asks = |voice: bool, level: Value| json!({"level": level, "muted": false, "voice": voice});
     let server_path = format!("/api/servers/{server}/notification-settings");
@@ -3768,18 +3585,7 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
     // Someone who joins a call under way starts none: Cara sits down in a
     // channel of her own, which rings, and Ada joining her rings nobody.
     let mut cara = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut cara, &server).await;
     let third = voice(&mut a, &server, "Drei").await;
     let mut cara_ws = ws::connect(addr, &cara).await;
     sig(&mut cara_ws, &server, &third, "j", None).await;
@@ -4040,10 +3846,7 @@ async fn a_ring_pushes_only_where_it_may_disturb(pool: PgPool) {
     let mut people = Vec::new();
     for name in ["Dnd", "Mute", "Kinds", "Front", "Hidden"] {
         let mut client = user(&state, &format!("{name}@test.example"), name).await;
-        let joined = client
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+        common::join_by_code(&mut client, &code).await;
         let browser = Browser::new(&service, &format!("sub/{name}"));
         subscribe(&mut client, &browser).await;
         people.push((client, browser));
@@ -4120,15 +3923,7 @@ async fn a_second_seat_in_the_call_rings_nobody(pool: PgPool) {
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let lounge = voice(&mut a, &server, "Lounge").await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
 
     let mut phone = ws::connect(addr, &a).await;
     sig(&mut phone, &server, &lounge, "j", None).await;
@@ -4211,7 +4006,7 @@ async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     let bob = b.user_id().to_owned();
     crowd(&pool, &server, 600).await;
     crowd_settings(&pool, &server, "all", false).await;
-    let first = self::channel(&mut a, &server, "eins").await;
+    let first = new_channel(&mut a, &server, "eins", "text").await;
     post(&mut a, &first, "an alle").await;
     settled(&state).await;
     post(&mut a, &dm, "marker").await;
@@ -4224,7 +4019,7 @@ async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
 
     // 500 are still pushed to.
     crowd_settings_left(&pool, &server, 500).await;
-    let second = self::channel(&mut a, &server, "zwei").await;
+    let second = new_channel(&mut a, &server, "zwei", "text").await;
     post(&mut a, &second, "an fast alle").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "an fast alle");
     assert!(hits.try_recv().is_err());
@@ -4248,15 +4043,7 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
     subscribe(&mut b, &browser).await;
     crowd(&pool, &server, 600).await;
     crowd_settings(&pool, &server, "mentions", true).await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let router = app(state.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    state
-        .gateway
-        .wait_ready(Duration::from_secs(2))
-        .await
-        .unwrap();
+    let addr = common::serve_ws_state(state.clone()).await;
     let mut ada = ws::connect(addr, &a).await;
 
     let lounge = voice(&mut a, &server, "Lounge").await;
@@ -4423,18 +4210,7 @@ async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
         ..
     } = setup(pool).await;
     let mut cara = user(&state, "c@test.example", "Cara").await;
-    let invite = a
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let joined = cara
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    join(&mut a, &mut cara, &server).await;
     let browser = Browser::new(&service, "sub/cara");
     subscribe(&mut cara, &browser).await;
     let bob = b.user_id().to_owned();
@@ -4675,7 +4451,7 @@ async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
 
     // At "all" (the default, the switch kept) as an ordinary message.
     level(&mut b, "servers", &server, Value::Null).await;
-    let quiet = self::channel(&mut a, &server, "zwei").await;
+    let quiet = new_channel(&mut a, &server, "zwei", "text").await;
     post(&mut a, &quiet, "@everyone Kuchen").await;
     let hit = next(&mut hits).await;
     assert_eq!(hit.headers["urgency"], "normal");

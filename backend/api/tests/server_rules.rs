@@ -1,12 +1,12 @@
 //! A server's rules (GEL-160): writing them, accepting them, what a member
 //! who has not cannot do, and who is never asked.
 
-use crate::common;
+use crate::common::{self, create_server, invite, registered as user};
 use crate::directory::answer;
 use crate::moderation::{lift, time_out};
 use crate::safety_raid::{
-    assert_refused, channel, create_server, id, invite, join, media_ticket, member_of, post,
-    preview, put_safety, react, set_role, state, user, view,
+    assert_refused, channel, id, join, media_ticket, member_of, post, preview, put_safety, react,
+    set_role, state, view,
 };
 
 use axum::http::{Method, StatusCode};

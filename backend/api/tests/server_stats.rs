@@ -2,7 +2,7 @@
 //! owner and `manage_server`. Time does not pass in these tests: they move
 //! the weeks in the database and what Redis knows of a stay in voice.
 
-use crate::common;
+use crate::common::{self, PASSWORD, ok, person as registered};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -12,10 +12,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::voice_moderation::{Team, join, team, voice, voice_channel};
+use common::Client;
 use common::ws::{Ws, connect, send, until};
-use common::{Client, redis_url};
-
-const PASSWORD: &str = "correct horse";
 
 /// The directory is on, an account is deleted at once, and the purge worker
 /// is off.
@@ -25,27 +23,6 @@ fn state(pool: PgPool) -> AppState {
     state.account_deletion_grace_days = 0;
     state.workers.account_purge = None;
     state
-}
-
-async fn registered(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), PASSWORD, name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-async fn ok(client: &mut Client, method: Method, path: &str, body: Option<Value>) -> Value {
-    let res = client.send(method.clone(), path, body).await;
-    assert!(
-        res.status.is_success(),
-        "{method} {path}: {} {}",
-        res.status,
-        res.body
-    );
-    res.body
 }
 
 /// Ada's server with its first text channel.
@@ -123,11 +100,7 @@ async fn rows(pool: &PgPool, table: &'static str) -> i64 {
 
 /// `user` sat down in `channel` `minutes` earlier than they did.
 async fn seated_for(channel: Uuid, user: &str, minutes: i64) {
-    let mut redis = redis::Client::open(redis_url())
-        .unwrap()
-        .get_multiplexed_async_connection()
-        .await
-        .unwrap();
+    let mut redis = common::redis().await;
     let _: i64 = redis::cmd("HINCRBY")
         .arg(format!("gb:voice:since:{channel}"))
         .arg(user)

@@ -1,9 +1,7 @@
 //! Issue #518: sign-in through OpenID Connect. An account may have no
 //! password; it signs in through a provider until its owner sets one.
 
-use crate::common;
-
-use std::time::Duration;
+use crate::common::{self, PASSWORD, mail_state, mail_token as token, mails as outbox};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -11,7 +9,6 @@ use gelabber_api::auth::tokens::{self, Purpose};
 use gelabber_api::auth::user;
 use gelabber_api::error::ApiError;
 use gelabber_api::i18n::Locale;
-use gelabber_api::mail::{Mailer, Sent};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -19,16 +16,11 @@ use uuid::Uuid;
 use common::Client;
 
 const ADA: &str = "ada@example.com";
-const PASSWORD: &str = "correct horse";
 
 /// Ada registered with a password and is signed in; `password_less` then
 /// drops the password, as for an account a provider created.
 async fn signed_up(state: AppState) -> Client {
-    let mut client = Client::from_state(state);
-    client.bootstrap().await;
-    let res = client.register(ADA, PASSWORD, "Ada").await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
+    common::registered(&state, ADA, "Ada").await
 }
 
 async fn password_less(pool: &PgPool) {
@@ -124,29 +116,6 @@ async fn an_older_session_must_sign_in_again_before_the_first_password(pool: PgP
     // The session itself stays.
     let session = ada.bootstrap().await;
     assert_eq!(session.body["user"]["email"], ADA);
-}
-
-fn mail_state(pool: PgPool) -> (AppState, Mailer) {
-    let mut state = common::state(pool);
-    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
-    state.mail = Some(mailer.clone());
-    (state, mailer)
-}
-
-async fn outbox(mailer: &Mailer, count: usize) -> Vec<Sent> {
-    for _ in 0..200 {
-        let sent = mailer.outbox();
-        if sent.len() >= count {
-            return sent;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("expected {count} mails, got {:?}", mailer.outbox());
-}
-
-fn token(mail: &Sent) -> String {
-    let (_, rest) = mail.body.split_once("#token=").expect("link in mail");
-    rest.chars().take(64).collect()
 }
 
 async fn oidc_account(pool: &PgPool) -> Uuid {

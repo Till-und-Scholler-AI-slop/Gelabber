@@ -10,8 +10,9 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, choose, click, click_last, click_role,
-    launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle, workspace,
+    FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, account, choose, click, click_last,
+    click_role, launcher, lena, member_workspace, wait_for, wait_for_label, wait_until_idle,
+    workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -68,10 +69,7 @@ fn api(user: Value, detail: Value) -> (FakeApi, Detail) {
             return Some(Reply::json(role.clone()));
         }
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": user, "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION"),
-            }))),
+            ("GET", "/auth/session") => account(&user, method, path),
             ("GET", "/servers") => Some(Reply::json(json!([*detail]))),
             ("GET", at) if at == format!("/servers/{HOME}") => {
                 let mut shown = detail.clone();

@@ -1,6 +1,6 @@
 //! Scheduled messages (GEL-96). The worker is off: each test moves a
 //! message's time into the past and runs a pass by hand.
-use crate::common;
+use crate::common::{self, create_server, history, join, person, text_channel_id};
 
 use axum::http::{Method, StatusCode};
 use base64::Engine;
@@ -14,23 +14,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-const PASSWORD: &str = "test-pass-123";
-
 fn quiet(mut state: AppState) -> AppState {
     state.workers.scheduled_messages = None;
     state.workers.storage_cleanup = None;
     state.limits.api_per_min = 0;
     state
-}
-
-async fn person(state: &AppState, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client
-        .register(&format!("{name}@example.test"), PASSWORD, name)
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
 }
 
 /// Ada's server with its text channel, and Bob, who joined it.
@@ -46,36 +34,10 @@ async fn world(state: AppState) -> World {
     let state = quiet(state);
     let mut ada = person(&state, "ada").await;
     let mut bob = person(&state, "bob").await;
-    let res = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({"name": "Werkstatt"})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let channel = res.body["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "text")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(&mut ada, "Werkstatt").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&res);
+    join(&mut ada, &mut bob, &server).await;
     World {
         state,
         ada,
@@ -109,18 +71,6 @@ async fn listed(client: &mut Client) -> Vec<Value> {
     let res = client.send(Method::GET, "/api/me/scheduled", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["max"], MAX);
-    res.body["messages"].as_array().unwrap().clone()
-}
-
-async fn history(client: &mut Client, channel: &str) -> Vec<Value> {
-    let res = client
-        .send(
-            Method::GET,
-            &format!("/api/channels/{channel}/messages"),
-            None,
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     res.body["messages"].as_array().unwrap().clone()
 }
 

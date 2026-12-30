@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    FakeApi, LENA, Reply, click, click_role, launcher, lena, wait_for, wait_for_path,
+    Dropped, FakeApi, LENA, Reply, click, click_role, launcher, lena, wait_for, wait_for_path,
     wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -16,17 +16,6 @@ use crate::screens::auth::tests::{input, type_into, value};
 use crate::screens::settings::controls;
 
 type Harness<'a> = egui_kittest::Harness<'a, crate::Launcher>;
-
-#[derive(Debug)]
-struct Dropped(std::path::PathBuf);
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
-}
 
 const PICTURE: &str = "Bild hinzufügen";
 const BANNER: &str = "Banner hinzufügen";

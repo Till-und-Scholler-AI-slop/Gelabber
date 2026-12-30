@@ -1,17 +1,15 @@
 //! Server icons and banners: uploaded by `manage_server`, served by the API,
 //! replaced, removed and deleted with their server.
 
-use crate::common;
+use crate::common::pictures::PNG;
+use crate::common::{self, join, registered as signed_in};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
-use gelabber_api::AppState;
 
-/// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 /// A 64×64 lossy WebP header (`VP8 ` key frame).
 const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x40\x00\x40\x00";
 /// A 512×512 PNG header: twice the accepted edge.
@@ -24,25 +22,10 @@ const BANNER: &[u8] =
 const BIG_BANNER: &[u8] =
     b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x04\xb0\0\0\x01\x90\x08\x06\0\0\0\0\0\0\0";
 
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn create_server(client: &mut Client) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(res.body["icon_url"], Value::Null);
-    res.body["id"].as_str().unwrap().to_owned()
+    let res = common::create_server(client, "Team").await;
+    assert_eq!(res["icon_url"], Value::Null);
+    res["id"].as_str().unwrap().to_owned()
 }
 
 async fn put_icon(client: &mut Client, server: &str, bytes: &[u8]) -> (StatusCode, Value) {
@@ -65,22 +48,6 @@ async fn put_banner(client: &mut Client, server: &str, bytes: &[u8]) -> (StatusC
             bytes.to_vec(),
         )
         .await
-}
-
-async fn join(owner: &mut Client, member: &mut Client, server: &str) {
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let code = res.body["code"].as_str().unwrap().to_owned();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 fn key_of(url: &str) -> String {

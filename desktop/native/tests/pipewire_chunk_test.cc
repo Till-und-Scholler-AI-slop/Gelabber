@@ -7,6 +7,7 @@
 // compiler. By hand, in desktop/native:
 //   c++ -std=c++20 -O2 -I src -o chunk_test tests/pipewire_chunk_test.cc && ./chunk_test
 #include "pipewire_chunk.h"
+#include "expect.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -19,15 +20,6 @@ namespace
 	// 32-bit float stereo, as the capture streams negotiate it.
 	constexpr size_t kFrameBytes = 2 * sizeof(float);
 
-	int failures = 0;
-
-	void Expect(bool holds, const std::string& what)
-	{
-		if (holds)
-			return;
-		std::printf("FAILED: %s\n", what.c_str());
-		++failures;
-	}
 } // namespace
 
 int main()

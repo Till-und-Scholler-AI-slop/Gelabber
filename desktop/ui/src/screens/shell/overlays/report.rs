@@ -517,10 +517,6 @@ mod tests {
                     .push((format!("{method} {path}"), body.to_owned()))
             };
             match (method, path) {
-                ("GET", "/auth/session") => Some(Reply::json(json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-                }))),
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = workspace(method, path)?.body;
                     detail["members"].as_array_mut()?.push(json!({
@@ -746,10 +742,6 @@ mod tests {
         let sent: Sent = Arc::default();
         let log = sent.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("POST", p) if p.ends_with("/reports") => {
                 log.lock()
                     .push((format!("{method} {path}"), body.to_owned()));

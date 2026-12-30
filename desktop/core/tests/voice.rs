@@ -14,16 +14,15 @@
 
 mod common;
 
-use common::{Server, blocking, run_host_test, wait_for};
+use common::{Server, blocking, consume, run_host_test, wait_for};
 use gelabber_media_core::{
-    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, ProgramStream,
-    ProgramVolumes, Source, Transport,
+    Audio, Consumer, Direction, Engine, OutputSound, Producer, ProgramStream, ProgramVolumes,
+    Source, Transport,
 };
-use mediasoup::prelude::Transport as _;
 use mediasoup::prelude::*;
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -32,30 +31,6 @@ async fn produce(send: &Transport, source: &Source, options: Value) -> Producer 
     blocking(move || send.produce(&source, &options))
         .await
         .unwrap()
-}
-
-/// Plays `producer` here, once the server's half is resumed; that half ends
-/// the sound when it is dropped.
-async fn consume(
-    device: &Device,
-    server_recv: &WebRtcTransport,
-    recv: &Transport,
-    producer: &mediasoup::prelude::Producer,
-) -> (mediasoup::prelude::Consumer, Consumer) {
-    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
-    let mut options = ConsumerOptions::new(producer.id(), caps);
-    options.paused = true;
-    let server_consumer = server_recv.consume(options).await.unwrap();
-    let announcement = json!({
-        "id": server_consumer.id(),
-        "producerId": producer.id(),
-        "kind": "audio",
-        "rtpParameters": server_consumer.rtp_parameters(),
-    });
-    let recv = recv.clone();
-    let consumer = blocking(move || recv.consume(&announcement)).await.unwrap();
-    server_consumer.resume().await.unwrap();
-    (server_consumer, consumer)
 }
 
 /// Polls the microphone meters until `ready` accepts a window that was
@@ -322,9 +297,6 @@ async fn voice_modes_reach_a_consumer() {
         eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
         return;
     }
-    if std::env::var_os("GELABBER_MEDIA_LOG").is_some() {
-        gelabber_media_core::set_log_level(gelabber_media_core::LogLevel::Info);
-    }
     let mic_id = std::env::var("GELABBER_TEST_MIC").expect("GELABBER_TEST_MIC");
     let speakers_id = std::env::var("GELABBER_TEST_SPEAKERS").expect("GELABBER_TEST_SPEAKERS");
     // The session's noise is the microphone and one of the applications
@@ -441,27 +413,9 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     capture_sink(&engine).await;
     test_sink(&engine).await;
 
-    let device = Device::new(&engine).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
-    let server_producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, send_events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(
-        send.clone(),
-        server_send.clone(),
-        send_events,
-        server_producers.clone(),
-    );
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, recv_events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(
-        recv.clone(),
-        server_recv.clone(),
-        recv_events,
-        Arc::new(Mutex::new(Vec::new())),
-    );
+    let device = server.device(&engine);
+    let (send, _, server_producers) = server.connect(&device, Direction::Send).await;
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
 
     // "browser" without noise suppression or AGC: the noise passes as is.
     let plain = Source::microphone(
@@ -1003,17 +957,9 @@ async fn sound_in_a_call(server: &Server, speakers_id: &str) {
     let play = |samples: &[f32]| OutputSound::play(&engine, samples, 24_000);
     assert!(play(&noise(0.2, 1.0)).is_err(), "no output runs yet");
 
-    let device = Device::new(&engine).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
-    let producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, send_params) = server.transport().await;
-    let (send, events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
-    server.serve(send.clone(), server_send.clone(), events, producers.clone());
-    let (server_recv, recv_params) = server.transport().await;
-    let (recv, events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
-    server.serve(recv.clone(), server_recv.clone(), events, Arc::default());
+    let device = server.device(&engine);
+    let (send, _, producers) = server.connect(&device, Direction::Send).await;
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
     let microphone = Source::microphone(
         &engine,
         &json!({"processingMode": "original", "echoCancellation": true}),
@@ -1160,14 +1106,8 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
     talker
         .configure_audio(&json!({"input": mic_id, "output": speakers_id}))
         .unwrap();
-    let device = Device::new(&talker).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
-    let producers = Arc::new(Mutex::new(Vec::new()));
-    let (server_send, params) = server.transport().await;
-    let (send, events) = Transport::new(&device, Direction::Send, &params).unwrap();
-    server.serve(send.clone(), server_send.clone(), events, producers.clone());
+    let device = server.device(&talker);
+    let (send, _, producers) = server.connect(&device, Direction::Send).await;
     let talking = Source::microphone(
         &talker,
         &json!({"processingMode": "original", "echoCancellation": false}),
@@ -1180,13 +1120,8 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
     engine
         .configure_audio(&json!({"input": "Gelabber-Echo", "output": speakers_id}))
         .unwrap();
-    let device = Device::new(&engine).unwrap();
-    device
-        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
-        .unwrap();
-    let (server_recv, params) = server.transport().await;
-    let (recv, events) = Transport::new(&device, Direction::Recv, &params).unwrap();
-    server.serve(recv.clone(), server_recv.clone(), events, Arc::default());
+    let device = server.device(&engine);
+    let (recv, server_recv, _) = server.connect(&device, Direction::Recv).await;
     let (_server_one, one) = consume(&device, &server_recv, &recv, &server_producer).await;
     let (_server_two, two) = consume(&device, &server_recv, &recv, &server_producer).await;
 
@@ -1241,9 +1176,7 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
         &json!({"processingMode": "original", "echoCancellation": true}),
     )
     .unwrap();
-    let (server_send, params) = server.transport().await;
-    let (send, events) = Transport::new(&device, Direction::Send, &params).unwrap();
-    server.serve(send.clone(), server_send.clone(), events, Arc::default());
+    let (send, _, _) = server.connect(&device, Direction::Send).await;
     let _sending = produce(
         &send,
         &microphone,

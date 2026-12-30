@@ -1710,10 +1710,6 @@ mod tests {
         let _config = TempConfig::new("presence-mode");
         let until = (chrono::Utc::now() + chrono::Duration::hours(8)).to_rfc3339();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("PUT", "/me/presence") => Some(Reply::json(
                 serde_json::json!({"mode": "dnd", "until": until}),
             )),

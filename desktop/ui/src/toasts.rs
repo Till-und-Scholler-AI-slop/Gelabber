@@ -556,17 +556,7 @@ mod tests {
     use super::*;
 
     fn api(code: &str, fields: serde_json::Value) -> ApiError {
-        ApiError::Api {
-            status: 400,
-            code: code.into(),
-            message: String::new(),
-            fields,
-            retry_after: None,
-            request_id: None,
-            scope: None,
-            limit: None,
-            measure: None,
-        }
+        ApiError::api(400, code, String::new(), fields)
     }
 
     #[test]
