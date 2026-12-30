@@ -1,6 +1,6 @@
 use super::{PendingMessage, TOMBSTONES};
 use crate::http::ApiError;
-use crate::models::{Message, MessagePage, Reply};
+use crate::models::{Message, MessagePage, Reply, Timestamp};
 use gelabber_i18n::shell;
 use uuid::Uuid;
 
@@ -18,6 +18,11 @@ pub struct ChannelMessages {
     pub pending: Vec<PendingMessage>,
     /// Missed events (gap): fetch again when opened.
     pub stale: bool,
+    /// The newest row that joins the older ones, once events were missed:
+    /// rows after it came live, with messages missing in between.
+    pub(super) joined: Option<(Timestamp, Uuid)>,
+    /// How often events were missed, for a page asked for before that.
+    pub(crate) gaps: u64,
     /// The last read mark was not saved ("Lesestatus nicht gespeichert.").
     pub read_failed: bool,
     /// The newest deleted ids, oldest first; never shown again.
@@ -214,13 +219,33 @@ impl ChannelMessages {
         }
     }
 
-    /// The newest page after missed events: rows in its range that it lacks
-    /// were deleted meanwhile; without overlap it replaces everything.
-    pub fn merge_latest(&mut self, page: MessagePage) {
-        let overlaps = match (page.messages.first(), self.messages.last()) {
-            (Some(first), Some(last)) => first.order_key() <= last.order_key(),
-            _ => false,
-        };
+    /// Events were missed: what comes live from now on does not join the
+    /// rows held.
+    pub(super) fn missed(&mut self) {
+        self.gaps += 1;
+        if self.joined.is_none() {
+            // No row: earlier than any message.
+            self.joined = Some(self.newest().unwrap_or_default());
+        }
+    }
+
+    fn newest(&self) -> Option<(Timestamp, Uuid)> {
+        self.messages.last().map(Message::order_key)
+    }
+
+    /// The newest page, asked for when [`Self::gaps`] was `gaps`: rows in
+    /// its range that it lacks were deleted meanwhile. When it does not
+    /// reach the rows held before events were missed, it replaces them:
+    /// nobody would see the hole between.
+    pub fn merge_latest(&mut self, page: MessagePage, gaps: u64) {
+        let joined = self.joined.or_else(|| self.newest());
+        let first = page.messages.first().map(Message::order_key);
+        let overlaps = self.loaded && first.is_some() && first <= joined;
+        // Events missed since the page was asked for may be missing in it.
+        self.joined = (self.gaps != gaps).then(|| {
+            let newest = page.messages.last().map(Message::order_key);
+            newest.unwrap_or_default()
+        });
         if !overlaps {
             self.replace(page);
             return;

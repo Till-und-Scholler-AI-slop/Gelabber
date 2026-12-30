@@ -130,12 +130,76 @@ fn live_rows_survive_a_racing_page() {
     // A stale refetch read before 4 arrived: 2 was deleted meanwhile.
     s.apply_message(message(4, 40, 4));
     s.channel_mut(id(100))
-        .merge_latest(page(vec![message(1, 10, 1), message(3, 30, 3)]));
+        .merge_latest(page(vec![message(1, 10, 1), message(3, 30, 3)]), 0);
     assert_eq!(ids(&s), vec![id(1), id(3), id(4)]);
     // Without overlap the page replaces everything but newer live rows.
     s.channel_mut(id(100))
-        .merge_latest(page(vec![message(5, 50, 5)]));
+        .merge_latest(page(vec![message(5, 50, 5)]), 0);
     assert_eq!(ids(&s), vec![id(5)]);
+}
+
+/// Rows 1 and 2, then missed events, then 9 live: what the newest page
+/// makes of them.
+fn after_missed(asked_before: bool, newest: Vec<Message>) -> ChannelMessages {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![message(1, 10, 1), message(2, 20, 2)]));
+    let before = c.gaps;
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    let gaps = if asked_before { before } else { c.gaps };
+    let mut newest = page(newest);
+    newest.has_more = true;
+    c.merge_latest(newest, gaps);
+    c
+}
+
+fn shown(c: &ChannelMessages) -> Vec<Uuid> {
+    c.messages.iter().map(|m| m.id).collect()
+}
+
+/// A row that came live after missed events does not show that the page
+/// reaches the rows from before: with a hole between, those go.
+#[test]
+fn a_live_row_hides_no_hole_behind_missed_events() {
+    let mut c = after_missed(false, vec![message(7, 70, 7), message(8, 80, 8)]);
+    assert_eq!(shown(&c), [id(7), id(8), id(9)]);
+    assert!(c.has_more, "3 to 6 load by scrolling up");
+    // It all joins now: the next page keeps what is held.
+    c.upsert(message(10, 100, 10));
+    c.merge_latest(page(vec![message(9, 90, 9), message(10, 100, 10)]), c.gaps);
+    assert_eq!(shown(&c), [id(7), id(8), id(9), id(10)]);
+
+    let c = after_missed(false, vec![message(2, 20, 2), message(8, 80, 8)]);
+    assert_eq!(shown(&c), [id(1), id(2), id(8), id(9)], "it reaches them");
+    assert!(!c.has_more);
+}
+
+/// Events missed while the page was on its way may be missing in it: the
+/// rows after it do not join yet.
+#[test]
+fn a_page_asked_for_before_the_gap_joins_only_its_own_rows() {
+    let mut c = after_missed(true, vec![message(2, 20, 2), message(3, 30, 3)]);
+    assert_eq!(shown(&c), [id(1), id(2), id(3), id(9)]);
+    c.merge_latest(page(vec![message(8, 80, 8), message(9, 90, 9)]), c.gaps);
+    assert_eq!(shown(&c), [id(8), id(9)]);
+}
+
+/// In a conversation without rows the page brings the older ones, and a
+/// message still being sent stays.
+#[test]
+fn missed_events_in_an_empty_conversation_leave_older_rows_to_load() {
+    let mut c = ChannelMessages::default();
+    c.replace(page(vec![]));
+    c.missed();
+    c.upsert(message(9, 90, 9));
+    let sending = PendingMessage::new(id(100), "x".into(), chrono::Utc::now());
+    c.pending.push(sending);
+    let mut newest = page(vec![message(8, 80, 8), message(9, 90, 9)]);
+    newest.has_more = true;
+    c.merge_latest(newest, c.gaps);
+    assert_eq!(shown(&c), [id(8), id(9)]);
+    assert!(c.has_more);
+    assert_eq!(c.pending.len(), 1);
 }
 
 /// An older page whose messages a newer server shaped beyond reading
@@ -1511,6 +1575,26 @@ fn read_row(channel: u128, now: chrono::DateTime<chrono::Utc>) -> ReadState {
         title: None,
         following: false,
     }
+}
+
+/// The next moment something the account timed ends; what has ended is over.
+#[test]
+fn the_next_end_is_the_first_still_to_come() {
+    let now = chrono::Utc::now();
+    let minutes = |n| Some(now + chrono::Duration::minutes(n));
+    let muted = |channel, until| ReadState {
+        muted: true,
+        muted_until: until,
+        ..read_row(channel, now)
+    };
+    let mut s = State::default();
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(-1)), muted(2, None)]);
+    assert_eq!(s.next_end(now), None);
+    s.apply_read_states(vec![muted(1, minutes(30)), muted(2, minutes(20))]);
+    assert_eq!(s.next_end(now), minutes(20));
+    s.presence_mode.until = minutes(10);
+    assert_eq!(s.next_end(now), minutes(10));
 }
 
 #[test]

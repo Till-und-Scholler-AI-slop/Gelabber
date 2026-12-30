@@ -86,9 +86,7 @@ fn follow_account(s: &mut State, account: Option<Scope>) {
 
 /// Takes a finished read, and reads when nothing is known yet, when the
 /// last read is five minutes old (`refetchInterval`) or on `focused`
-/// (`refetchOnWindowFocus`). No timer of its own, as the directory's
-/// status has none: an idle app stays idle, and the next frame after the
-/// five minutes reads again.
+/// (`refetchOnWindowFocus`). Asks for the frame that reads again.
 fn poll_status(ctx: &egui::Context, app: &AppCtx, s: &mut State, focused: bool) {
     let status = &mut s.status;
     if let Some(result) = poll(&mut status.request) {
@@ -117,6 +115,8 @@ fn poll_status(ctx: &egui::Context, app: &AppCtx, s: &mut State, focused: bool) 
             http.feedback_status().await
         }));
         ctx.request_repaint();
+    } else if let Some(at) = status.read_at {
+        ctx.request_repaint_after(STALE.saturating_sub(at.elapsed()));
     }
 }
 
