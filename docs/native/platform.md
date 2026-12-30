@@ -322,9 +322,9 @@ saver, neither) against fakes on a private
 wrong key, wrong or missing version, tampered file), the manifest, the
 update check and the installer download against a local
 HTTP server, the setup's command line, the notice's texts and buttons,
-and a pass of `Platform` without a desktop. The parity scenes
-`update-notice` and `update-downloading` compare the notice with the
-Tauri app's BANNER, kept in `desktop/parity/reference/` (shots.mjs answers
+and a pass of `Platform` without a desktop. The parity scene
+`update-notice` sets the row over the account beside the Tauri app's
+BANNER, kept in `desktop/parity/reference/` (shots.mjs answers
 `update_state` from the scene). `GELABBER_TEST_SERVER=http://127.0.0.1:5180 cargo test -p
 gelabber-ui signed_in_after_a_restart -- --ignored` signs in against the
 seeded stack, restarts the client from the stored cookie and signs out.
