@@ -9,9 +9,9 @@ use super::tests_forums::{
     Board, HILFE, Harness, card, facts, first_message, open_menu, page_of, post_id, wrote,
 };
 use super::tests_new_post::{open, sent};
-use super::tests_uploads::Dropped;
 use crate::app::testkit::{
-    ALLGEMEIN, HOME, click, focused_label, wait_for, wait_for_label, wait_for_path, wait_until_idle,
+    ALLGEMEIN, Dropped, HOME, click, focused_label, wait_for, wait_for_label, wait_for_path,
+    wait_until_idle,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::{painted, wait_for_painted};

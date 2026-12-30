@@ -12,6 +12,7 @@ use gelabber_client::Client;
 
 use crate::app::{AppCtx, Nav, Session};
 use crate::images::Images;
+use crate::screens::auth::tests::painted;
 use crate::toasts::Toasts;
 
 pub struct Probe(Box<dyn FnMut(&mut Ui)>);
@@ -735,22 +736,6 @@ fn connecting_with_a_password_asks_for_it() {
         assert!(h.query_by_label("Google verbinden").is_some());
         assert!(h.query_by_label("Weiter zu Google…").is_none());
     });
-}
-
-/// Whether the last frame painted a text that contains `text` (tooltips
-/// are painted, not in the accessibility tree).
-fn painted(h: &H, text: &str) -> bool {
-    fn walk(shape: &egui::Shape, text: &str) -> bool {
-        match shape {
-            egui::Shape::Text(t) => t.galley.text().contains(text),
-            egui::Shape::Vec(shapes) => shapes.iter().any(|s| walk(s, text)),
-            _ => false,
-        }
-    }
-    h.output()
-        .shapes
-        .iter()
-        .any(|clipped| walk(&clipped.shape, text))
 }
 
 /// Google only: "Festlegen" names the provider, and "Trennen" is off

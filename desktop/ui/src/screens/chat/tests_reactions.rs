@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::tests_menu::open_group;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher, lena,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_role, focused_label, launcher,
     painted_texts, wait_for, wait_for_label, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -78,10 +78,6 @@ fn open(
             "peer": {"id": MIA, "name": "", "avatar_url": null, "deleted": true},
         });
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION"),
-            }))),
             ("GET", "/dms") => Some(Reply::json(json!([dm]))),
             ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(dm)),
             ("GET", p) if p == format!("/channels/{channel}/messages") => {

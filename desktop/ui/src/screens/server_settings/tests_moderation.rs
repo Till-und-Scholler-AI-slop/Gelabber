@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::testing::at;
 use crate::app::testkit::{
     FakeApi, HOME, LENA, MODERATION, Reply, STAMMGAESTE, click_last, click_node, click_role, id_of,
-    launcher, lena, wait_for, wait_for_label, wait_until_idle, workspace,
+    launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -67,10 +67,6 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
             Lena::Moderator => ("member", BEN, json!(["moderate_members"])),
         };
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION")
-            }))),
             ("GET", "/servers") => {
                 let mut reply = workspace(method, path)?;
                 reply.body[0]["role"] = json!(role);

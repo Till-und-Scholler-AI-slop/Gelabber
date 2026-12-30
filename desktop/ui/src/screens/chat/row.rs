@@ -3029,18 +3029,7 @@ mod tests {
             .ctx
             .read_response(editor_id(Uuid::from_u128(9)))
             .expect("the field");
-        harness.hover_at(field.rect.center());
-        harness.step();
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos: field.rect.center(),
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(2);
+        crate::app::testkit::right_click_at(&mut harness, field.rect.center());
         for label in ["Ausschneiden", "Kopieren", "Einfügen"] {
             harness.get_by_label(label);
         }

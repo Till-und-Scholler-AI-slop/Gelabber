@@ -8,10 +8,10 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use parking_lot::Mutex;
 use serde_json::json;
 
+use crate::app::testkit::{Dropped, click_node, click_now, click_role, click_role_now, id_of};
 use crate::app::testkit::{
     FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
-use crate::app::testkit::{click_node, click_now, click_role, click_role_now, id_of};
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::auth::tests::type_into;
 
@@ -113,18 +113,6 @@ fn type_text(harness: &mut App, text: &str) {
     harness.step();
     text_field(harness).type_text(text);
     harness.run_steps(2);
-}
-
-#[derive(Debug)]
-struct Dropped(std::path::PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        panic!("read on the UI thread")
-    }
 }
 
 fn drop_file(harness: &mut App, path: std::path::PathBuf) {
