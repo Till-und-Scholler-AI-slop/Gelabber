@@ -352,3 +352,56 @@ async fn stays_without_its_uploader_and_goes_with_its_server(pool: PgPool) {
             .unwrap();
     assert_eq!(left, [format!("server-emoji/{id}/{}", id_of(&emoji))]);
 }
+
+/// Once the cleanup worker has claimed an upload, its object may be gone:
+/// the emoji or icon it is for is refused instead of showing nothing.
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn an_upload_the_cleanup_worker_claimed_is_refused(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let (team, _) = server(&mut ada).await;
+    for (method, path) in [
+        (
+            Method::POST,
+            format!("/api/servers/{team}/emoji?name=claimed"),
+        ),
+        (Method::PUT, format!("/api/servers/{team}/icon")),
+    ] {
+        // The upload is stored, then waits here for the server's row.
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM servers FOR UPDATE")
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let claim = async {
+            loop {
+                let claimed = sqlx::query("UPDATE storage_cleanup SET attempts = 1")
+                    .execute(&pool)
+                    .await
+                    .unwrap()
+                    .rows_affected();
+                if claimed > 0 {
+                    break;
+                }
+                // A poll interval, not a deadline.
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            held.rollback().await.unwrap();
+        };
+        let upload = ada.send_bytes(method, &path, "image/png", fixtures::png(64, 64));
+        let both = async { tokio::join!(upload, claim) };
+        let ((status, body), ()) = tokio::time::timeout(std::time::Duration::from_secs(15), both)
+            .await
+            .expect("the upload is noted for the cleanup worker");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {body}");
+        sqlx::query("DELETE FROM storage_cleanup")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert!(names(&mut ada, &team).await.is_empty());
+    let mut res = ada
+        .send(Method::GET, &format!("/api/servers/{team}"), None)
+        .await;
+    assert_eq!(res.body["icon_url"].take(), Value::Null);
+}

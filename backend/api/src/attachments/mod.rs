@@ -35,6 +35,7 @@ use tracing::info;
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::avatars::store_internal;
 use crate::csrf::CSRF_HEADER;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -1041,7 +1042,7 @@ pub async fn describe(
         )
         .bind(id)
         .bind(message_id)
-        .bind(PICTURE_TYPES)
+        .bind(&validate::IMAGE_TYPES[..])
         .fetch_optional(&mut **tx)
         .await?;
         let Some(before) = before else {
@@ -1086,17 +1087,6 @@ pub async fn mark_spoilers(
     .await?
     .rows_affected();
     Ok(changed > 0)
-}
-
-/// The types shown as pictures ([`validate::is_image`]): only they take an
-/// alt text.
-pub(crate) const PICTURE_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-
-pub(crate) fn store_internal(err: StoreError) -> ApiError {
-    match err {
-        StoreError::Unconfigured => ApiError::Internal("object store is not configured".into()),
-        other => ApiError::Internal(format!("object store: {other}")),
-    }
 }
 
 #[cfg(test)]

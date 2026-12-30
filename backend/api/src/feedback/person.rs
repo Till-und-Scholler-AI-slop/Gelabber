@@ -23,7 +23,7 @@ use super::{
 };
 use crate::auth::session::CurrentUser;
 use crate::auth::validate;
-use crate::avatars::{self, PENDING_SECS, sniff};
+use crate::avatars::{self, sniff};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, FEEDBACK_PER_HOUR, FEEDBACK_REPLIES_PER_HOUR, HOUR};
@@ -87,7 +87,8 @@ fn invalid_image() -> ApiError {
 /// `POST /api/feedback/images`: stages one image for the entry about to be
 /// created. The avatar flow with another key and no profile: type from the
 /// bytes, declared size checked, quota charged, a pending cleanup row
-/// before the PUT. Unclaimed after [`PENDING_SECS`], the worker deletes it.
+/// before the PUT. Unclaimed after [`avatars::PENDING_SECS`], the worker
+/// deletes it.
 async fn upload_image(
     _: Enabled,
     State(state): State<AppState>,
@@ -113,22 +114,8 @@ async fn upload_image(
     )
     .await?;
     let file = Uuid::new_v4();
-    let key = image_key(user.id, file);
-    // Durable intent first, as for avatars: an object whose entry never
-    // comes is deleted by the cleanup worker.
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&state.db)
-    .await?;
-    state
-        .store
-        .put(&key, content_type, body.to_vec())
-        .await
-        .map_err(avatars::store_internal)?;
+    let object = (image_key(user.id, file), content_type, body.to_vec());
+    avatars::put_pending(&state, vec![object]).await?;
     Ok((StatusCode::CREATED, Json(json!({ "image": file }))))
 }
 
