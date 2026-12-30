@@ -201,9 +201,10 @@ for (const engine of engines) {
     );
     await page.getByRole("button", { name: "Aufnahmen löschen" }).click();
     assert.equal(await page.locator("audio").count(), 0);
+    // The dialog's own button, not the × in its corner.
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: "Schließen", exact: true })
+      .getByText("Schließen", { exact: true })
       .click();
     assert.equal(
       await page.evaluate(() =>

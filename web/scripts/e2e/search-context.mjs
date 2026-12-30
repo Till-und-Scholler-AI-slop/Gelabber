@@ -1,4 +1,4 @@
-/* global process, document, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
+/* global process, document, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel, innerWidth */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -521,6 +521,19 @@ try {
         // The place is 40 px above the end: a phone's taller list has no room
         // for it.
         await member.page.setViewportSize({ width: 1280, height: 720 });
+        // Laid out at that size: a press before is still the phone's.
+        await hiddenLog.evaluate(async (el) => {
+          const state = () =>
+            `${innerWidth} ${el.clientHeight} ${el.scrollHeight}`;
+          let still = 0;
+          let last = state();
+          while (still < 5) {
+            await new Promise(requestAnimationFrame);
+            const now = state();
+            still = innerWidth === 1280 && now === last ? still + 1 : 0;
+            last = now;
+          }
+        });
         await backToPlace();
         assert.equal(await composer.inputValue(), "unsent preserved draft");
         await member.page
