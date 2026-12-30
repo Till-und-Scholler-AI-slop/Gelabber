@@ -81,10 +81,11 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
-    let (mut owner, member) = two_users(pool.clone()).await;
+    let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = create_server(&mut owner, "Private").await;
     let (server_id, _) = ids(&server);
     let voice_id = create_voice(&mut owner, server_id).await;
+    let (own_server, _) = ids(&create_server(&mut member, "Own").await);
     let (addr, _) = common::serve_ws(pool).await;
 
     let mut stranger = connect(addr, &member).await;
@@ -95,6 +96,14 @@ async fn join_unknown_or_foreign_is_not_found(pool: PgPool) {
     .await;
     let err = until(&mut stranger, |f| f["op"] == "err").await;
     assert_eq!(err["e"], "not_found");
+    // Their own server's id does not open another server's room.
+    send(
+        &mut stranger,
+        json!({ "op": "sig", "t": "j", "s": own_server, "c": voice_id }),
+    )
+    .await;
+    let answer = until(&mut stranger, |f| f["op"] == "err" || f["op"] == "sig").await;
+    assert_eq!(answer["e"], "not_found", "{answer}");
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

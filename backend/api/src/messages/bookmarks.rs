@@ -14,7 +14,6 @@
 //! in the list.
 
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Router;
@@ -411,24 +410,16 @@ async fn changed(state: &AppState, user: Uuid, reminder: Option<ReminderNotice>)
 }
 
 pub fn start(state: AppState) {
-    let Some(every) = state.workers.reminders else {
-        return;
-    };
-    if state.reminder_worker_started.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(every).await;
-            if state.db.is_closed() {
-                break;
-            }
+    state.start_worker(
+        state.workers.reminders,
+        &state.reminder_worker_started,
+        |state| async move {
             match remind_due(&state).await {
                 Ok(()) => state.worker_passes.finished(Worker::Reminders),
                 Err(err) => warn!(error = ?err, "reminders pass failed"),
             }
-        }
-    });
+        },
+    );
 }
 
 #[derive(FromRow)]

@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::auth::session::{CurrentSession, fingerprint};
 use crate::error::ApiError;
 use crate::path::Id;
-use crate::servers::channel::{Channel, ChannelKind};
+use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
 use crate::servers::rules;
@@ -52,7 +52,9 @@ async fn issue_ticket(
     Id(channel_id): Id,
 ) -> Result<Json<MediaTicket>, ApiError> {
     let user = &session.user;
-    let channel = load_channel(&state.db, channel_id).await?;
+    let channel = channel::get(&state.db, channel_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let Some(server_id) = channel.server_id else {
         return conversation_ticket(&state, &session, channel_id).await;
     };
@@ -62,7 +64,9 @@ async fn issue_ticket(
         .ok_or(ApiError::Unauthenticated)?;
     membership::lock_server_conn(&mut session_guard, server_id, false).await?;
     // Re-read after acquiring the server lock: a delete may have won the race.
-    let channel = load_channel(&mut *session_guard, channel_id).await?;
+    let channel = channel::get(&mut *session_guard, channel_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     let member = membership::load(&mut *session_guard, server_id, user.id).await?;
     // A running call asks for a ticket again while it goes on.
     let member = rules::in_call(&state, member, channel.id).await?;
@@ -150,21 +154,6 @@ async fn hand_out(
         media_path: "/media/ws",
         ice_servers: state.ticket_ice_servers(user),
     }))
-}
-
-async fn load_channel<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
-    db: E,
-    channel_id: Uuid,
-) -> Result<Channel, ApiError> {
-    sqlx::query_as::<_, Channel>(concat!(
-        "SELECT ",
-        crate::servers::channel::channel_columns!(),
-        " FROM channels c WHERE c.id = $1"
-    ))
-    .bind(channel_id)
-    .fetch_optional(db)
-    .await?
-    .ok_or(ApiError::NotFound)
 }
 
 /// The end of a ticket's authority envelope (`auth.expires_at`, Unix
@@ -605,46 +594,13 @@ mod tests {
         })
         .unwrap();
         let state = AppState::with_pool(&config, pool.clone()).unwrap();
-        let user = crate::auth::user::insert(
-            pool,
-            "media@example.test",
-            "media",
-            "unused",
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        let raw = crate::auth::session::create(
-            pool,
-            user.id,
-            Duration::from_secs(3600),
-            crate::auth::device::Device::UNKNOWN,
-        )
-        .await
-        .unwrap();
-        let hash = crate::token::hash(&raw);
-        let (created_at, expires_at) =
-            sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>(
-                "SELECT created_at, expires_at FROM sessions WHERE token_hash = $1",
-            )
-            .bind(&hash)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        let session =
+            crate::auth::session::signed_in(pool, "media", Duration::from_secs(3600)).await;
         let conn = state
             .redis
             .get_multiplexed_async_connection()
             .await
             .unwrap();
-        let session = CurrentSession {
-            user,
-            hash,
-            created_at,
-            expires_at,
-            id: uuid::Uuid::nil(),
-            use_unrecorded: false,
-            bot: None,
-        };
         (state, session, conn)
     }
 

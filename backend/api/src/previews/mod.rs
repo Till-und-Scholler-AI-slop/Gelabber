@@ -80,8 +80,6 @@ const SAVE_RESERVE: Duration = Duration::from_secs(1);
 /// Largest preview image in pixels; the bytes are capped by `net`.
 const IMAGE_MAX_EDGE: u32 = 4096;
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(3600);
-/// How long a stored image may wait for its row before cleanup removes it.
-const PENDING_SECS: f64 = 600.0;
 const YOUTUBE_OEMBED: &str = "https://www.youtube.com/oembed";
 const YOUTUBE_THUMBNAILS: &str = "https://i.ytimg.com";
 
@@ -789,23 +787,8 @@ async fn store_more_images(
 /// [`html::TITLE_MAX`] characters and trimmed; `None` when nothing is left.
 fn file_name(url: &Url) -> Option<String> {
     let segment = url.path_segments()?.rev().find(|s| !s.is_empty())?;
-    let raw = segment.as_bytes();
-    let mut bytes = Vec::with_capacity(raw.len());
-    let mut at = 0;
-    while at < raw.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        match (raw[at], raw.get(at + 1), raw.get(at + 2)) {
-            (b'%', Some(&high), Some(&low)) if hex(high).is_some() && hex(low).is_some() => {
-                bytes.push((hex(high)? * 16 + hex(low)?) as u8);
-                at += 3;
-            }
-            (byte, _, _) => {
-                bytes.push(byte);
-                at += 1;
-            }
-        }
-    }
-    let name: String = String::from_utf8_lossy(&bytes)
+    let name: String = percent_encoding::percent_decode_str(segment)
+        .decode_utf8_lossy()
         .chars()
         .filter(|c| !c.is_control())
         .take(html::TITLE_MAX)
@@ -928,19 +911,8 @@ async fn store_image(
         .await?;
     drop(db);
     let key = object_key(id, Uuid::new_v4());
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&state.db)
-    .await?;
-    state
-        .store
-        .put(&key, image.content_type, image.bytes.clone())
-        .await
-        .map_err(|err| ApiError::Internal(format!("object store: {err}")))?;
+    let object = (key.clone(), image.content_type, image.bytes.clone());
+    crate::avatars::put_pending(state, vec![object]).await?;
     Ok(Stored {
         key,
         bytes: image.bytes.len(),

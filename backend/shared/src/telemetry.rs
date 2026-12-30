@@ -5,7 +5,11 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::config::{ConfigError, RUST_LOG};
+use crate::config::ConfigError;
+
+/// Read here, not by the binaries' `Config`, because the subscriber has to
+/// exist before anything else can be logged.
+const RUST_LOG: &str = "RUST_LOG";
 
 /// Installs the JSON subscriber. An unparseable `RUST_LOG` is reported like
 /// any other invalid environment variable; the subscriber is still installed

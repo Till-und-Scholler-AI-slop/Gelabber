@@ -194,12 +194,17 @@ pub fn consent(
 }
 
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+    name_within(raw, NAME_MAX, errors)
+}
+
+/// A `name` field: trimmed, 1 to `max` characters, no control characters.
+pub(crate) fn name_within(raw: &str, max: usize, errors: &mut FieldErrors) -> Option<String> {
     let value = raw.trim();
     if value.is_empty() {
         errors.insert("name", "required");
         return None;
     }
-    if value.chars().count() > NAME_MAX {
+    if value.chars().count() > max {
         errors.insert("name", "too_long");
         return None;
     }

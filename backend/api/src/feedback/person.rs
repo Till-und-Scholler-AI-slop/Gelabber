@@ -18,12 +18,12 @@ use tracing::info;
 use uuid::Uuid;
 
 use super::{
-    ContextBody, Enabled, Entry, EntryRow, IMAGE_MAX_BYTES, IMAGE_MAX_EDGE, MESSAGES_MAX, Message,
-    MessageRow, enabled, entry_columns, image_key, message_columns, notify,
+    ContextBody, Enabled, Entry, EntryRow, IMAGE_MAX_BYTES, IMAGE_MAX_EDGE, Message, MessageRow,
+    enabled, entry_columns, image_key, message_columns, notify,
 };
 use crate::auth::session::CurrentUser;
 use crate::auth::validate;
-use crate::avatars::{self, PENDING_SECS, sniff};
+use crate::avatars::{self, sniff};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, FEEDBACK_PER_HOUR, FEEDBACK_REPLIES_PER_HOUR, HOUR};
@@ -78,12 +78,6 @@ async fn status(
     }))
 }
 
-/// `429 rate_limited` for `bucket`, counted in the metrics.
-fn limited(state: &AppState, bucket: &'static str, retry_after: u64) -> ApiError {
-    state.metrics.rate_limited(bucket);
-    ApiError::RateLimited { retry_after }
-}
-
 fn invalid_image() -> ApiError {
     let mut errors = FieldErrors::new();
     errors.insert("image", "invalid");
@@ -93,7 +87,8 @@ fn invalid_image() -> ApiError {
 /// `POST /api/feedback/images`: stages one image for the entry about to be
 /// created. The avatar flow with another key and no profile: type from the
 /// bytes, declared size checked, quota charged, a pending cleanup row
-/// before the PUT. Unclaimed after [`PENDING_SECS`], the worker deletes it.
+/// before the PUT. Unclaimed after [`avatars::PENDING_SECS`], the worker
+/// deletes it.
 async fn upload_image(
     _: Enabled,
     State(state): State<AppState>,
@@ -106,7 +101,7 @@ async fn upload_image(
             .limiter
             .blocked("feedback", &user.id.to_string(), FEEDBACK_PER_HOUR)
     {
-        return Err(limited(&state, "feedback", retry_after));
+        return Err(limits::refused(&state, "feedback", retry_after));
     }
     let content_type = sniff(&body)
         .filter(|_| crate::image_size::fits(&body, IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
@@ -119,22 +114,8 @@ async fn upload_image(
     )
     .await?;
     let file = Uuid::new_v4();
-    let key = image_key(user.id, file);
-    // Durable intent first, as for avatars: an object whose entry never
-    // comes is deleted by the cleanup worker.
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&state.db)
-    .await?;
-    state
-        .store
-        .put(&key, content_type, body.to_vec())
-        .await
-        .map_err(avatars::store_internal)?;
+    let object = (image_key(user.id, file), content_type, body.to_vec());
+    avatars::put_pending(&state, vec![object]).await?;
     Ok((StatusCode::CREATED, Json(json!({ "image": file }))))
 }
 
@@ -214,11 +195,7 @@ async fn create(
             Some((key, content_type, size))
         }
     };
-    let bucket_id = user.id.to_string();
-    state
-        .limiter
-        .hit("feedback", &bucket_id, FEEDBACK_PER_HOUR, HOUR)
-        .map_err(|retry_after| limited(&state, "feedback", retry_after))?;
+    limits::account_hit(&state, "feedback", user.id, FEEDBACK_PER_HOUR, HOUR)?;
     let created = async {
         let mut tx = state.db.begin().await?;
         if let Some((key, _, _)) = &image {
@@ -264,7 +241,7 @@ async fn create(
         Ok(row) => row,
         Err(err) => {
             // Nothing was stored: the attempt costs no entry.
-            state.limiter.refund("feedback", &bucket_id);
+            state.limiter.refund("feedback", &user.id.to_string());
             return Err(err);
         }
     };
@@ -357,14 +334,7 @@ async fn reply(
     Id(id): Id,
     Body(body): Body<ReplyBody>,
 ) -> Result<(StatusCode, Json<Message>), ApiError> {
-    let mut errors = FieldErrors::new();
-    let text = super::text(body.text.as_deref(), &mut errors);
-    validate::finish(errors)?;
-    let Some(text) = text else {
-        return Err(ApiError::Internal(
-            "feedback: validated text missing".into(),
-        ));
-    };
+    let text = super::reply_text(body.text.as_deref())?;
     let mut tx = state.db.begin().await?;
     let status: String = sqlx::query_scalar(
         "SELECT status FROM feedback WHERE id = $1 AND user_id = $2 AND status <> 'pending' \
@@ -375,25 +345,14 @@ async fn reply(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM feedback_messages WHERE feedback_id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-    if count >= MESSAGES_MAX {
-        let mut errors = FieldErrors::new();
-        errors.insert("text", "too_many");
-        return Err(ApiError::Validation(errors));
-    }
-    state
-        .limiter
-        .hit(
-            "feedback_reply",
-            &user.id.to_string(),
-            FEEDBACK_REPLIES_PER_HOUR,
-            HOUR,
-        )
-        .map_err(|retry_after| limited(&state, "feedback_reply", retry_after))?;
+    super::room_for_reply(&mut tx, id).await?;
+    limits::account_hit(
+        &state,
+        "feedback_reply",
+        user.id,
+        FEEDBACK_REPLIES_PER_HOUR,
+        HOUR,
+    )?;
     let message: MessageRow = sqlx::query_as(concat!(
         "INSERT INTO feedback_messages (feedback_id, author_kind, author_id, body) \
          VALUES ($1, 'person', $2, $3) RETURNING ",

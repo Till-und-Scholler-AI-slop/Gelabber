@@ -49,7 +49,7 @@ use crate::auth::session::CurrentUser;
 use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
-use crate::limits::{DIRECTORY_JOIN_PER_HOUR, DIRECTORY_SEARCH_PER_MIN, HOUR, MINUTE};
+use crate::limits::{self, DIRECTORY_JOIN_PER_HOUR, DIRECTORY_SEARCH_PER_MIN, HOUR, MINUTE};
 use crate::path::Id;
 use crate::servers::ServerView;
 use crate::servers::joins::{self, JoinedVia};
@@ -291,19 +291,13 @@ macro_rules! visible_listings {
 /// The `dir_search` bucket. A read of the directory counts the members of
 /// each listing it answers, and the gate skips GETs.
 fn hit_search_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    const BUCKET: &str = "dir_search";
-    state
-        .limiter
-        .hit(
-            BUCKET,
-            &user_id.to_string(),
-            DIRECTORY_SEARCH_PER_MIN,
-            MINUTE,
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(BUCKET);
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(
+        state,
+        "dir_search",
+        user_id,
+        DIRECTORY_SEARCH_PER_MIN,
+        MINUTE,
+    )
 }
 
 /// `GET /api/directory/listings/{id}`: one server's listing, for the card a
@@ -499,14 +493,7 @@ pub async fn report_snapshot(
 
 /// The `dir_join` bucket: joins and requests to join per account and hour.
 pub(crate) fn hit_join_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    const BUCKET: &str = "dir_join";
-    state
-        .limiter
-        .hit(BUCKET, &user_id.to_string(), DIRECTORY_JOIN_PER_HOUR, HOUR)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(BUCKET);
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(state, "dir_join", user_id, DIRECTORY_JOIN_PER_HOUR, HOUR)
 }
 
 pub(crate) async fn is_member(

@@ -4,6 +4,7 @@ use crate::common::{
     set_roles, ticket_claim as claim,
 };
 
+use crate::moderation::idle_for;
 use axum::http::{Method, StatusCode};
 use common::ws::{self, Ws, connect, send, subscribe, until, voice_join};
 use common::{Client, SESSION, Wait};
@@ -104,7 +105,7 @@ async fn session_expiry_closes_open_socket_without_client_action(pool: PgPool) {
 
 async fn removal(pool: PgPool, mode: &str) {
     let (addr, state) = common::serve_ws(pool.clone()).await;
-    let mutation_state = common::ws_state(pool);
+    let mutation_state = common::ws_state(pool.clone());
     let mut owner = register(&mutation_state, "owner").await;
     let mut member = register(&mutation_state, "member").await;
     let (sid, text, voice, code) = server(&mut owner, "Revoked").await;
@@ -121,6 +122,16 @@ async fn removal(pool: PgPool, mode: &str) {
         member
             .send(Method::POST, &format!("/api/servers/{sid}/leave"), None)
             .await
+    } else if mode == "prune" {
+        idle_for(&pool, &sid.to_string(), member.user_id(), 40).await;
+        let body = json!({ "days": 30, "roles": false });
+        owner
+            .send(
+                Method::POST,
+                &format!("/api/servers/{sid}/prune"),
+                Some(body),
+            )
+            .await
     } else {
         owner
             .send(
@@ -130,7 +141,12 @@ async fn removal(pool: PgPool, mode: &str) {
             )
             .await
     };
-    assert_eq!(response.status, StatusCode::NO_CONTENT, "{}", response.body);
+    assert!(
+        response.status.is_success(),
+        "{} {}",
+        response.status,
+        response.body
+    );
     assert_ne!(
         redis_get(member_authority_key(sid, uid)).await.as_deref(),
         old["auth"]["member"].as_str()
@@ -184,6 +200,10 @@ async fn kick_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
 async fn ban_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
     removal(pool, "ban").await;
+}
+#[sqlx::test(migrator = "crate::common::MIGRATOR")]
+async fn prune_revokes_existing_subscriptions_and_old_tickets(pool: PgPool) {
+    removal(pool, "prune").await;
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::attachments::metadata;
 use crate::auth::session::CurrentUser;
-use crate::avatars::{self, PENDING_SECS};
+use crate::avatars;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::messages::tokens::is_emoji_name;
@@ -190,37 +190,15 @@ async fn create(
     limits::consume_upload_quota(&state, &mut db, user.id, body.len() as i64).await?;
     let id = Uuid::new_v4();
     let key = object_key(server_id, id);
-    // Durable intent first, as for avatars: an upload that never reaches
-    // its row is removed by the cleanup worker.
-    sqlx::query(
-        "INSERT INTO storage_cleanup (object_key, next_attempt, retain_until) \
-         VALUES ($1, now() + $2 * interval '1 second', now() + $2 * interval '1 second')",
-    )
-    .bind(&key)
-    .bind(PENDING_SECS)
-    .execute(&mut *db)
-    .await?;
     drop(db);
-    state
-        .store
-        .put(&key, content_type, body.to_vec())
-        .await
-        .map_err(avatars::store_internal)?;
+    avatars::put_pending(&state, vec![(key.clone(), content_type, body.to_vec())]).await?;
     let staged = async {
         let mut tx = membership::lock_server(&state.db, server_id, true).await?;
         membership::load(&mut *tx, server_id, user.id)
             .await?
             .require(Permission::ManageServer)?;
         room_for(&mut tx, server_id, &name).await?;
-        // `attempts = 0`: see `avatars::save_profile`.
-        let kept = sqlx::query("DELETE FROM storage_cleanup WHERE object_key=$1 AND attempts=0")
-            .bind(&key)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
-        if kept == 0 {
-            return Err(ApiError::Internal("server emoji upload expired".into()));
-        }
+        avatars::withdraw_pending(&mut tx, std::slice::from_ref(&key)).await?;
         let row: EmojiRow = sqlx::query_as(
             "INSERT INTO server_emoji (id, server_id, name, uploader_id) VALUES ($1, $2, $3, $4) \
              RETURNING id, server_id, name, uploader_id, created_at",

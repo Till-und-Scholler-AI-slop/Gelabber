@@ -108,7 +108,7 @@ fn canonical(value: &str) -> &str {
     }
 }
 
-/// The pictures clients show.
+/// The pictures clients show. Only they take an alt text.
 pub const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 pub fn is_image(content_type: &str) -> bool {
