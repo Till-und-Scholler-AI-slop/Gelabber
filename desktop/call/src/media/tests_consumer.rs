@@ -311,3 +311,81 @@ async fn a_dropped_connection_leaves_no_voice_behind() {
     assert_eq!(room.held(), []);
     assert_eq!(room.asked.lock().len(), 32);
 }
+
+/// Set in the child process, which quits in a call.
+const QUITS: &str = "GELABBER_TEST_QUITS_IN_A_CALL";
+
+/// Keeps a child that quits alive for a moment once every library's
+/// destructors ran, for the threads it leaves behind to go on: registered
+/// before any library registers its own, so it runs after them.
+#[cfg(target_os = "linux")]
+#[used]
+#[unsafe(link_section = ".preinit_array")]
+static LINGER: extern "C" fn() = {
+    unsafe extern "C" {
+        fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn linger() {
+        if std::env::var_os(QUITS).is_some() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    extern "C" fn register() {
+        // SAFETY: a plain handler that lives as long as the process.
+        unsafe { atexit(linger) };
+    }
+    register
+};
+
+/// Runs `test` (of this module) in a child process, which has to end
+/// cleanly; true in that child, where the body runs.
+fn in_child(test: &str) -> bool {
+    if std::env::var_os(QUITS).is_some() {
+        return true;
+    }
+    let module = module_path!().split_once("::").expect("a module").1;
+    let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+        .env(QUITS, "1")
+        .output()
+        .expect("the test binary runs again");
+    let said = String::from_utf8_lossy(&out.stdout);
+    eprintln!("{said}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(said.contains("1 passed"), "the child ran no {test}");
+    assert!(out.status.success(), "quitting: {}", out.status);
+    false
+}
+
+/// Quits as the app does: the call goes, its runtime is not waited for, and
+/// `main` returns.
+fn quit_with(voices: usize, connected: usize) {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let room = runtime.block_on(async {
+        let room = Room::enter().await;
+        (0..voices).for_each(|n| room.announce(n));
+        until("the voices are made", || room.held().len() >= connected).await;
+        room
+    });
+    drop(room);
+    runtime.shutdown_background();
+}
+
+/// The consumers are closed on a thread of their own, which the end of the
+/// process does not wait for.
+#[test]
+fn quitting_in_a_call_ends_cleanly() {
+    if in_child("quitting_in_a_call_ends_cleanly") {
+        quit_with(30, 30);
+    }
+}
+
+#[test]
+fn quitting_while_voices_connect_ends_cleanly() {
+    if in_child("quitting_while_voices_connect_ends_cleanly") {
+        quit_with(30, 5);
+    }
+}
