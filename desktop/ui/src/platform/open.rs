@@ -758,7 +758,7 @@ mod tests {
                 self.0.lock().unwrap().push((uris, startup_id));
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("show-items") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("show-items") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let path = Path::new("/home/lena/Bericht & Co.pdf");

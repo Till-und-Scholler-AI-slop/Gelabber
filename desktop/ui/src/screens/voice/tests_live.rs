@@ -13,13 +13,11 @@
 //! desktop, run them with `env -u DBUS_SESSION_BUS_ADDRESS -u WAYLAND_DISPLAY
 //! XDG_RUNTIME_DIR=<an empty folder>`.
 
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gelabber_call::CallStatus;
+use gelabber_testing::{People, parity_dir};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -28,57 +26,6 @@ use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
 
 type App = Harness<'static, Launcher>;
-
-/// This tree's web/scripts/parity, where the seed writes its fixture.
-fn parity_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/parity")
-}
-
-/// The folder of the call.mjs that drives the web client the stack serves
-/// (GELABBER_PARITY_CALL_DIR for the previous minor's release, as in
-/// desktop/call/tests/live.rs).
-fn call_dir() -> PathBuf {
-    std::env::var_os("GELABBER_PARITY_CALL_DIR").map_or_else(parity_dir, PathBuf::from)
-}
-
-/// People in a voice channel through call.mjs, there once it said so;
-/// ended with SIGTERM so the browsers leave cleanly.
-struct People(std::process::Child);
-
-impl People {
-    fn start(channel: &str, people: &str) -> Self {
-        let mut child = std::process::Command::new("node")
-            .current_dir(call_dir().join("../.."))
-            .arg(call_dir().join("call.mjs"))
-            .env("GELABBER_PARITY_FIXTURE", parity_dir().join("fixture.json"))
-            .args([channel, people])
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("node call.mjs");
-        let out = child.stdout.take().expect("stdout");
-        let mut lines = BufReader::new(out).lines();
-        loop {
-            let line = lines
-                .next()
-                .expect("call.mjs ended before everyone was in the call")
-                .expect("call.mjs output");
-            eprintln!("call.mjs: {line}");
-            if line.contains("in the call") {
-                break;
-            }
-        }
-        Self(child)
-    }
-}
-
-impl Drop for People {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("kill")
-            .arg(self.0.id().to_string())
-            .status();
-        let _ = self.0.wait();
-    }
-}
 
 /// Fake media for every call of these tests, with the real screen picker
 /// instead of the test pattern (for "Live gehen" without one). Set once,
@@ -217,7 +164,7 @@ fn volume_and_local_mute_reach_the_voice() {
     let _config = TempConfig::new("live-volume");
     let stack = Stack::new();
     let jonas = stack.user("jonas");
-    let _people = People::start("Sofa", "jonas");
+    let _people = People::start(&["Sofa", "jonas"]);
     let mut h = stack.lena_at_sofa();
     join(&mut h);
     let played = |h: &mut App| call(h).voice_volume(jonas);

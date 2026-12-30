@@ -585,7 +585,7 @@ mod tests {
             }
         }
 
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("secrets") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("secrets") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let _config = TempConfig::new("keyring");
@@ -651,7 +651,7 @@ mod tests {
             Some("newer")
         );
         // No service on the bus: no keyring at all.
-        let (_empty, other) = crate::platform::testing::private_bus("secrets-none").unwrap();
+        let (_empty, other) = gelabber_testing::private_bus("secrets-none").unwrap();
         assert!(secret::SecretService::connect(Some(&other)).is_none());
     }
 
@@ -678,7 +678,7 @@ mod tests {
                 )
             }
         }
-        let Some((_daemon, address)) = crate::platform::testing::private_bus("secrets-hung") else {
+        let Some((_daemon, address)) = gelabber_testing::private_bus("secrets-hung") else {
             return gelabber_testing::missing("dbus-daemon");
         };
         let (release, held) = mpsc::channel::<()>();
