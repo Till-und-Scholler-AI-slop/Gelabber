@@ -296,6 +296,84 @@ describe("gateway client", () => {
     gateway.stop();
   });
 
+  describe("the moment to read again after a reconnect (GEL-1026)", () => {
+    const ok = (s: string, c?: string) =>
+      JSON.stringify({ op: "ok", s, ...(c ? { c } : {}), n: 1 });
+    /** Reconnected, with `topics` asked for again and none answered. */
+    async function reconnected(topics: { s: string; c?: string }[]) {
+      vi.useFakeTimers();
+      const { gateway, sockets } = connect();
+      const caughtUp = vi.fn<() => void>();
+      gateway.onCaughtUp(caughtUp);
+      gateway.setTopics(topics);
+      gateway.start();
+      sockets[0]?.emit("open");
+      // The page's first connection waits for nothing.
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      caughtUp.mockClear();
+      sockets[0]?.emit("close");
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[1]?.emit("open");
+      return { gateway, sockets, caughtUp };
+    }
+
+    it("comes once every subscribe is answered, refusals too", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([
+        { s: "a" },
+        { s: "a", c: "x" },
+        { s: "gone" },
+      ]);
+      expect(gateway.catchingUp).toBe(true);
+      sockets[1]?.emit("message", ok("a"));
+      sockets[1]?.emit("message", ok("a", "x"));
+      expect(caughtUp).not.toHaveBeenCalled();
+      sockets[1]?.emit("message", '{"op":"err","e":"not_found","s":"gone"}');
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      expect(gateway.catchingUp).toBe(false);
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("comes after a limit when an answer never does", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([
+        { s: "a" },
+        { s: "b" },
+      ]);
+      sockets[1]?.emit("message", ok("a"));
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS - 1);
+      expect(caughtUp).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      // The late answer changes nothing.
+      sockets[1]?.emit("message", ok("b"));
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("is not put off by sockets that keep dropping", async () => {
+      const { gateway, sockets, caughtUp } = await reconnected([{ s: "a" }]);
+      for (let waited = 0; waited < CATCH_UP_LIMIT_MS; waited += 500) {
+        sockets.at(-1)?.emit("close");
+        await vi.advanceTimersByTimeAsync(500);
+        sockets.at(-1)?.emit("open");
+      }
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+    });
+
+    it("does not wait for a topic that was given up, nor after sign-out", async () => {
+      const { gateway, caughtUp } = await reconnected([{ s: "a" }]);
+      gateway.setTopics([]);
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      gateway.stop();
+      const other = await reconnected([{ s: "a" }]);
+      other.gateway.resetSession();
+      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
+      expect(other.caughtUp).not.toHaveBeenCalled();
+    });
+  });
+
   it("replies to heartbeats and reconnects after silence", async () => {
     vi.useFakeTimers();
     let now = 0;
@@ -432,84 +510,6 @@ describe("gateway client", () => {
       gateway.stop();
       vi.unstubAllGlobals();
     }
-  });
-
-  describe("the moment to read again after a reconnect (GEL-1026)", () => {
-    const ok = (s: string, c?: string) =>
-      JSON.stringify({ op: "ok", s, ...(c ? { c } : {}), n: 1 });
-    /** Reconnected, with `topics` asked for again and none answered. */
-    async function reconnected(topics: { s: string; c?: string }[]) {
-      vi.useFakeTimers();
-      const { gateway, sockets } = connect();
-      const caughtUp = vi.fn<() => void>();
-      gateway.onCaughtUp(caughtUp);
-      gateway.setTopics(topics);
-      gateway.start();
-      sockets[0]?.emit("open");
-      // The page's first connection waits for nothing.
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      caughtUp.mockClear();
-      sockets[0]?.emit("close");
-      await vi.advanceTimersByTimeAsync(0);
-      sockets[1]?.emit("open");
-      return { gateway, sockets, caughtUp };
-    }
-
-    it("comes once every subscribe is answered, refusals too", async () => {
-      const { gateway, sockets, caughtUp } = await reconnected([
-        { s: "a" },
-        { s: "a", c: "x" },
-        { s: "gone" },
-      ]);
-      expect(gateway.catchingUp).toBe(true);
-      sockets[1]?.emit("message", ok("a"));
-      sockets[1]?.emit("message", ok("a", "x"));
-      expect(caughtUp).not.toHaveBeenCalled();
-      sockets[1]?.emit("message", '{"op":"err","e":"not_found","s":"gone"}');
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      expect(gateway.catchingUp).toBe(false);
-      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      gateway.stop();
-    });
-
-    it("comes after a limit when an answer never does", async () => {
-      const { gateway, sockets, caughtUp } = await reconnected([
-        { s: "a" },
-        { s: "b" },
-      ]);
-      sockets[1]?.emit("message", ok("a"));
-      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS - 1);
-      expect(caughtUp).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      // The late answer changes nothing.
-      sockets[1]?.emit("message", ok("b"));
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      gateway.stop();
-    });
-
-    it("is not put off by sockets that keep dropping", async () => {
-      const { gateway, sockets, caughtUp } = await reconnected([{ s: "a" }]);
-      for (let waited = 0; waited < CATCH_UP_LIMIT_MS; waited += 500) {
-        sockets.at(-1)?.emit("close");
-        await vi.advanceTimersByTimeAsync(500);
-        sockets.at(-1)?.emit("open");
-      }
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      gateway.stop();
-    });
-
-    it("does not wait for a topic that was given up, nor after sign-out", async () => {
-      const { gateway, caughtUp } = await reconnected([{ s: "a" }]);
-      gateway.setTopics([]);
-      expect(caughtUp).toHaveBeenCalledTimes(1);
-      gateway.stop();
-      const other = await reconnected([{ s: "a" }]);
-      other.gateway.resetSession();
-      await vi.advanceTimersByTimeAsync(CATCH_UP_LIMIT_MS);
-      expect(other.caughtUp).not.toHaveBeenCalled();
-    });
   });
 
   it("asks once per failed streak whether a refused handshake means the session ended", async () => {
