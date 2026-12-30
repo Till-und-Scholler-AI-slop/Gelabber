@@ -140,7 +140,7 @@ export function useMessageScroll({
   const lookHold = useRef<{ id: string; offset: number } | null>(null);
   // The hold that shows the reader's former place again, while it is open
   // whether that is the list's end: rows below it may have an estimated
-  // height until the last one is drawn.
+  // height until they are drawn and measured.
   const restoreHold = useRef<{ id: string; offset: number } | null>(null);
   // With unread messages the list opens at the first of them, which may
   // take older pages first. Until it settled it is not at the newest, so
@@ -316,7 +316,8 @@ export function useMessageScroll({
   const movedByReader = (top: number) => {
     const list = scrollRef.current;
     const clamped =
-      hold.current === lookHold.current &&
+      (hold.current === lookHold.current ||
+        hold.current === restoreHold.current) &&
       list !== null &&
       list.scrollHeight - list.clientHeight - top < 1;
     return (
@@ -530,8 +531,16 @@ export function useMessageScroll({
     const element = scrollRef.current;
     const place = restoreHold.current;
     if (!element || !place || !endDrawn) return;
-    // Rows measured in this commit wait to be laid out.
+    // Rows measured in this commit wait to be laid out, and during a scroll
+    // a drawn row may not be measured yet.
     if (virtualizer.getTotalSize() !== totalSize) return;
+    const rows =
+      contentRef.current?.querySelectorAll<HTMLElement>("[data-index]");
+    for (const row of rows ?? []) {
+      const size =
+        virtualizer.measurementsCache[Number(row.dataset.index)]?.size;
+      if (size === undefined || Math.abs(row.offsetHeight - size) >= 1) return;
+    }
     restoreHold.current = null;
     if (hold.current !== place) return;
     const top = anchoredScrollTop(items, place, startOf);
@@ -547,7 +556,7 @@ export function useMessageScroll({
     heldTop.current = null;
     updateLatest();
   });
-  useLayoutEffect(() => settlePlace(), [endDrawn, totalSize, restoreRequest]);
+  useLayoutEffect(() => settlePlace());
 
   // Older pages until the last read message is loaded, also when
   // "Springen" adds pages to look through.

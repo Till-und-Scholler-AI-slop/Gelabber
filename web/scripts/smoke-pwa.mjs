@@ -761,7 +761,11 @@ async function savedConversations() {
   server.answers = new Promise((resolve) => (answer = resolve));
   await page.reload();
   await text("Hallo von Ada").waitFor();
-  await page.getByText("Gespeicherte Nachrichten.", { exact: false }).waitFor();
+  await page
+    .getByText("Gespeicherte Nachrichten, sie werden gerade aktualisiert.", {
+      exact: false,
+    })
+    .waitFor();
   assert.equal(await field.count(), 0, "no writing before the server answered");
   answer();
   await field.waitFor();
@@ -781,7 +785,7 @@ async function savedConversations() {
   await page.locator(`a[href$="/d/${GRACE.id}"]`).first().click();
   await text("Hallo von Grace").waitFor();
   await page
-    .getByText("Offline – gespeicherte Nachrichten.", { exact: false })
+    .getByText("Offline. Das sind gespeicherte Nachrichten.", { exact: false })
     .waitFor();
   assert.equal(await field.count(), 0, "no writing without a connection");
   // The app itself is not stored: a start without the network is the offline
