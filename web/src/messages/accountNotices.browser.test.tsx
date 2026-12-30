@@ -147,7 +147,8 @@ beforeEach(() => {
   useMediaSettings.setState({
     messageToasts: true,
     desktopNotify: true,
-    messageSound: true,
+    pushKinds: ["server", "dm", "request", "voice"],
+    soundKinds: ["server", "dm", "request", "voice"],
   });
   client = new QueryClient();
   client.setQueryData(serverKeys.list("me", scopeGeneration()), [

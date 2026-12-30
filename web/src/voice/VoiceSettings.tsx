@@ -1,70 +1,58 @@
+// Settings › Ton & Video (GEL-919): the devices, then speaking, volume,
+// video and Live; quality, further filters and troubleshooting fold.
+
+import { useState, type ReactNode } from "react";
+
+import {
+  PageRow,
+  SelectRow,
+  SettingRow,
+  SettingsFold,
+  SettingsGroup,
+  SliderRow,
+  StripRow,
+  SwitchRow,
+} from "../components/SettingsRows.tsx";
+import { Button } from "../components/ui/Button.tsx";
+import { Input } from "../components/ui/Input.tsx";
+import { useT } from "../i18n/catalog.ts";
+import { settings as settingsTexts } from "../i18n/catalogs/settings.ts";
+import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
+import { formatNumber } from "../i18n/format.ts";
+import { useInstallation } from "../pwa/install.ts";
 import {
   filterMismatch,
   retryNoiseFilter,
   useAudioProcessing,
 } from "./audioProcessing.ts";
-import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
-import { InputSensitivity } from "./InputSensitivity.tsx";
 import {
   BackgroundError,
   backgroundSupported,
   useBackgroundProblem,
 } from "./background.ts";
+import { CameraTest } from "./CameraPreview.tsx";
 import {
   canChooseSpeaker,
   canPlaceVoices,
   useCapabilities,
 } from "./capabilities.ts";
-import { CameraPicture } from "./CameraPreview.tsx";
-import { useCameraPreview } from "./cameraPreview.ts";
-import { MicrophoneTest } from "./MicrophoneTest.tsx";
-import { PushToTalkSettings } from "./PushToTalkSettings.tsx";
-import { Troubleshooting } from "./Troubleshooting.tsx";
 import {
   deviceChoices,
   needsDeviceLabels,
   useMediaDevices,
 } from "./devices.ts";
-
-import { useState, type ReactNode } from "react";
-import { useT, type TFunction } from "../i18n/catalog.ts";
-import { common } from "../i18n/catalogs/common.ts";
-import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
-import { useInstallation } from "../pwa/install.ts";
-import { formatNumber } from "../i18n/format.ts";
-import { useSettingsSection } from "../pages/settingsSection.ts";
-import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
-import { Input } from "../components/ui/Input.tsx";
-import { RadioCard } from "../components/ui/RadioCard.tsx";
-import { Switch } from "../components/ui/Switch.tsx";
+import { InputSensitivity } from "./InputSensitivity.tsx";
+import { MicrophoneTest } from "./MicrophoneTest.tsx";
+import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
+import { PushToTalkSettings } from "./PushToTalkSettings.tsx";
 import "./quality.css";
-import { CallSoundSettings } from "./CallSoundSettings.tsx";
-import { useVoice } from "./voiceStore.ts";
-import { StreamProfileFields } from "./StreamProfileFields.tsx";
-import {
-  Select,
-  SettingRow,
-  SettingsGroup,
-  Slider,
-  SwitchLine,
-} from "./settingsLayout.tsx";
-
 import {
   AUDIO_PROCESSING,
-  AUDIO_QUALITY,
-  audioBitrate,
-  type AudioProcessingMode,
-  asCameraBackground,
   CAMERA_BACKGROUNDS,
-  type DeviceOption,
   DUCKING_STRENGTHS,
-  type DuckingStrength,
-  type StreamProfileId,
-  STREAM_PROFILES,
-  VIDEO_SEND_BUDGET,
-  isLocalFilter,
+  FILTER_STRIP,
   formatVideoBitrate,
+  isLocalFilter,
   MAX_PLAYBACK_VOLUME,
   PLAYBACK_SLIDER_MAX,
   playbackSliderPosition,
@@ -72,535 +60,471 @@ import {
   sharesSourceAudio,
   sourceAudioChoice,
   uploadLimitFromField,
-  VIDEO_UPLOAD_LIMIT_MBIT,
   useMediaSettings,
-  videoSendBudget,
+  VIDEO_UPLOAD_LIMIT_MBIT,
+  type AudioProcessingMode,
+  type DeviceOption,
+  type DuckingStrength,
+  type MediaSettings,
 } from "./settings.ts";
+import { StreamProfileFields } from "./StreamProfileFields.tsx";
+import { Troubleshooting } from "./Troubleshooting.tsx";
 
-type T = TFunction<typeof voiceSettings.de>;
+const percentOf = (volume: number) => Math.round(volume * 100);
 
-/** 100 % sits in the middle of a playback slider. */
-const playbackScale = (t: T) =>
-  [
-    t("percent", { percent: 0 }),
-    t("percent", { percent: 100 }),
-    t("percent", { percent: MAX_PLAYBACK_VOLUME * 100 }),
-  ] as const;
+export function MediaSettingsForm() {
+  const t = useT(settingsTexts);
+  return (
+    <>
+      <Devices />
+      <Speaking />
+      <Volume />
+      <Video />
+      <LiveSettings />
+      <div className="setting-group">
+        <VideoQuality />
+        <FurtherFilters />
+        <Troubleshooting />
+        <PageRow area="diagnostics" label={t("area.diagnostics.label")} />
+      </div>
+    </>
+  );
+}
 
-type FormPart = "all" | "audio" | "video";
-
-export function MediaSettingsForm({ section = "all" }: { section?: FormPart }) {
+function Devices() {
   const t = useT(voiceSettings);
-  const tc = useT(common);
-  const percent = (value: number) => t("percent", { percent: value });
-  const showAudio = section === "all" || section === "audio";
-  const showVideo = section === "all" || section === "video";
+  const settings = useMediaSettings();
+  const { devices, loaded, reveal } = useMediaDevices();
+  const [failed, setFailed] = useState<{ audio?: boolean; video?: boolean }>(
+    {},
+  );
+  const [test, setTest] = useState<"microphone" | "camera" | null>(null);
+  const phone = useInstallation((s) => s.mobile);
+  const capable = useCapabilities();
+  const show = (kind: "audio" | "video") =>
+    void reveal(kind).then((ok) =>
+      setFailed((now) => ({ ...now, [kind]: !ok })),
+    );
+  const camerasNamed = loaded && !needsDeviceLabels(devices.videoinput);
+  return (
+    <SettingsGroup>
+      <DeviceRow
+        id="audio-input"
+        setting="input"
+        label={t("input.microphone")}
+        devices={devices.audioinput}
+        value={settings.audioInputId}
+        onChange={(audioInputId) => settings.patch({ audioInputId })}
+      >
+        {loaded && needsDeviceLabels(devices.audioinput) ? (
+          <Reveal
+            hint={t(
+              failed.audio
+                ? "devices.revealMicFailed"
+                : "devices.revealMicHint",
+            )}
+            action={t("devices.revealMic")}
+            onReveal={() => show("audio")}
+          />
+        ) : null}
+      </DeviceRow>
+      {canChooseSpeaker() ? (
+        <DeviceRow
+          id="audio-output"
+          setting="output"
+          label={t("output.speaker")}
+          devices={devices.audiooutput}
+          value={settings.audioOutputId}
+          onChange={(audioOutputId) => settings.patch({ audioOutputId })}
+        />
+      ) : (
+        <SettingRow
+          setting="output"
+          label={t("output.speaker")}
+          hint={t(phone ? "output.speakerPhone" : "output.speakerUnsupported")}
+        />
+      )}
+      <DeviceRow
+        id="video-input"
+        setting="camera"
+        label={t("camera.title")}
+        devices={devices.videoinput}
+        value={settings.videoInputId}
+        onChange={(videoInputId) => settings.patch({ videoInputId })}
+      >
+        {loaded && needsDeviceLabels(devices.videoinput) ? (
+          <Reveal
+            hint={t(
+              failed.video
+                ? "devices.revealCameraFailed"
+                : "devices.revealCameraHint",
+            )}
+            action={t("devices.revealCamera")}
+            onReveal={() => show("video")}
+          />
+        ) : null}
+      </DeviceRow>
+      <div className="setting-actions">
+        <Button size="sm" onClick={() => setTest("microphone")}>
+          {t("input.testMicrophone")}
+        </Button>
+        {capable.camera && camerasNamed ? (
+          <Button size="sm" onClick={() => setTest("camera")}>
+            {t("camera.test")}
+          </Button>
+        ) : null}
+      </div>
+      {test === "microphone" ? (
+        <MicrophoneTest onClose={() => setTest(null)} />
+      ) : null}
+      {test === "camera" ? <CameraTest onClose={() => setTest(null)} /> : null}
+    </SettingsGroup>
+  );
+}
+
+/** The browser names the devices only once it may use them. */
+function Reveal({
+  hint,
+  action,
+  onReveal,
+}: {
+  hint: string;
+  action: string;
+  onReveal: () => void;
+}) {
+  return (
+    <div className="media-settings-reveal">
+      <p>{hint}</p>
+      <Button size="sm" onClick={onReveal}>
+        {action}
+      </Button>
+    </div>
+  );
+}
+
+function Speaking() {
+  const t = useT(voiceSettings);
   const settings = useMediaSettings();
   const processing = useAudioProcessing();
-  const audioLimit = audioBitrate(settings);
-  const videoLimit = videoSendBudget(settings);
-  const [microphoneTest, setMicrophoneTest] = useState(false);
-  const { devices, loaded, reveal } = useMediaDevices();
-  const [revealFailed, setRevealFailed] = useState(false);
-  const [cameraRevealFailed, setCameraRevealFailed] = useState(false);
-  const chooseSpeaker = canChooseSpeaker();
-  const phone = useInstallation((s) => s.mobile);
+  const mode = settings.processingMode;
+  const mismatch = filterMismatch(mode, processing);
+  const gain = percentOf(settings.inputGain);
+  return (
+    <SettingsGroup title={t("speaking.title")}>
+      <PushToTalkSettings />
+      <InputSensitivity />
+      <StripRow<AudioProcessingMode>
+        setting="noise-filter"
+        label={t("input.filter")}
+        hint={
+          mismatch ? (
+            <NoiseFilterFallback chosen={mode} mismatch={mismatch} />
+          ) : mode === "browser" ? (
+            t("input.filterBrowser")
+          ) : mode === "enhanced" ? null : (
+            t(AUDIO_PROCESSING[mode].hint)
+          )
+        }
+        options={FILTER_STRIP.map((value) => ({
+          value,
+          label: t(AUDIO_PROCESSING[value].label),
+        }))}
+        value={mode === "browser" ? null : mode}
+        onChange={(processingMode) => {
+          // Standard or Strong picked again after it fell back: try again.
+          if (isLocalFilter(processingMode) && processingMode === mode)
+            retryNoiseFilter();
+          settings.patch({ processingMode });
+        }}
+      />
+      <SliderRow
+        id="input-gain"
+        setting="input-gain"
+        label={t("input.gain")}
+        max={200}
+        mark={100}
+        value={gain}
+        shown={t("percent", { percent: gain })}
+        onChange={(value) => settings.patch({ inputGain: value / 100 })}
+      />
+    </SettingsGroup>
+  );
+}
+
+function Volume() {
+  const t = useT(voiceSettings);
+  const settings = useMediaSettings();
   const placeVoices = canPlaceVoices(settings.audioOutputId);
-  const capable = useCapabilities();
-  const mismatch = filterMismatch(settings.processingMode, processing);
-  // Opening the page asks for nothing: the picture comes by itself once the
-  // browser names the cameras, so after "Kameranamen anzeigen" at the latest.
-  const cameraOn = useVoice((s) => s.localCamera !== null);
-  const showsPreview =
-    showVideo &&
-    (cameraOn ||
-      (capable.camera && loaded && !needsDeviceLabels(devices.videoinput)));
-  const cameraPreview = useCameraPreview(showsPreview);
-  // A preview that failed says it already.
-  const backgroundProblem = useBackgroundProblem(({ effect, reason }) =>
-    effect === settings.cameraBackground &&
-    cameraPreview.preview.phase !== "failed"
+  const louder = settings.outputVolume > 1;
+  return (
+    <SettingsGroup title={t("volume.title")}>
+      <VolumeRow
+        id="output-volume"
+        setting="call-volume"
+        label={t("output.calls")}
+        hint={louder ? t("output.callsHint") : null}
+        volume={settings.outputVolume}
+        onChange={(outputVolume) => settings.patch({ outputVolume })}
+      />
+      <VolumeRow
+        id="source-audio-volume"
+        setting="live-volume"
+        label={t("output.liveSound")}
+        volume={settings.sourceAudioMuted ? 0 : settings.sourceAudioVolume}
+        onChange={(sourceAudioVolume) =>
+          settings.patch({ sourceAudioVolume, sourceAudioMuted: false })
+        }
+      />
+      <SelectRow<"off" | DuckingStrength>
+        id="live-ducking"
+        setting="ducking"
+        label={t("output.ducking")}
+        options={(["off", ...DUCKING_STRENGTHS] as const).map((value) => ({
+          value,
+          label: t(`output.ducking.${value}`),
+        }))}
+        value={settings.liveDucking ? settings.liveDuckingStrength : "off"}
+        onChange={(value) =>
+          settings.patch(
+            value === "off"
+              ? { liveDucking: false }
+              : { liveDucking: true, liveDuckingStrength: value },
+          )
+        }
+      />
+      {settings.liveDucking ? (
+        <SwitchRow
+          id="live-ducking-own"
+          label={t("output.duckingOwn")}
+          checked={settings.liveDuckingOwn}
+          onChange={(liveDuckingOwn) => settings.patch({ liveDuckingOwn })}
+        />
+      ) : null}
+      <SwitchRow
+        id="spatial-audio"
+        setting="spatial"
+        label={t("output.spatial")}
+        hint={t(
+          placeVoices ? "output.spatialHint" : "output.spatialUnsupported",
+        )}
+        checked={settings.spatialAudio}
+        disabled={!placeVoices}
+        onChange={(spatialAudio) => settings.patch({ spatialAudio })}
+      />
+    </SettingsGroup>
+  );
+}
+
+function Video() {
+  const t = useT(voiceSettings);
+  const settings = useMediaSettings();
+  const problem = useBackgroundProblem(({ effect, reason }) =>
+    effect === settings.cameraBackground
       ? new BackgroundError(reason).message
       : null,
   );
-
   return (
-    <div className="media-settings-form text-left">
-      {showAudio && (
-        <SettingsGroup section="input" title={t("input.title")}>
-          <SettingRow label={t("input.microphone")} htmlFor="audio-input">
-            <DeviceSelect
-              id="audio-input"
-              devices={devices.audioinput}
-              value={settings.audioInputId}
-              onChange={(value) => settings.patch({ audioInputId: value })}
-            />
-            {loaded && needsDeviceLabels(devices.audioinput) && (
-              <div className="media-settings-reveal">
-                <p className="text-xs text-lr-muted">
-                  {revealFailed
-                    ? t("devices.revealMicFailed")
-                    : t("devices.revealMicHint")}
-                </p>
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    void reveal("audio").then((ok) => setRevealFailed(!ok))
-                  }
-                >
-                  {t("devices.revealMic")}
-                </Button>
-              </div>
-            )}
-            {/* Next to the microphone, in view when the dialog opens. */}
-            <div className="media-actions">
-              <Button size="sm" onClick={() => setMicrophoneTest(true)}>
-                {t("input.testMicrophone")}
-              </Button>
-            </div>
-          </SettingRow>
-          <SettingRow label={t("input.gain")} htmlFor="input-gain">
-            <Slider
-              id="input-gain"
-              min={0}
-              max={200}
-              value={Math.round(settings.inputGain * 100)}
-              suffix={percent(Math.round(settings.inputGain * 100))}
-              scale={[percent(0), percent(100), percent(200)]}
-              onChange={(value) => settings.patch({ inputGain: value / 100 })}
-              hint={t("input.gainHint")}
-            />
-          </SettingRow>
-          <PushToTalkSettings />
-          <InputSensitivity />
-          <SettingRow label={t("input.filter")}>
-            <div className="media-cards">
-              {(Object.keys(AUDIO_PROCESSING) as AudioProcessingMode[]).map(
-                (mode) => (
-                  <RadioCard
-                    key={mode}
-                    name="audio-processing"
-                    label={t(AUDIO_PROCESSING[mode].label)}
-                    description={t(AUDIO_PROCESSING[mode].hint)}
-                    checked={settings.processingMode === mode}
-                    onChange={() => settings.patch({ processingMode: mode })}
-                    // Standard or Strong clicked again after it fell back:
-                    // try again.
-                    onClick={() => {
-                      if (
-                        isLocalFilter(mode) &&
-                        settings.processingMode === mode
-                      )
-                        retryNoiseFilter();
-                    }}
-                  />
-                ),
-              )}
-            </div>
-            {mismatch ? (
-              <NoiseFilterFallback
-                className="media-hint"
-                chosen={settings.processingMode}
-                mismatch={mismatch}
-              />
-            ) : (
-              <p role="status" className="media-hint">
-                {processing.message}
-              </p>
-            )}
-          </SettingRow>
-        </SettingsGroup>
-      )}
-      {showAudio && (
-        <SettingsGroup section="output" title={t("output.title")}>
-          {chooseSpeaker ? (
-            <SettingRow label={t("output.speaker")} htmlFor="audio-output">
-              <DeviceSelect
-                id="audio-output"
-                devices={devices.audiooutput}
-                value={settings.audioOutputId}
-                onChange={(value) => settings.patch({ audioOutputId: value })}
-              />
-            </SettingRow>
-          ) : (
-            <SettingRow label={t("output.speaker")}>
-              <p className="media-hint media-row-text">
-                {t(phone ? "output.speakerPhone" : "output.speakerUnsupported")}
-              </p>
-            </SettingRow>
-          )}
-          <SettingRow label={t("output.calls")} htmlFor="output-volume">
-            <Slider
-              id="output-volume"
-              min={0}
-              max={PLAYBACK_SLIDER_MAX}
-              value={playbackSliderPosition(settings.outputVolume)}
-              suffix={percent(Math.round(settings.outputVolume * 100))}
-              scale={playbackScale(t)}
-              onChange={(value) =>
-                settings.patch({ outputVolume: playbackSliderVolume(value) })
-              }
-              hint={t("output.callsHint")}
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("output.liveSound")}
-            htmlFor="source-audio-volume"
-          >
-            <Slider
-              id="source-audio-volume"
-              min={0}
-              max={PLAYBACK_SLIDER_MAX}
-              value={playbackSliderPosition(settings.sourceAudioVolume)}
-              suffix={percent(Math.round(settings.sourceAudioVolume * 100))}
-              scale={playbackScale(t)}
-              disabled={settings.sourceAudioMuted}
-              onChange={(value) =>
-                settings.patch({
-                  sourceAudioVolume: playbackSliderVolume(value),
-                })
-              }
-              hint={t("output.liveSoundHint")}
-            />
-            <Toggle
-              id="source-audio-muted"
-              label={t("output.muteLiveSound")}
-              checked={settings.sourceAudioMuted}
-              onChange={(sourceAudioMuted) =>
-                settings.patch({ sourceAudioMuted })
-              }
-            />
-          </SettingRow>
-          <SettingRow label={t("output.ducking")} htmlFor="live-ducking">
-            <SwitchLine
-              id="live-ducking"
-              checked={settings.liveDucking}
-              onChange={(liveDucking) => settings.patch({ liveDucking })}
-            >
-              {t("output.duckingHint")}
-            </SwitchLine>
-            <ChipGroup<DuckingStrength>
-              label={t("output.duckingStrength")}
-              options={DUCKING_STRENGTHS.map((value) => ({
-                value,
-                label: t(`output.ducking.${value}`),
-                disabled: !settings.liveDucking,
-              }))}
-              value={settings.liveDuckingStrength}
-              onChange={(liveDuckingStrength) =>
-                settings.patch({ liveDuckingStrength })
-              }
-            />
-            <Toggle
-              id="live-ducking-own"
-              label={t("output.duckingOwn")}
-              checked={settings.liveDuckingOwn}
-              disabled={!settings.liveDucking}
-              onChange={(liveDuckingOwn) => settings.patch({ liveDuckingOwn })}
-            />
-          </SettingRow>
-          <SettingRow label={t("output.spatial")} htmlFor="spatial-audio">
-            <SwitchLine
-              id="spatial-audio"
-              checked={settings.spatialAudio}
-              disabled={!placeVoices}
-              onChange={(spatialAudio) => settings.patch({ spatialAudio })}
-            >
-              {placeVoices
-                ? t("output.spatialHint")
-                : t("output.spatialUnsupported")}
-            </SwitchLine>
-          </SettingRow>
-          <SettingRow label={t("output.liveFloat")} htmlFor="live-float">
-            <SwitchLine
-              id="live-float"
-              checked={settings.liveFloat}
-              onChange={(liveFloat) => settings.patch({ liveFloat })}
-            >
-              {t("output.liveFloatHint")}
-            </SwitchLine>
-          </SettingRow>
-          <CallSoundSettings />
-        </SettingsGroup>
-      )}
-      {showAudio && (
-        <AudioDisclosure title={t("advanced.title")}>
-          <SettingRow label={t("advanced.echo")} htmlFor="aec">
-            <SwitchLine
-              id="aec"
-              checked={settings.echoCancellation}
-              onChange={(echoCancellation) =>
-                settings.patch({ echoCancellation })
-              }
-            >
-              {t("advanced.echoHint")}
-            </SwitchLine>
-          </SettingRow>
-          {settings.processingMode === "browser" && (
-            <SettingRow label={t("advanced.noise")} htmlFor="ns">
-              <SwitchLine
-                id="ns"
-                checked={settings.noiseSuppression}
-                onChange={(noiseSuppression) =>
-                  settings.patch({ noiseSuppression })
-                }
-              >
-                {t("advanced.noiseHint")}
-              </SwitchLine>
-            </SettingRow>
-          )}
-          {settings.processingMode !== "original" && (
-            <SettingRow label={t("advanced.autoGain")} htmlFor="agc">
-              <SwitchLine
-                id="agc"
-                checked={settings.autoGainControl}
-                onChange={(autoGainControl) =>
-                  settings.patch({ autoGainControl })
-                }
-              >
-                {t("advanced.autoGainHint")}
-              </SwitchLine>
-            </SettingRow>
-          )}
-        </AudioDisclosure>
-      )}
+    <SettingsGroup title={t("video.title")}>
+      {backgroundSupported() || settings.cameraBackground !== "off" ? (
+        <SelectRow
+          id="camera-background"
+          setting="background"
+          label={t("camera.background")}
+          hint={problem ? <span role="status">{problem}</span> : null}
+          options={CAMERA_BACKGROUNDS.map((value) => ({
+            value,
+            label: t(`camera.background.${value}`),
+          }))}
+          value={settings.cameraBackground}
+          onChange={(cameraBackground) => settings.patch({ cameraBackground })}
+        />
+      ) : null}
+      <SwitchRow
+        id="camera-preview"
+        setting="camera-preview"
+        label={t("camera.askFirst")}
+        checked={settings.cameraPreview}
+        onChange={(cameraPreview) => settings.patch({ cameraPreview })}
+      />
+    </SettingsGroup>
+  );
+}
 
-      {showVideo && (
-        <SettingsGroup
-          section="camera"
-          title={t("camera.title")}
-          badge={profileSummary(t, settings.cameraProfile)}
-        >
-          <SettingRow label={t("camera.device")} htmlFor="video-input">
-            <DeviceSelect
-              id="video-input"
-              devices={devices.videoinput}
-              value={settings.videoInputId}
-              onChange={(value) => settings.patch({ videoInputId: value })}
-            />
-            {loaded && needsDeviceLabels(devices.videoinput) && (
-              <div className="media-settings-reveal">
-                <p className="text-xs text-lr-muted">
-                  {cameraRevealFailed
-                    ? t("devices.revealCameraFailed")
-                    : t("devices.revealCameraHint")}
-                </p>
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    void reveal("video").then((ok) =>
-                      setCameraRevealFailed(!ok),
-                    )
-                  }
-                >
-                  {t("devices.revealCamera")}
-                </Button>
-              </div>
-            )}
-          </SettingRow>
-          {backgroundSupported() || settings.cameraBackground !== "off" ? (
-            <SettingRow
-              label={t("camera.background")}
-              htmlFor="camera-background"
-            >
-              <Select
-                id="camera-background"
-                value={settings.cameraBackground}
-                onChange={(id) =>
-                  settings.patch({ cameraBackground: asCameraBackground(id) })
-                }
-                options={CAMERA_BACKGROUNDS.map((id) => ({
-                  id,
-                  label: t(`camera.background.${id}`),
-                }))}
-              />
-              {settings.cameraBackground === "off" ? null : (
-                <p
-                  className="media-hint"
-                  role={backgroundProblem ? "status" : undefined}
-                >
-                  {backgroundProblem ?? t("camera.backgroundHint")}
-                </p>
-              )}
-            </SettingRow>
-          ) : null}
-          {showsPreview ? (
-            <SettingRow label={t("camera.preview")}>
-              <CameraPicture preview={cameraPreview.preview} />
-              {cameraPreview.preview.phase === "failed" ? (
-                <Button
-                  size="sm"
-                  className="self-start"
-                  onClick={cameraPreview.retry}
-                >
-                  {tc("tryAgain")}
-                </Button>
-              ) : (
-                <p className="media-hint">{t("camera.previewHint")}</p>
-              )}
-            </SettingRow>
-          ) : null}
-          <SettingRow label={t("camera.askFirst")} htmlFor="camera-preview">
-            <SwitchLine
-              id="camera-preview"
-              checked={settings.cameraPreview}
-              onChange={(cameraPreview) => settings.patch({ cameraPreview })}
-            >
-              {t("camera.askFirstHint")}
-            </SwitchLine>
-          </SettingRow>
-          <SettingRow label={t("quality.label")}>
-            <StreamProfileFields
-              kind="camera"
-              name="camera-stream-profile"
-              value={settings.cameraProfile}
-              apply={settings.cameraProfileApply}
-              onChange={(cameraProfile) => settings.patch({ cameraProfile })}
-            />
-          </SettingRow>
-        </SettingsGroup>
-      )}
-      {showVideo && (
-        <SettingsGroup
-          section="live"
-          title={t("live.title")}
-          badge={profileSummary(t, settings.screenProfile)}
-        >
-          <SettingRow label={t("quality.label")}>
-            <StreamProfileFields
-              kind="screen"
-              name="screen-stream-profile"
-              value={settings.screenProfile}
-              apply={settings.screenProfileApply}
-              onChange={(screenProfile) => settings.patch({ screenProfile })}
-            />
-            <p className="media-hint">{t("live.qualityHint")}</p>
-          </SettingRow>
-          {/* The same switch sits in the Live menu of the call controls. */}
-          <SettingRow label={t("live.keepSharp")} htmlFor="screen-keep-sharp">
-            <SwitchLine
-              id="screen-keep-sharp"
-              checked={settings.screenMode === "sharp"}
-              onChange={(on) =>
-                settings.patch({ screenMode: on ? "sharp" : "smooth" })
-              }
-            >
-              {settings.screenMode === "sharp"
-                ? t("live.keepSharpOn")
-                : t("live.keepSharpOff")}
-            </SwitchLine>
-          </SettingRow>
-          <SettingRow label={t("live.autoWatch")} htmlFor="auto-watch-lives">
-            <SwitchLine
-              id="auto-watch-lives"
-              checked={settings.autoWatchLives}
-              onChange={(autoWatchLives) => settings.patch({ autoWatchLives })}
-            >
-              {t("live.autoWatchHint")}
-            </SwitchLine>
-          </SettingRow>
-          {/* Only where a Live can carry sound; the same switch sits in
-              the Live menu of the call controls. */}
-          {capable.appAudio && (
-            <section
-              className="stream-source-audio"
-              aria-label={t("live.soundLabel")}
-            >
-              <SettingRow
-                label={t("live.shareSound")}
-                htmlFor="share-source-audio"
-              >
-                <SwitchLine
-                  id="share-source-audio"
-                  checked={sharesSourceAudio(settings)}
-                  onChange={(on) =>
-                    settings.patch({ sourceAudioShare: sourceAudioChoice(on) })
-                  }
-                >
-                  {t("live.shareSoundHint")}
-                </SwitchLine>
-              </SettingRow>
-            </section>
-          )}
-        </SettingsGroup>
-      )}
-      {showVideo && (
-        <SettingsGroup
-          title={t("upload.title")}
-          badge={
-            videoLimit
-              ? formatVideoBitrate(videoLimit)
-              : t("upload.noLimitBadge")
+/** What others see of a Live, and how one is shown here. */
+export function LiveSettings() {
+  const t = useT(voiceSettings);
+  const settings = useMediaSettings();
+  const capable = useCapabilities();
+  return (
+    <SettingsGroup setting="live" title={t("live.title")}>
+      <SwitchRow
+        id="auto-watch-lives"
+        setting="auto-watch"
+        label={t("live.autoWatch")}
+        hint={t("live.autoWatchHint")}
+        checked={settings.autoWatchLives}
+        onChange={(autoWatchLives) => settings.patch({ autoWatchLives })}
+      />
+      <SwitchRow
+        id="live-float"
+        setting="live-float"
+        label={t("output.liveFloat")}
+        hint={t("output.liveFloatHint")}
+        checked={settings.liveFloat}
+        onChange={(liveFloat) => settings.patch({ liveFloat })}
+      />
+      {/* The same choice sits in the Live menu of the call controls. */}
+      <StripRow<MediaSettings["screenMode"]>
+        setting="keep-sharp"
+        label={t("live.weak")}
+        options={[
+          { value: "sharp", label: t("live.keepSharp") },
+          { value: "smooth", label: t("live.keepSmooth") },
+        ]}
+        value={settings.screenMode}
+        onChange={(screenMode) => settings.patch({ screenMode })}
+      />
+      {/* Only where a Live can carry sound; also in that menu. */}
+      {capable.appAudio ? (
+        <SwitchRow
+          id="share-source-audio"
+          setting="share-sound"
+          label={t("live.shareSound")}
+          hint={t("live.shareSoundHint")}
+          checked={sharesSourceAudio(settings)}
+          onChange={(on) =>
+            settings.patch({ sourceAudioShare: sourceAudioChoice(on) })
           }
-        >
-          <SettingRow label={t("upload.economy")} htmlFor="economy-mode">
-            <SwitchLine
-              id="economy-mode"
-              checked={settings.economyMode}
-              onChange={(economyMode) =>
-                settings.patch({ economyMode, quality: "normal" })
-              }
-            >
-              {settings.economyMode
-                ? t("upload.economyOn", {
-                    voice: audioLimit! / 1000,
-                    video: formatVideoBitrate(videoLimit!),
-                  })
-                : t("upload.economyOff", {
-                    voice: AUDIO_QUALITY.normal.bitrate / 1000,
-                    video: formatVideoBitrate(VIDEO_SEND_BUDGET),
-                  })}
-            </SwitchLine>
-          </SettingRow>
-          <SettingRow label={t("upload.videoLimit")}>
-            <div className="stream-upload-mode">
-              <label>
-                <input
-                  type="radio"
-                  className="ui-check"
-                  name="video-upload-mode"
-                  checked={settings.videoUploadLimit === 0}
-                  onChange={() => settings.patch({ videoUploadLimit: 0 })}
-                />{" "}
-                {settings.economyMode
-                  ? t("upload.economyLimit", {
-                      limit: formatVideoBitrate(VIDEO_SEND_BUDGET),
-                    })
-                  : t("upload.noLimit")}
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  className="ui-check"
-                  name="video-upload-mode"
-                  checked={settings.videoUploadLimit > 0}
-                  onChange={() =>
-                    settings.patch({ videoUploadLimit: 10_000_000 })
-                  }
-                />{" "}
-                {t("upload.customLimit")}
-              </label>
-            </div>
-            {settings.videoUploadLimit > 0 && (
-              <UploadLimitField
-                limit={settings.videoUploadLimit}
-                onLimit={(videoUploadLimit) =>
-                  settings.patch({ videoUploadLimit })
-                }
-              />
-            )}
-            <p className="media-hint">{t("upload.limitHint")}</p>
-          </SettingRow>
-        </SettingsGroup>
-      )}
-      {showVideo && (
-        <p className="stream-quality-budget">{t("form.applyNote")}</p>
-      )}
-      <Troubleshooting video={showVideo} />
-      {microphoneTest && (
-        <MicrophoneTest onClose={() => setMicrophoneTest(false)} />
-      )}
-    </div>
+        />
+      ) : null}
+    </SettingsGroup>
+  );
+}
+
+function VideoQuality() {
+  const t = useT(voiceSettings);
+  const settings = useMediaSettings();
+  const automatic =
+    settings.cameraProfile === "balanced" &&
+    settings.screenProfile === "balanced" &&
+    !settings.economyMode &&
+    settings.videoUploadLimit === 0;
+  return (
+    <SettingsFold
+      setting="video-quality"
+      title={t("quality.title")}
+      value={t(automatic ? "quality.auto" : "quality.adjusted")}
+    >
+      <SettingRow setting="camera-quality" label={t("quality.camera")}>
+        <StreamProfileFields
+          kind="camera"
+          name="camera-stream-profile"
+          value={settings.cameraProfile}
+          apply={settings.cameraProfileApply}
+          onChange={(cameraProfile) => settings.patch({ cameraProfile })}
+        />
+      </SettingRow>
+      <SettingRow setting="live-quality" label={t("quality.live")}>
+        <StreamProfileFields
+          kind="screen"
+          name="screen-stream-profile"
+          value={settings.screenProfile}
+          apply={settings.screenProfileApply}
+          onChange={(screenProfile) => settings.patch({ screenProfile })}
+        />
+      </SettingRow>
+      <SwitchRow
+        id="economy-mode"
+        setting="economy"
+        label={t("upload.economy")}
+        hint={t("upload.economyOff")}
+        checked={settings.economyMode}
+        onChange={(economyMode) =>
+          settings.patch({ economyMode, quality: "normal" })
+        }
+      />
+      <StripRow<"none" | "own">
+        setting="video-limit"
+        label={t("upload.videoLimit")}
+        options={[
+          { value: "none", label: t("upload.noLimit") },
+          { value: "own", label: t("upload.customLimit") },
+        ]}
+        value={settings.videoUploadLimit > 0 ? "own" : "none"}
+        onChange={(value) =>
+          settings.patch({
+            videoUploadLimit: value === "own" ? 10_000_000 : 0,
+          })
+        }
+      />
+      {settings.videoUploadLimit > 0 ? (
+        <UploadLimitField
+          limit={settings.videoUploadLimit}
+          onLimit={(videoUploadLimit) => settings.patch({ videoUploadLimit })}
+        />
+      ) : null}
+    </SettingsFold>
+  );
+}
+
+function FurtherFilters() {
+  const t = useT(voiceSettings);
+  const settings = useMediaSettings();
+  return (
+    <SettingsFold setting="voice-processing" title={t("advanced.title")}>
+      <SwitchRow
+        id="aec"
+        setting="echo"
+        label={t("advanced.echo")}
+        hint={t("advanced.echoHint")}
+        checked={settings.echoCancellation}
+        onChange={(echoCancellation) => settings.patch({ echoCancellation })}
+      />
+      <SwitchRow
+        id="agc"
+        setting="even-volume"
+        label={t("advanced.autoGain")}
+        hint={t("advanced.autoGainHint")}
+        checked={
+          settings.autoGainControl && settings.processingMode !== "original"
+        }
+        // Without a filter the microphone stays as it is.
+        disabled={settings.processingMode === "original"}
+        onChange={(autoGainControl) => settings.patch({ autoGainControl })}
+      />
+    </SettingsFold>
+  );
+}
+
+function VolumeRow({
+  id,
+  setting,
+  label,
+  hint,
+  volume,
+  onChange,
+}: {
+  id: string;
+  setting: string;
+  label: string;
+  hint?: ReactNode;
+  volume: number;
+  onChange: (volume: number) => void;
+}) {
+  const t = useT(voiceSettings);
+  return (
+    <SliderRow
+      id={id}
+      setting={setting}
+      label={label}
+      hint={hint}
+      max={PLAYBACK_SLIDER_MAX}
+      // 100 % sits in the middle; above it, up to MAX_PLAYBACK_VOLUME.
+      mark={MAX_PLAYBACK_VOLUME > 1 ? playbackSliderPosition(1) : undefined}
+      value={playbackSliderPosition(volume)}
+      shown={t("percent", { percent: percentOf(volume) })}
+      onChange={(position) => onChange(playbackSliderVolume(position))}
+    />
   );
 }
 
@@ -643,121 +567,70 @@ function UploadLimitField({
       : undefined;
   const id = "video-upload-limit";
   return (
-    <div className="stream-upload-limit-field">
-      <div className="stream-upload-limit">
-        <Input
-          id={id}
-          type="number"
-          min={VIDEO_UPLOAD_LIMIT_MBIT.min}
-          max={VIDEO_UPLOAD_LIMIT_MBIT.max}
-          step="any"
-          aria-label={t("upload.customLimitLabel")}
-          invalid={Boolean(error)}
-          aria-describedby={error ? `${id}-error` : undefined}
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            // Typing again: no error until the field is left again.
-            setChecked(false);
-            const next = uploadLimitFromField(event.target.value);
-            if (next !== null) onLimit(next);
-          }}
-          onBlur={() => setChecked(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") setChecked(true);
-          }}
-        />
-        <span>{t("upload.customLimitUnit")}</span>
-      </div>
-      {error && (
+    <div className="setting-row stream-upload-limit">
+      <Input
+        id={id}
+        type="number"
+        min={VIDEO_UPLOAD_LIMIT_MBIT.min}
+        max={VIDEO_UPLOAD_LIMIT_MBIT.max}
+        step="any"
+        aria-label={t("upload.customLimitLabel")}
+        invalid={Boolean(error)}
+        aria-describedby={error ? `${id}-error` : undefined}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          // Typing again: no error until the field is left again.
+          setChecked(false);
+          const next = uploadLimitFromField(event.target.value);
+          if (next !== null) onLimit(next);
+        }}
+        onBlur={() => setChecked(true)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") setChecked(true);
+        }}
+      />
+      <span className="setting-hint">{t("upload.customLimitUnit")}</span>
+      {error ? (
         <span id={`${id}-error`} className="ui-field-error" role="alert">
           {error}
         </span>
-      )}
+      ) : null}
     </div>
   );
 }
 
-/** Folded until opened, or until its section's address opens it. */
-function AudioDisclosure({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  const t = useT(voiceSettings);
-  // The summary takes the focus by itself, also with Tab.
-  const heading = {
-    ...useSettingsSection<HTMLElement>("voice-processing", unfoldDetails),
-    tabIndex: undefined,
-  };
-  return (
-    <details className="media-disclosure">
-      <summary {...heading}>
-        {title}
-        <small>{t("advanced.subtitle")}</small>
-      </summary>
-      <div className="media-disclosure-body">{children}</div>
-    </details>
-  );
-}
-
-function unfoldDetails(summary: HTMLElement): void {
-  summary.closest("details")!.open = true;
-}
-
-/** "Automatisch" or "1080p · 60 FPS", for a group's heading. */
-function profileSummary(t: T, value: StreamProfileId): string {
-  if (value === "balanced") return t("quality.auto");
-  const { height, fps } = STREAM_PROFILES[value];
-  return `${height === 2160 ? "4K" : `${height}p`} · ${fps} FPS`;
-}
-
 /** A device field: the system's choice, then the devices the browser
- * lists (devices.ts). Its row names it. */
-function DeviceSelect({
+ * lists (devices.ts). */
+function DeviceRow({
   id,
+  setting,
+  label,
   devices,
   value,
   onChange,
+  children,
 }: {
   id: string;
+  setting: string;
+  label: string;
   devices: DeviceOption[];
   value: string;
   onChange: (value: string) => void;
+  children?: ReactNode;
 }) {
   const choices = deviceChoices(devices, value);
   return (
-    <Select
-      id={id}
-      value={choices.value}
-      onChange={onChange}
-      options={choices.options}
-    />
-  );
-}
-
-function Toggle({
-  id,
-  label,
-  checked,
-  onChange,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <Switch
-      id={id}
-      label={label}
-      checked={checked}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.checked)}
-    />
+    <>
+      <SelectRow
+        id={id}
+        setting={setting}
+        label={label}
+        value={choices.value}
+        onChange={onChange}
+        options={choices.options.map(({ id, label }) => ({ value: id, label }))}
+      />
+      {children}
+    </>
   );
 }

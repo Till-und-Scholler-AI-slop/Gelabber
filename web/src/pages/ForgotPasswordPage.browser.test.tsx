@@ -59,9 +59,7 @@ it("says who resets the password when the server has no mail for the request", a
   await userEvent.click(page.getByRole("button", { name: "Link schicken" }));
   await expect
     .element(
-      page.getByText(
-        "Diese Instanz verschickt keine E-Mails. Bitte die Person, die sie betreibt, dein Passwort zurückzusetzen.",
-      ),
+      page.getByText("Bitte deinen Betreiber, das Passwort zurückzusetzen."),
     )
     .toBeVisible();
   await expect
@@ -93,9 +91,7 @@ it("says why no second mail went out", async () => {
   await userEvent.click(again);
   await expect
     .element(
-      page.getByText(
-        "Auf dem Server ist etwas schiefgelaufen. Referenz: 0123456789abcdef",
-      ),
+      page.getByText("Etwas ist schiefgelaufen. Referenz: 0123456789abcdef"),
     )
     .toBeVisible();
 });

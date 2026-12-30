@@ -10,6 +10,7 @@ export const language = defineCatalog(
   "language",
   {
     "section.title": "Sprache",
+    choice: "Sprache der App",
     // Each language is named in its own language on its option.
     "option.de": "Deutsch",
     "option.en": "English",
@@ -21,10 +22,10 @@ export const language = defineCatalog(
     "time.auto": "Passend zur Sprache",
     "time.h12": "12 Stunden",
     "time.h23": "24 Stunden",
-    "splash.connecting": "Verbinde…",
-    "splash.failed": "Gelabber konnte nicht geladen werden.",
+    "splash.connecting": "Verbinde …",
+    "splash.failed": "Gelabber nicht geladen.",
     "splash.reload": "Seite neu laden",
-    "offline.title": "Keine Verbindung · Gelabber",
+    "offline.title": "Keine Verbindung",
     "offline.heading": "Gerade keine Verbindung",
     "offline.body":
       "Für Nachrichten und Anrufe brauchst du eine Internetverbindung. Sobald du wieder online bist, lädt Gelabber diese Seite von selbst neu.",
@@ -32,6 +33,7 @@ export const language = defineCatalog(
   },
   {
     "section.title": "Language",
+    choice: "App language",
     "option.de": "Deutsch",
     "option.en": "English",
     "name.de": "German",
@@ -43,9 +45,9 @@ export const language = defineCatalog(
     "time.h12": "12-hour",
     "time.h23": "24-hour",
     "splash.connecting": "Connecting…",
-    "splash.failed": "Gelabber could not be loaded.",
+    "splash.failed": "Gelabber not loaded.",
     "splash.reload": "Reload page",
-    "offline.title": "No connection · Gelabber",
+    "offline.title": "No connection",
     "offline.heading": "No connection right now",
     "offline.body":
       "Messages and calls need an internet connection. As soon as you are back online, Gelabber reloads this page by itself.",

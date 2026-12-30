@@ -1,12 +1,7 @@
 // "Entdecken": the servers their owners put in the directory, with a search
-// and filters by language and topic (reference docs/design/v0.10/directory.png).
+// and filters by language and topic over the list.
 
-import {
-  Link,
-  useNavigate,
-  useRouterState,
-  useSearch,
-} from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 
 import { RequestJoinDialog } from "../components/DirectoryDialogs.tsx";
@@ -21,9 +16,11 @@ import { notifyError } from "../components/toasts.ts";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
+import { EmptyPage } from "../components/ui/EmptyPage.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { Input } from "../components/ui/Input.tsx";
+import { Select } from "../components/ui/Select.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import {
   useDirectoryStatus,
@@ -39,134 +36,42 @@ import {
   validateQuery,
 } from "../discover/rules.ts";
 import type { DiscoverSearch } from "../discover/search.ts";
-import { TOPICS, topicName } from "../discover/topics.ts";
+import { TOPICS, isTopic, topicName } from "../discover/topics.ts";
 import type { DirectoryLanguage, Listing } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { formatDate } from "../i18n/format.ts";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
 import { openReport } from "../reports/reportTarget.ts";
-import { NotFoundCard } from "./NotFoundPage.tsx";
+import { NotFound } from "./NotFound.tsx";
 import "./settings.css";
 import "./discover.css";
 
-/** The workspace sidebar on `/discover`: the language and topic filters. */
+/** The workspace sidebar on `/discover` and beside one's own requests. */
 export function DiscoverSidebar() {
   const t = useT(discovery);
-  const navigate = useNavigate();
-  const { lang, topic } = useSearch({ strict: false }) as DiscoverSearch;
-  // Beside one's own requests none is chosen; each leads to the list.
-  const listing = useRouterState({
-    select: (state) => state.location.pathname === "/discover",
-  });
-  const { data: status } = useDirectoryStatus();
-  const pick = (filter: Pick<DiscoverSearch, "lang" | "topic">) =>
-    void navigate({
-      to: "/discover",
-      search: (previous: DiscoverSearch) => ({ ...previous, ...filter }),
-      replace: true,
-    });
-  const languages = (status?.languages ?? [])
-    .filter((language) => language.listings > 0)
-    .map(({ code, name }) => ({ value: code, label: name, lang: code }));
-  // A topic only leads somewhere with listings on it, like a language.
-  const topics = TOPICS.filter((key) =>
-    status?.topics.some((entry) => entry.key === key && entry.listings > 0),
-  ).map((key) => ({ value: key, label: topicName(key) }));
   return (
     <aside
       className="channel-sidebar settings-sidebar"
-      aria-label={t("sidebar.label")}
+      aria-label={t("page.title")}
     >
       <div className="sidebar-brand">{t("page.title")}</div>
-      <div className="settings-sidebar-scroll">
+      <nav className="settings-sidebar-scroll" aria-label={t("page.title")}>
         <div className="settings-nav">
-          <FilterGroup
-            heading={t("sidebar.language")}
-            options={languages}
-            chosen={listing ? lang : null}
-            onPick={(code) => pick({ lang: code })}
-          />
-          <FilterGroup
-            heading={t("sidebar.topic")}
-            options={topics}
-            chosen={listing ? topic : null}
-            onPick={(key) => pick({ topic: key })}
-          />
+          <Link to="/discover" className="settings-nav-link">
+            {t("own.emptyDiscover")}
+          </Link>
+          <Link to={OWN_REQUESTS_PATH} className="settings-nav-link">
+            {t("own.title")}
+          </Link>
         </div>
-      </div>
+      </nav>
       <UserPanel />
     </aside>
   );
 }
 
-/** One filter of the sidebar: "Alle", then its options, one at a time. */
-function FilterGroup<Value extends string>({
-  heading,
-  options,
-  chosen,
-  onPick,
-}: {
-  heading: string;
-  /** `lang`: the label's own language, for its pronunciation. */
-  options: readonly { value: Value; label: string; lang?: string }[];
-  /** `undefined` for "Alle", `null` for none, not even that. */
-  chosen: Value | undefined | null;
-  onPick: (value: Value | undefined) => void;
-}) {
-  const t = useT(discovery);
-  const headingId = useId();
-  return (
-    <div className="settings-nav-group">
-      <h2 className="settings-nav-heading" id={headingId}>
-        {heading}
-      </h2>
-      <ul aria-labelledby={headingId}>
-        <li>
-          <FilterButton
-            label={t("sidebar.all")}
-            pressed={chosen === undefined}
-            onClick={() => onPick(undefined)}
-          />
-        </li>
-        {options.map(({ value, label, lang }) => (
-          <li key={value}>
-            <FilterButton
-              label={label}
-              lang={lang}
-              pressed={chosen === value}
-              onClick={() => onPick(value)}
-            />
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function FilterButton({
-  label,
-  lang,
-  pressed,
-  onClick,
-}: {
-  label: string;
-  lang?: string;
-  pressed: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="settings-nav-link discover-filter"
-      aria-pressed={pressed}
-      lang={lang}
-      onClick={onClick}
-    >
-      {label}
-    </button>
-  );
-}
+const ALL = "all";
 
 export function DiscoverPage({ q, lang, topic }: DiscoverSearch) {
   const t = useT(discovery);
@@ -200,23 +105,31 @@ export function DiscoverPage({ q, lang, topic }: DiscoverSearch) {
   const [requesting, setRequesting] = useState<Listing | null>(null);
   const rows = listings.data?.pages.flatMap((page) => page.listings);
 
-  if (off)
-    return (
-      <div className="px-6 py-10">
-        <NotFoundCard />
-      </div>
-    );
+  if (off) return <NotFound />;
+
+  const filter = (next: Partial<DiscoverSearch>) =>
+    void navigate({
+      to: "/discover",
+      search: (previous: DiscoverSearch) => ({ ...previous, ...next }),
+      replace: true,
+    });
+  // A filter only offers what leads somewhere, and what is chosen.
+  const languages = (status?.languages ?? []).filter(
+    ({ code, listings }) => listings > 0 || code === lang,
+  );
+  const topics = TOPICS.filter(
+    (key) =>
+      key === topic ||
+      status?.topics.some((entry) => entry.key === key && entry.listings > 0),
+  );
 
   return (
     <div className="discover-screen">
-      {/* The shell's header line, empty here as in the reference. */}
-      <div className="page-header-line" aria-hidden="true" />
+      <header className="page-header-line discover-head">
+        <h1 id="discover-title">{t("page.title")}</h1>
+      </header>
       <div className="discover-scroll">
         <section className="discover-page" aria-labelledby="discover-title">
-          <header className="discover-page-head">
-            <h1 id="discover-title">{t("page.title")}</h1>
-            <p>{t("page.lead")}</p>
-          </header>
           <div className="discover-tools">
             <div className="discover-search">
               <SearchIcon size={16} aria-hidden="true" />
@@ -229,7 +142,46 @@ export function DiscoverPage({ q, lang, topic }: DiscoverSearch) {
                 onChange={(event) => setInput(event.target.value)}
               />
             </div>
-            <Link to={OWN_REQUESTS_PATH} className={buttonClass()}>
+            <Select
+              aria-label={t("filter.language")}
+              value={lang ?? ALL}
+              onChange={({ target }) =>
+                filter({
+                  lang: target.value === ALL ? undefined : target.value,
+                })
+              }
+            >
+              <option value={ALL}>{t("filter.allLanguages")}</option>
+              {languages.map(({ code, name }) => (
+                <option key={code} value={code} lang={code}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label={t("filter.topic")}
+              value={topic ?? ALL}
+              onChange={({ target }) =>
+                filter({
+                  topic: isTopic(target.value) ? target.value : undefined,
+                })
+              }
+            >
+              <option value={ALL}>{t("filter.allTopics")}</option>
+              {topics.map((key) => (
+                <option key={key} value={key}>
+                  {topicName(key)}
+                </option>
+              ))}
+            </Select>
+            {/* Where the sidebar, which has it, is a closed drawer. */}
+            <Link
+              to={OWN_REQUESTS_PATH}
+              className={buttonClass({
+                variant: "ghost",
+                className: "discover-own",
+              })}
+            >
               {t("own.title")}
             </Link>
           </div>
@@ -242,7 +194,28 @@ export function DiscoverPage({ q, lang, topic }: DiscoverSearch) {
           ) : !rows ? (
             <SkeletonRows count={4} className="discover-skeleton" />
           ) : rows.length === 0 ? (
-            <p className="discover-empty">{t("page.empty")}</p>
+            <EmptyPage title={t("page.empty")}>
+              {q ? (
+                <Button
+                  onClick={() => {
+                    setInput("");
+                    filter({ q: undefined });
+                  }}
+                >
+                  {t("page.clearSearch")}
+                </Button>
+              ) : null}
+              {lang ? (
+                <Button onClick={() => filter({ lang: undefined })}>
+                  {t("filter.allLanguages")}
+                </Button>
+              ) : null}
+              {topic ? (
+                <Button onClick={() => filter({ topic: undefined })}>
+                  {t("filter.allTopics")}
+                </Button>
+              ) : null}
+            </EmptyPage>
           ) : (
             <>
               <ul className="discover-list" aria-label={t("page.listLabel")}>
@@ -341,7 +314,7 @@ export function DiscoverRow({
           {/* The settings preview lacks both until they are chosen. */}
           {[language, topicName(listing.topic), members]
             .filter(Boolean)
-            .join(" · ")}
+            .join(", ")}
         </p>
       </div>
       <ListingButton
@@ -440,8 +413,7 @@ function ListingButton({
     case "join":
       return (
         <Button
-          variant="primary"
-          className="discover-action"
+          className="discover-action discover-join"
           aria-describedby={describedBy}
           pending={join.isPending}
           pendingLabel={t("actions.joining")}

@@ -11,7 +11,7 @@ import { Modal } from "../components/Modal.tsx";
 import { notify } from "../components/toasts.ts";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
 import { Button, GhostButton } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
@@ -311,7 +311,7 @@ function OwnedServerChoice({
           {t("dialogs.deleteServerMembers", { count: server.members })}
         </span>
       </div>
-      <ChipGroup
+      <Strip
         label={t("dialogs.deleteChoiceLabel", { name: server.name })}
         options={[
           {

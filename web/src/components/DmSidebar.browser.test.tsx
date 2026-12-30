@@ -1,5 +1,5 @@
 // GEL-265: the DM sidebar's heading leads to the overview (`/d`), where
-// "Freunde" is, while the rail's tile opens the last conversation.
+// "Leute" is, while the rail's tile opens the last conversation.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createMemoryHistory,
@@ -13,7 +13,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../friends/queries.ts", () => ({
-  usePendingRequests: () => ({ friends: 0, messages: 0 }),
+  usePendingRequestCount: () => 0,
 }));
 vi.mock("./UserPanel.tsx", () => ({ UserPanel: () => null }));
 const mutes = vi.hoisted(() => ({}) as Record<string, string | null>);

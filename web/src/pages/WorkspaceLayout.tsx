@@ -51,6 +51,7 @@ import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
 import { listSettled } from "../saved/copy.ts";
 import { forgetServer, useServer, useServers } from "../servers/queries.ts";
+import type { ServerDetail } from "../servers/types.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
 import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
@@ -58,6 +59,10 @@ import { JoinStepHost } from "../servers/JoinStepHost.tsx";
 import { RulesBanner } from "../servers/Rules.tsx";
 import { useSuggestedAccent } from "../theme/serverAccent.ts";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
+import {
+  ServerSettingsSidebar,
+  useServerSettingsPages,
+} from "./ServerSettingsNav.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
 import { OWN_REQUESTS_PATH } from "../messages/notify.ts";
@@ -98,10 +103,11 @@ function useDesktopAppOffer(pathname: string) {
   }, [platform, onAppSettings, navigate]);
 }
 
-export function WorkspaceLayout() {
+/** `main` takes the place of the routed page: an address there is none for. */
+export function WorkspaceLayout({ main }: { main?: ReactNode }) {
   return (
     <RequireUser>
-      <Workspace />
+      {main ? <PlainWorkspace main={main} /> : <Workspace />}
     </RequireUser>
   );
 }
@@ -121,8 +127,6 @@ function Workspace() {
   const { data: directory } = useDirectoryStatus();
   const onDiscover = pathname === "/discover" && directory?.enabled === true;
   const onOwnRequests = pathname === OWN_REQUESTS_PATH;
-  // Before the early returns so hooks keep their order; the rail shares it.
-  const { data: servers } = useServers();
   // Voice room and settings load in the background once the first screen is
   // up, so a click does not wait for them and a deploy cannot take them away.
   useEffect(() => preloadPartsWhenIdle(), []);
@@ -161,15 +165,28 @@ function Workspace() {
       />
     );
   return (
+    <PlainWorkspace
+      place={onOwnRequests ? t("place.joinRequests") : undefined}
+    />
+  );
+}
+
+/** The rail and the account, for a page that belongs to no server. */
+function PlainWorkspace({
+  place = "Gelabber",
+  main,
+}: {
+  place?: string;
+  main?: ReactNode;
+}) {
+  const t = useT(shell);
+  return (
     <WorkspaceFrame
-      place={onOwnRequests ? t("place.joinRequests") : "Gelabber"}
+      place={place}
+      main={main}
       sidebar={
         <aside className="channel-sidebar" aria-label={t("sidebar.label")}>
           <div className="sidebar-brand">Gelabber{/* i18n-ok */}</div>
-          {/* Only once the list says so: never flash it at members. */}
-          {servers?.length === 0 ? (
-            <div className="sidebar-empty">{t("noServers")}</div>
-          ) : null}
           <UserPanel />
         </aside>
       }
@@ -416,7 +433,7 @@ function SelectedServer({
         sidebar={
           server ? (
             <InServer server={server}>
-              <ChannelSidebar server={server} activeChannelId={listedId} />
+              <ServerSidebar server={server} activeChannelId={listedId} />
             </InServer>
           ) : (
             <SidebarPlaceholder
@@ -435,6 +452,26 @@ function SelectedServer({
       />
       <JoinStepHost key={serverId} serverId={serverId} />
     </>
+  );
+}
+
+/** The channels, or while the settings are open their pages. A member who
+ * only has the list of members keeps the channels. */
+function ServerSidebar({
+  server,
+  activeChannelId,
+}: {
+  server: ServerDetail;
+  activeChannelId: string | undefined;
+}) {
+  const onSettings = useRouterState({
+    select: (s) => s.location.pathname === `/s/${server.id}/settings`,
+  });
+  const pages = useServerSettingsPages(server);
+  return onSettings && pages.length > 1 ? (
+    <ServerSettingsSidebar server={server} />
+  ) : (
+    <ChannelSidebar server={server} activeChannelId={activeChannelId} />
   );
 }
 

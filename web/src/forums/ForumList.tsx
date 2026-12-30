@@ -5,7 +5,7 @@ import { PlusIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { useMinute } from "../lib/useMinute.ts";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -93,7 +93,7 @@ export function ForumList({
         {empty ? null : (
           <div className="forum-list__tools">
             {create}
-            <ChipGroup
+            <Strip
               label={t("list.sort")}
               options={[
                 { value: "activity", label: t("list.sortActivity") },

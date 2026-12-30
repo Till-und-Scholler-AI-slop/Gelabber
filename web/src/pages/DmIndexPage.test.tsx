@@ -7,6 +7,8 @@ const fixture = vi.hoisted(() => ({
   drawer: false,
   dms: [] as unknown[],
   rows: 0,
+  friends: [] as unknown[],
+  servers: [] as unknown[],
   friendRequests: 0,
   messageRequests: 0,
   lastId: null as string | null,
@@ -39,6 +41,13 @@ vi.mock("../friends/queries.ts", () => ({
     friends: fixture.friendRequests,
     messages: fixture.messageRequests,
   }),
+  usePendingRequestCount: () =>
+    fixture.friendRequests + fixture.messageRequests,
+  useFriends: () => ({ data: { friends: fixture.friends } }),
+}));
+vi.mock("../servers/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
+  useServers: () => ({ data: fixture.servers }),
 }));
 vi.mock("../operatorMessages/queries.ts", () => ({
   useOperatorInbox: () => ({
@@ -103,16 +112,14 @@ beforeEach(() => {
   fixture.messageRequests = 1;
   fixture.lastId = null;
   fixture.official = 0;
+  fixture.friends = [];
+  fixture.servers = [{ id: "s1" }];
 });
 
-/** "Freunde" and "Anfragen" with their counters, as the sidebar has them. */
+/** "Leute" with the number of open requests, as the sidebar has it. */
 function expectFriendNav(html: string) {
-  expect(html).toContain('<nav aria-label="Freunde und Anfragen"');
   expect(html).toMatch(
-    /href="\/d\/friends"[^>]*><span class="dm-row-name">Freunde<\/span><span[^>]*>2<\/span>/,
-  );
-  expect(html).toMatch(
-    /href="\/d\/requests"[^>]*><span class="dm-row-name">Anfragen<\/span><span[^>]*>1<\/span>/,
+    /href="\/d\/friends"[^>]*><span class="dm-row-name">Leute<\/span><span[^>]*>3<\/span>/,
   );
 }
 
@@ -139,11 +146,11 @@ describe("DM index", () => {
     expect(html).toContain("Neue Nachricht</button>");
   });
 
-  it("puts Freunde and Anfragen above the conversations in the drawer", () => {
+  it("puts Leute above the conversations in the drawer", () => {
     fixture.drawer = true;
     const html = renderToStaticMarkup(<DmIndexPage />);
     expectFriendNav(html);
-    expect(html.indexOf("Anfragen")).toBeLessThan(html.indexOf(">Silas</a>"));
+    expect(html.indexOf(">Leute<")).toBeLessThan(html.indexOf(">Silas</a>"));
   });
 
   // GEL-191: the operators' conversation is pinned above the others.
@@ -153,7 +160,7 @@ describe("DM index", () => {
     fixture.official = 1;
     const html = renderToStaticMarkup(<DmIndexPage />);
     expect(html).toMatch(/href="\/d\/operator"/);
-    expect(html.indexOf("Anfragen")).toBeLessThan(
+    expect(html.indexOf(">Leute<")).toBeLessThan(
       html.indexOf("gelabber.example (Operator)"),
     );
     expect(html.indexOf("gelabber.example (Operator)")).toBeLessThan(
@@ -175,31 +182,31 @@ describe("DM index", () => {
     expect(fixture.rows).toBe(0);
   });
 
-  it("says who can be written to and offers both first steps when there is no conversation yet", () => {
+  it("offers a message to whoever knows somebody, else to add a friend", () => {
     fixture.drawer = false;
     fixture.dms = [];
-    const html = renderToStaticMarkup(<DmIndexPage />);
-    expect(html).toContain("<h1>Keine Direktnachrichten</h1>");
-    expect(html).toContain(
-      "<p>Schreiben kannst du Freunden und Mitgliedern deiner Server.</p>",
+    const known = renderToStaticMarkup(<DmIndexPage />);
+    expect(known).toContain("<h1>Noch keine Direktnachrichten.</h1>");
+    expect(known).toMatch(/ui-button--primary[^>]*>.*Neue Nachricht<\/button>/);
+    expect(known).not.toContain("Freund hinzufügen");
+    // The sidebar beside it has "Leute".
+    expect(known).not.toContain("<nav");
+
+    fixture.servers = [];
+    const alone = renderToStaticMarkup(<DmIndexPage />);
+    expect(alone).toMatch(
+      /<a href="\/d\/friends\?tab=add" class="ui-button[^"]*--primary[^"]*">Freund hinzufügen<\/a>/,
     );
-    expect(html).toMatch(/ui-button--primary[^>]*>.*Neue Nachricht<\/button>/);
-    // Opens "Hinzufügen" on the friends page.
-    expect(html).toMatch(
-      /<a href="\/d\/friends\?tab=add" class="ui-button[^"]*">Freund hinzufügen<\/a>/,
-    );
-    // The sidebar beside it has "Freunde" and "Anfragen".
-    expect(html).not.toContain("<nav");
+    expect(alone).not.toContain("Neue Nachricht");
   });
 
-  it("keeps Freunde and Anfragen reachable in the drawer without conversations", () => {
+  it("keeps Leute reachable in the drawer without conversations", () => {
     fixture.drawer = true;
     fixture.dms = [];
     const html = renderToStaticMarkup(<DmIndexPage />);
     expectFriendNav(html);
-    expect(html.indexOf("Anfragen")).toBeLessThan(
-      html.indexOf("Keine Direktnachrichten"),
+    expect(html.indexOf(">Leute<")).toBeLessThan(
+      html.indexOf("Noch keine Direktnachrichten."),
     );
-    expect(html).toContain("Freund hinzufügen</a>");
   });
 });

@@ -470,7 +470,7 @@ test("a failed invite step can say what the page showed: dialogs and the link fi
   const failed = state(null, [
     dialog(
       "E2E einladen",
-      "  Einladungslink konnte nicht erstellt werden.\n Erneut versuchen ",
+      "  Einladungslink nicht erstellt.\n Erneut versuchen ",
     ),
     dialog("Server erstellen", "Name", false),
   ]);
@@ -480,7 +480,7 @@ test("a failed invite step can say what the page showed: dialogs and the link fi
     {
       open: null,
       name: "E2E einladen",
-      text: "Einladungslink konnte nicht erstellt werden. Erneut versuchen",
+      text: "Einladungslink nicht erstellt. Erneut versuchen",
     },
     { open: false, name: "Server erstellen", text: "Name" },
   ]);

@@ -106,7 +106,7 @@ describe("voice diagnostics", () => {
   it("says when nothing is measured instead of drawing empty tables", () => {
     const html = renderToStaticMarkup(<VoiceDiagnostics />);
     expect(html).toContain("Keine laufende Messung</h3>");
-    expect(html).toContain("Werte gibt es, sobald du in einem Anruf bist.");
+    expect(html).toContain("Erst im Anruf verfügbar.");
     expect(html).not.toContain('<table class="connection-flows"');
   });
 

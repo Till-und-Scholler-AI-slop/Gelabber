@@ -17,19 +17,10 @@
   border-bottom: 1px solid var(--lr-border);
 }
 .friends-page__header h1 {
+  flex: 1;
   font: var(--lr-type-title-sm);
 }
-/* "Blockierte Personen" (GEL-285): at the header's end, away from the tabs. */
-.friends-page__blocked {
-  margin-left: auto;
-  color: var(--lr-muted);
-  font-size: 13px;
-}
-.friends-page__blocked:hover {
-  color: var(--lr-text);
-  text-decoration: underline;
-}
-/* "Freunde suchen" over Online and Alle, the magnifier inside the field. */
+/* "Freunde suchen" over the groups, the magnifier inside the field. */
 .friends-search {
   position: relative;
 }
@@ -55,24 +46,14 @@
   padding: 16px;
   overflow-y: auto;
 }
-.friends-empty,
-.friends-hint {
+.friends-none {
   color: var(--lr-muted);
-}
-/* The empty friend list, with "Freund hinzufügen" under its text. */
-div.friends-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
 }
 .friends-section-title {
   margin-bottom: 4px;
   color: var(--lr-muted);
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 .friend-list {
   display: flex;
@@ -129,7 +110,12 @@ div.friends-empty {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* "Gerade aktiv" (GEL-241): the channel over its server, who is there and
+.friend-row__handle {
+  color: var(--lr-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+/* "Im Anruf" (GEL-241): the channel over its server, who is there and
    the way in. */
 .active-call__icon {
   flex-shrink: 0;
@@ -186,11 +172,6 @@ div.friends-empty {
   flex-shrink: 0;
   gap: 6px;
 }
-.friend-add h2,
-.friend-code h2 {
-  margin-bottom: 8px;
-  font: var(--lr-type-title-sm);
-}
 .friend-add__row,
 .friend-code__row {
   display: flex;
@@ -202,53 +183,36 @@ div.friends-empty {
   flex: 1;
   min-width: 160px;
 }
+.friend-add + .friend-code {
+  margin-top: var(--lr-space-5);
+  padding-top: var(--lr-space-5);
+  border-top: 1px solid var(--lr-border);
+}
 .friend-code {
-  padding: 16px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 }
-.friend-code__hint {
-  margin-bottom: 10px;
-  color: var(--lr-muted);
-}
-/* The QR code of the friend link, with the link to select under it. */
-.friend-code__qr {
+.friend-code__main {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 12px;
+  min-width: 0;
 }
-.friend-code__qr .qr-code {
-  width: 180px;
-  max-width: 100%;
-  border-radius: var(--lr-radius-md);
+.friend-code h2 {
+  font: var(--lr-type-ui);
 }
-.friend-code__qr figcaption {
-  color: var(--lr-muted);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-/* "Neuen Code erstellen" with what it does to links and QR codes. */
-.friend-code__renew {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 12px;
-}
-.friend-code__renew .friend-code__hint {
-  margin-bottom: 0;
-  font-size: 13px;
+.friend-code .qr-code {
+  flex-shrink: 0;
+  width: 128px;
+  border-radius: var(--lr-radius-sm);
 }
 .friend-code__value {
-  padding: 4px 10px;
-  border-radius: var(--lr-radius);
-  background: var(--lr-selected);
   font-family: var(--lr-font-mono, ui-monospace, monospace);
-  font-size: 16px;
-  letter-spacing: 0.1em;
+  font-size: 20px;
+  letter-spacing: 0.06em;
   user-select: all;
 }
 .request-bar {

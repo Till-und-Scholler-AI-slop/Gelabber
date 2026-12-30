@@ -30,7 +30,7 @@ import { Avatar } from "./Avatar.tsx";
 import { SearchIcon } from "./Icons.tsx";
 import { isMac, keyNames } from "./shellShortcuts.ts";
 import { Button } from "./ui/Button.tsx";
-import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { Strip } from "./ui/Strip.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
 
@@ -288,7 +288,7 @@ function DayPicker({
         onEscape();
       }}
     >
-      <ChipGroup
+      <Strip
         label={t("search.dateKind")}
         options={DATE_KEYS.map((key) => ({
           value: key,

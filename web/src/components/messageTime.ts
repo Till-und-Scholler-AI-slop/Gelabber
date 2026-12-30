@@ -11,8 +11,8 @@ import type { Message } from "../messages/types.ts";
 const dayKey = (iso: string) => localDay(new Date(iso));
 
 export function dayBreak(
-  previous: Message | undefined,
-  message: Message,
+  previous: Pick<Message, "created_at"> | undefined,
+  message: Pick<Message, "created_at">,
 ): boolean {
   return (
     !previous || dayKey(previous.created_at) !== dayKey(message.created_at)

@@ -58,7 +58,7 @@ const MODIFIERS = [
   ["meta", "Meta"],
 ] as const satisfies readonly (readonly [Modifier, string])[];
 
-/** Mute, deafen and the own Live start on Strg+Umschalt (⌘⇧ on a Mac) and
+/** Mute, deafen and the own Live start on Strg+Umschalt (⇧⌘ on a Mac) and
  * these keys; the others start with none. */
 const DEFAULT_CODES: Partial<Record<CallAction, string>> = {
   mute: "KeyM",
@@ -377,16 +377,14 @@ export function keptKeyLabel(label: unknown): string {
 }
 
 /** The keys one by one, with the shortcut sheet's names: Strg, Alt,
- * Umschalt, Super, then the key; on a Mac ⌘⌃⌥⇧ first. */
+ * Umschalt, Super, then the key; on a Mac ⌃⌥⇧⌘, as its menus print them. */
 export function bindingKeys(
   binding: KeyBinding,
   label: string,
   mac: boolean = isMac(),
 ): string[] {
   const names = keyNames(mac);
-  const order: readonly Modifier[] = mac
-    ? ["meta", "ctrl", "alt", "shift"]
-    : ["ctrl", "alt", "shift", "meta"];
+  const order: readonly Modifier[] = ["ctrl", "alt", "shift", "meta"];
   const own = ownModifier(binding.code);
   return [
     ...order.filter((m) => binding[m] && own !== m).map((m) => names[m]),
@@ -394,7 +392,7 @@ export function bindingKeys(
   ];
 }
 
-/** The keys as one text: "Strg+Umschalt+M", on a Mac "⌘⇧M". */
+/** The keys as one text: "Strg+Umschalt+M", on a Mac "⇧⌘M". */
 export function bindingText(keys: readonly string[], mac: boolean = isMac()) {
   return keys.join(mac ? "" : "+");
 }

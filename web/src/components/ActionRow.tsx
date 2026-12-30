@@ -1,72 +1,51 @@
 import { useId, type ReactNode } from "react";
 
-import type { SettingsSection } from "../pages/settingsAreas.ts";
-import { useSettingsSection } from "../pages/settingsSection.ts";
+import "./settingsRows.css";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
 import type { InlineStatusValue } from "./ui/useInlineStatus.ts";
 
-/** Title and hint on the left, the row's button on the right. */
+/** A setting in a list (SettingsRows.tsx): the name and its hint on the
+ * left, the row's button on the right. */
 export function ActionRow({
-  section,
+  setting,
   title,
   badge,
   hint,
-  status,
+  status = null,
   action,
   children,
 }: {
-  /** The title is this section's heading, which an address can open. */
-  section?: SettingsSection;
+  /** What an address names (pages/settingsSearch.ts). */
+  setting?: string;
   title: string;
-  /** A tag after the title, such as "Dieses Gerät". */
+  /** A tag after the title, such as "Neu". */
   badge?: ReactNode;
-  hint: string;
-  status: InlineStatusValue;
-  action: (describedBy: string) => ReactNode;
+  hint?: ReactNode;
+  status?: InlineStatusValue;
+  action?: (describedBy: string) => ReactNode;
   children?: ReactNode;
 }) {
   const id = useId();
-  const titleId = section ?? `${id}-title`;
-  const heading = (
-    <>
-      {title}
-      {badge}
-    </>
-  );
   return (
-    <li className="settings-action-row">
-      <div className="settings-action-row__text">
-        {section ? (
-          <SectionTitle section={section}>{heading}</SectionTitle>
-        ) : (
-          <span id={titleId} className="settings-action-row__title">
-            {heading}
-          </span>
-        )}
-        <span id={`${id}-hint`} className="settings-hint">
-          {hint}
+    <li className="setting-row" data-setting={setting}>
+      <div className="setting-row__text">
+        <span id={`${id}-title`} className="setting-row__title">
+          {title}
+          {badge}
         </span>
+        {hint ? (
+          <span id={`${id}-hint`} className="setting-hint">
+            {hint}
+          </span>
+        ) : null}
         <InlineStatus status={status} />
       </div>
-      {action(`${titleId} ${id}-hint`)}
+      {action ? (
+        <div className="setting-row__control">
+          {action(hint ? `${id}-title ${id}-hint` : `${id}-title`)}
+        </div>
+      ) : null}
       {children}
     </li>
-  );
-}
-
-function SectionTitle({
-  section,
-  children,
-}: {
-  section: SettingsSection;
-  children: ReactNode;
-}) {
-  return (
-    <h4
-      {...useSettingsSection<HTMLHeadingElement>(section)}
-      className="settings-action-row__title"
-    >
-      {children}
-    </h4>
   );
 }

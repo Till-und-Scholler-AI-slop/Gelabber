@@ -494,7 +494,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><div role="radiogroup" aria-label="Ansicht" class="ui-strip voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-room-summary");

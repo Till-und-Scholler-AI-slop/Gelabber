@@ -58,7 +58,7 @@ import {
   UsersIcon,
 } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { useMediaQuery } from "../components/useMediaQuery.ts";
 import { setMemberPanelVideo } from "../components/memberPanelState.ts";
@@ -1100,7 +1100,7 @@ export function VoiceRoom({
           )
         ) : null}
         {views && !compact ? (
-          <ChipGroup
+          <Strip
             label={t("room.viewLabel")}
             className="voice-stage-views"
             value={views.view}

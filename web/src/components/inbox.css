@@ -211,9 +211,7 @@
 }
 .inbox-group__name {
   color: var(--lr-muted);
-  font: 600 12px / 1.4 var(--lr-font);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font: 500 12px / 1.4 var(--lr-font);
 }
 .inbox-unread {
   display: flex;

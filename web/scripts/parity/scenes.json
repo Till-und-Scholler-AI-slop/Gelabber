@@ -107,7 +107,7 @@
       "path": "/s/{home}/settings",
       "user": "lena",
       "before": "bot lena home Wetterfrosch Morgen wird es sonnig.",
-      "actions": [{ "link": "Bots" }, { "wait": 300 }]
+      "actions": [{ "link": "Bots und Webhooks" }, { "wait": 300 }]
     },
     {
       "name": "message-bot",
@@ -361,7 +361,7 @@
       "user": "lena",
       "actions": [
         {
-          "link": "Gefahrenzone"
+          "link": "Weitergeben oder löschen"
         },
         {
           "wait": 300
@@ -2221,7 +2221,7 @@
           "click": "Anrufeinstellungen"
         },
         {
-          "clicktext": "Alle Audioeinstellungen →"
+          "clicktext": "Alle Audioeinstellungen"
         }
       ]
     },
@@ -2833,7 +2833,7 @@
           "click": "Call settings"
         },
         {
-          "clicktext": "All audio settings →"
+          "clicktext": "All audio settings"
         }
       ]
     },
@@ -3428,7 +3428,7 @@
       "user": "lena",
       "actions": [
         {
-          "placeholder": "Nach Name oder Beschreibung suchen"
+          "placeholder": "Server suchen"
         },
         {
           "type": "rust"
@@ -3540,13 +3540,13 @@
       "user": "lena",
       "actions": [
         {
-          "link": "Gefahrenzone"
+          "link": "Weitergeben oder löschen"
         },
         {
           "wait": 300
         },
         {
-          "click": "Übergeben…"
+          "click": "Übergeben …"
         }
       ]
     },

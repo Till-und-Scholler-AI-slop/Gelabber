@@ -1,12 +1,17 @@
-// The server settings section "Statistik" (GEL-288): how many joined, left,
-// asked to join and took part per week, and the busiest channels. The charts
-// show every number they draw; the table has the same ones for whoever does
-// not see them.
+// Server settings › Statistik (GEL-288): how many took part last week in one
+// sentence, one chart of the weeks, and the busiest channels. The chart shows
+// every number it draws; a table has the same ones for whoever does not see
+// it.
 
-import type { CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 
+import { InfoIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
-import { useT } from "../i18n/catalog.ts";
+import { SettingsGroup } from "../components/SettingsRows.tsx";
+import { IconButton } from "../components/ui/IconButton.tsx";
+import { Popover } from "../components/ui/Popover.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
+import { translate, useT } from "../i18n/catalog.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatDate, formatNumber } from "../i18n/format.ts";
 import { useServerStats } from "../servers/queries.ts";
@@ -36,9 +41,43 @@ function Bar({ count, top }: { count: StatsCount; top: number }) {
 const weekLabel = (week: string) =>
   formatDate(week, { day: "2-digit", month: "2-digit", timeZone: "UTC" });
 
+/** "43 waren letzte Woche aktiv, 2 mehr als in der Woche davor": the last
+ * week that is over, or in the first one what there is of it. What is not
+ * told is not compared either. */
+export function lastWeekSaid(weeks: readonly StatsWeek[]): string {
+  const said = (count: StatsCount) =>
+    count === null
+      ? translate(serverSettings, "stats.saidFew")
+      : count === 0
+        ? translate(serverSettings, "stats.saidNobody")
+        : translate(serverSettings, "stats.saidWere", {
+            count: formatNumber(count),
+          });
+  const [before, last, now] = [3, 2, 1].map((back) => weeks.at(-back));
+  if (!last)
+    return translate(serverSettings, "stats.saidNow", {
+      active: said(now?.active_members ?? 0),
+    });
+  const count = last.active_members;
+  const active = said(count);
+  const earlier = before?.active_members ?? null;
+  if ((!count && !earlier) || count === null || earlier === null)
+    return translate(serverSettings, "stats.saidLast", { active });
+  if (count === earlier)
+    return translate(serverSettings, "stats.saidSame", { active });
+  return translate(
+    serverSettings,
+    count > earlier ? "stats.saidMore" : "stats.saidFewer",
+    { active, count: formatNumber(Math.abs(count - earlier)) },
+  );
+}
+
 export function StatsPanel({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const { data, error, isFetching, refetch } = useServerStats(server.id);
+  const [explained, setExplained] = useState(false);
+  const info = useRef<HTMLButtonElement>(null);
+  const [picked, setPicked] = useState<Measure["key"]>("active_members");
   if (!data)
     return error ? (
       <LoadError
@@ -51,27 +90,52 @@ export function StatsPanel({ server }: { server: ServerDetail }) {
     );
 
   const measures: Measure[] = [
-    {
-      key: "active_members",
-      label: t("stats.active"),
-      hint: t("stats.activeHint"),
-    },
+    { key: "active_members", label: t("stats.active") },
     { key: "joins", label: t("stats.joins") },
-    { key: "leaves", label: t("stats.leaves"), hint: t("stats.leavesHint") },
+    { key: "leaves", label: t("stats.leaves") },
     ...(data.takes_requests
       ? [{ key: "requests", label: t("stats.requests") } as const]
       : []),
   ];
+  const measure = measures.find(({ key }) => key === picked) ?? measures[0]!;
+  const counted = t("stats.since", {
+    date: formatDate(data.since, { dateStyle: "medium" }),
+  });
   return (
     <div className="server-stats">
-      <p className="settings-hint">
-        {t("stats.since", {
-          date: formatDate(data.since, { dateStyle: "medium" }),
-        })}
-      </p>
-      {measures.map((measure) => (
-        <WeeklyChart key={measure.key} measure={measure} weeks={data.weeks} />
-      ))}
+      <div>
+        <h2 className="server-stats-said">
+          {lastWeekSaid(data.weeks)}
+          <IconButton
+            ref={info}
+            size="sm"
+            label={t("stats.howCounted")}
+            icon={<InfoIcon size={16} />}
+            aria-expanded={explained}
+            onClick={() => setExplained((open) => !open)}
+          />
+        </h2>
+        <Popover
+          open={explained}
+          onClose={() => setExplained(false)}
+          anchor={info}
+          label={t("stats.howCounted")}
+          className="server-stats-info"
+          sheet={false}
+        >
+          <p tabIndex={-1}>{counted}</p>
+        </Popover>
+        <Strip
+          label={t("stats.shown")}
+          options={measures.map(({ key, label }) => ({ value: key, label }))}
+          value={measure.key}
+          onChange={setPicked}
+        />
+        <WeeklyChart measure={measure} weeks={data.weeks} />
+        <div className="sr-only">
+          <WeeklyTable measures={measures} weeks={data.weeks} />
+        </div>
+      </div>
       <BusyList
         title={t("stats.textChannels")}
         empty={t("stats.noMessages")}
@@ -92,10 +156,6 @@ export function StatsPanel({ server }: { server: ServerDetail }) {
           count === null ? t("stats.fewMinutes") : t("stats.minutes", { count })
         }
       />
-      <details className="server-stats-table">
-        <summary>{t("stats.table")}</summary>
-        <WeeklyTable measures={measures} weeks={data.weeks} />
-      </details>
     </div>
   );
 }
@@ -103,11 +163,10 @@ export function StatsPanel({ server }: { server: ServerDetail }) {
 type Measure = {
   key: Exclude<keyof StatsWeek, "week">;
   label: string;
-  hint?: string;
 };
 
 function WeeklyChart({
-  measure: { key, label, hint },
+  measure: { key },
   weeks,
 }: {
   measure: Measure;
@@ -115,11 +174,7 @@ function WeeklyChart({
 }) {
   const top = most(weeks.map((week) => week[key]));
   return (
-    <figure className="server-stats-chart">
-      <figcaption>
-        <h3>{label}</h3>
-        {hint ? <p className="settings-hint">{hint}</p> : null}
-      </figcaption>
+    <div className="server-stats-chart">
       <div className="server-stats-weeks" aria-hidden="true">
         {weeks.map((week) => (
           <div key={week.week} className="server-stats-week">
@@ -135,7 +190,7 @@ function WeeklyChart({
           </div>
         ))}
       </div>
-    </figure>
+    </div>
   );
 }
 
@@ -148,39 +203,38 @@ function WeeklyTable({
 }) {
   const t = useT(serverSettings);
   return (
-    <div className="server-stats-table__scroll">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">{t("stats.week")}</th>
-            {measures.map(({ key, label }) => (
-              <th key={key} scope="col">
-                {label}
-              </th>
+    <table>
+      <caption>{t("stats.table")}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{t("stats.week")}</th>
+          {measures.map(({ key, label }) => (
+            <th key={key} scope="col">
+              {label}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {weeks.map((week) => (
+          <tr key={week.week}>
+            <th scope="row">
+              {formatDate(week.week, {
+                dateStyle: "medium",
+                timeZone: "UTC",
+              })}
+            </th>
+            {measures.map(({ key }) => (
+              <td key={key}>
+                {week[key] === null
+                  ? t("stats.fewer")
+                  : formatNumber(week[key])}
+              </td>
             ))}
           </tr>
-        </thead>
-        <tbody>
-          {weeks.map((week) => (
-            <tr key={week.week}>
-              <th scope="row">
-                {formatDate(week.week, {
-                  dateStyle: "medium",
-                  timeZone: "UTC",
-                })}
-              </th>
-              {measures.map(({ key }) => (
-                <td key={key}>
-                  {week[key] === null
-                    ? t("stats.fewer")
-                    : formatNumber(week[key])}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -204,10 +258,9 @@ function BusyList({
   });
   const top = most(rows.map((row) => row.count));
   return (
-    <section className="server-stats-busy">
-      <h3>{title}</h3>
+    <SettingsGroup title={title}>
       {rows.length === 0 ? <p className="settings-hint">{empty}</p> : null}
-      <ol>
+      <ol className="server-stats-busy">
         {rows.map(({ id, name, count }) => (
           <li key={id}>
             <span className="server-stats-busy__name">{name}</span>
@@ -218,6 +271,6 @@ function BusyList({
           </li>
         ))}
       </ol>
-    </section>
+    </SettingsGroup>
   );
 }

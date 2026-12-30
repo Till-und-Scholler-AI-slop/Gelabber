@@ -103,30 +103,37 @@ const rows = () =>
     .map((row) => row.textContent);
 const name = page.getByRole("textbox", { name: "Name" });
 
+/** Picks `item` in the menu of the emoji `name`. */
+const fromMenu = async (name: string, item: string) => {
+  await userEvent.click(page.getByRole("button", { name }));
+  await userEvent.click(page.getByRole("menuitem", { name: item }));
+};
+
 describe("a server's own emoji in its settings (GEL-349)", () => {
-  it("lists name, uploader and date to every member, and no way to change them", async () => {
+  it("lists each with its uploader and date, to who may change them", async () => {
     await show(
-      ["send_messages"],
+      ["manage_server"],
       [emoji("e1", "fest", "u1"), emoji("e2", "party", null)],
     );
-    expect(rows()).toEqual([":fest:Ada · 19.12.2026", ":party:19.12.2026"]);
-    await expect.element(page.getByText("2 von 50")).toBeVisible();
-    expect(page.getByRole("button").elements()).toEqual([]);
+    expect(rows()).toEqual([":fest:", ":party:", "Hinzufügen"]);
+    await expect
+      .element(page.getByRole("button", { name: ":fest:" }))
+      .toHaveAttribute("title", "Ada, 19.12.2026");
+    await expect
+      .element(page.getByRole("button", { name: ":party:" }))
+      .toHaveAttribute("title", "19.12.2026");
   });
 
   it("adds one, named after its file and scaled down whole", async () => {
     await show(["manage_server"], []);
-    await expect
-      .element(page.getByText("Dieser Server hat noch keine eigenen Emojis."))
-      .toBeVisible();
     sent.api.mockResolvedValueOnce(emoji("e1", "party_time", "u1"));
     await pick(await file("party time.png", 256, 64));
     await expect.element(name).toHaveValue("party_time");
     await userEvent.click(
-      page.getByRole("button", { name: "Hinzufügen", exact: true }),
+      page.getByRole("dialog").getByRole("button", { name: "Hinzufügen" }),
     );
     await vi.waitFor(() =>
-      expect(rows()).toEqual([":party_time:Ada · 19.12.2026"]),
+      expect(rows()).toEqual([":party_time:", "Hinzufügen"]),
     );
     const [path, request] = sent.api.mock.calls[0]!;
     expect(path).toBe("/servers/s1/emoji?name=party_time");
@@ -139,11 +146,9 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
     await show(["manage_server"], [emoji("e1", "party", "u1")]);
     await pick(await file("p.png", 32, 32));
     await userEvent.click(
-      page.getByRole("button", { name: "Hinzufügen", exact: true }),
+      page.getByRole("dialog").getByRole("button", { name: "Hinzufügen" }),
     );
-    await expect
-      .element(page.getByText(/^Nur 2 bis 32 Buchstaben/))
-      .toBeVisible();
+    await expect.element(page.getByText(/^2 bis 32 Buchstaben/)).toBeVisible();
     expect(sent.api).not.toHaveBeenCalled();
     sent.api.mockRejectedValueOnce(
       new ApiError("validation_failed", 422, "taken", { name: "taken" }),
@@ -172,12 +177,10 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
   it("renames and, after a question, deletes", async () => {
     await show(["manage_server"], [emoji("e1", "party", "u1")]);
     sent.api.mockResolvedValueOnce(emoji("e1", "fest", "u1"));
-    await userEvent.click(
-      page.getByRole("button", { name: ":party: umbenennen" }),
-    );
+    await fromMenu(":party:", "Emoji umbenennen");
     await name.fill("fest");
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(page.getByRole("button", { name: ":fest: löschen" }));
+    await fromMenu(":fest:", "Löschen");
     expect(sent.api.mock.calls).toEqual([
       ["/servers/s1/emoji/e1", { method: "PATCH", body: { name: "fest" } }],
     ]);
@@ -185,7 +188,7 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
     await userEvent.click(
       page.getByRole("button", { name: "Löschen", exact: true }),
     );
-    await vi.waitFor(() => expect(rows()).toEqual([]));
+    await vi.waitFor(() => expect(rows()).toEqual(["Hinzufügen"]));
     expect(sent.api).toHaveBeenLastCalledWith("/servers/s1/emoji/e1", {
       method: "DELETE",
     });
@@ -216,9 +219,7 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
       <AuditLog server={detail(["manage_server"], list)} />,
     );
     await expect.element(page.getByText("Noch keine Einträge.")).toBeVisible();
-    await userEvent.click(
-      page.getByRole("button", { name: ":party: löschen" }),
-    );
+    await fromMenu(":party:", "Löschen");
     await userEvent.click(
       page.getByRole("button", { name: "Löschen", exact: true }),
     );
@@ -232,11 +233,9 @@ describe("a server's own emoji in its settings (GEL-349)", () => {
       emoji(`e${n}`, `n_${n}`, "u1"),
     );
     await show(["manage_server"], full);
+    await expect.element(page.getByText("Höchstens 50 Emojis.")).toBeVisible();
     await expect
-      .element(page.getByText("Dieser Server hat schon 50 Emojis."))
-      .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Emoji hinzufügen" }))
-      .toBeDisabled();
+      .element(page.getByRole("button", { name: "Hinzufügen" }))
+      .not.toBeInTheDocument();
   });
 });

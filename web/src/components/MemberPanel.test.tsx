@@ -115,7 +115,7 @@ describe("member panel", () => {
     expect(rows[1]).toContain(
       'aria-label="Profil von Member 00002, Deaktiviert"',
     );
-    expect(rows[1]).toContain("<small> · Deaktiviert</small>");
+    expect(rows[1]).toContain("<small> (Deaktiviert)</small>");
     expect(rows[0]).not.toContain("Deaktiviert");
   });
 

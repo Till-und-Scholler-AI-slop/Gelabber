@@ -10,8 +10,10 @@ const HOUR = 3_600_000;
 
 describe("invite text", () => {
   it("counts uses against the limit, or against none", () => {
-    expect(inviteUses({ uses: 3, max_uses: null })).toBe("3/∞ benutzt");
-    expect(inviteUses({ uses: 1, max_uses: 5 })).toBe("1/5 benutzt");
+    expect(inviteUses({ uses: 0, max_uses: null })).toBe("Noch nicht benutzt");
+    expect(inviteUses({ uses: 1, max_uses: null })).toBe("1-mal benutzt");
+    expect(inviteUses({ uses: 3, max_uses: null })).toBe("3-mal benutzt");
+    expect(inviteUses({ uses: 1, max_uses: 5 })).toBe("1 von 5 benutzt");
   });
 
   it("says when the link runs out in words", () => {
@@ -30,7 +32,7 @@ describe("invite text", () => {
         { uses: 3, max_uses: null, expires_at: after(6 * 24 * HOUR) },
         now,
       ),
-    ).toBe("3/∞ benutzt · läuft in 6 Tagen ab");
+    ).toBe("3-mal benutzt, läuft in 6 Tagen ab");
   });
 });
 
@@ -39,7 +41,10 @@ describe("invite text in English", () => {
 
   it("counts uses and says when the link runs out", () => {
     setLocale("en", { persist: false });
-    expect(inviteUses({ uses: 1, max_uses: 5 })).toBe("1/5 used");
+    expect(inviteUses({ uses: 0, max_uses: null })).toBe("Not used yet");
+    expect(inviteUses({ uses: 1, max_uses: null })).toBe("Used once");
+    expect(inviteUses({ uses: 3, max_uses: null })).toBe("Used 3 times");
+    expect(inviteUses({ uses: 1, max_uses: 5 })).toBe("1 of 5 used");
     expect(inviteExpiry(null, now)).toBe("never expires");
     expect(inviteExpiry(after(6 * 24 * HOUR), now)).toBe("expires in 6 days");
     expect(inviteExpiry(after(5 * HOUR), now)).toBe("expires in 5 hours");

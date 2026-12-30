@@ -91,7 +91,12 @@ describe("feedback dialog", () => {
     await userEvent.click(opener);
     for (const typed of ["", "   "]) {
       await userEvent.fill(text, typed);
-      await userEvent.click(dialog.getByRole("button", { name: "Senden" }));
+      await expect
+        .element(dialog.getByRole("button", { name: "Senden" }))
+        .toHaveAttribute("aria-disabled", "true");
+      // A form with one text area sends on the button alone; this is how an
+      // assistive tool or a script would press it.
+      (text.element() as HTMLTextAreaElement).form!.requestSubmit();
       await expect
         .element(text)
         .toHaveAccessibleDescription(/Schreib ein paar Worte\./);
@@ -114,10 +119,7 @@ describe("feedback dialog", () => {
     );
     await expect
       .element(text)
-      .toHaveAttribute(
-        "placeholder",
-        "Was ist passiert, und was hättest du erwartet?",
-      );
+      .toHaveAttribute("placeholder", "Was ist passiert?");
 
     await userEvent.fill(text, "Der Ton bricht ab.");
     await userEvent.click(dialog.getByRole("button", { name: "Senden" }));
@@ -179,6 +181,7 @@ describe("the last call's diagnostics", () => {
     const { dialog, box, send } = await problem();
     await expect.element(box).not.toBeChecked();
     await userEvent.click(box);
+    await userEvent.click(dialog.getByText("Mit App-Version und Seite"));
     await expect
       .element(dialog.getByRole("term").filter({ hasText: "Diagnose" }))
       .toBeVisible();
@@ -226,9 +229,7 @@ describe("feedback dialog, as read out", () => {
     const { dialog } = await opened();
     await expect
       .element(dialog)
-      .toHaveAccessibleDescription(
-        "Sag den Betreibern dieser Instanz, was dir auffällt.",
-      );
+      .toHaveAccessibleDescription("Geht an den Betreiber.");
   });
 
   it("offers the three kinds as one radio group, Idee chosen and the one Tab stop", async () => {
@@ -261,10 +262,7 @@ describe("feedback dialog, as read out", () => {
     await userEvent.click(dialog.getByRole("radio", { name: "Problem" }));
     await expect
       .element(text)
-      .toHaveAttribute(
-        "placeholder",
-        "Was ist passiert, und was hättest du erwartet?",
-      );
+      .toHaveAttribute("placeholder", "Was ist passiert?");
     await userEvent.click(dialog.getByRole("radio", { name: "Lob" }));
     await expect
       .element(text)
@@ -289,6 +287,7 @@ describe("feedback dialog, as read out", () => {
 
   it("shows exactly what is sent along", async () => {
     const { dialog, text } = await opened();
+    await userEvent.click(dialog.getByText("Mit App-Version und Seite"));
     const shown = (role: "term" | "definition") =>
       dialog
         .getByRole(role)
@@ -316,12 +315,6 @@ describe("feedback dialog, as read out", () => {
       "Deutsch",
       context.page,
     ]);
-    await expect
-      .element(
-        dialog.getByText(
-          "Sonst nichts: keine Protokolle, keine weiteren Daten.",
-        ),
-      )
-      .toBeVisible();
+    await expect.element(dialog.getByText("Sonst nichts.")).toBeVisible();
   });
 });

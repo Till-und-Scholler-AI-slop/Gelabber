@@ -76,10 +76,10 @@ describe("typing store", () => {
 
   it("formats German typing copy", () => {
     expect(formatTyping([])).toBe("");
-    expect(formatTyping(["Ada"])).toBe("Ada tippt…");
-    expect(formatTyping(["Ada", "Bob"])).toBe("Ada und Bob tippen…");
+    expect(formatTyping(["Ada"])).toBe("Ada tippt …");
+    expect(formatTyping(["Ada", "Bob"])).toBe("Ada und Bob tippen …");
     expect(formatTyping(["Ada", "Bob", "Cy"])).toBe(
-      "Ada, Bob und 1 weitere tippen…",
+      "Ada, Bob und 1 weitere tippen …",
     );
   });
 

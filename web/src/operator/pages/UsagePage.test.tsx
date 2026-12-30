@@ -99,7 +99,7 @@ describe("Auslastung", () => {
     const body = htmlText(html);
     expect(html).toContain(">Auslastung</h1>");
     expect(body).toContain(
-      `Registrierung: nur mit Einladung · Stand: ${formatDate(usage.generated_at, { dateStyle: "medium", timeStyle: "short" })}`,
+      `Registrierung: nur mit Einladung. Stand: ${formatDate(usage.generated_at, { dateStyle: "medium", timeStyle: "short" })}`,
     );
     expect(html).toContain('<h2 id="operator-usage-now">Jetzt</h2>');
     expect(html).toContain("<dt>Sockets dieses API-Prozesses</dt><dd>61</dd>");
@@ -112,7 +112,7 @@ describe("Auslastung", () => {
     fixture.result = { isError: true };
     const html = render();
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Die Auslastung konnte nicht geladen werden.");
+    expect(html).toContain("Auslastung nicht geladen.");
   });
 
   it("speaks English", () => {
@@ -120,7 +120,7 @@ describe("Auslastung", () => {
     fixture.result = { data: { ...usage, registration: "open" } };
     const body = htmlText(render());
     expect(body).toContain("Usage");
-    expect(body).toContain("Registration: open to everyone · As of");
+    expect(body).toContain("Registration: open to everyone. As of");
     expect(body).toContain("Attachments of sent messages 6.8 GB");
     expect(body).toContain("Accounts in total 1,234");
     expect(body).toContain("Sockets of this API process 61");

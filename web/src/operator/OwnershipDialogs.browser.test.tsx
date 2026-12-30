@@ -101,7 +101,7 @@ async function fillEverything(
   abend: Locator,
   keller: Locator,
 ) {
-  await userEvent.click(abend.getByRole("radio", { name: "Übertragen" }));
+  await userEvent.click(abend.getByRole("radio", { name: "Übergeben" }));
   await userEvent.selectOptions(
     dialog.getByLabelText("Neuer Inhaber"),
     "Ben (ben@example.test)",
@@ -123,11 +123,11 @@ describe("deleting an account", () => {
     await expect.element(submit).toBeDisabled();
     // Nobody else is in Keller: it can only be deleted.
     await expect
-      .element(keller.getByRole("radio", { name: "Übertragen" }))
+      .element(keller.getByRole("radio", { name: "Übergeben" }))
       .toBeDisabled();
     await expect.element(dialog.getByText("3 Mitglieder")).toBeVisible();
 
-    await userEvent.click(abend.getByRole("radio", { name: "Übertragen" }));
+    await userEvent.click(abend.getByRole("radio", { name: "Übergeben" }));
     await userEvent.click(keller.getByRole("radio", { name: "Löschen" }));
     await userEvent.fill(
       dialog.getByLabelText("Adresse des Kontos zur Bestätigung"),
@@ -199,9 +199,9 @@ describe("transferring a server", () => {
         onClose={onClose}
       />,
     );
-    const dialog = page.getByRole("dialog", { name: "Abend übertragen" });
+    const dialog = page.getByRole("dialog", { name: "Abend übergeben" });
     const submit = dialog.getByRole("button", {
-      name: "Inhaberschaft übertragen",
+      name: "Server übergeben",
     });
     await expect.element(submit).toBeDisabled();
     await userEvent.selectOptions(
@@ -238,7 +238,7 @@ describe("transferring a server", () => {
       />
     );
     const screen = await render(dialogOf());
-    const dialog = page.getByRole("dialog", { name: "Abend übertragen" });
+    const dialog = page.getByRole("dialog", { name: "Abend übergeben" });
     const picker = dialog.getByLabelText("Neuer Inhaber");
     await expect.element(picker).toBeEnabled();
     fixture.loading = "ada";
@@ -271,12 +271,12 @@ describe("transferring a server", () => {
         onClose={vi.fn()}
       />,
     );
-    const dialog = page.getByRole("dialog", { name: "Abend übertragen" });
+    const dialog = page.getByRole("dialog", { name: "Abend übergeben" });
     const picker = dialog.getByLabelText("Neuer Inhaber");
     await userEvent.selectOptions(picker, "Ben (ben@example.test)");
     await userEvent.fill(dialog.getByLabelText("Notiz für das Protokoll"), "x");
     await userEvent.click(
-      dialog.getByRole("button", { name: "Inhaberschaft übertragen" }),
+      dialog.getByRole("button", { name: "Server übergeben" }),
     );
     await expect
       .element(picker)

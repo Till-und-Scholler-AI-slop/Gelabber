@@ -28,8 +28,8 @@ const week = {
   admits_directly: false,
 } satisfies Invite;
 
+let n = 0;
 function setup(own = vi.fn(() => Promise.resolve<Invite[]>([]))) {
-  let n = 0;
   const answers: {
     resolve: (invite: Invite) => void;
     reject: (error: Error) => void;
@@ -79,6 +79,23 @@ describe("an invite dialog's links", () => {
     session.handOut();
     session.close();
     expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps a link that was copied where someone else shows it too", async () => {
+    // The overview's first steps made it, the dialog over them copied it.
+    const page = setup();
+    page.session.request(WEEK, false);
+    const link = { ...week, code: "zweimalgezeigt" };
+    (await page.answer(0)).resolve(link);
+    await vi.waitFor(() => expect(page.shown).toHaveBeenCalled());
+    const dialog = setup(vi.fn(() => Promise.resolve<Invite[]>([link])));
+    dialog.session.request(WEEK, false);
+    await vi.waitFor(() => expect(dialog.shown).toHaveBeenCalled());
+    dialog.session.handOut();
+    dialog.session.close();
+    page.session.close();
+    expect(page.revoke).not.toHaveBeenCalled();
+    expect(dialog.revoke).not.toHaveBeenCalled();
   });
 
   it("revokes a link that arrives after the dialog closed", async () => {

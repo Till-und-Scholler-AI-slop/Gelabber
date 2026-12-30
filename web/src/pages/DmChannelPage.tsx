@@ -54,7 +54,7 @@ import { useTypingInput } from "../ws/useLive.ts";
 import { notify } from "../components/toasts.ts";
 import { usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { ClosedBar } from "../blocks/ClosedBar.tsx";
-import { RequestBar } from "../friends/RequestsPage.tsx";
+import { RequestBar } from "../friends/MessageRequests.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";

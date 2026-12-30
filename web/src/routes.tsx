@@ -16,7 +16,7 @@ import { safeRedirect } from "./auth/redirect.ts";
 import { deletionDate } from "./auth/restore.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
 import { currentUserId, takeStamp } from "./auth/scope.ts";
-import { SECURITY_PATH } from "./auth/signInMethods.ts";
+import { DEVICES_PATH, SECURITY_PATH } from "./auth/signInMethods.ts";
 import {
   ensureSession,
   isSessionEndReason,
@@ -31,7 +31,6 @@ import { ChannelPage } from "./pages/ChannelPage.tsx";
 import { DmChannelPage } from "./pages/DmChannelPage.tsx";
 import { DmIndexPage } from "./pages/DmIndexPage.tsx";
 import { FriendsPage } from "./friends/FriendsPage.tsx";
-import { RequestsPage } from "./friends/RequestsPage.tsx";
 import { OperatorConversationPage } from "./operatorMessages/OperatorConversation.tsx";
 import { parseFriendCode } from "./friends/code.ts";
 import { validateFriendsSearch } from "./friends/search.ts";
@@ -40,7 +39,8 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
 import { TemplatePage } from "./pages/TemplatePage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
-import { NotFoundCard, NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { NotFound, NotFoundCard } from "./pages/NotFound.tsx";
+import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 import { PasskeySignInPage } from "./pages/PasskeySignInPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.tsx";
@@ -50,9 +50,8 @@ import { SignInCodePage } from "./pages/SignInCodePage.tsx";
 import { SignInNamePage } from "./pages/SignInNamePage.tsx";
 import {
   DEFAULT_SETTINGS_AREA,
-  isSettingsArea,
-  settingsAreaAlias,
   settingsListFirst,
+  settingsPlace,
 } from "./pages/settingsAreas.ts";
 import { recordSettingsOrigin } from "./pages/settingsClose.ts";
 import {
@@ -72,6 +71,7 @@ import { validateDiscoverSearch } from "./discover/search.ts";
 import { validateConversationSearch } from "./messages/appLinks.ts";
 import { requestMessageJump } from "./messages/messageJump.ts";
 import { queryClient } from "./queryClient.ts";
+import { openJoinDialog } from "./servers/joinDialog.ts";
 import { placeFromPath, useLastPlace } from "./servers/lastPlace.ts";
 import { SharePage } from "./share/SharePage.tsx";
 import {
@@ -198,10 +198,10 @@ export function signedInTarget(search: AuthSearch): string {
   if (!search.oidc_error) return target;
   // Also from the Konto löschen dialog, which comes back with `?delete=1`.
   const [path, query] = target.split("?", 2);
-  if (path !== SECURITY_PATH) return target;
+  if (path !== SECURITY_PATH && path !== DEVICES_PATH) return target;
   const params = new URLSearchParams(query);
   params.set("oidc_error", search.oidc_error);
-  return `${SECURITY_PATH}?${params}`;
+  return `${path}?${params}`;
 }
 
 // The profile became the first settings area; old links and bookmarks land
@@ -231,7 +231,7 @@ const approveDeviceRoute = createRoute({
   },
 });
 
-// A friend link (GEL-285) opens "Hinzufügen" with its code in the field;
+// A friend link (GEL-285) opens "Freund hinzufügen" with its code in the field;
 // the workspace guard sends a signed-out visitor through the sign-in first,
 // and back. A code that cannot be one is left out.
 const friendLinkRoute = createRoute({
@@ -309,12 +309,27 @@ const confirmEmailRoute = createRoute({
   component: ConfirmEmailPage,
 });
 
+/** The address of the workspace page on screen, or the start page. */
+function openWorkspacePage(): string {
+  const { matches, resolvedLocation } = router.state;
+  return resolvedLocation &&
+    matches.some((match) => match.routeId === "/workspace")
+    ? resolvedLocation.href
+    : "/";
+}
+
 const inviteRoute = createRoute({
   getParentRoute: () => authLayout,
   path: "/invite/$code",
   // Most people opening an invite have no account yet: the page shows them
-  // the server first (GEL-123).
-  beforeLoad: () => ensureSession(),
+  // the server first (GEL-123). Signed in, it opens as a dialog over the
+  // page that is open.
+  beforeLoad: async ({ params, preload }) => {
+    await ensureSession();
+    if (preload || useSession.getState().status !== "authenticated") return;
+    openJoinDialog(params.code);
+    throw redirect({ href: openWorkspacePage(), replace: true });
+  },
   component: InvitePage,
 });
 
@@ -363,12 +378,7 @@ const workspaceLayout = createRoute({
   id: "workspace",
   beforeLoad: requireUser,
   component: WorkspaceLayout,
-  // The workspace <main> has no padding of its own.
-  notFoundComponent: () => (
-    <div className="px-6 py-10">
-      <NotFoundCard />
-    </div>
-  ),
+  notFoundComponent: NotFound,
 });
 
 const indexRoute = createRoute({
@@ -439,20 +449,20 @@ const userSettingsAreaRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/settings/$area",
   beforeLoad: ({ params, location }) => {
+    const place = settingsPlace(params.area, location.hash);
+    if (!place) throw notFound();
     // Old ids forward with what the link carries, such as
     // `?connected=google` after linking a provider.
-    const alias = settingsAreaAlias(params.area);
-    if (alias)
+    if (place.area !== params.area || place.part !== location.hash)
       throw redirect({
         to: "/settings/$area",
-        params: { area: alias },
+        params: { area: place.area },
         search: location.search,
-        hash: location.hash,
+        hash: place.part || undefined,
         replace: true,
       });
-    if (!isSettingsArea(params.area)) throw notFound();
     // Only Feedback waits: it exists while the instance takes feedback.
-    if (params.area === "feedback") return requireFeedback();
+    if (place.area === "feedback") return requireFeedback();
   },
   component: UserSettingsPage,
 });
@@ -491,10 +501,14 @@ const friendsRoute = createRoute({
   },
 });
 
+// The requests moved to "Leute"; the push of a message request and old links
+// lead here.
 const dmRequestsRoute = createRoute({
   getParentRoute: () => workspaceLayout,
   path: "/d/requests",
-  component: RequestsPage,
+  beforeLoad: () => {
+    throw redirect({ to: "/d/friends", search: {}, replace: true });
+  },
 });
 
 /** The operators' official messages (GEL-191): read-only. */
@@ -628,7 +642,18 @@ const shareRoute = createRoute({
   },
 });
 
+/** Any address the app does not know. A route of its own, so that the session
+ * is known before the page chooses its frame. */
+const unknownRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "$",
+  staticData: { bare: true },
+  beforeLoad: () => ensureSession(),
+  component: NotFoundPage,
+});
+
 const routeTree = rootRoute.addChildren([
+  unknownRoute,
   profileRoute,
   approveDeviceRoute,
   friendLinkRoute,

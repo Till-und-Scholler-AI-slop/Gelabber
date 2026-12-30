@@ -7,7 +7,8 @@ import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
-import { formatUntil } from "../i18n/format.ts";
+import { formatList, formatUntil } from "../i18n/format.ts";
+import { currentLocale, intlLocale } from "../i18n/locale.ts";
 import { PERMISSIONS } from "./permissions.ts";
 import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 
@@ -106,6 +107,21 @@ const permissionName = (permission: string) => {
   return key ? t(key) : permission;
 };
 
+/** "Deutsch" for a listing's language, else its code. */
+const languageName = (code: string) => {
+  if (code === "") return t("audit.none");
+  try {
+    return (
+      new Intl.DisplayNames(intlLocale(currentLocale()), {
+        type: "language",
+      }).of(code) ?? code
+    );
+  } catch {
+    // Not a language tag.
+    return code;
+  }
+};
+
 /** "Alle Nachrichten" for a server's default (GEL-203), else the value. */
 const notifyLevelName = (level: string) =>
   level === "all" || level === "mentions"
@@ -168,7 +184,7 @@ const FIELDS: Record<string, Field> = {
     label: "audit.field.description",
     name: orNone((text) => text),
   },
-  language: { label: "audit.field.language" },
+  language: { label: "audit.field.language", name: languageName },
   topic: { label: "audit.field.topic", name: topicName },
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
   join_approval: { label: "audit.field.joinApproval" },
@@ -388,8 +404,37 @@ export type AuditText = {
   changes: string[];
 };
 
-/** The sentence and change lines of an entry, in the interface's language. */
-export function auditText(entry: AuditEntry): AuditText {
+/** Entries that follow each other and say the same of several people. */
+export type AuditGroup = { entry: AuditEntry; users: AuditEntry["user"][] };
+
+/** Puts the same action of one person on several others together, such as
+ * giving five members a role: newest first, as the entries come. */
+export function auditGroups(entries: readonly AuditEntry[]): AuditGroup[] {
+  const groups: (AuditGroup & { key: string })[] = [];
+  for (const entry of entries) {
+    const key = JSON.stringify([
+      new Date(entry.created_at).toDateString(),
+      entry.actor,
+      entry.action,
+      entry.target,
+      entry.changes,
+      entry.reason,
+    ]);
+    const last = groups.at(-1);
+    if (last && entry.user && last.entry.user && last.key === key) {
+      if (!last.users.some((user) => user?.id === entry.user?.id))
+        last.users.push(entry.user);
+    } else groups.push({ entry, users: [entry.user], key });
+  }
+  return groups.map(({ entry, users }) => ({ entry, users }));
+}
+
+/** The sentence and change lines of an entry, in the interface's language;
+ * `users` are all it says the same of. */
+export function auditText(
+  entry: AuditEntry,
+  users: readonly AuditEntry["user"][] = [entry.user],
+): AuditText {
   const action = own(ACTIONS, entry.action);
   const end = action?.until
     ? own(entry.changes ?? {}, action.until)?.new
@@ -427,7 +472,7 @@ export function auditText(entry: AuditEntry): AuditText {
   return {
     sentence: t(sentence, {
       actor,
-      user: personName(entry.user),
+      user: formatList(users.map(personName)),
       target: entry.target?.name ?? t("audit.none"),
       until: typeof end === "string" ? formatUntil(end) : t("audit.none"),
     }),

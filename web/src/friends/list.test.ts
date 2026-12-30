@@ -1,10 +1,10 @@
-// GEL-285: which friends a tab and the search field show, which tab an
-// address without one opens, and the friend code a link carries.
+// GEL-285: who counts as online, whom the search field finds, and the
+// friend code a link carries.
 
 import { describe, expect, it } from "vitest";
 
 import { friendLink, parseFriendCode } from "./code.ts";
-import { defaultTab, friendsShown } from "./list.ts";
+import { friendsMatching, isOnline } from "./list.ts";
 import type { Friend } from "./types.ts";
 
 function friend(
@@ -26,44 +26,27 @@ const kai = friend("kai", "Kai Lenz");
 
 const names = (list: Friend[]) => list.map((f) => f.user.username);
 
-describe("the friend list's tabs", () => {
-  it("lists online, idle and do-not-disturb friends on Online, everyone on Alle", () => {
-    expect(names(friendsShown([lena, bo, mia, kai], "online", ""))).toEqual([
+describe("the friend list", () => {
+  it("counts idle and do-not-disturb friends as online", () => {
+    expect(names([lena, bo, mia, kai].filter(isOnline))).toEqual([
       "lena",
       "bo.b",
       "mia",
     ]);
-    expect(names(friendsShown([lena, bo, mia, kai], "all", ""))).toEqual([
-      "lena",
-      "bo.b",
-      "mia",
-      "kai",
-    ]);
   });
 
-  it("opens Online while anyone is online, Alle otherwise", () => {
-    expect(defaultTab([kai, bo])).toBe("online");
-    expect(defaultTab([kai])).toBe("all");
-    expect(defaultTab([])).toBe("all");
-  });
-});
-
-describe("searching the friend list", () => {
   it("finds a part of the name or username, in any case", () => {
     const all = [lena, bo, mia, kai];
-    expect(names(friendsShown(all, "all", "LEN"))).toEqual(["lena", "kai"]);
-    expect(names(friendsShown(all, "all", " @bo. "))).toEqual(["bo.b"]);
-    expect(names(friendsShown(all, "all", "berg"))).toEqual(["lena"]);
-    expect(names(friendsShown(all, "all", "zoe"))).toEqual([]);
+    expect(friendsMatching(all, " ")).toEqual(all);
+    expect(names(friendsMatching(all, "LEN"))).toEqual(["lena", "kai"]);
+    expect(names(friendsMatching(all, " @bo. "))).toEqual(["bo.b"]);
+    expect(names(friendsMatching(all, "berg"))).toEqual(["lena"]);
+    expect(names(friendsMatching(all, "zoe"))).toEqual([]);
   });
 
   it("searches only usernames after an @", () => {
     // "Kai Lenz" holds "len" in his name, not in his username.
-    expect(names(friendsShown([lena, kai], "all", "@len"))).toEqual(["lena"]);
-  });
-
-  it("searches only the open tab", () => {
-    expect(names(friendsShown([lena, kai], "online", "len"))).toEqual(["lena"]);
+    expect(names(friendsMatching([lena, kai], "@len"))).toEqual(["lena"]);
   });
 });
 

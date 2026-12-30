@@ -13,6 +13,8 @@ import {
 } from "react";
 
 import { pageZoom } from "../interface/zoom.ts";
+import { useT } from "../i18n/catalog.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
 import { notifyError } from "./toasts.ts";
 import {
   ArrowDownIcon,
@@ -23,20 +25,32 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
+  ClockIcon,
   CloseIcon,
   CopyIcon,
+  ExternalIcon,
   EyeIcon,
+  FileIcon,
+  FlagIcon,
   FolderIcon,
   GearIcon,
+  HashIcon,
+  ImageIcon,
+  InfoIcon,
+  KeyIcon,
   LinkIcon,
   LockIcon,
+  MoreIcon,
   PencilIcon,
   PhoneIcon,
   PinIcon,
   PlusIcon,
+  RotateIcon,
   SmileIcon,
   TagIcon,
   TrashIcon,
+  UserIcon,
+  UserPlusIcon,
   UsersIcon,
 } from "./Icons.tsx";
 import { RoleDot } from "./RoleDot.tsx";
@@ -44,7 +58,10 @@ import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import {
+  grouped,
+  notificationChoices,
   notificationEntries,
+  type FoldEntry,
   type LeafEntry,
   type MenuEntry,
   type MenuIcon,
@@ -56,6 +73,19 @@ import "./shell.css";
 
 const ICONS = {
   "check-check": CheckCheckIcon,
+  check: CheckIcon,
+  clock: ClockIcon,
+  external: ExternalIcon,
+  file: FileIcon,
+  flag: FlagIcon,
+  hash: HashIcon,
+  image: ImageIcon,
+  info: InfoIcon,
+  keyboard: KeyIcon,
+  more: MoreIcon,
+  refresh: RotateIcon,
+  user: UserIcon,
+  "user-plus": UserPlusIcon,
   bell: BellIcon,
   "bell-off": BellOffIcon,
   gear: GearIcon,
@@ -78,14 +108,58 @@ const ICONS = {
   tag: TagIcon,
 } satisfies Record<MenuIcon, unknown>;
 
-function EntryIcon({ icon }: { icon: MenuIcon | undefined }) {
-  if (!icon) return null;
-  const Icon = ICONS[icon];
-  return <Icon size={18} />;
+type Look = Pick<
+  FoldEntry,
+  "label" | "icon" | "presence" | "hint" | "detail" | "dot"
+>;
+
+/** An entry's icon or presence, its name with the second line, and what
+ * stands at its end. `describes` is the id of the hint and the detail: they
+ * describe the entry and are not part of its name. */
+function EntryBody({ entry, describes }: { entry: Look; describes: string }) {
+  const Icon = entry.icon ? ICONS[entry.icon] : null;
+  return (
+    <>
+      {entry.presence ? (
+        <span
+          className={`shell-menu-presence gel-presence-${entry.presence}`}
+          aria-hidden="true"
+        />
+      ) : Icon ? (
+        <Icon size={16} />
+      ) : null}
+      <span className="shell-menu-label">
+        {entry.label}
+        {entry.hint ? (
+          <small id={`${describes}-hint`} aria-hidden="true">
+            {entry.hint}
+          </small>
+        ) : null}
+      </span>
+      {entry.dot ? <span className="unread-dot" aria-hidden="true" /> : null}
+      {entry.detail ? (
+        <small
+          id={`${describes}-detail`}
+          className="shell-menu-detail"
+          aria-hidden="true"
+        >
+          {entry.detail}
+        </small>
+      ) : null}
+    </>
+  );
 }
 
+const describedBy = (entry: Look, describes: string) =>
+  [
+    entry.hint ? `${describes}-hint` : "",
+    entry.detail ? `${describes}-detail` : "",
+  ]
+    .filter(Boolean)
+    .join(" ") || undefined;
+
 /** The submenu's padding and border: its first entry meets its opener. */
-const SUBMENU_INSET = 9;
+const SUBMENU_INSET = 5;
 
 /** Marks a menu or submenu and its entries; the keys move within one. */
 const LEVEL = "data-menu-level";
@@ -216,9 +290,7 @@ export function RowMenu({
                 role="menuitem"
                 aria-haspopup="menu"
                 aria-expanded={sub === index}
-                aria-describedby={
-                  entry.hint ? `${hintIds}-${index}` : undefined
-                }
+                aria-describedby={describedBy(entry, `${hintIds}-${index}`)}
                 data-submenu={index}
                 className="shell-menu-item"
                 onPointerEnter={(event) => {
@@ -233,16 +305,8 @@ export function RowMenu({
                 }
                 {...{ [ITEM]: "" }}
               >
-                <EntryIcon icon={entry.icon} />
-                <span className="shell-menu-label">
-                  {entry.label}
-                  {entry.hint ? (
-                    <small id={`${hintIds}-${index}`} aria-hidden="true">
-                      {entry.hint}
-                    </small>
-                  ) : null}
-                </span>
-                <ChevronIcon size={16} className="shell-menu-chevron" />
+                <EntryBody entry={entry} describes={`${hintIds}-${index}`} />
+                <ChevronIcon size={14} className="shell-menu-chevron" />
               </button>
               {sub === index ? (
                 <Submenu
@@ -287,31 +351,47 @@ function Entry({
   choose,
   onPointerEnter,
 }: {
-  entry: LeafEntry;
+  entry: LeafEntry | FoldEntry;
   choose: (action: () => void) => () => void;
   onPointerEnter: () => void;
 }) {
-  const hintId = useId();
+  const describes = useId();
   if (entry.kind === "separator")
     return <hr className="shell-menu-separator" />;
+  if (entry.kind === "fold")
+    return (
+      <Fold entry={entry} choose={choose} onPointerEnter={onPointerEnter} />
+    );
+  if (entry.kind === "check")
+    return (
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={entry.checked}
+        className="shell-menu-item"
+        onClick={entry.onSelect}
+        onPointerEnter={onPointerEnter}
+        {...{ [ITEM]: "" }}
+      >
+        <span className="shell-menu-label">{entry.label}</span>
+        {entry.checked ? <CheckIcon size={16} /> : null}
+      </button>
+    );
   if (entry.kind === "radio")
     return (
       <button
         type="button"
         role="menuitemradio"
         aria-checked={entry.checked}
+        aria-describedby={describedBy(entry, describes)}
         className="shell-menu-item"
         onClick={choose(entry.onSelect)}
         onPointerEnter={onPointerEnter}
         {...{ [ITEM]: "" }}
       >
-        {entry.checked ? (
-          <CheckIcon size={18} />
-        ) : (
-          <span className="shell-menu-icon-space" aria-hidden="true" />
-        )}
         {entry.swatch ? <RoleDot color={entry.swatch} /> : null}
-        <span className="shell-menu-label">{entry.label}</span>
+        <EntryBody entry={entry} describes={describes} />
+        {entry.checked ? <CheckIcon size={16} /> : null}
       </button>
     );
   // A disabled entry stays in the arrow keys' way, as menus do, but does
@@ -320,31 +400,70 @@ function Entry({
     <button
       type="button"
       role="menuitem"
-      aria-describedby={entry.hint || entry.detail ? hintId : undefined}
+      aria-describedby={describedBy(entry, describes)}
       aria-disabled={entry.disabled || undefined}
       className={`shell-menu-item${entry.danger ? " is-danger" : ""}`}
       onClick={entry.disabled ? undefined : choose(entry.onSelect)}
       onPointerEnter={onPointerEnter}
       {...{ [ITEM]: "" }}
     >
-      <EntryIcon icon={entry.icon} />
-      <span className="shell-menu-label">
-        {entry.label}
-        {entry.hint ? (
-          <small id={hintId} aria-hidden="true">
-            {entry.hint}
-          </small>
-        ) : null}
-      </span>
-      {entry.detail ? (
-        <small id={hintId} className="shell-menu-detail" aria-hidden="true">
-          {entry.detail}
-        </small>
-      ) : null}
+      <EntryBody entry={entry} describes={describes} />
       {entry.action ? (
         <span className="shell-menu-action">{entry.action}</span>
       ) : null}
     </button>
+  );
+}
+
+/** An entry that unfolds others below itself; → and ← do it too. */
+function Fold({
+  entry,
+  choose,
+  onPointerEnter,
+}: {
+  entry: FoldEntry;
+  choose: (action: () => void) => () => void;
+  onPointerEnter: () => void;
+}) {
+  const describes = useId();
+  const [open, setOpen] = useState(false);
+  const { checked } = entry;
+  return (
+    <>
+      <button
+        type="button"
+        role={checked === undefined ? "menuitem" : "menuitemradio"}
+        aria-checked={checked}
+        aria-expanded={open}
+        aria-describedby={describedBy(entry, describes)}
+        className="shell-menu-item is-fold"
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key !== (open ? "ArrowLeft" : "ArrowRight")) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(!open);
+        }}
+        onPointerEnter={onPointerEnter}
+        {...{ [ITEM]: "" }}
+      >
+        <EntryBody entry={entry} describes={describes} />
+        {checked ? <CheckIcon size={16} /> : null}
+        <ChevronIcon size={14} className="shell-menu-chevron" />
+      </button>
+      {open ? (
+        <div role="group" aria-label={entry.label} className="shell-menu-fold">
+          {entry.entries.map((child, index) => (
+            <Entry
+              key={index}
+              entry={child}
+              choose={choose}
+              onPointerEnter={onPointerEnter}
+            />
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -384,9 +503,13 @@ function Submenu({
       element.style.left = `${position.left}px`;
     };
     place();
+    // An entry that unfolds makes it taller.
+    const grows = new ResizeObserver(place);
+    grows.observe(element);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      grows.disconnect();
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
@@ -396,7 +519,7 @@ function Submenu({
       ref={panel}
       role="menu"
       aria-label={label}
-      className={`shell-submenu${inline ? " is-inline" : ""}`}
+      className={inline ? "shell-submenu is-inline" : "shell-submenu ui-float"}
       {...{ [LEVEL]: "sub" }}
     >
       {children}
@@ -404,17 +527,31 @@ function Submenu({
   );
 }
 
+/** The notification entries of `target`, whose changes confirm themselves. */
+export function useNotificationEntries(
+  target: NotificationTarget,
+  onSettings?: () => void,
+): MenuEntry[] {
+  const actions = confirmedActions(target, useNotificationActions(target));
+  return notificationEntries(
+    target,
+    onSettings ? { ...actions, openSettings: onSettings } : actions,
+    (what) => (error) => notifyError(error, what),
+  );
+}
+
 /**
  * The notification entries of a server, channel or conversation: mark it
- * read, mute it, its level, and the dialog with all of it. `lead` comes
- * before them (joining and opening a voice channel) and `extra` after them (a channel's
- * edit and delete), each set apart by a separator.
+ * read, and "Benachrichtigungen". `lead` comes before them (joining a voice
+ * channel) and `extra` after them (managing a channel), each set apart by a
+ * line.
  */
 export function NotificationRowMenu({
   target,
   anchor,
   onClose,
   lead = [],
+  everyday = [],
   extra = [],
   onSettings,
   intro,
@@ -424,6 +561,8 @@ export function NotificationRowMenu({
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   lead?: MenuEntry[];
+  /** In the notifications' own group, after them. */
+  everyday?: MenuEntry[];
   extra?: MenuEntry[];
   /** Above the entries (RowMenu's `intro`). */
   intro?: ReactNode;
@@ -432,12 +571,7 @@ export function NotificationRowMenu({
   /** The menu's name, where the target's alone does not say enough. */
   label?: string;
 }) {
-  const actions = confirmedActions(target, useNotificationActions(target));
-  const entries = notificationEntries(
-    target,
-    onSettings ? { ...actions, openSettings: onSettings } : actions,
-    (what) => (error) => notifyError(error, what),
-  );
+  const entries = useNotificationEntries(target, onSettings);
   return (
     <RowMenu
       open
@@ -445,13 +579,40 @@ export function NotificationRowMenu({
       anchor={anchor}
       label={label}
       intro={intro}
-      entries={[
-        ...lead,
-        ...(lead.length > 0 ? [{ kind: "separator" as const }] : []),
-        ...entries,
-        ...(extra.length > 0 ? [{ kind: "separator" as const }] : []),
-        ...extra,
-      ]}
+      entries={grouped<MenuEntry>(lead, [...entries, ...everyday], extra)}
+    />
+  );
+}
+
+/** The bell's menu: `target`'s levels, muting it, and the dialog. */
+export function NotificationMenu({
+  target,
+  anchor,
+  open,
+  onClose,
+}: {
+  target: NotificationTarget;
+  anchor: RefObject<HTMLElement | null>;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const t = useT(shell);
+  const actions = confirmedActions(target, useNotificationActions(target));
+  return (
+    <RowMenu
+      open={open}
+      onClose={onClose}
+      anchor={anchor}
+      label={t("rowMenu.notifications")}
+      placement="bottom-end"
+      entries={notificationChoices(
+        target,
+        actions,
+        (saved) =>
+          void saved.catch((error: unknown) =>
+            notifyError(error, t("rowMenu.notSaved")),
+          ),
+      )}
     />
   );
 }

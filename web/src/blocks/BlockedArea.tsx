@@ -1,4 +1,4 @@
-// Einstellungen → Blockiert (#565): whom the user blocks, each with
+// Settings › Privatsphäre, "Blockiert" (#565): whom the user blocks, each with
 // "Blockierung aufheben" (no question: it can be undone at once).
 
 import { ActionRow } from "../components/ActionRow.tsx";
@@ -11,38 +11,27 @@ import { formatDate } from "../i18n/format.ts";
 import { useBlocks, useUnblock } from "./queries.ts";
 import type { BlockedUser } from "./types.ts";
 
-export function BlockedArea() {
+export function BlockedPeople() {
   const t = useT(blocksCatalog);
   const query = useBlocks();
+  if (!query.data)
+    return query.isError ? (
+      <LoadError
+        message={t("area.loadFailed")}
+        pending={query.isFetching}
+        onRetry={() => void query.refetch()}
+      />
+    ) : (
+      <SkeletonRows count={1} />
+    );
+  if (query.data.length === 0)
+    return <p className="setting-hint">{t("area.empty")}</p>;
   return (
-    <section className="settings-group settings-action-section">
-      <p className="settings-hint">{t("area.hint")}</p>
-      <ul className="settings-action-list">
-        {query.data ? (
-          query.data.length === 0 ? (
-            <li className="settings-action-list__state settings-hint">
-              {t("area.empty")}
-            </li>
-          ) : (
-            query.data.map((person) => (
-              <BlockedRow key={person.id} person={person} />
-            ))
-          )
-        ) : query.isError ? (
-          <li className="settings-action-list__state">
-            <LoadError
-              message={t("area.loadFailed")}
-              pending={query.isFetching}
-              onRetry={() => void query.refetch()}
-            />
-          </li>
-        ) : (
-          <li className="settings-action-list__state">
-            <SkeletonRows count={2} />
-          </li>
-        )}
-      </ul>
-    </section>
+    <ul>
+      {query.data.map((person) => (
+        <BlockedRow key={person.id} person={person} />
+      ))}
+    </ul>
   );
 }
 
@@ -53,7 +42,6 @@ function BlockedRow({ person }: { person: BlockedUser }) {
     <ActionRow
       title={person.name}
       hint={t("area.since", { date: formatDate(person.created_at) })}
-      status={null}
       action={(describedBy) => (
         <Button
           size="sm"

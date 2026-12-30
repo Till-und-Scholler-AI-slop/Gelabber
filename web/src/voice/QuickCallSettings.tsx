@@ -29,7 +29,7 @@ import {
   WarningIcon,
 } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { Strip } from "../components/ui/Strip.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { Select } from "../components/ui/Select.tsx";
@@ -343,7 +343,7 @@ function InputModeChoice() {
   const policy = useVoicePolicy();
   return (
     <>
-      <ChipGroup<VoiceInputMode>
+      <Strip<VoiceInputMode>
         label={t("ptt.modeLabel")}
         className="voice-quick-mode"
         options={[
