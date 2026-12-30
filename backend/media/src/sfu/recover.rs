@@ -1152,15 +1152,7 @@ mod tests {
         let probing = HashSet::new();
         let mut started: Vec<Vec<(u8, u32)>> = Vec::new();
         for s in 0..=8 {
-            let plan = plan(
-                &mut recoveries,
-                &all,
-                &probing,
-                secs(start, s),
-                true,
-                &[],
-                || 0.5,
-            );
+            let plan = plan_at(&mut recoveries, &all, &probing, secs(start, s));
             started.push(plan.probe);
         }
         let per_tick: Vec<(usize, usize)> = started
@@ -1200,49 +1192,17 @@ mod tests {
         all.insert(7, UP);
         let probing = HashSet::from([1]);
         for s in 0..5 {
-            plan(
-                &mut recoveries,
-                &all,
-                &probing,
-                secs(start, s),
-                true,
-                &[],
-                || 0.5,
-            );
+            plan_at(&mut recoveries, &all, &probing, secs(start, s));
         }
-        let now = plan(
-            &mut recoveries,
-            &all,
-            &probing,
-            secs(start, 5),
-            true,
-            &[],
-            || 0.5,
-        );
+        let now = plan_at(&mut recoveries, &all, &probing, secs(start, 5));
         assert_eq!(now.probe, [(0, 0)]);
         // Once its probe ended, it gets one too.
         let free = HashSet::new();
-        let later = plan(
-            &mut recoveries,
-            &all,
-            &free,
-            secs(start, 6),
-            true,
-            &[],
-            || 0.5,
-        );
+        let later = plan_at(&mut recoveries, &all, &free, secs(start, 6));
         assert_eq!(later.probe, [(0, 1)]);
         // A transport no longer seen loses its recovery.
         all.remove(&0);
-        plan(
-            &mut recoveries,
-            &all,
-            &free,
-            secs(start, 7),
-            true,
-            &[],
-            || 0.5,
-        );
+        plan_at(&mut recoveries, &all, &free, secs(start, 7));
         assert!(!recoveries.contains_key(&0));
     }
 
@@ -1253,26 +1213,10 @@ mod tests {
         let mut all = looks(1, 0);
         let free = HashSet::new();
         for s in 0..=5 {
-            plan(
-                &mut recoveries,
-                &all,
-                &free,
-                secs(start, s),
-                true,
-                &[],
-                || 0.5,
-            );
+            plan_at(&mut recoveries, &all, &free, secs(start, s));
         }
         all.insert(0, STEPPED);
-        let after = plan(
-            &mut recoveries,
-            &all,
-            &free,
-            secs(start, 8),
-            true,
-            &[],
-            || 0.5,
-        );
+        let after = plan_at(&mut recoveries, &all, &free, secs(start, 8));
         assert_eq!(after.failed, [0]);
         assert!(after.probe.is_empty());
     }
@@ -1319,6 +1263,17 @@ mod tests {
             assert!(!w.observe(Some(1), 10, secs(start, s)));
         }
         assert!(!w.observe(Some(1), 5, secs(start, 7)));
+    }
+
+    /// [`plan`] with the probe on, every random draw 0.5 and no transport
+    /// whose probe changed nothing.
+    fn plan_at(
+        recoveries: &mut HashMap<u32, Recovery>,
+        looks: &HashMap<u32, Look<u8>>,
+        probing: &HashSet<u32>,
+        now: Instant,
+    ) -> Plan<u8, u32> {
+        plan(recoveries, looks, probing, now, true, &[], || 0.5)
     }
 
     /// One tick of the task's choice for transport 1's consumers.
@@ -1417,15 +1372,7 @@ mod tests {
         let mut all = looks(1, 0);
         let free = HashSet::new();
         for s in 0..=5 {
-            plan(
-                &mut recoveries,
-                &all,
-                &free,
-                secs(start, s),
-                true,
-                &[],
-                || 0.5,
-            );
+            plan_at(&mut recoveries, &all, &free, secs(start, s));
         }
         plan(
             &mut recoveries,
@@ -1437,15 +1384,7 @@ mod tests {
             || 0.5,
         );
         all.insert(0, STEPPED);
-        let after = plan(
-            &mut recoveries,
-            &all,
-            &free,
-            secs(start, 8),
-            true,
-            &[],
-            || 0.5,
-        );
+        let after = plan_at(&mut recoveries, &all, &free, secs(start, 8));
         assert!(after.failed.is_empty());
     }
 
@@ -1476,15 +1415,7 @@ mod tests {
             "{text}"
         );
         // The same transports, switched on, are probed.
-        let on = plan(
-            &mut recoveries,
-            &all,
-            &free,
-            secs(start, 61),
-            true,
-            &[],
-            || 0.5,
-        );
+        let on = plan_at(&mut recoveries, &all, &free, secs(start, 61));
         assert_eq!(on.probe.len(), 3);
     }
 
@@ -1498,15 +1429,7 @@ mod tests {
         let free = HashSet::new();
         let counters = ProbeCounters::default();
         for s in 0..=8 {
-            counters.planned(&plan(
-                &mut recoveries,
-                &all,
-                &free,
-                secs(start, s),
-                true,
-                &[],
-                || 0.5,
-            ));
+            counters.planned(&plan_at(&mut recoveries, &all, &free, secs(start, s)));
         }
         for end in [
             ProbeEnd::Lifted(0),
