@@ -140,8 +140,11 @@ const readingView = create<{
   stamp: ScopeStamp | null;
 }>(() => ({ channel: null, stamp: null }));
 export function useReadingChannel(): string | null {
-  const view = readingView();
-  return view.stamp && stampHolds(view.stamp) ? view.channel : null;
+  // The answer, not the view: that is a new object on every update, and
+  // every badge listens here.
+  return readingView((view) =>
+    view.stamp && stampHolds(view.stamp) ? view.channel : null,
+  );
 }
 
 /** The newest successful unread snapshot of a scope: its request number and
