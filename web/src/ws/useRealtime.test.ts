@@ -583,6 +583,90 @@ describe("gap recovery on the existing gateway protocol", () => {
   });
 });
 
+describe("a read under way when the page first connects (GEL-1011)", () => {
+  /** An open channel whose first read is held; later reads bring one more. */
+  async function opening() {
+    const queryClient = client();
+    const { gateway: ws, sockets } = fakeGateway();
+    gateways.push(ws);
+    const held = Promise.withResolvers<Response>();
+    const signals: (AbortSignal | undefined)[] = [];
+    install((_url, init) => {
+      signals.push(init.signal ?? undefined);
+      return signals.length === 1
+        ? held.promise
+        : json({ messages: rows(2), has_more: false });
+    });
+    await login(ada.email, "password123");
+    const shown: string[][] = [];
+    const observer = new InfiniteQueryObserver(
+      queryClient,
+      options(queryClient),
+    );
+    const show = ({ data }: { data?: InfiniteData<MessagePage> }) => {
+      const ids = flattenPages(data?.pages ?? []).map(({ id }) => id);
+      if (ids.length !== (shown.at(-1)?.length ?? 0)) shown.push(ids);
+    };
+    const off = observer.subscribe(show);
+    cleanups.push(() => {
+      off();
+      observer.destroy();
+    });
+    const attach = () => {
+      const detach = attachRealtimeRecovery(queryClient, takeStamp()!, ws, {
+        readySpreadMs: 0,
+      });
+      cleanups.push(detach);
+      return detach;
+    };
+    const land = () =>
+      held.resolve(json({ messages: rows(1), has_more: false }));
+    return { ws, sockets, signals, shown, attach, land };
+  }
+  const settled = () => new Promise((done) => setTimeout(done));
+
+  it("shows it, then reads once more for what the read missed", async () => {
+    const { ws, sockets, signals, shown, attach, land } = await opening();
+    attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    await settled();
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+    land();
+    await vi.waitFor(() => expect(shown).toEqual([["m001"], ["m001", "m002"]]));
+    await settled();
+    expect(signals).toHaveLength(2);
+  });
+
+  it("reads once more even when navigation replaced the bridge meanwhile", async () => {
+    const { ws, sockets, shown, attach, land } = await opening();
+    const detach = attach();
+    ws.start();
+    sockets[0]!.emit("open");
+    sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 2 });
+    detach();
+    attach();
+    land();
+    await vi.waitFor(() => expect(shown).toEqual([["m001"], ["m001", "m002"]]));
+  });
+
+  it("gives it up after a reconnect, whose lost socket may have hidden events", async () => {
+    const { ws, sockets, signals, shown, attach } = await opening();
+    ws.start();
+    sockets[0]!.emit("open");
+    vi.useFakeTimers();
+    cleanups.push(() => vi.useRealTimers());
+    attach();
+    sockets[0]!.close();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[1]!.emit("open");
+    await vi.waitFor(() => expect(shown).toEqual([["m001", "m002"]]));
+    expect(signals[0]?.aborted).toBe(true);
+  });
+});
+
 describe("reading a history with older pages again after a reconnect (GEL-888)", () => {
   /** A channel with `count` messages, five pages of it loaded and on screen,
    * whose socket then drops. `reconnect` opens the next one. */
