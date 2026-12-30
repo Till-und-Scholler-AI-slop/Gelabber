@@ -171,7 +171,7 @@ pub enum Motion {
 }
 
 impl Motion {
-    pub const ALL: [Self; 3] = [Self::System, Self::Reduce, Self::Full];
+    const ALL: [Self; 3] = [Self::System, Self::Reduce, Self::Full];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -179,12 +179,6 @@ impl Motion {
             Self::Reduce => gelabber_i18n::settings::appearance_motion_reduce(),
             Self::Full => gelabber_i18n::settings::appearance_motion_full(),
         }
-    }
-
-    /// What the choice cannot do here.
-    pub fn hint(self, ctx: &Context) -> Option<&'static str> {
-        (self == Self::System && crate::platform::motion::system(ctx).is_none())
-            .then(gelabber_i18n::settings::appearance_motion_system_unknown_hint)
     }
 
     pub fn key(self) -> &'static str {

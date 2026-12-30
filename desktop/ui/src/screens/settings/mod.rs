@@ -35,6 +35,7 @@ mod section;
 pub mod security;
 pub mod shortcuts;
 pub mod sign_in;
+pub mod sounds;
 #[cfg(test)]
 mod tests_drawn;
 #[cfg(test)]
@@ -150,6 +151,7 @@ pub(crate) struct PageState {
     pub appearance: appearance::State,
     pub themes: themes::PanelState,
     pub media: media::State,
+    pub sounds: sounds::State,
     pub shortcuts: shortcuts::State,
     pub notifications: notifications::State,
     pub privacy: privacy::State,
@@ -385,14 +387,20 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     // Folded, the list is a level of its own.
     let levels = layout::collapsed(&ctx);
     let page = named(&ctx, app, area);
+    // The editor of a theme is a view of its own over all themes.
+    let editing = page == Some(Page::Themes) && page_state(&ctx).lock().themes.editing();
     let entrance = page_nav::enter(
         &ctx,
         "settings",
-        page.map_or("", Page::id),
+        if editing {
+            "theme-editor"
+        } else {
+            page.map_or("", Page::id)
+        },
         // Beside the list only a page under an area is a level deeper.
         Some(match page {
-            Some(page) if levels => page.level(),
-            Some(page) => page.level() - 1,
+            Some(page) if levels => page.level() + u8::from(editing),
+            Some(page) => page.level() - 1 + u8::from(editing),
             None => 0,
         }),
     );
@@ -465,10 +473,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
         0.0
     };
     let title = layout::HEADER_LEAD + 20.0 + lead;
-    controls::header_from(ui, rect, page.label(), None, title);
+    let name = if editing {
+        gelabber_i18n::themes::editor_title()
+    } else {
+        page.label()
+    };
+    controls::header_from(ui, rect, name, None, title);
     let bar = Rect::from_min_size(rect.min, vec2(rect.width(), layout::HEADER_HEIGHT));
     let title = ui.interact(bar, Id::unique("settings-title"), egui::Sense::hover());
-    crate::widgets::announce(&title, egui::Role::Heading, page.label());
+    crate::widgets::announce(&title, egui::Role::Heading, name);
     // The page's name takes the focus, so the next Tab is its first control.
     let take = std::mem::take(&mut s.focus_heading);
     let anchor = Id::unique("gelabber-settings-heading");
@@ -476,11 +489,25 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
     if let Some(up) = up
         && page_nav::back_button_from(ui, rect, lead)
     {
-        leave(&ctx, app, &mut s, &up);
+        if editing {
+            themes::leave_editor(&ctx, &mut s.themes);
+        } else {
+            leave(&ctx, app, &mut s, &up);
+        }
     }
     let mut closing = close::button(ui, rect);
     body(ui, app, &user, &mut s, page, entrance);
-    closing |= close::escape(&ctx);
+    if close::escape(&ctx) {
+        // Esc leaves the editor first, then the settings.
+        if s.themes.editing() && page == Page::Themes {
+            themes::leave_editor(&ctx, &mut s.themes);
+        } else {
+            closing = true;
+        }
+    }
+    if editing && !s.themes.editing() {
+        s.focus_heading = true;
+    }
     if closing {
         let to = close::target(app.nav, "/");
         leave(&ctx, app, &mut s, &to);
@@ -520,13 +547,16 @@ fn body(
     } else {
         space::S8
     };
+    if page == Page::Themes && s.themes.editing() {
+        themes::editor(&mut content, app, &mut s.themes, place, COLUMN);
+        return;
+    }
     let widest = if page == Page::Themes {
         GALLERY
     } else {
         COLUMN
     };
     controls::scroll(&mut content, place, page.id(), None, |ui| {
-        let viewport = ui.clip_rect();
         let left = ui.cursor().min.x;
         let full = ui.available_width();
         let width = widest.min(full - 2.0 * pad).max(0.0);
@@ -542,7 +572,7 @@ fn body(
         );
         col.spacing_mut().item_spacing = egui::Vec2::ZERO;
         section::follow(&col, page, &app.nav.location().fragment);
-        let to = contents(&mut col, app, user, s, page, viewport);
+        let to = contents(&mut col, app, user, s, page);
         let bottom = col.min_rect().bottom() + space::S10;
         ui.advance_cursor_after_rect(Rect::from_min_max(
             pos2(left, inner.top()),
@@ -567,7 +597,6 @@ fn contents(
     user: &User,
     s: &mut PageState,
     page: Page,
-    viewport: Rect,
 ) -> Option<String> {
     let mut to = None;
     match page {
@@ -578,16 +607,19 @@ fn contents(
             privacy::area(ui, app, &mut s.privacy);
         }
         Page::Notifications => to = notifications::area(ui, app, &mut s.notifications),
+        Page::Sounds => sounds::area(ui, app, &mut s.sounds),
         Page::Media => to = media::area(ui, app, &mut s.media),
         Page::Diagnostics => media::diagnostics(ui, app),
         Page::Appearance => {
-            appearance::area(ui, app, &mut s.appearance);
-            to = s.appearance.navigate.take().map(str::to_owned);
+            if appearance::area(ui, app, &mut s.appearance) {
+                to = Some(Page::Themes.href());
+            }
             controls::group_gap(ui);
             messages::group(ui, app, &mut s.appearance.messages);
             chat::rows(ui, app, user, &mut s.chat);
+            appearance::advanced(ui, app);
         }
-        Page::Themes => themes::area(ui, app, &mut s.themes, viewport),
+        Page::Themes => themes::area(ui, app, &mut s.themes),
         Page::Shortcuts => shortcuts::area(ui, &mut s.shortcuts),
         Page::App => to = about::page(ui, app, user, s),
         Page::Feedback => feedback::area(ui, app, &mut s.feedback),

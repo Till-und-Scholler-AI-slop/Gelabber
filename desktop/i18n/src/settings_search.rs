@@ -54,6 +54,7 @@ crate::strings! {
     audio_call_sounds = "Töne, Beitritt, Klänge" | "Sounds, join sound";
     video_background = "Unschärfe, Weichzeichnen" | "Blur";
     video_quality = "Auflösung, Bildrate, fps" | "Resolution, frame rate, fps";
+    video_keep_sharp = "Text scharf halten, Ruckeln" | "Keep text sharp, stutter";
     video_economy = "Datensparmodus, Mobilfunk" | "Data saver, mobile data";
     video_limit = "Bitrate, Bandbreite, Upload" | "Bitrate, bandwidth, upload";
     video_codec = "AV1, H.264, VP9" | "AV1, H.264, VP9";
