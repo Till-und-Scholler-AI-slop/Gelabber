@@ -31,7 +31,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::auth::device::DeviceOs;
@@ -138,6 +138,29 @@ pub fn text(raw: Option<&str>, errors: &mut FieldErrors) -> Option<String> {
     } else {
         Some(value.to_owned())
     }
+}
+
+/// The [`text`] of a reply, or the field error.
+fn reply_text(raw: Option<&str>) -> Result<String, ApiError> {
+    let mut errors = FieldErrors::new();
+    let text = text(raw, &mut errors);
+    validate::finish(errors)?;
+    text.ok_or_else(|| ApiError::Internal("feedback: validated text missing".into()))
+}
+
+/// `text: too_many` once the thread holds [`MESSAGES_MAX`] messages.
+async fn room_for_reply(tx: &mut PgConnection, id: Uuid) -> Result<(), ApiError> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM feedback_messages WHERE feedback_id = $1")
+            .bind(id)
+            .fetch_one(tx)
+            .await?;
+    if count >= MESSAGES_MAX {
+        let mut errors = FieldErrors::new();
+        errors.insert("text", "too_many");
+        return Err(ApiError::Validation(errors));
+    }
+    Ok(())
 }
 
 /// The technical details a client sends along, as the body carries them.

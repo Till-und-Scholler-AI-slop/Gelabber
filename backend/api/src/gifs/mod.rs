@@ -41,7 +41,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::config::GifConfig;
 use crate::error::{ApiError, FieldErrors};
-use crate::limits::MINUTE;
+use crate::limits::{self, MINUTE};
 use crate::metrics::HttpMetrics;
 use crate::state::AppState;
 
@@ -531,22 +531,13 @@ fn enabled(state: &AppState) -> Result<&Gifs, ApiError> {
 /// One Klipy API request (search, trending, or resolving a GIF to send or
 /// keep) for this user.
 pub(crate) fn rate_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif", user_id, state.limits.gif_per_min)
+    limits::account_hit(state, "gif", user_id, state.limits.gif_per_min, MINUTE)
 }
 
 /// One image load through `/api/gifs/media` for this user.
 fn rate_limit_media(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
-    hit(state, "gif_media", user_id, state.limits.gif_media_per_min)
-}
-
-fn hit(state: &AppState, bucket: &'static str, user_id: Uuid, max: u32) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(bucket, &user_id.to_string(), max, MINUTE)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited(bucket);
-            ApiError::RateLimited { retry_after }
-        })
+    let max = state.limits.gif_media_per_min;
+    limits::account_hit(state, "gif_media", user_id, max, MINUTE)
 }
 
 /// The whole body, or an upstream error once it passes `max` bytes (by its

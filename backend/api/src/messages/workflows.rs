@@ -24,6 +24,7 @@ use crate::{
         protocol::{ReadSync, UserFrame},
     },
     json::Body,
+    limits,
     path::{Id, Ids},
     push,
     servers::{channel, membership},
@@ -750,18 +751,7 @@ async fn finish_bulk_read(
 /// of the account; a click now and then is the use, a loop is not. The
 /// limiter is in memory, so with several API nodes it counts per node.
 fn bulk_read_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit(
-            "read_bulk",
-            &user.to_string(),
-            20,
-            std::time::Duration::from_secs(60),
-        )
-        .map_err(|retry_after| {
-            state.metrics.rate_limited("read_bulk");
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(state, "read_bulk", user, 20, limits::MINUTE)
 }
 
 /// "Als gelesen markieren" on a server (issue #245): its text channels, the

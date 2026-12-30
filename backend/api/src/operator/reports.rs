@@ -36,6 +36,7 @@ use crate::auth::validate;
 use crate::directory::state_of;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
+use crate::limits;
 use crate::messages::{self, Author, Message, MessagingChannel};
 use crate::path::Id;
 use crate::servers::channel;
@@ -202,13 +203,7 @@ pub async fn file(conn: &mut PgConnection, report: NewReport) -> Result<(Uuid, b
 /// The limiter is in memory, so with several API processes it counts per
 /// process.
 pub fn rate_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
-    state
-        .limiter
-        .hit("report", &user.to_string(), REPORTS_PER_HOUR, REPORT_WINDOW)
-        .map_err(|retry_after| {
-            state.metrics.rate_limited("report");
-            ApiError::RateLimited { retry_after }
-        })
+    limits::account_hit(state, "report", user, REPORTS_PER_HOUR, REPORT_WINDOW)
 }
 
 #[derive(Debug, Deserialize)]
