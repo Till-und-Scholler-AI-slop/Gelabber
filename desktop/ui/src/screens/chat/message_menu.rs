@@ -12,7 +12,7 @@ use gelabber_client::{Attachment, BookmarkChange, OpState, Timestamp, same_react
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
-use super::actions::{message_path, open_message_link, react};
+use super::actions::{open_message_link, react};
 use super::overlays::written;
 use super::pane::PaneState;
 use super::{
@@ -77,6 +77,7 @@ pub(super) fn show(
     names: &HashMap<String, String>,
     channels: &mentions::Channels,
 ) {
+    use crate::platform::notify::rules::message_path;
     let ctx = ui.ctx().clone();
     let client = app.client;
     let channel = conv.channel;
@@ -235,7 +236,8 @@ pub(super) fn show(
             }
         }
         MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
-            let link = client.http().url(&message_path(conv.server, channel, id));
+            let path = message_path(conv.server, channel, id, false);
+            let link = client.http().url(&path);
             clipboard::copy_place_link(&ctx, &link, app.toasts);
         }
         MenuChoice::Entry(MenuEntry::Reply) => {
@@ -245,7 +247,7 @@ pub(super) fn show(
             composer.focus = true;
         }
         MenuChoice::Entry(MenuEntry::Forward) => {
-            let path = message_path(conv.server, channel, id);
+            let path = message_path(conv.server, channel, id, false);
             let dialog = super::forward::ForwardDialog::new(&message, path, names, channels);
             chat.forward = Some(dialog);
         }

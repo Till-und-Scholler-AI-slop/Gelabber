@@ -28,6 +28,7 @@ use crate::bot_label::{self, BotLabel};
 use crate::icons::{self, Icon};
 use crate::images::{Images, cover_uv};
 use crate::initials::{initials, person_tone};
+use crate::platform::notify::rules;
 use crate::screens::settings::messages;
 use crate::screens::settings::prefs::MessageDisplay;
 use crate::server_tag::{self as chip, Chip};
@@ -428,10 +429,11 @@ impl ForwardLine {
         let when = Block::single(ui, &when, REPLY, c.muted);
         let open = forward.origin.as_ref().map(|origin| {
             let label = Block::single(ui, texts::forward_open(), REPLY, c.text);
-            let path = super::actions::message_path(
+            let path = rules::message_path(
                 origin.server_id,
                 origin.channel_id,
                 origin.message_id,
+                false,
             );
             (label, path)
         });
