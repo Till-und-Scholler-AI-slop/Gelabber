@@ -1,7 +1,7 @@
 //! Friends, friend codes and message requests (#563): who may write whom,
 //! the request limits, the friend request lifecycle and their events.
 
-use crate::common;
+use crate::common::{self, create_server, join};
 
 use axum::http::{Method, StatusCode};
 use gelabber_api::AppState;
@@ -47,27 +47,9 @@ async fn world_with(state: AppState) -> World {
     let mut ada = person(&state, "ada@example.com", "Ada").await;
     let mut bob = person(&state, "bob@example.com", "Bob").await;
     let cara = person(&state, "cara@example.com", "Cara").await;
-    let server = ada
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Club" })),
-        )
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
-    let invite = ada
-        .send(
-            Method::POST,
-            &format!("/api/servers/{sid}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap().to_owned();
-    let joined = bob
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let server = create_server(&mut ada, "Club").await;
+    let sid = server["id"].as_str().unwrap().to_owned();
+    join(&mut ada, &mut bob, &sid).await;
     World { ada, bob, cara }
 }
 
@@ -542,11 +524,8 @@ async fn deleting_does_not_give_the_limit_back(pool: PgPool) {
 
 /// A server `owner` creates and `others` join; its id.
 async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &str) -> String {
-    let server = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
-    let sid = server.body["id"].as_str().unwrap().to_owned();
+    let server = create_server(owner, name).await;
+    let sid = server["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -556,10 +535,7 @@ async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &st
         .await;
     let code = invite.body["code"].as_str().unwrap().to_owned();
     for other in others {
-        let joined = other
-            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-            .await;
-        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+        common::join_by_code(other, &code).await;
     }
     sid
 }

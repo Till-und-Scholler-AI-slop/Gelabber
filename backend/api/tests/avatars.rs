@@ -5,6 +5,7 @@
 
 use crate::common;
 use crate::common::pictures;
+use crate::common::pictures::PNG;
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;
@@ -14,8 +15,6 @@ use common::Client;
 use gelabber_api::AppState;
 use gelabber_api::avatars::{NewImage, UploadedAvatar};
 
-/// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 /// A 64×64 lossy WebP header (`VP8 ` key frame).
 const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x40\x00\x40\x00";
 

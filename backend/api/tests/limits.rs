@@ -1,60 +1,23 @@
 //! Server-side rate limits and upload quotas (issue #16).
 
-use crate::common;
-
-use std::collections::HashMap;
+use crate::common::{self, text_channel_id};
 
 use axum::http::header::RETRY_AFTER;
 use axum::http::{Method, StatusCode};
-use gelabber_api::{AppState, Config};
+use gelabber_api::AppState;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
 
+/// A state without a Redis server to reach.
 fn state_with(pool: PgPool, extra: &[(&str, &str)]) -> AppState {
-    let extra: HashMap<String, String> = extra
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-    let config = Config::from_source(|key| {
-        if let Some(value) = extra.get(key) {
-            return Some(value.clone());
-        }
-        match key {
-            "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-            "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-            "REDIS_URL" => Some("redis://127.0.0.1:1".to_owned()),
-            "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-            _ => None,
-        }
-    })
-    .expect("test config");
-    AppState::with_pool(&config, pool).expect("state")
+    let redis = ("REDIS_URL", "redis://127.0.0.1:1");
+    common::state_with(pool, &[&[redis], extra].concat())
 }
 
 async fn create_server(client: &mut Client) -> Value {
-    let res = client
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body
-}
-
-fn text_channel_id(server: &Value) -> String {
-    server["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ch| ch["kind"] == "text")
-        .expect("text channel")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    common::create_server(client, "Team").await
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]

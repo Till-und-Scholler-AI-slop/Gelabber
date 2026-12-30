@@ -1,7 +1,10 @@
 //! Operator area "Betrieb" (#517): who is an operator, the area bootstrap,
 //! the audit trail, disabling accounts and blocking and delisting servers.
 
-use crate::common;
+use crate::common::{
+    self, PASSWORD, create_server, join_by_code as join_server, mail_token, mails as outbox,
+    mails as settled_mails, moved, post_for_id as post_message, registered,
+};
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -22,30 +25,12 @@ use common::authenticator::{self, Authenticator};
 use common::ws::{self, connect};
 use common::{Client, SESSION};
 
-const PASSWORD: &str = "correct horse";
 const LENA: &str = "lena@example.test";
 
 fn operator_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
     state
-}
-
-async fn registered(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
-/// The same browser (cookies, CSRF token) against another state.
-fn moved(client: &Client, state: &AppState) -> Client {
-    let mut moved = Client::from_state(state.clone());
-    moved.jar = client.jar.clone();
-    moved.csrf = client.csrf.clone();
-    moved.user_id = client.user_id.clone();
-    moved
 }
 
 #[sqlx::test(migrator = "crate::common::MIGRATOR")]
@@ -1283,24 +1268,6 @@ async fn a_disabled_account_cannot_confirm_or_reset_by_mail(pool: PgPool) {
     assert_eq!(hash, hash_before);
 }
 
-/// Mails go out in the background; wait until `count` have been taken.
-async fn outbox(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
-    for _ in 0..200 {
-        let sent = mailer.outbox();
-        if sent.len() >= count {
-            return sent;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("expected {count} mails, got {:?}", mailer.outbox());
-}
-
-/// The token of the link in `mail` (`…#token=<64 hex>`).
-fn mail_token(mail: &gelabber_api::mail::Sent) -> String {
-    let (_, rest) = mail.body.split_once("#token=").expect("link in mail");
-    rest.chars().take(64).collect()
-}
-
 // ---- Beta invitations ----
 
 /// Rows of `operator_audit` as (action, target_invitation).
@@ -1645,12 +1612,9 @@ struct Server {
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> Server {
-    let res = owner
-        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = create_server(owner, name).await;
     let channel = |kind: &str| {
-        res.body["channels"]
+        res["channels"]
             .as_array()
             .unwrap()
             .iter()
@@ -1661,7 +1625,7 @@ async fn server_of(owner: &mut Client, name: &str) -> Server {
             .to_owned()
     };
     let (text, voice) = (channel("text"), channel("voice"));
-    let id = res.body["id"].as_str().unwrap().to_owned();
+    let id = res["id"].as_str().unwrap().to_owned();
     let invite = owner
         .send(
             Method::POST,
@@ -1678,25 +1642,6 @@ async fn server_of(owner: &mut Client, name: &str) -> Server {
     }
 }
 
-async fn join_server(client: &mut Client, code: &str) {
-    let res = client
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-async fn post_message(client: &mut Client, channel: &str, text: &str) -> String {
-    let res = client
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "content": text })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    res.body["id"].as_str().unwrap().to_owned()
-}
-
 async fn report(pool: &PgPool, server: &str, reporter: &str) -> Uuid {
     sqlx::query_scalar(
         "INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason) \
@@ -1707,6 +1652,24 @@ async fn report(pool: &PgPool, server: &str, reporter: &str) -> Uuid {
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+/// A file of `size` bytes in `channel`: sent with `message`, or still
+/// pending upload.
+async fn attach(pool: &PgPool, channel: &str, uploader: &str, message: Option<&str>, size: i64) {
+    sqlx::query(
+        "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
+             filename, content_type, size_bytes) \
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'x.png', 'image/png', $5)",
+    )
+    .bind(message)
+    .bind(channel)
+    .bind(uploader)
+    .bind(format!("att/{}", Uuid::new_v4()))
+    .bind(size)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn report_status(pool: &PgPool, id: Uuid) -> (String, Option<Uuid>) {
@@ -2264,26 +2227,8 @@ async fn the_server_list_searches_filters_and_counts_storage(pool: PgPool) {
 
     // 1000 bytes sent with a message; 500 still pending upload.
     let message = post_message(&mut tom, &abend.text, "Bild").await;
-    let channel = Uuid::parse_str(&abend.text).unwrap();
-    let uploader = Uuid::parse_str(tom.user_id()).unwrap();
-    for (message, size) in [
-        (Some(Uuid::parse_str(&message).unwrap()), 1000_i64),
-        (None, 500),
-    ] {
-        sqlx::query(
-            "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
-                 filename, content_type, size_bytes) \
-             VALUES ($1, $2, $3, $4, 'x.png', 'image/png', $5)",
-        )
-        .bind(message)
-        .bind(channel)
-        .bind(uploader)
-        .bind(format!("att/{}", Uuid::new_v4()))
-        .bind(size)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
+    attach(&pool, &abend.text, tom.user_id(), Some(&message), 1000).await;
+    attach(&pool, &abend.text, tom.user_id(), None, 500).await;
 
     let list = |q: &str| format!("/api/operator/servers{q}");
     let names = |res: &common::Response| -> Vec<String> {
@@ -2853,26 +2798,9 @@ async fn usage_counts_the_instance(pool: PgPool) {
     post_message(&mut tom, dm.body["id"].as_str().unwrap(), "hallo").await;
 
     // Storage: 1000 bytes sent, 500 pending; 700 uploaded today, 300 before.
-    let channel = Uuid::parse_str(&abend.text).unwrap();
     let uploader = Uuid::parse_str(tom.user_id()).unwrap();
-    for (message, size) in [
-        (Some(Uuid::parse_str(&now).unwrap()), 1000_i64),
-        (None, 500),
-    ] {
-        sqlx::query(
-            "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
-                 filename, content_type, size_bytes) \
-             VALUES ($1, $2, $3, $4, 'x.png', 'image/png', $5)",
-        )
-        .bind(message)
-        .bind(channel)
-        .bind(uploader)
-        .bind(format!("att/{}", Uuid::new_v4()))
-        .bind(size)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
+    attach(&pool, &abend.text, tom.user_id(), Some(&now), 1000).await;
+    attach(&pool, &abend.text, tom.user_id(), None, 500).await;
     sqlx::query("DELETE FROM upload_daily_usage")
         .execute(&pool)
         .await
@@ -3676,14 +3604,6 @@ async fn operator_sockets_hear_when_reports_are_filed_and_closed(pool: PgPool) {
         .unwrap();
     let (_, before) = ws::until_skipping(&mut tom_ws, |f| f["op"] == "fr").await;
     assert!(!before.iter().any(oc), "{before:?}");
-}
-
-/// Mails go out in the background: once every mail task has ended,
-/// exactly `count` went out.
-async fn settled_mails(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
-    let sent = common::settled_mails(mailer).await;
-    assert_eq!(sent.len(), count, "{sent:?}");
-    sent
 }
 
 /// Account mail on, the report mail worker off (the test runs each sweep),

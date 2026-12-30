@@ -2,7 +2,7 @@
 //! `PATCH /api/me`, unset for every reader once it ended, and cleared and
 //! announced by the presence worker.
 
-use crate::common;
+use crate::common::{self, create_server, join, registered as signed_in};
 
 use std::time::Duration;
 
@@ -23,14 +23,6 @@ fn state(pool: PgPool) -> AppState {
     state
 }
 
-async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
-    let mut client = Client::from_state(state.clone());
-    client.bootstrap().await;
-    let res = client.register(email, "test-pass-123", name).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    client
-}
-
 async fn patch_me(client: &mut Client, body: Value) -> common::Response {
     client.send(Method::PATCH, "/api/me", Some(body)).await
 }
@@ -49,27 +41,9 @@ fn in_an_hour() -> DateTime<Utc> {
 
 /// Ada's server with `member` in it.
 async fn server_with(owner: &mut Client, member: &mut Client) -> String {
-    let res = owner
-        .send(
-            Method::POST,
-            "/api/servers",
-            Some(json!({ "name": "Team" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let server = res.body["id"].as_str().unwrap().to_owned();
-    let invite = owner
-        .send(
-            Method::POST,
-            &format!("/api/servers/{server}/invites"),
-            Some(json!({})),
-        )
-        .await;
-    let code = invite.body["code"].as_str().unwrap();
-    let res = member
-        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = create_server(owner, "Team").await;
+    let server = res["id"].as_str().unwrap().to_owned();
+    join(owner, member, &server).await;
     server
 }
 
