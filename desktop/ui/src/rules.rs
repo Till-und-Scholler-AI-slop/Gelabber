@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+pub use gelabber_client::error_message;
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
 use gelabber_i18n::{auth, chat, forums, polls, server_settings, servers};
@@ -308,15 +309,6 @@ pub fn field_message(field: &str, code: &str) -> String {
             "code" => auth::field_error_friend_code_invalid().into(),
             _ => labelled(field, auth::field_error_invalid),
         },
-    }
-}
-
-/// `errorMessage(code)`: the form-level line for an API error code, the
-/// client's copy with the code only a form gets.
-pub fn error_message(code: &str) -> &'static str {
-    match code {
-        "username_change_limit" => auth::error_username_change_limit(),
-        _ => gelabber_client::error_message(code),
     }
 }
 

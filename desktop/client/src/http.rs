@@ -123,7 +123,9 @@ impl ApiError {
     /// `timeout` and `internal` (unknown or unreadable answers).
     pub fn code(&self) -> &str {
         match self {
-            Self::Api { code, .. } if KNOWN_CODES.contains(&code.as_str()) => code,
+            Self::Api { code, .. } if code == "bad_request" || known_message(code).is_some() => {
+                code
+            }
             Self::Api { .. } | Self::Decode(_) => "internal",
             Self::Transport {
                 fault: NetworkFault::TimedOut,
@@ -281,94 +283,16 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 81] = [
-    "validation_failed",
-    "bad_request",
-    "unauthenticated",
-    "invalid_credentials",
-    "csrf_invalid",
-    "insecure_transport",
-    "forbidden",
-    "permission_not_held",
-    "not_found",
-    "email_taken",
-    "email_unverified",
-    "token_invalid",
-    "theme_conflict",
-    "invite_invalid",
-    "template_invalid",
-    "banned",
-    "rate_limited",
-    "quota_exceeded",
-    "upstream_unavailable",
-    "upstream_quota",
-    "internal",
-    "network",
-    "timeout",
-    "oidc_unavailable",
-    "oidc_email_unverified",
-    "oidc_account_unverified",
-    "identity_taken",
-    "password_required",
-    "reauth_required",
-    "two_factor_on",
-    "passkey_rejected",
-    "last_sign_in_method",
-    "passkey_limit",
-    "oidc_wrong_origin",
-    "session_changed",
-    "invitation_required",
-    "invitation_invalid",
-    "account_disabled",
-    "account_deactivated",
-    "user_deactivated",
-    "peer_deleted",
-    "group_member_refused",
-    "group_full",
-    "server_blocked",
-    "join_request_required",
-    "join_request_declined",
-    "join_requests_full",
-    "already_member",
-    "owns_servers",
-    "export_pending",
-    "dm_not_allowed",
-    "message_request_pending",
-    "message_request_limit",
-    "already_friends",
-    "friend_request_declined",
-    "friend_requests_full",
-    "blocked",
-    "dm_closed",
-    "blocks_full",
-    "gif_favourites_full",
-    "scheduled_full",
-    "pins_full",
-    "forum_pins_full",
-    "post_closed",
-    "forum_tags_full",
-    "bookmarks_full",
-    "events_full",
-    "whiteboard_full",
-    "bots_full",
-    "webhooks_full",
-    "update_required",
-    "too_many_mentions",
-    "name_blocked",
-    "timed_out",
-    "waiting_period",
-    "joins_paused",
-    "dms_paused",
-    CHANNEL_FULL,
-    RULES_NOT_ACCEPTED,
-    "call_over",
-    "call_unavailable",
-];
-
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
 /// `error_<code>`).
 pub fn error_message(code: &str) -> &'static str {
-    match code {
+    known_message(code).unwrap_or_else(auth::error_internal)
+}
+
+/// The codes with a sentence of their own; [`ApiError::code`] reads any
+/// other as `internal`.
+fn known_message(code: &str) -> Option<&'static str> {
+    Some(match code {
         "validation_failed" => auth::error_validation_failed(),
         "unauthenticated" => auth::error_unauthenticated(),
         "invalid_credentials" => auth::error_invalid_credentials(),
@@ -451,8 +375,9 @@ pub fn error_message(code: &str) -> &'static str {
         "permission_not_held" => auth::error_permission_not_held(),
         "own_manage_server" => auth::error_own_manage_server(),
         "administrator_owner_only" => auth::error_administrator_owner_only(),
-        _ => auth::error_internal(),
-    }
+        "username_change_limit" => auth::error_username_change_limit(),
+        _ => return None,
+    })
 }
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -1681,6 +1606,18 @@ pub(crate) mod tests {
         for code in ["waiting_period", "joins_paused", "dms_paused"] {
             assert_eq!(api(code).code(), code);
         }
+        // The role hierarchy's refusals (GEL-317, GEL-319) and a username
+        // changed too often (GEL-269) say why.
+        for code in [
+            "role_hierarchy",
+            "own_manage_server",
+            "administrator_owner_only",
+            "username_change_limit",
+        ] {
+            assert_eq!(api(code).code(), code);
+            assert_ne!(api(code).said(), auth::error_internal(), "{code}");
+        }
+        assert_eq!(api("bad_request").code(), "bad_request");
         // Rules to accept first (GEL-160).
         assert_eq!(
             api("rules_not_accepted").text(),
