@@ -2,10 +2,9 @@
 //! the user blocks (`ClosedBar`) or whose other person deleted their
 //! account (GEL-291), and the "Blockiert" settings area (`BlockedArea`).
 
-use chrono::{Datelike, Timelike};
 use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{DirectMessage, OpState};
-use gelabber_i18n::{blocks as t, intl};
+use gelabber_i18n::blocks as t;
 
 use crate::app::AppCtx;
 use crate::screens::settings::controls;
@@ -108,18 +107,7 @@ pub fn list(ui: &mut Ui, app: &mut AppCtx) {
     }
     for person in &list {
         let user = person.id;
-        let local = person.created_at.with_timezone(&chrono::Local);
-        let since = t::area_since(&intl::format_date(
-            &intl::DateTime {
-                year: local.year(),
-                month: local.month(),
-                day: local.day(),
-                weekday: local.weekday().num_days_from_monday(),
-                hour: local.hour(),
-                minute: local.minute(),
-            },
-            intl::DateStyle::Long,
-        ));
+        let since = t::area_since(&crate::rules::format_day(person.created_at));
         let busy = app
             .client
             .with_state(|s| matches!(s.op(&format!("unblock:{user}")), Some(OpState::Pending)));

@@ -7,13 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Datelike, Local, Timelike, Utc};
 use egui::{Color32, Rect, Sense, Shape, StrokeKind, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
     ApiError, FEEDBACK_TEXT_MAX, FeedbackAuthor, FeedbackClient, FeedbackEntry,
     FeedbackEntryContext, FeedbackKind, FeedbackMessage, FeedbackPage, FeedbackState,
 };
-use gelabber_i18n::{Locale, common, feedback as texts, intl, language};
+use gelabber_i18n::{Locale, common, feedback as texts, language};
 use uuid::Uuid;
 
 use crate::app::AppCtx;
@@ -103,29 +102,6 @@ pub fn sent_along_line(context: &FeedbackEntryContext) -> String {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(", ")
-}
-
-fn fields(at: chrono::DateTime<Utc>) -> intl::DateTime {
-    let at = at.with_timezone(&Local);
-    intl::DateTime {
-        year: at.year(),
-        month: at.month(),
-        day: at.day(),
-        weekday: at.weekday().num_days_from_monday(),
-        hour: at.hour(),
-        minute: at.minute(),
-    }
-}
-
-/// `dateStyle: "medium", timeStyle: "short"`: "12.11.2026, 19:15" /
-/// "12 Nov 2026, 19:15".
-pub fn message_time(at: chrono::DateTime<Utc>) -> String {
-    let at = fields(at);
-    format!(
-        "{}, {}",
-        intl::format_date(&at, intl::DateStyle::Medium),
-        intl::format_time(&at)
-    )
 }
 
 fn kind_label(kind: FeedbackKind) -> &'static str {
@@ -622,7 +598,7 @@ fn thread(ui: &mut Ui, s: &State, entry: &FeedbackEntry) {
             FeedbackAuthor::You => texts::thread_you(),
             FeedbackAuthor::Operators => texts::thread_operators(),
         };
-        let when = message_time(message.created_at);
+        let when = crate::screens::server_settings::medium_date_time(message.created_at);
         let mut pieces = vec![
             Piece::Text(author, text::META.weight(600.0), c.text),
             Piece::Text(&when, text::META, c.muted),
@@ -855,6 +831,17 @@ mod tests {
             page: None,
         };
         assert_eq!(sent_along_line(&bare), "Desktop-App, Unbekannt, English");
+    }
+
+    /// A message in the thread says when it was written.
+    #[test]
+    fn a_threads_message_says_when() {
+        let _config = TempConfig::new("feedback-when");
+        let api = api(|| Reply::json(entries()), 0, Arc::default());
+        let mut harness = launcher(&api, "/settings/feedback");
+        wait_for_label(&mut harness, "Welchen Browser nutzt du?");
+        let said = harness.query_all_by_label_contains("12.11.2026, ");
+        assert!(said.count() > 0);
     }
 
     /// Each entry as a thread: kind, status, Du and Betreiber, "Neu" on the
