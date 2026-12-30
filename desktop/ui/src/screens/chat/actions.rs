@@ -153,23 +153,19 @@ pub(super) fn message_path(server: Option<Uuid>, channel: Uuid, message: Uuid) -
 
 /// Where the reader is in the conversation: in the context shown, or in
 /// the list.
-pub(super) fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Place {
-    let searching = chat
-        .searches
-        .get_mut(&channel)
-        .is_some_and(|s| s.active(now));
+pub(super) fn here(chat: &ChatState, channel: Uuid) -> place::Place {
     match chat.contexts.get(&channel) {
-        Some(view) if view.query.is_some() == searching => view.place(),
-        _ => chat
+        Some(view) => view.place(),
+        None => chat
             .panes
             .get(&channel)
             .map_or(place::Place::Latest, PaneState::place),
     }
 }
 
-/// `jumpTo`: the search and the panel close; a loaded message is scrolled to, one that
-/// is not opens in its context. `from`, where the reader was, is where
-/// "Zurück zur vorherigen Stelle" goes back to.
+/// `jumpTo`: a loaded message is scrolled to, one that is not opens in its
+/// context. `from`, where the reader was, is where "Zurück zur vorherigen
+/// Stelle" goes back to.
 pub(super) fn jump_to(
     chat: &mut ChatState,
     client: &Client,
@@ -177,32 +173,28 @@ pub(super) fn jump_to(
     id: Uuid,
     from: Option<place::Place>,
 ) {
+    super::looking::stay(chat, channel);
     if let Some(from) = from {
         chat.panes.entry(channel).or_default().back.push(from);
     }
-    if let Some(s) = chat.searches.get_mut(&channel) {
-        s.text.clear();
-    }
-    chat.panes.entry(channel).or_default().panel = None;
-    let loaded = client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
-    if loaded {
-        chat.contexts.remove(&channel);
-        chat.panes.entry(channel).or_default().focus = Some(id);
-    } else {
-        chat.contexts
-            .insert(channel, context::ContextState::new(id, None));
+    super::looking::show_at(chat, client, channel, id, (false, 0.0));
+}
+
+/// "Zurück zur vorherigen Stelle": the place before the last jump.
+pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
+    let pane = chat.panes.entry(channel).or_default();
+    if let Some(place) = pane.back.pop() {
+        restore(chat, client, channel, place);
     }
 }
 
-/// "Zurück zur vorherigen Stelle": the place before the last jump, in the
-/// list when it holds the row, otherwise in a context around it.
-pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
-    let pane = chat.panes.entry(channel).or_default();
-    let Some(place) = pane.back.pop() else {
-        return;
-    };
+/// Shows `place` again: in the list when it holds the row, otherwise in a
+/// context around it.
+pub(super) fn restore(chat: &mut ChatState, client: &Client, channel: Uuid, place: place::Place) {
     let loaded =
         |id| client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
+    chat.arriving.remove(&channel);
+    let pane = chat.panes.entry(channel).or_default();
     match place::restore(place, loaded) {
         place::Restore::Latest => {
             chat.contexts.remove(&channel);
@@ -213,8 +205,9 @@ pub(super) fn go_back(chat: &mut ChatState, client: &Client, channel: Uuid) {
             pane.place_at = Some((id, offset));
         }
         place::Restore::Context { target, id, offset } => {
-            chat.contexts
-                .insert(channel, context::ContextState::at(target, id, offset));
+            let view = context::ContextState::at(target, id, offset);
+            let arriving = super::looking::Arriving::new(view, 0.0, false);
+            chat.arriving.insert(channel, arriving);
         }
     }
 }

@@ -1300,7 +1300,7 @@ pub fn focus_column(ctx: &egui::Context) {
 /// (GEL-324): the member list's panel with the heading "Profil" and the
 /// dialog's body without "Schließen". The profile is asked for each time
 /// the column shows.
-pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, user: Uuid) {
+pub fn column(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Option<Uuid>, user: Uuid) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();

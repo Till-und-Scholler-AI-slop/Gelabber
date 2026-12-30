@@ -1,7 +1,7 @@
 //! `.ui-button` and `.ui-icon-button` (components/ui/Button.tsx,
 //! IconButton.tsx, ui.css).
 
-use egui::{Color32, Rect, Response, Sense, Ui, Vec2, Widget};
+use egui::{Color32, Id, Rect, Response, Sense, Ui, Vec2, Widget};
 
 use super::motion::settle;
 use super::{eased_fill, focus_ring, keyboard_focus, snap};
@@ -476,6 +476,7 @@ pub struct IconButton<'a> {
     turn: u8,
     /// Its left and right change places.
     mirrored: bool,
+    id: Option<Id>,
 }
 
 impl<'a> IconButton<'a> {
@@ -494,12 +495,19 @@ impl<'a> IconButton<'a> {
             title: None,
             turn: 0,
             mirrored: false,
+            id: None,
         }
     }
 
     /// A tooltip other than the name.
     pub fn title(mut self, title: &'a str) -> Self {
         self.title = Some(title);
+        self
+    }
+
+    /// A name of its own, with [`Self::at`]: for who asks for its focus.
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
         self
     }
 
@@ -565,8 +573,11 @@ impl Widget for IconButton<'_> {
         };
         let (rect, response) = match self.rect {
             Some(rect) => {
-                let id = ui.next_auto_id();
-                ui.skip_ahead_auto_ids(1);
+                let id = self.id.unwrap_or_else(|| {
+                    let id = ui.next_auto_id();
+                    ui.skip_ahead_auto_ids(1);
+                    id
+                });
                 (rect, ui.interact(rect, id, sense))
             }
             None => ui.allocate_exact_size(Vec2::splat(self.size), sense),

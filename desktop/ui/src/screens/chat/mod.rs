@@ -12,7 +12,6 @@ pub(crate) mod composer;
 pub(crate) mod content;
 mod context;
 pub(crate) mod delete_question;
-mod details;
 mod dm_note;
 mod draft_field;
 pub(crate) mod draft_look;
@@ -35,6 +34,8 @@ pub(crate) mod invite_card;
 mod link_text;
 pub(crate) use header::members_toggle;
 mod list_keys;
+mod looking;
+mod lookup;
 pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
@@ -45,7 +46,6 @@ mod notice;
 pub(crate) mod own_emoji;
 pub(crate) mod pane;
 pub(crate) mod pictures;
-mod pins;
 mod place;
 pub(crate) mod player;
 pub(crate) mod poll;
@@ -56,9 +56,10 @@ mod recorder_bar;
 pub(crate) mod row;
 pub(crate) mod schedule;
 mod search;
+mod search_field;
 mod search_filters;
-mod search_suggest;
 mod side_scroll;
+mod small_row;
 mod start_note;
 pub(crate) mod suggest;
 mod system;
@@ -80,7 +81,6 @@ mod pages;
 use actions::{
     go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
 };
-use details::{DetailsAction, DetailsState};
 #[cfg(test)]
 use message_menu::{Group, Line, MenuEntry, MenuRights, Saved, menu_lines};
 use overlays::overlays;
@@ -104,7 +104,7 @@ use crate::screens::shell::row_menu;
 use crate::screens::voice::{conversation, session};
 use crate::text::Block;
 use crate::theme::Theme;
-use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, typing_dots};
+use crate::widgets::{AvatarFrame, Presence, TYPING_DOTS, edge_v, page_nav, typing_dots};
 pub(crate) use actions::open_message_link;
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
@@ -125,9 +125,14 @@ const CLOSED_BAR: f32 = 76.0;
 struct ChatState {
     panes: HashMap<Uuid, PaneState>,
     composers: HashMap<Uuid, ComposerState>,
-    searches: HashMap<Uuid, search::SearchState>,
+    /// What is looked up beside each conversation.
+    lookups: HashMap<Uuid, lookup::Lookup>,
     /// A message shown in its context, per conversation.
     contexts: HashMap<Uuid, context::ContextState>,
+    /// One that is still on its way.
+    arriving: HashMap<Uuid, looking::Arriving>,
+    /// Counts those that arrived.
+    arrivals: u8,
     picker: emoji::PickerState,
     /// The emoji in the composer's tray; `picker` is a message's.
     tray: emoji::PickerState,
@@ -161,7 +166,7 @@ struct ChatState {
     /// channel → the message to open at, and when it was asked for.
     jumps: HashMap<Uuid, (Uuid, std::time::Instant)>,
     /// The search of the whole server a channel opens with, asked for
-    /// outside the chat (GEL-144): the channel, the field's text and when.
+    /// outside the chat (GEL-144): the channel, whose messages and when.
     search_asked: Option<(Uuid, String, std::time::Instant)>,
     /// The channel a message link asked for that this account does not
     /// see, and the frame its notice was shown in.
@@ -438,8 +443,8 @@ pub fn open_at(ctx: &egui::Context, channel: Uuid, message: Uuid) {
 /// Opens `channel` with the search of its whole server for what the member
 /// `username` wrote, when its page shows next (`requestSearch`).
 pub fn search_from(ctx: &egui::Context, channel: Uuid, username: &str) {
-    let text = search_filters::put("", search_filters::Key::From, username);
-    chat_state(ctx).lock().search_asked = Some((channel, text, std::time::Instant::now()));
+    let asked = (channel, username.to_owned(), std::time::Instant::now());
+    chat_state(ctx).lock().search_asked = Some(asked);
 }
 
 /// Whether the page of `channel`, which the server does not list, says
@@ -640,9 +645,7 @@ fn show_latest(
     channel: Uuid,
 ) {
     pane.go_latest();
-    if contexts.get(&channel).is_some_and(|x| x.query.is_none()) {
-        contexts.remove(&channel);
-    }
+    contexts.remove(&channel);
 }
 
 /// How the authors' names are drawn, by user id (GEL-82): in a server
@@ -727,8 +730,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.panes.insert(channel, PaneState::default());
         attachments::cover_again(ui.ctx());
         chat.contexts.remove(&channel);
-        // So do the search and its hits.
-        chat.searches.remove(&channel);
+        chat.arriving.remove(&channel);
+        // So does what is looked up, unless it led here.
+        let lookup = chat.lookups.get_mut(&channel);
+        if !lookup.is_some_and(|l| std::mem::take(&mut l.carried)) {
+            chat.lookups.remove(&channel);
+        }
         // The composer's pickers close with the page that had them, as on
         // the web (a route change, back with Alt+←); the draft stays.
         if let Some(composer) = chat.composers.get_mut(&channel) {
@@ -752,8 +759,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if let Some((id, at)) = chat.jumps.remove(&channel)
         && at.elapsed() < JUMP_TTL
     {
-        let from = (!fresh).then(|| here(chat, channel, ui.input(|i| i.time)));
+        let from = (!fresh).then(|| here(chat, channel));
         jump_to(chat, client, channel, id, from);
+        if let Some(arriving) = chat.arriving.get_mut(&channel) {
+            arriving.opens = fresh;
+        }
     }
     let (pins_asked, pins_unseen) = client.with_state(|s| {
         let pins = s.pins.get(&channel);
@@ -792,137 +802,26 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             .map_or(0, |h| h.pending.iter().filter(|p| p.stopped()).count())
     });
 
-    // Header.
-    let search_state = chat.searches.entry(channel).or_default();
-    search_state.settle();
-    let field = header::search_id(channel);
-    if let Some((_, text, at)) = chat.search_asked.take_if(|(c, ..)| *c == channel)
+    let people = search_people(client, &conv);
+    if let Some((_, username, at)) = chat.search_asked.take_if(|(c, ..)| *c == channel)
         && at.elapsed() < JUMP_TTL
     {
-        search_state.open(ui, channel, text);
+        looking::open(ui.ctx(), chat, &conv, lookup::Tab::All, true);
+        let search = &mut chat.lookups.entry(channel).or_default().search;
+        search.asked_wide = Some(true);
+        let from = search_filters::value_of(search_filters::Key::From, &username, &people);
+        if let Some(from) = from {
+            search.pick(from, ui.input(|i| i.time));
+        }
         // The field takes what is typed next, not the composer.
         chat.composers.entry(channel).or_default().open_focus = false;
     }
-    search_state.focus_opened(ui.ctx(), channel);
-    let people = search_people(client, &conv);
-    let mut written = search_state
-        .suggest
-        .keys(ui, field, &mut search_state.text, &people);
-    let panel = chat
-        .panes
-        .get(&channel)
-        .and_then(|p| p.panel.as_ref())
-        .filter(|_| !search_state.active(ui.input(|i| i.time)));
-    let details_open = panel.is_some();
-    details::settle(client, channel, details_open);
-    // A DM's profile column (GEL-324): not for a deleted account, nor in a
-    // window that folds the conversation list.
-    let width = ui.ctx().content_rect().width();
-    let profile = conv.voice_chat.is_none()
-        && conv.peer.as_ref().is_some_and(|peer| !peer.deleted)
-        && !layout::channels_narrow(width);
-    // "Anrufen" (GEL-322), until the call runs: then the line under the
-    // header has "Beitreten".
-    let callable = conv.server.is_none()
-        && conv.voice_chat.is_none()
-        && conversation::people(app, channel) == 0
-        && client.with_state(|s| s.callable(channel));
-    let title = match (&conv.peer, &conv.group, conv.voice_chat) {
-        (_, _, Some(column)) => header::Title::VoiceChat {
-            name: &conv.title,
-            column,
-            members: conv.server.is_some(),
-        },
-        (Some(peer), ..) => header::Title::Dm {
-            id: peer.id,
-            name: &peer.name,
-            avatar: peer.avatar.as_deref(),
-            presence: peer.presence,
-            deleted: peer.deleted,
-        },
-        (None, Some(group), None) => header::Title::Group {
-            name: &conv.title,
-            faces: &group.faces,
-            count: group.count,
-        },
-        (None, None, None) => match (&conv.forum, &conv.post) {
-            (Some(forum), Some(post)) => header::Title::Post {
-                name: &conv.title,
-                forum: forum.name(),
-                closed: post.closed,
-            },
-            (forum, _) => header::Title::Channel {
-                name: &conv.title,
-                kind: forum.as_ref().map_or(ChannelKind::Text, |f| f.kind),
-                limited: conv.limited,
-            },
-        },
-    };
-    let head = header::show(
-        ui,
-        page,
-        channel,
-        title,
-        // Beside a voice channel's chat the stage's header has the toggle.
-        if conv.server.is_some() && conv.voice_chat.is_none() {
-            Some(header::Toggle::Members)
-        } else {
-            profile.then_some(header::Toggle::Profile)
-        },
-        conv.list_of_posts().is_none().then_some(header::Sent {
-            details: details_open,
-            unseen_pins: pins_unseen,
-            call: callable,
-        }),
-        &mut search_state.text,
-        app.images,
-    );
-    if head.search_changed {
-        search_state.suggest.typed();
-        written = true;
+    if !crate::widgets::modal::any_open(ui.ctx()) {
+        looking::keys(ui, chat, &conv);
     }
-    written |= search_state.suggest.show(
-        ui,
-        app.images,
-        field,
-        head.search_rect,
-        &mut search_state.text,
-        &people,
-    );
-    if written {
-        search_state.changed(ui.input(|i| i.time));
-    }
-    search_state.read(&people);
-    let in_field = ui.memory(|m| m.has_focus(field));
-    search_state.ask(head.search_wide, in_field);
-    if head.details_clicked {
-        search_state.text.clear();
-        let pane = chat.panes.entry(channel).or_default();
-        pane.panel = (!details_open).then(|| DetailsState::opened(pins_unseen));
-    }
-    if head.call_clicked {
-        session::call(ui.ctx(), app, channel);
-    }
-    if let (Some(server), Some(post)) = (conv.server, &conv.post)
-        && head.back_clicked
-    {
-        app.nav
-            .navigate(&format!("/s/{server}/c/{}", post.forum_id));
-    }
-    if head.peer_clicked && conv.group.is_some() {
-        let name = client.with_state(|s| s.group(channel).and_then(|g| g.name.clone()));
-        crate::screens::shell::groups::open(ui.ctx(), channel, name);
-    } else if head.peer_clicked
-        && layout::members_beside(width)
-        && layout::profile_visible(ui.ctx())
-    {
-        crate::screens::shell::overlays::profile::focus_column(ui.ctx());
-    } else if head.peer_clicked
-        && let Some(peer) = conv.members.first()
-    {
-        chat.requests.push(ChatRequest::Profile { user: peer.id });
-    }
-
+    let looked_up = looking::place(ui.ctx(), chat, &conv, page);
+    let lookup_open = looking::is_open(ui.ctx(), chat, &conv);
+    lookup::settle(client, channel, looked_up.is_some());
     let revealed = chat
         .panes
         .get(&channel)
@@ -956,11 +855,193 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             .map(|(_, n, copied, _)| (n, copied)),
     });
 
+    let shown_names = match conv.server {
+        Some(_) => names.clone(),
+        // A search over all DMs names people of other ones.
+        None => client.with_state(|s| {
+            let peers = s.conversation_peers();
+            let peers = peers
+                .iter()
+                .map(|p| Member::person(p.id, p.shown_name().to_owned()));
+            let mut all = mentions::names(&peers.collect::<Vec<_>>());
+            all.extend(names.clone());
+            all
+        }),
+    };
+    let look_up = |ui: &mut Ui, app: &mut AppCtx, chat: &mut ChatState, at: looking::Where| {
+        let input = lookup::Input {
+            client,
+            channel,
+            place: search::Place {
+                channel,
+                all: (!conv.preview)
+                    .then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
+                fold: conv.folds_blocked(),
+                here: match (&conv.forum, &conv.post) {
+                    (Some(forum), None) if forum.kind == ChannelKind::Media => search::Here::Media,
+                    (Some(_), None) => search::Here::Forum,
+                    (_, Some(_)) => search::Here::Post,
+                    (None, None) => search::Here::Conversation,
+                },
+            },
+            reading: small_row::Reading {
+                names: &shown_names,
+                roles: &roles,
+                channels: &channels,
+                own: Some(own),
+                me,
+                now: client.http().server_now(),
+                spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
+                images: app.images,
+                call: app.call,
+                http: client.http(),
+            },
+            people: &people,
+            can_pin: conv.can_pin,
+            topic: topic.as_ref(),
+        };
+        let open = looking::is_open(ui.ctx(), chat, &conv);
+        let Some(lookup) = chat.lookups.get_mut(&channel) else {
+            return Vec::new();
+        };
+        let mut side = ui.new_child(egui::UiBuilder::new().max_rect(at.rect));
+        side.set_clip_rect(at.rect);
+        if !open {
+            // On its way out nothing in it is pressed any more.
+            side.disable();
+        }
+        let actions = lookup::show(&mut side, at.rect, lookup, &input);
+        if !at.over {
+            edge_v(ui.painter(), &theme, at.rect.left(), at.rect.y_range());
+        }
+        let actions = actions.into_iter().filter(|_| open);
+        actions
+            .filter_map(|action| looking::act(ui, app, chat, &conv, action))
+            .collect()
+    };
+    // Something has the chat's place: the look-up, or what stands beside the
+    // page otherwise. The chat stays as it is under it, neither drawn nor
+    // read.
+    let over = looked_up.filter(|at| at.over);
+    if over.is_some() || layout::page_covered(ui.ctx()) {
+        let actions = over.map_or(Vec::new(), |at| look_up(ui, app, chat, at));
+        run_actions(ui, app, chat, &conv, actions);
+        let overlay_open = overlay_open(ui.ctx(), chat, channel);
+        overlays(ui, app, &conv, chat, me, &names, &channels);
+        if over.is_some() && !overlay_open && take_escape(ui) {
+            looking::close(ui, chat, client, &conv);
+        }
+        return false;
+    }
+
+    // A DM's profile column (GEL-324): not for a deleted account.
+    let profile = conv.voice_chat.is_none() && conv.peer.as_ref().is_some_and(|p| !p.deleted);
+    // "Anrufen" (GEL-322), until the call runs: then the line under the
+    // header has "Beitreten".
+    let callable = conv.server.is_none()
+        && conv.voice_chat.is_none()
+        && conversation::people(app, channel) == 0
+        && client.with_state(|s| s.callable(channel));
+    // A post's title stands large at its start: here only once that is
+    // scrolled away.
+    let gone = conv.post.is_some()
+        && (chat.contexts.contains_key(&channel)
+            || chat.panes.get(&channel).and_then(|p| p.big_title) == Some(false));
+    let title_shown = crate::widgets::motion::toggled(ui.ctx(), ("post-title", channel), gone);
+    let title = match (&conv.peer, &conv.group, conv.voice_chat) {
+        (_, _, Some(column)) => header::Title::VoiceChat {
+            name: &conv.title,
+            column,
+            members: conv.server.is_some(),
+        },
+        (Some(peer), ..) => header::Title::Dm {
+            id: peer.id,
+            name: &peer.name,
+            avatar: peer.avatar.as_deref(),
+            presence: peer.presence,
+            deleted: peer.deleted,
+        },
+        (None, Some(group), None) => header::Title::Group {
+            name: &conv.title,
+            faces: &group.faces,
+            count: group.count,
+        },
+        (None, None, None) => match (&conv.forum, &conv.post) {
+            (Some(forum), Some(post)) => header::Title::Post {
+                name: &conv.title,
+                forum: forum.name(),
+                closed: post.closed,
+                shown: title_shown,
+            },
+            (forum, _) => header::Title::Channel {
+                name: &conv.title,
+                kind: forum.as_ref().map_or(ChannelKind::Text, |f| f.kind),
+                limited: conv.limited,
+            },
+        },
+    };
+    let aside = chat.lookups.get(&channel).is_some_and(|l| l.aside);
+    let head = if aside {
+        // Over a hit the way back to the others has the header's place.
+        looking::bar(ui, page, chat, app, &conv);
+        header::HeaderOut::default()
+    } else {
+        header::show(
+            ui,
+            page,
+            channel,
+            title,
+            // Beside a voice channel's chat the stage's header has the toggle.
+            if conv.server.is_some() && conv.voice_chat.is_none() {
+                Some(header::Toggle::Members)
+            } else {
+                profile.then_some(header::Toggle::Profile)
+            },
+            header::Buttons {
+                lookup: lookup_open,
+                unseen_pins: pins_unseen,
+                call: callable,
+            },
+            app.images,
+        )
+    };
+    if head.lookup_clicked {
+        if lookup_open {
+            looking::close(ui, chat, client, &conv);
+        } else {
+            let tab = if pins_unseen {
+                lookup::Tab::Pins
+            } else {
+                lookup::Tab::All
+            };
+            looking::open(ui.ctx(), chat, &conv, tab, !pins_unseen);
+        }
+    }
+    if head.call_clicked {
+        session::call(ui.ctx(), app, channel);
+    }
+    if let (Some(server), Some(post)) = (conv.server, &conv.post)
+        && head.back_clicked
+    {
+        app.nav
+            .navigate(&format!("/s/{server}/c/{}", post.forum_id));
+    }
+    if head.peer_clicked && conv.group.is_some() {
+        let name = client.with_state(|s| s.group(channel).and_then(|g| g.name.clone()));
+        crate::screens::shell::groups::open(ui.ctx(), channel, name);
+    } else if head.peer_clicked && layout::profile_visible(ui.ctx()) {
+        crate::screens::shell::overlays::profile::focus_column(ui.ctx());
+    } else if head.peer_clicked
+        && let Some(peer) = conv.members.first()
+    {
+        chat.requests.push(ChatRequest::Profile { user: peer.id });
+    }
+
     // Beside the name what the conversation is about, as far as there is
     // room.
-    let room = (head.title_right + 10.0, head.search_left - 10.0);
+    let room = (head.title_right + 10.0, head.buttons_left - 10.0);
     let mut name_pressed = matches!(head.name, Some((_, true)));
-    if let Some(topic) = &topic {
+    if let Some(topic) = topic.as_ref().filter(|_| !aside) {
         name_pressed |= topic::line(ui, topic, room, head.mid);
     }
     if let Some((name, _)) = head.name
@@ -994,6 +1075,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     if let Start::Post { tags, .. } = &conv.start
         && page.width() >= header::POST_ROOMY
+        && !aside
     {
         forum::chips::line(
             ui,
@@ -1136,36 +1218,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     conversation_keys(ui, chat, channel);
     let pane_state = chat.panes.entry(channel).or_default();
     settle_edit(ui.ctx(), pane_state, client, &conv);
-    let searching = chat
-        .searches
-        .get_mut(&channel)
-        .is_some_and(|s| s.active(ui.input(|i| i.time)));
-    // A hit's context holds while its query is typed; a reply's while no
-    // search runs (MessageSearch `opened`, MessagePane `contextTarget`).
-    let typed = chat
-        .searches
-        .get(&channel)
-        .map(|s| s.text.trim().to_owned())
-        .unwrap_or_default();
-    if chat
-        .contexts
-        .get(&channel)
-        .is_some_and(|x| x.query.as_ref().is_some_and(|q| *q != typed))
-    {
-        chat.contexts.remove(&channel);
-    }
-    let showing_panel = !searching && pane_state.panel.is_some();
-    let in_context = chat
-        .contexts
-        .get(&channel)
-        .is_some_and(|x| x.query.is_some() == searching);
     let mut list_actions = Vec::new();
     let mut context_actions = Vec::new();
     let staged = conv.staged(client);
     let files_above = staged.and_then(|post| post.first_message_id);
     let mut stage_action = None;
     let list_rect = match staged {
-        Some(post) if !searching && !showing_panel => {
+        Some(post) => {
             let editable = post.author.id == me && !conv.preview;
             let shown = prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate);
             let (high, action) = forum::stage::show(ui, app, list_rect, post, (editable, shown));
@@ -1174,51 +1233,25 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }
         _ => list_rect,
     };
-    if showing_panel {
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
-        child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
-        let input = pins::PinsInput {
-            client,
-            channel,
-            names: &names,
-            channels: &channels,
-            images: app.images,
-            now,
-            fold: conv.folds_blocked(),
-            can_pin: conv.can_pin,
-            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
-        };
-        let pane = chat.panes.entry(channel).or_default();
-        let action = match &mut pane.panel {
-            Some(state) => {
-                match details::show(
-                    &mut child,
-                    list_rect,
-                    state,
-                    &input,
-                    app.call,
-                    topic.as_ref(),
-                ) {
-                    Some(DetailsAction::Pins(action)) => Some(action),
-                    Some(DetailsAction::Row(row)) => {
-                        list_actions.push(ListAction::Row(row));
-                        None
-                    }
-                    None => None,
-                }
-            }
-            None => None,
-        };
-        match action {
-            Some(pins::PinsAction::Close) => close_panel(ui, pane, channel),
-            Some(pins::PinsAction::Jump(id)) => {
-                let from = here(chat, channel, ui.input(|i| i.time));
-                jump_to(chat, client, channel, id, Some(from));
-            }
-            Some(pins::PinsAction::Unpin(id)) => client.set_pin(channel, id, false),
-            Some(pins::PinsAction::Reload) => client.load_pins(channel),
-            None => {}
-        }
+    // Reading on in the chat, the reader stays where the look-up led.
+    let reads = ui.rect_contains_pointer(list_rect)
+        && ui.input(|i| i.smooth_scroll_delta.y != 0.0 || i.pointer.any_pressed());
+    if reads {
+        looking::stay(chat, channel);
+    }
+    let arriving = looking::arrive(ui, chat, client, channel, list_rect);
+    let in_context = chat.contexts.contains_key(&channel);
+    let view = match chat.contexts.get(&channel).map(|view| view.turn % 2) {
+        None => "list",
+        Some(0) => "context",
+        Some(_) => "next context",
+    };
+    let entrance = page_nav::enter(ui.ctx(), ("chat-place", channel), view, None);
+    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+    area.multiply_opacity(entrance.shown);
+    if let looking::Shown::Skeleton(share) = arriving {
+        crate::gradient::paint_page(ui.painter(), list_rect);
+        pane::paint_skeleton(ui, list_rect, pad_x, share);
     } else if in_context {
         let state = client.state();
         let input = ListInput {
@@ -1254,89 +1287,17 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             files_above,
         };
         let view = chat.contexts.get_mut(&channel).expect("context state");
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
-        child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        area.set_clip_rect(list_rect.intersect(ui.clip_rect()));
         let revealed = chat
             .panes
             .get(&channel)
             .map(|p| p.revealed.clone())
             .unwrap_or_default();
-        let back = chat.panes.get(&channel).is_some_and(|p| !p.back.is_empty());
+        // Over a hit the bar has the way back.
+        let back = !aside && chat.panes.get(&channel).is_some_and(|p| !p.back.is_empty());
         context_actions = context::show(
-            &mut child, list_rect, client, channel, view, &input, &revealed, back,
+            &mut area, list_rect, client, channel, view, &input, &revealed, back,
         );
-    } else if searching {
-        let s = chat.searches.get_mut(&channel).expect("search state");
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
-        child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
-        let place = search::Place {
-            channel,
-            all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
-            fold: conv.folds_blocked(),
-            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
-            here: match (&conv.forum, &conv.post) {
-                (Some(forum), None) if forum.kind == ChannelKind::Media => search::Here::Media,
-                (Some(_), None) => search::Here::Forum,
-                (_, Some(_)) => search::Here::Post,
-                (None, None) => search::Here::Conversation,
-            },
-        };
-        let names = match conv.server {
-            Some(_) => names.clone(),
-            None => client.with_state(|s| {
-                let peers = s.conversation_peers();
-                let peers = peers
-                    .iter()
-                    .map(|p| Member::person(p.id, p.shown_name().to_owned()));
-                let mut all = mentions::names(&peers.collect::<Vec<_>>());
-                all.extend(names.clone());
-                all
-            }),
-        };
-        match search::show(
-            &mut child,
-            list_rect,
-            client,
-            &place,
-            s,
-            (&names, &roles, &channels, own),
-            me,
-            now,
-            (&people, app.images, app.call),
-        ) {
-            Some(search::SearchAction::Media(media)) => {
-                list_actions.push(ListAction::Row(RowAction::Media(media)));
-            }
-            Some(search::SearchAction::Close) => {
-                s.text.clear();
-                ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
-            }
-            Some(search::SearchAction::Open {
-                channel: of,
-                message,
-            }) if of == channel => {
-                let query = s.text.trim().to_owned();
-                chat.contexts
-                    .insert(channel, context::ContextState::new(message, Some(query)));
-            }
-            Some(search::SearchAction::Open {
-                channel: of,
-                message,
-            }) => {
-                chat.jumps.insert(of, (message, std::time::Instant::now()));
-                app.nav.navigate(&match conv.server {
-                    Some(server) => crate::screens::shell::overview::chat_path(client, server, of),
-                    None => format!("/d/{of}"),
-                });
-            }
-            Some(search::SearchAction::OpenPost(post)) if post == channel => s.text.clear(),
-            Some(search::SearchAction::OpenPost(post)) => {
-                if let Some(server) = conv.server {
-                    app.nav.navigate(&format!("/s/{server}/c/{post}"));
-                }
-            }
-            None => {}
-        }
     } else if let Some(of) = conv.list_of_posts() {
         let page = forum::Page {
             conv: &conv,
@@ -1349,6 +1310,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let asked = forum::show(ui, app, list_rect, &page);
         list_actions.extend(asked.map(|a| ListAction::Row(RowAction::Content(channel, a))));
     } else {
+        let pane_state = chat.panes.entry(channel).or_default();
         let quick = pane_quick(ui.ctx(), me, pane_state);
         // As on the web, not while a message's menu is open.
         let shift = ui.input(|i| i.modifiers.shift) && pane_state.menu.is_none();
@@ -1384,7 +1346,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             pad_x,
             files_above,
         };
-        list_actions = pane::show(ui, list_rect, &input, pane_state);
+        list_actions = pane::show(&mut area, list_rect, &input, pane_state);
     }
     list_actions.extend(stage_action.map(|a| ListAction::Row(RowAction::Media(a))));
 
@@ -1485,18 +1447,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // The rows' requests, now that the state lock is released.
     for action in context_actions {
         match action {
-            context::ContextAction::Hits => {
-                chat.contexts.remove(&channel);
-            }
-            context::ContextAction::Chat => {
-                chat.contexts.remove(&channel);
-                if let Some(s) = chat.searches.get_mut(&channel)
-                    && !s.text.is_empty()
-                {
-                    s.text.clear();
-                    ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
-                }
-            }
             context::ContextAction::Latest => {
                 chat.contexts.remove(&channel);
                 chat.panes.entry(channel).or_default().go_latest();
@@ -1516,82 +1466,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             context::ContextAction::Row(row) => list_actions.push(ListAction::Row(row)),
         }
     }
-    for text in attachments::take_download_errors(ui.ctx()) {
-        app.toasts.error(text);
-    }
-    let requests = crate::screens::discover::requests_version(ui.ctx());
-    chat.invites.follow_requests(requests);
-    chat.invites.retry_failed(ui.ctx());
-    // An invite card's join: the server opens, as from the invite page.
-    for joined in chat.invites.take_joined() {
-        match joined {
-            invite_card::Joined::Open(server) => {
-                client.refresh_servers();
-                app.nav.navigate(&format!("/s/{server}"));
-            }
-            invite_card::Joined::Refused(text) => app.toasts.error(text),
-        }
-    }
-    let now_t = ui.input(|i| i.time);
     let topic_action = topic_action.map(|a| ListAction::Row(RowAction::Content(channel, a)));
-    for action in list_actions.into_iter().chain(topic_action) {
-        match action {
-            ListAction::LoadOlder => client.load_older(channel),
-            ListAction::MarkRead => {
-                if ui.ctx().input(|i| i.focused) {
-                    client.mark_read(channel);
-                }
-            }
-            ListAction::MarkReadNow => {
-                client.mark_read(channel);
-                if let Some(pane) = chat.panes.get_mut(&channel) {
-                    pane.hold = None;
-                }
-            }
-            ListAction::Reload => client.reload_channel(channel),
-            ListAction::Row(RowAction::JumpTo(id)) => {
-                let from = chat.panes.get(&channel).map(PaneState::place);
-                jump_to(chat, client, channel, id, from);
-            }
-            ListAction::Back => go_back(chat, client, channel),
-            ListAction::Invite => {
-                if let Some(server) = conv.server {
-                    start_note::invite(ui.ctx(), app, server);
-                }
-            }
-            ListAction::Dm(action) => {
-                let Start::Dm { name, note, .. } = &conv.start else {
-                    continue;
-                };
-                match action {
-                    dm_note::DmAction::Profile => {
-                        chat.requests.push(ChatRequest::Profile { user: note.peer });
-                    }
-                    dm_note::DmAction::Wave => {
-                        client.send_message(channel, dm_note::WAVE, None);
-                        let pane_state = chat.panes.entry(channel).or_default();
-                        pane_state.waving = true;
-                        show_latest(pane_state, &mut chat.contexts, channel);
-                    }
-                    _ => dm_note::run(ui.ctx(), app, note.peer, name, action),
-                }
-            }
-            ListAction::Row(RowAction::Invite(action)) => match action {
-                invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
-                invite_card::InviteAction::Request(code) => {
-                    app.nav.navigate(&format!("/invite/{code}"));
-                }
-                invite_card::InviteAction::Open(server) => {
-                    app.nav.navigate(&format!("/s/{server}"));
-                }
-            },
-            ListAction::Row(action) => {
-                let pane_state = chat.panes.entry(channel).or_default();
-                let composer_state = chat.composers.entry(channel).or_default();
-                row_action(ui, app, &conv, pane_state, composer_state, action, now_t);
-            }
-        }
+    list_actions.extend(topic_action);
+    // After the composer: the column follows it in Tab order.
+    if let Some(at) = looked_up {
+        list_actions.extend(look_up(ui, app, chat, at));
     }
+    run_actions(ui, app, chat, &conv, list_actions);
     let pane_state = chat.panes.entry(channel).or_default();
     let composer_state = chat.composers.entry(channel).or_default();
     let mut edited = None;
@@ -1733,11 +1614,24 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    // Esc nobody else used closes the panel, or marks the conversation
-    // read; Shift+Esc the
-    // server, with the menu's notice and its "Rückgängig" (GEL-225). Not
-    // while the search hits are shown, as on the web.
-    if !overlay_open && !searching && conv.list_of_posts().is_none() {
+    // Esc nobody else used closes the look-up; where a hit has the page it
+    // leads back to the others.
+    if !overlay_open && (lookup_open || aside) && take_escape(ui) {
+        if aside {
+            if let Some(lookup) = chat.lookups.get_mut(&channel) {
+                lookup.aside = false;
+            }
+            if conv.voice_chat.is_none() {
+                layout::ask(ui.ctx(), Some(layout::Right::Lookup(channel)));
+            }
+        } else {
+            looking::close(ui, chat, client, &conv);
+        }
+        return head.close_clicked || leave;
+    }
+    // Else it marks the conversation read; Shift+Esc the server, with the
+    // menu's notice and its "Rückgängig" (GEL-225).
+    if !overlay_open && conv.list_of_posts().is_none() {
         let (esc, shift) = ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Escape) {
                 (true, true)
@@ -1749,10 +1643,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         });
         if esc {
-            if showing_panel {
-                close_panel(ui, chat.panes.entry(channel).or_default(), channel);
-                return head.close_clicked || leave;
-            }
             match (shift, conv.server) {
                 (true, Some(server)) => {
                     let name = client
@@ -1774,6 +1664,97 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     head.close_clicked || leave
 }
 
+/// What the rows were asked for, and what came in for them meanwhile.
+fn run_actions(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    chat: &mut ChatState,
+    conv: &Conversation,
+    actions: Vec<ListAction>,
+) {
+    let (client, channel) = (app.client, conv.channel);
+    for text in attachments::take_download_errors(ui.ctx()) {
+        app.toasts.error(text);
+    }
+    let requests = crate::screens::discover::requests_version(ui.ctx());
+    chat.invites.follow_requests(requests);
+    chat.invites.retry_failed(ui.ctx());
+    // An invite card's join: the server opens, as from the invite page.
+    for joined in chat.invites.take_joined() {
+        match joined {
+            invite_card::Joined::Open(server) => {
+                client.refresh_servers();
+                app.nav.navigate(&format!("/s/{server}"));
+            }
+            invite_card::Joined::Refused(text) => app.toasts.error(text),
+        }
+    }
+    let now_t = ui.input(|i| i.time);
+    for action in actions {
+        match action {
+            ListAction::LoadOlder => client.load_older(channel),
+            ListAction::MarkRead => {
+                if ui.ctx().input(|i| i.focused) {
+                    client.mark_read(channel);
+                }
+            }
+            ListAction::MarkReadNow => {
+                client.mark_read(channel);
+                if let Some(pane) = chat.panes.get_mut(&channel) {
+                    pane.hold = None;
+                }
+            }
+            ListAction::Reload => client.reload_channel(channel),
+            ListAction::Row(RowAction::JumpTo(id)) => {
+                let from = chat.panes.get(&channel).map(PaneState::place);
+                jump_to(chat, client, channel, id, from);
+            }
+            ListAction::Back => go_back(chat, client, channel),
+            ListAction::Invite => {
+                if let Some(server) = conv.server {
+                    start_note::invite(ui.ctx(), app, server);
+                }
+            }
+            ListAction::Dm(action) => {
+                let Start::Dm { name, note, .. } = &conv.start else {
+                    continue;
+                };
+                match action {
+                    dm_note::DmAction::Profile => {
+                        chat.requests.push(ChatRequest::Profile { user: note.peer });
+                    }
+                    dm_note::DmAction::Wave => {
+                        client.send_message(channel, dm_note::WAVE, None);
+                        let pane_state = chat.panes.entry(channel).or_default();
+                        pane_state.waving = true;
+                        show_latest(pane_state, &mut chat.contexts, channel);
+                    }
+                    _ => dm_note::run(ui.ctx(), app, note.peer, name, action),
+                }
+            }
+            ListAction::Row(RowAction::Invite(action)) => match action {
+                invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
+                invite_card::InviteAction::Request(code) => {
+                    app.nav.navigate(&format!("/invite/{code}"));
+                }
+                invite_card::InviteAction::Open(server) => {
+                    app.nav.navigate(&format!("/s/{server}"));
+                }
+            },
+            ListAction::Row(action) => {
+                let pane_state = chat.panes.entry(channel).or_default();
+                let composer_state = chat.composers.entry(channel).or_default();
+                row_action(ui, app, conv, pane_state, composer_state, action, now_t);
+            }
+        }
+    }
+}
+
+/// Esc without a modifier, if nobody took it.
+fn take_escape(ui: &Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
 /// Whose menu the conversation's name opens.
 fn menu_owner(client: &Client, conv: &Conversation) -> Option<row_menu::Owner> {
     let channel = conv.channel;
@@ -1787,13 +1768,6 @@ fn menu_owner(client: &Client, conv: &Conversation) -> Option<row_menu::Owner> {
         let of_it = s.channel(channel).cloned()?;
         Some(row_menu::Owner::Channel(server, of_it))
     })
-}
-
-/// Back from the details, the keyboard on their button.
-fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
-    if pane.panel.take().is_some() {
-        ui.memory_mut(|m| m.request_focus(header::details_id(channel)));
-    }
 }
 
 /// Whether a menu, picker, dialog or popover of the page or over it is open:
@@ -1850,14 +1824,9 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
 
 /// GEL-213: Umschalt+Bild↑ to the first unread message, Umschalt+Bild↓ and
 /// Strg+Ende to the newest (`pane::conversation_key`), from a reply's
-/// context too; not under an overlay, nor over the search hits.
+/// context too; not under an overlay.
 fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
-    let now = ui.input(|i| i.time);
-    let searching = chat
-        .searches
-        .get_mut(&channel)
-        .is_some_and(|s| s.active(now));
-    if searching || overlay_open(ui.ctx(), chat, channel) {
+    if overlay_open(ui.ctx(), chat, channel) {
         return;
     }
     let focus = match ui.memory(|m| m.focused()) {
@@ -1866,12 +1835,8 @@ fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
                 chat.composers
                     .get(&channel)
                     .is_none_or(|c| c.draft.is_empty())
-            } else if id == header::search_id(channel) {
-                chat.searches
-                    .get(&channel)
-                    .is_none_or(|s| s.text.is_empty())
             } else {
-                false
+                looking::in_empty_field(chat, channel, id)
             };
             if empty {
                 pane::Focus::EmptyField
@@ -1887,11 +1852,12 @@ fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
     else {
         return;
     };
+    looking::stay(chat, channel);
     chat.contexts.remove(&channel);
+    chat.arriving.remove(&channel);
     let pane = chat.panes.entry(channel).or_default();
     match jump {
         pane::Jump::FirstUnread => {
-            pane.panel = None;
             pane.to_unread = true;
         }
         pane::Jump::Latest => pane.go_latest(),

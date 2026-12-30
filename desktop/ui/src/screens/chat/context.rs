@@ -1,11 +1,11 @@
 //! A message in its context (messages/MessageContext.tsx): opened from a
 //! search hit, a reply whose original is not loaded, a message link, or
 //! "Zurück zur vorherigen Stelle". The messages around it with the found
-//! one framed, read on upwards and downwards page by page (GEL-314); from a
-//! search, a bar with "Zurück zu den Treffern" and "Zurück zum Chat" above,
-//! otherwise the list's pills over it.
+//! one tinted, read on upwards and downwards page by page (GEL-314), with
+//! the list's pills over it. What stood there before stays until they are
+//! here.
 
-use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 use gelabber_client::{ApiError, Client, HistoryQuery, Message, MessageContext, MessagePage};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -15,9 +15,10 @@ use super::place::Place;
 use super::row::RowAction;
 use crate::task::{Pending, poll};
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner};
+use crate::theme::{Theme, control};
+use crate::widgets::Button;
 
-/// The bar's buttons and the state lines: the text people read.
+/// The state lines: the text people read.
 const TEXT: TextStyle = crate::text::BODY;
 
 /// The context answer holds at most this many rows before the target, and
@@ -142,31 +143,31 @@ fn joins(
 type Page = Pending<Result<MessagePage, ApiError>>;
 
 pub struct ContextState {
-    /// The message framed in the accent; `None` for a place in the list
+    /// The found message, which is tinted; `None` for a place in the list
     /// that the list no longer holds.
     pub target: Option<Uuid>,
     /// The message the context is read around.
     around: Uuid,
-    /// The search query whose hit opened it; `None` for the pane's own.
-    pub query: Option<String>,
     request: Option<Pending<Result<MessageContext, ApiError>>>,
     result: Option<Result<Excerpt, ApiError>>,
     older: Option<Page>,
     newer: Option<Page>,
     scroll: ContextScroll,
+    /// Counts those shown one after the other: each comes in anew.
+    pub turn: u8,
 }
 
 impl ContextState {
-    pub fn new(target: Uuid, query: Option<String>) -> Self {
+    pub fn new(target: Uuid) -> Self {
         Self {
             target: Some(target),
             around: target,
-            query,
             request: None,
             result: None,
             older: None,
             newer: None,
             scroll: ContextScroll::default(),
+            turn: 0,
         }
     }
 
@@ -177,7 +178,7 @@ impl ContextState {
             target,
             around: id,
             scroll: ContextScroll::at(id, offset),
-            ..Self::new(id, None)
+            ..Self::new(id)
         }
     }
 
@@ -188,6 +189,29 @@ impl ContextState {
             Some(target) => Place::Context { target, id, offset },
             None => Place::List { id, offset },
         }
+    }
+
+    /// Goes to the message `id` if it is one of the rows.
+    pub fn go_to(&mut self, id: Uuid) -> bool {
+        let rows = match &self.result {
+            Some(Ok(excerpt)) => &excerpt.messages[..],
+            _ => &[],
+        };
+        let here = rows.iter().any(|m| m.id == id);
+        if here {
+            self.target = Some(id);
+            self.scroll = ContextScroll::default();
+        }
+        here
+    }
+
+    /// Asks for the rows and takes them; whether there is an answer to show.
+    pub fn arrive(&mut self, client: &Client, channel: Uuid) -> bool {
+        if self.result.is_none() && self.request.is_none() {
+            self.load(client, channel);
+        }
+        self.settle();
+        self.result.is_some()
     }
 
     fn load(&mut self, client: &Client, channel: Uuid) {
@@ -245,10 +269,6 @@ impl ContextState {
 
 /// What the view asks for.
 pub enum ContextAction {
-    /// "Zurück zu den Treffern".
-    Hits,
-    /// "Zurück zum Chat".
-    Chat,
     /// "Zu den neuesten Nachrichten".
     Latest,
     /// "Zurück zur vorherigen Stelle".
@@ -279,37 +299,6 @@ impl ContextState {
     }
 }
 
-/// A `rounded border px-3 py-2` button of the page's text colour.
-fn bordered(ui: &mut Ui, at: egui::Pos2, label: &str, id: egui::Id, enabled: bool) -> (Rect, bool) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let block = Block::single(ui, label, TEXT, c.text);
-    let rect = Rect::from_min_size(at, vec2(block.width() + 24.0 + 2.0, 42.0));
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, id, sense);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if response.hovered() && enabled {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let alpha = if enabled { 1.0 } else { 0.5 };
-    ui.painter().rect_stroke(
-        rect,
-        corner(theme.radius.xs),
-        Stroke::new(1.0, c.text.gamma_multiply(alpha)),
-        StrokeKind::Inside,
-    );
-    block.paint_tinted(
-        ui.painter(),
-        pos2(rect.left() + 13.0, rect.top() + 9.0),
-        (!enabled).then(|| c.text.gamma_multiply(alpha)),
-    );
-    (rect, response.clicked())
-}
-
 /// Draws the context into `rect` (the list's place); `back` shows
 /// "Zurück zur vorherigen Stelle" over the pane's own.
 #[allow(clippy::too_many_arguments)]
@@ -325,55 +314,18 @@ pub fn show(
 ) -> Vec<ContextAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    if state.result.is_none() && state.request.is_none() {
-        state.load(client, channel);
-    }
-    state.settle();
+    state.arrive(client, channel);
     crate::gradient::paint_page(ui.painter(), rect);
     let mut actions = Vec::new();
-    // From a search, the bar: p-3, the buttons 8 apart, a border in the
-    // text colour under it. The pane's own has the pills instead.
-    let mut body = rect;
-    if state.query.is_some() {
-        let x = rect.left() + 12.0;
-        let (r, clicked) = bordered(
-            ui,
-            pos2(x, rect.top() + 12.0),
-            texts::context_back_to_results(),
-            egui::Id::unique(("gelabber-context-hits", channel)),
-            true,
-        );
-        if clicked {
-            actions.push(ContextAction::Hits);
-        }
-        let (_, clicked) = bordered(
-            ui,
-            pos2(r.right() + 8.0, rect.top() + 12.0),
-            texts::pane_back_to_chat(),
-            egui::Id::unique(("gelabber-context-chat", channel)),
-            true,
-        );
-        if clicked {
-            actions.push(ContextAction::Chat);
-        }
-        let bar_bottom = rect.top() + 12.0 + 42.0 + 12.0;
-        ui.painter().rect_filled(
-            Rect::from_min_size(pos2(rect.left(), bar_bottom), vec2(rect.width(), 1.0)),
-            0.0,
-            c.text,
-        );
-        body = Rect::from_min_max(pos2(rect.left(), bar_bottom + 1.0), rect.max);
-    }
     let line = |ui: &Ui, text: &str| {
-        let block = Block::wrapped(ui, text, TEXT, c.text, body.width() - 32.0);
-        block.paint(ui.painter(), pos2(body.left() + 16.0, body.top() + 12.0));
+        let block = Block::wrapped(ui, text, TEXT, c.text, rect.width() - 32.0);
+        block.paint(ui.painter(), pos2(rect.left() + 16.0, rect.top() + 12.0));
         block.height()
     };
     let mut retry = false;
     match state.shown() {
-        Shown::Loading => {
-            line(ui, texts::context_loading());
-        }
+        // What stood here before stays until there is an answer.
+        Shown::Loading => {}
         Shown::Missing | Shown::Failed => {
             let text = if state.shown() == Shown::Missing {
                 texts::context_missing()
@@ -381,14 +333,12 @@ pub fn show(
                 texts::context_failed()
             };
             let h = line(ui, text);
-            let (_, clicked) = bordered(
-                ui,
-                pos2(body.left() + 16.0, body.top() + 12.0 + h + 8.0),
-                texts::list_reload(),
-                egui::Id::unique(("gelabber-context-retry", channel)),
-                state.request.is_none(),
-            );
-            retry = clicked;
+            let again = Button::new(texts::list_reload())
+                .small()
+                .disabled(state.request.is_some());
+            let size = vec2(again.natural_width(ui), control::SM);
+            let at = pos2(rect.left() + 16.0, rect.top() + 12.0 + h + 8.0);
+            retry = ui.put(Rect::from_min_size(at, size), again).clicked();
         }
         Shown::Messages(_) => {}
     }
@@ -399,15 +349,10 @@ pub fn show(
     if let Some(Ok(excerpt)) = &state.result {
         let (older, newer) = (excerpt.older, excerpt.newer);
         // A reply's context has the pills over its bottom (GEL-213).
-        let room = if state.query.is_none() {
-            pane::PILL_SPACE
-        } else {
-            0.0
-        };
         let frame = pane::context_rows(
             ui,
-            body,
-            room,
+            rect,
+            pane::PILL_SPACE,
             input,
             &excerpt.messages,
             state.target,
@@ -439,18 +384,14 @@ pub fn show(
                 .messages(input.channel)
                 .is_some_and(|h| h.get(id).is_some())
         };
-        if state.query.is_none()
-            && let Some((id, offset)) = joins(newer, frame.scrolled, state.scroll.top, loaded)
-        {
+        if let Some((id, offset)) = joins(newer, frame.scrolled, state.scroll.top, loaded) {
             actions.push(ContextAction::Join(id, offset));
         }
     }
-    if state.query.is_none() {
-        match pane::pills(ui, rect, Some(0), back) {
-            Some(Pill::Latest) => actions.push(ContextAction::Latest),
-            Some(Pill::Back) => actions.push(ContextAction::Back),
-            None => {}
-        }
+    match pane::pills(ui, rect, Some(0), back) {
+        Some(Pill::Latest) => actions.push(ContextAction::Latest),
+        Some(Pill::Back) => actions.push(ContextAction::Back),
+        None => {}
     }
     actions
 }
@@ -565,7 +506,7 @@ mod tests {
     #[test]
     fn the_way_back_from_a_context_keeps_what_it_framed() {
         let (target, row) = (Uuid::from_u128(40), Uuid::from_u128(35));
-        let mut view = ContextState::new(target, None);
+        let mut view = ContextState::new(target);
         // Not placed yet: the found message itself.
         assert_eq!(
             view.place(),

@@ -52,6 +52,10 @@ crate::strings! {
     // What a conversation shares (GEL-148).
     details_title = "Nachschlagen" | "Look up";
     details_title_new = "Nachschlagen, neu angepinnt" | "Look up, newly pinned";
+    lookup_all = "Alles" | "All";
+    lookup_show_all = "Alle zeigen" | "Show all";
+    lookup_empty = "Noch nichts geteilt." | "Nothing shared yet.";
+    lookup_back = "Nachschlagen" | "Look up";
     details_media = "Medien" | "Media";
     details_files = "Dateien" | "Files";
     details_links = "Links" | "Links";
@@ -424,6 +428,10 @@ crate::strings! {
     /// The same in a DM.
     search_all_dms = "Alle Direktnachrichten" | "All DMs";
     search_this_conversation = "Diese Unterhaltung" | "This conversation";
+    search_scope = "Bereich" | "Scope";
+    search_order = "Reihenfolge" | "Order";
+    search_filter = "Filter" | "Filter";
+    search_clear = "Suche leeren" | "Clear search";
     search_running = "Suche läuft…" | "Searching…";
     search_failed = "Suche nicht geladen." | "Search not loaded.";
     search_none = "Keine Nachrichten gefunden." | "No messages found.";

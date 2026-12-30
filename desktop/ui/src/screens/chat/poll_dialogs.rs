@@ -88,13 +88,7 @@ fn create(ctx: &Context, client: &Client, chat: &mut ChatState, channel: Uuid) {
                 client.clear_op(OP);
                 open = false;
                 chat.panes.entry(channel).or_default().go_latest();
-                if chat
-                    .contexts
-                    .get(&channel)
-                    .is_some_and(|x| x.query.is_none())
-                {
-                    chat.contexts.remove(&channel);
-                }
+                chat.contexts.remove(&channel);
             }
             Some(OpState::Failed(error)) => {
                 client.clear_op(OP);

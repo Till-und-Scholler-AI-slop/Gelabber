@@ -97,6 +97,9 @@ pub struct Laid<'a> {
     pub viewport: f32,
     /// The reader asked for the end, from this far above it.
     pub jumped: Option<f32>,
+    /// Another row was gone to, this far below what stood there; 0 for a
+    /// move without a glide.
+    pub moved: Option<f32>,
     /// A message is being edited: its field follows the typing at once.
     pub typed: bool,
 }
@@ -111,6 +114,8 @@ pub struct Glide {
     frame: u64,
     /// The whole list, below its place.
     lag: Slide,
+    /// As `lag`, on the way to a row the reader looks up.
+    way: Slide,
     /// The gap of a deleted row: from this index on the rows are below their
     /// place, or in a list at its end, up to it above. Below 0 the row before
     /// the index grew.
@@ -123,7 +128,8 @@ impl Glide {
     /// How far below its place the list is still drawn, given up: whoever
     /// scrolls goes on from what they see.
     pub fn take(&mut self, ctx: &Context) -> f32 {
-        std::mem::take(&mut self.lag).at(now(ctx))
+        let at = now(ctx);
+        std::mem::take(&mut self.lag).at(at) + std::mem::take(&mut self.way).at(at)
     }
 
     pub fn step(&mut self, ctx: &Context, laid: Laid) {
@@ -135,6 +141,7 @@ impl Glide {
         let went_on = self.frame + 1 >= frame && !motion::reduced(ctx);
         if !went_on {
             self.lag = Slide::default();
+            self.way = Slide::default();
             self.gap = None;
             self.fresh.clear();
         } else {
@@ -182,10 +189,19 @@ impl Glide {
             if !laid.stuck {
                 self.lag = Slide::default();
             }
+            if let Some(by) = laid.moved {
+                let from = by + if by == 0.0 { 0.0 } else { self.way.at(at) };
+                let from = from.clamp(-laid.viewport, laid.viewport);
+                self.way = Slide::new(ctx, from, motion::PANEL);
+            }
         }
         self.fresh.retain(|(_, s)| s.progress(at) < 1.0);
         self.gap = self.gap.filter(|(_, _, s)| s.progress(at) < 1.0);
-        if self.lag.at(at) != 0.0 || self.gap.is_some() || !self.fresh.is_empty() {
+        if self.lag.at(at) != 0.0
+            || self.way.at(at) != 0.0
+            || self.gap.is_some()
+            || !self.fresh.is_empty()
+        {
             ctx.request_repaint();
         }
         self.rows = laid.rows;
@@ -200,7 +216,7 @@ impl Glide {
             Some((index, false, slide)) if i >= *index => slide.at(at),
             _ => 0.0,
         };
-        self.lag.at(at) + gap
+        self.lag.at(at) + self.way.at(at) + gap
     }
 
     /// The row that is growing: until it has, the next one covers its end.

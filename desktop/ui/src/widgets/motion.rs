@@ -195,7 +195,7 @@ pub fn toggled_in(
 }
 
 /// `value`, gliding there from the last one.
-pub(super) fn settle(ctx: &Context, id: Id, value: f32, seconds: f32) -> f32 {
+pub fn settle(ctx: &Context, id: Id, value: f32, seconds: f32) -> f32 {
     let frame = ctx.cumulative_frame_nr();
     let (way, born) = match kept(ctx, id) {
         Some(k) if k.born != frame => {
